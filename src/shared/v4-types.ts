@@ -346,7 +346,22 @@ export interface DecomposedTaskNode {
   readonly diffStats: TaskDiffStats;
   readonly beforeTreeSha?: string;
   readonly afterTreeSha?: string;
+  readonly executionKind?: 'live' | 'demo';
+  readonly executionTaskFingerprint?: string;
+  readonly executionBase?: {
+    readonly commit: string;
+    readonly ref: string | null;
+  };
   readonly error?: string;
+}
+
+export interface VerifiedTaskCandidate {
+  readonly repositoryRoot: string;
+  readonly baseCommit: string;
+  readonly baseRef: string | null;
+  readonly commit: string;
+  readonly kind: 'live' | 'demo';
+  readonly verifyCommand: string;
 }
 
 export interface TaskDecompositionPlan {
@@ -355,6 +370,7 @@ export interface TaskDecompositionPlan {
   readonly specRevision: number;
   readonly status: 'draft' | 'approved' | 'running' | 'completed' | 'failed';
   readonly tasks: readonly DecomposedTaskNode[];
+  readonly verifiedCandidate?: VerifiedTaskCandidate;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -450,6 +466,7 @@ export interface ShipReviewBundle {
   readonly id: string;
   readonly sessionId: string;
   readonly planId: string;
+  readonly candidateFingerprint?: string;
   readonly reviewDepth: ShipReviewDepth;
   readonly reviewerKernel: KernelId;
   readonly coderKernels: readonly KernelId[];

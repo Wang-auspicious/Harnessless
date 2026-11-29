@@ -1413,8 +1413,8 @@ export function ForgeStudioApp({
         verdict: 'passed',
         comment: t(
           language,
-          '验收通过，执行合并交付',
-          'Audit passed; merge & deliver',
+          '验收通过，生成交付提交',
+          'Audit passed. Create delivery commit.',
         ),
       });
       const delivered = await v4Api.deliverSession(detail.session.id, {
@@ -1422,6 +1422,14 @@ export function ForgeStudioApp({
         versionTag: `v${detail.session.term}.0.0`,
       });
       applySessionDetail(delivered.detail);
+    });
+  };
+
+  const handleMergeDelivery = async (): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const merged = await v4Api.mergeDelivery(detail.session.id);
+      applySessionDetail(merged.detail);
     });
   };
 
@@ -2707,6 +2715,7 @@ export function ForgeStudioApp({
             onRunQuantize={handleRunQuantize}
             onRunShip={handleRunShip}
             onApproveAndDeliver={handleApproveAndDeliver}
+            onMergeDelivery={handleMergeDelivery}
             onRejectAndPin={handleRejectAndPin}
             onSendFindingToTriage={handleSendFindingToTriage}
             onProbeKernels={handleProbeKernels}

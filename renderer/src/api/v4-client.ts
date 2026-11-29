@@ -483,12 +483,24 @@ export const v4Api = {
     body?: {readonly appName?: string; readonly versionTag?: string},
   ): Promise<{
     readonly deliveredCommitSha: string;
+    readonly deliveryBranch: string;
     readonly hostedApp: HostedAppCard;
     readonly detail: V4SessionDetail;
   }> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver`, {
       method: 'POST',
       body: body ?? {},
+    }),
+
+  mergeDelivery: (
+    sessionId: string,
+  ): Promise<{
+    readonly mergedCommitSha: string;
+    readonly detail: V4SessionDetail;
+  }> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge`, {
+      method: 'POST',
+      body: {},
     }),
 
   listKernels: (): Promise<{

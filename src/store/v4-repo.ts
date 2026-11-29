@@ -139,6 +139,10 @@ function mapPlan(row: SqlRow): TaskDecompositionPlan {
     specRevision: num(row, 'spec_revision'),
     status: str(row, 'status') as TaskDecompositionPlan['status'],
     tasks: parseJson<readonly DecomposedTaskNode[]>(str(row, 'tasks_json'), []),
+    verifiedCandidate: parseJson<TaskDecompositionPlan['verifiedCandidate']>(
+      nullableStr(row, 'verified_candidate_json') ?? '',
+      undefined,
+    ),
     createdAt: str(row, 'created_at'),
     updatedAt: str(row, 'updated_at'),
   };
@@ -162,6 +166,8 @@ function mapShipReview(row: SqlRow): ShipReviewBundle {
     id: str(row, 'id'),
     sessionId: str(row, 'session_id'),
     planId: str(row, 'plan_id'),
+    candidateFingerprint:
+      nullableStr(row, 'candidate_fingerprint') ?? undefined,
     reviewDepth: str(row, 'review_depth') as ShipReviewDepth,
     reviewerKernel: str(row, 'reviewer_kernel') as KernelId,
     coderKernels: parseJson<readonly KernelId[]>(
@@ -658,6 +664,7 @@ export class V4Repository {
     readonly specRevision: number;
     readonly status: TaskDecompositionPlan['status'];
     readonly tasks: readonly DecomposedTaskNode[];
+    readonly verifiedCandidate?: TaskDecompositionPlan['verifiedCandidate'];
   }): TaskDecompositionPlan {
     const id = plan.id ?? `v4plan-${randomUUID().slice(0, 10)}`;
     const now = nowIso();
@@ -666,13 +673,16 @@ export class V4Repository {
       this.ctx.db
         .prepare(
           `UPDATE v4_task_plans
-           SET spec_revision = ?, status = ?, tasks_json = ?, updated_at = ?
+           SET spec_revision = ?, status = ?, tasks_json = ?, verified_candidate_json = ?, updated_at = ?
            WHERE id = ?`,
         )
         .run(
           plan.specRevision,
           plan.status,
           JSON.stringify(plan.tasks),
+          plan.verifiedCandidate
+            ? JSON.stringify(plan.verifiedCandidate)
+            : null,
           now,
           id,
         );
@@ -680,8 +690,8 @@ export class V4Repository {
       this.ctx.db
         .prepare(
           `INSERT INTO v4_task_plans (
-            id, session_id, spec_revision, status, tasks_json, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            id, session_id, spec_revision, status, tasks_json, verified_candidate_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -689,6 +699,9 @@ export class V4Repository {
           plan.specRevision,
           plan.status,
           JSON.stringify(plan.tasks),
+          plan.verifiedCandidate
+            ? JSON.stringify(plan.verifiedCandidate)
+            : null,
           now,
           now,
         );
@@ -761,6 +774,7 @@ export class V4Repository {
   createShipReview(input: {
     readonly sessionId: string;
     readonly planId: string;
+    readonly candidateFingerprint?: string;
     readonly reviewDepth: ShipReviewDepth;
     readonly reviewerKernel: KernelId;
     readonly coderKernels: readonly KernelId[];
@@ -780,8 +794,8 @@ export class V4Repository {
           id, session_id, plan_id, review_depth, reviewer_kernel,
           coder_kernels_json, anti_self_approval_passed, findings_json,
           steward_fixes_json, policy_mode, would_approve, answer_html,
-          verdict, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          verdict, created_at, candidate_fingerprint
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         id,
@@ -798,6 +812,7 @@ export class V4Repository {
         input.answerHtml,
         input.verdict ?? 'pending',
         now,
+        input.candidateFingerprint ?? null,
       );
     return this.getShipReview(id)!;
   }

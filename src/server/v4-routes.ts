@@ -903,6 +903,14 @@ export async function handleV4Route(
     return true;
   }
 
+  const mergeDeliveryMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/deliver\/merge$/.exec(path);
+  if (method === 'POST' && mergeDeliveryMatch) {
+    const sessionId = decodeURIComponent(mergeDeliveryMatch[1]!);
+    helpers.sendJson(res, 200, await master.mergeDeliveredSession(sessionId));
+    return true;
+  }
+
   // =========================================================================
   // Magpie-Inspired Model Gateway, Providers, Routing, Profiles, Agents, Connectors
   // =========================================================================

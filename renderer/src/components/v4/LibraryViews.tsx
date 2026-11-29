@@ -380,7 +380,7 @@ export function LibraryViews({
               <div className="mp-inspector-empty">
                 {t(
                   language,
-                  '完成 Ship 独立审校并合并交付后，交付产出的应用会显示在这里。',
+                  '完成 Ship 独立审校并生成交付提交后，交付产出的应用会显示在这里。',
                   'Delivered services will appear here once Ship cross-review passes and merges.',
                 )}
               </div>

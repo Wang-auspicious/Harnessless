@@ -96,6 +96,7 @@ export function initV4Schema(db: DatabaseSync): void {
       spec_revision INTEGER NOT NULL,
       status TEXT NOT NULL CHECK(status IN ('draft','approved','running','completed','failed')),
       tasks_json TEXT NOT NULL,
+      verified_candidate_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -121,6 +122,7 @@ export function initV4Schema(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
       plan_id TEXT NOT NULL,
+      candidate_fingerprint TEXT,
       review_depth TEXT NOT NULL CHECK(review_depth IN ('fast','standard','deep')),
       reviewer_kernel TEXT NOT NULL,
       coder_kernels_json TEXT NOT NULL,
@@ -497,5 +499,25 @@ export function initV4Schema(db: DatabaseSync): void {
       source_post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE
     );
   `);
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_task_plans)')
+      .all()
+      .some(col => col.name === 'verified_candidate_json')
+  ) {
+    db.exec(
+      'ALTER TABLE v4_task_plans ADD COLUMN verified_candidate_json TEXT',
+    );
+  }
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_ship_reviews)')
+      .all()
+      .some(col => col.name === 'candidate_fingerprint')
+  ) {
+    db.exec(
+      'ALTER TABLE v4_ship_reviews ADD COLUMN candidate_fingerprint TEXT',
+    );
+  }
   initWorkspaceSuiteSchema(db);
 }

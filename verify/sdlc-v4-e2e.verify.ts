@@ -745,6 +745,7 @@ describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
 
       const deliverRes = await apiJson<{
         deliveredCommitSha: string;
+        deliveryBranch: string;
         hostedApp: HostedAppCard;
         detail: V4SessionDetail;
       }>(
@@ -763,7 +764,36 @@ describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
       assert.equal(deliverRes.body.detail.session.stage, 'delivered');
       assert.equal(deliverRes.body.hostedApp.versionTag, 'v1.0.0');
 
-      // Verify target repo HEAD matches deliveredCommitSha and working tree is clean
+      const deliveredHead = await runtime.runner.run({
+        executable: 'git',
+        args: ['rev-parse', 'HEAD'],
+        cwd: deliverRes.body.hostedApp.workspacePath,
+        timeoutMs: 10_000,
+      });
+      const originalHead = await runtime.runner.run({
+        executable: 'git',
+        args: ['rev-parse', 'HEAD'],
+        cwd: projectDir,
+        timeoutMs: 10_000,
+      });
+      assert.equal(
+        deliveredHead.stdout.trim(),
+        deliverRes.body.deliveredCommitSha,
+      );
+      assert.equal(originalHead.stdout.trim(), initSha);
+
+      const mergeRes = await apiJson<{mergedCommitSha: string}>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${encodeURIComponent(sessionId)}/deliver/merge`,
+        {},
+      );
+      assert.equal(mergeRes.status, 200);
+      assert.equal(
+        mergeRes.body.mergedCommitSha,
+        deliverRes.body.deliveredCommitSha,
+      );
       const finalHead = await runtime.runner.run({
         executable: 'git',
         args: ['rev-parse', 'HEAD'],

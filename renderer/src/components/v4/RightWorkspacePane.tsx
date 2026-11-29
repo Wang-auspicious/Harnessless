@@ -126,6 +126,7 @@ export interface RightWorkspacePaneProps {
     readonly policyMode: 'shadow' | 'enforced';
   }) => Promise<void>;
   readonly onApproveAndDeliver: (reviewId: string) => Promise<void>;
+  readonly onMergeDelivery: () => Promise<void>;
   readonly onRejectAndPin: (reviewId: string, comment: string) => Promise<void>;
   readonly onSendFindingToTriage?: (finding: ShipReviewFinding) => void;
   readonly onProbeKernels: () => Promise<void>;
@@ -187,6 +188,7 @@ export function RightWorkspacePane({
   onRunQuantize,
   onRunShip,
   onApproveAndDeliver,
+  onMergeDelivery,
   onRejectAndPin,
   onSendFindingToTriage,
   onProbeKernels,
@@ -489,6 +491,8 @@ export function RightWorkspacePane({
               busy={busy}
               onRunShip={onRunShip}
               onApproveAndDeliver={onApproveAndDeliver}
+              deliveryReady={detail?.session.stage === 'delivered'}
+              onMergeDelivery={onMergeDelivery}
               onRejectAndPin={onRejectAndPin}
               onSendFindingToTriage={onSendFindingToTriage}
             />

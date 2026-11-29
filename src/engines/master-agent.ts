@@ -9,9 +9,9 @@
  * - Clean Delivery Commit + Hosted App Cards + Cross-Agent Collab Feed
  */
 
-import {randomUUID} from 'node:crypto';
+import {createHash, randomUUID} from 'node:crypto';
 import {
-  copyFileSync,
+  realpathSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -20,7 +20,15 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import {basename, dirname, join, resolve} from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from 'node:path';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
@@ -91,6 +99,7 @@ import type {
   V4BootstrapPayload,
   V4SessionDetail,
   V4SseEvent,
+  VerifiedTaskCandidate,
   WorkspaceFileContent,
   WorkspaceFileEntry,
 } from '../shared/v4-types.ts';
@@ -104,6 +113,8 @@ import {ModelGatewayEngine} from './model-gateway.ts';
 import {RequirementsCollabEngine} from './requirements-collab.ts';
 import {SwarmRuntime} from './swarm-runtime.ts';
 import {UpstreamCommandHub} from './command-hub.ts';
+import {isFileInsideScope} from '../core/glob-scope.ts';
+import {TaskGitCandidate} from './task-git-candidate.ts';
 
 export interface MasterAgentEngineOptions {
   readonly store: ForgeStore;
@@ -114,6 +125,7 @@ export interface MasterAgentEngineOptions {
   readonly dataDir: string;
   readonly publish: (event: V4SseEvent) => void;
   readonly collabBridge?: NativeRuntimeBridge;
+  readonly invokeTaskCli?: typeof invokeLocalCli;
 }
 
 const SKIP_WALK_DIRS = new Set([
@@ -231,19 +243,14 @@ function parseNumstatAndPatch(
   patchStdout: string,
 ): TurnDiffFile[] {
   const statsByPath = new Map<string, {added: number; removed: number}>();
-  for (const line of numstatStdout.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const parts = trimmed.split('\t');
-    if (parts.length < 3) continue;
-    const added =
-      parts[0] === '-' ? 0 : Number.parseInt(parts[0] ?? '0', 10) || 0;
+  for (const line of numstatStdout.split('\0').filter(Boolean)) {
+    const firstTab = line.indexOf('\t');
+    const secondTab = line.indexOf('\t', firstTab + 1);
+    const added = Number.parseInt(line.slice(0, firstTab), 10) || 0;
     const removed =
-      parts[1] === '-' ? 0 : Number.parseInt(parts[1] ?? '0', 10) || 0;
-    const filePath = normalizeRelPath(parts.slice(2).join('\t'));
-    statsByPath.set(filePath, {added, removed});
+      Number.parseInt(line.slice(firstTab + 1, secondTab), 10) || 0;
+    statsByPath.set(line.slice(secondTab + 1), {added, removed});
   }
-
   const patchByPath = new Map<string, string>();
   const sections = patchStdout.split(/^diff --git /m);
   for (const sec of sections) {
@@ -255,18 +262,31 @@ function parseNumstatAndPatch(
     patchByPath.set(filePath, `diff --git ${sec}`.trim());
   }
 
-  const allPaths = Array.from(
-    new Set([...statsByPath.keys(), ...patchByPath.keys()]),
-  );
-  return allPaths.map(path => {
-    const st = statsByPath.get(path) ?? {added: 0, removed: 0};
+  return Array.from(statsByPath, ([path, {added, removed}]) => {
     return {
       path,
-      added: st.added,
-      removed: st.removed,
+      added,
+      removed,
       patch: patchByPath.get(path) ?? '',
     };
   });
+}
+
+function taskDefinitionFingerprint(task: DecomposedTaskNode): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify([
+        task.id,
+        task.title,
+        task.description,
+        task.role,
+        task.assignedKernel,
+        task.dependsOn,
+        task.fileScope,
+        task.acceptanceChecks,
+      ]),
+    )
+    .digest('hex');
 }
 
 function buildDefaultBoardAndSpec(
@@ -414,6 +434,8 @@ export class MasterAgentEngine {
   private readonly store: ForgeStore;
   private readonly worktrees: IGitWorktreeManager;
   private readonly runner: ISandboxProcessRunner;
+  private readonly taskGit: TaskGitCandidate;
+  private readonly invokeTaskCli: typeof invokeLocalCli;
   private readonly adapters: IAgentAdapterHub;
   private readonly worktreesRoot: string;
   private readonly dataDir: string;
@@ -433,6 +455,8 @@ export class MasterAgentEngine {
     this.store = options.store;
     this.worktrees = options.worktrees;
     this.runner = options.runner;
+    this.taskGit = new TaskGitCandidate(this.runner);
+    this.invokeTaskCli = options.invokeTaskCli ?? invokeLocalCli;
     this.adapters = options.adapters;
     this.worktreesRoot = options.worktreesRoot;
     this.dataDir = options.dataDir;
@@ -837,7 +861,7 @@ export class MasterAgentEngine {
     readonly executionMode?: MasterExecutionMode;
     readonly language?: 'en' | 'zh-CN';
   }): Promise<V4SessionDetail> {
-    const absPath = resolve(input.folderPath.trim());
+    let absPath = resolve(input.folderPath.trim());
     if (!existsSync(absPath)) {
       throw new ForgeError(
         'NOT_FOUND',
@@ -854,6 +878,11 @@ export class MasterAgentEngine {
       );
     }
 
+    try {
+      absPath = await this.taskGit.root(absPath);
+    } catch {
+      absPath = realpathSync(absPath);
+    }
     const folderName = basename(absPath) || 'workspace';
     const gitDir = join(absPath, '.git');
     let gitAutoInitialized = false;
@@ -884,10 +913,15 @@ export class MasterAgentEngine {
     }
 
     const verifyCommand = detectRepoVerifyCommand(absPath, '');
-    const normalizedLower = absPath.toLowerCase();
-    const existingRepo = this.store
-      .listRepositories()
-      .find(r => resolve(r.localPath).toLowerCase() === normalizedLower);
+    const normalizedRoot =
+      process.platform === 'win32' ? absPath.toLowerCase() : absPath;
+    const existingRepo = this.store.listRepositories().find(r => {
+      const localPath = resolve(r.localPath);
+      return (
+        (process.platform === 'win32' ? localPath.toLowerCase() : localPath) ===
+        normalizedRoot
+      );
+    });
 
     let hubId: string;
     let repoId: string;
@@ -2238,6 +2272,13 @@ export class MasterAgentEngine {
     sessionId: string,
     mutation: TaskMutation,
   ): TaskDecompositionPlan {
+    if (this.activeTaskExecutions.has(sessionId)) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the current task execution to finish before editing the plan',
+        409,
+      );
+    }
     const detail = this.getSessionDetail(sessionId);
     if (!detail.activePlan) {
       throw new ForgeError(
@@ -2252,7 +2293,7 @@ export class MasterAgentEngine {
       id: detail.activePlan.id,
       sessionId,
       specRevision: detail.activePlan.specRevision,
-      status: detail.activePlan.status,
+      status: 'approved',
       tasks: nextTasks,
     });
 
@@ -2263,17 +2304,30 @@ export class MasterAgentEngine {
   private async captureTempIndexTreeSha(
     worktreePath: string,
     tempIndexPath: string,
+    baselineTree: string,
   ): Promise<string> {
     // Stage working directory snapshot into an isolated temporary index file
     // so main branch / user git index is never touched.
+    const env = {LC_ALL: 'C', GIT_INDEX_FILE: tempIndexPath};
+    const baseline = await this.runner.run({
+      executable: 'git',
+      args: ['read-tree', baselineTree],
+      cwd: worktreePath,
+      extraEnv: env,
+      timeoutMs: 15_000,
+    });
+    if (baseline.exitCode !== 0 || baseline.timedOut) {
+      throw new ForgeError(
+        'GATE_FAILED',
+        `Could not read checkpoint baseline: ${baseline.stderr}`,
+        422,
+      );
+    }
     const addRes = await this.runner.run({
       executable: 'git',
       args: ['add', '-A'],
       cwd: worktreePath,
-      extraEnv: {
-        LC_ALL: 'C',
-        GIT_INDEX_FILE: tempIndexPath,
-      },
+      extraEnv: env,
       timeoutMs: 15_000,
     });
     if (addRes.exitCode !== 0) {
@@ -2288,10 +2342,7 @@ export class MasterAgentEngine {
       executable: 'git',
       args: ['write-tree'],
       cwd: worktreePath,
-      extraEnv: {
-        LC_ALL: 'C',
-        GIT_INDEX_FILE: tempIndexPath,
-      },
+      extraEnv: env,
       timeoutMs: 15_000,
     });
     if (treeRes.exitCode !== 0) {
@@ -2309,40 +2360,46 @@ export class MasterAgentEngine {
     beforeTreeSha: string,
     afterTreeSha: string,
   ): Promise<TurnDiffFile[]> {
-    const numstatRes = await this.runner.run({
-      executable: 'git',
-      args: ['diff-tree', '-r', '--numstat', beforeTreeSha, afterTreeSha],
-      cwd: worktreePath,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 15_000,
-    });
-    const patchRes = await this.runner.run({
-      executable: 'git',
-      args: ['diff-tree', '-r', '-p', beforeTreeSha, afterTreeSha],
-      cwd: worktreePath,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 15_000,
-    });
-    return parseNumstatAndPatch(numstatRes.stdout, patchRes.stdout);
+    const options = [
+      '-c',
+      'core.quotePath=false',
+      'diff-tree',
+      '-r',
+      '--no-renames',
+      '--no-ext-diff',
+      '--no-textconv',
+    ];
+    const [numstat, patch] = await Promise.all([
+      this.taskGit.git(worktreePath, [
+        ...options,
+        '--numstat',
+        '-z',
+        beforeTreeSha,
+        afterTreeSha,
+      ]),
+      this.taskGit.git(worktreePath, [
+        ...options,
+        '-p',
+        beforeTreeSha,
+        afterTreeSha,
+      ]),
+    ]);
+    return parseNumstatAndPatch(numstat, patch);
   }
 
-  private async runLiveKernelIfConfigured(
+  private async runLiveKernel(
     session: MasterSession,
     task: DecomposedTaskNode,
     worktreePath: string,
     specIR: SpecIRContract,
-  ): Promise<{readonly summary: string; readonly liveInvoked: boolean}> {
-    const isDeterministicMode =
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
-      Boolean(process.env['NODE_TEST_CONTEXT']) ||
-      process.argv.includes('--test');
-    if (
-      isDeterministicMode ||
-      (session.executionMode !== 'live' && session.executionMode !== 'auto')
-    ) {
-      return {summary: '', liveInvoked: false};
+  ): Promise<string> {
+    if (process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1') {
+      throw new ForgeError(
+        'GATE_FAILED',
+        'Live task execution is unavailable offline. Select local mode to generate demo artifacts.',
+        422,
+      );
     }
-
     // Direct zero-config invocation via discovered official local CLI (e.g. pi + opencode-go/deepseek-v4.1-flash)
     const kernelToCli: Partial<Record<KernelId, LocalCliId>> = {
       pi: 'pi',
@@ -2365,7 +2422,7 @@ export class MasterAgentEngine {
         : undefined;
 
     if (directCli) {
-      const cliRes = await invokeLocalCli({
+      const cliRes = await this.invokeTaskCli({
         cliId: directCli,
         model: directModel,
         cwd: worktreePath,
@@ -2375,56 +2432,52 @@ export class MasterAgentEngine {
         userPrompt: `Task: ${task.title}\nDescription: ${task.description}\nSpec Goals:\n${specIR.goals.join('\n')}`,
         timeoutMs: 120_000,
       });
-      if (cliRes.ok && cliRes.text) {
-        return {
-          summary: cliRes.text.slice(0, 600),
-          liveInvoked: true,
-        };
+      if (!cliRes.ok) {
+        throw new ForgeError(
+          'GATE_FAILED',
+          `Live ${task.assignedKernel} failed: ${(cliRes.stderr || cliRes.text || `exit ${cliRes.exitCode}`).slice(0, 500)}`,
+          422,
+        );
       }
+      return cliRes.text.slice(0, 600);
     }
 
-    const profile = this.store
+    const adapter = this.store
       .listAdapterProfiles()
-      .find(p => p.manifest.id === task.assignedKernel);
-    const adapter = profile?.manifest;
+      .find(p => p.manifest.id === task.assignedKernel)?.manifest;
     if (!adapter) {
-      return {
-        summary: `Adapter "${task.assignedKernel}" not registered; falling back to local synthesis.`,
-        liveInvoked: false,
-      };
+      throw new ForgeError(
+        'GATE_FAILED',
+        `Live adapter "${task.assignedKernel}" is not registered`,
+        422,
+      );
     }
 
-    try {
-      const result = await this.adapters.invoke({
-        sessionId: `${session.id}-${task.id}`,
-        hubId: session.hubId,
-        changeId: null,
-        nodeId: null,
-        role: task.role === 'tester' ? 'evaluator' : 'worker',
-        adapter,
-        model: adapter.defaultModel,
-        permissionTier: 'supervised',
-        cwd: worktreePath,
-        systemPrompt: `You are ${task.assignedKernel} acting as ${task.role} inside an isolated git worktree. Edit ONLY files inside: ${task.fileScope.join(', ')}.`,
-        userPrompt: `Task: ${task.title}\nDescription: ${task.description}\nSpec Goals:\n${specIR.goals.join('\n')}`,
-        readOnly: false,
-        fileScope: task.fileScope,
-        timeoutMs: 45_000,
-      });
-      return {
-        summary:
-          result.finalText.slice(0, 500) ||
-          `Live ${task.assignedKernel} run: ${result.outcome}`,
-        liveInvoked: result.outcome === 'completed',
-      };
-    } catch (err) {
-      return {
-        summary: `Live ${task.assignedKernel} unavailable (${err instanceof Error ? err.message : String(err)}); applied local deterministic fallback.`,
-        liveInvoked: false,
-      };
+    const result = await this.adapters.invoke({
+      sessionId: `${session.id}-${task.id}`,
+      hubId: session.hubId,
+      changeId: null,
+      nodeId: null,
+      role: task.role === 'tester' ? 'evaluator' : 'worker',
+      adapter,
+      model: adapter.defaultModel,
+      permissionTier: 'supervised',
+      cwd: worktreePath,
+      systemPrompt: `You are ${task.assignedKernel} acting as ${task.role} inside an isolated git worktree. Edit ONLY files inside: ${task.fileScope.join(', ')}.`,
+      userPrompt: `Task: ${task.title}\nDescription: ${task.description}\nSpec Goals:\n${specIR.goals.join('\n')}`,
+      readOnly: false,
+      fileScope: task.fileScope,
+      timeoutMs: 45_000,
+    });
+    if (result.outcome !== 'completed') {
+      throw new ForgeError(
+        'GATE_FAILED',
+        `Live ${task.assignedKernel} failed (${result.outcome}): ${(result.diagnostic || result.finalText).slice(0, 500)}`,
+        422,
+      );
     }
+    return result.finalText.slice(0, 500);
   }
-
   private materializeDeterministicTaskArtifact(
     session: MasterSession,
     specIR: SpecIRContract,
@@ -2546,7 +2599,66 @@ export class MasterAgentEngine {
       : 'No concrete file paths in scope';
   }
 
+  private async registeredTaskRepository(session: MasterSession) {
+    const repository = this.store.getRepository(session.repoId);
+    if (!repository || repository.hubId !== session.hubId) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Session has no matching registered repository',
+        409,
+      );
+    }
+    const repositoryRoot = await this.taskGit.root(repository.localPath);
+    if ((await this.taskGit.root(session.workspacePath)) !== repositoryRoot) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Workspace and registered Git roots differ',
+        409,
+      );
+    }
+    const checkoutStorage = existsSync(this.worktreesRoot)
+      ? realpathSync(this.worktreesRoot)
+      : resolve(this.worktreesRoot);
+    const fromRepository = relative(repositoryRoot, checkoutStorage);
+    if (
+      !isAbsolute(fromRepository) &&
+      fromRepository !== '..' &&
+      !fromRepository.startsWith(`..${sep}`)
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Isolated worktree storage must be outside the selected checkout',
+        409,
+      );
+    }
+    return {repositoryRoot, verifyCommand: repository.verifyCommand.trim()};
+  }
+
+  private readonly activeTaskExecutions = new Set<string>();
+
   async executeTaskPlan(
+    sessionId: string,
+    options?: {
+      readonly resumeOnly?: boolean;
+      readonly taskIds?: readonly string[];
+    },
+  ) {
+    if (this.activeTaskExecutions.has(sessionId)) {
+      throw new ForgeError(
+        'CONFLICT',
+        'This session already has an active task execution',
+        409,
+      );
+    }
+    this.activeTaskExecutions.add(sessionId);
+    try {
+      return await this.executeTaskPlanInIsolation(sessionId, options);
+    } finally {
+      this.activeTaskExecutions.delete(sessionId);
+    }
+  }
+
+  private async executeTaskPlanInIsolation(
     sessionId: string,
     options?: {
       readonly resumeOnly?: boolean;
@@ -2558,12 +2670,38 @@ export class MasterAgentEngine {
     readonly detail: V4SessionDetail;
   }> {
     let detail = this.getSessionDetail(sessionId);
-    if (!detail.activePlan) {
-      const created = await this.decomposeSessionTasks(sessionId);
+    if (detail.activePlan?.specRevision !== detail.specIR.revision) {
+      const created = await this.decomposeSessionTasks(sessionId, {
+        force: true,
+      });
       detail = created.detail;
     }
 
     let plan = detail.activePlan!;
+    const registered = await this.registeredTaskRepository(detail.session);
+    const {repositoryRoot, verifyCommand} = registered;
+    const kind = detail.session.executionMode === 'local' ? 'demo' : 'live';
+    const existingBase = plan.tasks.find(
+      t => t.executionKind === kind && t.checkpointId,
+    )?.executionBase;
+    const baseCommit =
+      existingBase?.commit ??
+      (await this.taskGit.git(repositoryRoot, ['rev-parse', 'HEAD'])).trim();
+    const headRef = (
+      await this.taskGit.git(repositoryRoot, [
+        'rev-parse',
+        '--symbolic-full-name',
+        'HEAD',
+      ])
+    ).trim();
+    const baseRef = existingBase
+      ? existingBase.ref
+      : headRef.startsWith('refs/heads/')
+        ? headRef
+        : null;
+    let candidateCommit = baseCommit;
+    let verifiedCandidate: VerifiedTaskCandidate | undefined;
+    mkdirSync(this.worktreesRoot, {recursive: true});
     const session = this.store.v4.updateSession(sessionId, {
       stage: 'executing',
     });
@@ -2588,54 +2726,64 @@ export class MasterAgentEngine {
       (a, b) => a - b,
     );
 
-    // Track completed task worktrees & changed files so downstream waves can verify upstream artifacts
-    const completedWorktreeFiles: Array<{
-      readonly worktreePath: string;
-      readonly relPath: string;
-    }> = [];
-
-    for (const prevTask of tasks) {
-      if (prevTask.status === 'completed' && prevTask.worktreePath) {
-        for (const f of prevTask.fileScope) {
-          const clean = normalizeRelPath(f);
-          if (clean && existsSync(join(prevTask.worktreePath, clean))) {
-            completedWorktreeFiles.push({
-              worktreePath: prevTask.worktreePath,
-              relPath: clean,
-            });
-          }
-        }
-      }
-    }
-
     let anyFailed = false;
     const newSnapshots: TurnDiffSnapshot[] = [];
 
     for (const wave of waveNumbers) {
       const waveTasks = tasks.filter(t => t.waveIndex === wave);
       for (const task of waveTasks) {
-        if (options?.resumeOnly && task.status === 'completed') {
-          continue;
+        const selected = targetIdSet === null || targetIdSet.has(task.id);
+        if (
+          task.checkpointId &&
+          (!targetIdSet || !selected || options?.resumeOnly)
+        ) {
+          const checkpoint = task.checkpointId;
+          if (
+            task.executionKind === kind &&
+            task.executionTaskFingerprint === taskDefinitionFingerprint(task) &&
+            checkpoint &&
+            (
+              await this.taskGit
+                .git(repositoryRoot, ['rev-parse', `${checkpoint}^`])
+                .catch(() => '')
+            ).trim() === candidateCommit &&
+            (
+              await this.taskGit
+                .git(repositoryRoot, ['rev-parse', `${checkpoint}^{tree}`])
+                .catch(() => '')
+            ).trim() === task.afterTreeSha
+          ) {
+            candidateCommit = checkpoint;
+            tasks = tasks.map(t =>
+              t.id === task.id
+                ? {...t, status: 'completed', error: undefined}
+                : t,
+            );
+            continue;
+          }
+          tasks = tasks.map(t =>
+            t.id === task.id
+              ? {
+                  ...t,
+                  status: 'pending',
+                  checkpointId: null,
+                  executionKind: undefined,
+                }
+              : t,
+          );
         }
-        if (targetIdSet && !targetIdSet.has(task.id)) {
-          continue;
-        }
-        if (task.status === 'completed' && !targetIdSet) {
-          continue;
-        }
+        if (!selected) continue;
 
-        // Check upstream dependencies
-        const failedDep = task.dependsOn.find(depId => {
-          const dep = tasks.find(t => t.id === depId);
-          return dep && dep.status === 'failed';
-        });
+        const failedDep = task.dependsOn.find(
+          depId => tasks.find(t => t.id === depId)?.status !== 'completed',
+        );
         if (failedDep) {
           tasks = tasks.map(t =>
             t.id === task.id
               ? {
                   ...t,
                   status: 'paused',
-                  error: `Paused because dependency "${failedDep}" failed`,
+                  error: `Paused because dependency "${failedDep}" is incomplete`,
                 }
               : t,
           );
@@ -2644,7 +2792,22 @@ export class MasterAgentEngine {
 
         // Mark running
         tasks = tasks.map(t =>
-          t.id === task.id ? {...t, status: 'running', error: undefined} : t,
+          t.id === task.id
+            ? {
+                ...t,
+                status: 'running',
+                error: undefined,
+                checkpointId: null,
+                worktreePath: null,
+                worktreeBranch: null,
+                executionKind: undefined,
+                executionBase: undefined,
+                beforeTreeSha: undefined,
+                afterTreeSha: undefined,
+                outputSummary: '',
+                diffStats: {added: 0, removed: 0, filesChanged: 0},
+              }
+            : t,
         );
         plan = this.store.v4.saveTaskPlan({
           id: plan.id,
@@ -2699,100 +2862,120 @@ export class MasterAgentEngine {
         );
 
         try {
-          const wt = await this.worktrees.provisionWorktree({
-            repoPath: session.workspacePath,
-            worktreesRoot: this.worktreesRoot,
-            repoId: session.repoId,
-            changeCode,
-            changeId: `${plan.id}-${task.id}`,
-          });
-
-          // Carry forward prior completed wave files into this isolated worktree BEFORE beforeTreeSha
-          // so tester wave actually tests upstream code while before->after measures ONLY this task's diff.
-          const upstreamPaths: string[] = [];
-          for (const prev of completedWorktreeFiles) {
-            const srcFile = join(prev.worktreePath, prev.relPath);
-            if (!existsSync(srcFile)) continue;
-            const dstFile = this.worktrees.resolveInside(
-              wt.worktreePath,
-              prev.relPath,
-            );
-            mkdirSync(dirname(dstFile), {recursive: true});
-            copyFileSync(srcFile, dstFile);
-            upstreamPaths.push(prev.relPath);
-          }
-
-          const beforeTreeSha = await this.captureTempIndexTreeSha(
+          const wt = {
+            worktreePath: this.worktrees.resolveInside(
+              this.worktreesRoot,
+              changeCode,
+            ),
+            branchName: `refs/forgeops/v4/tasks/${changeCode}`,
+          };
+          await this.taskGit.checkout(
+            repositoryRoot,
             wt.worktreePath,
-            tempIndexFile,
+            candidateCommit,
           );
-
-          const liveAttempt = await this.runLiveKernelIfConfigured(
-            session,
-            task,
-            wt.worktreePath,
-            detail.specIR,
-          );
-
-          let workSummary = liveAttempt.summary;
-          let afterTreeSha = await this.captureTempIndexTreeSha(
-            wt.worktreePath,
-            tempIndexFile,
-          );
-
-          // If live kernel didn't modify files (or executionMode is auto/local), run deterministic scoped materializer
-          if (beforeTreeSha === afterTreeSha) {
-            const localSummary = this.materializeDeterministicTaskArtifact(
-              session,
-              detail.specIR,
-              task,
-              wt.worktreePath,
-              upstreamPaths,
-            );
-            workSummary = workSummary
-              ? `${workSummary} | ${localSummary}`
-              : localSummary;
-            afterTreeSha = await this.captureTempIndexTreeSha(
-              wt.worktreePath,
-              tempIndexFile,
-            );
-          }
-
-          // For tester role, actually run node --test on the generated test file inside the isolated worktree!
-          if (task.role === 'tester') {
-            const testFile = task.fileScope.find(
-              f => f.endsWith('.mjs') || f.endsWith('.js') || f.endsWith('.ts'),
-            );
-            if (testFile) {
-              const testRes = await this.runner.run({
-                executable: process.execPath,
-                args: ['--test', normalizeRelPath(testFile)],
-                cwd: wt.worktreePath,
-                timeoutMs: 20_000,
-              });
-              if (testRes.exitCode !== 0) {
-                throw new ForgeError(
-                  'GATE_FAILED',
-                  `Acceptance tests failed: ${(testRes.stderr || testRes.stdout).slice(0, 400)}`,
-                  422,
+          const beforeTreeSha = (
+            await this.taskGit.git(wt.worktreePath, [
+              'rev-parse',
+              'HEAD^{tree}',
+            ])
+          ).trim();
+          let workSummary =
+            kind === 'demo'
+              ? this.materializeDeterministicTaskArtifact(
+                  session,
+                  detail.specIR,
+                  task,
+                  wt.worktreePath,
+                  (
+                    await this.taskGit.git(wt.worktreePath, [
+                      'diff',
+                      '--name-only',
+                      '--no-renames',
+                      '-z',
+                      baseCommit,
+                      candidateCommit,
+                    ])
+                  )
+                    .split('\0')
+                    .filter(Boolean),
+                )
+              : await this.runLiveKernel(
+                  session,
+                  task,
+                  wt.worktreePath,
+                  detail.specIR,
                 );
-              }
-              workSummary = `${workSummary} | node --test passed (exit 0)`;
-            }
-          }
 
+          if (
+            (await this.taskGit.root(wt.worktreePath)) !==
+            realpathSync(wt.worktreePath)
+          ) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              'Task changed the isolated Git working tree',
+              422,
+            );
+          }
+          const afterTreeSha = await this.captureTempIndexTreeSha(
+            wt.worktreePath,
+            tempIndexFile,
+            beforeTreeSha,
+          );
           const diffFiles = await this.diffTreeSnapshots(
             wt.worktreePath,
             beforeTreeSha,
             afterTreeSha,
           );
+          if (beforeTreeSha === afterTreeSha || diffFiles.length === 0) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              `Task "${task.title}" produced no Git changes`,
+              422,
+            );
+          }
+          const outOfScope = diffFiles.filter(
+            file =>
+              task.fileScope.length === 0 ||
+              !isFileInsideScope(file.path, task.fileScope),
+          );
+          if (outOfScope.length > 0) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              `Task modified files outside its scope: ${outOfScope.map(file => file.path).join(', ')}`,
+              422,
+            );
+          }
+
+          if (kind === 'demo' && task.role === 'tester') {
+            const testFile = task.fileScope.find(f =>
+              /\.(?:mjs|js|ts)$/.test(f),
+            );
+            if (testFile) {
+              const result = await this.runner.run({
+                executable: process.execPath,
+                args: ['--test', normalizeRelPath(testFile)],
+                cwd: wt.worktreePath,
+                timeoutMs: 20_000,
+              });
+              if (result.exitCode !== 0 || result.timedOut) {
+                throw new ForgeError(
+                  'GATE_FAILED',
+                  `Demo tests failed: ${(result.stderr || result.stdout).slice(0, 400)}`,
+                  422,
+                );
+              }
+              workSummary += ' | node --test passed (exit 0)';
+            }
+          }
           const added = diffFiles.reduce((acc, f) => acc + f.added, 0);
           const removed = diffFiles.reduce((acc, f) => acc + f.removed, 0);
 
-          const checkpoint = await this.worktrees.createCheckpoint({
-            worktreePath: wt.worktreePath,
-            changeCode,
-            nodeCode: slugifySegment(task.id),
+          candidateCommit = await this.taskGit.commitTask({
+            repositoryRoot,
+            tree: afterTreeSha,
+            parent: candidateCommit,
+            ref: wt.branchName,
             message: `v4(${task.assignedKernel}): ${task.title}`,
           });
 
@@ -2807,13 +2990,6 @@ export class MasterAgentEngine {
           newSnapshots.push(snapshot);
           this.publish({type: 'v4.turn.snapshot', sessionId, snapshot});
 
-          for (const f of diffFiles) {
-            completedWorktreeFiles.push({
-              worktreePath: wt.worktreePath,
-              relPath: f.path,
-            });
-          }
-
           tasks = tasks.map(t =>
             t.id === task.id
               ? {
@@ -2821,7 +2997,10 @@ export class MasterAgentEngine {
                   status: 'completed',
                   worktreeBranch: wt.branchName,
                   worktreePath: wt.worktreePath,
-                  checkpointId: checkpoint.commitSha,
+                  checkpointId: candidateCommit,
+                  executionKind: kind,
+                  executionTaskFingerprint: taskDefinitionFingerprint(task),
+                  executionBase: {commit: baseCommit, ref: baseRef},
                   outputSummary: workSummary,
                   diffStats: {
                     added,
@@ -2900,17 +3079,95 @@ export class MasterAgentEngine {
       }
     }
 
-    const allCompleted = tasks.every(t => t.status === 'completed');
-    const finalPlanStatus: TaskDecompositionPlan['status'] = anyFailed
-      ? 'failed'
-      : allCompleted
-        ? 'completed'
-        : 'running';
+    if (
+      !anyFailed &&
+      tasks.length > 0 &&
+      tasks.every(t => t.status === 'completed')
+    ) {
+      try {
+        if (kind === 'live') {
+          if (!verifyCommand) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              'The repository has no registered verification command',
+              422,
+            );
+          }
+          const verifyPath = this.worktrees.resolveInside(
+            this.worktreesRoot,
+            `v4-verify-${randomUUID()}`,
+          );
+          await this.taskGit.checkout(
+            repositoryRoot,
+            verifyPath,
+            candidateCommit,
+          );
+          try {
+            const result = await this.runner.runCommandString(
+              verifyCommand,
+              verifyPath,
+              120_000,
+            );
+            if (result.exitCode !== 0 || result.timedOut) {
+              throw new ForgeError(
+                'GATE_FAILED',
+                `Repository verification failed (${verifyCommand}, exit ${result.exitCode}): ${(result.stderr || result.stdout).slice(0, 500)}`,
+                422,
+              );
+            }
+            const changed = await this.taskGit.git(verifyPath, [
+              'status',
+              '--porcelain=v1',
+              '--untracked-files=no',
+            ]);
+            if (changed) {
+              throw new ForgeError(
+                'GATE_FAILED',
+                'Repository verification modified tracked candidate files',
+                422,
+              );
+            }
+          } finally {
+            await this.taskGit
+              .git(repositoryRoot, ['worktree', 'remove', verifyPath])
+              .catch(() => {});
+          }
+        }
+        verifiedCandidate = {
+          repositoryRoot,
+          baseCommit,
+          baseRef,
+          commit: candidateCommit,
+          kind,
+          verifyCommand,
+        };
+      } catch (error) {
+        anyFailed = true;
+        const lastTask = tasks[tasks.length - 1];
+        tasks = tasks.map(task =>
+          task.id === lastTask?.id
+            ? {
+                ...task,
+                status: 'failed',
+                error: error instanceof Error ? error.message : String(error),
+              }
+            : task,
+        );
+      }
+    }
+    const allCompleted = Boolean(verifiedCandidate);
+    const finalPlanStatus: TaskDecompositionPlan['status'] =
+      anyFailed || tasks.some(t => t.status === 'failed')
+        ? 'failed'
+        : allCompleted
+          ? 'completed'
+          : 'running';
 
     plan = this.store.v4.saveTaskPlan({
       id: plan.id,
       sessionId,
       specRevision: plan.specRevision,
+      verifiedCandidate,
       status: finalPlanStatus,
       tasks,
     });
@@ -2929,7 +3186,7 @@ export class MasterAgentEngine {
       agentKernel: 'master',
       kind: 'trace_summary',
       content: allCompleted
-        ? `全部 ${tasks.length} 个波次子任务已在独立 Git Worktree 绿灯完成（+${totalAdded} / -${totalRemoved}，共 ${totalFiles} 个文件，已记录 ${newSnapshots.length} 份 Turn write-tree 快照）。可以进入「Claude Ship 独立审校」。`
+        ? `${kind === 'demo' ? '本地演示' : '仓库验证通过'}。全部 ${tasks.length} 个波次子任务已完成（+${totalAdded} / -${totalRemoved}，共 ${totalFiles} 个文件，已记录 ${newSnapshots.length} 份 Turn write-tree 快照）。可以进入「Claude Ship 独立审校」。`
         : `波次执行暂停/异常（已完成 ${tasks.filter(t => t.status === 'completed').length}/${tasks.length}）。已保留所有成功任务的检查点，可点击「断点续跑」。`,
       traceItems: tasks.map(t => ({
         verb:
@@ -3115,6 +3372,62 @@ export class MasterAgentEngine {
 </html>`;
   }
 
+  private requireVerifiedTaskCandidate(detail: V4SessionDetail) {
+    const plan = detail.activePlan;
+    const candidate = plan?.verifiedCandidate;
+    const kind = detail.session.executionMode === 'local' ? 'demo' : 'live';
+    if (
+      !plan ||
+      plan.status !== 'completed' ||
+      !candidate ||
+      plan.specRevision !== detail.specIR.revision ||
+      candidate.kind !== kind ||
+      plan.tasks.some(
+        task =>
+          task.status !== 'completed' ||
+          !task.checkpointId ||
+          task.executionKind !== kind,
+      )
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'The current plan and spec revision have no verified candidate',
+        409,
+      );
+    }
+    const fingerprint = createHash('sha256')
+      .update(
+        JSON.stringify({
+          id: plan.id,
+          specRevision: plan.specRevision,
+          tasks: plan.tasks,
+          candidate,
+        }),
+      )
+      .digest('hex');
+    return {plan, candidate, fingerprint};
+  }
+
+  private requireCurrentShip(
+    detail: V4SessionDetail,
+    review = detail.latestShip,
+  ) {
+    const verified = this.requireVerifiedTaskCandidate(detail);
+    if (
+      !review ||
+      !review.antiSelfApprovalPassed ||
+      review.planId !== verified.plan.id ||
+      review.candidateFingerprint !== verified.fingerprint
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Ship review does not cover the current verified candidate',
+        409,
+      );
+    }
+    return {...verified, ship: review};
+  }
+
   async runShipReview(
     sessionId: string,
     options?: {
@@ -3127,15 +3440,19 @@ export class MasterAgentEngine {
     readonly detail: V4SessionDetail;
   }> {
     const detail = this.getSessionDetail(sessionId);
-    if (!detail.activePlan) {
+    const {plan, candidate, fingerprint} =
+      this.requireVerifiedTaskCandidate(detail);
+    const registered = await this.registeredTaskRepository(detail.session);
+    if (
+      candidate.repositoryRoot !== registered.repositoryRoot ||
+      candidate.verifyCommand !== registered.verifyCommand
+    ) {
       throw new ForgeError(
-        'VALIDATION_ERROR',
-        'No task decomposition plan exists for this session; decompose and execute tasks first',
-        400,
+        'POLICY_DENIED',
+        'The repository registration changed after verification',
+        409,
       );
     }
-
-    const plan = detail.activePlan;
     const coderTasks = plan.tasks.filter(t => t.role === 'coder');
     const coderKernels: KernelId[] = Array.from(
       new Set(
@@ -3188,7 +3505,16 @@ export class MasterAgentEngine {
 
     const reviewDepth = options?.reviewDepth ?? 'standard';
     const policyMode = options?.policyMode ?? 'shadow';
-    const diffs = detail.diffs;
+    const diffs = plan.tasks.flatMap(task => {
+      const matching = detail.diffs.find(
+        diff =>
+          diff.taskId === task.id &&
+          diff.kernelId === task.assignedKernel &&
+          diff.beforeTreeSha === task.beforeTreeSha &&
+          diff.afterTreeSha === task.afterTreeSha,
+      );
+      return matching ? [matching] : [];
+    });
     const totalFiles = diffs.reduce((acc, d) => acc + d.files.length, 0);
 
     const findings: ShipReviewFinding[] = [
@@ -3228,7 +3554,7 @@ export class MasterAgentEngine {
         summary:
           'Verified worktree isolation and clean git checkpoint refs across all completed wave branches (non-approving steward check).',
         rollbackRecipe:
-          'git worktree list && git reset --hard HEAD (zero changes applied to main before human Pass + Deliver)',
+          'Review the candidate with git worktree list and inspect its delivery branch before merging',
         filesTouched: diffs.flatMap(d => d.files.map(f => f.path)).slice(0, 6),
       },
     ];
@@ -3251,6 +3577,7 @@ export class MasterAgentEngine {
 
     const review = this.store.v4.createShipReview({
       sessionId,
+      candidateFingerprint: fingerprint,
       planId: plan.id,
       reviewDepth,
       reviewerKernel,
@@ -3316,6 +3643,22 @@ export class MasterAgentEngine {
       );
     }
 
+    if (input.verdict === 'passed') {
+      const detail = this.getSessionDetail(sessionId);
+      if (detail.latestShip?.id !== existing.id || !existing.wouldApprove) {
+        throw new ForgeError(
+          'POLICY_DENIED',
+          'Only the latest eligible Ship review can pass',
+          409,
+        );
+      }
+      this.requireCurrentShip(detail, existing);
+    }
+
+    if (existing.verdict === input.verdict) {
+      return {review: existing, detail: this.getSessionDetail(sessionId)};
+    }
+
     const updated = this.store.v4.updateShipReviewVerdict(
       reviewId,
       input.verdict,
@@ -3358,7 +3701,7 @@ export class MasterAgentEngine {
         role: 'human',
         agentKernel: 'master',
         kind: 'text',
-        content: `人类终审通过（Ship Review ${reviewId} 已签收）。可以点击「合并交付」将 Worktree 产物提交到目标仓库并生成托管应用卡片。`,
+        content: `人类终审通过（Ship Review ${reviewId} 已签收）。可以生成已审查的交付提交和托管应用卡片。`,
       });
       this.publish({type: 'v4.consensus.entry', sessionId, entry});
       this.publish({type: 'v4.message.added', sessionId, message: msg});
@@ -3380,116 +3723,79 @@ export class MasterAgentEngine {
     },
   ): Promise<{
     readonly deliveredCommitSha: string;
+    readonly deliveryBranch: string;
     readonly hostedApp: HostedAppCard;
     readonly detail: V4SessionDetail;
   }> {
     const detail = this.getSessionDetail(sessionId);
-    const ship = detail.latestShip;
-    if (!ship || ship.verdict !== 'passed') {
+    const {candidate, ship} = this.requireCurrentShip(detail);
+    if (ship.verdict !== 'passed') {
       throw new ForgeError(
         'POLICY_DENIED',
-        'Cannot deliver before an independent Ship review has been marked passed',
+        'The current Ship review must pass before delivery',
         409,
-        {reason: 'SHIP_GATE_REQUIRED'},
       );
     }
-
-    const plan = detail.activePlan;
-    const copiedFiles: string[] = [];
-
-    if (plan) {
-      const completedTasks = [...plan.tasks]
-        .filter(t => t.status === 'completed' && t.worktreePath)
-        .sort((a, b) => a.waveIndex - b.waveIndex);
-
-      for (const task of completedTasks) {
-        const wtPath = task.worktreePath!;
-        for (const relRaw of task.fileScope) {
-          const rel = normalizeRelPath(relRaw);
-          if (!rel || rel.includes('*')) continue;
-          const srcAbs = join(wtPath, rel);
-          if (!existsSync(srcAbs)) continue;
-          const dstAbs = this.worktrees.resolveInside(
-            detail.session.workspacePath,
-            rel,
-          );
-          mkdirSync(dirname(dstAbs), {recursive: true});
-          copyFileSync(srcAbs, dstAbs);
-          copiedFiles.push(rel);
-        }
-      }
-    }
-
-    const addRes = await this.runner.run({
-      executable: 'git',
-      args: ['add', '-A'],
-      cwd: detail.session.workspacePath,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 15_000,
-    });
-    if (addRes.exitCode !== 0) {
+    const registered = await this.registeredTaskRepository(detail.session);
+    if (
+      candidate.repositoryRoot !== registered.repositoryRoot ||
+      candidate.verifyCommand !== registered.verifyCommand
+    ) {
       throw new ForgeError(
-        'INTERNAL_ERROR',
-        `git add failed during delivery: ${addRes.stderr || addRes.stdout}`,
-        500,
+        'POLICY_DENIED',
+        'The repository registration changed after verification',
+        409,
       );
     }
-
-    const statusRes = await this.runner.run({
-      executable: 'git',
-      args: ['status', '--porcelain'],
-      cwd: detail.session.workspacePath,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 10_000,
+    const deliveredCommitSha = candidate.commit;
+    const deliveryBranch = `forge-delivery/${sessionId}/${ship.id}`;
+    const appPath = this.worktrees.resolveInside(
+      this.worktreesRoot,
+      `delivery-${sessionId}-${ship.id}`,
+    );
+    await this.taskGit.publish({
+      repositoryRoot: candidate.repositoryRoot,
+      worktree: appPath,
+      commit: deliveredCommitSha,
+      branch: deliveryBranch,
     });
-
-    if (statusRes.stdout.trim().length > 0) {
-      const commitRes = await this.runner.run({
-        executable: 'git',
-        args: [
-          '-c',
-          'user.name=SDLC-Studio Master Agent',
-          '-c',
-          'user.email=master@sdlc-studio.local',
-          'commit',
-          '-m',
-          `feat(sdlc-v4): deliver ${detail.session.title}`,
-        ],
-        cwd: detail.session.workspacePath,
-        extraEnv: {LC_ALL: 'C'},
-        timeoutMs: 15_000,
-      });
-      if (commitRes.exitCode !== 0) {
-        throw new ForgeError(
-          'INTERNAL_ERROR',
-          `git commit failed during delivery: ${commitRes.stderr || commitRes.stdout}`,
-          500,
-        );
-      }
+    const current = this.requireCurrentShip(this.getSessionDetail(sessionId));
+    if (current.ship.id !== ship.id || current.ship.verdict !== 'passed') {
+      throw new ForgeError(
+        'CONFLICT',
+        'The reviewed candidate changed during delivery',
+        409,
+      );
     }
-
-    const revRes = await this.runner.run({
-      executable: 'git',
-      args: ['rev-parse', 'HEAD'],
-      cwd: detail.session.workspacePath,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 10_000,
-    });
-    const deliveredCommitSha = revRes.stdout.trim();
-
-    const verifyCmd = detectRepoVerifyCommand(detail.session.workspacePath, '');
-    const hostedApp = this.store.v4.upsertHostedApp({
-      sessionId,
-      name: options?.appName?.trim() || detail.session.title,
-      versionTag: options?.versionTag?.trim() || `v${detail.session.term}.0.0`,
-      workspacePath: detail.session.workspacePath,
-      entryCommand: verifyCmd,
-      urlOrPort: 'local://workspace',
-      status: 'running',
-      commitSha: deliveredCommitSha,
-      npsScore: null,
-      csatScore: null,
-    });
+    const existing = this.getSessionDetail(sessionId).hostedApps.find(
+      app =>
+        app.commitSha === deliveredCommitSha && app.workspacePath === appPath,
+    );
+    if (
+      existing &&
+      this.store.v4.getSessionOrThrow(sessionId).stage === 'delivered'
+    )
+      return {
+        deliveredCommitSha,
+        deliveryBranch,
+        hostedApp: existing,
+        detail: this.getSessionDetail(sessionId),
+      };
+    const hostedApp =
+      existing ??
+      this.store.v4.upsertHostedApp({
+        sessionId,
+        name: options?.appName?.trim() || detail.session.title,
+        versionTag:
+          options?.versionTag?.trim() || `v${detail.session.term}.0.0`,
+        workspacePath: appPath,
+        entryCommand: candidate.verifyCommand,
+        urlOrPort: 'local://delivery',
+        status: 'running',
+        commitSha: deliveredCommitSha,
+        npsScore: null,
+        csatScore: null,
+      });
 
     const updatedSession = this.store.v4.updateSession(sessionId, {
       stage: 'delivered',
@@ -3500,17 +3806,20 @@ export class MasterAgentEngine {
       role: 'master',
       agentKernel: 'master',
       kind: 'decision_card',
-      content: `交付完成！已将 ${copiedFiles.length} 个文件安全提交至目标仓库（Commit \`${deliveredCommitSha.slice(0, 10)}\`），并生成托管应用卡片「${hostedApp.name} ${hostedApp.versionTag}」。`,
+      content: `已生成交付分支 \`${deliveryBranch}\`，提交 \`${deliveredCommitSha.slice(0, 10)}\`。`,
       decisionCard: {
-        conclusion: `交付提交 ${deliveredCommitSha.slice(0, 10)} 已落库，工作区 100% 干净。`,
+        conclusion:
+          '可从托管应用工作树查看交付成果，或使用「合并到工作区」快进原分支。',
         evidence: [
           `Commit SHA: ${deliveredCommitSha}`,
-          `Delivered Files: ${copiedFiles.join(', ') || 'baseline synced'}`,
           `Ship Review: ${ship.id} (Reviewer ${ship.reviewerKernel}, Anti-Self-Approval Passed)`,
         ],
         recommendation:
           '后续可在侧边栏托管应用卡片启停监控，或一键发起 v2 螺旋迭代。',
-        risk: 'Low — 已通过独立审校门禁与隔离工作树验收。',
+        risk:
+          candidate.kind === 'demo'
+            ? '本地演示产物。'
+            : '已通过登记的仓库验证命令。',
         decisionNeeded: '无阻断项。',
         actionNeeded: '可继续体验 Hosted App 卡片或开启下一轮 Term 迭代。',
       },
@@ -3522,9 +3831,82 @@ export class MasterAgentEngine {
 
     return {
       deliveredCommitSha,
+      deliveryBranch,
       hostedApp,
       detail: this.getSessionDetail(sessionId),
     };
+  }
+
+  private readonly mergingRepositories = new Set<string>();
+
+  async mergeDeliveredSession(sessionId: string) {
+    const detail = this.getSessionDetail(sessionId);
+    const {candidate, ship} = this.requireCurrentShip(detail);
+    const registered = await this.registeredTaskRepository(detail.session);
+    const root = registered.repositoryRoot;
+    if (
+      root !== candidate.repositoryRoot ||
+      registered.verifyCommand !== candidate.verifyCommand
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'The repository registration changed after verification',
+        409,
+      );
+    }
+    const reviewWorktree = this.worktrees.resolveInside(
+      this.worktreesRoot,
+      `delivery-${sessionId}-${ship.id}`,
+    );
+    if (
+      ship.verdict !== 'passed' ||
+      !detail.hostedApps.some(
+        app =>
+          app.workspacePath === reviewWorktree &&
+          app.commitSha === candidate.commit,
+      )
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Generate the current delivery before merging',
+        409,
+      );
+    }
+    const commonDirectory = await this.taskGit.commonDirectory(root);
+    if (this.mergingRepositories.has(commonDirectory)) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Another merge is in progress for this repository',
+        409,
+      );
+    }
+    this.mergingRepositories.add(commonDirectory);
+    try {
+      const current = this.requireCurrentShip(this.getSessionDetail(sessionId));
+      if (current.ship.id !== ship.id || current.ship.verdict !== 'passed') {
+        throw new ForgeError(
+          'CONFLICT',
+          'The reviewed candidate changed before merge',
+          409,
+        );
+      }
+      if (await this.taskGit.merge(candidate)) {
+        const message = this.store.v4.appendMessage({
+          sessionId,
+          role: 'master',
+          agentKernel: 'master',
+          kind: 'text',
+          content: `已将工作区快进到交付提交 \`${candidate.commit.slice(0, 10)}\`。`,
+        });
+        this.publish({type: 'v4.message.added', sessionId, message});
+      }
+      return {
+        mergedCommitSha: candidate.commit,
+        detail: this.getSessionDetail(sessionId),
+      };
+    } finally {
+      this.mergingRepositories.delete(commonDirectory);
+    }
   }
 
   listHostedApps(): HostedAppCard[] {
@@ -3547,7 +3929,7 @@ export class MasterAgentEngine {
       const prevSession = this.store.v4.getSession(existing.sessionId);
       const nextTerm = (prevSession?.term ?? 1) + 1;
       const forkedDetail = await this.onboardFolder({
-        folderPath: existing.workspacePath,
+        folderPath: prevSession?.workspacePath ?? existing.workspacePath,
         title: `${existing.name} (v${nextTerm} 迭代)`,
         mode: prevSession?.mode ?? 'team',
         executionMode: prevSession?.executionMode ?? 'auto',

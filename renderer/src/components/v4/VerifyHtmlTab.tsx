@@ -16,12 +16,14 @@ export interface VerifyHtmlTabProps {
   readonly language?: StudioLang;
   readonly selfApprovalBlockedMsg: string | null;
   readonly busy: boolean;
+  readonly deliveryReady: boolean;
   readonly onRunShip: (opts: {
     readonly reviewDepth: 'fast' | 'standard' | 'deep';
     readonly reviewerKernel: KernelId;
     readonly policyMode: 'shadow' | 'enforced';
   }) => Promise<void>;
   readonly onApproveAndDeliver: (reviewId: string) => Promise<void>;
+  readonly onMergeDelivery: () => Promise<void>;
   readonly onRejectAndPin: (reviewId: string, comment: string) => Promise<void>;
   readonly onSendFindingToTriage?: (finding: ShipReviewFinding) => void;
 }
@@ -33,8 +35,10 @@ export function VerifyHtmlTab({
   language = 'zh-CN',
   selfApprovalBlockedMsg,
   busy,
+  deliveryReady,
   onRunShip,
   onApproveAndDeliver,
+  onMergeDelivery,
   onRejectAndPin,
   onSendFindingToTriage,
 }: VerifyHtmlTabProps): ReactElement {
@@ -374,17 +378,32 @@ export function VerifyHtmlTab({
                   'Sandboxed Verification Walkthrough',
                 )}
               </span>
-              <button
-                type="button"
-                className="sd-btn is-primary"
-                disabled={busy}
-                onClick={() => void onApproveAndDeliver(latestShip.id)}
-              >
-                <CdsIcon name="Check" size="xs" />
-                <span>
-                  {t(language, '通过并合并交付', 'Approve & Deliver')}
-                </span>
-              </button>
+              {deliveryReady && latestShip.verdict === 'passed' ? (
+                <button
+                  type="button"
+                  className="sd-btn"
+                  disabled={busy}
+                  onClick={() => void onMergeDelivery()}
+                >
+                  {t(language, '合并到工作区', 'Merge into workspace')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="sd-btn is-primary"
+                  disabled={busy}
+                  onClick={() => void onApproveAndDeliver(latestShip.id)}
+                >
+                  <CdsIcon name="Check" size="xs" />
+                  <span>
+                    {t(
+                      language,
+                      '通过并生成交付提交',
+                      'Approve and create delivery',
+                    )}
+                  </span>
+                </button>
+              )}
             </div>
 
             <div
