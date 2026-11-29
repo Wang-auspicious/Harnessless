@@ -81,7 +81,8 @@ export type WorkspaceTabId =
   | 'tasks'
   | 'verify'
   | 'kernels'
-  | 'dag';
+  | 'dag'
+  | 'profile';
 
 export interface CollabMessageMeta {
   readonly collabId: string;
@@ -229,6 +230,34 @@ export interface SpecOpenPinRef {
   readonly status: ArtifactPinStatus;
 }
 
+export interface SpecBoundaryCase {
+  readonly id: string;
+  readonly trigger: string;
+  readonly expectedStatusOrError: string;
+  readonly invariant: string;
+}
+
+export interface NonFunctionalBudget {
+  readonly maxMemoryModel?: string;
+  readonly latencyP95Ms?: number;
+  readonly concurrencyTarget?: number;
+  readonly notes: readonly string[];
+}
+
+export interface UiStateTransition {
+  readonly viewName: string;
+  readonly state:
+    'empty' | 'loading' | 'error' | 'ready' | 'modal' | 'collapsed';
+  readonly trigger: string;
+  readonly expectedBehavior: string;
+}
+
+export interface SemanticAnchorContract {
+  readonly testId: string;
+  readonly role: string;
+  readonly purpose: string;
+}
+
 export interface SpecIRContract {
   readonly specId: string;
   readonly term: number;
@@ -240,6 +269,11 @@ export interface SpecIRContract {
   readonly modules: readonly SpecModuleContract[];
   readonly settledDecisions: readonly SpecSettledDecision[];
   readonly openPins: readonly SpecOpenPinRef[];
+  readonly boundaryErrorMatrix?: readonly SpecBoundaryCase[];
+  readonly nonFunctionalBudget?: NonFunctionalBudget;
+  readonly uiStateTransitions?: readonly UiStateTransition[];
+  readonly semanticAnchors?: readonly SemanticAnchorContract[];
+  readonly compileDiagnostics?: readonly string[];
   readonly revision: number;
 }
 
@@ -575,7 +609,9 @@ export type AgentRoleKey =
   | 'architect'
   | 'ui_prototyper'
   | 'engineer'
-  | 'reviewer';
+  | 'reviewer'
+  | 'human_teammate'
+  | 'custom';
 
 export interface ModelProfileRecord {
   readonly id: string;
@@ -661,7 +697,37 @@ export type PostAttachmentKind =
   | 'markdown_doc'
   | 'image'
   | 'video'
-  | 'decision_poll';
+  | 'decision_poll'
+  | 'link_preview'
+  | 'meeting_card'
+  | 'swarm_thread'
+  | 'tool_trace'
+  | 'prompt_suggestions'
+  | 'file';
+
+export interface SlackTraceSourceRef {
+  readonly label: string;
+  readonly targetTab?: WorkspaceTabId;
+  readonly blockId?: string;
+  readonly path?: string;
+}
+
+export interface SlackTraceStep {
+  readonly id: string;
+  readonly label: string;
+  readonly kind?: 'thinking' | 'search' | 'tool' | 'calendar' | 'doc';
+  readonly detail?: string;
+  readonly status?: 'running' | 'done';
+  readonly sources?: readonly SlackTraceSourceRef[];
+}
+
+export interface MeetingAttendeeRef {
+  readonly id: string;
+  readonly name: string;
+  readonly handle: string;
+  readonly avatarKey: string;
+  readonly role?: string;
+}
 
 export interface PostAttachment {
   readonly id: string;
@@ -672,6 +738,12 @@ export interface PostAttachment {
   readonly htmlContent?: string;
   readonly markdownContent?: string;
   readonly blockId?: string;
+  readonly mimeType?: string;
+  readonly fileSizeBytes?: number;
+  readonly fileName?: string;
+  readonly domain?: string;
+  readonly previewImageUrl?: string;
+  readonly durationLabel?: string;
   readonly pollOptions?: readonly {
     readonly id: string;
     readonly label: string;
@@ -680,6 +752,39 @@ export interface PostAttachment {
     readonly recommended?: boolean;
   }[];
   readonly selectedPollOptionId?: string;
+  readonly meetingTitle?: string;
+  readonly meetingTime?: string;
+  readonly meetingDuration?: string;
+  readonly meetingStatus?: 'live' | 'converged' | 'scheduled';
+  readonly attendees?: readonly MeetingAttendeeRef[];
+  readonly summaryPoints?: readonly string[];
+  readonly traceMode?: 'compact' | 'plan';
+  readonly traceStatus?: 'running' | 'done';
+  readonly traceSteps?: readonly SlackTraceStep[];
+  readonly promptLead?: string;
+  readonly promptChoices?: readonly string[];
+  readonly swarmThreadId?: string;
+  readonly swarmColor?: 'sage' | 'mist' | 'sand' | 'lavender';
+  readonly swarmPhase?: 'intake' | 'architecture' | 'implementation' | 'review';
+  readonly swarmStatus?:
+    'queued' | 'running' | 'awaiting_human' | 'done' | 'failed';
+  readonly swarmFileScope?: readonly string[];
+  readonly swarmGatePrompt?: string;
+}
+
+export interface WorkspaceGitInfo {
+  readonly workspacePath: string;
+  readonly isGitRepo: boolean;
+  readonly currentBranch: string;
+  readonly branches: readonly string[];
+  readonly recentFolders: readonly string[];
+}
+
+export interface UnfurledLinkMeta {
+  readonly url: string;
+  readonly domain: string;
+  readonly title: string;
+  readonly subtitle: string;
 }
 
 export interface PostReaction {
@@ -751,12 +856,37 @@ export type PrdSectionKey =
   | 'acceptance_criteria'
   | 'open_questions';
 
+export type DocCommentStatus = 'open' | 'resolved' | 'accepted' | 'dismissed';
+
+export interface DocCommentReply {
+  readonly id: string;
+  readonly authorName: string;
+  readonly authorKind: 'human' | 'agent';
+  readonly text: string;
+  readonly createdAt: string;
+}
+
 export interface DocBlockComment {
   readonly id: string;
   readonly authorName: string;
   readonly authorKind: 'human' | 'agent';
   readonly authorColor: string;
   readonly text: string;
+  readonly createdAt: string;
+  readonly anchorQuote?: string;
+  readonly suggestedReplacement?: string;
+  readonly status?: DocCommentStatus;
+  readonly queuedForSteering?: boolean;
+  readonly replies?: readonly DocCommentReply[];
+}
+
+export interface NestedCouncilReport {
+  readonly councilId: string;
+  readonly sessionId: string;
+  readonly rounds: number;
+  readonly participants: readonly string[];
+  readonly addedCommentsCount: number;
+  readonly summary: string;
   readonly createdAt: string;
 }
 

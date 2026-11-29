@@ -2,11 +2,28 @@
  * HTTP route handlers for `/api/v4/*` (SDLC-Studio v4 Master Agent Orchestration).
  */
 
+import {execFile} from 'node:child_process';
+import {existsSync} from 'node:fs';
 import type {IncomingMessage, ServerResponse} from 'node:http';
+import {resolve as resolvePath} from 'node:path';
+import {promisify} from 'node:util';
+import {
+  discoverLocalClis,
+  type LocalCliId,
+} from '../engines/local-cli-discovery.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
+import type {PtyTerminalHub} from './pty-hub.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
+  ApprovalStatus,
+  CommandActor,
+  CommandActorKind,
+  CommandBatchItem,
+  CommandDomain,
+} from '../shared/command-types.ts';
+import type {
   AgentBindingKind,
+  AgentRoleKey,
   ArtifactPinStatus,
   ArtifactSurfaceType,
   BoardSceneDoc,
@@ -34,6 +51,7 @@ export interface V4RouteHelpers {
     statusCode: number,
     payload: unknown,
   ) => void;
+  readonly ptyHub?: PtyTerminalHub;
 }
 
 const VALID_MODES: readonly MasterSessionMode[] = ['solo', 'team'];
@@ -42,6 +60,18 @@ const VALID_EXEC_MODES: readonly MasterExecutionMode[] = [
   'live',
   'local',
 ];
+const VALID_LANGS = ['en', 'zh-CN'] as const;
+
+function resolveRequestLanguage(
+  req: IncomingMessage,
+  body?: Record<string, unknown>,
+): 'en' | 'zh-CN' | undefined {
+  const fromBody = body ? optEnum(body, 'language', VALID_LANGS) : undefined;
+  if (fromBody) return fromBody;
+  const rawHeader = req.headers['x-forge-language'];
+  if (rawHeader === 'en' || rawHeader === 'zh-CN') return rawHeader;
+  return undefined;
+}
 const VALID_KERNELS: readonly KernelId[] = [
   'master',
   'claude-code',
@@ -87,6 +117,27 @@ function optEnum<T extends string>(
   return val as T;
 }
 
+const execFileAsync = promisify(execFile);
+
+async function runGitQuery(
+  cwd: string,
+  args: readonly string[],
+): Promise<string | null> {
+  if (!existsSync(cwd)) {
+    return null;
+  }
+  try {
+    const res = await execFileAsync('git', [...args], {
+      cwd,
+      timeout: 3000,
+      windowsHide: true,
+    });
+    return res.stdout.trim();
+  } catch {
+    return null;
+  }
+}
+
 export async function handleV4Route(
   req: IncomingMessage,
   res: ServerResponse,
@@ -104,6 +155,73 @@ export async function handleV4Route(
       error: 'MasterAgentEngine is not configured on this runtime.',
       message: 'MasterAgentEngine is not configured on this runtime.',
     });
+    return true;
+  }
+
+  // Official Local CLI Auto-Discovery (zero reverse-proxy, zero manual key config)
+  if (req.method === 'GET' && path === '/api/v4/cli/detected') {
+    const refresh = url.searchParams.get('refresh') === '1';
+    helpers.sendJson(res, 200, discoverLocalClis(refresh));
+    return true;
+  }
+
+  // Real Native ConPTY / PTY Terminal Management
+  if (req.method === 'GET' && path === '/api/v4/terminals') {
+    helpers.sendJson(res, 200, {
+      terminals: helpers.ptyHub?.listTerminals() ?? [],
+    });
+    return true;
+  }
+
+  if (req.method === 'POST' && path === '/api/v4/terminals') {
+    if (!helpers.ptyHub) {
+      helpers.sendJson(res, 503, {
+        code: 'PTY_UNAVAILABLE',
+        message: 'Native PTY terminal hub is not enabled.',
+      });
+      return true;
+    }
+    const body = asRecord(await helpers.readJsonBody(req));
+    const cliIdRaw = optString(body, 'cliId') ?? 'shell';
+    const validCliIds: readonly (LocalCliId | 'shell')[] = [
+      'agy',
+      'codex',
+      'pi',
+      'claude',
+      'gemini',
+      'cursor',
+      'opencode',
+      'kimi',
+      'hermes',
+      'shell',
+    ];
+    if (!validCliIds.includes(cliIdRaw as LocalCliId | 'shell')) {
+      helpers.sendJson(res, 400, {
+        code: 'VALIDATION_ERROR',
+        message: `Unsupported cliId "${cliIdRaw}"`,
+      });
+      return true;
+    }
+    const terminal = await helpers.ptyHub.createTerminal({
+      cliId: cliIdRaw as LocalCliId | 'shell',
+      title: optString(body, 'title'),
+      model: optString(body, 'model'),
+      initialPrompt: optString(body, 'initialPrompt'),
+      cwd: optString(body, 'cwd'),
+      sessionId: optString(body, 'sessionId') ?? null,
+      threadId: optString(body, 'threadId') ?? null,
+      cols: typeof body['cols'] === 'number' ? body['cols'] : undefined,
+      rows: typeof body['rows'] === 'number' ? body['rows'] : undefined,
+    });
+    helpers.sendJson(res, 201, {terminal});
+    return true;
+  }
+
+  const termDeleteMatch = /^\/api\/v4\/terminals\/([^/]+)$/.exec(path);
+  if (req.method === 'DELETE' && termDeleteMatch) {
+    const termId = decodeURIComponent(termDeleteMatch[1]!);
+    const killed = helpers.ptyHub?.killTerminal(termId) ?? false;
+    helpers.sendJson(res, 200, {deleted: killed, id: termId});
     return true;
   }
 
@@ -126,11 +244,13 @@ export async function handleV4Route(
     const title = optString(body, 'title', '', 200) || undefined;
     const mode = optEnum(body, 'mode', VALID_MODES);
     const executionMode = optEnum(body, 'executionMode', VALID_EXEC_MODES);
+    const language = resolveRequestLanguage(req, body);
     const detail = await master.onboardFolder({
       folderPath,
       title,
       mode,
       executionMode,
+      language,
     });
     helpers.sendJson(res, 201, detail);
     return true;
@@ -143,13 +263,139 @@ export async function handleV4Route(
         ? (raw as Record<string, unknown>)
         : {};
     const mode = optEnum(body, 'mode', VALID_MODES);
-    const detail = await master.createDemoRun({mode});
+    const language = resolveRequestLanguage(req, body);
+    const detail = await master.createDemoRun({mode, language});
     helpers.sendJson(res, 201, detail);
     return true;
   }
 
   if (method === 'GET' && path === '/api/v4/sessions') {
     helpers.sendJson(res, 200, {sessions: master.listSessions()});
+    return true;
+  }
+
+  if (method === 'GET' && path === '/api/v4/workspace/git-info') {
+    const rawPath = url.searchParams.get('path') ?? '.';
+    const targetPath = resolvePath(rawPath);
+    const headBranch = await runGitQuery(targetPath, [
+      'rev-parse',
+      '--abbrev-ref',
+      'HEAD',
+    ]);
+    const branchListRaw = headBranch
+      ? await runGitQuery(targetPath, ['branch', '--format=%(refname:short)'])
+      : null;
+    const branches = branchListRaw
+      ? branchListRaw
+          .split(/\r?\n/)
+          .map(b => b.trim())
+          .filter(Boolean)
+      : [];
+    const seen = new Set<string>();
+    const recentFolders: string[] = [];
+    for (const s of master.listSessions()) {
+      const wp = s.workspacePath?.trim();
+      if (wp && wp !== '.' && !seen.has(wp)) {
+        seen.add(wp);
+        recentFolders.push(wp);
+        if (recentFolders.length >= 8) break;
+      }
+    }
+    helpers.sendJson(res, 200, {
+      workspacePath: targetPath,
+      isGitRepo: Boolean(headBranch),
+      currentBranch: headBranch ?? 'main',
+      branches: branches.length > 0 ? branches : ['main'],
+      recentFolders,
+    });
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/workspace/checkout-branch') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const folderPath = resolvePath(reqString(body, 'folderPath', 1024));
+    const branch = reqString(body, 'branch', 120).trim();
+    if (
+      branch.startsWith('-') ||
+      !/^[A-Za-z0-9._/-]{1,120}$/.test(branch) ||
+      !existsSync(folderPath)
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid branch or folder path',
+        400,
+      );
+    }
+    try {
+      await execFileAsync('git', ['checkout', branch], {
+        cwd: folderPath,
+        timeout: 4000,
+        windowsHide: true,
+      });
+    } catch (err) {
+      throw new ForgeError(
+        'CONFLICT',
+        err instanceof Error ? err.message : 'Git checkout failed',
+        409,
+      );
+    }
+    helpers.sendJson(res, 200, {ok: true, currentBranch: branch});
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/posts/unfurl') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const rawUrl = reqString(body, 'url', 2048).trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid URL', 400);
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Only http/https URLs are supported',
+        400,
+      );
+    }
+    const domain = parsedUrl.hostname.replace(/^www\./i, '');
+    let title = `${domain}${parsedUrl.pathname === '/' ? '' : parsedUrl.pathname}`;
+    let subtitle = rawUrl;
+    try {
+      const resp = await fetch(parsedUrl.toString(), {
+        signal: AbortSignal.timeout(2200),
+        headers: {'User-Agent': 'SDLC-Studio/5.0'},
+      });
+      if (
+        resp.ok &&
+        (resp.headers.get('content-type') ?? '').includes('text/html')
+      ) {
+        const html = (await resp.text()).slice(0, 64_000);
+        const titleMatch = /<title[^>]*>([^<]{1,180})<\/title>/i.exec(html);
+        const descMatch =
+          /<meta[^>]+name=["']description["'][^>]+content=["']([^"']{1,240})["']/i.exec(
+            html,
+          ) ??
+          /<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']{1,240})["']/i.exec(
+            html,
+          );
+        if (titleMatch?.[1]) {
+          title = titleMatch[1].trim();
+        }
+        if (descMatch?.[1]) {
+          subtitle = descMatch[1].trim();
+        }
+      }
+    } catch {
+      // Graceful offline fallback using parsed URL host & path
+    }
+    helpers.sendJson(res, 200, {
+      url: parsedUrl.toString(),
+      domain,
+      title,
+      subtitle,
+    });
     return true;
   }
 
@@ -317,6 +563,7 @@ export async function handleV4Route(
     const detail = await master.handleTurn(sessionId, text, {
       targetKernel,
       executionMode,
+      language: resolveRequestLanguage(req, body),
       action,
     });
     helpers.sendJson(res, 200, detail);
@@ -757,6 +1004,81 @@ export async function handleV4Route(
     return true;
   }
 
+  if (method === 'POST' && path === '/api/v4/agents') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const displayName = reqString(body, 'displayName', 80);
+    const roleKey = optEnum(body, 'roleKey', [
+      'coordinator',
+      'pm_analyst',
+      'architect',
+      'ui_prototyper',
+      'engineer',
+      'reviewer',
+      'human_teammate',
+      'custom',
+    ] as const) as AgentRoleKey | undefined;
+    const bindingKind = optEnum(body, 'bindingKind', [
+      'provider_model',
+      'routing_group',
+      'cli_harness',
+    ] as const) as AgentBindingKind | undefined;
+    const harnessId = optEnum(body, 'harnessId', VALID_KERNELS);
+    const agent = master.gateway.createAgentPersona({
+      displayName,
+      handle: optString(body, 'handle', '', 40) || undefined,
+      roleKey,
+      avatarKey: optString(body, 'avatarKey', '', 40) || undefined,
+      accentColor: optString(body, 'accentColor', '', 24) || undefined,
+      bindingKind,
+      providerId:
+        body['providerId'] === null
+          ? null
+          : optString(body, 'providerId', '', 80) || undefined,
+      modelId:
+        body['modelId'] === null
+          ? null
+          : optString(body, 'modelId', '', 120) || undefined,
+      routingGroupId:
+        body['routingGroupId'] === null
+          ? null
+          : optString(body, 'routingGroupId', '', 80) || undefined,
+      harnessId: body['harnessId'] === null ? null : harnessId,
+      systemPrompt: optString(body, 'systemPrompt', '', 2000) || undefined,
+    });
+    helpers.sendJson(res, 201, {
+      agent,
+      gateway: master.gateway.getSnapshot(),
+    });
+    return true;
+  }
+
+  const agentDeleteMatch = /^\/api\/v4\/agents\/([^/]+)$/.exec(path);
+  if (method === 'DELETE' && agentDeleteMatch) {
+    master.gateway.deleteAgentPersona(decodeURIComponent(agentDeleteMatch[1]!));
+    helpers.sendJson(res, 200, {
+      ok: true,
+      gateway: master.gateway.getSnapshot(),
+    });
+    return true;
+  }
+
+  const channelCreateMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/channels$/.exec(path);
+  if (method === 'POST' && channelCreateMatch) {
+    const sessionId = decodeURIComponent(channelCreateMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const channel = master.collab.createChannel(sessionId, {
+      title: reqString(body, 'title', 60),
+      slug: optString(body, 'slug', '', 40) || undefined,
+      description: optString(body, 'description', '', 200) || undefined,
+    });
+    helpers.sendJson(res, 201, {
+      channel,
+      detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
   const agentMatch = /^\/api\/v4\/agents\/([^/]+)$/.exec(path);
   if (method === 'PATCH' && agentMatch) {
     const body = asRecord(await helpers.readJsonBody(req));
@@ -869,6 +1191,7 @@ export async function handleV4Route(
         attachments: Array.isArray(body['attachments'])
           ? (body['attachments'] as readonly PostAttachment[])
           : undefined,
+        language: resolveRequestLanguage(req, body),
       });
       helpers.sendJson(res, 201, {
         ...resData,
@@ -957,7 +1280,13 @@ export async function handleV4Route(
     /^\/api\/v4\/sessions\/([^/]+)\/collab\/unread\/drain$/.exec(path);
   if (method === 'POST' && unreadDrainMatch) {
     const sessionId = decodeURIComponent(unreadDrainMatch[1]!);
-    const processed = await master.collab.drainUnreadQueue(sessionId);
+    const body = asRecord(await helpers.readJsonBody(req).catch(() => ({})));
+    const reqLang = resolveRequestLanguage(req, body);
+    const processed = await master.collab.drainUnreadQueue(
+      sessionId,
+      undefined,
+      reqLang ? reqLang === 'en' : undefined,
+    );
     helpers.sendJson(res, 200, {
       processed,
       detail: master.getSessionDetail(sessionId),
@@ -1056,9 +1385,103 @@ export async function handleV4Route(
       text: reqString(body, 'text', 2000),
       authorName: optString(body, 'authorName', '', 80) || undefined,
       channelId: optString(body, 'channelId', '', 120) || undefined,
+      anchorQuote: optString(body, 'anchorQuote', '', 1000) || undefined,
+      suggestedReplacement:
+        optString(body, 'suggestedReplacement', '', 4000) || undefined,
+      queuedForSteering:
+        typeof body['queuedForSteering'] === 'boolean'
+          ? body['queuedForSteering']
+          : undefined,
+      language: resolveRequestLanguage(req, body),
     });
     helpers.sendJson(res, 201, {
       doc,
+      detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
+  const docCommentActionMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/blocks\/([^/]+)\/comments\/([^/]+)$/.exec(
+      path,
+    );
+  if (method === 'PATCH' && docCommentActionMatch) {
+    const sessionId = decodeURIComponent(docCommentActionMatch[1]!);
+    const blockId = decodeURIComponent(docCommentActionMatch[2]!);
+    const commentId = decodeURIComponent(docCommentActionMatch[3]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const action = optEnum(body, 'action', [
+      'resolve',
+      'reopen',
+      'accept',
+      'dismiss',
+      'reply',
+      'toggle_queue',
+    ] as const);
+    if (!action) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Valid comment action is required',
+        400,
+      );
+    }
+    const doc = master.collab.updateDocBlockComment(
+      sessionId,
+      blockId,
+      commentId,
+      {
+        action,
+        replyText: optString(body, 'replyText', '', 2000) || undefined,
+        authorName: optString(body, 'authorName', '', 80) || undefined,
+        language: resolveRequestLanguage(req, body),
+      },
+    );
+    helpers.sendJson(res, 200, {
+      doc,
+      detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
+  const docApplyCommentsMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/apply-comments$/.exec(path);
+  if (method === 'POST' && docApplyCommentsMatch) {
+    const sessionId = decodeURIComponent(docApplyCommentsMatch[1]!);
+    const raw = await helpers.readJsonBody(req);
+    const body =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const commentIds = Array.isArray(body['commentIds'])
+      ? body['commentIds'].filter((x): x is string => typeof x === 'string')
+      : undefined;
+    const out = await master.collab.applyQueuedDocComments(sessionId, {
+      prompt: optString(body, 'prompt', '', 4000) || undefined,
+      commentIds,
+      language: resolveRequestLanguage(req, body),
+    });
+    helpers.sendJson(res, 200, {
+      ...out,
+      detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
+  const docCouncilMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/council-review$/.exec(path);
+  if (method === 'POST' && docCouncilMatch) {
+    const sessionId = decodeURIComponent(docCouncilMatch[1]!);
+    const raw = await helpers.readJsonBody(req);
+    const body =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, unknown>)
+        : {};
+    const out = await master.collab.runNestedReviewCouncil(sessionId, {
+      focusBlockId: optString(body, 'focusBlockId', '', 120) || undefined,
+      language: resolveRequestLanguage(req, body),
+    });
+    helpers.sendJson(res, 200, {
+      ...out,
       detail: master.getSessionDetail(sessionId),
     });
     return true;
@@ -1072,6 +1495,383 @@ export async function handleV4Route(
     helpers.sendJson(res, 200, {
       ...out,
       detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
+  // --------------------------------------------------------------------------
+  // Unified Typed Command Registry, Progressive Disclosure & Upstream Packets
+  // --------------------------------------------------------------------------
+  if (method === 'GET' && path === '/api/v4/commands/catalog') {
+    const q = url.searchParams.get('q') ?? '';
+    const domainRaw = url.searchParams.get('domain');
+    const actorKindRaw = url.searchParams.get('actorKind');
+    const limitRaw = url.searchParams.get('limit');
+    const actorKind: CommandActorKind =
+      actorKindRaw === 'agent' || actorKindRaw === 'system'
+        ? actorKindRaw
+        : 'human';
+    const domain = domainRaw ? (domainRaw as CommandDomain) : undefined;
+    const limit = limitRaw ? Number.parseInt(limitRaw, 10) : undefined;
+    const entries = master.commands.registry.searchCatalog(q, {
+      actorKind,
+      domain,
+      limit: Number.isFinite(limit) ? limit : undefined,
+    });
+    helpers.sendJson(res, 200, {entries});
+    return true;
+  }
+
+  if (method === 'GET' && path === '/api/v4/commands/bundle') {
+    const role = url.searchParams.get('role') ?? 'master';
+    const maxRaw = url.searchParams.get('maxHotTools');
+    const maxHotTools = maxRaw ? Number.parseInt(maxRaw, 10) : undefined;
+    const bundle = master.commands.registry.buildAgentToolBundle(role, {
+      maxHotTools: Number.isFinite(maxHotTools) ? maxHotTools : undefined,
+    });
+    helpers.sendJson(res, 200, {bundle});
+    return true;
+  }
+
+  const cmdDispatchMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/commands\/dispatch$/.exec(path);
+  if (method === 'POST' && cmdDispatchMatch) {
+    const sessionId = decodeURIComponent(cmdDispatchMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const commandId = reqString(body, 'commandId', 160);
+    const argsRaw = body['args'];
+    const args =
+      argsRaw && typeof argsRaw === 'object' && !Array.isArray(argsRaw)
+        ? (argsRaw as Record<string, unknown>)
+        : {};
+    const actorRaw = body['actor'];
+    let actor: CommandActor = {id: 'human', kind: 'human', name: 'Human Lead'};
+    if (actorRaw && typeof actorRaw === 'object' && !Array.isArray(actorRaw)) {
+      const a = actorRaw as Record<string, unknown>;
+      const kind: CommandActorKind =
+        a['kind'] === 'agent' || a['kind'] === 'system' ? a['kind'] : 'human';
+      actor = {
+        id: typeof a['id'] === 'string' && a['id'] ? a['id'] : kind,
+        kind,
+        ...(typeof a['name'] === 'string' ? {name: a['name']} : {}),
+        ...(typeof a['role'] === 'string' ? {role: a['role']} : {}),
+      };
+    }
+    const expectedRevision =
+      typeof body['expectedRevision'] === 'number' &&
+      Number.isFinite(body['expectedRevision'])
+        ? body['expectedRevision']
+        : undefined;
+    const result = await master.commands.registry.dispatch({
+      sessionId,
+      commandId,
+      args,
+      actor,
+      threadId: optString(body, 'threadId', '', 120) || undefined,
+      expectedRevision,
+      idempotencyKey: optString(body, 'idempotencyKey', '', 200) || undefined,
+      confirmed:
+        typeof body['confirmed'] === 'boolean' ? body['confirmed'] : undefined,
+    });
+    if (result.status === 'pending_approval') {
+      helpers.sendJson(res, 202, result);
+      return true;
+    }
+    if (result.status === 'rejected') {
+      const status =
+        result.errorCode === 'FORBIDDEN_ACTOR_SCOPE'
+          ? 403
+          : result.errorCode === 'CONFLICT_STALE_REVISION' ||
+              result.errorCode === 'IDEMPOTENCY_CONFLICT'
+            ? 409
+            : result.errorCode === 'UNKNOWN_COMMAND' ||
+                result.errorCode === 'NOT_FOUND'
+              ? 404
+              : 400;
+      helpers.sendJson(res, status, result);
+      return true;
+    }
+    helpers.sendJson(res, 200, result);
+    return true;
+  }
+
+  const cmdBatchMatch = /^\/api\/v4\/sessions\/([^/]+)\/commands\/batch$/.exec(
+    path,
+  );
+  if (method === 'POST' && cmdBatchMatch) {
+    const sessionId = decodeURIComponent(cmdBatchMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const commandsRaw = body['commands'];
+    if (!Array.isArray(commandsRaw)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Field "commands" must be an array',
+        400,
+      );
+    }
+    const items: CommandBatchItem[] = commandsRaw.map((entry, idx) => {
+      const item = asRecord(entry, `commands[${idx}]`);
+      const argsRaw = item['args'];
+      return {
+        commandId: reqString(item, 'commandId', 160),
+        args:
+          argsRaw && typeof argsRaw === 'object' && !Array.isArray(argsRaw)
+            ? (argsRaw as Record<string, unknown>)
+            : {},
+        ...(typeof item['expectedRevision'] === 'number'
+          ? {expectedRevision: item['expectedRevision']}
+          : {}),
+        ...(typeof item['idempotencyKey'] === 'string'
+          ? {idempotencyKey: item['idempotencyKey']}
+          : {}),
+      };
+    });
+    const actorRaw = body['actor'];
+    let actor: CommandActor = {id: 'human', kind: 'human', name: 'Human Lead'};
+    if (actorRaw && typeof actorRaw === 'object' && !Array.isArray(actorRaw)) {
+      const a = actorRaw as Record<string, unknown>;
+      const kind: CommandActorKind =
+        a['kind'] === 'agent' || a['kind'] === 'system' ? a['kind'] : 'human';
+      actor = {
+        id: typeof a['id'] === 'string' && a['id'] ? a['id'] : kind,
+        kind,
+        ...(typeof a['name'] === 'string' ? {name: a['name']} : {}),
+        ...(typeof a['role'] === 'string' ? {role: a['role']} : {}),
+      };
+    }
+    const out = await master.commands.registry.dispatchBatch({
+      sessionId,
+      actor,
+      threadId: optString(body, 'threadId', '', 120) || undefined,
+      commands: items,
+    });
+    helpers.sendJson(res, out.status === 'executed' ? 200 : 400, out);
+    return true;
+  }
+
+  const cmdUndoMatch = /^\/api\/v4\/sessions\/([^/]+)\/commands\/undo$/.exec(
+    path,
+  );
+  if (method === 'POST' && cmdUndoMatch) {
+    const sessionId = decodeURIComponent(cmdUndoMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const executionId = reqString(body, 'executionId', 120);
+    const out = await master.commands.registry.undo({
+      sessionId,
+      executionId,
+      actor: {id: 'human', kind: 'human', name: 'Human Lead'},
+    });
+    helpers.sendJson(res, 200, out);
+    return true;
+  }
+
+  const cmdApprovalsMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/commands\/approvals$/.exec(path);
+  if (method === 'GET' && cmdApprovalsMatch) {
+    const sessionId = decodeURIComponent(cmdApprovalsMatch[1]!);
+    const statusRaw = url.searchParams.get('status') as ApprovalStatus | null;
+    const approvals = master.commands.registry.listApprovals(
+      sessionId,
+      statusRaw ?? undefined,
+    );
+    helpers.sendJson(res, 200, {approvals});
+    return true;
+  }
+
+  const cmdApprovalActionMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/commands\/approvals\/([^/]+)$/.exec(path);
+  if (method === 'POST' && cmdApprovalActionMatch) {
+    const sessionId = decodeURIComponent(cmdApprovalActionMatch[1]!);
+    const approvalId = decodeURIComponent(cmdApprovalActionMatch[2]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const action = optEnum(body, 'action', ['approve', 'reject'] as const);
+    if (!action) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Valid approval action ("approve" | "reject") is required',
+        400,
+      );
+    }
+    const actorRaw = body['actor'];
+    let actor: CommandActor = {id: 'human', kind: 'human', name: 'Human Lead'};
+    if (actorRaw && typeof actorRaw === 'object' && !Array.isArray(actorRaw)) {
+      const a = actorRaw as Record<string, unknown>;
+      const kind: CommandActorKind =
+        a['kind'] === 'agent' || a['kind'] === 'system' ? a['kind'] : 'human';
+      actor = {
+        id: typeof a['id'] === 'string' && a['id'] ? a['id'] : kind,
+        kind,
+      };
+    }
+    const out = await master.commands.registry.resolveApproval({
+      sessionId,
+      approvalId,
+      action,
+      actor,
+      note: optString(body, 'note', '', 1000) || undefined,
+    });
+    helpers.sendJson(res, 200, out);
+    return true;
+  }
+
+  const cmdAuditMatch = /^\/api\/v4\/sessions\/([^/]+)\/commands\/audit$/.exec(
+    path,
+  );
+  if (method === 'GET' && cmdAuditMatch) {
+    const sessionId = decodeURIComponent(cmdAuditMatch[1]!);
+    const limitRaw = url.searchParams.get('limit');
+    const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 50;
+    const audit = master.commands.registry.listAudit(
+      sessionId,
+      Number.isFinite(limit) ? limit : 50,
+    );
+    helpers.sendJson(res, 200, {audit});
+    return true;
+  }
+
+  const packetsMatch = /^\/api\/v4\/sessions\/([^/]+)\/packets$/.exec(path);
+  if (method === 'GET' && packetsMatch) {
+    const sessionId = decodeURIComponent(packetsMatch[1]!);
+    helpers.sendJson(res, 200, {
+      packets: master.commands.listPackets(sessionId),
+    });
+    return true;
+  }
+
+  const decisionsMatch = /^\/api\/v4\/sessions\/([^/]+)\/decisions$/.exec(path);
+  if (method === 'GET' && decisionsMatch) {
+    const sessionId = decodeURIComponent(decisionsMatch[1]!);
+    const packetId = url.searchParams.get('packetId') ?? undefined;
+    helpers.sendJson(res, 200, {
+      decisions: master.commands.listDecisions(sessionId, packetId),
+    });
+    return true;
+  }
+
+  const swarmMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm$/.exec(path);
+  if (method === 'GET' && swarmMatch) {
+    const sessionId = decodeURIComponent(swarmMatch[1]!);
+    helpers.sendJson(res, 200, master.swarm.getSnapshot(sessionId));
+    return true;
+  }
+
+  const swarmDispatchMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/dispatch$/.exec(path);
+  if (method === 'POST' && swarmDispatchMatch) {
+    const sessionId = decodeURIComponent(swarmDispatchMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const rawThreads = Array.isArray(body['threads'])
+      ? (body['threads'] as Record<string, unknown>[])
+      : [];
+    const specs = rawThreads.map(item => ({
+      title: optString(item, 'title', 'Module Thread', 120),
+      goal: optString(item, 'goal', 'Execute module task', 2000),
+      phaseId: optString(item, 'phaseId', 'implementation', 32) as
+        'intake' | 'architecture' | 'implementation' | 'review',
+      fileScope: Array.isArray(item['fileScope'])
+        ? (item['fileScope'] as unknown[])
+            .filter((x): x is string => typeof x === 'string')
+            .slice(0, 16)
+        : [],
+      colorToken: (['sage', 'mist', 'sand', 'lavender'].includes(
+        optString(item, 'colorToken', '', 16),
+      )
+        ? optString(item, 'colorToken', '', 16)
+        : undefined) as 'sage' | 'mist' | 'sand' | 'lavender' | undefined,
+      requiresHumanGate: Boolean(item['requiresHumanGate']),
+      humanGatePrompt: optString(item, 'humanGatePrompt', '', 600) || undefined,
+    }));
+    const isEn =
+      optString(body, 'language', '', 16) === 'en' ||
+      req.headers['x-forge-language'] === 'en';
+    const threads = await master.swarm.dispatchParallelThreads(
+      sessionId,
+      specs,
+      {
+        isEn,
+        channelId: optString(body, 'channelId', '', 120) || undefined,
+      },
+    );
+    helpers.sendJson(res, 200, {
+      threads,
+      snapshot: master.swarm.getSnapshot(sessionId),
+    });
+    return true;
+  }
+
+  const swarmResumeMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/resume$/.exec(
+      path,
+    );
+  if (method === 'POST' && swarmResumeMatch) {
+    const sessionId = decodeURIComponent(swarmResumeMatch[1]!);
+    const threadId = decodeURIComponent(swarmResumeMatch[2]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const decision =
+      optString(body, 'decision', 'approve', 16) === 'reject'
+        ? 'reject'
+        : 'approve';
+    const isEn =
+      optString(body, 'language', '', 16) === 'en' ||
+      req.headers['x-forge-language'] === 'en';
+    const thread = await master.swarm.resumeThread({
+      threadId,
+      decision,
+      note: optString(body, 'note', '', 1000) || undefined,
+      isEn,
+    });
+    helpers.sendJson(res, 200, {
+      thread,
+      snapshot: master.swarm.getSnapshot(sessionId),
+    });
+    return true;
+  }
+
+  const swarmPhaseMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm\/phase$/.exec(
+    path,
+  );
+  if (method === 'POST' && swarmPhaseMatch) {
+    const sessionId = decodeURIComponent(swarmPhaseMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const rawPhase = optString(body, 'phaseId', 'architecture', 32);
+    const phaseId = (
+      ['intake', 'architecture', 'implementation', 'review'].includes(rawPhase)
+        ? rawPhase
+        : 'architecture'
+    ) as 'intake' | 'architecture' | 'implementation' | 'review';
+    master.swarm.setActivePhase(sessionId, phaseId);
+    helpers.sendJson(res, 200, master.swarm.getSnapshot(sessionId));
+    return true;
+  }
+
+  const swarmBbMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm\/blackboard$/.exec(
+    path,
+  );
+  if (method === 'POST' && swarmBbMatch) {
+    const sessionId = decodeURIComponent(swarmBbMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const rawScope = optString(body, 'scope', 'decision_ledger', 32);
+    const scope = (
+      ['decision_ledger', 'module_contract', 'thread_local'].includes(rawScope)
+        ? rawScope
+        : 'decision_ledger'
+    ) as 'decision_ledger' | 'module_contract' | 'thread_local';
+    const expectedVersion =
+      typeof body['expectedVersion'] === 'number'
+        ? body['expectedVersion']
+        : undefined;
+    const entry = master.swarm.writeBlackboard({
+      sessionId,
+      scope,
+      threadId: optString(body, 'threadId', '', 120) || null,
+      key: reqString(body, 'key', 120),
+      value: reqString(body, 'value', 4000),
+      updatedBy: optString(body, 'updatedBy', 'human', 120),
+      expectedVersion,
+    });
+    helpers.sendJson(res, 200, {
+      entry,
+      snapshot: master.swarm.getSnapshot(sessionId),
     });
     return true;
   }

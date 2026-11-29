@@ -2,11 +2,20 @@ import {useState, type ReactElement} from 'react';
 import type {DashboardSummaryPayload} from '../../api/v4-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import type {PrdSectionKey} from '../../api/v4-types.ts';
+import {
+  localizeAgentName,
+  localizeResolvedModelLabel,
+  localizeSectionTitle,
+  t,
+  type StudioLang,
+} from './studioLocale.ts';
 
 export interface AgentDashboardViewProps {
   readonly dashboard: DashboardSummaryPayload | null;
   readonly activeSessionId: string | null;
   readonly theme: 'light' | 'dark';
+  readonly language?: StudioLang;
   readonly busy: boolean;
   readonly onRefresh: () => Promise<void>;
   readonly onDrainUnread: (sessionId: string) => Promise<void>;
@@ -25,6 +34,7 @@ export function AgentDashboardView({
   dashboard,
   activeSessionId,
   theme,
+  language = 'zh-CN',
   busy,
   onRefresh,
   onDrainUnread,
@@ -35,23 +45,34 @@ export function AgentDashboardView({
   onBackToChat,
 }: AgentDashboardViewProps): ReactElement {
   const [schAgentId, setSchAgentId] = useState('agent-pm');
-  const [schInterval, setSchInterval] = useState('每 2 小时');
-  const [schPrompt, setSchPrompt] = useState(
-    '巡检当前 PRD 未关闭评论与需求冲突并汇报收敛建议',
+  const [schInterval, setSchInterval] = useState('');
+  const [schPrompt, setSchPrompt] = useState('');
+
+  const defaultInterval = t(language, '每 2 小时', 'Every 2h');
+  const defaultPrompt = t(
+    language,
+    '巡检当前 Design Doc 未关闭批注与边界冲突并汇总收敛建议',
+    'Scan open Design Doc comments & spec gaps and post a convergence check',
   );
 
   return (
     <section
       className="sd-library-page"
       data-testid="v4-view-dashboard"
-      aria-label="Agent collaboration dashboard"
+      aria-label="Agent orchestration dashboard"
     >
       <div className="sd-library-inner">
         <header className="sd-library-header">
           <div>
-            <h1>智能体协同调度台</h1>
+            <h1>
+              {t(language, '多智能体协同指挥台', 'Multi-Agent Orchestrator')}
+            </h1>
             <p className="sd-triage-subtitle">
-              实时观测每位团队角色所绑定的模型/路由、未读消息唤醒队列与定时巡检任务
+              {t(
+                language,
+                '实时观测每位团队角色所绑定的模型/路由、未读消息唤醒队列与定时巡检任务',
+                'Live status of specialist model bindings, pending unread mentions, scheduled checks, and Design Doc revisions',
+              )}
             </p>
           </div>
           <div className="sd-toolbar-row">
@@ -60,7 +81,7 @@ export function AgentDashboardView({
               className="sd-btn"
               onClick={() => onOpenSettings('models')}
             >
-              配置模型与绑定
+              {t(language, '配置模型与绑定', 'Configure models & roles')}
             </button>
             <button
               type="button"
@@ -69,14 +90,14 @@ export function AgentDashboardView({
               onClick={() => void onRefresh()}
             >
               <CdsIcon name="Reload" size="xs" />
-              <span>刷新状态</span>
+              <span>{t(language, '刷新状态', 'Refresh')}</span>
             </button>
             <button
               type="button"
               className="sd-btn is-primary"
               onClick={onBackToChat}
             >
-              返回协作工作区
+              {t(language, '返回协同工作区', 'Back to Workspace')}
             </button>
           </div>
         </header>
@@ -98,7 +119,7 @@ export function AgentDashboardView({
                     size={18}
                     framed
                   />
-                  <strong>{agent.displayName}</strong>
+                  <strong>{localizeAgentName(agent, language)}</strong>
                   <span style={{fontSize: 11.5, color: 'var(--mp-text-muted)'}}>
                     @{agent.handle}
                   </span>
@@ -107,22 +128,44 @@ export function AgentDashboardView({
                   className={`sd-pill ${agent.state === 'working' ? 'is-success' : ''}`}
                 >
                   {agent.state === 'working'
-                    ? '运行中'
+                    ? t(language, '运行中', 'Working')
                     : agent.state === 'queued'
-                      ? `${agent.unreadCount} 待处理`
-                      : '待命'}
+                      ? t(
+                          language,
+                          `${agent.unreadCount} 待处理`,
+                          `${agent.unreadCount} queued`,
+                        )
+                      : t(language, '待命', 'Idle')}
                 </span>
               </div>
               <div className="sd-card-body">
                 <div style={{fontSize: 12, color: 'var(--mp-text-secondary)'}}>
-                  绑定模型：<strong>{agent.resolvedModelLabel}</strong>
+                  {t(language, '绑定模型：', 'Bound model: ')}{' '}
+                  <strong>
+                    {localizeResolvedModelLabel(
+                      agent.resolvedModelLabel,
+                      language,
+                    )}
+                  </strong>
                 </div>
                 <div
                   className="sd-toolbar-row"
                   style={{marginTop: 8, justifyContent: 'space-between'}}
                 >
-                  <span className="sd-pill">PRD 修改 {agent.editCount} 次</span>
-                  <span className="sd-pill">未读提及 {agent.unreadCount}</span>
+                  <span className="sd-pill">
+                    {t(
+                      language,
+                      `文档修订 ${agent.editCount} 次`,
+                      `Doc edits: ${agent.editCount}`,
+                    )}
+                  </span>
+                  <span className="sd-pill">
+                    {t(
+                      language,
+                      `未读提及 ${agent.unreadCount}`,
+                      `Unread: ${agent.unreadCount}`,
+                    )}
+                  </span>
                 </div>
               </div>
             </div>
@@ -134,10 +177,11 @@ export function AgentDashboardView({
           <div className="sd-card">
             <div className="sd-card-head">
               <span>
-                未读唤醒队列 (
-                {dashboard?.queuedItems.filter(q => q.status !== 'done')
-                  .length ?? 0}
-                )
+                {t(
+                  language,
+                  `未读唤醒队列 (${dashboard?.queuedItems.filter(q => q.status !== 'done').length ?? 0})`,
+                  `Unread Mention Queue (${dashboard?.queuedItems.filter(q => q.status !== 'done').length ?? 0})`,
+                )}
               </span>
               {activeSessionId ? (
                 <button
@@ -147,26 +191,40 @@ export function AgentDashboardView({
                   disabled={busy}
                   onClick={() => void onDrainUnread(activeSessionId)}
                 >
-                  立即唤醒全部处理
+                  {t(language, '立即唤醒全部处理', 'Drain queue now')}
                 </button>
               ) : null}
             </div>
             <div className="sd-card-body">
               {!dashboard || dashboard.queuedItems.length === 0 ? (
                 <div className="mp-inspector-empty">
-                  暂无待处理消息。在讨论区使用 @pm / @architect 即可投递任务。
+                  {t(
+                    language,
+                    '暂无待处理消息。在讨论区或文档批注中使用 @pm / @architect 即可投递任务。',
+                    'No queued mentions. Tag @pm or @architect in comments or messages to schedule agent follow-ups.',
+                  )}
                 </div>
               ) : (
                 dashboard.queuedItems.slice(0, 6).map(item => (
                   <div key={item.id} className="sd-wbs-row">
                     <div className="sd-wbs-top">
                       <strong style={{fontSize: 12.5}}>
-                        {item.fromAuthor} → {item.targetAgentName}
+                        {localizeAgentName(
+                          {displayName: item.fromAuthor},
+                          language,
+                        )}{' '}
+                        →{' '}
+                        {localizeAgentName(
+                          {displayName: item.targetAgentName},
+                          language,
+                        )}
                       </strong>
                       <span
                         className={`sd-pill ${item.status === 'done' ? 'is-success' : ''}`}
                       >
-                        {item.status === 'done' ? '已完成' : '队列中'}
+                        {item.status === 'done'
+                          ? t(language, '已完成', 'Done')
+                          : t(language, '队列中', 'Queued')}
                       </span>
                     </div>
                     <p className="sd-wbs-desc" style={{paddingLeft: 0}}>
@@ -180,7 +238,13 @@ export function AgentDashboardView({
 
           <div className="sd-card">
             <div className="sd-card-head">
-              <span>定时唤醒巡检 ({dashboard?.schedules.length ?? 0})</span>
+              <span>
+                {t(
+                  language,
+                  `定时唤醒巡检 (${dashboard?.schedules.length ?? 0})`,
+                  `Scheduled Check-ins (${dashboard?.schedules.length ?? 0})`,
+                )}
+              </span>
             </div>
             <div
               className="sd-card-body"
@@ -190,13 +254,13 @@ export function AgentDashboardView({
                 <div className="sd-toolbar-row">
                   <label className="settings-select sd-compact-select">
                     <select
-                      aria-label="调度智能体"
+                      aria-label={t(language, '调度智能体', 'Target agent')}
                       value={schAgentId}
                       onChange={e => setSchAgentId(e.target.value)}
                     >
                       {(dashboard?.agents ?? []).map(ag => (
                         <option key={ag.id} value={ag.id}>
-                          @{ag.handle} ({ag.displayName})
+                          @{ag.handle} ({localizeAgentName(ag, language)})
                         </option>
                       ))}
                     </select>
@@ -207,7 +271,7 @@ export function AgentDashboardView({
                     style={{width: 96}}
                     value={schInterval}
                     onChange={e => setSchInterval(e.target.value)}
-                    placeholder="每 2 小时"
+                    placeholder={defaultInterval}
                   />
                   <input
                     type="text"
@@ -215,21 +279,21 @@ export function AgentDashboardView({
                     style={{flex: 1, minWidth: 140}}
                     value={schPrompt}
                     onChange={e => setSchPrompt(e.target.value)}
-                    placeholder="巡检指令…"
+                    placeholder={defaultPrompt}
                   />
                   <button
                     type="button"
                     className="sd-btn is-primary"
-                    disabled={busy || !schPrompt.trim()}
+                    disabled={busy}
                     onClick={() =>
                       void onCreateSchedule({
                         targetAgentId: schAgentId,
-                        intervalLabel: schInterval.trim() || '每 2 小时',
-                        promptText: schPrompt.trim(),
+                        intervalLabel: schInterval.trim() || defaultInterval,
+                        promptText: schPrompt.trim() || defaultPrompt,
                       })
                     }
                   >
-                    添加定时
+                    {t(language, '添加定时', 'Add check-in')}
                   </button>
                 </div>
               ) : null}
@@ -238,10 +302,20 @@ export function AgentDashboardView({
                 <div key={sch.id} className="sd-wbs-row">
                   <div className="sd-wbs-top">
                     <strong style={{fontSize: 12.5}}>
-                      {sch.targetAgentName} · {sch.intervalLabel}
+                      {localizeAgentName(
+                        {displayName: sch.targetAgentName},
+                        language,
+                      )}{' '}
+                      · {sch.intervalLabel}
                     </strong>
                     <div className="sd-toolbar-row">
-                      <span className="sd-pill">已触发 {sch.runCount} 次</span>
+                      <span className="sd-pill">
+                        {t(
+                          language,
+                          `已触发 ${sch.runCount} 次`,
+                          `Runs: ${sch.runCount}`,
+                        )}
+                      </span>
                       <button
                         type="button"
                         className="sd-btn"
@@ -249,7 +323,7 @@ export function AgentDashboardView({
                         disabled={busy}
                         onClick={() => void onRunScheduleNow(sch.id)}
                       >
-                        立即触发
+                        {t(language, '立即触发', 'Run now')}
                       </button>
                       <button
                         type="button"
@@ -258,7 +332,7 @@ export function AgentDashboardView({
                         disabled={busy}
                         onClick={() => void onDeleteSchedule(sch.id)}
                       >
-                        删除
+                        {t(language, '删除', 'Delete')}
                       </button>
                     </div>
                   </div>
@@ -271,14 +345,26 @@ export function AgentDashboardView({
           </div>
         </div>
 
-        {/* Recent PRD Co-editing Trail */}
+        {/* Recent Design Doc Co-editing Trail */}
         <div className="sd-card">
           <div className="sd-card-head">
-            <span>最近协同文档变更记录（知道谁改了什么）</span>
+            <span>
+              {t(
+                language,
+                '最近协同文档变更记录（可追溯每次人机修订）',
+                'Recent Design Doc Revisions (Author & Diff Audit)',
+              )}
+            </span>
           </div>
           <div className="sd-card-body">
             {!dashboard || dashboard.recentEdits.length === 0 ? (
-              <div className="mp-inspector-empty">暂无最近 PRD 改动记录。</div>
+              <div className="mp-inspector-empty">
+                {t(
+                  language,
+                  '暂无最近 Design Doc 改动记录。',
+                  'No Design Doc revisions recorded yet.',
+                )}
+              </div>
             ) : (
               dashboard.recentEdits.map(edit => (
                 <div key={edit.id} className="sd-wbs-row">
@@ -293,9 +379,20 @@ export function AgentDashboardView({
                         }}
                       />
                       <strong style={{fontSize: 12.5}}>
-                        {edit.authorName}
+                        {localizeAgentName(
+                          {id: edit.authorId, displayName: edit.authorName},
+                          language,
+                        )}
                       </strong>
-                      <span className="sd-pill">{edit.blockTitle}</span>
+                      <span className="sd-pill">
+                        {edit.blockId.startsWith('blk-')
+                          ? localizeSectionTitle(
+                              edit.blockId.slice(4) as PrdSectionKey,
+                              edit.blockTitle,
+                              language,
+                            )
+                          : edit.blockTitle}
+                      </span>
                     </div>
                     <span className="sd-pill">{edit.diffSummary}</span>
                   </div>

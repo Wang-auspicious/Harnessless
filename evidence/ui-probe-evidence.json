@@ -1,0 +1,634 @@
+{
+  "generatedAt": "2026-11-26T14:33:55.688Z",
+  "chromePath": "C:\\Users\\zjz65\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe",
+  "gates": {
+    "G7_runtimePurity": {
+      "pageErrorsCount": 0,
+      "consoleErrorsCount": 0,
+      "httpErrorsCount": 0
+    },
+    "G8_mountAndFlatFeed": {
+      "postCardCount": 0,
+      "demoFeedRows": 9,
+      "demoMarkdownBlocks": 9,
+      "googleDocsVerified": true,
+      "zeroCjkAuditedViews": 19
+    },
+    "interactiveChecks": {
+      "languageRoundTrip": "ok",
+      "composerPopovers": [
+        "workspace",
+        "model",
+        "effort",
+        "usage-popover",
+        "usage-breakdown"
+      ],
+      "demoStream": {
+        "feed": 9,
+        "md": 9,
+        "postCards": 0
+      },
+      "googleDocsVerified": true,
+      "zeroCjkAudit": [
+        {
+          "view": "studio-home",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "swarm-thread-drawer",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "chat-feed-and-gdoc",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "gdocs-expanded-tabs-share",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "design-doc-locked",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "tab-canvas",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "tab-changes",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "member-profile",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-projects",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-orchestrator",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-artifacts",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-triage",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-customize",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-appearance",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-models",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-routing",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-local",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-external",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "settings-guardrails",
+          "cjkOrOverleafLeaks": 0
+        }
+      ]
+    }
+  },
+  "matrix": [
+    {
+      "view": "studio-home",
+      "theme": "light",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "rootMounted": true,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 1,
+      "primaryContrast": 18.43,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 832,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 941.4375,
+          "y": 493.5,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 572.21875,
+          "y": 409.5,
+          "w": 116.609375,
+          "h": 24
+        }
+      },
+      "postCardCount": 0,
+      "feedRowCount": 0,
+      "markdownCount": 0,
+      "svgCount": 2,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "studio-home",
+      "theme": "dark",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "rootMounted": true,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 0.0033,
+      "primaryContrast": 17.12,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 832,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 941.4375,
+          "y": 493.5,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 572.21875,
+          "y": 409.5,
+          "w": 116.609375,
+          "h": 24
+        }
+      },
+      "postCardCount": 0,
+      "feedRowCount": 0,
+      "markdownCount": 0,
+      "svgCount": 2,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "studio-home",
+      "theme": "light",
+      "viewport": {
+        "w": 1280,
+        "h": 720
+      },
+      "rootMounted": true,
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 1,
+      "primaryContrast": 18.43,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 652,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 861.4375,
+          "y": 403.5,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 492.21875,
+          "y": 319.5,
+          "w": 116.609375,
+          "h": 24
+        }
+      },
+      "postCardCount": 0,
+      "feedRowCount": 0,
+      "markdownCount": 0,
+      "svgCount": 2,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "studio-home",
+      "theme": "dark",
+      "viewport": {
+        "w": 1280,
+        "h": 720
+      },
+      "rootMounted": true,
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 0.0033,
+      "primaryContrast": 17.12,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 652,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 861.4375,
+          "y": 403.5,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 492.21875,
+          "y": 319.5,
+          "w": 116.609375,
+          "h": 24
+        }
+      },
+      "postCardCount": 0,
+      "feedRowCount": 0,
+      "markdownCount": 0,
+      "svgCount": 2,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "active-workspace",
+      "theme": "light",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "rootMounted": true,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 1,
+      "primaryContrast": 18.43,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 832,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 580.4375,
+          "y": 827,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": false,
+        "hitOk": false
+      },
+      "postCardCount": 0,
+      "feedRowCount": 11,
+      "markdownCount": 11,
+      "svgCount": 6,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 0,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "active-workspace",
+      "theme": "dark",
+      "viewport": {
+        "w": 1440,
+        "h": 900
+      },
+      "rootMounted": true,
+      "scrollWidth": 1440,
+      "innerWidth": 1440,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 0.0033,
+      "primaryContrast": 17.12,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 832,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 580.4375,
+          "y": 827,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": false,
+        "hitOk": false
+      },
+      "postCardCount": 0,
+      "feedRowCount": 11,
+      "markdownCount": 11,
+      "svgCount": 6,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 0,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "active-workspace",
+      "theme": "light",
+      "viewport": {
+        "w": 1280,
+        "h": 720
+      },
+      "rootMounted": true,
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 1,
+      "primaryContrast": 18.43,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 652,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 420.4375,
+          "y": 647,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": false,
+        "hitOk": false
+      },
+      "postCardCount": 0,
+      "feedRowCount": 11,
+      "markdownCount": 11,
+      "svgCount": 6,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 0,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    },
+    {
+      "view": "active-workspace",
+      "theme": "dark",
+      "viewport": {
+        "w": 1280,
+        "h": 720
+      },
+      "rootMounted": true,
+      "scrollWidth": 1280,
+      "innerWidth": 1280,
+      "horizontalOverflowPx": 0,
+      "rootBgLum": 0.0033,
+      "primaryContrast": 17.12,
+      "accountFooter": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 8,
+          "y": 652,
+          "w": 210,
+          "h": 36
+        }
+      },
+      "composerModel": {
+        "found": true,
+        "visible": true,
+        "hitOk": true,
+        "rect": {
+          "x": 420.4375,
+          "y": 647,
+          "w": 174,
+          "h": 28
+        }
+      },
+      "composerWorkspace": {
+        "found": true,
+        "visible": false,
+        "hitOk": false
+      },
+      "postCardCount": 0,
+      "feedRowCount": 11,
+      "markdownCount": 11,
+      "svgCount": 6,
+      "badSvgCount": 0,
+      "badSvgs": [],
+      "composerContextOverlap": {
+        "checked": 0,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "composerBottomOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      },
+      "sidebarNavOverlap": {
+        "checked": 3,
+        "maxOverlapRatio": 0,
+        "pairs": []
+      }
+    }
+  ]
+}

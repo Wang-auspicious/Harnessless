@@ -6,12 +6,14 @@ import type {
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
 import {ALL_KERNELS, kernelLabel} from './v4-labels.ts';
 
 export interface VerifyHtmlTabProps {
   readonly latestShip: ShipReviewBundle | null;
   readonly coderKernel?: KernelId;
   readonly theme: 'light' | 'dark';
+  readonly language?: StudioLang;
   readonly selfApprovalBlockedMsg: string | null;
   readonly busy: boolean;
   readonly onRunShip: (opts: {
@@ -28,6 +30,7 @@ export function VerifyHtmlTab({
   latestShip,
   coderKernel = 'codex',
   theme,
+  language = 'zh-CN',
   selfApprovalBlockedMsg,
   busy,
   onRunShip,
@@ -52,9 +55,19 @@ export function VerifyHtmlTab({
     <div className="sd-pane" data-testid="v4-verify-tab">
       <div className="sd-pane-head">
         <div className="sd-pane-title-group">
-          <h3>独立交叉审校与验收报告</h3>
+          <h3>
+            {t(
+              language,
+              '独立交叉审校与验收报告',
+              'Independent Cross-Review & Verification',
+            )}
+          </h3>
           <p>
-            强制编码与审校角色物理分离，防止自写自批，并生成沙箱化交互验收报告。
+            {t(
+              language,
+              '强制编码与审校角色物理分离，防止自写自批，并生成沙箱化交互验收报告。',
+              'Enforces strict separation between builder and auditor harnesses, generating sandboxed HTML walkthroughs.',
+            )}
           </p>
         </div>
       </div>
@@ -65,15 +78,23 @@ export function VerifyHtmlTab({
           <div className="sd-power-actor">
             <span className="sd-power-role">Coder</span>
             <AgentBrandIcon kernelId={coderKernel} theme={theme} size={16} />
-            <strong>{kernelLabel(coderKernel)}</strong>
+            <strong>{kernelLabel(coderKernel, language)}</strong>
           </div>
 
           <span
             className={`sd-pill ${sameKernelConflict ? 'is-danger' : 'is-success'}`}
             title={
               sameKernelConflict
-                ? '同内核冲突 — Enforced 模式将拦截 (HTTP 409)'
-                : '三权独立校验满足 (Coder ≠ Reviewer)'
+                ? t(
+                    language,
+                    '同内核冲突 — Enforced 模式将拦截 (HTTP 409)',
+                    'Same-kernel conflict — Enforced mode blocks self-approval (HTTP 409)',
+                  )
+                : t(
+                    language,
+                    '三权独立校验满足 (Coder ≠ Reviewer)',
+                    'Separation verified (Coder ≠ Reviewer)',
+                  )
             }
           >
             {sameKernelConflict ? '=' : '≠'}
@@ -84,13 +105,13 @@ export function VerifyHtmlTab({
             <AgentBrandIcon kernelId={reviewerKernel} theme={theme} size={16} />
             <label className="settings-select sd-compact-select">
               <select
-                aria-label="独立审校内核"
+                aria-label={t(language, '独立审校内核', 'Reviewer kernel')}
                 value={reviewerKernel}
                 onChange={e => setReviewerKernel(e.target.value as KernelId)}
               >
                 {ALL_KERNELS.map(k => (
                   <option key={k} value={k}>
-                    {kernelLabel(k)}
+                    {kernelLabel(k, language)}
                   </option>
                 ))}
               </select>
@@ -101,8 +122,14 @@ export function VerifyHtmlTab({
 
         <div className="sd-verify-toolbar">
           <div className="sd-verify-control-group">
-            <span className="sd-verify-label">深度</span>
-            <div className="sd-subtabs" role="group" aria-label="审校深度">
+            <span className="sd-verify-label">
+              {t(language, '深度', 'Depth')}
+            </span>
+            <div
+              className="sd-subtabs"
+              role="group"
+              aria-label={t(language, '审校深度', 'Review depth')}
+            >
               {(['fast', 'standard', 'deep'] as const).map(depth => (
                 <button
                   key={depth}
@@ -121,8 +148,14 @@ export function VerifyHtmlTab({
           </div>
 
           <div className="sd-verify-control-group">
-            <span className="sd-verify-label">策略</span>
-            <div className="sd-subtabs" role="group" aria-label="策略模式">
+            <span className="sd-verify-label">
+              {t(language, '策略', 'Policy')}
+            </span>
+            <div
+              className="sd-subtabs"
+              role="group"
+              aria-label={t(language, '策略模式', 'Policy mode')}
+            >
               {(['enforced', 'shadow'] as const).map(mode => (
                 <button
                   key={mode}
@@ -146,7 +179,7 @@ export function VerifyHtmlTab({
             }
           >
             <CdsIcon name="Verified" size="xs" />
-            <span>发起独立审校</span>
+            <span>{t(language, '发起独立审校', 'Run Ship Audit')}</span>
           </button>
         </div>
       </div>
@@ -170,7 +203,13 @@ export function VerifyHtmlTab({
               }}
             >
               <CdsIcon name="LockShield" size="xs" />
-              <span>物理防自批盾牌已拦截 (HTTP 409)</span>
+              <span>
+                {t(
+                  language,
+                  '物理防自批盾牌已拦截 (HTTP 409)',
+                  'Anti-self-approval gate blocked request (HTTP 409)',
+                )}
+              </span>
             </span>
             <span className="sd-pill is-danger">SELF_APPROVAL_BLOCKED</span>
           </div>
@@ -186,29 +225,67 @@ export function VerifyHtmlTab({
       {!latestShip ? (
         <div className="sd-card">
           <div className="sd-card-head">
-            <span>独立交叉审校流程说明</span>
-            <span className="sd-pill">就绪</span>
+            <span>
+              {t(
+                language,
+                '独立交叉审校流程说明',
+                'Independent Cross-Review Gate',
+              )}
+            </span>
+            <span className="sd-pill">{t(language, '就绪', 'Ready')}</span>
           </div>
           <div className="sd-card-body sd-verify-steps">
             <div className="sd-verify-step">
               <span className="sd-step-num">1</span>
               <div>
-                <strong>防自批验证</strong>
-                <p>确认编码与审校由不同模型或引擎承担，杜绝盲目自批。</p>
+                <strong>
+                  {t(language, '防自批验证', 'Anti-Self-Approval')}
+                </strong>
+                <p>
+                  {t(
+                    language,
+                    '确认编码与审校由不同模型或引擎承担，杜绝盲目自批。',
+                    'Verifies builder and reviewer harnesses differ before merge sign-off.',
+                  )}
+                </p>
               </div>
             </div>
             <div className="sd-verify-step">
               <span className="sd-step-num">2</span>
               <div>
-                <strong>契约与并发扫描</strong>
-                <p>核对 Spec 接口边界、权限范围与隔离工作区变更摘要。</p>
+                <strong>
+                  {t(
+                    language,
+                    '契约与并发扫描',
+                    'Contracts & Static Gates Scan',
+                  )}
+                </strong>
+                <p>
+                  {t(
+                    language,
+                    '核对 Spec 接口边界、权限范围与隔离工作区变更摘要。',
+                    'Audits Spec boundary cases, suppression directives, config guards, and worktree diffs.',
+                  )}
+                </p>
               </div>
             </div>
             <div className="sd-verify-step">
               <span className="sd-step-num">3</span>
               <div>
-                <strong>交互式验收报告</strong>
-                <p>生成可审计 HTML 沙箱报告；发现项可一键转发至议题清单。</p>
+                <strong>
+                  {t(
+                    language,
+                    '交互式验收报告',
+                    'Interactive Walkthrough Report',
+                  )}
+                </strong>
+                <p>
+                  {t(
+                    language,
+                    '生成可审计 HTML 沙箱报告；发现项可一键转发至议题清单。',
+                    'Generates a sandboxed HTML report; findings can be routed straight to Triage.',
+                  )}
+                </p>
               </div>
             </div>
           </div>
@@ -230,14 +307,22 @@ export function VerifyHtmlTab({
                 />
                 <span>
                   {latestShip.antiSelfApprovalPassed
-                    ? '独立审校校验通过 (实现与审校已分离)'
-                    : '检测到同源角色冲突'}
+                    ? t(
+                        language,
+                        '独立审校校验通过 (实现与审校已分离)',
+                        'Separation verified (Coder & Reviewer isolated)',
+                      )
+                    : t(
+                        language,
+                        '检测到同源角色冲突',
+                        'Same-origin role conflict detected',
+                      )}
                 </span>
               </span>
               <span
                 className={`sd-pill ${latestShip.antiSelfApprovalPassed ? 'is-success' : 'is-danger'}`}
               >
-                结论: {latestShip.verdict}
+                {t(language, '结论:', 'Verdict:')} {latestShip.verdict}
               </span>
             </div>
             <div
@@ -251,34 +336,44 @@ export function VerifyHtmlTab({
                 color: 'var(--mp-text-secondary)',
               }}
             >
-              <span>实现方:</span>
+              <span>{t(language, '实现方:', 'Builders:')}</span>
               {latestShip.coderKernels.map(ck => (
                 <span key={ck} className="sd-pill">
                   <AgentBrandIcon kernelId={ck} theme={theme} size={13} />
-                  <span>{kernelLabel(ck)}</span>
+                  <span>{kernelLabel(ck, language)}</span>
                 </span>
               ))}
-              <span>→ 审校方:</span>
+              <span>→ {t(language, '审校方:', 'Reviewer:')}</span>
               <span className="sd-pill">
                 <AgentBrandIcon
                   kernelId={latestShip.reviewerKernel}
                   theme={theme}
                   size={13}
                 />
-                <span>{kernelLabel(latestShip.reviewerKernel)}</span>
+                <span>{kernelLabel(latestShip.reviewerKernel, language)}</span>
               </span>
               <span className="sd-pill">
-                策略: {latestShip.policyMode.toUpperCase()}
+                {t(language, '策略:', 'Policy:')}{' '}
+                {latestShip.policyMode.toUpperCase()}
               </span>
               <span className="sd-pill">
-                自动建议通过: {latestShip.wouldApprove ? '是' : '否'}
+                {t(language, '自动建议通过:', 'Auto-approve:')}{' '}
+                {latestShip.wouldApprove
+                  ? t(language, '是', 'Yes')
+                  : t(language, '否', 'No')}
               </span>
             </div>
           </div>
 
           <div className="sd-card">
             <div className="sd-card-head">
-              <span>沙箱交互验收报告</span>
+              <span>
+                {t(
+                  language,
+                  '沙箱交互验收报告',
+                  'Sandboxed Verification Walkthrough',
+                )}
+              </span>
               <button
                 type="button"
                 className="sd-btn is-primary"
@@ -286,7 +381,9 @@ export function VerifyHtmlTab({
                 onClick={() => void onApproveAndDeliver(latestShip.id)}
               >
                 <CdsIcon name="Check" size="xs" />
-                <span>通过并合并交付</span>
+                <span>
+                  {t(language, '通过并合并交付', 'Approve & Deliver')}
+                </span>
               </button>
             </div>
 
@@ -295,7 +392,7 @@ export function VerifyHtmlTab({
               style={{display: 'flex', flexDirection: 'column', gap: 10}}
             >
               <iframe
-                title="交互验收报告"
+                title={t(language, '交互验收报告', 'Verification report')}
                 className="sd-verify-iframe"
                 sandbox="allow-scripts"
                 srcDoc={latestShip.answerHtml}
@@ -308,7 +405,11 @@ export function VerifyHtmlTab({
                   style={{flex: 1}}
                   value={rejectNote}
                   onChange={e => setRejectNote(e.target.value)}
-                  placeholder="若需驳回，输入修改意见并自动创建待修批注…"
+                  placeholder={t(
+                    language,
+                    '若需驳回，输入修改意见并自动创建待修批注…',
+                    'If rejecting, add feedback to create a blocking pin…',
+                  )}
                 />
                 <button
                   type="button"
@@ -318,12 +419,16 @@ export function VerifyHtmlTab({
                   onClick={() => {
                     const note =
                       rejectNote.trim() ||
-                      '验收未通过，请依据审校发现项创建修复任务';
+                      t(
+                        language,
+                        '验收未通过，请依据审校发现项创建修复任务',
+                        'Verification rejected; address audit findings before re-submitting',
+                      );
                     setRejectNote('');
                     void onRejectAndPin(latestShip.id, note);
                   }}
                 >
-                  驳回并创建修复批注
+                  {t(language, '驳回并创建修复批注', 'Reject & Pin')}
                 </button>
               </div>
             </div>
@@ -332,16 +437,22 @@ export function VerifyHtmlTab({
           {latestShip.findings.length > 0 ? (
             <div className="sd-card">
               <div className="sd-card-head">
-                <span>审校发现项 ({latestShip.findings.length})</span>
+                <span>
+                  {t(
+                    language,
+                    `审校发现项 (${latestShip.findings.length})`,
+                    `Audit Findings (${latestShip.findings.length})`,
+                  )}
+                </span>
               </div>
               <table className="sd-table">
                 <thead>
                   <tr>
-                    <th>级别</th>
-                    <th>类别</th>
-                    <th>文件</th>
-                    <th>摘要</th>
-                    <th>处理</th>
+                    <th>{t(language, '级别', 'Severity')}</th>
+                    <th>{t(language, '类别', 'Category')}</th>
+                    <th>{t(language, '文件', 'File')}</th>
+                    <th>{t(language, '摘要', 'Summary')}</th>
+                    <th>{t(language, '处理', 'Action')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -371,11 +482,13 @@ export function VerifyHtmlTab({
                             className="sd-btn"
                             onClick={() => onSendFindingToTriage(f)}
                           >
-                            转入议题追踪
+                            {t(language, '转入议题追踪', 'Send to Triage')}
                           </button>
                         ) : (
                           <span>
-                            {f.fixedBySteward ? '已自动修复' : '待处理'}
+                            {f.fixedBySteward
+                              ? t(language, '已自动修复', 'Fixed')
+                              : t(language, '待处理', 'Open')}
                           </span>
                         )}
                       </td>
@@ -389,14 +502,21 @@ export function VerifyHtmlTab({
           {latestShip.stewardFixes.length > 0 ? (
             <div className="sd-card">
               <div className="sd-card-head">
-                <span>自动修复建议清单 ({latestShip.stewardFixes.length})</span>
+                <span>
+                  {t(
+                    language,
+                    `自动修复建议清单 (${latestShip.stewardFixes.length})`,
+                    `Steward Fix Recommendations (${latestShip.stewardFixes.length})`,
+                  )}
+                </span>
               </div>
               <div>
                 {latestShip.stewardFixes.map(fix => (
                   <div key={fix.id} className="sd-wbs-row">
                     <div className="sd-wbs-title">{fix.summary}</div>
                     <p className="sd-wbs-desc">
-                      {fix.filesTouched.join(', ')} · 回滚配方:{' '}
+                      {fix.filesTouched.join(', ')} ·{' '}
+                      {t(language, '回滚配方:', 'Rollback:')}{' '}
                       {fix.rollbackRecipe}
                     </p>
                   </div>

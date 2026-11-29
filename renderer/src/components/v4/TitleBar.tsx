@@ -1,5 +1,24 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
+import type {
+  DiscoveredLocalCli,
+  LocalCliId,
+} from '../../../../src/engines/local-cli-discovery.ts';
+import type {PtyTerminalRecord} from '../../../../src/server/pty-hub.ts';
 import {CdsIcon} from './CdsIcon.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
+
+export type CenterWorkspaceTab =
+  | {
+      readonly kind: 'session';
+      readonly id: string;
+      readonly sessionId: string;
+      readonly title: string;
+    }
+  | {
+      readonly kind: 'terminal';
+      readonly id: string;
+      readonly terminal: PtyTerminalRecord;
+    };
 
 export interface TitleBarProps {
   readonly sidebarCollapsed: boolean;
@@ -16,9 +35,19 @@ export interface TitleBarProps {
   readonly onToggleInspector: () => void;
   readonly theme: 'light' | 'dark';
   readonly onToggleTheme: () => void;
+  readonly language: StudioLang;
   readonly onOpenSettings: () => void;
   readonly onSwitchToLegacy: () => void;
   readonly hasNativeOverlay: boolean;
+  readonly openTabs?: readonly CenterWorkspaceTab[];
+  readonly activeCenterTabId?: string | null;
+  readonly detectedClis?: readonly DiscoveredLocalCli[];
+  readonly onSelectCenterTab?: (tabId: string) => void;
+  readonly onCloseCenterTab?: (tabId: string) => void;
+  readonly onLaunchCliTerminal?: (
+    cliId: LocalCliId | 'shell',
+    opts?: {readonly model?: string; readonly title?: string},
+  ) => void;
 }
 
 export function TitleBar({
@@ -36,25 +65,64 @@ export function TitleBar({
   onToggleInspector,
   theme,
   onToggleTheme,
+  language,
   onOpenSettings,
   onSwitchToLegacy,
   hasNativeOverlay,
+  openTabs = [],
+  activeCenterTabId = null,
+  detectedClis = [],
+  onSelectCenterTab,
+  onCloseCenterTab,
+  onLaunchCliTerminal,
 }: TitleBarProps): ReactElement {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [launcherOpen, setLauncherOpen] = useState(false);
+  const [launcherPos, setLauncherPos] = useState<{top: number; left: number}>({
+    top: 38,
+    left: 280,
+  });
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const launcherBtnRef = useRef<HTMLButtonElement | null>(null);
+  const launcherMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!menuOpen) {
+    if (!menuOpen && !launcherOpen) {
       return;
     }
     const onDocDown = (e: MouseEvent): void => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (menuOpen && menuRef.current && !menuRef.current.contains(target)) {
         setMenuOpen(false);
+      }
+      if (
+        launcherOpen &&
+        launcherMenuRef.current &&
+        !launcherMenuRef.current.contains(target) &&
+        launcherBtnRef.current &&
+        !launcherBtnRef.current.contains(target)
+      ) {
+        setLauncherOpen(false);
       }
     };
     window.addEventListener('mousedown', onDocDown);
     return () => window.removeEventListener('mousedown', onDocDown);
-  }, [menuOpen]);
+  }, [menuOpen, launcherOpen]);
+
+  const availablePtyClis = detectedClis.filter(
+    c => c.available && c.supportsInteractivePty,
+  );
+
+  const toggleLauncher = (): void => {
+    if (!launcherOpen && launcherBtnRef.current) {
+      const rect = launcherBtnRef.current.getBoundingClientRect();
+      setLauncherPos({
+        top: Math.round(rect.bottom + 4),
+        left: Math.min(Math.round(rect.left), window.innerWidth - 270),
+      });
+    }
+    setLauncherOpen(prev => !prev);
+  };
 
   return (
     <header
@@ -62,13 +130,14 @@ export function TitleBar({
       id="window-titlebar"
       data-testid="v4-titlebar"
     >
+      {/* Preserve ALL existing Magic Pointer leading dynamic icons untouched */}
       <div className="mp-window-titlebar-leading" ref={menuRef}>
         <button
           type="button"
           className="mp-toolbar-button"
           id="app-menu"
           aria-label="App menu"
-          title="应用菜单"
+          title={t(language, '应用菜单', 'App menu')}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen(prev => !prev)}
@@ -82,7 +151,9 @@ export function TitleBar({
           id="sidebar-toggle"
           aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           title={
-            sidebarCollapsed ? '展开侧边栏 (Ctrl+B)' : '收起侧边栏 (Ctrl+B)'
+            sidebarCollapsed
+              ? t(language, '展开侧边栏 (Ctrl+B)', 'Expand sidebar (Ctrl+B)')
+              : t(language, '收起侧边栏 (Ctrl+B)', 'Collapse sidebar (Ctrl+B)')
           }
           aria-expanded={!sidebarCollapsed}
           onClick={onToggleSidebar}
@@ -95,7 +166,11 @@ export function TitleBar({
           className="mp-toolbar-button"
           id="global-search-toggle"
           aria-label="Global search"
-          title="全局搜索会话、任务与文件 (Ctrl+K)"
+          title={t(
+            language,
+            '全局搜索会话、任务与文件 (Ctrl+K)',
+            'Global search sessions, tasks & files (Ctrl+K)',
+          )}
           onClick={onOpenSearch}
         >
           <CdsIcon name="Search" size="small" />
@@ -106,7 +181,7 @@ export function TitleBar({
           className="mp-toolbar-button"
           id="window-back"
           aria-label="Back"
-          title="后退"
+          title={t(language, '后退', 'Back')}
           disabled={!canGoBack}
           onClick={onGoBack}
         >
@@ -118,7 +193,7 @@ export function TitleBar({
           className="mp-toolbar-button"
           id="window-forward"
           aria-label="Forward"
-          title="前进"
+          title={t(language, '前进', 'Forward')}
           disabled={!canGoForward}
           onClick={onGoForward}
         >
@@ -134,7 +209,7 @@ export function TitleBar({
                 onNewSession();
               }}
             >
-              <span>新建协同会话</span>
+              <span>{t(language, '新建协同会话', 'New session')}</span>
               <kbd>Ctrl+N</kbd>
             </button>
             <button
@@ -144,7 +219,7 @@ export function TitleBar({
                 void onOpenFolderPrompt();
               }}
             >
-              <span>打开本地项目…</span>
+              <span>{t(language, '打开本地项目…', 'Open folder…')}</span>
               <kbd>Ctrl+O</kbd>
             </button>
             <button
@@ -154,7 +229,9 @@ export function TitleBar({
                 void onDemoRun();
               }}
             >
-              <span>一键跑通示例全流程</span>
+              <span>
+                {t(language, '一键跑通示例全流程', 'Run demo workflow')}
+              </span>
               <kbd />
             </button>
             <hr />
@@ -165,7 +242,11 @@ export function TitleBar({
                 onToggleSidebar();
               }}
             >
-              <span>{sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}</span>
+              <span>
+                {sidebarCollapsed
+                  ? t(language, '展开侧边栏', 'Expand sidebar')
+                  : t(language, '收起侧边栏', 'Collapse sidebar')}
+              </span>
               <kbd>Ctrl+B</kbd>
             </button>
             <button
@@ -175,7 +256,11 @@ export function TitleBar({
                 onToggleInspector();
               }}
             >
-              <span>{inspectorOpen ? '关闭右侧工作区' : '打开右侧工作区'}</span>
+              <span>
+                {inspectorOpen
+                  ? t(language, '关闭右侧工作区', 'Close workspace panel')
+                  : t(language, '打开右侧工作区', 'Open workspace panel')}
+              </span>
               <kbd>Ctrl+Shift+B</kbd>
             </button>
             <button
@@ -185,7 +270,11 @@ export function TitleBar({
                 onToggleTheme();
               }}
             >
-              <span>{theme === 'light' ? '切换深色外观' : '切换浅色外观'}</span>
+              <span>
+                {theme === 'light'
+                  ? t(language, '切换深色外观', 'Switch to dark theme')
+                  : t(language, '切换浅色外观', 'Switch to light theme')}
+              </span>
               <kbd />
             </button>
             <button
@@ -195,7 +284,7 @@ export function TitleBar({
                 onOpenSettings();
               }}
             >
-              <span>打开设置 (Settings)</span>
+              <span>{t(language, '设置', 'Settings')}</span>
               <kbd>Ctrl+,</kbd>
             </button>
             <hr />
@@ -206,11 +295,187 @@ export function TitleBar({
                 onSwitchToLegacy();
               }}
             >
-              <span>切换至 ForgeOps v3.1 专家模式</span>
+              <span>
+                {t(language, '切换至专家控制面板', 'Legacy Expert Console')}
+              </span>
               <kbd />
             </button>
           </div>
         ) : null}
+      </div>
+
+      {/* True Multi-Tab Workspace Strip: Unlimited concurrent Sessions & Real Native CLI PTYs */}
+      <nav
+        className="hrd-tab-strip"
+        role="tablist"
+        aria-label={t(language, '多标签工作区', 'Workspace tabs')}
+        data-testid="hrd-tab-strip"
+      >
+        {openTabs.map(tab => {
+          const isActive = activeCenterTabId === tab.id;
+          const isTerminal = tab.kind === 'terminal';
+          const label = isTerminal ? tab.terminal.title : tab.title;
+          const dotClass = isTerminal
+            ? tab.terminal.status === 'running'
+              ? 'is-running'
+              : 'is-done'
+            : 'is-coordinator';
+          return (
+            <div
+              key={tab.id}
+              role="tab"
+              tabIndex={0}
+              aria-selected={isActive}
+              className={`hrd-tab-pill ${isActive ? 'is-active' : ''}`}
+              data-testid={`hrd-tab-${tab.kind}-${tab.id}`}
+              onClick={() => onSelectCenterTab?.(tab.id)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectCenterTab?.(tab.id);
+                }
+              }}
+            >
+              <span className={`hrd-tab-dot ${dotClass}`} aria-hidden="true" />
+              <span className="hrd-tab-label">{label}</span>
+              {onCloseCenterTab ? (
+                <button
+                  type="button"
+                  className="hrd-tab-close"
+                  data-testid={`hrd-tab-close-${tab.id}`}
+                  aria-label={t(language, `关闭 ${label}`, `Close ${label}`)}
+                  title={t(language, '关闭标签页', 'Close tab')}
+                  onClick={e => {
+                    e.stopPropagation();
+                    onCloseCenterTab(tab.id);
+                  }}
+                >
+                  ×
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+
+        <div className="hrd-tab-add-wrap">
+          <button
+            ref={launcherBtnRef}
+            type="button"
+            className="hrd-tab-add"
+            data-testid="hrd-tab-add-btn"
+            title={t(
+              language,
+              '多开新会话或本机 CLI 原生终端',
+              'Open new session or native CLI terminal tab',
+            )}
+            aria-label="Open new tab"
+            aria-expanded={launcherOpen}
+            onClick={toggleLauncher}
+          >
+            <CdsIcon name="Add" size="xs" />
+          </button>
+
+          {launcherOpen ? (
+            <div
+              ref={launcherMenuRef}
+              className="hrd-tab-launcher-menu"
+              data-testid="hrd-tab-launcher-menu"
+              style={{top: launcherPos.top, left: launcherPos.left}}
+              role="menu"
+            >
+              <button
+                type="button"
+                className="hrd-tab-launcher-item"
+                data-testid="hrd-launch-new-session"
+                onClick={() => {
+                  setLauncherOpen(false);
+                  onNewSession();
+                }}
+              >
+                <span>
+                  {t(language, '+ 新建需求协同会话', '+ New Session')}
+                </span>
+                <span className="hrd-tab-launcher-model">Chat</span>
+              </button>
+
+              {onLaunchCliTerminal ? (
+                <>
+                  <div className="hrd-tab-launcher-section">
+                    {t(
+                      language,
+                      `已自动检测本机 CLI (${availablePtyClis.length})`,
+                      `Auto-Detected Local CLIs (${availablePtyClis.length})`,
+                    )}
+                  </div>
+                  {availablePtyClis.map(cli => (
+                    <button
+                      key={cli.id}
+                      type="button"
+                      className="hrd-tab-launcher-item"
+                      data-testid={`hrd-launch-cli-${cli.id}`}
+                      onClick={() => {
+                        setLauncherOpen(false);
+                        onLaunchCliTerminal(cli.id, {
+                          model: cli.fastModel,
+                          title: `${cli.id} · ${cli.fastModel.split('/').pop() ?? cli.fastModel}`,
+                        });
+                      }}
+                    >
+                      <span>{cli.label}</span>
+                      <span className="hrd-tab-launcher-model">
+                        {cli.fastModel.split('/').pop() ?? cli.fastModel}
+                      </span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="hrd-tab-launcher-item"
+                    data-testid="hrd-launch-cli-shell"
+                    onClick={() => {
+                      setLauncherOpen(false);
+                      onLaunchCliTerminal('shell', {
+                        title: t(language, '本地终端', 'Local Shell'),
+                      });
+                    }}
+                  >
+                    <span>{t(language, '本地 Shell 终端', 'Local Shell')}</span>
+                    <span className="hrd-tab-launcher-model">ConPTY</span>
+                  </button>
+                </>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </nav>
+
+      <div className="hrd-titlebar-trailing">
+        <button
+          type="button"
+          className="mp-toolbar-button"
+          aria-label={
+            inspectorOpen ? 'Close workspace island' : 'Open workspace island'
+          }
+          title={
+            inspectorOpen
+              ? t(language, '收起右侧工作区', 'Hide right island')
+              : t(language, '展开右侧工作区', 'Show right island')
+          }
+          aria-pressed={inspectorOpen}
+          onClick={onToggleInspector}
+        >
+          <CdsIcon name="Sidebar" size="small" />
+        </button>
+
+        <button
+          type="button"
+          className="hrd-find-btn"
+          title={t(language, '全局搜索 (Ctrl+K)', 'Find (Ctrl+K)')}
+          onClick={onOpenSearch}
+        >
+          <CdsIcon name="Search" size="xs" />
+          <span>{t(language, '查找', 'Find')}</span>
+          <kbd>Ctrl+K</kbd>
+        </button>
       </div>
 
       {hasNativeOverlay ? (

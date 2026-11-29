@@ -1,11 +1,14 @@
 import {useState, type ReactElement} from 'react';
 import type {PostAttachment, WorkspaceTabId} from '../../api/v4-types.ts';
-import {CdsIcon} from './CdsIcon.tsx';
+import {CdsIcon, FileTypeIcon} from './CdsIcon.tsx';
+import {MpMarkdown} from './MpMarkdown.tsx';
+import {formatBytes, t, type StudioLang} from './studioLocale.ts';
 
 export interface RichMediaAttachmentProps {
   readonly postId: string;
   readonly attachment: PostAttachment;
   readonly busy: boolean;
+  readonly language?: StudioLang;
   readonly onOpenTab: (
     tab: WorkspaceTabId,
     extra?: {readonly blockId?: string},
@@ -20,23 +23,27 @@ export interface RichMediaAttachmentProps {
     attachmentId: string,
     htmlContent: string,
   ) => Promise<void>;
+  readonly onZoomImage?: (src: string, alt: string) => void;
 }
 
 export function RichMediaAttachment({
   postId,
   attachment,
   busy,
+  language = 'zh-CN',
   onOpenTab,
   onSelectPollOption,
   onSaveMockupHtml,
+  onZoomImage,
 }: RichMediaAttachmentProps): ReactElement {
   const [editingHtml, setEditingHtml] = useState(false);
   const [draftHtml, setDraftHtml] = useState(attachment.htmlContent ?? '');
   const [previewWidth, setPreviewWidth] = useState<'360px' | '540px' | '100%'>(
     '100%',
   );
-  const [imageZoomed, setImageZoomed] = useState(false);
+  const [fileExpanded, setFileExpanded] = useState(false);
 
+  // 1. Slack Canvas / Design Doc / Spec / Whiteboard compact card (Image 1 parity)
   if (
     attachment.kind === 'prd_card' ||
     attachment.kind === 'spec_card' ||
@@ -45,43 +52,126 @@ export function RichMediaAttachment({
     const targetTab: WorkspaceTabId =
       attachment.kind === 'whiteboard_card' ? 'board' : 'doc';
     const iconName =
-      attachment.kind === 'whiteboard_card' ? 'Palette' : 'BookText';
-    const ctaText =
       attachment.kind === 'whiteboard_card'
-        ? '在白板中查看'
+        ? 'Palette'
         : attachment.kind === 'spec_card'
-          ? '查看 Spec'
-          : '打开协作编辑';
+          ? 'CodeBlock'
+          : 'BookText';
+    const iconBoxClass =
+      attachment.kind === 'whiteboard_card'
+        ? 'sd-canvas-icon-box is-board'
+        : attachment.kind === 'spec_card'
+          ? 'sd-canvas-icon-box is-spec'
+          : 'sd-canvas-icon-box';
+    const fallbackSub =
+      attachment.kind === 'whiteboard_card'
+        ? t(language, '架构白板 · Canvas', 'Canvas')
+        : attachment.kind === 'spec_card'
+          ? t(language, 'Spec 规格文档', 'Spec')
+          : t(language, '协作文档 · Canvas', 'Canvas');
 
     return (
-      <div className="sd-att-card">
-        <div className="sd-att-head">
-          <div className="sd-toolbar-row">
-            <CdsIcon name={iconName} size="small" />
-            <strong>{attachment.title}</strong>
-          </div>
+      <button
+        type="button"
+        className="sd-canvas-pill"
+        data-testid="sd-canvas-card"
+        onClick={() => onOpenTab(targetTab, {blockId: attachment.blockId})}
+      >
+        <span className={iconBoxClass}>
+          <CdsIcon name={iconName} size="small" />
+        </span>
+        <span className="sd-canvas-copy">
+          <strong>{attachment.title}</strong>
+          <small>{attachment.subtitle || fallbackSub}</small>
+        </span>
+      </button>
+    );
+  }
+
+  // 2. X / Slack Unfurled Web Link Card
+  if (attachment.kind === 'link_preview' && attachment.url) {
+    let host = attachment.domain ?? '';
+    if (!host) {
+      try {
+        host = new URL(attachment.url).hostname.replace(/^www\./i, '');
+      } catch {
+        host = attachment.url;
+      }
+    }
+    return (
+      <a
+        className="sd-link-unfurl"
+        href={attachment.url}
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <span className="sd-link-domain">
+          <CdsIcon name="Globe" size="xs" />
+          <span>{host}</span>
+        </span>
+        <span className="sd-link-title">{attachment.title || host}</span>
+        {attachment.subtitle ? (
+          <span className="sd-link-desc">{attachment.subtitle}</span>
+        ) : null}
+        {attachment.previewImageUrl ? (
+          <img
+            src={attachment.previewImageUrl}
+            alt={attachment.title}
+            style={{
+              marginTop: 6,
+              maxHeight: 160,
+              borderRadius: 6,
+              objectFit: 'cover',
+              border: '1px solid var(--mp-rule)',
+            }}
+          />
+        ) : null}
+      </a>
+    );
+  }
+
+  // 3. File Attachment Pill (using MP file-type-icons.json)
+  if (attachment.kind === 'file') {
+    const fileLabel = attachment.fileName || attachment.title;
+    const sizeLabel = attachment.fileSizeBytes
+      ? formatBytes(attachment.fileSizeBytes)
+      : attachment.subtitle || attachment.mimeType || 'File';
+    return (
+      <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
           <button
             type="button"
-            className="sd-btn"
-            onClick={() => onOpenTab(targetTab, {blockId: attachment.blockId})}
+            className="sd-file-pill"
+            onClick={() => {
+              if (attachment.markdownContent) {
+                setFileExpanded(prev => !prev);
+              } else {
+                onOpenTab('preview');
+              }
+            }}
           >
-            {ctaText} →
+            <FileTypeIcon filename={fileLabel} size={22} />
+            <span className="sd-canvas-copy">
+              <strong>{fileLabel}</strong>
+              <small>{sizeLabel}</small>
+            </span>
+            {attachment.url ? (
+              <a
+                href={attachment.url}
+                download={fileLabel}
+                onClick={e => e.stopPropagation()}
+                className="sd-btn"
+                style={{height: 22, padding: '0 7px', fontSize: 11}}
+                title={t(language, '下载文件', 'Download file')}
+              >
+                <CdsIcon name="Download" size="xs" />
+              </a>
+            ) : null}
           </button>
         </div>
-        {attachment.subtitle || attachment.markdownContent ? (
-          <div className="sd-att-body">
-            {attachment.subtitle ? (
-              <div
-                style={{
-                  fontSize: 12,
-                  color: 'var(--mp-text-muted)',
-                  marginBottom: attachment.markdownContent ? 6 : 0,
-                }}
-              >
-                {attachment.subtitle}
-              </div>
-            ) : null}
-            {attachment.markdownContent ? (
+        {fileExpanded && attachment.markdownContent ? (
+          <div className="sd-att-card">
+            <div className="sd-att-body">
               <pre
                 style={{
                   margin: 0,
@@ -89,20 +179,20 @@ export function RichMediaAttachment({
                   lineHeight: '18px',
                   whiteSpace: 'pre-wrap',
                   fontFamily: 'var(--mp-font-mono)',
-                  color: 'var(--mp-text-secondary)',
-                  maxHeight: 110,
-                  overflow: 'hidden',
+                  maxHeight: 220,
+                  overflow: 'auto',
                 }}
               >
                 {attachment.markdownContent}
               </pre>
-            ) : null}
+            </div>
           </div>
         ) : null}
       </div>
     );
   }
 
+  // 4. Interactive HTML Mockup
   if (attachment.kind === 'html_mockup' && attachment.htmlContent) {
     return (
       <div className="sd-att-card">
@@ -123,7 +213,7 @@ export function RichMediaAttachment({
                   className={previewWidth === w ? 'is-on' : ''}
                   onClick={() => setPreviewWidth(w)}
                 >
-                  {w === '100%' ? '全宽' : w}
+                  {w === '100%' ? t(language, '全宽', 'Full') : w}
                 </button>
               ))}
             </div>
@@ -135,14 +225,16 @@ export function RichMediaAttachment({
                 setEditingHtml(prev => !prev);
               }}
             >
-              {editingHtml ? '收起源码' : '编辑 HTML'}
+              {editingHtml
+                ? t(language, '收起源码', 'Hide HTML')
+                : t(language, '编辑 HTML', 'Edit HTML')}
             </button>
             <button
               type="button"
               className="sd-btn"
               onClick={() => onOpenTab('preview')}
             >
-              预览面板
+              {t(language, '预览面板', 'Open Preview')}
             </button>
           </div>
         </div>
@@ -196,7 +288,7 @@ export function RichMediaAttachment({
                     ).then(() => setEditingHtml(false));
                   }}
                 >
-                  保存原型修订
+                  {t(language, '保存原型修订', 'Save mockup')}
                 </button>
               </div>
             </div>
@@ -206,65 +298,71 @@ export function RichMediaAttachment({
     );
   }
 
+  // 5. Image Media (X-style frame + lightbox click)
   if (attachment.kind === 'image' && attachment.url) {
     return (
-      <div className="sd-att-card">
-        <div className="sd-att-head">
-          <div className="sd-toolbar-row">
-            <CdsIcon name="Image" size="small" />
-            <strong>{attachment.title}</strong>
-          </div>
-          <button
-            type="button"
-            className="sd-btn"
-            onClick={() => setImageZoomed(prev => !prev)}
-          >
-            {imageZoomed ? '还原尺寸' : '放大查看'}
-          </button>
-        </div>
-        <div className="sd-att-body">
-          <img
-            src={attachment.url}
-            alt={attachment.title}
-            style={{
-              maxWidth: '100%',
-              maxHeight: imageZoomed ? 520 : 220,
-              borderRadius: 8,
-              display: 'block',
-              border: '1px solid var(--mp-rule)',
-            }}
-          />
-        </div>
-      </div>
+      <figure className="sd-media-frame" style={{margin: 0}}>
+        <img
+          src={attachment.url}
+          alt={attachment.title}
+          onClick={() => onZoomImage?.(attachment.url!, attachment.title)}
+        />
+        {attachment.title ? (
+          <figcaption className="sd-media-caption">
+            <span>{attachment.title}</span>
+            <button
+              type="button"
+              className="sd-btn"
+              style={{height: 22, padding: '0 7px', fontSize: 11}}
+              onClick={() => onZoomImage?.(attachment.url!, attachment.title)}
+            >
+              <CdsIcon name="ZoomIn" size="xs" />
+              <span>{t(language, '大图', 'Expand')}</span>
+            </button>
+          </figcaption>
+        ) : null}
+      </figure>
     );
   }
 
+  // 6. Native Video Player
   if (attachment.kind === 'video' && attachment.url) {
     return (
-      <div className="sd-att-card">
-        <div className="sd-att-head">
-          <div className="sd-toolbar-row">
-            <CdsIcon name="Play" size="small" />
-            <strong>{attachment.title}</strong>
-          </div>
-        </div>
-        <div className="sd-att-body">
-          <video
-            src={attachment.url}
-            controls
-            style={{
-              width: '100%',
-              maxHeight: 260,
-              borderRadius: 8,
-              background: '#000',
-            }}
-          />
-        </div>
-      </div>
+      <figure
+        className="sd-media-frame"
+        style={{margin: 0, width: 'min(520px, 100%)'}}
+      >
+        <video
+          src={attachment.url}
+          controls
+          playsInline
+          preload="metadata"
+          style={{
+            width: '100%',
+            maxHeight: 300,
+            display: 'block',
+            background: '#0b0b0a',
+          }}
+        />
+        <figcaption className="sd-media-caption">
+          <span style={{display: 'inline-flex', alignItems: 'center', gap: 6}}>
+            <CdsIcon name="Play" size="xs" />
+            <span>{attachment.title}</span>
+          </span>
+          {attachment.durationLabel ? (
+            <span className="sd-pill">{attachment.durationLabel}</span>
+          ) : null}
+        </figcaption>
+      </figure>
     );
   }
 
+  // 7. Monochrome Decision Poll
   if (attachment.kind === 'decision_poll' && attachment.pollOptions) {
+    const totalVotes = attachment.pollOptions.reduce(
+      (sum, o) => sum + o.votes,
+      0,
+    );
     return (
       <div className="sd-att-card">
         <div className="sd-att-head">
@@ -277,21 +375,38 @@ export function RichMediaAttachment({
         </div>
         <div
           className="sd-att-body"
-          style={{display: 'flex', flexDirection: 'column', gap: 7}}
+          style={{display: 'flex', flexDirection: 'column', gap: 6}}
         >
           {attachment.pollOptions.map(opt => {
             const chosen = attachment.selectedPollOptionId === opt.id;
+            const pct =
+              totalVotes > 0 ? Math.round((opt.votes / totalVotes) * 100) : 0;
             return (
               <button
                 key={opt.id}
                 type="button"
                 className={`sd-poll-opt ${chosen ? 'is-chosen' : ''}`}
                 disabled={busy}
+                style={{
+                  position: 'relative',
+                  overflow: 'hidden',
+                }}
                 onClick={() =>
                   void onSelectPollOption?.(postId, attachment.id, opt.id)
                 }
               >
-                <div>
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    inset: '0 auto 0 0',
+                    width: `${pct}%`,
+                    background:
+                      'color-mix(in srgb, var(--mp-text) 6%, transparent)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <div style={{position: 'relative', zIndex: 1}}>
                   <strong style={{fontSize: 12.5, display: 'block'}}>
                     {chosen ? '✓ ' : ''}
                     {opt.label}
@@ -300,7 +415,12 @@ export function RichMediaAttachment({
                     {opt.description}
                   </span>
                 </div>
-                <span className="sd-pill">{opt.votes} 票</span>
+                <span
+                  className="sd-pill"
+                  style={{position: 'relative', zIndex: 1}}
+                >
+                  {opt.votes} ({pct}%)
+                </span>
               </button>
             );
           })}
@@ -309,11 +429,12 @@ export function RichMediaAttachment({
     );
   }
 
+  // 8. Markdown Document Attachment (rendered via MP Markdown engine)
   return (
     <div className="sd-att-card">
       <div className="sd-att-head">
         <div className="sd-toolbar-row">
-          <CdsIcon name="File" size="small" />
+          <CdsIcon name="BookText" size="small" />
           <strong>{attachment.title}</strong>
         </div>
         <button
@@ -321,21 +442,12 @@ export function RichMediaAttachment({
           className="sd-btn"
           onClick={() => onOpenTab('preview')}
         >
-          查看全文
+          {t(language, '在预览面板打开', 'Open in Preview')}
         </button>
       </div>
       {attachment.markdownContent ? (
-        <div className="sd-att-body">
-          <pre
-            style={{
-              margin: 0,
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              fontFamily: 'var(--mp-font-mono)',
-            }}
-          >
-            {attachment.markdownContent}
-          </pre>
+        <div className="sd-att-body" style={{maxHeight: 240, overflow: 'auto'}}>
+          <MpMarkdown text={attachment.markdownContent} />
         </div>
       ) : null}
     </div>

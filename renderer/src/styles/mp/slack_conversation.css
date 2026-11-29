@@ -1,0 +1,999 @@
+/* =========================================================================
+ * 1:1 Slack Agent Center Conversation & Thread Parity Layer
+ * Scope: Strictly center conversation header, flat message stream, avatars,
+ * AGENT badge, collapsible Thinking/Tool Timeline, inline Canvas cards,
+ * Yes/No approval buttons, and stacked prompt buttons.
+ * Explicitly leaves outer shell, sidebar, and Magic Pointer composer untouched.
+ * ========================================================================= */
+
+:root {
+  --sl-ink: #1d1c1d;
+  --sl-muted: #616061;
+  --sl-subtle: #6f6e6f;
+  --sl-badge-bg: #ededee;
+  --sl-badge-fg: #616061;
+  --sl-link: #1264a3;
+  --sl-mention-bg: #e8f5fa;
+  --sl-row-hover: rgba(29, 28, 29, 0.028);
+  --sl-rail: #e0e0e2;
+  --sl-dot: #616061;
+  --sl-card-bg: #ffffff;
+  --sl-card-border: #dddddd;
+  --sl-card-border-hover: #bdbdbd;
+  --sl-btn-bg: #ffffff;
+  --sl-btn-border: #d1d2d3;
+  --sl-btn-hover: #f8f8f8;
+  --sl-canvas-blue: #1d9bd1;
+  --sl-spec-indigo: #5b4ce6;
+  --sl-board-teal: #0f766e;
+  /* Morandi pastel thread differentiation tints (light) */
+  --morandi-sage-bg: #f2f5f0;
+  --morandi-sage-hover: #ebf0e8;
+  --morandi-sage-accent: #7f9a82;
+  --morandi-mist-bg: #f0f4f8;
+  --morandi-mist-hover: #e7eef5;
+  --morandi-mist-accent: #7b94ad;
+  --morandi-sand-bg: #f7f2ec;
+  --morandi-sand-hover: #f1e9e0;
+  --morandi-sand-accent: #b3957c;
+  --morandi-lavender-bg: #f4f1f7;
+  --morandi-lavender-hover: #ece7f2;
+  --morandi-lavender-accent: #9687a8;
+}
+
+:root[data-mode='dark'],
+:root[data-theme='dark'],
+body[data-ds-dark-theme] {
+  --sl-ink: #e8e7e4;
+  --sl-muted: #9e9d9b;
+  --sl-subtle: #8b8a87;
+  --sl-badge-bg: rgba(255, 255, 255, 0.11);
+  --sl-badge-fg: #b8b7b4;
+  --sl-link: #58a6ff;
+  --sl-mention-bg: rgba(88, 166, 255, 0.14);
+  --sl-row-hover: rgba(255, 255, 255, 0.032);
+  --sl-rail: rgba(255, 255, 255, 0.16);
+  --sl-dot: #9e9d9b;
+  --sl-card-bg: var(--mp-panel);
+  --sl-card-border: var(--mp-rule);
+  --sl-card-border-hover: var(--mp-rule-strong);
+  --sl-btn-bg: var(--mp-panel);
+  --sl-btn-border: var(--mp-rule-strong);
+  --sl-btn-hover: var(--mp-hover);
+  /* Morandi pastel thread differentiation tints (dark) */
+  --morandi-sage-bg: rgba(142, 168, 146, 0.09);
+  --morandi-sage-hover: rgba(142, 168, 146, 0.14);
+  --morandi-sage-accent: #86a389;
+  --morandi-mist-bg: rgba(128, 154, 179, 0.09);
+  --morandi-mist-hover: rgba(128, 154, 179, 0.14);
+  --morandi-mist-accent: #829db8;
+  --morandi-sand-bg: rgba(181, 152, 128, 0.09);
+  --morandi-sand-hover: rgba(181, 152, 128, 0.14);
+  --morandi-sand-accent: #bc9e84;
+  --morandi-lavender-bg: rgba(154, 140, 173, 0.09);
+  --morandi-lavender-hover: rgba(154, 140, 173, 0.14);
+  --morandi-lavender-accent: #a192b5;
+}
+
+/* 1. Center Conversation Header (Image 1: </> #channel-name ⌄  |  Artifacts [N]) */
+body.studio #view-chat .mpw-header {
+  border-bottom: 1px solid var(--mp-rule);
+}
+
+.sl-header-icon-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: var(--sl-badge-bg);
+  color: var(--sl-muted);
+  font-family: var(--mp-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  flex: none;
+}
+
+.sl-header-channel-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--sl-ink);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex: none;
+}
+
+.sl-header-channel-hash {
+  font-weight: 700;
+  color: var(--sl-ink);
+}
+
+.sl-header-sep {
+  color: var(--sl-muted);
+  opacity: 0.45;
+  font-size: 13px;
+  flex: none;
+}
+
+body.studio .mpw-header-actions button.sl-artifacts-pill {
+  display: inline-flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: auto;
+  height: 28px;
+  padding: 0 7px 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--sl-btn-border);
+  background: var(--sl-btn-bg);
+  color: var(--sl-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  overflow: visible;
+  cursor: pointer;
+  transition: background var(--mp-dur-fast), border-color var(--mp-dur-fast);
+}
+
+body.studio .mpw-header-actions button.sl-artifacts-pill:hover,
+body.studio .mpw-header-actions button.sl-artifacts-pill.is-active {
+  background: var(--sl-btn-hover);
+  border-color: var(--sl-card-border-hover);
+  color: var(--sl-ink);
+}
+
+.sl-artifacts-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--sl-link);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* 2. Flat Borderless Slack Conversation Stream (No horizontal dividers between messages) */
+.sd-feed-list {
+  padding: 6px 0 14px;
+}
+
+.sd-feed-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 11px;
+  padding: 8px 22px;
+  border-bottom: 0 !important;
+  transition: background 120ms ease;
+}
+
+.sd-feed-row:hover,
+.sd-feed-row:focus-within {
+  background: var(--sl-row-hover);
+}
+
+/* 36x36 Rounded-Square Slack Avatars (border-radius: 8px across Images 1-5) */
+.sd-feed-avatar-col {
+  padding-top: 2px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.sd-feed-row .sd-x-avatar-btn img,
+.sd-feed-row .sd-x-avatar-btn svg,
+.sd-feed-row .sd-x-avatar-btn > span,
+.sl-avatar-frame > span,
+.sl-avatar-frame img {
+  border-radius: 8px !important;
+}
+
+.sd-feed-row .sd-agent-avatar.is-framed,
+.sd-feed-row .sd-agent-avatar.is-human {
+  border-radius: 8px !important;
+}
+
+.sd-feed-content-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* 3. Slack Message Header: Bold 15px Name + Flat AGENT Badge + Muted 12px Time */
+.sd-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  line-height: 20px;
+}
+
+.sd-msg-author {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--sl-ink);
+  line-height: 20px;
+  letter-spacing: -0.008em;
+}
+
+.sd-slack-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--sl-badge-bg);
+  color: var(--sl-badge-fg);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.sd-msg-time {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--sl-muted);
+  line-height: 16px;
+}
+
+/* 4. Slack Message Prose Typography (15px / 1.46668 line-height, clean numbered & bulleted lists) */
+.sd-feed-content-col .mp-chat-markdown {
+  font-size: 15px;
+  line-height: 1.46668;
+  color: var(--sl-ink);
+}
+
+.sd-feed-content-col .mp-chat-markdown > p {
+  margin: 0 0 6px;
+}
+
+.sd-feed-content-col .mp-chat-markdown > p:last-child {
+  margin-bottom: 0;
+}
+
+.sd-feed-content-col .mp-chat-markdown ul,
+.sd-feed-content-col .mp-chat-markdown ol {
+  margin: 4px 0 6px;
+  padding-left: 20px;
+}
+
+.sd-feed-content-col .mp-chat-markdown li {
+  line-height: 1.46668;
+}
+
+.sd-feed-content-col .mp-chat-markdown li + li {
+  margin-top: 3px;
+}
+
+.sd-feed-content-col .mp-chat-markdown h1,
+.sd-feed-content-col .mp-chat-markdown h2,
+.sd-feed-content-col .mp-chat-markdown h3,
+.sd-feed-content-col .mp-chat-markdown h4 {
+  font-size: 15px;
+  font-weight: 700;
+  margin: 8px 0 4px;
+  line-height: 1.4;
+  color: var(--sl-ink);
+}
+
+.sd-feed-content-col .mp-chat-markdown h1:first-child,
+.sd-feed-content-col .mp-chat-markdown h2:first-child,
+.sd-feed-content-col .mp-chat-markdown h3:first-child,
+.sd-feed-content-col .mp-chat-markdown h4:first-child {
+  margin-top: 0;
+}
+
+/* Inline @mention and #channel Slack blue links */
+.sd-mention-chip {
+  display: inline;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--sl-mention-bg);
+  color: var(--sl-link);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sd-mention-chip:hover {
+  text-decoration: underline;
+}
+
+.sd-channel-chip {
+  color: var(--sl-link);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sd-channel-chip:hover {
+  text-decoration: underline;
+}
+
+/* 5. Collapsible Slack Agent Thinking / Ran N Tools / Vertical Plan Timeline (Images 1, 2, 3) */
+.sl-trace-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px;
+}
+
+.sl-trace-block {
+  display: flex;
+  flex-direction: column;
+  margin: 3px 0 5px;
+}
+
+.sl-trace-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 2px 4px 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--sl-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  text-align: left;
+  transition: color 120ms ease;
+}
+
+.sl-trace-trigger:hover {
+  color: var(--sl-ink);
+}
+
+.sl-trace-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sl-chevron {
+  flex: none;
+  opacity: 0.72;
+  transition: transform 140ms ease;
+}
+
+.sl-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.sl-trace-spinner {
+  flex: none;
+  animation: sl-spin 0.9s linear infinite;
+}
+
+@keyframes sl-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sl-trace-inline-detail {
+  margin: 2px 0 6px 20px;
+  padding-left: 10px;
+  border-left: 1px solid var(--sl-rail);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sl-muted);
+}
+
+.sl-trace-inline-detail p {
+  margin: 0 0 4px;
+}
+
+/* Image 3 Vertical Connector Timeline */
+.sl-trace-timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 4px 6px;
+  padding-left: 16px;
+  border-left: 1px solid var(--sl-rail);
+}
+
+.sl-trace-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.sl-trace-dot {
+  position: absolute;
+  left: -19px;
+  top: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--sl-dot);
+}
+
+.sl-trace-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sl-trace-step-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sl-muted);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sl-trace-step-head:hover {
+  color: var(--sl-ink);
+}
+
+.sl-trace-step-detail {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.46;
+  color: var(--sl-subtle);
+  max-width: 580px;
+}
+
+.sl-trace-sources-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.sl-trace-source-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sl-link);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 17px;
+  cursor: pointer;
+}
+
+.sl-trace-source-link:hover {
+  text-decoration: underline;
+}
+
+.sl-trace-source-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sl-trace-source-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--sl-btn-border);
+  border-radius: 6px;
+  background: var(--sl-btn-bg);
+  color: var(--sl-link);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sl-trace-source-chip:hover {
+  background: var(--sl-btn-hover);
+}
+
+/* 6. Inline Slack Canvas / Artifact Card (Image 1: #Fix: Button Darkmode / Canvas) */
+.sd-canvas-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  min-width: 248px;
+  max-width: 380px;
+  padding: 11px 14px;
+  margin-top: 4px;
+  border: 1px solid var(--sl-card-border);
+  border-radius: 12px;
+  background: var(--sl-card-bg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.sd-canvas-pill:hover {
+  background: var(--sl-btn-hover);
+  border-color: var(--sl-card-border-hover);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.sd-canvas-icon-box {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 0;
+  background: var(--sl-canvas-blue);
+  color: #ffffff;
+}
+
+.sd-canvas-icon-box.is-spec {
+  background: var(--sl-spec-indigo);
+}
+
+.sd-canvas-icon-box.is-board {
+  background: var(--sl-board-teal);
+}
+
+.sd-canvas-copy strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--sl-ink);
+  line-height: 20px;
+}
+
+.sd-canvas-copy small {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--sl-muted);
+  line-height: 17px;
+  margin-top: 1px;
+}
+
+/* 7. Inline Yes/No Approval Buttons (Image 2) & Stacked Suggested Prompt Buttons (Images 4, 5) */
+.sl-approval-copy {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.46668;
+  color: var(--sl-ink);
+}
+
+.sl-action-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.sl-outline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 58px;
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--sl-btn-border);
+  border-radius: 8px;
+  background: var(--sl-btn-bg);
+  color: var(--sl-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.sl-outline-btn:hover:not(:disabled) {
+  background: var(--sl-btn-hover);
+  border-color: var(--sl-card-border-hover);
+}
+
+.sl-outline-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sl-prompts-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.sl-prompts-lead {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--sl-ink);
+  line-height: 20px;
+}
+
+.sl-prompts-lead.is-subtle {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--sl-muted);
+}
+
+.sl-prompts-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+}
+
+.sl-prompt-pill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 7px 14px;
+  border: 1px solid var(--sl-btn-border);
+  border-radius: 8px;
+  background: var(--sl-btn-bg);
+  color: var(--sl-ink);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.sl-prompt-pill:hover:not(:disabled) {
+  background: var(--sl-btn-hover);
+  border-color: var(--sl-card-border-hover);
+}
+
+.sl-welcome-row {
+  padding-top: 18px;
+  padding-bottom: 14px;
+}
+
+.sl-welcome-copy {
+  font-size: 15px;
+  line-height: 1.46668;
+  color: var(--sl-ink);
+  max-width: 580px;
+}
+
+/* 8. Quiet Reaction & Action Strip (Only active reactions stand out; unused actions fade in smoothly on row hover) */
+.sd-post-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  min-height: 24px;
+  flex-wrap: wrap;
+}
+
+.sd-post-actions-bar.is-quiet-empty {
+  opacity: 0;
+  margin-top: 0;
+  max-height: 0;
+  overflow: hidden;
+  transition: opacity 120ms ease, max-height 140ms ease, margin-top 140ms ease;
+}
+
+.sd-feed-row:hover .sd-post-actions-bar.is-quiet-empty,
+.sd-feed-row:focus-within .sd-post-actions-bar.is-quiet-empty {
+  opacity: 1;
+  margin-top: 4px;
+  max-height: 32px;
+}
+
+.sd-feed-row .sd-x-action-btn {
+  opacity: 0.72;
+  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.sd-feed-row:hover .sd-x-action-btn,
+.sd-feed-row:focus-within .sd-x-action-btn {
+  opacity: 1;
+}
+
+.sd-post-actions-bar:not(.is-quiet-empty) .sd-x-action-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.sd-feed-row:hover .sd-post-actions-bar:not(.is-quiet-empty) .sd-x-action-btn,
+.sd-feed-row:focus-within .sd-post-actions-bar:not(.is-quiet-empty) .sd-x-action-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Thread summary strip with rounded-square mini-avatars */
+.sd-thread-summary {
+  padding: 4px 8px 4px 4px;
+  margin-top: 2px;
+  gap: 7px;
+  border-radius: 8px;
+}
+
+.sd-thread-summary .sd-avatar-stack > span,
+.sd-thread-summary .sd-avatar-stack img {
+  border-radius: 5px !important;
+}
+
+.sd-thread-reply-link {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--sl-link);
+}
+
+.sd-thread-last-time {
+  font-size: 12px;
+  color: var(--sl-muted);
+}
+
+/* 9. Thread Drawer Slack Parity */
+.sl-thread-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--sl-muted);
+  font-weight: 400;
+}
+
+.sl-thread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #2bac76;
+  display: inline-block;
+  flex: none;
+}
+
+/* 10. Minimalist Milestone Progress Spine */
+.sl-milestone-wrap {
+  flex: none;
+  border-bottom: 1px solid var(--mp-rule);
+  background: var(--mp-page);
+  padding: 6px 20px;
+}
+
+.sl-milestone-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sl-milestone-steps {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.sl-milestone-item-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sl-milestone-arrow {
+  color: var(--sl-muted);
+  opacity: 0.45;
+  font-size: 12px;
+  user-select: none;
+}
+
+.sl-milestone-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sl-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.sl-milestone-step:hover {
+  background: var(--sl-row-hover);
+  color: var(--sl-ink);
+}
+
+.sl-milestone-step.is-active {
+  color: var(--sl-ink);
+  font-weight: 600;
+}
+
+.sl-milestone-step.is-filtered {
+  background: var(--mp-selected);
+  border-color: var(--mp-rule-strong);
+  color: var(--sl-ink);
+  font-weight: 600;
+}
+
+.sl-milestone-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--mp-rule-strong);
+  flex: none;
+}
+
+.sl-milestone-step.is-done .sl-milestone-dot {
+  background: var(--morandi-sage-accent);
+}
+
+.sl-milestone-step.is-active .sl-milestone-dot {
+  background: var(--sl-ink);
+}
+
+.sl-milestone-count {
+  font-size: 11px;
+  color: var(--sl-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sl-milestone-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.sl-milestone-bb-meta {
+  font-size: 11.5px;
+  color: var(--sl-muted);
+  padding-right: 4px;
+}
+
+.sl-milestone-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--mp-rule);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sl-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.sl-milestone-btn:hover {
+  background: var(--sl-row-hover);
+  color: var(--sl-ink);
+}
+
+.sl-dispatch-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--mp-rule);
+}
+
+.sl-dispatch-inline-form .sd-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  font-size: 12.5px;
+}
+
+/* 11. Flat Borderless Thread Indicator & Inline Links (Zero Left-Accent-Bar Callout Cards) */
+.sl-morandi-thread-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--sl-muted);
+}
+
+.sl-morandi-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.sl-morandi-dot.is-sage {
+  background: #4ade80;
+}
+
+.sl-morandi-dot.is-mist {
+  background: #60a5fa;
+}
+
+.sl-morandi-dot.is-sand {
+  background: #f59e0b;
+}
+
+.sl-morandi-dot.is-lavender {
+  background: #a78bfa;
+}
+
+.sl-swarm-inline-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.sl-swarm-meta-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sl-swarm-open-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--sl-link);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sl-swarm-open-link:hover {
+  text-decoration: underline;
+}
+
+.sl-swarm-scope-tag {
+  font-family: var(--mp-font-mono);
+  font-size: 11px;
+  color: var(--sl-muted);
+  background: transparent;
+  padding: 0;
+}
+
+/* Sidebar Morandi Thread Item */
+.sl-sidebar-thread-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sl-sidebar-thread-status {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--sl-muted);
+  flex: none;
+}
+

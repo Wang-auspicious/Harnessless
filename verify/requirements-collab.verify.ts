@@ -1,7 +1,7 @@
 /**
  * Verification Gate: Model Gateway (Magpie-inspired), Vercel-Board Multi-Actor
  * Channels/Threads/Queues/Schedules, Rich Media & Decision Polls, and
- * Overleaf-style Live Co-Edited PRD -> Spec IR & Excalidraw Board Compilation.
+ * Google-Docs Collaborative Design Doc -> Spec IR & Excalidraw Board Compilation.
  */
 
 import assert from 'node:assert/strict';
@@ -9,6 +9,8 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
+import WebSocket from 'ws';
+import * as Y from 'yjs';
 import {
   applyPrivacyMask,
   restorePrivacyMask,
@@ -69,7 +71,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
     assert.equal(restored, input);
   });
 
-  it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Overleaf PRD->Spec compilation', async () => {
+  it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-data-'));
     const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
@@ -215,7 +217,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
         !delProv.body.gateway.providers.some(p => p.id === 'prov-custom-test'),
       );
 
-      // 3. Onboard project & verify initial channels + Overleaf PRD document
+      // 3. Onboard project & verify initial channels + collaborative Design Doc
       const onboarded = await apiJson<V4SessionDetail>(
         base,
         token,
@@ -392,7 +394,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
         voted.body.doc.blocks.some(b => b.markdown.includes(firstOpt.label)),
       );
 
-      // 7. Overleaf-style PRD Block Edit -> Line Diffs + Block Comment (@architect) + Compile to Spec & Board
+      // 7. Collaborative Design Doc Block Edit -> Line Diffs + Block Comment (@architect) + Compile to Spec & Board
       const targetBlock = demo.body.collabDoc!.blocks.find(
         b => b.sectionKey === 'functional_scope',
       )!;
@@ -508,6 +510,466 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
       await runtime.stop();
       rmSync(dataDir, {recursive: true, force: true});
       rmSync(projectDir, {recursive: true, force: true});
+    }
+  });
+
+  it('compiles >4-module PRDs with real non-goals, boundary matrix, NFR budget, UI contracts, and non-overlapping BoardNodes', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-spec-ir-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-spec-ir-repo-'));
+    const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+
+    try {
+      await runtime.start();
+      const base = runtime.httpServer.apiBaseUrl;
+      const token = runtime.httpServer.sessionToken;
+
+      const onboarded = await apiJson<V4SessionDetail>(
+        base,
+        token,
+        'POST',
+        '/api/v4/onboard-folder',
+        {
+          folderPath: projectDir,
+          title: 'ForgeBench Graph Workbench',
+          mode: 'team',
+          executionMode: 'local',
+        },
+      );
+      assert.equal(onboarded.status, 201);
+      const sid = onboarded.body.session.id;
+      const blocks = onboarded.body.collabDoc!.blocks;
+
+      const patchBlock = async (sectionKey: string, markdown: string) => {
+        const blk = blocks.find(b => b.sectionKey === sectionKey);
+        assert.ok(blk, `missing block ${sectionKey}`);
+        const res = await apiJson<{readonly doc: CollabDocSnapshot}>(
+          base,
+          token,
+          'PATCH',
+          `/api/v4/sessions/${sid}/collab/doc/blocks/${blk.id}`,
+          {markdown, authorName: 'Spec Architect'},
+        );
+        assert.equal(res.status, 200);
+      };
+
+      await patchBlock(
+        'goals',
+        [
+          '- Support interactive DAG visualization for 10k nodes',
+          '- Enforce deterministic light and dark theme switching',
+          '## Non-Goals',
+          '- Do not execute arbitrary remote plugins without sandbox isolation',
+          '- Do not ship unverified canvas SVG coordinate NaN states',
+        ].join('\n'),
+      );
+
+      await patchBlock(
+        'functional_scope',
+        [
+          '1. Parser Engine: Parse JSON/YAML AST in `src/modules/parser/**`',
+          '   - Emit HTTP 400 error on malformed syntax',
+          '2. Graph Layout Engine: Compute DAG coordinates in `src/modules/layout/**`',
+          '   - Reject cyclic references with 409 conflict',
+          '3. Interactive Canvas UI: Render React Flow graph with `data-testid="graph-canvas"` and modal inspector',
+          '4. Theme Token Layer: Sync light and dark CSS variables cleanly',
+          '5. Export Pipeline: Export deterministic PNG and SVG snapshots',
+          '6. Gate Auditor: Validate zero sibling UI box overlap and P95 latency budget',
+        ].join('\n'),
+      );
+
+      await patchBlock(
+        'non_functional',
+        [
+          '- Latency P95 under 120 ms at 500 rps',
+          '- Memory usage bounded via O(1) streaming chunking',
+        ].join('\n'),
+      );
+
+      await patchBlock(
+        'acceptance_criteria',
+        [
+          '- Malformed payload -> HTTP 400 explicit JSON error without panicking',
+          '- Concurrent request conflict -> 409 conflict status preserved',
+          '- Timeout > 3000ms aborts cleanly via AbortController',
+        ].join('\n'),
+      );
+
+      const compiled = await apiJson<{
+        readonly specIR: SpecIRContract;
+        readonly board: BoardSceneDoc;
+      }>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${sid}/collab/doc/compile-spec`,
+        {},
+      );
+      assert.equal(compiled.status, 200);
+
+      const {specIR, board} = compiled.body;
+      assert.equal(specIR.modules.length, 6);
+      assert.ok(
+        specIR.nonGoals.some(g => g.includes('arbitrary remote plugins')),
+      );
+      assert.ok((specIR.boundaryErrorMatrix?.length ?? 0) >= 2);
+      assert.equal(specIR.nonFunctionalBudget?.latencyP95Ms, 120);
+      assert.equal(specIR.nonFunctionalBudget?.concurrencyTarget, 500);
+      assert.ok(specIR.nonFunctionalBudget?.maxMemoryModel?.includes('O(1)'));
+      assert.ok((specIR.uiStateTransitions?.length ?? 0) >= 4);
+      assert.ok(specIR.semanticAnchors?.some(a => a.testId === 'graph-canvas'));
+
+      // Verify strict zero pairwise overlap across all compiled BoardNodes
+      for (let i = 0; i < board.nodes.length; i++) {
+        const a = board.nodes[i]!;
+        for (let j = i + 1; j < board.nodes.length; j++) {
+          const b = board.nodes[j]!;
+          const overlaps =
+            a.x < b.x + b.width &&
+            a.x + a.width > b.x &&
+            a.y < b.y + b.height &&
+            a.y + a.height > b.y;
+          assert.equal(
+            overlaps,
+            false,
+            `Board nodes ${a.id} and ${b.id} must not overlap`,
+          );
+        }
+      }
+    } finally {
+      await runtime.stop();
+      rmSync(dataDir, {recursive: true, force: true});
+      rmSync(projectDir, {recursive: true, force: true});
+    }
+  });
+
+  it('supports Google-Docs anchored comments, suggestions, queued steering batch apply, nested review council, and English demo seed', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-gdoc-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-gdoc-repo-'));
+    const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+
+    try {
+      await runtime.start();
+      const base = runtime.httpServer.apiBaseUrl;
+      const token = runtime.httpServer.sessionToken;
+
+      // 1. Seed demo session strictly in English mode
+      const demoEn = await apiJson<V4SessionDetail>(
+        base,
+        token,
+        'POST',
+        '/api/v4/demo-run',
+        {mode: 'team', language: 'en'},
+      );
+      assert.equal(demoEn.status, 201);
+      const doc = demoEn.body.collabDoc!;
+      assert.ok(doc, 'collabDoc must exist on English demo run');
+      assert.equal(/[\u4e00-\u9fff]/.test(demoEn.body.session.title), false);
+      assert.equal(/[\u4e00-\u9fff]/.test(doc.title), false);
+      assert.equal(
+        /[\u4e00-\u9fff]/.test(doc.blocks.map(b => b.title).join(' ')),
+        false,
+      );
+      assert.ok((demoEn.body.channels ?? []).length >= 3);
+
+      const sid = demoEn.body.session.id;
+      const nfrBlk = doc.blocks.find(b => b.sectionKey === 'non_functional')!;
+      assert.ok(nfrBlk, 'non_functional block must exist');
+
+      // 2. Add anchored selection comment + suggested replacement
+      const anchorQuote = nfrBlk.markdown.split(/\r?\n/)[0]!;
+      const suggestedReplacement =
+        '- **Latency SLA**: P95 API validation under 80 ms at 500 RPS';
+      const added = await apiJson<{
+        readonly doc: CollabDocSnapshot;
+        readonly detail: V4SessionDetail;
+      }>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${sid}/collab/doc/blocks/${nfrBlk.id}/comment`,
+        {
+          text: 'Tighten P95 latency SLA with explicit RPS target',
+          anchorQuote,
+          suggestedReplacement,
+          queuedForSteering: true,
+          language: 'en',
+        },
+      );
+      assert.equal(added.status, 201);
+      const addedComment = added.body.doc.blocks
+        .find(b => b.id === nfrBlk.id)!
+        .comments.at(-1)!;
+      assert.equal(addedComment.anchorQuote, anchorQuote);
+      assert.equal(addedComment.suggestedReplacement, suggestedReplacement);
+      assert.equal(addedComment.status, 'open');
+      assert.equal(addedComment.queuedForSteering, true);
+
+      // 3. Reply then Accept suggestion -> writes replacement into block & marks accepted
+      const replied = await apiJson<{readonly doc: CollabDocSnapshot}>(
+        base,
+        token,
+        'PATCH',
+        `/api/v4/sessions/${sid}/collab/doc/blocks/${nfrBlk.id}/comments/${addedComment.id}`,
+        {action: 'reply', replyText: 'Verified feasible with cache indexing.'},
+      );
+      assert.equal(replied.status, 200);
+      assert.equal(
+        replied.body.doc.blocks
+          .find(b => b.id === nfrBlk.id)!
+          .comments.find(c => c.id === addedComment.id)!.replies?.length,
+        1,
+      );
+
+      const accepted = await apiJson<{
+        readonly doc: CollabDocSnapshot;
+      }>(
+        base,
+        token,
+        'PATCH',
+        `/api/v4/sessions/${sid}/collab/doc/blocks/${nfrBlk.id}/comments/${addedComment.id}`,
+        {action: 'accept'},
+      );
+      assert.equal(accepted.status, 200);
+      assert.equal(
+        accepted.body.doc.blocks
+          .find(b => b.id === nfrBlk.id)!
+          .comments.find(c => c.id === addedComment.id)!.status,
+        'accepted',
+      );
+      assert.ok(
+        accepted.body.doc.blocks
+          .find(b => b.id === nfrBlk.id)!
+          .markdown.includes(suggestedReplacement),
+      );
+
+      // 4. Queue another comment -> batch apply via steering capsule
+      const overviewBlk = doc.blocks.find(b => b.sectionKey === 'overview')!;
+      const q2 = await apiJson<{readonly doc: CollabDocSnapshot}>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${sid}/collab/doc/blocks/${overviewBlk.id}/comment`,
+        {
+          text: 'Document explicit dual-approval operator audit log scope',
+          anchorQuote: overviewBlk.markdown.split(/\r?\n/)[0],
+          queuedForSteering: true,
+          language: 'en',
+        },
+      );
+      assert.equal(q2.status, 201);
+      const q2CommentId = q2.body.doc.blocks
+        .find(b => b.id === overviewBlk.id)!
+        .comments.at(-1)!.id;
+
+      const applied = await apiJson<{
+        readonly doc: CollabDocSnapshot;
+        readonly appliedCount: number;
+        readonly detail: V4SessionDetail;
+      }>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${sid}/collab/doc/apply-comments`,
+        {
+          prompt: 'Apply queued doc edits and tighten audit wording',
+          commentIds: [q2CommentId],
+        },
+      );
+      assert.equal(applied.status, 200);
+      assert.equal(applied.body.appliedCount, 1);
+      const q2After = applied.body.doc.blocks
+        .find(b => b.id === overviewBlk.id)!
+        .comments.find(c => c.id === q2CommentId)!;
+      assert.equal(q2After.status, 'resolved');
+
+      // 5. Run Closed Nested Review Council -> anchored comments + 1 meeting_card root post + turn-by-turn thread replies
+      const postsBeforeCouncil = applied.body.detail.posts ?? [];
+      const topLevelBefore = postsBeforeCouncil.filter(
+        p => !p.parentPostId,
+      ).length;
+      const council = await apiJson<{
+        readonly report: {
+          readonly rounds: number;
+          readonly addedCommentsCount: number;
+        };
+        readonly detail: V4SessionDetail;
+      }>(
+        base,
+        token,
+        'POST',
+        `/api/v4/sessions/${sid}/collab/doc/council-review`,
+        {language: 'en'},
+      );
+      assert.equal(council.status, 200);
+      assert.ok(council.body.report.rounds >= 1);
+      assert.ok(council.body.report.addedCommentsCount >= 1);
+      const postsAfterCouncil = council.body.detail.posts ?? [];
+      const topLevelAfter = postsAfterCouncil.filter(p => !p.parentPostId);
+      assert.equal(topLevelAfter.length, topLevelBefore + 1);
+      const beforeIds = new Set(postsBeforeCouncil.map(p => p.id));
+      const meetingRoot = topLevelAfter.find(
+        p =>
+          !beforeIds.has(p.id) &&
+          (p.attachments ?? []).some(a => a.kind === 'meeting_card'),
+      );
+      assert.ok(
+        meetingRoot,
+        'Council must emit a meeting_card thread root post',
+      );
+      const meetingReplies = postsAfterCouncil.filter(
+        p => p.parentPostId === meetingRoot!.id,
+      );
+      assert.ok(
+        meetingReplies.length >= 3,
+        'Council meeting thread must contain turn-by-turn discussion replies',
+      );
+    } finally {
+      await runtime.stop();
+      rmSync(dataDir, {recursive: true, force: true});
+      rmSync(projectDir, {recursive: true, force: true});
+    }
+  });
+
+  it('synchronizes real Yjs CRDT WebSocket updates across authenticated clients and enforces WS auth', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-yjs-data-'));
+    const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+
+    try {
+      await runtime.start();
+      const base = runtime.httpServer.apiBaseUrl;
+      const token = runtime.httpServer.sessionToken;
+
+      const demo = await apiJson<V4SessionDetail>(
+        base,
+        token,
+        'POST',
+        '/api/v4/demo-run',
+        {mode: 'team', language: 'en'},
+      );
+      assert.equal(demo.status, 201);
+      const sid = demo.body.session.id;
+
+      const info = await apiJson<{
+        readonly roomKey: string;
+        readonly localWsUrl: string;
+        readonly peerCount: number;
+      }>(base, token, 'GET', `/api/v4/sessions/${sid}/collab/doc/sync-info`);
+      assert.equal(info.status, 200);
+      assert.ok(info.body.localWsUrl.includes('/ws/yjs/'));
+      assert.equal(info.body.peerCount, 0);
+
+      // 1. Unauthenticated upgrade must be rejected
+      await assert.rejects(
+        () =>
+          new Promise<void>((resolve, reject) => {
+            const unauth = new WebSocket(info.body.localWsUrl);
+            unauth.once('open', () => {
+              unauth.close();
+              resolve();
+            });
+            unauth.once('unexpected-response', (_req, res) => {
+              reject(new Error(`Rejected with HTTP ${res.statusCode}`));
+            });
+            unauth.once('error', err => {
+              reject(err);
+            });
+          }),
+      );
+
+      // 2. Two authenticated Yjs WebSocket peers connect and merge updates
+      const authedUrl = `${info.body.localWsUrl}?token=${encodeURIComponent(token)}`;
+      const wsA = new WebSocket(authedUrl);
+      const wsB = new WebSocket(authedUrl);
+
+      const waitForMessage = (
+        ws: WebSocket,
+        type: string,
+      ): Promise<{
+        readonly type: string;
+        readonly updateB64?: string;
+        readonly peers?: readonly {readonly clientId: string}[];
+      }> =>
+        new Promise((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error(`Timeout waiting for WS message: ${type}`)),
+            5000,
+          );
+          const onMsg = (raw: WebSocket.RawData): void => {
+            const text =
+              typeof raw === 'string'
+                ? raw
+                : Buffer.isBuffer(raw)
+                  ? raw.toString('utf8')
+                  : String(raw);
+            const parsed = JSON.parse(text) as {
+              readonly type: string;
+              readonly updateB64?: string;
+              readonly peers?: readonly {readonly clientId: string}[];
+            };
+            if (parsed.type === type) {
+              clearTimeout(timer);
+              ws.off('message', onMsg);
+              resolve(parsed);
+            }
+          };
+          ws.on('message', onMsg);
+        });
+
+      const [syncA, syncB] = await Promise.all([
+        waitForMessage(wsA, 'sync-state'),
+        waitForMessage(wsB, 'sync-state'),
+      ]);
+      assert.ok(typeof syncA.updateB64 === 'string');
+      assert.ok(typeof syncB.updateB64 === 'string');
+
+      const infoConnected = await apiJson<{readonly peerCount: number}>(
+        base,
+        token,
+        'GET',
+        `/api/v4/sessions/${sid}/collab/doc/sync-info`,
+      );
+      assert.equal(infoConnected.status, 200);
+      assert.equal(infoConnected.body.peerCount, 2);
+
+      const docA = new Y.Doc();
+      const docB = new Y.Doc();
+      if (syncA.updateB64) {
+        Y.applyUpdate(
+          docA,
+          new Uint8Array(Buffer.from(syncA.updateB64, 'base64')),
+        );
+      }
+      if (syncB.updateB64) {
+        Y.applyUpdate(
+          docB,
+          new Uint8Array(Buffer.from(syncB.updateB64, 'base64')),
+        );
+      }
+
+      const bUpdatePromise = waitForMessage(wsB, 'yjs-update');
+      docA.on('update', (update: Uint8Array) => {
+        wsA.send(
+          JSON.stringify({
+            type: 'yjs-update',
+            updateB64: Buffer.from(update).toString('base64'),
+          }),
+        );
+      });
+      docA.getText('crdt-check').insert(0, 'Live CRDT Sync OK');
+
+      const relayed = await bUpdatePromise;
+      assert.ok(relayed.updateB64);
+      Y.applyUpdate(
+        docB,
+        new Uint8Array(Buffer.from(relayed.updateB64, 'base64')),
+      );
+      assert.equal(docB.getText('crdt-check').toString(), 'Live CRDT Sync OK');
+
+      wsA.close();
+      wsB.close();
+    } finally {
+      await runtime.stop();
+      rmSync(dataDir, {recursive: true, force: true});
     }
   });
 });

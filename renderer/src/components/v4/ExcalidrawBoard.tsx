@@ -25,12 +25,16 @@ import type {
   BoardSceneDoc,
 } from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
 
 class CanvasErrorBoundary extends Component<
-  {readonly children: ReactNode},
+  {readonly children: ReactNode; readonly language: StudioLang},
   {readonly error: string | null}
 > {
-  constructor(props: {readonly children: ReactNode}) {
+  constructor(props: {
+    readonly children: ReactNode;
+    readonly language: StudioLang;
+  }) {
     super(props);
     this.state = {error: null};
   }
@@ -47,7 +51,9 @@ class CanvasErrorBoundary extends Component<
     if (this.state.error) {
       return (
         <div className="sd-excalidraw-fallback">
-          <strong>白板画布加载降级</strong>
+          <strong>
+            {t(this.props.language, '白板画布加载降级', 'Whiteboard Fallback')}
+          </strong>
           <p>{this.state.error}</p>
         </div>
       );
@@ -61,6 +67,7 @@ export interface ExcalidrawBoardProps {
   readonly board: BoardSceneDoc;
   readonly pins: readonly ArtifactPin[];
   readonly theme: 'light' | 'dark';
+  readonly language?: StudioLang;
   readonly busy: boolean;
   readonly onSaveBoard: (nextBoard: BoardSceneDoc) => Promise<void>;
   readonly onCreatePin: (input: {
@@ -102,6 +109,78 @@ const DEFAULT_PALETTE = {
   stroke: '#1E40AF',
   type: 'rectangle' as const,
 };
+
+const DEFAULT_STARTER_NODES_EN: readonly BoardNodeDoc[] = [
+  {
+    id: 'starter-intent',
+    label: 'Intent & Design Doc Alignment',
+    kind: 'goal',
+    x: 80,
+    y: 40,
+    width: 260,
+    height: 92,
+    specModuleId: 'mod-intent',
+    status: 'confirmed',
+    summary: 'Google Docs Spec · Inline Comments',
+  },
+  {
+    id: 'starter-spec',
+    label: 'Frozen Spec IR Contracts',
+    kind: 'module',
+    x: 380,
+    y: 40,
+    width: 260,
+    height: 92,
+    specModuleId: 'mod-spec',
+    status: 'confirmed',
+    summary: 'Module Boundaries · Acceptance Criteria',
+  },
+  {
+    id: 'starter-workers',
+    label: 'Isolated Parallel Workers',
+    kind: 'task',
+    x: 80,
+    y: 220,
+    width: 260,
+    height: 92,
+    specModuleId: 'mod-workers',
+    status: 'draft',
+    summary: 'Git Worktrees · Diff Snapshots',
+  },
+  {
+    id: 'starter-gate',
+    label: 'Independent Review Gate',
+    kind: 'gate',
+    x: 380,
+    y: 220,
+    width: 310,
+    height: 144,
+    specModuleId: 'mod-gate',
+    status: 'confirmed',
+    summary: 'Strict Builder/Auditor Separation',
+  },
+];
+
+const DEFAULT_STARTER_EDGES_EN: readonly BoardEdgeDoc[] = [
+  {
+    id: 'starter-e1',
+    fromNodeId: 'starter-intent',
+    toNodeId: 'starter-spec',
+    label: 'Lock Spec',
+  },
+  {
+    id: 'starter-e2',
+    fromNodeId: 'starter-spec',
+    toNodeId: 'starter-workers',
+    label: 'Decompose',
+  },
+  {
+    id: 'starter-e3',
+    fromNodeId: 'starter-workers',
+    toNodeId: 'starter-gate',
+    label: 'Audit',
+  },
+];
 
 const DEFAULT_STARTER_NODES: readonly BoardNodeDoc[] = [
   {
@@ -416,14 +495,17 @@ function computeShapeBoundaryPoint(
 function buildSkeletons(
   board: BoardSceneDoc,
   forceRelayout = false,
+  language: StudioLang = 'zh-CN',
 ): {
   readonly skeletons: ExcalidrawElementSkeleton[];
   readonly boxes: Map<string, BoxGeometry>;
 } {
-  const nodes =
-    board.nodes.length > 0 ? board.nodes : [...DEFAULT_STARTER_NODES];
-  const edges =
-    board.nodes.length > 0 ? board.edges : [...DEFAULT_STARTER_EDGES];
+  const starterNodes =
+    language === 'en' ? DEFAULT_STARTER_NODES_EN : DEFAULT_STARTER_NODES;
+  const starterEdges =
+    language === 'en' ? DEFAULT_STARTER_EDGES_EN : DEFAULT_STARTER_EDGES;
+  const nodes = board.nodes.length > 0 ? board.nodes : [...starterNodes];
+  const edges = board.nodes.length > 0 ? board.edges : [...starterEdges];
   const boxes = computeLayeredLayout(nodes, edges, forceRelayout);
 
   const skeletons: ExcalidrawElementSkeleton[] = nodes.map(node => {
@@ -509,6 +591,7 @@ export function ExcalidrawBoard({
   board,
   pins,
   theme,
+  language = 'zh-CN',
   busy,
   onSaveBoard,
   onCreatePin,
@@ -540,27 +623,27 @@ export function ExcalidrawBoard({
   const storageKey = `forgeops.v61.excalidraw.scene.${sessionId}`;
 
   const initialElements = useMemo(() => {
-    const {skeletons} = buildSkeletons(board, false);
+    const {skeletons} = buildSkeletons(board, false, language);
     return convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });
-  }, [board]);
+  }, [board, language]);
 
   useEffect(() => {
     if (board.revision === lastRevisionRef.current || !apiRef.current) {
       return;
     }
     lastRevisionRef.current = board.revision;
-    const {skeletons} = buildSkeletons(board, false);
+    const {skeletons} = buildSkeletons(board, false, language);
     const nextEls = convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });
     apiRef.current.updateScene({elements: nextEls});
     apiRef.current.scrollToContent(nextEls, {fitToContent: true});
-  }, [board]);
+  }, [board, language]);
 
   const handleAutoArrange = (): void => {
-    const {skeletons, boxes} = buildSkeletons(board, true);
+    const {skeletons, boxes} = buildSkeletons(board, true, language);
     const nextEls = convertToExcalidrawElements(skeletons, {
       regenerateIds: false,
     });
@@ -714,7 +797,7 @@ export function ExcalidrawBoard({
         dirtyByUserRef.current = true;
       }}
     >
-      <CanvasErrorBoundary>
+      <CanvasErrorBoundary language={language}>
         <Excalidraw
           theme={theme}
           initialData={{
@@ -749,33 +832,49 @@ export function ExcalidrawBoard({
               <button
                 type="button"
                 className="sd-btn"
-                title="自动层次重排节点与连线"
+                title={t(
+                  language,
+                  '自动层次重排节点与连线',
+                  'Auto-arrange nodes and edges',
+                )}
                 onClick={handleAutoArrange}
               >
-                <span>整理布局</span>
+                <span>{t(language, '整理布局', 'Tidy Layout')}</span>
               </button>
               <button
                 type="button"
                 className={`sd-btn ${pinMode ? 'is-primary' : ''}`}
-                title="开启评论批注模式并在画布任意节点提问"
+                title={t(
+                  language,
+                  '开启评论批注模式并在画布任意节点提问',
+                  'Drop an anchored review pin anywhere on the canvas',
+                )}
                 onClick={() => {
                   setPinMode(prev => !prev);
                   setPendingScenePt(null);
                 }}
               >
                 <CdsIcon name="Pin" size="xs" />
-                <span>{pinMode ? '点击画布落点…' : '画布批注'}</span>
+                <span>
+                  {pinMode
+                    ? t(language, '点击画布落点…', 'Click canvas…')
+                    : t(language, '画布批注', 'Canvas Pin')}
+                </span>
               </button>
               <button
                 type="button"
                 className="sd-btn"
-                title="适配画布内容居中显示"
+                title={t(
+                  language,
+                  '适配画布内容居中显示',
+                  'Fit board scene to viewport',
+                )}
                 onClick={() => {
                   const els = apiRef.current?.getSceneElements() ?? [];
                   apiRef.current?.scrollToContent(els, {fitToContent: true});
                 }}
               >
-                <span>居中</span>
+                <span>{t(language, '居中', 'Fit View')}</span>
               </button>
             </div>
           )}
@@ -786,7 +885,11 @@ export function ExcalidrawBoard({
         <div
           className="sd-pin-capture"
           onClick={handlePinOverlayClick}
-          title="点击画布任意位置添加批注"
+          title={t(
+            language,
+            '点击画布任意位置添加批注',
+            'Click anywhere on the board to place pin',
+          )}
         />
       ) : null}
 
@@ -827,14 +930,16 @@ export function ExcalidrawBoard({
                     <span
                       className={`sd-pill ${pin.status === 'resolved' ? 'is-success' : ''}`}
                     >
-                      {pin.status === 'resolved' ? '已解决' : '待处理'}
+                      {pin.status === 'resolved'
+                        ? t(language, '已解决', 'Resolved')
+                        : t(language, '待处理', 'Open')}
                     </span>
                     <button
                       type="button"
                       className="sd-thread-action-link"
                       onClick={() => setSelectedPinId(null)}
                     >
-                      收起
+                      {t(language, '收起', 'Close')}
                     </button>
                   </div>
                   <p className="sd-pin-popover-text">{pin.promptText}</p>
@@ -849,7 +954,11 @@ export function ExcalidrawBoard({
                         disabled={busy}
                         onClick={() => void onResolvePin(pin.id, true)}
                       >
-                        唤醒架构师处理
+                        {t(
+                          language,
+                          '唤醒架构师处理',
+                          'Ask Architect to Resolve',
+                        )}
                       </button>
                       <button
                         type="button"
@@ -857,7 +966,7 @@ export function ExcalidrawBoard({
                         disabled={busy}
                         onClick={() => void onResolvePin(pin.id, false)}
                       >
-                        标记已解决
+                        {t(language, '标记已解决', 'Resolve')}
                       </button>
                     </div>
                   ) : null}
@@ -877,13 +986,13 @@ export function ExcalidrawBoard({
           >
             <div className="sd-pin-popover" role="dialog">
               <div className="sd-pin-popover-head">
-                <strong>新增画布批注</strong>
+                <strong>{t(language, '新增画布批注', 'New Canvas Pin')}</strong>
                 <button
                   type="button"
                   className="sd-thread-action-link"
                   onClick={() => setPendingScenePt(null)}
                 >
-                  取消
+                  {t(language, '取消', 'Cancel')}
                 </button>
               </div>
               <textarea
@@ -892,7 +1001,11 @@ export function ExcalidrawBoard({
                 style={{width: '100%', height: 'auto', padding: '6px 8px'}}
                 value={pinPrompt}
                 onChange={e => setPinPrompt(e.target.value)}
-                placeholder="针对此模块提问或建议修订架构边界…"
+                placeholder={t(
+                  language,
+                  '针对此模块提问或建议修订架构边界…',
+                  'Ask a question or suggest a module boundary edit…',
+                )}
                 autoFocus
               />
               <div
@@ -905,7 +1018,7 @@ export function ExcalidrawBoard({
                   disabled={busy || !pinPrompt.trim()}
                   onClick={() => void submitPin()}
                 >
-                  提交批注
+                  {t(language, '提交批注', 'Add Pin')}
                 </button>
               </div>
             </div>

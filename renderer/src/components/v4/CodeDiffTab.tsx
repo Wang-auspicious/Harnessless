@@ -7,12 +7,14 @@ import type {
   WorkspaceFileEntry,
 } from '../../api/v4-types.ts';
 import {CdsIcon, FileTypeIcon} from './CdsIcon.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
 
 export interface CodeDiffTabProps {
   readonly sessionId: string | null;
   readonly diffs: readonly TurnDiffSnapshot[];
   readonly pins: readonly ArtifactPin[];
+  readonly language?: StudioLang;
   readonly busy: boolean;
   readonly onCreateCodePin: (input: {
     readonly filePath: string;
@@ -25,6 +27,7 @@ export function CodeDiffTab({
   sessionId,
   diffs,
   pins,
+  language = 'zh-CN',
   busy,
   onCreateCodePin,
 }: CodeDiffTabProps): ReactElement {
@@ -114,10 +117,19 @@ export function CodeDiffTab({
     <div className="sd-pane">
       <div className="sd-pane-head">
         <div className="sd-pane-title-group">
-          <h3>代码与 Turn-level Git Diff</h3>
+          <h3>
+            {t(
+              language,
+              '代码与 Turn-level Git Diff',
+              'Workspace Changes & Diffs',
+            )}
+          </h3>
           <p>
-            点击任意 Diff 或代码行即可直接插入评论 Pin 交给 Master
-            Agent，无需切出 IDE。
+            {t(
+              language,
+              '点击任意 Diff 或代码行即可直接插入评论 Pin 交给 Master Agent，无需切出 IDE。',
+              'Click any diff or source line to anchor an inline review pin without leaving the workspace.',
+            )}
           </p>
         </div>
 
@@ -150,7 +162,7 @@ export function CodeDiffTab({
               className="sd-btn"
               onClick={() => setPinTarget(null)}
             >
-              取消
+              {t(language, '取消', 'Cancel')}
             </button>
           </div>
           <div className="sd-card-body">
@@ -161,7 +173,11 @@ export function CodeDiffTab({
                 style={{flex: 1}}
                 value={pinText}
                 onChange={e => setPinText(e.target.value)}
-                placeholder="输入针对此行代码的审查意见或修复指令…"
+                placeholder={t(
+                  language,
+                  '输入针对此行代码的审查意见或修复指令…',
+                  'Add an inline review comment or fix instruction for this line…',
+                )}
               />
               <button
                 type="button"
@@ -169,7 +185,7 @@ export function CodeDiffTab({
                 disabled={busy || !pinText.trim()}
                 onClick={() => void handleSubmitPin()}
               >
-                发送 Pin → Master
+                {t(language, '发送 Pin → Orchestrator', 'Pin → Orchestrator')}
               </button>
             </div>
           </div>
@@ -179,8 +195,11 @@ export function CodeDiffTab({
       {viewMode === 'diff' ? (
         diffs.length === 0 ? (
           <p className="mp-inspector-empty">
-            暂无 Turn 级 git write-tree
-            快照。执行任意任务波次后，此处将展示真实文件变更。
+            {t(
+              language,
+              '暂无 Turn 级 git write-tree 快照。执行任意任务波次后，此处将展示真实文件变更。',
+              'No git write-tree snapshots yet. Real diff hunks appear here after running a wave.',
+            )}
           </p>
         ) : (
           <div style={{display: 'flex', flexDirection: 'column', gap: 10}}>
@@ -192,7 +211,7 @@ export function CodeDiffTab({
                   className={`sd-btn ${activeDiff?.id === d.id ? 'is-ink' : ''}`}
                   onClick={() => setSelectedDiffId(d.id)}
                 >
-                  Turn #{idx + 1} · {kernelLabel(d.kernelId)}
+                  Turn #{idx + 1} · {kernelLabel(d.kernelId, language)}
                 </button>
               ))}
             </div>
@@ -201,7 +220,7 @@ export function CodeDiffTab({
               <div className="sd-card">
                 <div className="sd-card-head">
                   <div className="sd-toolbar-row">
-                    <span>{kernelLabel(activeDiff.kernelId)}</span>
+                    <span>{kernelLabel(activeDiff.kernelId, language)}</span>
                     <span
                       className="sd-pill"
                       style={{fontFamily: 'var(--mp-font-mono)'}}
@@ -270,7 +289,11 @@ export function CodeDiffTab({
                           <div
                             key={idx}
                             className={`sd-diff-line ${isAdd ? 'is-add' : ''} ${isDel ? 'is-del' : ''} ${isHunk ? 'is-hunk' : ''}`}
-                            title="点击此行插入评论 Pin"
+                            title={t(
+                              language,
+                              '点击此行插入评论 Pin',
+                              'Click line to anchor review pin',
+                            )}
                             onClick={() =>
                               setPinTarget({filePath: file.path, line: idx + 1})
                             }
@@ -305,7 +328,9 @@ export function CodeDiffTab({
             }}
           >
             {files.length === 0 ? (
-              <p className="mp-inspector-empty">暂无文件</p>
+              <p className="mp-inspector-empty">
+                {t(language, '暂无文件', 'No files')}
+              </p>
             ) : (
               files
                 .filter(f => f.kind === 'file')
@@ -351,7 +376,11 @@ export function CodeDiffTab({
                 <div
                   key={idx}
                   className="sd-diff-line"
-                  title="点击此行插入 Pin 交给 Master Agent"
+                  title={t(
+                    language,
+                    '点击此行插入 Pin 交给 Orchestrator',
+                    'Click line to anchor pin for Orchestrator',
+                  )}
                   onClick={() =>
                     setPinTarget({filePath: fileContent.path, line: idx + 1})
                   }
@@ -361,7 +390,13 @@ export function CodeDiffTab({
                 </div>
               ))
             ) : (
-              <p className="mp-inspector-empty">选择左侧文件查看源码内容</p>
+              <p className="mp-inspector-empty">
+                {t(
+                  language,
+                  '选择左侧文件查看源码内容',
+                  'Select a file on the left to inspect source',
+                )}
+              </p>
             )}
           </div>
         </div>
@@ -370,7 +405,13 @@ export function CodeDiffTab({
       {codePins.length > 0 ? (
         <div className="sd-card">
           <div className="sd-card-head">
-            <span>代码行 Pin ({codePins.length})</span>
+            <span>
+              {t(
+                language,
+                `代码行 Pin (${codePins.length})`,
+                `Line Pins (${codePins.length})`,
+              )}
+            </span>
           </div>
           <div>
             {codePins.map(pin => (

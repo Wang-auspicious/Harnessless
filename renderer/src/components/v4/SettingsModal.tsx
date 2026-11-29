@@ -17,6 +17,63 @@ import {
   resolveBrandForAgent,
 } from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import {
+  localizeAgentName,
+  localizeConnectorName,
+  localizeProfileDescription,
+  localizeProfileName,
+  localizeResolvedModelLabel,
+  localizeRoutingGroupName,
+  t,
+} from './studioLocale.ts';
+
+const NAV_EN: Readonly<
+  Record<
+    SettingsPageId,
+    {
+      readonly group: string;
+      readonly title: string;
+      readonly description: string;
+    }
+  >
+> = {
+  general: {
+    group: 'General & Models',
+    title: 'Appearance & General',
+    description:
+      'Interface theme, language preference, and default collaborative workspace settings.',
+  },
+  models: {
+    group: 'General & Models',
+    title: 'Models & Agent Bindings',
+    description:
+      'Manage API providers, multi-key pools, and the exact model or CLI assigned to each specialist agent.',
+  },
+  routing: {
+    group: 'General & Models',
+    title: 'Routing & Privacy Masking',
+    description:
+      'Configure multi-provider failover, rotation, or tiered routing groups and local privacy masking.',
+  },
+  clis: {
+    group: 'Routing & Integrations',
+    title: 'Local CLI Kernels',
+    description:
+      'Probe locally installed CLI coding kernels (Claude Code / Codex / Gemini / OpenCode / Pi).',
+  },
+  connectors: {
+    group: 'Routing & Integrations',
+    title: 'External Connectors',
+    description:
+      'Optionally connect Slack, GitHub, Notion, or Google Docs; internal channels and Design Docs run standalone.',
+  },
+  permissions: {
+    group: 'Routing & Integrations',
+    title: 'Guardrails & Workspaces',
+    description:
+      'Independent audit separation policy, Git Worktree physical isolation, and local repositories.',
+  },
+};
 
 export type SettingsPageId =
   'general' | 'models' | 'routing' | 'clis' | 'connectors' | 'permissions';
@@ -276,19 +333,25 @@ export function SettingsModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
+  const language = preferences.language;
   const filteredNav = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return NAV_ITEMS;
-    return NAV_ITEMS.filter(
-      item =>
+    return NAV_ITEMS.filter(item => {
+      const enMeta = NAV_EN[item.id];
+      return (
         item.title.toLowerCase().includes(q) ||
         item.description.toLowerCase().includes(q) ||
-        item.keywords.toLowerCase().includes(q),
-    );
+        item.keywords.toLowerCase().includes(q) ||
+        enMeta.title.toLowerCase().includes(q) ||
+        enMeta.description.toLowerCase().includes(q)
+      );
+    });
   }, [query]);
 
   const currentMeta =
     NAV_ITEMS.find(item => item.id === activePage) ?? NAV_ITEMS[0]!;
+  const currentEn = NAV_EN[currentMeta.id];
   const providers = gateway?.providers ?? [];
   const routingGroups = gateway?.routingGroups ?? [];
   const profiles = gateway?.profiles ?? [];
@@ -310,11 +373,14 @@ export function SettingsModal({
         className="mpw-settings-overlay"
         role="dialog"
         aria-modal="true"
-        aria-label="设置与模型中心"
+        aria-label={t(language, '设置与模型中心', 'Settings & Model Hub')}
       >
         <div className="mpw-settings-mask" onClick={onClose} />
         <div className="mpw-settings-panel">
-          <aside className="mpw-settings-nav" aria-label="设置导航">
+          <aside
+            className="mpw-settings-nav"
+            aria-label={t(language, '设置导航', 'Settings navigation')}
+          >
             <span className="mpw-settings-nav-title">Settings</span>
             <label className="mpw-settings-search">
               <CdsIcon name="Search" size="small" />
@@ -322,7 +388,11 @@ export function SettingsModal({
                 type="search"
                 value={query}
                 onChange={e => setQuery(e.target.value)}
-                placeholder="搜索配置项、供应商或模型…"
+                placeholder={t(
+                  language,
+                  '搜索配置项、供应商或模型…',
+                  'Search settings, providers, or models…',
+                )}
                 aria-label="Search settings"
               />
             </label>
@@ -331,9 +401,13 @@ export function SettingsModal({
               {(['通用与模型', '调度与接入'] as const).map(group => {
                 const items = filteredNav.filter(item => item.group === group);
                 if (items.length === 0) return null;
+                const groupLabel =
+                  group === '通用与模型'
+                    ? t(language, '通用与模型', 'General & Models')
+                    : t(language, '调度与接入', 'Routing & Integrations');
                 return (
                   <div key={group} className="settings-nav-group">
-                    <h2>{group}</h2>
+                    <h2>{groupLabel}</h2>
                     {items.map(item => (
                       <button
                         key={item.id}
@@ -342,7 +416,9 @@ export function SettingsModal({
                         onClick={() => onChangePage(item.id)}
                       >
                         <CdsIcon name={item.icon} size="small" />
-                        <span>{item.title}</span>
+                        <span>
+                          {t(language, item.title, NAV_EN[item.id].title)}
+                        </span>
                       </button>
                     ))}
                   </div>
@@ -359,7 +435,9 @@ export function SettingsModal({
               }}
             >
               <CdsIcon name="Code" size="small" />
-              <span>切换专家控制面板</span>
+              <span>
+                {t(language, '切换专家控制面板', 'Switch to Expert Console')}
+              </span>
             </button>
           </aside>
 
@@ -369,7 +447,7 @@ export function SettingsModal({
                 type="button"
                 className="mpw-settings-close"
                 aria-label="Close settings"
-                title="关闭设置 (Esc)"
+                title={t(language, '关闭设置 (Esc)', 'Close settings (Esc)')}
                 onClick={onClose}
               >
                 <CdsIcon name="X" size="small" />
@@ -379,18 +457,68 @@ export function SettingsModal({
             <div className="mpw-settings-options">
               <div className="mp-settings-page">
                 <header className="mp-settings-page-head">
-                  <h2>{currentMeta.title}</h2>
-                  <p>{currentMeta.description}</p>
+                  <h2>{t(language, currentMeta.title, currentEn.title)}</h2>
+                  <p>
+                    {t(
+                      language,
+                      currentMeta.description,
+                      currentEn.description,
+                    )}
+                  </p>
                 </header>
 
                 {activePage === 'general' ? (
                   <section className="mp-settings-section">
-                    <h3>外观与偏好</h3>
+                    <h3>
+                      {t(language, '外观与偏好', 'Appearance & Preferences')}
+                    </h3>
                     <div className="mp-settings-list settings-group-dividers">
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>界面主题 (Theme)</b>
-                          <small>切换日间柔和米白或夜间深色工作台</small>
+                          <b>
+                            {t(
+                              language,
+                              '界面语言 (Language)',
+                              'Interface Language',
+                            )}
+                          </b>
+                          <small>
+                            {t(
+                              language,
+                              '切换中文或英文工作区界面',
+                              'Switch workspace UI between English and Chinese',
+                            )}
+                          </small>
+                        </div>
+                        <div className="mp-settings-control">
+                          <label className="settings-select">
+                            <select
+                              aria-label="Language"
+                              value={preferences.language}
+                              onChange={e =>
+                                onUpdatePreferences({
+                                  language: e.target.value as 'zh-CN' | 'en',
+                                })
+                              }
+                            >
+                              <option value="zh-CN">中文 (简体)</option>
+                              <option value="en">English</option>
+                            </select>
+                            <CdsIcon name="CaretDownSmall" size="xs" />
+                          </label>
+                        </div>
+                      </div>
+
+                      <div className="mp-settings-row">
+                        <div className="mp-settings-copy">
+                          <b>{t(language, '界面主题 (Theme)', 'Theme')}</b>
+                          <small>
+                            {t(
+                              language,
+                              '切换日间柔和米白或夜间深色工作台',
+                              'Switch between Warm Light and Dark studio themes',
+                            )}
+                          </small>
                         </div>
                         <div className="mp-settings-control">
                           <label className="settings-select">
@@ -403,8 +531,12 @@ export function SettingsModal({
                                 )
                               }
                             >
-                              <option value="light">浅色日间 (Light)</option>
-                              <option value="dark">深色夜间 (Dark)</option>
+                              <option value="light">
+                                {t(language, '浅色日间 (Light)', 'Warm Light')}
+                              </option>
+                              <option value="dark">
+                                {t(language, '深色夜间 (Dark)', 'Dark')}
+                              </option>
                             </select>
                             <CdsIcon name="CaretDownSmall" size="xs" />
                           </label>
@@ -413,9 +545,19 @@ export function SettingsModal({
 
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>默认协作方式</b>
+                          <b>
+                            {t(
+                              language,
+                              '默认协作方式',
+                              'Default Collaboration Mode',
+                            )}
+                          </b>
                           <small>
-                            多人协同模式自动开启频道、实时 PRD 共编与讨论线程
+                            {t(
+                              language,
+                              '多人协同模式自动开启频道、实时 PRD 共编与讨论线程',
+                              'Team mode opens discussion channels, live Design Doc co-editing, and threads automatically.',
+                            )}
                           </small>
                         </div>
                         <div className="mp-settings-control">
@@ -430,9 +572,19 @@ export function SettingsModal({
                               }
                             >
                               <option value="team">
-                                多人多角色协同 (Team)
+                                {t(
+                                  language,
+                                  '多人多角色协同 (Team)',
+                                  'Team Multi-Agent',
+                                )}
                               </option>
-                              <option value="solo">个人专注对话 (Solo)</option>
+                              <option value="solo">
+                                {t(
+                                  language,
+                                  '个人专注对话 (Solo)',
+                                  'Solo Focus',
+                                )}
+                              </option>
                             </select>
                             <CdsIcon name="CaretDownSmall" size="xs" />
                           </label>
@@ -441,8 +593,20 @@ export function SettingsModal({
 
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>打开会话时自动展开右侧文档分屏</b>
-                          <small>方便边在讨论流构思边查看 PRD 与白板改动</small>
+                          <b>
+                            {t(
+                              language,
+                              '打开会话时自动展开右侧文档分屏',
+                              'Auto-open Right Workspace on Session Launch',
+                            )}
+                          </b>
+                          <small>
+                            {t(
+                              language,
+                              '方便边在讨论流构思边查看 PRD 与白板改动',
+                              'Keep the Google-Docs Design Doc and Board side-by-side while steering.',
+                            )}
+                          </small>
                         </div>
                         <div className="mp-settings-control">
                           <SettingSwitch
@@ -466,17 +630,30 @@ export function SettingsModal({
                     {/* Agent Role Bindings — Transparently bind each specialist role to real model / routing group / CLI */}
                     <div className="model-connections">
                       <div className="model-connections-heading">
-                        <h3>团队角色模型绑定 ({agents.length} 个角色)</h3>
+                        <h3>
+                          {t(
+                            language,
+                            `团队角色模型绑定 (${agents.length} 个角色)`,
+                            `Agent Role Bindings (${agents.length} roles)`,
+                          )}
+                        </h3>
                         <button
                           type="button"
                           onClick={() => onChangePage('routing')}
                         >
-                          管理方案与路由组 →
+                          {t(
+                            language,
+                            '管理方案与路由组 →',
+                            'Manage profiles & routing →',
+                          )}
                         </button>
                       </div>
                       <p className="model-connection-hint">
-                        每个专业角色独立选择模型或本地引擎，杜绝黑盒伪装。未配置
-                        API 密钥或 CLI 时会如实标注「本地规则回退」。
+                        {t(
+                          language,
+                          '每个专业角色独立选择模型或本地引擎，杜绝黑盒伪装。未配置 API 密钥或 CLI 时会如实标注「本地规则回退」。',
+                          'Bind each specialist role to an explicit model, failover route, or CLI kernel. Unconfigured roles transparently report Local Rules Engine.',
+                        )}
                       </p>
 
                       {agents.map(ag => (
@@ -500,7 +677,7 @@ export function SettingsModal({
                               framed
                             />
                             <div>
-                              <strong>{ag.displayName}</strong>{' '}
+                              <strong>{localizeAgentName(ag, language)}</strong>{' '}
                               <span
                                 style={{
                                   fontSize: 11.5,
@@ -509,14 +686,24 @@ export function SettingsModal({
                               >
                                 @{ag.handle}
                               </span>
-                              <small>当前生效：{ag.resolvedModelLabel}</small>
+                              <small>
+                                {t(language, '当前生效：', 'Active: ')}
+                                {localizeResolvedModelLabel(
+                                  ag.resolvedModelLabel,
+                                  language,
+                                )}
+                              </small>
                             </div>
                           </div>
 
                           <div className="model-connection-actions">
                             <label className="settings-select sd-compact-select">
                               <select
-                                aria-label={`${ag.displayName} 绑定方式`}
+                                aria-label={t(
+                                  language,
+                                  `${ag.displayName} 绑定方式`,
+                                  `Binding mode for ${localizeAgentName(ag, language)}`,
+                                )}
                                 value={ag.bindingKind}
                                 disabled={busy}
                                 onChange={e => {
@@ -562,7 +749,11 @@ export function SettingsModal({
                             {ag.bindingKind === 'provider_model' ? (
                               <label className="settings-select sd-compact-select">
                                 <select
-                                  aria-label={`${ag.displayName} 选择模型`}
+                                  aria-label={t(
+                                    language,
+                                    `${ag.displayName} 选择模型`,
+                                    `Select model for ${localizeAgentName(ag, language)}`,
+                                  )}
                                   value={`${ag.providerId ?? ''}::${ag.modelId ?? ''}`}
                                   disabled={busy}
                                   onChange={e => {
@@ -593,7 +784,11 @@ export function SettingsModal({
                             {ag.bindingKind === 'routing_group' ? (
                               <label className="settings-select sd-compact-select">
                                 <select
-                                  aria-label={`${ag.displayName} 选择路由组`}
+                                  aria-label={t(
+                                    language,
+                                    `${ag.displayName} 选择路由组`,
+                                    `Select routing group for ${localizeAgentName(ag, language)}`,
+                                  )}
                                   value={ag.routingGroupId ?? ''}
                                   disabled={busy}
                                   onChange={e =>
@@ -605,7 +800,10 @@ export function SettingsModal({
                                 >
                                   {routingGroups.map(g => (
                                     <option key={g.id} value={g.id}>
-                                      {g.name}
+                                      {localizeRoutingGroupName(
+                                        g.name,
+                                        language,
+                                      )}
                                     </option>
                                   ))}
                                 </select>
@@ -616,7 +814,11 @@ export function SettingsModal({
                             {ag.bindingKind === 'cli_harness' ? (
                               <label className="settings-select sd-compact-select">
                                 <select
-                                  aria-label={`${ag.displayName} 选择 CLI`}
+                                  aria-label={t(
+                                    language,
+                                    `${ag.displayName} 选择 CLI`,
+                                    `Select CLI kernel for ${localizeAgentName(ag, language)}`,
+                                  )}
                                   value={ag.harnessId ?? 'claude-code'}
                                   disabled={busy}
                                   onChange={e =>
@@ -629,7 +831,14 @@ export function SettingsModal({
                                   {cliKernels.map(k => (
                                     <option key={k.kernelId} value={k.kernelId}>
                                       {k.displayName} (
-                                      {k.installed ? '已就绪' : '未安装'})
+                                      {k.installed
+                                        ? t(language, '已就绪', 'Ready')
+                                        : t(
+                                            language,
+                                            '未安装',
+                                            'Not installed',
+                                          )}
+                                      )
                                     </option>
                                   ))}
                                 </select>
@@ -644,12 +853,20 @@ export function SettingsModal({
                     {/* Providers & Multi-Key Pool */}
                     <div className="model-connections">
                       <div className="model-connections-heading">
-                        <h3>模型供应商与密钥池 ({providers.length})</h3>
+                        <h3>
+                          {t(
+                            language,
+                            `模型供应商与密钥池 (${providers.length})`,
+                            `Model Providers & Key Pool (${providers.length})`,
+                          )}
+                        </h3>
                         <button
                           type="button"
                           onClick={() => setShowAddProvider(prev => !prev)}
                         >
-                          {showAddProvider ? '取消添加' : '+ 添加供应商'}
+                          {showAddProvider
+                            ? t(language, '取消添加', 'Cancel')
+                            : t(language, '+ 添加供应商', '+ Add Provider')}
                         </button>
                       </div>
 
@@ -666,7 +883,11 @@ export function SettingsModal({
                               kind: newProvKind,
                               baseUrl: newProvUrl.trim(),
                               newApiKey: newProvKey.trim() || undefined,
-                              newKeyLabel: '默认 Key',
+                              newKeyLabel: t(
+                                language,
+                                '默认 Key',
+                                'Default Key',
+                              ),
                             }).then(() => {
                               setShowAddProvider(false);
                               setNewProvName('');
@@ -676,7 +897,7 @@ export function SettingsModal({
                         >
                           <fieldset>
                             <label>
-                              供应商预设类型
+                              {t(language, '供应商预设类型', 'Provider Preset')}
                               <select
                                 value={newProvKind}
                                 onChange={e => {
@@ -697,19 +918,35 @@ export function SettingsModal({
                               >
                                 {PROVIDER_PRESETS.map(p => (
                                   <option key={p.kind} value={p.kind}>
-                                    {p.label}
+                                    {p.kind === 'ollama'
+                                      ? t(
+                                          language,
+                                          'Ollama (本地)',
+                                          'Ollama (Local)',
+                                        )
+                                      : p.kind === 'openai-compatible'
+                                        ? t(
+                                            language,
+                                            '自定义 OpenAI 兼容接口',
+                                            'Custom OpenAI-Compatible',
+                                          )
+                                        : p.label}
                                   </option>
                                 ))}
                               </select>
                             </label>
                             <label>
-                              显示名称
+                              {t(language, '显示名称', 'Display Name')}
                               <input
                                 type="text"
                                 required
                                 value={newProvName}
                                 onChange={e => setNewProvName(e.target.value)}
-                                placeholder="例如 公司内部大模型网关"
+                                placeholder={t(
+                                  language,
+                                  '例如 公司内部大模型网关',
+                                  'e.g. Internal LLM Gateway',
+                                )}
                               />
                             </label>
                             <label>
@@ -723,7 +960,11 @@ export function SettingsModal({
                               />
                             </label>
                             <label>
-                              API Key (可选，安全存入本地库，列表页脱敏展示)
+                              {t(
+                                language,
+                                'API Key (可选，安全存入本地库，列表页脱敏展示)',
+                                'API Key (optional, stored locally and masked in lists)',
+                              )}
                               <input
                                 type="password"
                                 value={newProvKey}
@@ -733,7 +974,7 @@ export function SettingsModal({
                             </label>
                             <div className="model-connection-actions">
                               <button type="submit" disabled={busy}>
-                                保存供应商
+                                {t(language, '保存供应商', 'Save Provider')}
                               </button>
                             </div>
                           </fieldset>
@@ -763,11 +1004,16 @@ export function SettingsModal({
                                 {p.apiKeys.length > 0
                                   ? `${p.apiKeys.length} Key · ${p.apiKeys[0]?.keyPreview}`
                                   : p.kind === 'ollama'
-                                    ? '本地免密'
-                                    : '未配置 Key'}
+                                    ? t(language, '本地免密', 'Local · No Key')
+                                    : t(
+                                        language,
+                                        '未配置 Key',
+                                        'No Key Configured',
+                                      )}
                               </span>
                               <small>
-                                {p.baseUrl} · {p.models.length} 个模型
+                                {p.baseUrl} · {p.models.length}{' '}
+                                {t(language, '个模型', 'models')}
                                 {p.lastError ? ` · ${p.lastError}` : ''}
                               </small>
                             </div>
@@ -782,7 +1028,11 @@ export function SettingsModal({
                                   style={{width: 150}}
                                   value={keyDraft}
                                   onChange={e => setKeyDraft(e.target.value)}
-                                  placeholder="粘贴 sk-..."
+                                  placeholder={t(
+                                    language,
+                                    '粘贴 sk-...',
+                                    'Paste sk-...',
+                                  )}
                                 />
                                 <button
                                   type="button"
@@ -800,7 +1050,7 @@ export function SettingsModal({
                                     });
                                   }}
                                 >
-                                  保存
+                                  {t(language, '保存', 'Save')}
                                 </button>
                               </>
                             ) : (
@@ -809,14 +1059,14 @@ export function SettingsModal({
                                   type="button"
                                   onClick={() => setKeyAddTargetId(p.id)}
                                 >
-                                  添加密钥
+                                  {t(language, '添加密钥', 'Add Key')}
                                 </button>
                                 <button
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void onTestProvider(p.id)}
                                 >
-                                  测活
+                                  {t(language, '测活', 'Test')}
                                 </button>
                                 {!p.id.startsWith('prov-') ? (
                                   <button
@@ -824,7 +1074,7 @@ export function SettingsModal({
                                     disabled={busy}
                                     onClick={() => void onDeleteProvider(p.id)}
                                   >
-                                    移除
+                                    {t(language, '移除', 'Remove')}
                                   </button>
                                 ) : null}
                               </>
@@ -839,13 +1089,24 @@ export function SettingsModal({
                 {activePage === 'routing' ? (
                   <>
                     <section className="mp-settings-section">
-                      <h3>一键切换配置方案 (Profiles)</h3>
+                      <h3>
+                        {t(
+                          language,
+                          '一键切换配置方案 (Profiles)',
+                          'One-Click Profiles',
+                        )}
+                      </h3>
                       <div className="mp-settings-list settings-group-dividers">
                         {profiles.map(prof => (
                           <div key={prof.id} className="mp-settings-row">
                             <div className="mp-settings-copy">
-                              <b>{prof.name}</b>
-                              <small>{prof.description}</small>
+                              <b>{localizeProfileName(prof.name, language)}</b>
+                              <small>
+                                {localizeProfileDescription(
+                                  prof.description,
+                                  language,
+                                )}
+                              </small>
                             </div>
                             <button
                               type="button"
@@ -853,7 +1114,9 @@ export function SettingsModal({
                               disabled={busy}
                               onClick={() => void onActivateProfile(prof.id)}
                             >
-                              {prof.active ? '当前方案 ✓' : '启用此方案'}
+                              {prof.active
+                                ? t(language, '当前方案 ✓', 'Active ✓')
+                                : t(language, '启用此方案', 'Activate')}
                             </button>
                           </div>
                         ))}
@@ -861,20 +1124,36 @@ export function SettingsModal({
                     </section>
 
                     <section className="mp-settings-section">
-                      <h3>多供应商故障转移路由组</h3>
+                      <h3>
+                        {t(
+                          language,
+                          '多供应商故障转移路由组',
+                          'Multi-Provider Failover Routing Groups',
+                        )}
+                      </h3>
                       <div className="mp-settings-list settings-group-dividers">
                         {routingGroups.map(grp => (
                           <div key={grp.id} className="mp-settings-row">
                             <div className="mp-settings-copy">
-                              <b>{grp.name}</b>
+                              <b>
+                                {localizeRoutingGroupName(grp.name, language)}
+                              </b>
                               <small>
-                                策略：{grp.strategy} · 链路：
-                                {grp.targets.map(t => t.modelId).join(' → ')}
+                                {t(language, '策略：', 'Strategy: ')}
+                                {grp.strategy} ·{' '}
+                                {t(language, '链路：', 'Chain: ')}
+                                {grp.targets
+                                  .map(tgt => tgt.modelId)
+                                  .join(' → ')}
                               </small>
                             </div>
                             <label className="settings-select sd-compact-select">
                               <select
-                                aria-label={`${grp.name} 路由策略`}
+                                aria-label={t(
+                                  language,
+                                  `${grp.name} 路由策略`,
+                                  `Routing strategy for ${localizeRoutingGroupName(grp.name, language)}`,
+                                )}
                                 value={grp.strategy}
                                 onChange={e =>
                                   void onUpsertRoutingGroup({
@@ -886,13 +1165,25 @@ export function SettingsModal({
                                 }
                               >
                                 <option value="order">
-                                  按优先级顺序 (Failover)
+                                  {t(
+                                    language,
+                                    '按优先级顺序 (Failover)',
+                                    'Priority Order (Failover)',
+                                  )}
                                 </option>
                                 <option value="rotate">
-                                  轮询均衡 (Rotate)
+                                  {t(
+                                    language,
+                                    '轮询均衡 (Rotate)',
+                                    'Round-Robin (Rotate)',
+                                  )}
                                 </option>
                                 <option value="context-tiered">
-                                  按上下文长度分层
+                                  {t(
+                                    language,
+                                    '按上下文长度分层',
+                                    'Context-Length Tiered',
+                                  )}
                                 </option>
                               </select>
                               <CdsIcon name="CaretDownSmall" size="xs" />
@@ -903,14 +1194,29 @@ export function SettingsModal({
                     </section>
 
                     <section className="mp-settings-section">
-                      <h3>请求离开本机前的隐私脱敏保护</h3>
+                      <h3>
+                        {t(
+                          language,
+                          '请求离开本机前的隐私脱敏保护',
+                          'Pre-Flight Privacy Masking',
+                        )}
+                      </h3>
                       <div className="mp-settings-list settings-group-dividers">
                         <div className="mp-settings-row">
                           <div className="mp-settings-copy">
-                            <b>启用本地敏感信息自动脱敏</b>
+                            <b>
+                              {t(
+                                language,
+                                '启用本地敏感信息自动脱敏',
+                                'Automatically mask secrets & PII before external calls',
+                              )}
+                            </b>
                             <small>
-                              发送外部模型前自动把 API
-                              Key、密钥、私密邮箱替换为占位符，模型回复后在本机自动还原
+                              {t(
+                                language,
+                                '发送外部模型前自动把 API Key、密钥、私密邮箱替换为占位符，模型回复后在本机自动还原',
+                                'Replaces API keys, tokens, and private emails with local placeholders outbound, and restores them locally.',
+                              )}
                             </small>
                           </div>
                           <SettingSwitch
@@ -931,19 +1237,27 @@ export function SettingsModal({
                 {activePage === 'clis' ? (
                   <div className="model-connections">
                     <div className="model-connections-heading">
-                      <h3>本机已探测 CLI 引擎 ({cliKernels.length})</h3>
+                      <h3>
+                        {t(
+                          language,
+                          `本机已探测 CLI 引擎 (${cliKernels.length})`,
+                          `Detected Local CLI Kernels (${cliKernels.length})`,
+                        )}
+                      </h3>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void onProbeKernels()}
                       >
-                        重新探测 CLI
+                        {t(language, '重新探测 CLI', 'Re-probe CLIs')}
                       </button>
                     </div>
                     <p className="model-connection-hint">
-                      当你的团队角色（如开发工程师或独立审校官）选择「本机 CLI
-                      引擎」时，将直接调用此处探测到的命令行工具在隔离 Git
-                      Worktree 中工作。
+                      {t(
+                        language,
+                        '当你的团队角色（如开发工程师或独立审校官）选择「本机 CLI 引擎」时，将直接调用此处探测到的命令行工具在隔离 Git Worktree 中工作。',
+                        'When a role (e.g., Staff Engineer or Independent Auditor) uses a Local CLI Kernel, the detected CLI runs directly inside an isolated Git Worktree.',
+                      )}
                     </p>
                     {cliKernels.map(k => (
                       <div key={k.kernelId} className="model-connection-row">
@@ -966,11 +1280,14 @@ export function SettingsModal({
                             <span
                               className={`sd-pill ${k.installed ? 'is-success' : ''}`}
                             >
-                              {k.installed ? '已安装可用' : '未探测到'}
+                              {k.installed
+                                ? t(language, '已安装可用', 'Installed & Ready')
+                                : t(language, '未探测到', 'Not Detected')}
                             </span>
                             <small>
-                              {k.version ?? '需确认 PATH'} ·{' '}
-                              {k.binaryPath ?? `cmd: ${k.command}`}
+                              {k.version ??
+                                t(language, '需确认 PATH', 'Check PATH')}{' '}
+                              · {k.binaryPath ?? `cmd: ${k.command}`}
                             </small>
                           </div>
                         </div>
@@ -981,17 +1298,28 @@ export function SettingsModal({
 
                 {activePage === 'connectors' ? (
                   <section className="mp-settings-section">
-                    <h3>外部工具同步通道（可选）</h3>
+                    <h3>
+                      {t(
+                        language,
+                        '外部工具同步通道（可选）',
+                        'External Sync Connectors (Optional)',
+                      )}
+                    </h3>
                     <p className="model-connection-hint">
-                      不接入任何外部工具时，本应用内置的多人多角色频道讨论、X/Slack
-                      流、实时文档共编与白板已完全自包含可用；若团队已在使用
-                      Slack / GitHub / Notion / Google
-                      Docs，可在此绑定双向同步。
+                      {t(
+                        language,
+                        '不接入任何外部工具时，本应用内置的多人多角色频道讨论、X/Slack 流、实时文档共编与白板已完全自包含可用；若团队已在使用 Slack / GitHub / Notion / Google Docs，可在此绑定双向同步。',
+                        'Built-in channels, Design Docs, and whiteboards run standalone. Connect Slack, GitHub, Notion, or Google Docs here for two-way external sync.',
+                      )}
                     </p>
                     <div className="mp-settings-list settings-group-dividers">
                       {connectors.map(conn => {
                         const firstCfgKey =
                           Object.keys(conn.config)[0] ?? 'target';
+                        const localConnName = localizeConnectorName(
+                          conn.displayName,
+                          language,
+                        );
                         return (
                           <div key={conn.id} className="mp-settings-row">
                             <div
@@ -1014,12 +1342,16 @@ export function SettingsModal({
                                 size={18}
                               />
                               <div className="mp-settings-copy">
-                                <b>{conn.displayName}</b>
+                                <b>{localConnName}</b>
                                 <small>
-                                  状态：
+                                  {t(language, '状态：', 'Status: ')}
                                   {conn.enabled
                                     ? conn.status
-                                    : '未启用（内部协同独立运行）'}
+                                    : t(
+                                        language,
+                                        '未启用（内部协同独立运行）',
+                                        'Disabled (running standalone)',
+                                      )}
                                 </small>
                               </div>
                             </div>
@@ -1038,7 +1370,7 @@ export function SettingsModal({
                               />
                               <SettingSwitch
                                 checked={conn.enabled}
-                                label={conn.displayName}
+                                label={localConnName}
                                 onToggle={() =>
                                   void onUpdateConnector(conn.id, {
                                     enabled: !conn.enabled,
@@ -1055,14 +1387,29 @@ export function SettingsModal({
 
                 {activePage === 'permissions' ? (
                   <section className="mp-settings-section">
-                    <h3>研发安全护栏与本地工程</h3>
+                    <h3>
+                      {t(
+                        language,
+                        '研发安全护栏与本地工程',
+                        'Delivery Guardrails & Local Workspace',
+                      )}
+                    </h3>
                     <div className="mp-settings-list settings-group-dividers">
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>强制独立交叉审校（禁止自写自批）</b>
+                          <b>
+                            {t(
+                              language,
+                              '强制独立交叉审校（禁止自写自批）',
+                              'Enforce Independent Cross-Audit (No Self-Approval)',
+                            )}
+                          </b>
                           <small>
-                            编写代码的引擎与审校代码/Spec
-                            的引擎必须分离，冲突时自动拦截
+                            {t(
+                              language,
+                              '编写代码的引擎与审校代码/Spec 的引擎必须分离，冲突时自动拦截',
+                              'Coder and Auditor kernels must differ; self-approval attempts are hard-blocked.',
+                            )}
                           </small>
                         </div>
                         <SettingSwitch
@@ -1081,10 +1428,19 @@ export function SettingsModal({
 
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>并行任务强制 Git Worktree 物理隔离</b>
+                          <b>
+                            {t(
+                              language,
+                              '并行任务强制 Git Worktree 物理隔离',
+                              'Enforce Git Worktree Physical Isolation',
+                            )}
+                          </b>
                           <small>
-                            共 {sessions.length} 个协作会话 ·{' '}
-                            {hostedApps.length} 个已交付应用
+                            {t(
+                              language,
+                              `共 ${sessions.length} 个协作会话 · ${hostedApps.length} 个已交付应用`,
+                              `${sessions.length} collaborative sessions · ${hostedApps.length} delivered apps`,
+                            )}
                           </small>
                         </div>
                         <SettingSwitch
@@ -1100,8 +1456,20 @@ export function SettingsModal({
 
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
-                          <b>接入新的本地项目目录</b>
-                          <small>自动探测项目技术栈与 Git 状态</small>
+                          <b>
+                            {t(
+                              language,
+                              '接入新的本地项目目录',
+                              'Onboard Local Repository / Folder',
+                            )}
+                          </b>
+                          <small>
+                            {t(
+                              language,
+                              '自动探测项目技术栈与 Git 状态',
+                              'Automatically detects stack, scripts, and Git branch state.',
+                            )}
+                          </small>
                         </div>
                         <button
                           type="button"
@@ -1111,7 +1479,7 @@ export function SettingsModal({
                             void onOpenFolder();
                           }}
                         >
-                          选择本地目录…
+                          {t(language, '选择本地目录…', 'Open folder…')}
                         </button>
                       </div>
                     </div>

@@ -1764,6 +1764,93 @@ export class HindsightEngine {
     return updated;
   }
 
+  /**
+   * Retire non-constitutional observations and invalidate uncommitted facts
+   * ingested after a rolled-back checkpoint timestamp (ForgeBench v2.0 F8).
+   */
+  pruneRolledBackObservations(input: {
+    readonly hubId: string;
+    readonly executionMode?: ExecutionMode;
+    readonly afterIso: string;
+    readonly reason: string;
+    readonly missionId?: string;
+  }): {
+    readonly retiredObservations: number;
+    readonly invalidatedFacts: number;
+  } {
+    const mode: ExecutionMode = input.executionMode ?? 'live';
+    const afterMs = Date.parse(input.afterIso);
+    if (!Number.isFinite(afterMs)) {
+      return {retiredObservations: 0, invalidatedFacts: 0};
+    }
+
+    const nowIso = new Date().toISOString();
+    let retiredObservations = 0;
+    let invalidatedFacts = 0;
+
+    this.store.atomic(() => {
+      const observations = this.store.memory.listObservations(
+        input.hubId,
+        mode,
+        false,
+      );
+      for (const obs of observations) {
+        if (obs.authorityTier === 'L3_locked') {
+          continue;
+        }
+        const obsMs = Date.parse(obs.updatedAt || obs.createdAt);
+        if (Number.isFinite(obsMs) && obsMs >= afterMs) {
+          this.store.memory.reconcileObservation(obs.id, {
+            beliefStatus: 'retired',
+            staleSuspect: true,
+            historyEntry: {
+              statement: obs.statement,
+              validFrom: obs.updatedAt || obs.createdAt,
+              validUntil: nowIso,
+              reason: `rollback_prune: ${input.reason}`,
+              factIds: obs.supportingFactIds,
+            },
+          });
+          retiredObservations += 1;
+        }
+      }
+
+      const recentFacts = this.store.memory.listFactsTemporal(
+        input.hubId,
+        mode,
+        input.afterIso,
+        undefined,
+        250,
+      );
+      for (const fact of recentFacts) {
+        if (fact.authorityTier === 'L3_locked' || fact.validUntil) {
+          continue;
+        }
+        if (
+          input.missionId &&
+          fact.missionId &&
+          fact.missionId !== input.missionId
+        ) {
+          continue;
+        }
+        const factMs = Date.parse(fact.ingestedAt || fact.eventStartAt);
+        if (Number.isFinite(factMs) && factMs >= afterMs) {
+          this.store.memory.markFactConsolidated(fact.id, null, nowIso);
+          invalidatedFacts += 1;
+        }
+      }
+
+      if (retiredObservations > 0 || invalidatedFacts > 0) {
+        this.store.memory.markLivingDocsStale(input.hubId, mode);
+      }
+    });
+
+    if (retiredObservations > 0 || invalidatedFacts > 0) {
+      this.invalidateVectorCache(input.hubId, mode);
+    }
+    return {retiredObservations, invalidatedFacts};
+  }
+
   buildAllCapsules(
     nowMs = Date.now(),
     executionMode: ExecutionMode = 'live',

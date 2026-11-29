@@ -15,3 +15,6 @@ import './sidebar_menus.css';
 import './right_workspace.css';
 import './model_connections.css';
 import './forgeops_bridge.css';
+import './google_docs.css';
+import './slack_conversation.css';
+import './herdr_islands.css';

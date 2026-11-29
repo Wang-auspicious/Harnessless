@@ -7,6 +7,7 @@ import type {
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon, type AgentBrandId} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
 
 export type TriageCategory =
@@ -35,6 +36,7 @@ export interface TriageTopic {
 
 export interface FeedbackTriageViewProps {
   readonly theme: 'light' | 'dark';
+  readonly language?: StudioLang;
   readonly customTopics: readonly TriageTopic[];
   readonly onCreateTopic: (input: {
     readonly title: string;
@@ -54,13 +56,17 @@ export interface FeedbackTriageViewProps {
 
 const CATEGORY_META: Record<
   TriageCategory,
-  {readonly label: string; readonly color: string}
+  {readonly label: string; readonly labelEn: string; readonly color: string}
 > = {
-  bug: {label: '缺陷反馈', color: '#CD2054'},
-  'spec-gap': {label: '需求缺口', color: '#5E5D59'},
-  architecture: {label: '架构讨论', color: '#2566D0'},
-  verification: {label: '独立审校', color: '#1E9E3C'},
-  ux: {label: '交互体验', color: '#7C3AED'},
+  bug: {label: '缺陷反馈', labelEn: 'Bug', color: '#CD2054'},
+  'spec-gap': {label: '需求缺口', labelEn: 'Spec Gap', color: '#5E5D59'},
+  architecture: {label: '架构讨论', labelEn: 'Architecture', color: '#2566D0'},
+  verification: {
+    label: '独立审校',
+    labelEn: 'Verification',
+    color: '#1E9E3C',
+  },
+  ux: {label: '交互体验', labelEn: 'UX', color: '#7C3AED'},
 };
 
 function formatRelative(iso: string): string {
@@ -75,6 +81,7 @@ function formatRelative(iso: string): string {
 
 export function FeedbackTriageView({
   theme,
+  language = 'zh-CN',
   customTopics,
   onCreateTopic,
   onVoteTopic,
@@ -103,11 +110,14 @@ export function FeedbackTriageView({
   const [draftBody, setDraftBody] = useState('');
   const [replyText, setReplyText] = useState('');
 
-  // Merge user-submitted topics + real session pins + Ship findings into unified Discourse table
   const allTopics = useMemo<TriageTopic[]>(() => {
     const derivedFromPins: TriageTopic[] = pins.map(pin => ({
       id: `pin-${pin.id}`,
-      title: `画布/代码批注 #${pin.pinNumber}: ${pin.promptText.slice(0, 72)}`,
+      title: t(
+        language,
+        `画布/代码批注 #${pin.pinNumber}: ${pin.promptText.slice(0, 72)}`,
+        `Pinned comment #${pin.pinNumber}: ${pin.promptText.slice(0, 72)}`,
+      ),
       category:
         pin.surfaceType === 'board' || pin.surfaceType === 'spec_ir'
           ? 'spec-gap'
@@ -150,7 +160,11 @@ export function FeedbackTriageView({
         : ['claude-code', 'codex'],
       votes: f.severity === 'blocker' ? 5 : 2,
       tags: [f.category, f.filePath.split('/').pop() ?? 'ship'],
-      body: `Ship 独立审校发现问题于 \`${f.filePath}\`：${f.summary}`,
+      body: t(
+        language,
+        `Ship 独立审校发现问题于 \`${f.filePath}\`：${f.summary}`,
+        `Independent Ship review flagged \`${f.filePath}\`: ${f.summary}`,
+      ),
       createdAt:
         collabFeed[collabFeed.length - 1]?.createdAt ??
         new Date().toISOString(),
@@ -159,19 +173,20 @@ export function FeedbackTriageView({
     }));
 
     return [...customTopics, ...derivedFindings, ...derivedFromPins];
-  }, [customTopics, findings, pins, collabFeed]);
+  }, [customTopics, findings, pins, collabFeed, language]);
 
   const visibleTopics = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = allTopics.filter(t => {
-      if (catFilter !== 'all' && t.category !== catFilter) return false;
-      if (statusFilter === 'open' && t.status === 'resolved') return false;
-      if (statusFilter === 'resolved' && t.status !== 'resolved') return false;
+    const list = allTopics.filter(topic => {
+      if (catFilter !== 'all' && topic.category !== catFilter) return false;
+      if (statusFilter === 'open' && topic.status === 'resolved') return false;
+      if (statusFilter === 'resolved' && topic.status !== 'resolved')
+        return false;
       if (!q) return true;
       return (
-        t.title.toLowerCase().includes(q) ||
-        t.body.toLowerCase().includes(q) ||
-        t.tags.some(tag => tag.toLowerCase().includes(q))
+        topic.title.toLowerCase().includes(q) ||
+        topic.body.toLowerCase().includes(q) ||
+        topic.tags.some(tag => tag.toLowerCase().includes(q))
       );
     });
     return [...list].sort((a, b) => {
@@ -182,7 +197,8 @@ export function FeedbackTriageView({
     });
   }, [allTopics, catFilter, statusFilter, search, sortBy]);
 
-  const selectedTopic = allTopics.find(t => t.id === selectedId) ?? null;
+  const selectedTopic =
+    allTopics.find(topic => topic.id === selectedId) ?? null;
 
   const submitNewTopic = (): void => {
     if (!draftTitle.trim()) return;
@@ -210,9 +226,13 @@ export function FeedbackTriageView({
       <div className="sd-library-inner">
         <header className="sd-library-header">
           <div>
-            <h1>议题与缺陷追踪</h1>
+            <h1>{t(language, '议题与缺陷追踪', 'Triage & Issue Queue')}</h1>
             <p className="sd-triage-subtitle">
-              统一汇聚多角色审校发现、画布与文档批注以及研发待办问题
+              {t(
+                language,
+                '统一汇聚多角色审校发现、画布与文档批注以及研发待办问题',
+                'Aggregates independent Ship findings, Design Doc comments, and open engineering issues',
+              )}
             </p>
           </div>
           <div className="sd-toolbar-row">
@@ -222,7 +242,7 @@ export function FeedbackTriageView({
               onClick={() => setComposerOpen(prev => !prev)}
             >
               <CdsIcon name="Add" size="xs" />
-              <span>新建议题</span>
+              <span>{t(language, '新建议题', 'New Topic')}</span>
             </button>
           </div>
         </header>
@@ -230,13 +250,19 @@ export function FeedbackTriageView({
         {composerOpen ? (
           <div className="sd-card">
             <div className="sd-card-head">
-              <span>发布工程议题 / 缺陷报告</span>
+              <span>
+                {t(
+                  language,
+                  '发布工程议题 / 缺陷报告',
+                  'Create Engineering Issue / Bug Report',
+                )}
+              </span>
               <button
                 type="button"
                 className="sd-thread-action-link"
                 onClick={() => setComposerOpen(false)}
               >
-                收起
+                {t(language, '收起', 'Close')}
               </button>
             </div>
             <div
@@ -248,7 +274,11 @@ export function FeedbackTriageView({
                 className="sd-input"
                 value={draftTitle}
                 onChange={e => setDraftTitle(e.target.value)}
-                placeholder="简要概括问题、Spec 缺口或架构阻塞点…"
+                placeholder={t(
+                  language,
+                  '简要概括问题、Spec 缺口或架构阻塞点…',
+                  'Summarize the issue, Spec gap, or blocking finding…',
+                )}
               />
               <div className="sd-toolbar-row">
                 <label className="settings-select sd-compact-select">
@@ -261,7 +291,7 @@ export function FeedbackTriageView({
                   >
                     {Object.entries(CATEGORY_META).map(([key, meta]) => (
                       <option key={key} value={key}>
-                        {meta.label}
+                        {language === 'en' ? meta.labelEn : meta.label}
                       </option>
                     ))}
                   </select>
@@ -293,7 +323,11 @@ export function FeedbackTriageView({
                   style={{flex: 1}}
                   value={draftTags}
                   onChange={e => setDraftTags(e.target.value)}
-                  placeholder="标签 (逗号分隔，如: worktree, auth, spec)"
+                  placeholder={t(
+                    language,
+                    '标签 (逗号分隔，如: worktree, auth, spec)',
+                    'Tags (comma-separated, e.g. worktree, auth, spec)',
+                  )}
                 />
               </div>
               <textarea
@@ -302,7 +336,11 @@ export function FeedbackTriageView({
                 style={{height: 'auto', padding: '8px 10px'}}
                 value={draftBody}
                 onChange={e => setDraftBody(e.target.value)}
-                placeholder="贴入复现步骤、日志、预期行为或上下文文件…"
+                placeholder={t(
+                  language,
+                  '贴入复现步骤、日志、预期行为或上下文文件…',
+                  'Paste repro steps, logs, expected invariant, or affected paths…',
+                )}
               />
               <div
                 className="sd-toolbar-row"
@@ -314,16 +352,19 @@ export function FeedbackTriageView({
                   disabled={!draftTitle.trim()}
                   onClick={submitNewTopic}
                 >
-                  提交议题
+                  {t(language, '提交议题', 'Submit Topic')}
                 </button>
               </div>
             </div>
           </div>
         ) : null}
 
-        {/* Discourse-style Filter & Search Toolbar */}
         <div className="sd-triage-controls">
-          <div className="sd-subtabs" role="tablist" aria-label="类别过滤">
+          <div
+            className="sd-subtabs"
+            role="tablist"
+            aria-label={t(language, '类别过滤', 'Filter by category')}
+          >
             <button
               type="button"
               className={catFilter === 'all' ? 'is-on' : ''}
@@ -338,7 +379,9 @@ export function FeedbackTriageView({
                 className={catFilter === cat ? 'is-on' : ''}
                 onClick={() => setCatFilter(cat)}
               >
-                {CATEGORY_META[cat].label}
+                {language === 'en'
+                  ? CATEGORY_META[cat].labelEn
+                  : CATEGORY_META[cat].label}
               </button>
             ))}
           </div>
@@ -353,7 +396,7 @@ export function FeedbackTriageView({
                 type="search"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                placeholder="Search issues…"
+                placeholder={t(language, '搜索议题…', 'Search issues…')}
                 aria-label="Search triage topics"
               />
             </label>
@@ -366,7 +409,11 @@ export function FeedbackTriageView({
                   className={statusFilter === st ? 'is-on' : ''}
                   onClick={() => setStatusFilter(st)}
                 >
-                  {st === 'all' ? 'All' : st === 'open' ? 'Open' : 'Resolved'}
+                  {st === 'all'
+                    ? t(language, '全部', 'All')
+                    : st === 'open'
+                      ? t(language, '待处理', 'Open')
+                      : t(language, '已解决', 'Resolved')}
                 </button>
               ))}
             </div>
@@ -377,30 +424,31 @@ export function FeedbackTriageView({
                 className={sortBy === 'latest' ? 'is-on' : ''}
                 onClick={() => setSortBy('latest')}
               >
-                Latest
+                {t(language, '最新', 'Latest')}
               </button>
               <button
                 type="button"
                 className={sortBy === 'top' ? 'is-on' : ''}
                 onClick={() => setSortBy('top')}
               >
-                Top
+                {t(language, '高赞', 'Top')}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Discourse Topic List + Slide-down Detail Thread */}
         <div className="sd-card">
           <table className="sd-table sd-triage-table">
             <thead>
               <tr>
-                <th>Topic / Category &amp; Tags</th>
-                <th>Participants</th>
-                <th style={{width: 72}}>Votes</th>
-                <th style={{width: 68}}>Replies</th>
-                <th style={{width: 92}}>Status</th>
-                <th style={{width: 76}}>Activity</th>
+                <th>
+                  {t(language, '议题与分类标签', 'Topic / Category & Tags')}
+                </th>
+                <th>{t(language, '参与角色', 'Participants')}</th>
+                <th style={{width: 72}}>{t(language, '票数', 'Votes')}</th>
+                <th style={{width: 68}}>{t(language, '回复', 'Replies')}</th>
+                <th style={{width: 92}}>{t(language, '状态', 'Status')}</th>
+                <th style={{width: 76}}>{t(language, '动态', 'Activity')}</th>
               </tr>
             </thead>
             <tbody>
@@ -414,8 +462,11 @@ export function FeedbackTriageView({
                       color: 'var(--mp-text-muted)',
                     }}
                   >
-                    暂无匹配的议题，点击右上角「新建议题 New Topic」或从
-                    Chat/Ship 转发问题。
+                    {t(
+                      language,
+                      '暂无匹配的议题，点击右上角「新建议题」或从审校发现导入问题。',
+                      'No matching issues. Click "New Topic" above or forward Ship review findings.',
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -440,7 +491,9 @@ export function FeedbackTriageView({
                               className="sd-triage-cat-dot"
                               style={{background: meta.color}}
                             />
-                            <span>{meta.label}</span>
+                            <span>
+                              {language === 'en' ? meta.labelEn : meta.label}
+                            </span>
                           </span>
                           <span
                             className={`sd-pill ${topic.severity === 'critical' ? 'is-danger' : topic.severity === 'high' ? 'is-clay' : ''}`}
@@ -473,7 +526,11 @@ export function FeedbackTriageView({
                           className="sd-btn"
                           style={{height: 24, padding: '0 8px'}}
                           onClick={() => onVoteTopic(topic.id)}
-                          title="投票提升优先级"
+                          title={t(
+                            language,
+                            '投票提升优先级',
+                            'Upvote priority',
+                          )}
                         >
                           ▲ {topic.votes}
                         </button>
@@ -485,7 +542,9 @@ export function FeedbackTriageView({
                         <span
                           className={`sd-pill ${topic.status === 'resolved' ? 'is-success' : ''}`}
                         >
-                          {topic.status === 'resolved' ? '已解决' : '待处理'}
+                          {topic.status === 'resolved'
+                            ? t(language, '已解决', 'Resolved')
+                            : t(language, '待处理', 'Open')}
                         </span>
                       </td>
                       <td
@@ -523,7 +582,13 @@ export function FeedbackTriageView({
                   onClick={() => onDispatchToMaster(selectedTopic)}
                 >
                   <CdsIcon name="ArrowRight" size="xs" />
-                  <span>派发给研发团队处理</span>
+                  <span>
+                    {t(
+                      language,
+                      '派发给研发团队处理',
+                      'Dispatch to Orchestrator',
+                    )}
+                  </span>
                 </button>
                 {!selectedTopic.readonlySource ? (
                   <button
@@ -532,8 +597,8 @@ export function FeedbackTriageView({
                     onClick={() => onToggleResolved(selectedTopic.id)}
                   >
                     {selectedTopic.status === 'resolved'
-                      ? 'Reopen'
-                      : 'Mark Resolved'}
+                      ? t(language, '重新打开', 'Reopen')
+                      : t(language, '标记解决', 'Mark Resolved')}
                   </button>
                 ) : null}
               </div>
@@ -558,7 +623,7 @@ export function FeedbackTriageView({
                       <strong>
                         {r.author === 'human'
                           ? 'Human'
-                          : kernelLabel(r.author as KernelId)}
+                          : kernelLabel(r.author as KernelId, language)}
                       </strong>
                       <span>{r.body}</span>
                     </div>
@@ -574,7 +639,11 @@ export function FeedbackTriageView({
                     style={{flex: 1}}
                     value={replyText}
                     onChange={e => setReplyText(e.target.value)}
-                    placeholder="添加讨论回复或排查记录…"
+                    placeholder={t(
+                      language,
+                      '添加讨论回复或排查记录…',
+                      'Add reply or investigation notes…',
+                    )}
                   />
                   <button
                     type="button"
@@ -587,7 +656,7 @@ export function FeedbackTriageView({
                       setReplyText('');
                     }}
                   >
-                    回复议题
+                    {t(language, '回复议题', 'Reply')}
                   </button>
                 </div>
               ) : null}

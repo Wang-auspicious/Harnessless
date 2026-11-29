@@ -12,3 +12,5 @@ export * from './spec-compiler.ts';
 export * from './spec-validator.ts';
 export * from './trial-simulator.ts';
 export * from './impact-analyzer.ts';
+export * from './change-packet.ts';
+export * from './command-registry.ts';

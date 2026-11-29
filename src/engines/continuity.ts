@@ -558,6 +558,20 @@ export class ContinuityEngine {
       return {updated: nextChange, audit: aud};
     });
 
+    if (this.hindsight) {
+      try {
+        this.hindsight.pruneRolledBackObservations({
+          hubId: change.hubId,
+          executionMode: change.executionMode ?? 'live',
+          afterIso: cp.createdAt,
+          reason: `Checkpoint rewind to ${cp.label} (${cp.gitCommitSha.slice(0, 7)})`,
+          missionId: change.missionId ?? undefined,
+        });
+      } catch {
+        // Memory pruning must never abort checkpoint restoration
+      }
+    }
+
     this.publish({type: 'audit.logged', entry: audit});
     this.emitState('changes');
     this.emitMissionUpdatedForChange(changeId);
@@ -642,6 +656,7 @@ export class ContinuityEngine {
         detail: input.description,
       });
     });
+
     this.publish({type: 'audit.logged', entry: audit});
 
     if (!autoApprove) {
@@ -777,6 +792,7 @@ export class ContinuityEngine {
         title: `Created ${node.code} Git Checkpoint (${cpRec.gitCommitSha.slice(0, 7)})`,
         detail: `Tag ${cpRec.gitTag} | ${certifiedCount}/${allTasks.length} tasks certified.`,
       });
+
       this.publish({type: 'audit.logged', entry: audit});
       this.emitProgress(
         change.id,
@@ -1211,6 +1227,16 @@ export class ContinuityEngine {
       targetAdapterId,
     );
 
+    const specAnchorExcerpt = change.specMarkdown.trim().slice(0, 900);
+    const frozenSpecAnchorBlock = [
+      '## Frozen Spec & Invariant Anchor (Anti-Drift)',
+      `- Change Baseline SHA: ${change.baseCommitSha.slice(0, 12)}`,
+      change.verifyCommand ? `- Verify Command: ${change.verifyCommand}` : '',
+      specAnchorExcerpt ? `\`\`\`markdown\n${specAnchorExcerpt}\n\`\`\`` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
     const contractMarkdown = [
       `# Slice Mandate — ${change.code} / ${node.code}: ${node.title}`,
       node.inputContract ? `Input Contract: ${node.inputContract}` : '',
@@ -1222,6 +1248,7 @@ export class ContinuityEngine {
       node.fileScope.length > 0
         ? `Allowed File Scope: ${node.fileScope.join(', ')}`
         : 'File Scope: Repository worktree',
+      frozenSpecAnchorBlock,
       '',
       renderEpistemicRolloverBlock(handoff, prevSessionId),
     ]
@@ -1956,6 +1983,20 @@ export class ContinuityEngine {
       });
       return {nextEpoch: epoch, audit: aud};
     });
+
+    if (this.hindsight) {
+      try {
+        this.hindsight.pruneRolledBackObservations({
+          hubId: change.hubId,
+          executionMode: change.executionMode ?? 'live',
+          afterIso: targetCp.createdAt,
+          reason: `Phase-barrier rewind triggered by ${freshFailed.code} -> ${targetCp.label}`,
+          missionId: change.missionId ?? undefined,
+        });
+      } catch {
+        // Memory pruning must never abort phase-barrier recovery
+      }
+    }
 
     this.publish({type: 'audit.logged', entry: audit});
 

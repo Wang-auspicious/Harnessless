@@ -63,6 +63,8 @@ import type {V4SseEvent} from '../shared/v4-types.ts';
 import type {EngineeringRoomsService} from './rooms-service.ts';
 import type {HostSecretVault} from './secret-vault.ts';
 import {handleV4Route} from './v4-routes.ts';
+import {PtyTerminalHub} from './pty-hub.ts';
+import {YjsCollabHub} from './yjs-collab-hub.ts';
 
 export class ForgeHttpServer {
   readonly sessionToken: string;
@@ -86,6 +88,8 @@ export class ForgeHttpServer {
   private readonly missions?: MissionOrchestrator;
   private readonly master?: MasterAgentEngine;
   private readonly worktreesRoot: string;
+  private readonly yjsHub: YjsCollabHub;
+  private readonly ptyHub: PtyTerminalHub;
 
   constructor(deps: {
     readonly store: ForgeStore;
@@ -121,6 +125,8 @@ export class ForgeHttpServer {
     this.missions = deps.missions;
     this.master = deps.master;
     this.worktreesRoot = deps.worktreesRoot;
+    this.yjsHub = new YjsCollabHub(deps.store.db);
+    this.ptyHub = new PtyTerminalHub();
   }
 
   get apiBaseUrl(): string {
@@ -133,6 +139,34 @@ export class ForgeHttpServer {
     }
     this.server = createServer((req, res) => {
       void this.handleRequest(req, res);
+    });
+    this.server.on('upgrade', (req, socket, head) => {
+      let parsed: URL;
+      try {
+        parsed = new URL(req.url ?? '/', `http://127.0.0.1:${this.port || 80}`);
+      } catch {
+        socket.destroy();
+        return;
+      }
+      const yjsMatch = /^\/ws\/yjs\/([^/?]+)$/.exec(parsed.pathname);
+      const ptyMatch = /^\/ws\/pty\/([^/?]+)$/.exec(parsed.pathname);
+      if (!yjsMatch && !ptyMatch) {
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (!this.isAuthenticated(req, parsed)) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      if (ptyMatch) {
+        const terminalId = decodeURIComponent(ptyMatch[1]!);
+        this.ptyHub.handleUpgrade(req, socket, head, terminalId);
+        return;
+      }
+      const roomKey = decodeURIComponent(yjsMatch![1]!);
+      this.yjsHub.handleUpgrade(req, socket, head, roomKey);
     });
     await new Promise<void>((resolve, reject) => {
       this.server!.once('error', reject);
@@ -162,6 +196,8 @@ export class ForgeHttpServer {
       client.end();
     }
     this.sseClients.clear();
+    this.yjsHub.close();
+    this.ptyHub.close();
     if (!this.server) {
       return;
     }
@@ -266,10 +302,23 @@ export class ForgeHttpServer {
         return;
       }
 
+      const syncInfoMatch =
+        /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/sync-info$/.exec(path);
+      if (method === 'GET' && syncInfoMatch) {
+        const roomKey = decodeURIComponent(syncInfoMatch[1]!);
+        this.sendJson(res, 200, {
+          roomKey,
+          localWsUrl: `ws://127.0.0.1:${this.port}/ws/yjs/${encodeURIComponent(roomKey)}`,
+          peerCount: this.yjsHub.getPeerCount(roomKey),
+        });
+        return;
+      }
+
       if (path.startsWith('/api/v4')) {
         const handled = await handleV4Route(req, res, url, this.master, {
           readJsonBody: r => this.readJsonBody(r),
           sendJson: (r, code, payload) => this.sendJson(r, code, payload),
+          ptyHub: this.ptyHub,
         });
         if (handled) {
           return;

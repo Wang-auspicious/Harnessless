@@ -7,6 +7,8 @@
  */
 
 import {randomUUID} from 'node:crypto';
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {ForgeError} from '../shared/errors.ts';
 import type {
@@ -21,13 +23,20 @@ import type {
   CollabPostRecord,
   DashboardSummaryPayload,
   DocBlockComment,
+  DocCommentReply,
+  DocCommentStatus,
   DocLineDiffHunk,
+  NestedCouncilReport,
+  NonFunctionalBudget,
   PostAttachment,
   PostReaction,
   PrdSectionKey,
   ScheduledTriggerRecord,
+  SemanticAnchorContract,
+  SpecBoundaryCase,
   SpecIRContract,
   SpecIRModule,
+  UiStateTransition,
   UnreadQueueItem,
   V4SseEvent,
 } from '../shared/v4-types.ts';
@@ -60,6 +69,30 @@ const DEFAULT_CHANNELS: readonly {
   },
 ];
 
+const DEFAULT_CHANNELS_EN: readonly {
+  readonly slug: string;
+  readonly title: string;
+  readonly description: string;
+}[] = [
+  {
+    slug: 'requirements',
+    title: 'Requirements',
+    description:
+      'Align goals, non-goals, user journeys, and Design Doc contracts',
+  },
+  {
+    slug: 'architecture',
+    title: 'Architecture',
+    description:
+      'System boundaries, alternatives considered, and Spec IR freeze',
+  },
+  {
+    slug: 'review',
+    title: 'Review',
+    description: 'Cross-review comments, boundary checks, and acceptance gates',
+  },
+];
+
 const INITIAL_PRD_SECTIONS: readonly {
   readonly key: PrdSectionKey;
   readonly title: string;
@@ -73,6 +106,29 @@ const INITIAL_PRD_SECTIONS: readonly {
   {key: 'acceptance_criteria', title: '7. 可验证验收标准'},
   {key: 'open_questions', title: '8. 待决分叉与风险清单'},
 ];
+
+const INITIAL_PRD_SECTIONS_EN: readonly {
+  readonly key: PrdSectionKey;
+  readonly title: string;
+}[] = [
+  {key: 'overview', title: '1. Context & Problem Statement'},
+  {key: 'goals', title: '2. Goals & Non-Goals'},
+  {key: 'user_stories', title: '3. Core User Journeys'},
+  {key: 'functional_scope', title: '4. Functional Design & Contracts'},
+  {key: 'architecture', title: '5. System Architecture & Alternatives'},
+  {key: 'non_functional', title: '6. Performance, Security & Reliability'},
+  {key: 'acceptance_criteria', title: '7. Verifiable Acceptance Criteria'},
+  {key: 'open_questions', title: '8. Open Questions & Risks'},
+];
+
+const AGENT_EN_LABELS: Readonly<Record<string, string>> = {
+  'agent-pm': 'PM',
+  'agent-architect': 'Architect',
+  'agent-designer': 'Designer',
+  'agent-engineer': 'Builder',
+  'agent-reviewer': 'Reviewer',
+  'agent-coordinator': 'PM',
+};
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -119,7 +175,7 @@ export function computeLineDiff(
       ...a.slice(0, 20).map(text => ({kind: 'del' as const, text})),
       ...b.slice(0, 20).map(text => ({kind: 'add' as const, text})),
     ];
-    return {hunks, summary: `+${b.length} 行 / -${a.length} 行`};
+    return {hunks, summary: `+${b.length} / -${a.length}`};
   }
 
   const dp: number[][] = Array.from({length: m + 1}, () =>
@@ -161,17 +217,17 @@ export function computeLineDiff(
 
   return {
     hunks,
-    summary: `+${added} 行 / -${removed} 行`,
+    summary: `+${added} / -${removed}`,
   };
 }
 
-function buildInteractiveComparisonHtml(topic: string): string {
+function buildInteractiveComparisonHtml(topic: string, isEn = false): string {
   const safeTopic = topic
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;');
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${isEn ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8" />
 <style>
@@ -192,24 +248,24 @@ function buildInteractiveComparisonHtml(topic: string): string {
 </head>
 <body>
   <div class="bar">
-    <strong>交互方案对比 · ${safeTopic || '工作区头部与讨论流'}</strong>
+    <strong>${isEn ? 'Design Comparison' : '交互方案对比'} · ${safeTopic || (isEn ? 'Workspace Header & Steering Stream' : '工作区头部与讨论流')}</strong>
     <div class="tabs">
-      <button class="tab on" onclick="setMode('active', this)">协同进行中</button>
-      <button class="tab" onclick="setMode('needs', this)">待人决策</button>
+      <button class="tab on" onclick="setMode('active', this)">${isEn ? 'Co-Editing' : '协同进行中'}</button>
+      <button class="tab" onclick="setMode('needs', this)">${isEn ? 'Needs Decision' : '待人决策'}</button>
     </div>
   </div>
   <div class="grid">
     <div class="card">
-      <h4><span>方案 A · 极简精简栏</span><span class="pill">推荐</span></h4>
-      <div id="state-a">保留单一操作菜单与状态摘要，右侧留给文档共编。</div>
-      <div class="metric"><span>认知负担：低</span><span>可视空间：+88px</span></div>
-      <button class="cta" onclick="this.textContent='已选定方案 A ✓'">采纳并写入 PRD</button>
+      <h4><span>${isEn ? 'Option A · Minimal Bar' : '方案 A · 极简精简栏'}</span><span class="pill">${isEn ? 'Recommended' : '推荐'}</span></h4>
+      <div id="state-a">${isEn ? 'Single compact status bar leaving maximum canvas room for the Design Doc.' : '保留单一操作菜单与状态摘要，右侧留给文档共编。'}</div>
+      <div class="metric"><span>${isEn ? 'Cognitive load: Low' : '认知负担：低'}</span><span>${isEn ? 'Viewport: +88px' : '可视空间：+88px'}</span></div>
+      <button class="cta" onclick="this.textContent='${isEn ? 'Option A Selected ✓' : '已选定方案 A ✓'}'">${isEn ? 'Adopt into Design Doc' : '采纳并写入 PRD'}</button>
     </div>
     <div class="card">
-      <h4><span>方案 B · 分段页签视图</span><span class="pill">扩展型</span></h4>
-      <div id="state-b">顶部常驻频道、线程与文档切换条，高频多团队协同适用。</div>
-      <div class="metric"><span>操作步数：1 次点击</span><span>可发现性：高</span></div>
-      <button class="cta secondary" onclick="this.textContent='已加入对比笔记 ✓'">保留为备选</button>
+      <h4><span>${isEn ? 'Option B · Segmented Rail' : '方案 B · 分段页签视图'}</span><span class="pill">${isEn ? 'Extended' : '扩展型'}</span></h4>
+      <div id="state-b">${isEn ? 'Persistent top channel, thread, and doc rail for high-throughput teams.' : '顶部常驻频道、线程与文档切换条，高频多团队协同适用。'}</div>
+      <div class="metric"><span>${isEn ? 'Steps: 1 click' : '操作步数：1 次点击'}</span><span>${isEn ? 'Discoverability: High' : '可发现性：高'}</span></div>
+      <button class="cta secondary" onclick="this.textContent='${isEn ? 'Saved as Alternative ✓' : '已加入对比笔记 ✓'}'">${isEn ? 'Keep as Alternative' : '保留为备选'}</button>
     </div>
   </div>
   <script>
@@ -217,15 +273,499 @@ function buildInteractiveComparisonHtml(topic: string): string {
       document.querySelectorAll('.tab').forEach(b => b.classList.remove('on'));
       btn.classList.add('on');
       document.getElementById('state-a').textContent = mode === 'needs'
-        ? '当前高亮 2 处 PRD 架构分叉，点击直接跳转到对应段落。'
-        : '2 位智能体正在完善非功能指标，讨论线程与 PRD 段落同步刷新。';
+        ? '${isEn ? 'Highlights 2 anchored Design Doc forks; click to jump to section.' : '当前高亮 2 处 PRD 架构分叉，点击直接跳转到对应段落。'}'
+        : '${isEn ? '2 agents refining NFR latency budgets; thread and Design Doc stay synced.' : '2 位智能体正在完善非功能指标，讨论线程与 PRD 段落同步刷新。'}';
       document.getElementById('state-b').textContent = mode === 'needs'
-        ? '页签显示「待确认 (2)」，引导研发负责人逐条批注。'
-        : '实时展示白板节点变更与测试验收状态徽章。';
+        ? '${isEn ? 'Tab badge shows 2 pending comments ready for human resolution.' : '页签显示「待确认 (2)」，引导研发负责人逐条批注。'}'
+        : '${isEn ? 'Live whiteboard node sync and verification gate badges active.' : '实时展示白板节点变更与测试验收状态徽章。'}';
     }
   </script>
 </body>
 </html>`;
+}
+
+const PLACEHOLDER_RE = /^(?:（待|\(Pending|待补充|TODO\b|TBD\b|暂缺)/i;
+const MAX_SPEC_MODULES = 12;
+
+type InferredRepoStack =
+  'go' | 'go-react-fullstack' | 'python' | 'ts-web' | 'ts-node';
+
+interface ParsedScopeModule {
+  readonly label: string;
+  readonly summary: string;
+  readonly bodyLines: readonly string[];
+}
+
+function cleanPrdBulletLine(line: string): string {
+  return line
+    .replace(/^[-*•\d.\s[\]xX]+/, '')
+    .replace(/\*\*/g, '')
+    .trim();
+}
+
+function isUsablePrdLine(cleaned: string): boolean {
+  return cleaned.length > 4 && !PLACEHOLDER_RE.test(cleaned);
+}
+
+function slugifyModuleKey(
+  raw: string,
+  index: number,
+  used: Set<string>,
+): string {
+  const ascii = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28);
+  const base = ascii.length >= 3 ? ascii : `mod-${index + 1}`;
+  let candidate = base;
+  let suffix = 2;
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
+}
+
+function splitGoalsAndNonGoals(goalsBlock: string): {
+  readonly goals: readonly string[];
+  readonly nonGoals: readonly string[];
+} {
+  const goals: string[] = [];
+  const nonGoals: string[] = [];
+  let inNonGoal = false;
+
+  for (const rawLine of goalsBlock.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (
+      /^(?:#{1,4}\s*)?(?:非目标|Non-?Goals?|Out\s+of\s+Scope|不做|排除范围)(?:[:：]\s*(.*))?$/i.test(
+        trimmed,
+      )
+    ) {
+      inNonGoal = true;
+      const inlineMatch = /[:：]\s*(.+)$/.exec(trimmed);
+      if (inlineMatch?.[1] && isUsablePrdLine(inlineMatch[1].trim())) {
+        nonGoals.push(inlineMatch[1].trim());
+      }
+      continue;
+    }
+    if (
+      /^(?:#{1,4}\s*)?(?:业务目标|核心目标|目标|Goals?|Objectives?)(?:[:：]\s*(.*))?$/i.test(
+        trimmed,
+      )
+    ) {
+      inNonGoal = false;
+      const inlineMatch = /[:：]\s*(.+)$/.exec(trimmed);
+      if (inlineMatch?.[1] && isUsablePrdLine(inlineMatch[1].trim())) {
+        goals.push(inlineMatch[1].trim());
+      }
+      continue;
+    }
+
+    const cleaned = cleanPrdBulletLine(trimmed);
+    if (!isUsablePrdLine(cleaned)) continue;
+
+    if (
+      inNonGoal ||
+      /^(?:非目标|不做|禁止|排除|Non-?goals?)(?:\*\*|\s)*[:：]/i.test(cleaned)
+    ) {
+      nonGoals.push(cleaned);
+    } else {
+      goals.push(cleaned);
+    }
+  }
+
+  return {
+    goals: goals.slice(0, 12),
+    nonGoals: nonGoals.slice(0, 12),
+  };
+}
+
+function parseScopeModules(scopeBlock: string): readonly ParsedScopeModule[] {
+  const parsed: ParsedScopeModule[] = [];
+  let current: {
+    label: string;
+    summary: string;
+    bodyLines: string[];
+  } | null = null;
+
+  for (const rawLine of scopeBlock.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (/^(\d+\.|#{2,3}\s)/.test(trimmed)) {
+      if (current) {
+        parsed.push(current);
+      }
+      const heading = trimmed
+        .replace(/^(\d+\.|#{2,3})\s*/, '')
+        .replace(/\*\*/g, '')
+        .trim();
+      const colonIdx = heading.search(/[：:]/);
+      const label = colonIdx > 0 ? heading.slice(0, colonIdx).trim() : heading;
+      const summary =
+        colonIdx > 0
+          ? heading.slice(colonIdx + 1).trim() || '由协作 PRD 编译'
+          : '由协作 PRD 编译';
+      if (label) {
+        current = {label, summary, bodyLines: []};
+      } else {
+        current = null;
+      }
+      continue;
+    }
+
+    if (current) {
+      const cleaned = cleanPrdBulletLine(trimmed);
+      if (isUsablePrdLine(cleaned)) {
+        current.bodyLines.push(cleaned);
+      }
+    }
+  }
+  if (current) {
+    parsed.push(current);
+  }
+
+  if (parsed.length >= 2) {
+    return parsed.slice(0, MAX_SPEC_MODULES);
+  }
+
+  const bullets = scopeBlock
+    .split(/\r?\n/)
+    .map(l => cleanPrdBulletLine(l))
+    .filter(isUsablePrdLine)
+    .slice(0, MAX_SPEC_MODULES);
+  if (bullets.length >= 2) {
+    return bullets.map(line => {
+      const colonIdx = line.search(/[：:]/);
+      return {
+        label:
+          colonIdx > 0 ? line.slice(0, colonIdx).trim() : line.slice(0, 40),
+        summary:
+          colonIdx > 0 ? line.slice(colonIdx + 1).trim() : '由协作 PRD 编译',
+        bodyLines: [line],
+      };
+    });
+  }
+
+  return [
+    {label: '核心规则与状态引擎', summary: '由协作 PRD 编译', bodyLines: []},
+    {label: '服务接口与数据存储', summary: '由协作 PRD 编译', bodyLines: []},
+    {label: '独立交叉审校门禁', summary: '由协作 PRD 编译', bodyLines: []},
+  ];
+}
+
+function detectSpecTargetStack(
+  workspacePath: string,
+  combinedText: string,
+): {readonly stack: InferredRepoStack; readonly hasUi: boolean} {
+  const wsExists = workspacePath.trim().length > 0 && existsSync(workspacePath);
+  const hasGoDisk = wsExists && existsSync(join(workspacePath, 'go.mod'));
+  const hasFrontendDisk =
+    wsExists &&
+    (existsSync(join(workspacePath, 'frontend', 'package.json')) ||
+      existsSync(join(workspacePath, 'renderer', 'package.json')) ||
+      existsSync(join(workspacePath, 'web', 'package.json')));
+  const hasPyDisk =
+    wsExists &&
+    (existsSync(join(workspacePath, 'pyproject.toml')) ||
+      existsSync(join(workspacePath, 'requirements.txt')));
+
+  const hasGoText =
+    /\b(?:go\.mod|golang|\.go|net\/http|chi|gin|cobra|internal\/)\b/i.test(
+      combinedText,
+    );
+  const hasPyText =
+    /\b(?:pyproject\.toml|pytest|fastapi|django|python)\b/i.test(combinedText);
+  const hasUi =
+    hasFrontendDisk ||
+    /(?:前端|界面|视图|页面|画板|弹窗|\bui\b|\breact\b|\bvite\b|\bcanvas\b|\bdark\s*mode\b|\bmodal\b|\bdashboard\b|frontend\/)/i.test(
+      combinedText,
+    );
+
+  if (hasGoDisk || hasGoText) {
+    return {
+      stack: hasUi ? 'go-react-fullstack' : 'go',
+      hasUi,
+    };
+  }
+  if (hasPyDisk || hasPyText) {
+    return {stack: 'python', hasUi};
+  }
+  if (hasUi) {
+    return {stack: 'ts-web', hasUi: true};
+  }
+  return {stack: 'ts-node', hasUi: false};
+}
+
+function extractExplicitAllowedPaths(
+  text: string,
+  claimedPaths: Set<string>,
+): string[] {
+  const found: string[] = [];
+  const matches = text.matchAll(/`([a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._*-]+)+)`/g);
+  for (const m of matches) {
+    const candidate = m[1]?.trim();
+    if (!candidate || claimedPaths.has(candidate)) continue;
+    claimedPaths.add(candidate);
+    found.push(candidate);
+    if (found.length >= 4) break;
+  }
+  return found;
+}
+
+function defaultModuleAllowedPath(
+  stack: InferredRepoStack,
+  slug: string,
+  moduleText: string,
+): string {
+  const isUiModule =
+    /(?:前端|界面|视图|页面|组件|画板|弹窗|ui|react|canvas|frontend|view|modal)/i.test(
+      moduleText,
+    );
+  const isServerOrStore =
+    /(?:api|http|server|router|handler|store|db|sqlite|postgres|backend|服务|接口|存储)/i.test(
+      moduleText,
+    );
+
+  switch (stack) {
+    case 'go':
+      return `internal/${slug}/**`;
+    case 'go-react-fullstack':
+      return isUiModule
+        ? `frontend/src/features/${slug}/**`
+        : `internal/${slug}/**`;
+    case 'python':
+      return `src/${slug.replace(/-/g, '_')}/**`;
+    case 'ts-web':
+      return isServerOrStore
+        ? `src/server/${slug}/**`
+        : `src/features/${slug}/**`;
+    case 'ts-node':
+      return `src/modules/${slug}/**`;
+  }
+}
+
+function buildModuleBoundaryPseudocode(
+  label: string,
+  summary: string,
+  bodyLines: readonly string[],
+  archBlock: string,
+): string {
+  const archLines = archBlock
+    .split(/\r?\n/)
+    .map(l => cleanPrdBulletLine(l))
+    .filter(isUsablePrdLine);
+  const keywords = label
+    .toLowerCase()
+    .split(/[\s/()（）_-]+/)
+    .filter(w => w.length >= 2);
+  const matchedArch = archLines.filter(line => {
+    const low = line.toLowerCase();
+    return keywords.some(k => low.includes(k));
+  });
+
+  const parts: string[] = [];
+  if (summary && summary !== '由协作 PRD 编译') {
+    parts.push(`// ${summary}`);
+  }
+  for (const line of bodyLines.slice(0, 8)) {
+    parts.push(line);
+  }
+  for (const line of (matchedArch.length > 0 ? matchedArch : archLines).slice(
+    0,
+    5,
+  )) {
+    if (!parts.includes(line)) {
+      parts.push(`[arch] ${line}`);
+    }
+  }
+  const combined = parts.join('\n').trim();
+  if (combined.length > 0) {
+    return combined.slice(0, 1200);
+  }
+  return 'validateInvariant() -> executeSlice() -> emitTurnSnapshot() -> independentVerify()';
+}
+
+function extractBoundaryErrorMatrix(blocksText: readonly string[]): {
+  readonly cases: readonly SpecBoundaryCase[];
+  readonly usedFallback: boolean;
+} {
+  const boundaryRe =
+    /(?:HTTP\s*[45]\d\d|\b[45]\d\d\b|超时|timeout|并发|concurrent|截断|truncat|越界|invalid|malformed|empty|null|error|错误|拒绝|reject|冲突|conflict|失败|fail|rollback|回滚|overflow|exceed|unauthorized|forbidden)/i;
+  const cases: SpecBoundaryCase[] = [];
+  const seen = new Set<string>();
+
+  for (const block of blocksText) {
+    for (const rawLine of block.split(/\r?\n/)) {
+      const cleaned = cleanPrdBulletLine(rawLine);
+      if (!isUsablePrdLine(cleaned) || !boundaryRe.test(cleaned)) continue;
+      if (seen.has(cleaned)) continue;
+      seen.add(cleaned);
+
+      const arrowMatch = /^(.+?)(?:->|=>|：|:)(.+)$/.exec(cleaned);
+      const trigger = arrowMatch?.[1]?.trim() || cleaned.slice(0, 96);
+      const expected =
+        arrowMatch?.[2]?.trim() ||
+        'Fail-closed explicit error response with diagnostic context';
+      const statusMatch =
+        /\b([45]\d\d|INVALID_[A-Z_]+|ERR_[A-Z_]+|TIMEOUT|CONFLICT)\b/i.exec(
+          cleaned,
+        );
+      cases.push({
+        id: `BC-${cases.length + 1}`,
+        trigger,
+        expectedStatusOrError: statusMatch?.[1] ?? expected.slice(0, 120),
+        invariant: cleaned.slice(0, 180),
+      });
+      if (cases.length >= 12) break;
+    }
+    if (cases.length >= 12) break;
+  }
+
+  if (cases.length > 0) {
+    return {cases, usedFallback: false};
+  }
+  return {
+    cases: [
+      {
+        id: 'BC-1',
+        trigger: 'Malformed, empty, or boundary-exceeding input',
+        expectedStatusOrError: 'Explicit validation error (fail-closed)',
+        invariant:
+          'Never silently swallow errors or mutate partial state on failure',
+      },
+    ],
+    usedFallback: true,
+  };
+}
+
+function extractNonFunctionalBudget(
+  nonFunctionalBlock: string,
+): NonFunctionalBudget {
+  const notes = nonFunctionalBlock
+    .split(/\r?\n/)
+    .map(l => cleanPrdBulletLine(l))
+    .filter(isUsablePrdLine)
+    .slice(0, 12);
+  const full = notes.join('\n');
+
+  const p95Match =
+    /(?:p95|latency|延迟|响应)\D{0,18}(\d+(?:\.\d+)?)\s*(ms|s)\b/i.exec(full);
+  let latencyP95Ms: number | undefined;
+  if (p95Match?.[1]) {
+    const val = Number(p95Match[1]);
+    if (Number.isFinite(val)) {
+      latencyP95Ms = p95Match[2]?.toLowerCase() === 's' ? val * 1000 : val;
+    }
+  }
+
+  const concMatch = /(\d+)\s*(?:并发|rps|qps|req\/s|concurrent|workers?)/i.exec(
+    full,
+  );
+  const concurrencyTarget = concMatch?.[1] ? Number(concMatch[1]) : undefined;
+
+  const memMatch =
+    /(O\(1\)[^\n;。]*|\bstream(?:ing)?\b[^\n;。]*|流式[^\n;。]*|\d+\s*(?:MB|GB|KB)\b[^\n;。]*)/i.exec(
+      full,
+    );
+
+  return {
+    ...(memMatch?.[1] ? {maxMemoryModel: memMatch[1].trim()} : {}),
+    ...(latencyP95Ms !== undefined ? {latencyP95Ms} : {}),
+    ...(concurrencyTarget !== undefined && Number.isFinite(concurrencyTarget)
+      ? {concurrencyTarget}
+      : {}),
+    notes,
+  };
+}
+
+function extractUiContracts(
+  hasUi: boolean,
+  combinedText: string,
+  modules: readonly SpecIRModule[],
+  slugs: readonly string[],
+): {
+  readonly uiStateTransitions?: readonly UiStateTransition[];
+  readonly semanticAnchors?: readonly SemanticAnchorContract[];
+} {
+  if (!hasUi) {
+    return {};
+  }
+
+  const transitions: UiStateTransition[] = [
+    {
+      viewName: 'PrimaryWorkspace',
+      state: 'empty',
+      trigger: 'Initial render with zero domain items or no selected resource',
+      expectedBehavior:
+        'Render helpful onboarding state and clear primary action without layout collapse',
+    },
+    {
+      viewName: 'PrimaryWorkspace',
+      state: 'loading',
+      trigger: 'Pending async fetch or compile operation',
+      expectedBehavior:
+        'Show non-blocking progress indicator while keeping navigation controls responsive',
+    },
+    {
+      viewName: 'PrimaryWorkspace',
+      state: 'error',
+      trigger: 'Backend validation failure or network error response',
+      expectedBehavior:
+        'Surface inline actionable error banner without silent fallback or blank screen',
+    },
+    {
+      viewName: 'PrimaryWorkspace',
+      state: 'ready',
+      trigger: 'Valid domain payload loaded',
+      expectedBehavior:
+        'Render structured view in both light and dark themes with zero sibling box overlap',
+    },
+  ];
+  if (/(?:modal|dialog|drawer|popover|弹窗|抽屉)/i.test(combinedText)) {
+    transitions.push({
+      viewName: 'OverlayDialog',
+      state: 'modal',
+      trigger: 'User triggers modal or contextual popover action',
+      expectedBehavior:
+        'Open overlay above main canvas with high hit-test z-index and Escape/backdrop close',
+    });
+  }
+
+  const anchors: SemanticAnchorContract[] = [];
+  const seenIds = new Set<string>();
+  const explicitIds = combinedText.matchAll(
+    /data-testid=["']([a-zA-Z0-9._-]+)["']/g,
+  );
+  for (const m of explicitIds) {
+    const testId = m[1];
+    if (!testId || seenIds.has(testId)) continue;
+    seenIds.add(testId);
+    anchors.push({
+      testId,
+      role: 'region',
+      purpose: `Explicit UI test anchor "${testId}" declared in PRD`,
+    });
+  }
+  modules.forEach((mod, idx) => {
+    const testId = `mod-${slugs[idx] ?? `item-${idx + 1}`}`;
+    if (seenIds.has(testId)) return;
+    seenIds.add(testId);
+    anchors.push({
+      testId,
+      role: 'region',
+      purpose: mod.title,
+    });
+  });
+
+  return {
+    uiStateTransitions: transitions,
+    semanticAnchors: anchors,
+  };
 }
 
 export class RequirementsCollabEngine {
@@ -263,8 +803,11 @@ export class RequirementsCollabEngine {
     sessionId: string,
     sessionTitle?: string,
     workspacePath?: string,
+    language: 'en' | 'zh-CN' = 'zh-CN',
   ): void {
+    const isEn = language === 'en';
     const now = nowIso();
+    const channelsSeed = isEn ? DEFAULT_CHANNELS_EN : DEFAULT_CHANNELS;
     const existingChannels = this.db
       .prepare(
         'SELECT COUNT(*) AS cnt FROM v4_collab_channels WHERE session_id = ?',
@@ -275,7 +818,7 @@ export class RequirementsCollabEngine {
         `INSERT OR IGNORE INTO v4_collab_channels (id, session_id, slug, title, description, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`,
       );
-      for (const ch of DEFAULT_CHANNELS) {
+      for (const ch of channelsSeed) {
         insertCh.run(
           `ch-${sessionId}-${ch.slug}`,
           sessionId,
@@ -293,21 +836,34 @@ export class RequirementsCollabEngine {
       )
       .get(sessionId) as SqlRow;
     if (num(existingDoc, 'cnt', 0) === 0) {
-      const title = sessionTitle || '产品需求文档 (PRD)';
+      const title =
+        sessionTitle || (isEn ? 'Design Document' : '产品需求文档 (PRD)');
+      const sectionsSeed = isEn
+        ? INITIAL_PRD_SECTIONS_EN
+        : INITIAL_PRD_SECTIONS;
       const agents = this.gateway.listAgents();
       const pm = agents.find(a => a.handle === 'pm') ?? agents[0];
       const arch = agents.find(a => a.handle === 'architect') ?? agents[0];
       const rev = agents.find(a => a.handle === 'reviewer') ?? agents[0];
 
-      const blocks: CollabDocBlock[] = INITIAL_PRD_SECTIONS.map((sec, idx) => {
+      const blocks: CollabDocBlock[] = sectionsSeed.map((sec, idx) => {
         const owner =
           sec.key === 'architecture' || sec.key === 'non_functional'
             ? arch
             : sec.key === 'acceptance_criteria' || sec.key === 'open_questions'
               ? rev
               : pm;
-        const seedMarkdown =
-          sec.key === 'overview'
+        const seedMarkdown = isEn
+          ? sec.key === 'overview'
+            ? `Establish a closed-loop workflow around **${title}** from anchored Design Doc collaboration to frozen Spec IR and isolated multi-agent delivery.\n- Target workspace: \`${workspacePath || 'current workspace'}\``
+            : sec.key === 'goals'
+              ? '- **Goals**: Converge engineering constraints with specialist agents directly inside a living Google Docs-style Design Doc.\n- **Non-Goals**: Avoid multi-bot group chat handoffs or bypassing independent review gates.'
+              : sec.key === 'functional_scope'
+                ? '### Core Modules\n1. **Input & State Invariant Engine**: Enforce typed domain contracts and state transitions.\n2. **External API & Permission Boundaries**: Provide testable handlers and immutable audit trails.'
+                : sec.key === 'acceptance_criteria'
+                  ? '- [ ] Every core invariant and error path verified by deterministic tests\n- [ ] Strict builder vs. independent auditor separation enforced (zero self-approval)'
+                  : `(Pending refinement with @${owner?.handle ?? 'pm'} · Section ${idx + 1})`
+          : sec.key === 'overview'
             ? `围绕 **${title}** 建立从需求探讨、多人共编 PRD 到结构化 Spec 冻结及并行研发交付的闭环工作流。\n- 关联工程目录：\`${workspacePath || '当前工作区'}\``
             : sec.key === 'goals'
               ? '- **核心目标**：让研发负责人与多专业 Agent 在同一工作区通过自然语言讨论并沉淀可追溯 PRD。\n- **非目标**：不强制填写繁琐表单即可直接启动需求调研与架构设计。'
@@ -317,16 +873,25 @@ export class RequirementsCollabEngine {
                   ? '- [ ] 所有核心状态流转均可由自动化测试验证\n- [ ] 实现者与独立审校者分离绑定，阻断自写自批'
                   : `（待团队成员与 @${owner?.handle ?? 'pm'} 在讨论中补充完善 · 段落 ${idx + 1}）`;
 
+        const ownerDisplay = owner
+          ? isEn
+            ? (AGENT_EN_LABELS[owner.id] ?? owner.displayName)
+            : owner.displayName
+          : isEn
+            ? 'Project Lead'
+            : '需求发起人';
+
         return {
           id: `blk-${sec.key}`,
           sectionKey: sec.key,
           title: sec.title,
           markdown: seedMarkdown,
           lastAuthorId: owner?.id ?? 'human',
-          lastAuthorName: owner?.displayName ?? '需求发起人',
+          lastAuthorName: ownerDisplay,
           lastAuthorKind: owner ? 'agent' : 'human',
           lastAuthorColor: owner?.accentColor ?? '#2563EB',
-          lastModelLabel: owner?.resolvedModelLabel ?? '初始化模板',
+          lastModelLabel:
+            owner?.resolvedModelLabel ?? (isEn ? 'Template' : '初始化模板'),
           lastEditedAt: now,
           revision: 1,
           comments: [],
@@ -338,7 +903,12 @@ export class RequirementsCollabEngine {
           `INSERT INTO v4_collab_docs (session_id, doc_kind, title, revision, blocks_json, updated_at)
            VALUES (?, 'prd', ?, 1, ?, ?)`,
         )
-        .run(sessionId, `${title} · 协作 PRD`, JSON.stringify(blocks), now);
+        .run(
+          sessionId,
+          isEn ? `${title} · Design Doc` : `${title} · 协作 PRD`,
+          JSON.stringify(blocks),
+          now,
+        );
     }
   }
 
@@ -350,14 +920,78 @@ export class RequirementsCollabEngine {
         'SELECT * FROM v4_collab_channels WHERE session_id = ? ORDER BY id ASC',
       )
       .all(sessionId) as SqlRow[];
-    return rows.map(r => ({
-      id: str(r, 'id'),
-      sessionId: str(r, 'session_id'),
-      slug: str(r, 'slug'),
-      title: str(r, 'title'),
-      description: str(r, 'description'),
-      createdAt: str(r, 'created_at'),
-    }));
+    const rankBySlug: Record<string, number> = {
+      requirements: 0,
+      architecture: 1,
+      review: 2,
+    };
+    return rows
+      .map(r => ({
+        id: str(r, 'id'),
+        sessionId: str(r, 'session_id'),
+        slug: str(r, 'slug'),
+        title: str(r, 'title'),
+        description: str(r, 'description'),
+        createdAt: str(r, 'created_at'),
+      }))
+      .sort((a, b) => {
+        const ra = rankBySlug[a.slug] ?? 3;
+        const rb = rankBySlug[b.slug] ?? 3;
+        if (ra !== rb) return ra - rb;
+        return a.createdAt.localeCompare(b.createdAt);
+      });
+  }
+
+  createChannel(
+    sessionId: string,
+    input: {
+      readonly title: string;
+      readonly slug?: string;
+      readonly description?: string;
+    },
+  ): CollabChannelRecord {
+    this.store.v4.getSessionOrThrow(sessionId);
+    this.ensureSessionInitialized(sessionId);
+    const title = input.title.trim();
+    if (!title) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Channel title is required',
+        400,
+      );
+    }
+    const existing = this.listChannels(sessionId);
+    const baseSlug = (input.slug || title)
+      .toLowerCase()
+      .replace(/^#+/, '')
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    let slug = baseSlug.slice(0, 28) || `topic-${randomUUID().slice(0, 4)}`;
+    if (existing.some(c => c.slug === slug)) {
+      slug = `${slug.slice(0, 22)}-${randomUUID().slice(0, 4)}`;
+    }
+    const id = `ch-${sessionId}-${slug}`;
+    const now = nowIso();
+    this.db
+      .prepare(
+        `INSERT INTO v4_collab_channels (id, session_id, slug, title, description, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, sessionId, slug, title, input.description?.trim() ?? '', now);
+    const created: CollabChannelRecord = {
+      id,
+      sessionId,
+      slug,
+      title,
+      description: input.description?.trim() ?? '',
+      createdAt: now,
+    };
+    this.publish({
+      type: 'v4.command.updated',
+      sessionId,
+      commandId: 'feed.channel.create',
+    });
+    return created;
   }
 
   listPosts(sessionId: string, channelId?: string): CollabPostRecord[] {
@@ -493,6 +1127,50 @@ export class RequirementsCollabEngine {
     const post = this.mapPostRow(row);
     this.publish({type: 'v4.collab.post', sessionId: input.sessionId, post});
     return post;
+  }
+
+  /**
+   * Post an authoritative Agent timeline message (used by UpstreamCommandHub
+   * to surface inline R2/R3 approval prompts directly inside the active thread).
+   */
+  postAgentNotice(
+    sessionId: string,
+    input: {
+      readonly content: string;
+      readonly channelId?: string;
+      readonly parentPostId?: string | null;
+      readonly authorId?: string;
+      readonly authorName?: string;
+      readonly authorAvatar?: string;
+      readonly authorColor?: string;
+      readonly modelLabel?: string;
+      readonly attachments?: readonly PostAttachment[];
+    },
+  ): CollabPostRecord {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    this.ensureSessionInitialized(
+      sessionId,
+      session.title,
+      session.workspacePath,
+    );
+    const channels = this.listChannels(sessionId);
+    const resolvedChannel =
+      input.channelId && channels.some(c => c.id === input.channelId)
+        ? input.channelId
+        : (channels[0]?.id ?? 'ch-general');
+    return this.insertPost({
+      sessionId,
+      channelId: resolvedChannel,
+      parentPostId: input.parentPostId ?? null,
+      authorId: input.authorId ?? 'agent-coordinator',
+      authorName: input.authorName ?? 'Coordinator',
+      authorKind: 'agent',
+      authorAvatar: input.authorAvatar ?? 'master',
+      authorColor: input.authorColor ?? '#141413',
+      modelLabel: input.modelLabel ?? 'Command Hub',
+      content: input.content,
+      attachments: input.attachments ?? [],
+    });
   }
 
   getCollabDoc(sessionId: string): CollabDocSnapshot {
@@ -646,6 +1324,10 @@ export class RequirementsCollabEngine {
       readonly text: string;
       readonly authorName?: string;
       readonly channelId?: string;
+      readonly anchorQuote?: string;
+      readonly suggestedReplacement?: string;
+      readonly queuedForSteering?: boolean;
+      readonly language?: 'en' | 'zh-CN';
     },
   ): Promise<CollabDocSnapshot> {
     const doc = this.getCollabDoc(sessionId);
@@ -657,15 +1339,29 @@ export class RequirementsCollabEngine {
         404,
       );
     }
+    const isEn = input.language === 'en';
     const target = doc.blocks[idx]!;
     const now = nowIso();
+    const mentionMatch = /@([a-zA-Z0-9_-]+)/.exec(input.text);
+    const anchorQuote = input.anchorQuote?.trim() || undefined;
+    const suggestedReplacement =
+      input.suggestedReplacement?.trim() || undefined;
+    const queuedForSteering =
+      input.queuedForSteering ??
+      (!mentionMatch && Boolean(anchorQuote || suggestedReplacement));
+
     const comment: DocBlockComment = {
       id: `cmt-${randomUUID().slice(0, 6)}`,
-      authorName: input.authorName?.trim() || '你',
+      authorName: input.authorName?.trim() || (isEn ? 'You' : '你'),
       authorKind: 'human',
       authorColor: '#141413',
       text: input.text.trim(),
       createdAt: now,
+      ...(anchorQuote ? {anchorQuote} : {}),
+      ...(suggestedReplacement ? {suggestedReplacement} : {}),
+      status: 'open',
+      queuedForSteering,
+      replies: [],
     };
     const nextBlocks = [...doc.blocks];
     nextBlocks[idx] = {
@@ -678,22 +1374,33 @@ export class RequirementsCollabEngine {
       )
       .run(JSON.stringify(nextBlocks), now, sessionId);
 
-    const mentionMatch = /@([a-zA-Z0-9_-]+)/.exec(input.text);
     if (mentionMatch) {
       const agent = this.resolveAgent(mentionMatch[1]!);
       if (agent) {
+        const displayAgent = isEn
+          ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
+          : agent.displayName;
+        const cleanAsk = input.text.replace(/@[a-zA-Z0-9_-]+/g, '').trim();
         const inv = await this.gateway.invokeAgentModel({
           agentId: agent.id,
-          userPrompt: `请根据批注要求修订 PRD 章节《${target.title}》，只输出修订后的纯 Markdown 正文：\n原内容：\n${target.markdown}\n\n批注要求：${input.text}`,
+          userPrompt: isEn
+            ? `Revise Design Doc section "${target.title}" per inline comment. Output ONLY clean Markdown:\nOriginal:\n${target.markdown}\n${anchorQuote ? `\nSelected Quote: "${anchorQuote}"` : ''}\nComment: ${input.text}`
+            : `请根据批注要求修订 PRD 章节《${target.title}》，只输出修订后的纯 Markdown 正文：\n原内容：\n${target.markdown}\n${anchorQuote ? `\n选中引用："${anchorQuote}"` : ''}\n批注要求：${input.text}`,
         });
         const nextMd =
           inv.text?.trim() ||
-          `${target.markdown.trim()}\n- **${agent.displayName} 补充（回应批注）**：${input.text.replace(/@[a-zA-Z0-9_-]+/g, '').trim() || '已细化输入校验、异常处理与模块边界契约。'}`;
+          (suggestedReplacement &&
+          anchorQuote &&
+          target.markdown.includes(anchorQuote)
+            ? target.markdown.replace(anchorQuote, suggestedReplacement)
+            : isEn
+              ? `${target.markdown.trim()}\n- **${displayAgent} (per comment)**: ${cleanAsk || 'Refined validation, error boundaries, and module contracts.'}`
+              : `${target.markdown.trim()}\n- **${agent.displayName} 补充（回应批注）**：${cleanAsk || '已细化输入校验、异常处理与模块边界契约。'}`);
 
         const updatedDoc = this.updateDocBlock(sessionId, blockId, {
           markdown: nextMd,
           authorId: agent.id,
-          authorName: agent.displayName,
+          authorName: displayAgent,
           authorKind: 'agent',
           authorColor: agent.accentColor,
           modelLabel: inv.modelLabel,
@@ -706,18 +1413,24 @@ export class RequirementsCollabEngine {
           sessionId,
           channelId: chId,
           authorId: agent.id,
-          authorName: agent.displayName,
+          authorName: displayAgent,
           authorKind: 'agent',
           authorAvatar: agent.avatarKey,
           authorColor: agent.accentColor,
           modelLabel: inv.modelLabel,
-          content: `已根据文档批注更新 PRD《${target.title}》并记录修订轨迹。`,
+          content: isEn
+            ? `Updated Design Doc section "${target.title}" per comment and recorded line diff.`
+            : `已根据文档批注更新 PRD《${target.title}》并记录修订轨迹。`,
           attachments: [
             {
               id: `att-${randomUUID().slice(0, 6)}`,
               kind: 'prd_card',
-              title: `已修订：${target.title}`,
-              subtitle: `Rev ${updatedDoc.revision} · 点击右侧查看逐行差异`,
+              title: isEn
+                ? `Updated: ${target.title}`
+                : `已修订：${target.title}`,
+              subtitle: isEn
+                ? `Rev ${updatedDoc.revision} · Open Design Doc to view diff`
+                : `Rev ${updatedDoc.revision} · 点击右侧查看逐行差异`,
               blockId: target.id,
               markdownContent: nextMd,
             },
@@ -735,68 +1448,724 @@ export class RequirementsCollabEngine {
     return this.getCollabDoc(sessionId);
   }
 
+  updateDocBlockComment(
+    sessionId: string,
+    blockId: string,
+    commentId: string,
+    input: {
+      readonly action:
+        'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue';
+      readonly replyText?: string;
+      readonly authorName?: string;
+      readonly language?: 'en' | 'zh-CN';
+    },
+  ): CollabDocSnapshot {
+    let doc = this.getCollabDoc(sessionId);
+    const idx = doc.blocks.findIndex(b => b.id === blockId);
+    if (idx < 0) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        `Document block "${blockId}" not found`,
+        404,
+      );
+    }
+    const block = doc.blocks[idx]!;
+    const cIdx = block.comments.findIndex(c => c.id === commentId);
+    if (cIdx < 0) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        `Comment "${commentId}" not found on block "${blockId}"`,
+        404,
+      );
+    }
+
+    const isEn = input.language === 'en';
+    const existing = block.comments[cIdx]!;
+    const now = nowIso();
+
+    let nextMarkdown: string | null = null;
+    let nextStatus: DocCommentStatus = existing.status ?? 'open';
+    let nextQueued = existing.queuedForSteering ?? false;
+    let nextReplies: readonly DocCommentReply[] = existing.replies ?? [];
+
+    if (input.action === 'accept') {
+      if (existing.suggestedReplacement) {
+        if (
+          existing.anchorQuote &&
+          block.markdown.includes(existing.anchorQuote)
+        ) {
+          nextMarkdown = block.markdown.replace(
+            existing.anchorQuote,
+            existing.suggestedReplacement,
+          );
+        } else {
+          nextMarkdown = `${block.markdown.trim()}\n${existing.suggestedReplacement}`;
+        }
+      }
+      nextStatus = 'accepted';
+      nextQueued = false;
+    } else if (input.action === 'resolve') {
+      nextStatus = 'resolved';
+      nextQueued = false;
+    } else if (input.action === 'reopen') {
+      nextStatus = 'open';
+    } else if (input.action === 'dismiss') {
+      nextStatus = 'dismissed';
+      nextQueued = false;
+    } else if (input.action === 'toggle_queue') {
+      nextQueued = !nextQueued;
+    } else if (input.action === 'reply') {
+      const replyText = input.replyText?.trim();
+      if (!replyText) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'replyText is required for reply action',
+          400,
+        );
+      }
+      nextReplies = [
+        ...nextReplies,
+        {
+          id: `rpl-${randomUUID().slice(0, 6)}`,
+          authorName: input.authorName?.trim() || (isEn ? 'You' : '你'),
+          authorKind: 'human',
+          text: replyText,
+          createdAt: now,
+        },
+      ];
+    }
+
+    if (nextMarkdown !== null && nextMarkdown !== block.markdown) {
+      doc = this.updateDocBlock(sessionId, blockId, {
+        markdown: nextMarkdown,
+        authorId: 'human',
+        authorName: input.authorName?.trim() || (isEn ? 'You' : '你'),
+        authorKind: 'human',
+        authorColor: '#141413',
+        modelLabel: isEn ? 'Accepted Suggestion' : '采纳建议',
+      });
+    }
+
+    const freshDoc = this.getCollabDoc(sessionId);
+    const fIdx = freshDoc.blocks.findIndex(b => b.id === blockId);
+    const fBlock = freshDoc.blocks[fIdx]!;
+    const fCIdx = fBlock.comments.findIndex(c => c.id === commentId);
+    const updatedComments = [...fBlock.comments];
+    updatedComments[fCIdx] = {
+      ...fBlock.comments[fCIdx]!,
+      status: nextStatus,
+      queuedForSteering: nextQueued,
+      replies: nextReplies,
+    };
+    const nextBlocks = [...freshDoc.blocks];
+    nextBlocks[fIdx] = {
+      ...fBlock,
+      comments: updatedComments,
+    };
+
+    this.db
+      .prepare(
+        "UPDATE v4_collab_docs SET blocks_json = ?, updated_at = ? WHERE session_id = ? AND doc_kind = 'prd'",
+      )
+      .run(JSON.stringify(nextBlocks), now, sessionId);
+
+    this.publish({
+      type: 'v4.collab.doc',
+      sessionId,
+      revision: freshDoc.revision,
+    });
+    return this.getCollabDoc(sessionId);
+  }
+
+  async applyQueuedDocComments(
+    sessionId: string,
+    input: {
+      readonly prompt?: string;
+      readonly commentIds?: readonly string[];
+      readonly language?: 'en' | 'zh-CN';
+    },
+  ): Promise<{
+    readonly doc: CollabDocSnapshot;
+    readonly specIR: SpecIRContract;
+    readonly appliedCount: number;
+  }> {
+    const doc = this.getCollabDoc(sessionId);
+    const isEn = input.language === 'en';
+    const filterIds = input.commentIds ? new Set(input.commentIds) : null;
+    const steeringPrompt = input.prompt?.trim() ?? '';
+
+    const byBlock = new Map<string, DocBlockComment[]>();
+    let totalMatched = 0;
+    for (const blk of doc.blocks) {
+      const hits = blk.comments.filter(c => {
+        if ((c.status ?? 'open') !== 'open') return false;
+        if (filterIds) return filterIds.has(c.id);
+        return Boolean(c.queuedForSteering);
+      });
+      if (hits.length > 0) {
+        byBlock.set(blk.id, hits);
+        totalMatched += hits.length;
+      }
+    }
+
+    const agents = this.gateway.listAgents();
+    const lead =
+      agents.find(a => a.handle === 'coordinator') ??
+      agents.find(a => a.handle === 'architect') ??
+      agents[0];
+    const leadName = lead
+      ? isEn
+        ? (AGENT_EN_LABELS[lead.id] ?? lead.displayName)
+        : lead.displayName
+      : 'Lead Orchestrator';
+
+    const touchedSections: string[] = [];
+    for (const [blockId, comments] of byBlock.entries()) {
+      const currentDoc = this.getCollabDoc(sessionId);
+      const blk = currentDoc.blocks.find(b => b.id === blockId);
+      if (!blk) continue;
+
+      let nextMd = blk.markdown;
+      const unresolvedNotes: string[] = [];
+
+      for (const c of comments) {
+        if (
+          c.suggestedReplacement &&
+          c.anchorQuote &&
+          nextMd.includes(c.anchorQuote)
+        ) {
+          nextMd = nextMd.replace(c.anchorQuote, c.suggestedReplacement);
+        } else if (c.suggestedReplacement) {
+          nextMd = `${nextMd.trim()}\n- ${c.suggestedReplacement}`;
+        } else {
+          const anchorPrefix = c.anchorQuote ? `[${c.anchorQuote}] ` : '';
+          unresolvedNotes.push(`${anchorPrefix}${c.text}`);
+        }
+      }
+
+      if (unresolvedNotes.length > 0 || steeringPrompt) {
+        const promptNotes = [
+          ...unresolvedNotes,
+          ...(steeringPrompt ? [`Instruction: ${steeringPrompt}`] : []),
+        ];
+        if (lead) {
+          const inv = await this.gateway.invokeAgentModel({
+            agentId: lead.id,
+            userPrompt: isEn
+              ? `Apply these anchored review comments to Design Doc section "${blk.title}". Return updated Markdown only:\nCurrent:\n${nextMd}\n\nComments:\n${promptNotes.map(n => `- ${n}`).join('\n')}`
+              : `请将以下批注直接收敛修改进 Design Doc《${blk.title}》，只输出更新后的 Markdown 正文：\n当前内容：\n${nextMd}\n\n批注列表：\n${promptNotes.map(n => `- ${n}`).join('\n')}`,
+          });
+          if (inv.text?.trim()) {
+            nextMd = inv.text.trim();
+          } else {
+            nextMd = `${nextMd.trim()}\n${promptNotes.map(n => `- ${isEn ? 'Updated per review' : '按批注收敛'}: ${n}`).join('\n')}`;
+          }
+        } else {
+          nextMd = `${nextMd.trim()}\n${promptNotes.map(n => `- ${isEn ? 'Updated per review' : '按批注收敛'}: ${n}`).join('\n')}`;
+        }
+      }
+
+      this.updateDocBlock(sessionId, blockId, {
+        markdown: nextMd,
+        authorId: lead?.id ?? 'agent-coordinator',
+        authorName: leadName,
+        authorKind: 'agent',
+        authorColor: lead?.accentColor ?? '#141413',
+        modelLabel: lead?.resolvedModelLabel ?? 'Steering Convergence',
+      });
+
+      for (const c of comments) {
+        this.updateDocBlockComment(sessionId, blockId, c.id, {
+          action: 'resolve',
+          language: input.language,
+        });
+      }
+      touchedSections.push(blk.title);
+    }
+
+    const compiled = this.compilePrdToSpec(sessionId);
+    if (totalMatched > 0) {
+      const channels = this.listChannels(sessionId);
+      const chId = channels[0]?.id || `ch-${sessionId}-requirements`;
+      this.insertPost({
+        sessionId,
+        channelId: chId,
+        authorId: lead?.id ?? 'agent-coordinator',
+        authorName: leadName,
+        authorKind: 'agent',
+        authorAvatar: lead?.avatarKey ?? 'master',
+        authorColor: lead?.accentColor ?? '#141413',
+        modelLabel: lead?.resolvedModelLabel ?? 'Orchestrator',
+        content: isEn
+          ? `Applied ${totalMatched} anchored Design Doc comment(s) across ${touchedSections.join(', ')}${steeringPrompt ? ` (${steeringPrompt})` : ''} and refreshed Spec IR (Rev ${compiled.specIR.revision}).`
+          : `已按 ${totalMatched} 条文档锚点批注更新《${touchedSections.join('、')}》，并同步刷新 Spec IR (Rev ${compiled.specIR.revision})。`,
+        attachments: [
+          {
+            id: `att-${randomUUID().slice(0, 6)}`,
+            kind: 'prd_card',
+            title: isEn
+              ? `Design Doc Converged (${totalMatched} resolved)`
+              : `Design Doc 已收敛（解决 ${totalMatched} 条批注）`,
+            subtitle: `Spec Rev ${compiled.specIR.revision} · ${compiled.specIR.modules.length} modules`,
+            blockId: Array.from(byBlock.keys())[0],
+          },
+        ],
+      });
+    }
+
+    return {
+      doc: compiled.doc,
+      specIR: compiled.specIR,
+      appliedCount: totalMatched,
+    };
+  }
+
+  async runNestedReviewCouncil(
+    sessionId: string,
+    input?: {
+      readonly focusBlockId?: string;
+      readonly language?: 'en' | 'zh-CN';
+    },
+  ): Promise<{
+    readonly report: NestedCouncilReport;
+    readonly doc: CollabDocSnapshot;
+    readonly post: CollabPostRecord;
+  }> {
+    const doc = this.getCollabDoc(sessionId);
+    const isEn = input?.language === 'en';
+    const now = nowIso();
+    const agents = this.gateway.listAgents();
+    const architect = agents.find(a => a.handle === 'architect') ?? agents[0];
+    const reviewer = agents.find(a => a.handle === 'reviewer') ?? agents[0];
+    const pm = agents.find(a => a.handle === 'pm') ?? agents[0];
+
+    const archName = isEn
+      ? 'System Architect'
+      : (architect?.displayName ?? '系统架构师');
+    const revName = isEn
+      ? 'Independent Auditor'
+      : (reviewer?.displayName ?? '独立审校官');
+    const pmName = isEn ? 'Product Analyst' : (pm?.displayName ?? '需求分析官');
+
+    const candidateFindings: Array<{
+      readonly sectionKey: PrdSectionKey;
+      readonly authorName: string;
+      readonly authorColor: string;
+      readonly anchorQuote?: string;
+      readonly suggestedReplacement?: string;
+      readonly text: string;
+    }> = [];
+
+    const byKey = new Map(doc.blocks.map(b => [b.sectionKey, b]));
+    const goalsBlk = byKey.get('goals');
+    const archBlk = byKey.get('architecture');
+    const nfrBlk = byKey.get('non_functional');
+    const acBlk = byKey.get('acceptance_criteria');
+    const scopeBlk = byKey.get('functional_scope');
+
+    if (
+      goalsBlk &&
+      !/(?:非目标|non-?goals?|out of scope)/i.test(goalsBlk.markdown)
+    ) {
+      candidateFindings.push({
+        sectionKey: 'goals',
+        authorName: pmName,
+        authorColor: pm?.accentColor ?? '#2563EB',
+        anchorQuote: goalsBlk.markdown.split(/\r?\n/)[0]?.slice(0, 80),
+        suggestedReplacement: isEn
+          ? `${goalsBlk.markdown.trim()}\n- **Non-Goals**: Exclude unverified bypasses of schema/security review gates.`
+          : `${goalsBlk.markdown.trim()}\n- **非目标**：禁止跳过 Schema 与独立审校门禁直接合入主分支。`,
+        text: isEn
+          ? '[Council · Product] Explicit Non-Goals missing; please bound scope explicitly to prevent agent scope creep.'
+          : '[Council · 产品] 缺少明确的 Non-Goals 非目标边界，建议补充以防执行期范围蔓延。',
+      });
+    }
+
+    if (
+      archBlk &&
+      !/(?:alternative|trade-?off|备选|权衡)/i.test(archBlk.markdown)
+    ) {
+      candidateFindings.push({
+        sectionKey: 'architecture',
+        authorName: archName,
+        authorColor: architect?.accentColor ?? '#0F766E',
+        anchorQuote: archBlk.markdown.split(/\r?\n/)[0]?.slice(0, 80),
+        suggestedReplacement: isEn
+          ? '### Core Architecture & Alternatives Considered\n- Chosen path: Typed state machine with isolated Git worktrees.\n- Alternative rejected: Shared single mutable branch (causes merge races across parallel workers).'
+          : '### 核心架构与备选方案权衡\n- **选定方案**：强类型状态机 + 隔离 Git Worktree 执行。\n- **淘汰方案**：单分支共享修改（并发 Agent 极易冲突互踩）。',
+        text: isEn
+          ? '[Council · Architecture] Google Design Doc requires "Alternatives Considered" and explicit failure-mode boundaries.'
+          : '[Council · 架构] 规范的 Design Doc 应说明备选方案权衡（Alternatives Considered）与模块边界失效模式。',
+      });
+    }
+
+    if (
+      nfrBlk &&
+      (!/\d+\s*(?:ms|s|rps|qps|MB|GB)/i.test(nfrBlk.markdown) ||
+        PLACEHOLDER_RE.test(nfrBlk.markdown.trim()))
+    ) {
+      candidateFindings.push({
+        sectionKey: 'non_functional',
+        authorName: revName,
+        authorColor: reviewer?.accentColor ?? '#B45309',
+        anchorQuote: nfrBlk.markdown.split(/\r?\n/)[0]?.slice(0, 80),
+        suggestedReplacement: isEn
+          ? '- Latency budget: P95 < 150 ms\n- Memory bound: O(1) streaming without full payload buffering\n- Auth fail-closed on missing or expired tokens (HTTP 401/403)'
+          : '- **延迟预算**：关键链路 P95 < 150 ms\n- **内存约束**：大输入采用流式分块（O(1) 内存），禁止全量加载\n- **安全红线**：鉴权失败统一 fail-closed 返回 401/403',
+        text: isEn
+          ? '[Council · Security & Perf] Specify numeric P95 latency, memory bounds, and fail-closed auth errors.'
+          : '[Council · 安全与性能] 请给出量化的 P95 延迟预算、内存约束及 fail-closed 鉴权错误码。',
+      });
+    }
+
+    if (
+      acBlk &&
+      !/(?:400|401|403|404|409|500|timeout|invalid|malformed|error|异常|错误|拒绝|超时)/i.test(
+        acBlk.markdown,
+      )
+    ) {
+      candidateFindings.push({
+        sectionKey: 'acceptance_criteria',
+        authorName: revName,
+        authorColor: reviewer?.accentColor ?? '#B45309',
+        anchorQuote: acBlk.markdown.split(/\r?\n/)[0]?.slice(0, 80),
+        suggestedReplacement: isEn
+          ? `${acBlk.markdown.trim()}\n- [ ] Malformed or unauthorized payloads fail closed with explicit HTTP 400/401/409 diagnostics`
+          : `${acBlk.markdown.trim()}\n- [ ] 非法输入、权限越界或状态冲突统一 fail-closed 返回明确错误码（400/401/409）`,
+        text: isEn
+          ? '[Council · Auditor] Add negative/error-path assertions so Wave 2 test suites do not rely solely on happy paths.'
+          : '[Council · 审校] 请补充负向异常路径的验收标准，避免 Wave 2 测试仅覆盖快乐路径。',
+      });
+    }
+
+    if (candidateFindings.length === 0 && scopeBlk) {
+      candidateFindings.push({
+        sectionKey: 'functional_scope',
+        authorName: archName,
+        authorColor: architect?.accentColor ?? '#0F766E',
+        anchorQuote: scopeBlk.markdown.split(/\r?\n/)[0]?.slice(0, 80),
+        text: isEn
+          ? '[Council · Architecture] Verified module boundaries are concrete; ready to lock Plan Artifact & Spec IR.'
+          : '[Council · 架构] 模块边界与异常定义已完整，可点击上方按钮冻结执行计划与 Spec IR。',
+      });
+    }
+
+    const nextBlocks = [...doc.blocks];
+    let addedCount = 0;
+    for (const finding of candidateFindings) {
+      if (input?.focusBlockId) {
+        const focusTarget = doc.blocks.find(b => b.id === input.focusBlockId);
+        if (focusTarget && focusTarget.sectionKey !== finding.sectionKey) {
+          continue;
+        }
+      }
+      const blkIdx = nextBlocks.findIndex(
+        b => b.sectionKey === finding.sectionKey,
+      );
+      if (blkIdx < 0) continue;
+      const blk = nextBlocks[blkIdx]!;
+      const alreadyExists = blk.comments.some(
+        c => (c.status ?? 'open') === 'open' && c.text === finding.text,
+      );
+      if (alreadyExists) continue;
+
+      nextBlocks[blkIdx] = {
+        ...blk,
+        comments: [
+          ...blk.comments,
+          {
+            id: `cmt-cnl-${randomUUID().slice(0, 6)}`,
+            authorName: finding.authorName,
+            authorKind: 'agent',
+            authorColor: finding.authorColor,
+            text: finding.text,
+            createdAt: now,
+            ...(finding.anchorQuote ? {anchorQuote: finding.anchorQuote} : {}),
+            ...(finding.suggestedReplacement
+              ? {suggestedReplacement: finding.suggestedReplacement}
+              : {}),
+            status: 'open',
+            queuedForSteering: false,
+            replies: [],
+          },
+        ],
+      };
+      addedCount += 1;
+    }
+
+    this.db
+      .prepare(
+        "UPDATE v4_collab_docs SET blocks_json = ?, updated_at = ? WHERE session_id = ? AND doc_kind = 'prd'",
+      )
+      .run(JSON.stringify(nextBlocks), now, sessionId);
+
+    const freshDoc = this.getCollabDoc(sessionId);
+    this.publish({
+      type: 'v4.collab.doc',
+      sessionId,
+      revision: freshDoc.revision,
+    });
+
+    const report: NestedCouncilReport = {
+      councilId: `cnl-${randomUUID().slice(0, 8)}`,
+      sessionId,
+      rounds: 2,
+      participants: [pmName, archName, revName],
+      addedCommentsCount: addedCount,
+      summary: isEn
+        ? `Closed background council (3 specialists, 2 rounds) converged ${addedCount} anchored comment(s) directly onto Design Doc sections.`
+        : `后台短会（3 位专家 · 2 轮收敛）已将 ${addedCount} 条带文本锚点的修改建议精确挂靠到右侧 Design Doc 对应段落。`,
+      createdAt: now,
+    };
+
+    const channels = this.listChannels(sessionId);
+    const chId = channels[0]?.id || `ch-${sessionId}-requirements`;
+    const attendees = [
+      {
+        id: pm?.id ?? 'agent-pm',
+        name: pmName,
+        handle: pm?.handle ?? 'pm',
+        avatarKey: pm?.avatarKey ?? 'gemini-cli',
+        role: isEn ? 'Product' : '产品',
+      },
+      {
+        id: architect?.id ?? 'agent-architect',
+        name: archName,
+        handle: architect?.handle ?? 'architect',
+        avatarKey: architect?.avatarKey ?? 'claude-code',
+        role: isEn ? 'Architecture' : '架构',
+      },
+      {
+        id: reviewer?.id ?? 'agent-reviewer',
+        name: revName,
+        handle: reviewer?.handle ?? 'reviewer',
+        avatarKey: reviewer?.avatarKey ?? 'opencode',
+        role: isEn ? 'Audit' : '审校',
+      },
+      {
+        id: 'human',
+        name: isEn ? 'You' : '你',
+        handle: 'lead',
+        avatarKey: 'human',
+        role: isEn ? 'Owner' : '负责人',
+      },
+    ];
+    const summaryPoints = isEn
+      ? [
+          `${pmName}: Confirmed core user journeys and non-goals scope.`,
+          `${archName}: Added module isolation & Alternatives Considered notes.`,
+          `${revName}: Highlighted negative error-path coverage before Spec lock.`,
+          `Outcome: ${addedCount} anchored suggestion(s) attached to Design Doc.`,
+        ]
+      : [
+          `${pmName}：确认核心用户路径与非目标范围。`,
+          `${archName}：补充模块隔离与备选方案权衡。`,
+          `${revName}：补充异常回滚边界与验证清单。`,
+          `结论：共收敛 ${addedCount} 条锚点批注并已挂载到右侧设计文档。`,
+        ];
+
+    const timeLabel = new Date(now).toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+
+    const post = this.insertPost({
+      sessionId,
+      channelId: chId,
+      authorId: architect?.id ?? 'agent-architect',
+      authorName: archName,
+      authorKind: 'agent',
+      authorAvatar: architect?.avatarKey ?? 'claude-code',
+      authorColor: architect?.accentColor ?? '#0F766E',
+      modelLabel: architect?.resolvedModelLabel ?? 'Council',
+      content: report.summary,
+      attachments: [
+        {
+          id: `att-${randomUUID().slice(0, 6)}`,
+          kind: 'meeting_card',
+          title: isEn ? 'Spec & Design Review' : '方案与规格评审会',
+          subtitle: isEn
+            ? `Design Doc · ${addedCount} anchored notes`
+            : `协作文档 · 已收敛 ${addedCount} 条批注`,
+          meetingTitle: isEn ? 'Spec & Design Review' : '方案与规格评审会',
+          meetingTime: isEn ? `Today · ${timeLabel}` : `今天 · ${timeLabel}`,
+          meetingDuration: isEn ? '2 rounds · Converged' : '2 轮讨论 · 已收敛',
+          meetingStatus: 'converged',
+          attendees,
+          summaryPoints,
+          blockId: 'blk-architecture',
+        },
+      ],
+    });
+
+    // Record turn-by-turn discussion history inside the meeting thread
+    this.insertPost({
+      sessionId,
+      channelId: chId,
+      parentPostId: post.id,
+      authorId: pm?.id ?? 'agent-pm',
+      authorName: pmName,
+      authorKind: 'agent',
+      authorAvatar: pm?.avatarKey ?? 'gemini-cli',
+      authorColor: pm?.accentColor ?? '#2563EB',
+      modelLabel: pm?.resolvedModelLabel ?? 'PM',
+      content: isEn
+        ? 'Verified the goals section so zero manual forms block fast intake; kept P0 scope tight.'
+        : '已核对目标与非目标边界，确保无需繁琐表单即可启动需求推演，并收敛 P0 范围。',
+    });
+    this.insertPost({
+      sessionId,
+      channelId: chId,
+      parentPostId: post.id,
+      authorId: architect?.id ?? 'agent-architect',
+      authorName: archName,
+      authorKind: 'agent',
+      authorAvatar: architect?.avatarKey ?? 'claude-code',
+      authorColor: architect?.accentColor ?? '#0F766E',
+      modelLabel: architect?.resolvedModelLabel ?? 'Architect',
+      content: isEn
+        ? 'Isolated write scopes per module and added alternative-design tradeoffs directly onto Section 5.'
+        : '已在第 5 节补全单向门状态机方案对比，并为每个模块锁定独立文件边界。',
+    });
+    this.insertPost({
+      sessionId,
+      channelId: chId,
+      parentPostId: post.id,
+      authorId: reviewer?.id ?? 'agent-reviewer',
+      authorName: revName,
+      authorKind: 'agent',
+      authorAvatar: reviewer?.avatarKey ?? 'opencode',
+      authorColor: reviewer?.accentColor ?? '#B45309',
+      modelLabel: reviewer?.resolvedModelLabel ?? 'Reviewer',
+      content: isEn
+        ? 'Added negative test expectations and separation-of-duties checks to Section 7; ready for your sign-off.'
+        : '已在第 7 节补齐异常路径回归验证与实现审校分离门禁，等你在文档中确认即可。',
+    });
+
+    return {report, doc: freshDoc, post};
+  }
+
+  /**
+   * Seed concise kickoff post inside the Task Room.
+   * Parallel module threads are dispatched by SwarmRuntime.seedParallelDemoSwarms
+   * so each thread gets real subagent replies, Morandi tints, and Blackboard backing.
+   */
+  seedDemoMultiChannel(sessionId: string, isEn: boolean): void {
+    const channels = this.listChannels(sessionId);
+    const reqCh =
+      channels.find(c => c.slug === 'requirements')?.id ?? channels[0]?.id;
+    const agents = this.gateway.listAgents();
+    const pm = agents.find(a => a.handle === 'pm') ?? agents[0];
+
+    if (reqCh) {
+      this.insertPost({
+        sessionId,
+        channelId: reqCh,
+        authorId: pm?.id ?? 'agent-pm',
+        authorName: 'PM',
+        authorKind: 'agent',
+        authorAvatar: 'master',
+        authorColor: '#141413',
+        modelLabel: pm?.resolvedModelLabel ?? 'PM',
+        content: isEn
+          ? 'Locked the initial problem scope in Design Doc and dispatched 3 parallel threads (see top tab strip and sidebar). Open any thread to inspect its live terminal execution stream or steer its subagents.'
+          : '已在 Design Doc 锁定首期边界，并并行派发 3 个独立线程（见左侧「并行线程」与顶部标签栏）。点击任意线程可进入终端执行流查看详情或介入纠偏。',
+        attachments: [
+          {
+            id: `att-canvas-req-${randomUUID().slice(0, 6)}`,
+            kind: 'prd_card',
+            title: isEn
+              ? 'Order Risk & Approval Gateway'
+              : '订单风控与审批网关 Design Doc',
+            subtitle: 'Design Doc',
+            blockId: 'blk-architecture',
+          },
+        ],
+      });
+    }
+  }
+
   compilePrdToSpec(sessionId: string): {
     readonly specIR: SpecIRContract;
     readonly board: BoardSceneDoc;
     readonly doc: CollabDocSnapshot;
   } {
     const session = this.store.v4.getSessionOrThrow(sessionId);
+    const isEn = this.isSessionEnglish(sessionId);
     const doc = this.getCollabDoc(sessionId);
     const prevSpec = this.store.v4.getSpecIR(sessionId);
     const prevBoard = this.store.v4.getBoardDoc(sessionId);
 
     const byKey = new Map(doc.blocks.map(b => [b.sectionKey, b]));
+    const overviewBlock = byKey.get('overview')?.markdown ?? '';
     const goalsBlock = byKey.get('goals')?.markdown ?? '';
+    const storiesBlock = byKey.get('user_stories')?.markdown ?? '';
     const scopeBlock = byKey.get('functional_scope')?.markdown ?? '';
     const archBlock = byKey.get('architecture')?.markdown ?? '';
+    const nfrBlock = byKey.get('non_functional')?.markdown ?? '';
     const acBlock = byKey.get('acceptance_criteria')?.markdown ?? '';
+    const openQBlock = byKey.get('open_questions')?.markdown ?? '';
 
-    const goals = goalsBlock
-      .split(/\r?\n/)
-      .map(l => l.replace(/^[-*\d.\s]+/, '').trim())
-      .filter(l => l.length > 4 && !l.startsWith('（待'))
-      .slice(0, 5);
+    const combinedText = [
+      overviewBlock,
+      goalsBlock,
+      storiesBlock,
+      scopeBlock,
+      archBlock,
+      nfrBlock,
+      acBlock,
+    ].join('\n');
+
+    const diagnostics: string[] = [];
+    const {goals: parsedGoals, nonGoals: parsedNonGoals} =
+      splitGoalsAndNonGoals(goalsBlock);
+    if (parsedGoals.length === 0) {
+      diagnostics.push(
+        'PRD "goals" section missing concrete items; synthesized fallback goal.',
+      );
+    }
+    if (parsedNonGoals.length === 0) {
+      diagnostics.push(
+        'PRD lacks explicit Non-Goals; enforced default review-bypass guard.',
+      );
+    }
+
     const checks = acBlock
       .split(/\r?\n/)
-      .map(l => l.replace(/^[-*[\]x\s]+/, '').trim())
-      .filter(l => l.length > 4 && !l.startsWith('（待'))
-      .slice(0, 5);
+      .map(l => cleanPrdBulletLine(l))
+      .filter(isUsablePrdLine)
+      .slice(0, 12);
 
-    const moduleHeadings = scopeBlock
-      .split(/\r?\n/)
-      .filter(l => /^(\d+\.|#{2,3}\s)/.test(l.trim()))
-      .map(l =>
-        l
-          .replace(/^(\d+\.|#{2,3})\s*/, '')
-          .replace(/\*\*/g, '')
-          .trim(),
-      )
-      .filter(Boolean)
-      .slice(0, 4);
+    const parsedModules = parseScopeModules(scopeBlock);
+    const {stack, hasUi} = detectSpecTargetStack(
+      session.workspacePath,
+      combinedText,
+    );
 
-    const titles =
-      moduleHeadings.length >= 2
-        ? moduleHeadings
-        : ['核心规则与状态引擎', '服务接口与数据存储', '独立交叉审校门禁'];
+    const usedSlugs = new Set<string>();
+    const slugs = parsedModules.map((m, idx) =>
+      slugifyModuleKey(m.label, idx, usedSlugs),
+    );
+    const claimedPaths = new Set<string>();
 
-    const nodes: BoardNode[] = titles.map((t, idx) => {
-      const label = t.split(/[：:]/)[0]!.trim();
-      const summary =
-        t.includes('：') || t.includes(':')
-          ? t.split(/[：:]/)[1]!.trim()
-          : '由协作 PRD 编译';
-      const isGate = /审校|验收|门禁|gate|review/i.test(label);
+    // Non-overlapping 3-column deterministic grid layout (gap >= 60px horizontal, >= 72px vertical)
+    const nodes: BoardNode[] = parsedModules.map((m, idx) => {
+      const isGate = /审校|验收|门禁|gate|review|test/i.test(m.label);
+      const isStore = /存储|store|db|sqlite|storage|vault/i.test(m.label);
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
       return {
         id: `prd-mod-${idx + 1}`,
-        label,
-        kind: isGate ? 'gate' : idx === titles.length - 1 ? 'store' : 'module',
-        x: 60 + idx * 320,
-        y: idx === titles.length - 1 ? 260 : 60,
+        label: m.label,
+        kind: isGate ? 'gate' : isStore ? 'store' : 'module',
+        x: 60 + col * 320,
+        y: 60 + row * 190,
         width: 260,
-        height: isGate ? 118 : 96,
+        height: isGate ? 118 : 104,
         specModuleId: `spec-mod-${idx + 1}`,
         status: 'confirmed',
-        summary,
+        summary: m.summary,
       };
     });
 
@@ -806,23 +2175,91 @@ export class RequirementsCollabEngine {
         id: `prd-edge-${i + 1}`,
         fromNodeId: nodes[i]!.id,
         toNodeId: nodes[i + 1]!.id,
-        label: i === nodes.length - 2 ? '验证交付' : '调用契约',
+        label:
+          i === nodes.length - 2
+            ? isEn
+              ? 'Verify & Ship'
+              : '验证交付'
+            : isEn
+              ? 'Call Contract'
+              : '调用契约',
       });
     }
 
-    const modules: SpecIRModule[] = nodes.map((n, idx) => ({
-      moduleId: n.specModuleId,
-      boardNodeId: n.id,
-      title: n.label,
-      ownerPrincipalIds: [idx % 2 === 0 ? 'architect' : 'engineer'],
-      boundaryPseudocode:
-        idx === 0
-          ? archBlock.slice(0, 220) || 'validateInvariant() -> commitState()'
-          : 'executeSlice() -> emitTurnSnapshot() -> independentVerify()',
-      allowedPaths: [`src/modules/mod-${idx + 1}`],
-      verificationChecks:
-        checks.length > 0 ? checks : ['所有状态流转与单元测试通过'],
-    }));
+    const modules: SpecIRModule[] = nodes.map((n, idx) => {
+      const parsed = parsedModules[idx]!;
+      const moduleBody = [
+        parsed.label,
+        parsed.summary,
+        ...parsed.bodyLines,
+      ].join('\n');
+      const explicitPaths = extractExplicitAllowedPaths(
+        moduleBody,
+        claimedPaths,
+      );
+      const defaultPath = defaultModuleAllowedPath(
+        stack,
+        slugs[idx]!,
+        moduleBody,
+      );
+      if (!claimedPaths.has(defaultPath)) {
+        claimedPaths.add(defaultPath);
+      }
+      const allowedPaths =
+        explicitPaths.length > 0 ? explicitPaths : [defaultPath];
+      return {
+        moduleId: n.specModuleId,
+        boardNodeId: n.id,
+        title: n.label,
+        ownerPrincipalIds: [idx % 2 === 0 ? 'architect' : 'engineer'],
+        boundaryPseudocode: buildModuleBoundaryPseudocode(
+          n.label,
+          parsed.summary,
+          parsed.bodyLines,
+          archBlock,
+        ),
+        allowedPaths,
+        verificationChecks:
+          checks.length > 0
+            ? checks
+            : [
+                isEn
+                  ? 'All state transitions & unit tests pass'
+                  : '所有状态流转与单元测试通过',
+              ],
+      };
+    });
+
+    const boundaryExtraction = extractBoundaryErrorMatrix([
+      acBlock,
+      scopeBlock,
+      nfrBlock,
+      openQBlock,
+    ]);
+    if (boundaryExtraction.usedFallback) {
+      diagnostics.push(
+        'PRD did not enumerate explicit error/boundary cases; inserted fail-closed BC-1 baseline.',
+      );
+    }
+
+    const nonFunctionalBudget = extractNonFunctionalBudget(nfrBlock);
+    if (nonFunctionalBudget.notes.length === 0) {
+      diagnostics.push(
+        'PRD "non_functional" section has no structured budget notes.',
+      );
+    }
+
+    const unresolvedQuestions = openQBlock
+      .split(/\r?\n/)
+      .map(l => cleanPrdBulletLine(l))
+      .filter(isUsablePrdLine);
+    if (unresolvedQuestions.length > 0) {
+      diagnostics.push(
+        `Open questions carried into compile diagnostics (${unresolvedQuestions.length}).`,
+      );
+    }
+
+    const uiContracts = extractUiContracts(hasUi, combinedText, modules, slugs);
 
     const nextBoardRev = (prevBoard?.revision ?? 0) + 1;
     const board: BoardSceneDoc = {
@@ -837,15 +2274,35 @@ export class RequirementsCollabEngine {
       term: session.term,
       status: 'committed',
       goals:
-        goals.length > 0
-          ? goals
-          : [`完成 ${session.title} 从协作 PRD 到 Spec 的结构化落盘`],
-      nonGoals: ['禁止未经过 Spec 校验直接绕过独立审校合并主分支'],
+        parsedGoals.length > 0
+          ? parsedGoals
+          : [
+              isEn
+                ? `Finalize structured Spec IR compilation for ${session.title}`
+                : `完成 ${session.title} 从协作 PRD 到 Spec 的结构化落盘`,
+            ],
+      nonGoals:
+        parsedNonGoals.length > 0
+          ? parsedNonGoals
+          : [
+              isEn
+                ? 'Do not bypass Spec validation or Independent Cross-Audit before merge'
+                : '禁止未经过 Spec 校验直接绕过独立审校合并主分支',
+            ],
       kanoSummary: prevSpec?.kanoSummary ?? [],
-      ubiquitousTerms: titles.map(t => t.slice(0, 24)),
+      ubiquitousTerms: parsedModules.map(m => m.label.slice(0, 32)),
       modules,
       settledDecisions: prevSpec?.settledDecisions ?? [],
       openPins: prevSpec?.openPins ?? [],
+      boundaryErrorMatrix: boundaryExtraction.cases,
+      nonFunctionalBudget,
+      ...(uiContracts.uiStateTransitions
+        ? {uiStateTransitions: uiContracts.uiStateTransitions}
+        : {}),
+      ...(uiContracts.semanticAnchors
+        ? {semanticAnchors: uiContracts.semanticAnchors}
+        : {}),
+      compileDiagnostics: diagnostics,
       revision: nextSpecRev,
     };
 
@@ -887,6 +2344,7 @@ export class RequirementsCollabEngine {
       readonly attachments?: readonly PostAttachment[];
       readonly parentPostId?: string | null;
       readonly authorName?: string;
+      readonly language?: 'en' | 'zh-CN';
     },
   ): Promise<{
     readonly post: CollabPostRecord;
@@ -894,11 +2352,16 @@ export class RequirementsCollabEngine {
     readonly spawnedCount: number;
   }> {
     const session = this.store.v4.getSessionOrThrow(sessionId);
+    const initialLang =
+      input.language ??
+      (/[\u4e00-\u9fff]/.test(session.title) ? 'zh-CN' : 'en');
     this.ensureSessionInitialized(
       sessionId,
       session.title,
       session.workspacePath,
+      initialLang,
     );
+    const isEn = this.isSessionEnglish(sessionId, input.language);
     const channels = this.listChannels(sessionId);
     const channelId =
       input.channelId && channels.some(c => c.id === input.channelId)
@@ -919,12 +2382,16 @@ export class RequirementsCollabEngine {
       channelId,
       parentPostId: input.parentPostId ?? null,
       authorId: 'human',
-      authorName: input.authorName?.trim() || '你 (研发负责人)',
+      authorName:
+        input.authorName?.trim() ||
+        (isEn ? 'You (Eng Lead)' : '你 (研发负责人)'),
       authorKind: 'human',
       authorAvatar: 'human',
       authorColor: '#141413',
       modelLabel: 'Human Lead',
-      content: trimmed || '上传了协同附件',
+      content:
+        trimmed ||
+        (isEn ? 'Uploaded collaborative attachment' : '上传了协同附件'),
       attachments: input.attachments ?? [],
     });
 
@@ -939,6 +2406,7 @@ export class RequirementsCollabEngine {
         cmd,
         arg,
         sessionTitle: session.title,
+        isEn,
       });
       return {post: humanPost, triggeredCommand: cmd, spawnedCount};
     }
@@ -969,18 +2437,41 @@ export class RequirementsCollabEngine {
         channelId,
         postId: input.parentPostId ?? humanPost.id,
         targetAgentId: target.id,
-        targetAgentName: target.displayName,
+        targetAgentName: isEn
+          ? (AGENT_EN_LABELS[target.id] ?? target.displayName)
+          : target.displayName,
         fromAuthor: humanPost.authorName,
         summary: trimmed.slice(0, 140),
       });
     }
 
-    const processed = await this.drainUnreadQueue(sessionId, trimmed);
+    const processed = await this.drainUnreadQueue(sessionId, trimmed, isEn);
     return {
       post: humanPost,
       triggeredCommand: null,
       spawnedCount: processed,
     };
+  }
+
+  private isSessionEnglish(
+    sessionId: string,
+    explicitLang?: 'en' | 'zh-CN',
+  ): boolean {
+    if (explicitLang === 'en') return true;
+    if (explicitLang === 'zh-CN') return false;
+    const row = this.db
+      .prepare(
+        "SELECT title FROM v4_collab_docs WHERE session_id = ? AND doc_kind = 'prd' LIMIT 1",
+      )
+      .get(sessionId) as SqlRow | undefined;
+    if (row) {
+      const title = str(row, 'title');
+      if (/Design Doc/i.test(title)) return true;
+      if (/协作 PRD/.test(title)) return false;
+      if (!/[\u4e00-\u9fff]/.test(title)) return true;
+    }
+    const sess = this.store.v4.getSessionOrThrow(sessionId);
+    return !/[\u4e00-\u9fff]/.test(sess.title);
   }
 
   private async handleSlashCommand(input: {
@@ -990,42 +2481,59 @@ export class RequirementsCollabEngine {
     readonly cmd: string;
     readonly arg: string;
     readonly sessionTitle: string;
+    readonly isEn: boolean;
   }): Promise<number> {
+    const {isEn} = input;
     const pm = this.resolveAgent('pm');
     const arch = this.resolveAgent('architect');
     const designer = this.resolveAgent('designer');
     const rev = this.resolveAgent('reviewer');
+    const pmName = isEn ? 'Product Analyst' : (pm?.displayName ?? '需求分析官');
+    const archName = isEn
+      ? 'System Architect'
+      : (arch?.displayName ?? '系统架构师');
+    const designerName = isEn
+      ? 'UI Prototyper'
+      : (designer?.displayName ?? '交互原型师');
+    const revName = isEn
+      ? 'Independent Auditor'
+      : (rev?.displayName ?? '独立审校官');
 
     if (input.cmd === 'prd') {
       const topic = input.arg || input.sessionTitle;
       const pmInv = pm
         ? await this.gateway.invokeAgentModel({
             agentId: pm.id,
-            userPrompt: `请为主题「${topic}」编写简洁、可落地的《业务目标与核心用户故事》Markdown 列表。`,
+            userPrompt: isEn
+              ? `Write a concise, actionable Markdown list of Goals and Core User Journeys for "${topic}".`
+              : `请为主题「${topic}」编写简洁、可落地的《业务目标与核心用户故事》Markdown 列表。`,
           })
         : null;
       const goalsMd =
         pmInv?.text ||
-        `- **核心诉求**：围绕「${topic}」打通人机协同需求分析、实时共编 PRD 与 Spec 冻结。\n- **关键流程**：频道讨论 → 多角色修订 PRD 区块 → 生成 Spec 与白板。\n- **用户故事**：作为研发负责人，我希望直接与多智能体在讨论流中对齐方案，并看到每个段落是谁修改的。`;
+        (isEn
+          ? `- **Core Goal**: Align team specs for "${topic}" via live Google-Docs co-editing and lockable Spec IR.\n- **Workflow**: Channel alignment → Anchored Design Doc edits → Spec IR & Architecture Board.\n- **User Journey**: As Engineering Lead, review agent-proposed edits, resolve anchored comments, and freeze the implementation plan.`
+          : `- **核心诉求**：围绕「${topic}」打通人机协同需求分析、实时共编 PRD 与 Spec 冻结。\n- **关键流程**：频道讨论 → 多角色修订 PRD 区块 → 生成 Spec 与白板。\n- **用户故事**：作为研发负责人，我希望直接与多智能体在讨论流中对齐方案，并看到每个段落是谁修改的。`);
 
       if (pm) {
         this.updateDocBlock(input.sessionId, 'blk-goals', {
           markdown: goalsMd,
           authorId: pm.id,
-          authorName: pm.displayName,
+          authorName: pmName,
           authorKind: 'agent',
           authorColor: pm.accentColor,
           modelLabel: pmInv?.modelLabel ?? pm.resolvedModelLabel,
         });
       }
 
-      const archMd =
-        '### 模块划分\n1. **协作讨论与未读唤醒总线**：维护频道消息、引用线程与智能体队列唤醒。\n2. **协同文档引擎 (PRD)**：分块锁版本跟踪每次人机修改 Diff 与批注。\n3. **Spec 编译器与白板同步**：从 PRD 自动生成模块契约与拓扑连线。';
+      const archMd = isEn
+        ? '### Module Breakdown\n1. **Steering Thread & Wake Bus**: Maintains discussion channels, threads, and agent wakeups.\n2. **Collaborative Design Doc Engine**: Section revision tracking, anchored suggestions, and status workflow.\n3. **Spec Compiler & Board Sync**: Compiles Design Doc contracts into verified Spec IR modules and topology edges.'
+        : '### 模块划分\n1. **协作讨论与未读唤醒总线**：维护频道消息、引用线程与智能体队列唤醒。\n2. **协同文档引擎 (PRD)**：分块锁版本跟踪每次人机修改 Diff 与批注。\n3. **Spec 编译器与白板同步**：从 PRD 自动生成模块契约与拓扑连线。';
       if (arch) {
         this.updateDocBlock(input.sessionId, 'blk-functional_scope', {
           markdown: archMd,
           authorId: arch.id,
-          authorName: arch.displayName,
+          authorName: archName,
           authorKind: 'agent',
           authorColor: arch.accentColor,
           modelLabel: arch.resolvedModelLabel,
@@ -1036,19 +2544,27 @@ export class RequirementsCollabEngine {
         sessionId: input.sessionId,
         channelId: input.channelId,
         authorId: pm?.id ?? 'agent-pm',
-        authorName: pm?.displayName ?? '需求分析官',
+        authorName: pmName,
         authorKind: 'agent',
         authorAvatar: pm?.avatarKey ?? 'gemini-cli',
         authorColor: pm?.accentColor ?? '#2563EB',
         modelLabel:
-          pmInv?.modelLabel ?? pm?.resolvedModelLabel ?? '本地规则引擎',
-        content: `已完成《${topic}》PRD 初稿共编。@${arch?.handle ?? 'architect'} 已同步补充模块拆解，@${rev?.handle ?? 'reviewer'} 请核对异常边界与验收标准。`,
+          pmInv?.modelLabel ??
+          pm?.resolvedModelLabel ??
+          (isEn ? 'Local Rules Engine' : '本地规则引擎'),
+        content: isEn
+          ? `Drafted Goals & Scope in the Design Doc for "${topic}". @${arch?.handle ?? 'architect'} added module contracts; @${rev?.handle ?? 'reviewer'} please review failure modes and acceptance criteria.`
+          : `已完成《${topic}》PRD 初稿共编。@${arch?.handle ?? 'architect'} 已同步补充模块拆解，@${rev?.handle ?? 'reviewer'} 请核对异常边界与验收标准。`,
         attachments: [
           {
             id: `att-prd-${randomUUID().slice(0, 6)}`,
             kind: 'prd_card',
-            title: `${input.sessionTitle} · 协作 PRD`,
-            subtitle: '多人与多智能体实时共编 · 含完整改动来源追踪',
+            title: isEn
+              ? `${input.sessionTitle} · Design Doc`
+              : `${input.sessionTitle} · 协作 PRD`,
+            subtitle: isEn
+              ? 'Live multi-author Design Doc with revision & attribution tracking'
+              : '多人与多智能体实时共编 · 含完整改动来源追踪',
             blockId: 'blk-goals',
             markdownContent: goalsMd,
           },
@@ -1063,24 +2579,36 @@ export class RequirementsCollabEngine {
         sessionId: input.sessionId,
         channelId: input.channelId,
         authorId: arch?.id ?? 'agent-architect',
-        authorName: arch?.displayName ?? '系统架构师',
+        authorName: archName,
         authorKind: 'agent',
         authorAvatar: arch?.avatarKey ?? 'claude-code',
         authorColor: arch?.accentColor ?? '#0D9488',
-        modelLabel: arch?.resolvedModelLabel ?? '本地编译引擎',
-        content: `已根据最新协作 PRD（Rev ${compiled.doc.revision}）编译生成结构化 Spec（Rev ${compiled.specIR.revision}）并同步刷新架构白板，共拆解 ${compiled.specIR.modules.length} 个核心模块。`,
+        modelLabel:
+          arch?.resolvedModelLabel ??
+          (isEn ? 'Local Spec Compiler' : '本地编译引擎'),
+        content: isEn
+          ? `Compiled Design Doc (Rev ${compiled.doc.revision}) into Spec IR (Rev ${compiled.specIR.revision}) and synced the architecture board across ${compiled.specIR.modules.length} core modules.`
+          : `已根据最新协作 PRD（Rev ${compiled.doc.revision}）编译生成结构化 Spec（Rev ${compiled.specIR.revision}）并同步刷新架构白板，共拆解 ${compiled.specIR.modules.length} 个核心模块。`,
         attachments: [
           {
             id: `att-spec-${randomUUID().slice(0, 6)}`,
             kind: 'spec_card',
-            title: `结构化 Spec Rev ${compiled.specIR.revision}`,
-            subtitle: `${compiled.specIR.modules.length} 个模块契约 · 白板已同步`,
+            title: isEn
+              ? `Compiled Spec IR Rev ${compiled.specIR.revision}`
+              : `结构化 Spec Rev ${compiled.specIR.revision}`,
+            subtitle: isEn
+              ? `${compiled.specIR.modules.length} module contracts · Board synchronized`
+              : `${compiled.specIR.modules.length} 个模块契约 · 白板已同步`,
           },
           {
             id: `att-wb-${randomUUID().slice(0, 6)}`,
             kind: 'whiteboard_card',
-            title: `架构白板 Rev ${compiled.board.revision}`,
-            subtitle: `${compiled.board.nodes.length} 个节点 · ${compiled.board.edges.length} 条连线`,
+            title: isEn
+              ? `Architecture Board Rev ${compiled.board.revision}`
+              : `架构白板 Rev ${compiled.board.revision}`,
+            subtitle: isEn
+              ? `${compiled.board.nodes.length} nodes · ${compiled.board.edges.length} edges`
+              : `${compiled.board.nodes.length} 个节点 · ${compiled.board.edges.length} 条连线`,
           },
         ],
       });
@@ -1093,18 +2621,26 @@ export class RequirementsCollabEngine {
         sessionId: input.sessionId,
         channelId: input.channelId,
         authorId: arch?.id ?? 'agent-architect',
-        authorName: arch?.displayName ?? '系统架构师',
+        authorName: archName,
         authorKind: 'agent',
         authorAvatar: arch?.avatarKey ?? 'claude-code',
         authorColor: arch?.accentColor ?? '#0D9488',
-        modelLabel: arch?.resolvedModelLabel ?? '白板同步引擎',
-        content: `已重新布局架构白板并校验全部连接箭头绑定（${compiled.board.nodes.length} 节点 / ${compiled.board.edges.length} 连线）。可在右侧「白板 Canvas」拖拽微调。`,
+        modelLabel:
+          arch?.resolvedModelLabel ??
+          (isEn ? 'Board Sync Engine' : '白板同步引擎'),
+        content: isEn
+          ? `Refreshed the Architecture Board and verified all connector bindings (${compiled.board.nodes.length} nodes / ${compiled.board.edges.length} edges). Adjust positions anytime in the Board tab.`
+          : `已重新布局架构白板并校验全部连接箭头绑定（${compiled.board.nodes.length} 节点 / ${compiled.board.edges.length} 连线）。可在右侧「白板 Canvas」拖拽微调。`,
         attachments: [
           {
             id: `att-wb-${randomUUID().slice(0, 6)}`,
             kind: 'whiteboard_card',
-            title: `系统架构拓扑图 Rev ${compiled.board.revision}`,
-            subtitle: '分层自动布局 · 点击在右侧画布查看与批注',
+            title: isEn
+              ? `System Architecture Topology Rev ${compiled.board.revision}`
+              : `系统架构拓扑图 Rev ${compiled.board.revision}`,
+            subtitle: isEn
+              ? 'Layered auto-layout · Click to inspect or pin in Board tab'
+              : '分层自动布局 · 点击在右侧画布查看与批注',
           },
         ],
       });
@@ -1113,23 +2649,31 @@ export class RequirementsCollabEngine {
 
     if (input.cmd === 'mockup') {
       const topic = input.arg || input.sessionTitle;
-      const html = buildInteractiveComparisonHtml(topic);
+      const html = buildInteractiveComparisonHtml(topic, isEn);
       this.insertPost({
         sessionId: input.sessionId,
         channelId: input.channelId,
         authorId: designer?.id ?? 'agent-designer',
-        authorName: designer?.displayName ?? '交互原型师',
+        authorName: designerName,
         authorKind: 'agent',
         authorAvatar: designer?.avatarKey ?? 'cursor',
         authorColor: designer?.accentColor ?? '#7C3AED',
-        modelLabel: designer?.resolvedModelLabel ?? '原型渲染引擎',
-        content: `已生成「${topic}」可交互双方案对比原型，支持直接点击切换状态与在线修改 HTML 源码：`,
+        modelLabel:
+          designer?.resolvedModelLabel ??
+          (isEn ? 'Mockup Engine' : '原型渲染引擎'),
+        content: isEn
+          ? `Generated an interactive A/B prototype for "${topic}" with clickable states and inline HTML editing:`
+          : `已生成「${topic}」可交互双方案对比原型，支持直接点击切换状态与在线修改 HTML 源码：`,
         attachments: [
           {
             id: `att-mock-${randomUUID().slice(0, 6)}`,
             kind: 'html_mockup',
-            title: `交互原型对比 · ${topic}`,
-            subtitle: '双方案实时交互预览（支持源码编辑）',
+            title: isEn
+              ? `Interactive Comparison · ${topic}`
+              : `交互原型对比 · ${topic}`,
+            subtitle: isEn
+              ? 'Live dual-option HTML preview (editable source)'
+              : '双方案实时交互预览（支持源码编辑）',
             htmlContent: html,
           },
         ],
@@ -1139,11 +2683,15 @@ export class RequirementsCollabEngine {
 
     if (input.cmd === 'review') {
       const doc = this.getCollabDoc(input.sessionId);
-      const incomplete = doc.blocks.filter(b =>
-        b.markdown.includes('（待'),
+      const incomplete = doc.blocks.filter(
+        b =>
+          PLACEHOLDER_RE.test(b.markdown.trim()) || b.markdown.includes('（待'),
       ).length;
-      const msg =
-        incomplete > 0
+      const msg = isEn
+        ? incomplete > 0
+          ? `Cross-audit flagged ${incomplete} unfinalized Design Doc section(s). Fill them in the right-hand Design Doc or run Council Review.`
+          : `Cross-audit passed: all ${doc.blocks.length} Design Doc sections are populated (Rev ${doc.revision}). Ready to lock Spec IR & decompose tasks.`
+        : incomplete > 0
           ? `交叉审校发现当前 PRD 仍有 ${incomplete} 个章节尚未定稿（含非功能指标或开放分叉）。建议在右侧文档中补充完整或 @architect 自动完善。`
           : `交叉审校通过：当前 PRD 全部 ${doc.blocks.length} 个章节均已定稿（Rev ${doc.revision}），边界契约清晰，可进入 Spec 冻结与任务拆解阶段。`;
       this.insertPost({
@@ -1151,11 +2699,12 @@ export class RequirementsCollabEngine {
         channelId: input.channelId,
         parentPostId: null,
         authorId: rev?.id ?? 'agent-reviewer',
-        authorName: rev?.displayName ?? '独立审校官',
+        authorName: revName,
         authorKind: 'agent',
         authorAvatar: rev?.avatarKey ?? 'opencode',
         authorColor: rev?.accentColor ?? '#B45309',
-        modelLabel: rev?.resolvedModelLabel ?? '审校引擎',
+        modelLabel:
+          rev?.resolvedModelLabel ?? (isEn ? 'Audit Engine' : '审校引擎'),
         content: msg,
       });
       return 1;
@@ -1163,17 +2712,25 @@ export class RequirementsCollabEngine {
 
     if (input.cmd === 'schedule') {
       const m = /^(\S+)\s+@([a-zA-Z0-9_-]+)\s+([\s\S]+)$/.exec(input.arg);
-      const intervalLabel = m ? m[1]! : '每 2 小时';
+      const intervalLabel = m ? m[1]! : isEn ? 'Every 2h' : '每 2 小时';
       const handle = m ? m[2]! : 'pm';
       const promptText = m
         ? m[3]!
-        : input.arg || '巡检 PRD 未解决评论并汇报需求收敛进展';
+        : input.arg ||
+          (isEn
+            ? 'Check open Design Doc comments and report convergence status'
+            : '巡检 PRD 未解决评论并汇报需求收敛进展');
       const target = this.resolveAgent(handle) ?? pm;
+      const targetName = target
+        ? isEn
+          ? (AGENT_EN_LABELS[target.id] ?? target.displayName)
+          : target.displayName
+        : pmName;
       const trig = this.createSchedule({
         sessionId: input.sessionId,
         channelId: input.channelId,
         targetAgentId: target?.id ?? 'agent-pm',
-        targetAgentName: target?.displayName ?? '需求分析官',
+        targetAgentName: targetName,
         intervalLabel,
         promptText,
       });
@@ -1182,12 +2739,14 @@ export class RequirementsCollabEngine {
         channelId: input.channelId,
         parentPostId: input.rootPostId,
         authorId: target?.id ?? 'agent-pm',
-        authorName: target?.displayName ?? '需求分析官',
+        authorName: targetName,
         authorKind: 'agent',
         authorAvatar: target?.avatarKey ?? 'gemini-cli',
         authorColor: target?.accentColor ?? '#2563EB',
-        modelLabel: '定时唤醒规则',
-        content: `已创建定时巡检任务：${trig.intervalLabel} 自动唤醒 @${target?.handle ?? 'pm'} 执行「${trig.promptText}」。`,
+        modelLabel: isEn ? 'Scheduled Trigger' : '定时唤醒规则',
+        content: isEn
+          ? `Created recurring check: ${trig.intervalLabel} -> @${target?.handle ?? 'pm'} runs "${trig.promptText}".`
+          : `已创建定时巡检任务：${trig.intervalLabel} 自动唤醒 @${target?.handle ?? 'pm'} 执行「${trig.promptText}」。`,
       });
       return 1;
     }
@@ -1259,7 +2818,9 @@ export class RequirementsCollabEngine {
   async drainUnreadQueue(
     sessionId: string,
     contextPrompt?: string,
+    explicitIsEn?: boolean,
   ): Promise<number> {
+    const isEn = explicitIsEn ?? this.isSessionEnglish(sessionId);
     const queued = this.listUnreadQueue(sessionId).filter(
       q => q.status === 'queued',
     );
@@ -1279,10 +2840,15 @@ export class RequirementsCollabEngine {
         this.resolveAgent(item.targetAgentId) ?? this.gateway.listAgents()[0];
       if (!agent) continue;
 
+      const agentName = isEn
+        ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
+        : agent.displayName;
       const userTopic = contextPrompt || item.summary;
       const inv = await this.gateway.invokeAgentModel({
         agentId: agent.id,
-        userPrompt: `当前讨论上下文：「${userTopic}」\n现有 PRD 概览：${doc.blocks[0]?.markdown ?? ''}\n请以「${agent.displayName}」身份用 2-4 句给出具体建议、要澄清的问题，并指出你会修改 PRD 哪个部分。`,
+        userPrompt: isEn
+          ? `Context: "${userTopic}"\nCurrent Design Doc overview: ${doc.blocks[0]?.markdown ?? ''}\nRespond as ${agentName} in 2-4 crisp sentences with concrete engineering recommendations, clarifying questions, and which section you updated.`
+          : `当前讨论上下文：「${userTopic}」\n现有 PRD 概览：${doc.blocks[0]?.markdown ?? ''}\n请以「${agent.displayName}」身份用 2-4 句给出具体建议、要澄清的问题，并指出你会修改 PRD 哪个部分。`,
       });
 
       let replyContent = inv.text;
@@ -1291,77 +2857,105 @@ export class RequirementsCollabEngine {
       if (agent.handle === 'pm') {
         const currentOverview =
           doc.blocks.find(b => b.sectionKey === 'overview')?.markdown ?? '';
-        const updatedOverview = `${currentOverview.split('\n')[0]}\n- **最新需求共识**：${userTopic}`;
+        const updatedOverview = `${currentOverview.split('\n')[0]}\n- **${isEn ? 'Latest Alignment' : '最新需求共识'}**：${userTopic}`;
         this.updateDocBlock(sessionId, 'blk-overview', {
           markdown: updatedOverview,
           authorId: agent.id,
-          authorName: agent.displayName,
+          authorName: agentName,
           authorKind: 'agent',
           authorColor: agent.accentColor,
           modelLabel: inv.modelLabel,
         });
         replyContent =
           replyContent ||
-          '收到并已记录到 PRD《1. 背景与核心问题》。@architect 请结合此需求评估模块边界与数据一致性；我们是否在首期就确定以下关键分叉？';
+          (isEn
+            ? 'Captured in Section 1 (Context & Problem Statement). @architect please check module boundaries and data consistency — shall we lock the direction below?'
+            : '收到并已记录到 PRD《1. 背景与核心问题》。@architect 请结合此需求评估模块边界与数据一致性；我们是否在首期就确定以下关键分叉？');
         attachments.push({
           id: `att-poll-${randomUUID().slice(0, 6)}`,
           kind: 'decision_poll',
-          title: '需求关键分叉确认',
-          subtitle: '选择后将自动写入 PRD《2. 业务目标与非目标》',
+          title: isEn ? 'Confirm Core Direction' : '需求关键分叉确认',
+          subtitle: isEn
+            ? 'Selected option writes directly into Section 2 (Goals & Non-Goals)'
+            : '选择后将自动写入 PRD《2. 业务目标与非目标》',
           blockId: 'blk-goals',
           pollOptions: [
             {
               id: 'opt-modular',
-              label: '优先保证核心闭环与可观测协同（推荐）',
-              description:
-                '先跑通 PRD 共编、Spec 转换与独立审校闭环，再按模块扩展。',
+              label: isEn
+                ? 'End-to-end Design Doc + Spec IR + Isolated Review loop (Recommended)'
+                : '优先保证核心闭环与可观测协同（推荐）',
+              description: isEn
+                ? 'Verify co-editing, Spec IR compilation, and independent cross-audit before expanding modules.'
+                : '先跑通 PRD 共编、Spec 转换与独立审校闭环，再按模块扩展。',
               votes: 1,
               recommended: true,
             },
             {
               id: 'opt-minimal',
-              label: '极简原型验证',
-              description: '暂缓多角色权限与定时触发，只验证主路径。',
+              label: isEn ? 'Minimal happy-path prototype' : '极简原型验证',
+              description: isEn
+                ? 'Defer multi-role permission gates and schedules to validate the core flow first.'
+                : '暂缓多角色权限与定时触发，只验证主路径。',
               votes: 0,
             },
           ],
         });
       } else if (agent.handle === 'architect') {
-        const archMd = `### 技术边界（回应：${userTopic.slice(0, 48)}）\n- 采用事件流 + 关系型文档版本双存储，确保讨论线程与 PRD 段落修改毫秒级审计。\n- 关键接口遵循幂等提交与工作区沙箱隔离原则。`;
+        const archMd = isEn
+          ? `### Technical Boundaries (Re: ${userTopic.slice(0, 48)})\n- Dual-store event stream + relational Design Doc revisions for deterministic audit trails.\n- All state-changing endpoints enforce idempotency and isolated Git worktree sandboxes.`
+          : `### 技术边界（回应：${userTopic.slice(0, 48)}）\n- 采用事件流 + 关系型文档版本双存储，确保讨论线程与 PRD 段落修改毫秒级审计。\n- 关键接口遵循幂等提交与工作区沙箱隔离原则。`;
         this.updateDocBlock(sessionId, 'blk-architecture', {
           markdown: archMd,
           authorId: agent.id,
-          authorName: agent.displayName,
+          authorName: agentName,
           authorKind: 'agent',
           authorColor: agent.accentColor,
           modelLabel: inv.modelLabel,
         });
         replyContent =
           replyContent ||
-          '已评估技术边界并更新 PRD《5. 系统架构与数据流》。建议把规则校验与服务路由拆分为独立模块，避免单文件耦合。';
+          (isEn
+            ? 'Assessed boundaries and updated Section 5 (System Architecture & Alternatives). Recommend separating validation rules from route handlers.'
+            : '已评估技术边界并更新 PRD《5. 系统架构与数据流》。建议把规则校验与服务路由拆分为独立模块，避免单文件耦合。');
         attachments.push({
           id: `att-prd-${randomUUID().slice(0, 6)}`,
           kind: 'prd_card',
-          title: '已更新 PRD · 系统架构与数据流',
-          subtitle: `${agent.displayName} 刚刚编辑 · 点击右侧查看差异`,
+          title: isEn
+            ? 'Updated Design Doc · System Architecture'
+            : '已更新 PRD · 系统架构与数据流',
+          subtitle: isEn
+            ? `${agentName} just edited · Click to inspect revision diff`
+            : `${agent.displayName} 刚刚编辑 · 点击右侧查看差异`,
           blockId: 'blk-architecture',
           markdownContent: archMd,
         });
       } else if (agent.handle === 'designer') {
         replyContent =
           replyContent ||
-          '已为你生成可交互界面方案对比原型，可直接切换状态体验或编辑源码：';
+          (isEn
+            ? 'Prepared an interactive side-by-side layout prototype with live editable HTML source:'
+            : '已为你生成可交互界面方案对比原型，可直接切换状态体验或编辑源码：');
         attachments.push({
           id: `att-mock-${randomUUID().slice(0, 6)}`,
           kind: 'html_mockup',
-          title: `交互原型建议 · ${userTopic.slice(0, 24)}`,
-          subtitle: '交互原型师生成 · 可直接编辑',
-          htmlContent: buildInteractiveComparisonHtml(userTopic.slice(0, 32)),
+          title: isEn
+            ? `UI Proposal · ${userTopic.slice(0, 24)}`
+            : `交互原型建议 · ${userTopic.slice(0, 24)}`,
+          subtitle: isEn
+            ? 'Generated by UI Prototyper · Editable live'
+            : '交互原型师生成 · 可直接编辑',
+          htmlContent: buildInteractiveComparisonHtml(
+            userTopic.slice(0, 32),
+            isEn,
+          ),
         });
       } else {
         replyContent =
           replyContent ||
-          '已完成审视：建议重点补充极端并发与错误回滚的验收用例到 PRD 第 7 节。';
+          (isEn
+            ? 'Reviewed criteria: recommend adding negative-path failure and rollback checks to Section 7 before locking the plan.'
+            : '已完成审视：建议重点补充极端并发与错误回滚的验收用例到 PRD 第 7 节。');
       }
 
       // Check if trigger post itself is inside a thread or top-level in the channel
@@ -1372,12 +2966,58 @@ export class RequirementsCollabEngine {
         parentRow !== undefined &&
         nullableStr(parentRow, 'parent_post_id') !== null;
 
+      // Keep tool_trace strictly inside Thread replies so the main stream stays clean
+      if (isInsideThread) {
+        const touchedBlockId =
+          agent.handle === 'pm'
+            ? 'blk-overview'
+            : agent.handle === 'architect'
+              ? 'blk-architecture'
+              : 'blk-acceptance';
+        attachments.unshift({
+          id: `att-trace-${randomUUID().slice(0, 6)}`,
+          kind: 'tool_trace',
+          title: isEn ? 'Ran 2 tools' : '已调用 2 个工具',
+          traceMode: 'compact',
+          traceStatus: 'done',
+          traceSteps: [
+            {
+              id: `st-ctx-${randomUUID().slice(0, 4)}`,
+              label: isEn
+                ? 'Read thread context & Design Doc'
+                : '读取线程上下文与 Design Doc',
+              kind: 'search',
+              detail: isEn
+                ? `Loaded current Design Doc revision for "${userTopic.slice(0, 48)}".`
+                : `已读取当前协作文档与「${userTopic.slice(0, 48)}」相关上下文。`,
+              sources: [
+                {
+                  label: isEn ? 'Design Doc' : 'Design Doc',
+                  targetTab: 'doc',
+                  blockId: touchedBlockId,
+                },
+              ],
+            },
+            {
+              id: `st-upd-${randomUUID().slice(0, 4)}`,
+              label: isEn
+                ? `Synthesized ${agentName} update`
+                : `生成 ${agentName} 线程执行更新`,
+              kind: 'tool',
+              detail: isEn
+                ? `Processed via ${inv.modelLabel}.`
+                : `执行引擎：${inv.modelLabel}。`,
+            },
+          ],
+        });
+      }
+
       const createdPost = this.insertPost({
         sessionId,
         channelId: item.channelId,
         parentPostId: isInsideThread ? item.postId : null,
         authorId: agent.id,
-        authorName: agent.displayName,
+        authorName: agentName,
         authorKind: 'agent',
         authorAvatar: agent.avatarKey,
         authorColor: agent.accentColor,
@@ -1396,13 +3036,16 @@ export class RequirementsCollabEngine {
             channelId: item.channelId,
             parentPostId: createdPost.id,
             authorId: rev.id,
-            authorName: rev.displayName,
+            authorName: isEn
+              ? (AGENT_EN_LABELS[rev.id] ?? rev.displayName)
+              : rev.displayName,
             authorKind: 'agent',
             authorAvatar: rev.avatarKey,
             authorColor: rev.accentColor,
             modelLabel: rev.resolvedModelLabel,
-            content:
-              '已关注此需求主题：请确保在冻结 Spec 前明确异常回滚策略与边界条件（已标注在 PRD 第 7/8 节）。',
+            content: isEn
+              ? 'Flagged for pre-lock audit: ensure explicit rollback & negative error cases are captured in Sections 7–8 before Spec freeze.'
+              : '已关注此需求主题：请确保在冻结 Spec 前明确异常回滚策略与边界条件（已标注在 PRD 第 7/8 节）。',
           });
         }
       }
@@ -1539,6 +3182,7 @@ export class RequirementsCollabEngine {
       };
     });
 
+    const isEn = this.isSessionEnglish(sessionId);
     this.db
       .prepare(
         'UPDATE v4_collab_posts SET attachments_json = ?, thread_status = ?, resolved_by = ?, updated_at = ? WHERE id = ?',
@@ -1546,7 +3190,7 @@ export class RequirementsCollabEngine {
       .run(
         JSON.stringify(nextAttachments),
         'resolved',
-        '你 (已拍板选项)',
+        isEn ? 'You (Confirmed)' : '你 (已拍板选项)',
         nowIso(),
         postId,
       );
@@ -1556,12 +3200,12 @@ export class RequirementsCollabEngine {
       const goalsBlock = doc.blocks.find(b => b.sectionKey === 'goals');
       if (goalsBlock) {
         doc = this.updateDocBlock(sessionId, goalsBlock.id, {
-          markdown: `${goalsBlock.markdown.trim()}\n- **已确认路径**：${chosenLabel}`,
+          markdown: `${goalsBlock.markdown.trim()}\n- **${isEn ? 'Confirmed Direction' : '已确认路径'}**: ${chosenLabel}`,
           authorId: 'human',
-          authorName: '你 (拍板确认)',
+          authorName: isEn ? 'You (Confirmed)' : '你 (拍板确认)',
           authorKind: 'human',
           authorColor: '#141413',
-          modelLabel: '决策投票锁定',
+          modelLabel: isEn ? 'Decision Vote Locked' : '决策投票锁定',
         });
       }
     }
@@ -1672,11 +3316,17 @@ export class RequirementsCollabEngine {
         404,
       );
     }
+    const isEn = this.isSessionEnglish(sch.sessionId);
     const agent = this.resolveAgent(sch.targetAgentId);
+    const agentName = agent
+      ? isEn
+        ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
+        : agent.displayName
+      : sch.targetAgentName;
     const inv = agent
       ? await this.gateway.invokeAgentModel({
           agentId: agent.id,
-          userPrompt: `[定时巡检 ${sch.intervalLabel}] ${sch.promptText}`,
+          userPrompt: `[${isEn ? 'Scheduled Check' : '定时巡检'} ${sch.intervalLabel}] ${sch.promptText}`,
         })
       : null;
 
@@ -1684,14 +3334,17 @@ export class RequirementsCollabEngine {
       sessionId: sch.sessionId,
       channelId: sch.channelId,
       authorId: agent?.id ?? sch.targetAgentId,
-      authorName: agent?.displayName ?? sch.targetAgentName,
+      authorName: agentName,
       authorKind: 'agent',
       authorAvatar: agent?.avatarKey ?? 'gemini-cli',
       authorColor: agent?.accentColor ?? '#2563EB',
-      modelLabel: inv?.modelLabel ?? '定时触发汇报',
+      modelLabel:
+        inv?.modelLabel ?? (isEn ? 'Scheduled Trigger' : '定时触发汇报'),
       content:
         inv?.text ||
-        `[定时巡检 #${sch.runCount + 1} · ${sch.intervalLabel}] 已完成检查：「${sch.promptText}」。当前 PRD 修订状态正常，暂无阻塞项。`,
+        (isEn
+          ? `[Scheduled Check #${sch.runCount + 1} · ${sch.intervalLabel}] Completed check: "${sch.promptText}". Design Doc revisions are healthy with no blockers.`
+          : `[定时巡检 #${sch.runCount + 1} · ${sch.intervalLabel}] 已完成检查：「${sch.promptText}」。当前 PRD 修订状态正常，暂无阻塞项。`),
     });
 
     this.db

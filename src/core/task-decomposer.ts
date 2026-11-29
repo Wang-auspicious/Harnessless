@@ -28,6 +28,60 @@ export const DEFAULT_ROLE_ROUTING: Readonly<Record<TaskNodeRole, KernelId>> = {
 const UI_OR_DOCS_RE =
   /\b(ui|view|page|component|css|style|html|doc|readme|frontend|renderer|dashboard)\b|界面|前端|文档|报告/i;
 
+export type RepoStack =
+  'go' | 'go-react-fullstack' | 'ts-web' | 'ts-node' | 'python';
+
+export function detectRepoStack(
+  probeReport?: CodebaseProbeReport | null,
+  specIR?: SpecIRContract | null,
+): RepoStack {
+  const paths: string[] = [];
+  if (probeReport) {
+    for (const f of probeReport.matchedFiles) paths.push(f.filePath);
+    for (const h of probeReport.recentHotspots) paths.push(h.filePath);
+    for (const e of probeReport.importEdges) {
+      paths.push(e.fromFile, e.toFile);
+    }
+  }
+  if (specIR) {
+    for (const m of specIR.modules) {
+      for (const p of m.allowedPaths) paths.push(p);
+    }
+  }
+  const cmds =
+    probeReport?.detectedVerifyCommands.map(c => c.command).join('\n') ?? '';
+
+  const hasGo =
+    paths.some(
+      p =>
+        /(^|\/)go\.mod$/i.test(p) ||
+        /\.go$/i.test(p) ||
+        /^(?:internal|cmd)\//.test(p),
+    ) || /\bgo\s+(?:test|build|vet)\b/i.test(cmds);
+
+  const hasPy =
+    paths.some(
+      p =>
+        /(^|\/)(?:pyproject\.toml|requirements\.txt)$/i.test(p) ||
+        /\.py$/i.test(p),
+    ) || /\b(?:pytest|py_compile|python)\b/i.test(cmds);
+
+  const hasUi =
+    (specIR?.uiStateTransitions?.length ?? 0) > 0 ||
+    paths.some(
+      p =>
+        /^(?:frontend|renderer|web)\//i.test(p) ||
+        /\.(?:tsx|jsx|css|scss|html)$/i.test(p),
+    ) ||
+    /\b(?:vite|next|tsconfig\.renderer)\b/i.test(cmds);
+
+  if (hasGo && hasUi) return 'go-react-fullstack';
+  if (hasGo) return 'go';
+  if (hasPy) return 'python';
+  if (hasUi) return 'ts-web';
+  return 'ts-node';
+}
+
 function normalizePathScope(raw: string): string {
   return raw
     .trim()
@@ -196,7 +250,7 @@ export function validateTaskGraph(
         for (const sa of a.fileScope) {
           for (const sb of b.fileScope) {
             if (scopesOverlap(sa, sb)) {
-              warnings.push(
+              errors.push(
                 `Wave ${wave} fileScope overlap between "${a.title}" (${sa}) and "${b.title}" (${sb})`,
               );
             }
@@ -337,25 +391,87 @@ export function decomposeSpecToTasks(
     strictAvailableOnly,
   );
 
-  // Wave 0: Contract & Architecture scaffold owned by architect kernel (Claude Code)
+  const repoStack = detectRepoStack(probeReport, specIR);
+
+  // Wave 0: Stack-aware Contract & Design-Token Foundation owned by architect kernel
   const archTaskId = `task-arch-${slugify(specIR.specId).slice(0, 12)}`;
+  const wave0Spec = (() => {
+    switch (repoStack) {
+      case 'go':
+        return {
+          scopes: ['docs/spec-contract.md', 'internal/contracts/contracts.go'],
+          fallback: 'docs/spec-contract.md',
+          checks: [
+            'CGO_ENABLED=0 go build ./...',
+            'Contract definitions match Spec IR ubiquitous terms',
+            'Zero unresolved spec anchors',
+          ],
+        };
+      case 'go-react-fullstack':
+        return {
+          scopes: [
+            'docs/spec-contract.md',
+            'internal/contracts/contracts.go',
+            'frontend/src/contracts/api.ts',
+            'frontend/src/styles/design-tokens.css',
+          ],
+          fallback: 'docs/spec-contract.md',
+          checks: [
+            'CGO_ENABLED=0 go build ./...',
+            'npx tsc --noEmit (frontend contracts)',
+            'Design tokens define semantic light/dark surfaces with APCA contrast >= 60',
+          ],
+        };
+      case 'ts-web':
+        return {
+          scopes: [
+            'docs/spec-contract.md',
+            'src/contracts/spec-types.ts',
+            'src/styles/design-tokens.css',
+          ],
+          fallback: 'docs/spec-contract.md',
+          checks: [
+            'npx tsc --noEmit',
+            'Design tokens define light/dark surfaces and typography scale',
+            'Zero unresolved spec anchors',
+          ],
+        };
+      case 'python':
+        return {
+          scopes: ['docs/spec-contract.md', 'src/contracts/spec_types.py'],
+          fallback: 'docs/spec-contract.md',
+          checks: [
+            'python -m py_compile src/contracts/spec_types.py',
+            'Contract definitions match Spec IR ubiquitous terms',
+          ],
+        };
+      case 'ts-node':
+        return {
+          scopes: ['docs/spec-contract.md', 'src/contracts/spec-types.ts'],
+          fallback: 'docs/spec-contract.md',
+          checks: [
+            'npx tsc --noEmit',
+            'Contract definitions match Spec IR ubiquitous terms',
+            'Zero unresolved spec anchors',
+          ],
+        };
+    }
+  })();
+
   const archScope = claimNonOverlappingScope(
-    ['docs/spec-contract.md', 'src/contracts/spec-types.ts'],
-    'docs/spec-contract.md',
+    wave0Spec.scopes,
+    wave0Spec.fallback,
   );
   tasks.push({
     id: archTaskId,
     planId,
     title: 'Freeze Spec Contract & Interface Boundaries',
-    description: `Materialize Spec IR (rev ${specIR.revision}, term ${specIR.term}) boundary pseudocode and shared interface definitions.`,
+    description: `Materialize Spec IR (rev ${specIR.revision}, term ${specIR.term}, stack=${repoStack}) boundary pseudocode and shared interface definitions.`,
     role: 'architect',
     assignedKernel: archKernel,
     dependsOn: [],
     fileScope: archScope,
-    acceptanceChecks: [
-      'Contract definitions match Spec IR ubiquitous terms',
-      'Zero unresolved spec anchors',
-    ],
+    acceptanceChecks: wave0Spec.checks,
     status: 'ready',
     waveIndex: 0,
     worktreeBranch: null,
@@ -366,6 +482,13 @@ export function decomposeSpecToTasks(
   });
 
   // Wave 1: Parallel module implementations with strictly disjoint file scopes
+  const defaultModPath =
+    repoStack === 'go' || repoStack === 'go-react-fullstack'
+      ? 'internal/core/module.go'
+      : repoStack === 'python'
+        ? 'src/core_feature.py'
+        : 'src/core-feature.ts';
+
   const modules =
     specIR.modules.length > 0
       ? specIR.modules
@@ -375,9 +498,15 @@ export function decomposeSpecToTasks(
             boardNodeId: 'node-core',
             title: 'Core Domain Implementation',
             ownerPrincipalIds: ['owner-local'],
-            boundaryPseudocode: 'export function executeCore(input): Result',
-            allowedPaths: ['src/core-feature.js'],
-            verificationChecks: ['node --test'],
+            boundaryPseudocode: 'executeCore(input) -> Result',
+            allowedPaths: [defaultModPath],
+            verificationChecks: [
+              repoStack === 'go' || repoStack === 'go-react-fullstack'
+                ? 'CGO_ENABLED=0 go test ./...'
+                : repoStack === 'python'
+                  ? 'pytest'
+                  : 'node --test',
+            ],
           },
         ];
 
@@ -399,15 +528,31 @@ export function decomposeSpecToTasks(
         )
       : coderKernel;
 
-    const scope = claimNonOverlappingScope(
-      mod.allowedPaths,
-      `src/${modSlug}.js`,
-    );
+    const stackFallbackPath =
+      repoStack === 'go'
+        ? `internal/${modSlug}/module.go`
+        : repoStack === 'go-react-fullstack'
+          ? isUiOrDocs
+            ? `frontend/src/features/${modSlug}.tsx`
+            : `internal/${modSlug}/module.go`
+          : repoStack === 'python'
+            ? `src/${modSlug.replace(/-/g, '_')}.py`
+            : `src/${modSlug}.ts`;
 
-    const checks =
+    const scope = claimNonOverlappingScope(mod.allowedPaths, stackFallbackPath);
+
+    const baseChecks =
       mod.verificationChecks.length > 0
         ? [...mod.verificationChecks]
         : ['Verify module exports match boundary pseudocode'];
+    for (const guardCheck of [
+      'Keep implementation cohesive (~150-450 SLOC per slice; split oversized files)',
+      'Zero circular module imports and zero type/lint suppression directives',
+    ]) {
+      if (!baseChecks.includes(guardCheck)) {
+        baseChecks.push(guardCheck);
+      }
+    }
 
     tasks.push({
       id: taskId,
@@ -418,7 +563,7 @@ export function decomposeSpecToTasks(
       assignedKernel,
       dependsOn: [archTaskId],
       fileScope: scope,
-      acceptanceChecks: checks,
+      acceptanceChecks: baseChecks,
       status: 'pending',
       waveIndex: 1,
       worktreeBranch: null,
@@ -430,25 +575,46 @@ export function decomposeSpecToTasks(
     implTaskIds.push(taskId);
   }
 
-  // Wave 2: Verification & Acceptance Test Suite owned by tester kernel (Gemini CLI)
+  // Wave 2: Verification & Acceptance Test Suite owned by tester kernel
   const detectedCmds =
     probeReport?.detectedVerifyCommands.map(v => v.command).filter(Boolean) ??
     [];
-  const verifyCommands =
-    detectedCmds.length > 0
-      ? detectedCmds
-      : ['node --test tests/acceptance.test.mjs'];
+  const defaultVerifyCmd =
+    repoStack === 'go' || repoStack === 'go-react-fullstack'
+      ? 'CGO_ENABLED=0 go test -race ./...'
+      : repoStack === 'python'
+        ? 'pytest'
+        : 'node --test';
+
+  const verifyCommands = [
+    ...(detectedCmds.length > 0 ? detectedCmds : [defaultVerifyCmd]),
+  ];
+  if (
+    (specIR.uiStateTransitions?.length ?? 0) > 0 &&
+    !verifyCommands.some(c => /ui-probe|playwright/i.test(c))
+  ) {
+    verifyCommands.push(
+      'Run headless browser UI geometry/APCA/SVG probe (zero overlap, zero NaN, light+dark pass)',
+    );
+  }
+
+  const defaultTestScope =
+    repoStack === 'go' || repoStack === 'go-react-fullstack'
+      ? 'tests/acceptance_test.go'
+      : repoStack === 'python'
+        ? 'tests/test_acceptance.py'
+        : 'tests/acceptance.test.ts';
 
   const testScope = claimNonOverlappingScope(
-    ['tests/acceptance.test.mjs'],
-    'tests/acceptance.test.mjs',
+    [defaultTestScope],
+    defaultTestScope,
   );
   const testTaskId = `task-verify-${slugify(specIR.specId).slice(0, 12)}`;
   tasks.push({
     id: testTaskId,
     planId,
     title: 'Author & Execute Acceptance Verification Suite',
-    description: `Write automated acceptance tests covering ${modules.length} module(s) and execute repository verification commands.`,
+    description: `Write automated acceptance tests covering ${modules.length} module(s) for stack "${repoStack}" and execute repository verification commands.`,
     role: 'tester',
     assignedKernel: testerKernel,
     dependsOn: implTaskIds,

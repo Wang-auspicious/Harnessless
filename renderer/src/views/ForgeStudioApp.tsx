@@ -28,6 +28,17 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../api/v4-types.ts';
+import type {
+  DiscoveredLocalCli,
+  LocalCliId,
+} from '../../../src/engines/local-cli-discovery.ts';
+import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import type {PendingApprovalRecord} from '../../../src/shared/command-types.ts';
+import type {
+  SwarmSnapshot,
+  SwarmThreadRecord,
+  TaskPhaseId,
+} from '../../../src/shared/swarm-types.ts';
 import {AgentDashboardView} from '../components/v4/AgentDashboardView.tsx';
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
 import {
@@ -43,12 +54,16 @@ import {
   type SettingsPageId,
   type StudioPreferences,
 } from '../components/v4/SettingsModal.tsx';
+import {NativePtyTerminalView} from '../components/v4/NativePtyTerminalView.tsx';
 import {
   StudioSidebar,
   type SidebarNavView,
+  type StudioInfoDialogKind,
 } from '../components/v4/StudioSidebar.tsx';
-import {TitleBar} from '../components/v4/TitleBar.tsx';
+import {TitleBar, type CenterWorkspaceTab} from '../components/v4/TitleBar.tsx';
+import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
+import {CHANGELOG_DOCS} from '../i18n.ts';
 import '../styles/mp/index.ts';
 
 export interface ForgeStudioAppProps {
@@ -101,6 +116,52 @@ const SEED_TRIAGE_TOPICS: readonly TriageTopic[] = [
   },
 ];
 
+const SEED_TRIAGE_TOPICS_EN: Readonly<
+  Record<
+    string,
+    {
+      readonly title: string;
+      readonly body: string;
+      readonly replies?: Readonly<Record<string, string>>;
+    }
+  >
+> = {
+  'triage-seed-1': {
+    title:
+      'Enforce Coder / Independent Auditor kernel separation before parallel execution merges',
+    body: 'When a parallel wave is implemented by one model or CLI kernel, the Independent Audit gate automatically blocks self-approval (HTTP 409) unless verified by a distinct provider or kernel.',
+    replies: {
+      'seed-r1':
+        'Strict separation policy is enforced at the ship review endpoint and surfaced in the Verify tab.',
+    },
+  },
+  'triage-seed-2': {
+    title:
+      'Keep Google-Docs Design Doc edits and Architecture Board topology synchronized with Spec IR',
+    body: 'Anchored comments, accepted text suggestions, Markdown edits, or whiteboard node updates trigger Spec IR recompilation and revision diff history.',
+  },
+};
+
+function localizeTriageTopics(
+  topics: readonly TriageTopic[],
+  lang: StudioLang,
+): readonly TriageTopic[] {
+  if (lang === 'zh-CN') return topics;
+  return topics.map(topic => {
+    const tr = SEED_TRIAGE_TOPICS_EN[topic.id];
+    if (!tr) return topic;
+    return {
+      ...topic,
+      title: tr.title,
+      body: tr.body,
+      replies: topic.replies.map(r => ({
+        ...r,
+        body: tr.replies?.[r.id] ?? r.body,
+      })),
+    };
+  });
+}
+
 function readInitialTheme(): 'light' | 'dark' {
   try {
     const saved = window.localStorage.getItem('forgeops.v4.theme');
@@ -114,15 +175,24 @@ function readInitialTheme(): 'light' | 'dark' {
 }
 
 function readPreferences(): StudioPreferences {
+  let lang: StudioLang = 'zh-CN';
   try {
+    const mpLang = window.localStorage.getItem('mp:language:v1');
+    if (mpLang === 'en' || mpLang === 'zh-CN') {
+      lang = mpLang;
+    }
     const raw = window.localStorage.getItem('forgeops.v4.prefs');
     if (raw) {
-      return {...DEFAULT_PREFERENCES, ...(JSON.parse(raw) as object)};
+      return {
+        ...DEFAULT_PREFERENCES,
+        language: lang,
+        ...(JSON.parse(raw) as object),
+      };
     }
   } catch {
     // Ignore storage errors.
   }
-  return DEFAULT_PREFERENCES;
+  return {...DEFAULT_PREFERENCES, language: lang};
 }
 
 function readTriageTopics(): readonly TriageTopic[] {
@@ -153,6 +223,13 @@ export function ForgeStudioApp({
     useState<StudioPreferences>(readPreferences);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<SidebarNavView>('chat');
+  const [openTabs, setOpenTabs] = useState<readonly CenterWorkspaceTab[]>([]);
+  const [activeCenterTabId, setActiveCenterTabId] = useState<string | null>(
+    null,
+  );
+  const [detectedClis, setDetectedClis] = useState<
+    readonly DiscoveredLocalCli[]
+  >([]);
   const [activeChannel, setActiveChannel] = useState<string>('requirements');
   const [prefillMention, setPrefillMention] = useState<{
     readonly handle: string;
@@ -162,6 +239,11 @@ export function ForgeStudioApp({
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general');
+  const [infoDialog, setInfoDialog] = useState<StudioInfoDialogKind | null>(
+    null,
+  );
+  const [folderDialogOpen, setFolderDialogOpen] = useState(false);
+  const [folderDraftPath, setFolderDraftPath] = useState('.');
   const [preferredMode, setPreferredMode] = useState<SessionMode>(
     preferences.defaultMode,
   );
@@ -179,6 +261,12 @@ export function ForgeStudioApp({
   );
   const [hostedApps, setHostedApps] = useState<readonly HostedAppCard[]>([]);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [pendingCommandApprovals, setPendingCommandApprovals] = useState<
+    readonly PendingApprovalRecord[]
+  >([]);
+  const [swarmSnapshot, setSwarmSnapshot] = useState<SwarmSnapshot | null>(
+    null,
+  );
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -189,6 +277,9 @@ export function ForgeStudioApp({
   const [focusedDocBlockId, setFocusedDocBlockId] = useState<string | null>(
     null,
   );
+  const [activeProfileMemberId, setActiveProfileMemberId] = useState<
+    string | null
+  >(null);
   const [rightWidthPx, setRightWidthPx] = useState(560);
   const [isDraggingSplitter, setIsDraggingSplitter] = useState(false);
 
@@ -225,6 +316,15 @@ export function ForgeStudioApp({
     void window.forgeops?.setWindowTheme?.(theme);
   }, [theme]);
 
+  useEffect(() => {
+    document.documentElement.lang = preferences.language;
+    try {
+      window.localStorage.setItem('mp:language:v1', preferences.language);
+    } catch {
+      // Ignore storage errors.
+    }
+  }, [preferences.language]);
+
   const persistTopics = (next: readonly TriageTopic[]): void => {
     setTriageTopics(next);
     try {
@@ -259,14 +359,67 @@ export function ForgeStudioApp({
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
     try {
-      const next = await v4Api.getSession(sessionId);
+      const [next, appr, swarm] = await Promise.all([
+        v4Api.getSession(sessionId),
+        v4Api
+          .listCommandApprovals(sessionId, 'pending')
+          .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
+        v4Api.getSwarmSnapshot(sessionId).catch(() => null),
+      ]);
       setDetail(next);
+      setPendingCommandApprovals(appr.approvals);
+      setSwarmSnapshot(swarm);
       setPreferredMode(next.session.mode);
       setErrorText(null);
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleResumeSwarmThread = useCallback(
+    async (threadId: string, decision: 'approve' | 'reject'): Promise<void> => {
+      if (!activeSessionId) return;
+      setBusy(true);
+      try {
+        const res = await v4Api.resumeSwarmThread(activeSessionId, threadId, {
+          decision,
+          language: preferences.language,
+        });
+        setSwarmSnapshot(res.snapshot);
+        await loadSessionDetail(activeSessionId);
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeSessionId, preferences.language, loadSessionDetail],
+  );
+
+  const handleDispatchSwarmThread = useCallback(
+    async (input: {
+      readonly title: string;
+      readonly goal: string;
+      readonly phaseId: TaskPhaseId;
+      readonly fileScope: readonly string[];
+    }): Promise<void> => {
+      if (!activeSessionId) return;
+      setBusy(true);
+      try {
+        const res = await v4Api.dispatchSwarmThreads(activeSessionId, {
+          threads: [input],
+          language: preferences.language,
+        });
+        setSwarmSnapshot(res.snapshot);
+        await loadSessionDetail(activeSessionId);
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeSessionId, preferences.language, loadSessionDetail],
+  );
 
   const loadBootstrap = useCallback(async () => {
     try {
@@ -408,6 +561,7 @@ export function ForgeStudioApp({
       void loadSessionDetail(activeSessionId);
     } else {
       setDetail(null);
+      setPendingCommandApprovals([]);
     }
   }, [activeSessionId, loadSessionDetail]);
 
@@ -451,14 +605,19 @@ export function ForgeStudioApp({
         setActiveSessionId(null);
         setDetail(null);
         setInspectorOpen(false);
+      } else if (mod && e.key === '/') {
+        e.preventDefault();
+        setInfoDialog(prev => (prev === 'shortcuts' ? null : 'shortcuts'));
       } else if (e.key === 'Escape') {
         if (searchOpen) setSearchOpen(false);
         if (settingsOpen) setSettingsOpen(false);
+        if (infoDialog) setInfoDialog(null);
+        if (folderDialogOpen) setFolderDialogOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [searchOpen, settingsOpen]);
+  }, [searchOpen, settingsOpen, infoDialog, folderDialogOpen]);
 
   useEffect(() => {
     if (!isDraggingSplitter) {
@@ -540,7 +699,11 @@ export function ForgeStudioApp({
 
   const openInspectorTab = (
     tab: WorkspaceTabId,
-    extra?: {readonly blockId?: string; readonly threadId?: string},
+    extra?: {
+      readonly blockId?: string;
+      readonly threadId?: string;
+      readonly memberId?: string;
+    },
   ): void => {
     setActiveNav('chat');
     if (extra?.blockId) {
@@ -548,6 +711,9 @@ export function ForgeStudioApp({
     }
     if (extra?.threadId) {
       setActiveThreadRootId(extra.threadId);
+    }
+    if (extra?.memberId) {
+      setActiveProfileMemberId(extra.memberId);
     }
     setActiveTab(tab);
     setInspectorOpen(true);
@@ -566,18 +732,6 @@ export function ForgeStudioApp({
   const handleSelectChannel = (ch: string): void => {
     setActiveChannel(ch);
     setActiveNav('chat');
-    if (detail) {
-      const matched = detail.channels?.find(c => c.id === ch || c.slug === ch);
-      const slug = matched?.slug ?? ch;
-      if (slug === 'architecture') {
-        setActiveTab('board');
-      } else if (slug === 'review') {
-        setActiveTab('verify');
-      } else {
-        setActiveTab('doc');
-      }
-      setInspectorOpen(true);
-    }
   };
 
   const handleMentionHandle = (handle: string): void => {
@@ -588,7 +742,7 @@ export function ForgeStudioApp({
   const handleSendFindingToTriage = (finding: ShipReviewFinding): void => {
     const newTopic: TriageTopic = {
       id: `triage-finding-${finding.id}-${Date.now()}`,
-      title: `[审校 ${finding.severity.toUpperCase()}] ${finding.filePath} — ${finding.summary}`,
+      title: `[${t(language, '审校', 'Review')} ${finding.severity.toUpperCase()}] ${finding.filePath} — ${finding.summary}`,
       category: finding.category === 'security' ? 'bug' : 'verification',
       status: finding.fixedBySteward ? 'resolved' : 'open',
       severity:
@@ -601,7 +755,11 @@ export function ForgeStudioApp({
       participants: ['claude-code', 'master'],
       votes: finding.severity === 'blocker' ? 4 : 2,
       tags: ['review-finding', finding.category],
-      body: `来源：交叉审校报告\n文件：${finding.filePath}\n摘要：${finding.summary}`,
+      body: t(
+        language,
+        `来源：交叉审校报告\n文件：${finding.filePath}\n摘要：${finding.summary}`,
+        `Source: Independent Cross-Audit\nFile: ${finding.filePath}\nSummary: ${finding.summary}`,
+      ),
       createdAt: new Date().toISOString(),
       replies: [],
     };
@@ -652,7 +810,8 @@ export function ForgeStudioApp({
       }
       return;
     }
-    setActiveNav('projects');
+    setFolderDraftPath(detail?.session.workspacePath || '.');
+    setFolderDialogOpen(true);
   };
 
   const handleModeChange = async (nextMode: SessionMode): Promise<void> => {
@@ -734,9 +893,24 @@ export function ForgeStudioApp({
         detail.specIR.goals.length >= 3
           ? detail.specIR.goals.slice(0, 3)
           : [
-              detail.specIR.goals[0] ?? '核心业务闭环与稳定性',
-              detail.specIR.goals[1] ?? '多内核并发隔离执行与 Diff 审计',
-              detail.specIR.goals[2] ?? '独立 Ship 审校与 HTML 验收报告',
+              detail.specIR.goals[0] ??
+                t(
+                  language,
+                  '核心业务闭环与稳定性',
+                  'Core loop reliability & stability',
+                ),
+              detail.specIR.goals[1] ??
+                t(
+                  language,
+                  '多内核并发隔离执行与 Diff 审计',
+                  'Multi-kernel isolated execution & diff audit',
+                ),
+              detail.specIR.goals[2] ??
+                t(
+                  language,
+                  '独立 Ship 审校与 HTML 验收报告',
+                  'Independent Ship review & verification report',
+                ),
             ];
       const items: readonly KanoAhpInputItem[] = goals.map((title, idx) => ({
         reqId: `req-${idx + 1}`,
@@ -756,7 +930,11 @@ export function ForgeStudioApp({
       if (!res.ok) {
         setErrorText(
           res.errorMessage ??
-            `AHP 一致性比率 CR=${res.result.cr.toFixed(3)} >= 0.10，请调整权重矩阵。`,
+            t(
+              language,
+              `AHP 一致性比率 CR=${res.result.cr.toFixed(3)} >= 0.10，请调整权重矩阵。`,
+              `AHP consistency ratio CR=${res.result.cr.toFixed(3)} >= 0.10; adjust weight matrix.`,
+            ),
         );
       }
       await loadSessionDetail(detail.session.id);
@@ -866,6 +1044,21 @@ export function ForgeStudioApp({
     });
   };
 
+  const handleResolveCommandApproval = async (
+    approvalId: string,
+    action: 'approve' | 'reject',
+  ): Promise<void> => {
+    if (!detail) {
+      return;
+    }
+    await withBusy(async () => {
+      await v4Api.resolveCommandApproval(detail.session.id, approvalId, {
+        action,
+      });
+      await loadSessionDetail(detail.session.id);
+    });
+  };
+
   const handleRunShip = async (opts: {
     readonly reviewDepth: 'fast' | 'standard' | 'deep';
     readonly reviewerKernel: KernelId;
@@ -880,7 +1073,11 @@ export function ForgeStudioApp({
       if (res.blocked) {
         setSelfApprovalBlockedMsg(
           res.errorMessage ??
-            '审校内核与代码编写内核相同，三权分立物理防自批规则已拦截。',
+            t(
+              language,
+              '审校内核与代码编写内核相同，三权分立物理防自批规则已拦截。',
+              'Auditor kernel matches Coder kernel; separation-of-duties policy blocked self-approval.',
+            ),
         );
         return;
       }
@@ -899,7 +1096,11 @@ export function ForgeStudioApp({
     await withBusy(async () => {
       await v4Api.submitShipVerdict(detail.session.id, reviewId, {
         verdict: 'passed',
-        comment: '验收通过，执行合并交付',
+        comment: t(
+          language,
+          '验收通过，执行合并交付',
+          'Audit passed; merge & deliver',
+        ),
       });
       const delivered = await v4Api.deliverSession(detail.session.id, {
         appName: detail.session.title,
@@ -990,7 +1191,9 @@ export function ForgeStudioApp({
       if (!sid) {
         const created = await v4Api.onboardFolder({
           folderPath: '.',
-          title: input.content.trim().slice(0, 44) || '多人需求协同会话',
+          title:
+            input.content.trim().slice(0, 44) ||
+            t(language, '多人需求协同会话', 'Team Collaborative Session'),
           mode: preferredMode,
           executionMode: 'auto',
         });
@@ -1035,14 +1238,16 @@ export function ForgeStudioApp({
     nextStatus: 'open' | 'resolved',
   ): Promise<void> => {
     if (!detail) return;
-    await withBusy(async () => {
+    try {
       const res = await v4Api.setPostThreadStatus(
         detail.session.id,
         postId,
         nextStatus,
       );
       applySessionDetail(res.detail);
-    });
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleReactPost = async (
@@ -1050,9 +1255,84 @@ export function ForgeStudioApp({
     emoji: string,
   ): Promise<void> => {
     if (!detail) return;
-    await withBusy(async () => {
+    try {
       const res = await v4Api.reactToPost(detail.session.id, postId, emoji);
       applySessionDetail(res.detail);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreateChannel = async (title: string): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const res = await v4Api.createChannel(detail.session.id, {title});
+      applySessionDetail(res.detail);
+      setActiveChannel(res.channel.id);
+    });
+  };
+
+  const handleCreateMemberPersona = async (input: {
+    readonly displayName: string;
+    readonly handle: string;
+    readonly kind: 'human' | 'claude-code' | 'codex' | 'gemini-cli' | 'model';
+    readonly specialty: string;
+  }): Promise<void> => {
+    await withBusy(async () => {
+      const isHuman = input.kind === 'human';
+      const isHarness =
+        input.kind === 'claude-code' ||
+        input.kind === 'codex' ||
+        input.kind === 'gemini-cli';
+      const res = await v4Api.createAgentPersona({
+        displayName: input.displayName,
+        handle: input.handle,
+        roleKey: isHuman ? 'human_teammate' : 'custom',
+        avatarKey: isHuman ? 'human' : isHarness ? input.kind : 'master',
+        bindingKind: isHarness
+          ? 'cli_harness'
+          : isHuman
+            ? 'provider_model'
+            : 'routing_group',
+        harnessId: isHarness ? input.kind : null,
+        routingGroupId: input.kind === 'model' ? 'grp-reasoning' : null,
+        systemPrompt: input.specialty || undefined,
+      });
+      setGateway(res.gateway);
+      setActiveProfileMemberId(res.agent.id);
+      setActiveTab('profile');
+      setInspectorOpen(true);
+    });
+  };
+
+  const handleClonePersona = async (
+    member: NonNullable<typeof gateway>['agents'][number],
+  ): Promise<void> => {
+    await withBusy(async () => {
+      const suffix = Math.floor(Math.random() * 90 + 10);
+      const res = await v4Api.createAgentPersona({
+        displayName: `${member.displayName} #${suffix}`,
+        handle: `${member.handle}-${suffix}`,
+        roleKey: 'custom',
+        avatarKey: member.avatarKey,
+        bindingKind: member.bindingKind,
+        providerId: member.providerId,
+        modelId: member.modelId,
+        routingGroupId: member.routingGroupId,
+        harnessId: member.harnessId,
+        systemPrompt: member.systemPrompt,
+      });
+      setGateway(res.gateway);
+      setActiveProfileMemberId(res.agent.id);
+    });
+  };
+
+  const handleDeleteMember = async (memberId: string): Promise<void> => {
+    await withBusy(async () => {
+      const res = await v4Api.deleteAgentPersona(memberId);
+      setGateway(res.gateway);
+      setActiveTab('doc');
+      setActiveProfileMemberId(null);
     });
   };
 
@@ -1151,15 +1431,71 @@ export function ForgeStudioApp({
 
   const handleAddDocComment = async (
     blockId: string,
-    text: string,
+    input: {
+      readonly text: string;
+      readonly anchorQuote?: string;
+      readonly suggestedReplacement?: string;
+      readonly queuedForSteering?: boolean;
+    },
   ): Promise<void> => {
     if (!detail) return;
     await withBusy(async () => {
       const res = await v4Api.commentCollabDocBlock(
         detail.session.id,
         blockId,
-        {text, channelId: activeChannel},
+        {
+          text: input.text,
+          anchorQuote: input.anchorQuote,
+          suggestedReplacement: input.suggestedReplacement,
+          queuedForSteering: input.queuedForSteering,
+          channelId: activeChannel,
+        },
       );
+      applySessionDetail(res.detail);
+    });
+  };
+
+  const handleUpdateDocComment = async (
+    blockId: string,
+    commentId: string,
+    action:
+      'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue',
+    replyText?: string,
+  ): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const res = await v4Api.updateDocComment(
+        detail.session.id,
+        blockId,
+        commentId,
+        {action, replyText},
+      );
+      applySessionDetail(res.detail);
+    });
+  };
+
+  const handleApplyQueuedComments = async (
+    prompt?: string,
+    commentIds?: readonly string[],
+  ): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const res = await v4Api.applyQueuedDocComments(detail.session.id, {
+        prompt,
+        commentIds,
+      });
+      applySessionDetail(res.detail);
+    });
+  };
+
+  const handleRunNestedCouncil = async (
+    focusBlockId?: string,
+  ): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const res = await v4Api.runNestedReviewCouncil(detail.session.id, {
+        focusBlockId,
+      });
       applySessionDetail(res.detail);
     });
   };
@@ -1346,6 +1682,191 @@ export function ForgeStudioApp({
     dashboard?.queuedItems.filter(q => q.status === 'queued').length ??
     detail?.unreadQueue?.filter(q => q.status === 'queued').length ??
     0;
+  const activeProfileName =
+    gateway?.profiles.find(p => p.active)?.name ?? 'Gateway';
+  const coordinatorAgent =
+    gateway?.agents.find(a => a.roleKey === 'coordinator') ??
+    gateway?.agents[0];
+  const language: StudioLang = preferences.language;
+
+  const allSwarmThreads = swarmSnapshot?.threads ?? [];
+
+  // Auto-detect all locally installed official CLIs on mount (zero config, zero proxy)
+  useEffect(() => {
+    let cancelled = false;
+    void v4Api
+      .getDetectedClis()
+      .then(snap => {
+        if (!cancelled) setDetectedClis(snap.clis);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Keep active session represented as an open tab without overwriting other open tabs
+  useEffect(() => {
+    const sess = detail?.session;
+    if (!sess) return;
+    const sessTabId = `sess-${sess.id}`;
+    setOpenTabs(prev => {
+      const idx = prev.findIndex(tab => tab.id === sessTabId);
+      if (idx >= 0) {
+        const existing = prev[idx]!;
+        if (existing.kind === 'session' && existing.title === sess.title) {
+          return prev;
+        }
+        return prev.map(tab =>
+          tab.id === sessTabId && tab.kind === 'session'
+            ? {...tab, title: sess.title}
+            : tab,
+        );
+      }
+      return [
+        ...prev,
+        {
+          kind: 'session',
+          id: sessTabId,
+          sessionId: sess.id,
+          title: sess.title,
+        },
+      ];
+    });
+    setActiveCenterTabId(prev => {
+      if (prev && prev.startsWith('pty-')) {
+        return prev;
+      }
+      return sessTabId;
+    });
+  }, [detail?.session]);
+
+  const activeCenterTab =
+    openTabs.find(tab => tab.id === activeCenterTabId) ?? null;
+  const activeTerminalTab =
+    activeCenterTab?.kind === 'terminal' ? activeCenterTab.terminal : null;
+
+  const handleSelectCenterTab = useCallback(
+    (tabId: string) => {
+      const target = openTabs.find(tab => tab.id === tabId);
+      if (!target) return;
+      setActiveNav('chat');
+      setActiveCenterTabId(tabId);
+      if (target.kind === 'session' && target.sessionId !== activeSessionId) {
+        setActiveSessionId(target.sessionId);
+        void loadSessionDetail(target.sessionId);
+      }
+    },
+    [openTabs, activeSessionId, loadSessionDetail],
+  );
+
+  const handleCloseCenterTab = useCallback(
+    (tabId: string) => {
+      const closing = openTabs.find(tab => tab.id === tabId);
+      if (!closing) return;
+      if (closing.kind === 'terminal') {
+        void v4Api.deleteTerminal(closing.terminal.id).catch(() => undefined);
+      }
+      const nextTabs = openTabs.filter(tab => tab.id !== tabId);
+      setOpenTabs(nextTabs);
+      if (activeCenterTabId === tabId) {
+        const fallback = nextTabs[nextTabs.length - 1] ?? null;
+        setActiveCenterTabId(fallback ? fallback.id : null);
+        if (
+          fallback &&
+          fallback.kind === 'session' &&
+          fallback.sessionId !== activeSessionId
+        ) {
+          setActiveSessionId(fallback.sessionId);
+          void loadSessionDetail(fallback.sessionId);
+        }
+      }
+    },
+    [openTabs, activeCenterTabId, activeSessionId, loadSessionDetail],
+  );
+
+  const handleLaunchCliTerminal = useCallback(
+    async (
+      cliId: LocalCliId | 'shell',
+      opts?: {
+        readonly model?: string;
+        readonly title?: string;
+        readonly initialPrompt?: string;
+        readonly threadId?: string;
+      },
+    ): Promise<void> => {
+      try {
+        const res = await v4Api.createTerminal({
+          cliId,
+          model: opts?.model,
+          title: opts?.title ?? `${cliId}`,
+          initialPrompt: opts?.initialPrompt,
+          cwd: detail?.session.workspacePath,
+          sessionId: activeSessionId,
+          threadId: opts?.threadId ?? null,
+        });
+        const newTab: CenterWorkspaceTab = {
+          kind: 'terminal',
+          id: res.terminal.id,
+          terminal: res.terminal,
+        };
+        setActiveNav('chat');
+        setOpenTabs(prev => [...prev, newTab]);
+        setActiveCenterTabId(newTab.id);
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activeSessionId, detail?.session.workspacePath],
+  );
+
+  const handleLaunchThreadTerminal = useCallback(
+    (thread: SwarmThreadRecord) => {
+      // Pick the fastest detected local CLI (prefer agy hydrogen -> codex terra -> pi dsf4.1 -> shell; skip claude by default)
+      const preferredOrder: readonly LocalCliId[] = [
+        'agy',
+        'codex',
+        'pi',
+        'gemini',
+      ];
+      const chosen = preferredOrder
+        .map(id => detectedClis.find(c => c.id === id && c.available))
+        .find(Boolean);
+      const cliId: LocalCliId | 'shell' = chosen?.id ?? 'shell';
+      const prompt = `Task: ${thread.title}\nFile scope: ${thread.fileScope.join(', ')}\nSummary: ${thread.summary}`;
+      void handleLaunchCliTerminal(cliId, {
+        model: chosen?.fastModel,
+        title: `${cliId} · ${thread.title}`,
+        initialPrompt: cliId === 'shell' ? undefined : prompt,
+        threadId: thread.threadId,
+      });
+    },
+    [detectedClis, handleLaunchCliTerminal],
+  );
+
+  const handleRestartTerminal = useCallback(
+    (oldTerm: PtyTerminalRecord) => {
+      handleCloseCenterTab(oldTerm.id);
+      void handleLaunchCliTerminal(oldTerm.cliId, {
+        model: oldTerm.model || undefined,
+        title: oldTerm.title,
+      });
+    },
+    [handleCloseCenterTab, handleLaunchCliTerminal],
+  );
+
+  const availableCliCount = detectedClis.filter(c => c.available).length;
+
+  const totalDiffStats = (detail?.diffs ?? []).reduce(
+    (acc, snap) => {
+      for (const f of snap.files) {
+        acc.added += f.added;
+        acc.removed += f.removed;
+      }
+      return acc;
+    },
+    {added: 0, removed: 0},
+  );
 
   return (
     <div
@@ -1373,43 +1894,93 @@ export function ForgeStudioApp({
         onToggleInspector={() => setInspectorOpen(prev => !prev)}
         theme={theme}
         onToggleTheme={toggleTheme}
+        language={language}
         onOpenSettings={() => openSettings('general')}
         onSwitchToLegacy={onSwitchToLegacy}
         hasNativeOverlay={Boolean(window.forgeops?.hasNativeTitlebarOverlay)}
+        openTabs={openTabs}
+        activeCenterTabId={activeNav === 'chat' ? activeCenterTabId : null}
+        detectedClis={detectedClis}
+        onSelectCenterTab={handleSelectCenterTab}
+        onCloseCenterTab={handleCloseCenterTab}
+        onLaunchCliTerminal={(cliId, opts) => {
+          void handleLaunchCliTerminal(cliId, opts);
+        }}
       />
 
       <StudioSidebar
         mode={detail?.session.mode ?? preferredMode}
         onChangeMode={m => void handleModeChange(m)}
         activeNav={activeNav}
-        onSelectNav={handleSelectNav}
+        onSelectNav={nav => {
+          if (nav === 'chat' && activeSessionId) {
+            setActiveCenterTabId(`sess-${activeSessionId}`);
+          }
+          handleSelectNav(nav);
+        }}
         activeChannel={activeChannel}
         channels={detail?.channels ?? []}
-        onSelectChannel={handleSelectChannel}
+        onSelectChannel={ch => {
+          if (activeSessionId) {
+            setActiveCenterTabId(`sess-${activeSessionId}`);
+          }
+          handleSelectChannel(ch);
+        }}
+        onCreateChannel={detail ? handleCreateChannel : undefined}
+        swarmThreads={allSwarmThreads}
+        activeSwarmThreadId={null}
+        onOpenSwarmThread={rootPostId => {
+          if (activeSessionId) {
+            setActiveCenterTabId(`sess-${activeSessionId}`);
+          }
+          openInspectorTab('thread', {threadId: rootPostId});
+        }}
+        detectedClis={detectedClis}
+        onLaunchCliTerminal={(cliId, opts) => {
+          void handleLaunchCliTerminal(cliId, opts);
+        }}
         agents={gateway?.agents ?? []}
         onMentionHandle={handleMentionHandle}
+        onSelectMemberProfile={memberId =>
+          openInspectorTab('profile', {memberId})
+        }
+        onCreateMemberPersona={handleCreateMemberPersona}
         sessions={sessions}
         activeSessionId={activeSessionId}
-        onSelectSession={handleSelectSession}
+        onSelectSession={sid => {
+          setActiveCenterTabId(`sess-${sid}`);
+          void handleSelectSession(sid);
+        }}
         onNewSession={handleNewSession}
         onOnboardFolder={handleOnboardFolder}
+        onOpenFolderPrompt={handleOpenFolderPrompt}
         catchupOnly={catchupOnly}
         onToggleCatchup={() => setCatchupOnly(prev => !prev)}
         queuedCount={queuedCount}
         openTriageCount={openTriageCount}
         kernels={kernels}
         hostedApps={hostedApps}
+        activeProfileName={activeProfileName}
         searchQuery={searchQuery}
         theme={theme}
         onToggleTheme={toggleTheme}
+        language={language}
+        onChangeLanguage={lang => updatePreferences({language: lang})}
         onOpenSettings={openSettings}
+        onOpenInfoDialog={kind => setInfoDialog(kind)}
         onSwitchToLegacy={onSwitchToLegacy}
-        onDemoRun={handleDemoRun}
         busy={busy}
       />
 
       <main className="mpw-center-col">
-        {activeNav === 'chat' ? (
+        {activeNav === 'chat' && activeTerminalTab ? (
+          <NativePtyTerminalView
+            terminal={activeTerminalTab}
+            language={language}
+            onCloseTerminal={handleCloseCenterTab}
+            onRestartTerminal={handleRestartTerminal}
+          />
+        ) : activeNav === 'chat' ? (
           <MasterChatPane
             session={detail?.session ?? null}
             specRevision={detail?.specIR.revision ?? 0}
@@ -1422,7 +1993,15 @@ export function ForgeStudioApp({
             pins={detail?.pins ?? []}
             diffs={detail?.diffs ?? []}
             kernels={kernels}
+            gateway={gateway}
+            recentSessions={sessions}
             unreadQueue={detail?.unreadQueue ?? []}
+            pendingCommandApprovals={pendingCommandApprovals}
+            onResolveCommandApproval={handleResolveCommandApproval}
+            swarmSnapshot={swarmSnapshot}
+            onLaunchThreadTerminal={handleLaunchThreadTerminal}
+            onResumeSwarmThread={handleResumeSwarmThread}
+            onDispatchSwarmThread={handleDispatchSwarmThread}
             sessionCount={sessions.length}
             taskCount={tasks.length}
             completedTaskCount={completedTasks}
@@ -1431,12 +2010,19 @@ export function ForgeStudioApp({
             activeTab={activeTab}
             activeChannel={activeChannel}
             theme={theme}
+            language={language}
             prefillMention={prefillMention}
             busy={busy}
             errorText={errorText}
             onDismissError={() => setErrorText(null)}
             onDemoRun={handleDemoRun}
             onOpenFolderPrompt={handleOpenFolderPrompt}
+            onSelectWorkspaceFolder={handleOnboardFolder}
+            onClearWorkspaceFolder={handleNewSession}
+            onSelectCoordinatorModel={async patch => {
+              if (!coordinatorAgent) return;
+              await handleUpdateAgentBinding(coordinatorAgent.id, patch);
+            }}
             onSelectChannel={handleSelectChannel}
             onToggleTab={toggleInspectorTab}
             onOpenTab={openInspectorTab}
@@ -1451,12 +2037,17 @@ export function ForgeStudioApp({
             onRerunQuantize={handleRunQuantize}
             onToggleExecutionMode={handleToggleExecutionMode}
             onDrainUnreadQueue={() => handleDrainUnread()}
+            onApplyQueuedComments={handleApplyQueuedComments}
+            onToggleCommentQueue={(blockId, commentId) =>
+              handleUpdateDocComment(blockId, commentId, 'toggle_queue')
+            }
           />
         ) : activeNav === 'dashboard' ? (
           <AgentDashboardView
             dashboard={dashboard}
             activeSessionId={activeSessionId}
             theme={theme}
+            language={language}
             busy={busy}
             onRefresh={() => loadBootstrap()}
             onDrainUnread={sid => handleDrainUnread(sid)}
@@ -1469,7 +2060,8 @@ export function ForgeStudioApp({
         ) : activeNav === 'triage' ? (
           <FeedbackTriageView
             theme={theme}
-            customTopics={triageTopics}
+            language={language}
+            customTopics={localizeTriageTopics(triageTopics, language)}
             onCreateTopic={input => {
               const created: TriageTopic = {
                 id: `triage-${Date.now()}`,
@@ -1529,7 +2121,11 @@ export function ForgeStudioApp({
             onDispatchToMaster={topic => {
               setActiveNav('chat');
               void handleSendTurn(
-                `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
+                t(
+                  language,
+                  `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
+                  `Investigate triage topic "${topic.title}":\n${topic.body}`,
+                ),
                 {targetKernel: 'master', action: 'chat'},
               );
             }}
@@ -1546,6 +2142,7 @@ export function ForgeStudioApp({
             roleRouting={roleRouting}
             hostedApps={hostedApps}
             theme={theme}
+            language={language}
             busy={busy}
             onBackToChat={tab => {
               setActiveNav('chat');
@@ -1576,7 +2173,13 @@ export function ForgeStudioApp({
         onStartResize={handleSplitterMouseDown}
         onClose={() => setInspectorOpen(false)}
         activeTab={activeTab}
+        activeChannel={activeChannel}
+        activeProfileMemberId={activeProfileMemberId}
         onSelectTab={openInspectorTab}
+        onMentionMember={handleMentionHandle}
+        onClonePersona={handleClonePersona}
+        onDeleteMember={handleDeleteMember}
+        onOpenSettings={() => openSettings('models')}
         detail={detail}
         agents={gateway?.agents ?? []}
         activeThreadRootId={activeThreadRootId}
@@ -1584,10 +2187,14 @@ export function ForgeStudioApp({
         kernels={kernels}
         roleRouting={roleRouting}
         theme={theme}
+        language={language}
         selfApprovalBlockedMsg={selfApprovalBlockedMsg}
         busy={busy}
         onSaveDocBlock={handleSaveDocBlock}
         onAddDocComment={handleAddDocComment}
+        onUpdateDocComment={handleUpdateDocComment}
+        onApplyQueuedComments={handleApplyQueuedComments}
+        onRunNestedCouncil={handleRunNestedCouncil}
         onCompilePrdToSpec={handleCompilePrdToSpec}
         onReplyThread={handleReplyThread}
         onToggleResolveThread={handleToggleResolveThread}
@@ -1609,6 +2216,61 @@ export function ForgeStudioApp({
         onUpdateRouting={handleUpdateRouting}
         onPostCollab={handlePostCollab}
       />
+
+      <footer className="hrd-statusbar" data-testid="hrd-statusbar">
+        <div className="hrd-statusbar-left">
+          <span className="hrd-statusbar-msg">
+            {activeTerminalTab
+              ? t(
+                  language,
+                  `原生终端 · ${activeTerminalTab.title} (${activeTerminalTab.command})`,
+                  `Terminal · ${activeTerminalTab.title} (${activeTerminalTab.command})`,
+                )
+              : detail?.session.title
+                ? `${detail.session.title}`
+                : t(language, '就绪', 'Ready')}
+          </span>
+        </div>
+        <div className="hrd-statusbar-right">
+          <span className="hrd-statusbar-chip">
+            <strong>{availableCliCount}</strong>{' '}
+            {t(language, '本机 CLI 就绪', 'CLIs ready')}
+          </span>
+          {detail?.session.workspacePath ? (
+            <span
+              className="hrd-statusbar-chip"
+              title={detail.session.workspacePath}
+            >
+              {detail.session.workspacePath
+                .split(/[/\\]/)
+                .filter(Boolean)
+                .slice(-2)
+                .join('/')}
+            </span>
+          ) : null}
+          <span className="hrd-statusbar-chip">
+            <strong>
+              {swarmSnapshot
+                ? `rev ${swarmSnapshot.blackboard.length}`
+                : `spec v${detail?.specIR.revision ?? 0}`}
+            </strong>
+          </span>
+          {totalDiffStats.added > 0 || totalDiffStats.removed > 0 ? (
+            <span className="hrd-statusbar-chip">
+              <span className="hrd-statusbar-added">
+                +{totalDiffStats.added}
+              </span>
+              <span>/</span>
+              <span className="hrd-statusbar-removed">
+                -{totalDiffStats.removed}
+              </span>
+            </span>
+          ) : null}
+          <span className="hrd-statusbar-chip">
+            {openTabs.length} {t(language, '标签页', 'tabs')}
+          </span>
+        </div>
+      </footer>
 
       <SettingsModal
         open={settingsOpen}
@@ -1714,6 +2376,271 @@ export function ForgeStudioApp({
             </div>
           </div>
         </section>
+      ) : null}
+
+      {folderDialogOpen ? (
+        <div
+          className="mpw-perm-confirm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Open project folder"
+          onClick={() => setFolderDialogOpen(false)}
+        >
+          <div
+            className="mpw-perm-confirm-card"
+            style={{width: 'min(440px, calc(100vw - 32px))'}}
+            onClick={e => e.stopPropagation()}
+          >
+            <strong style={{fontSize: 14}}>
+              {language === 'en'
+                ? 'Open local repository or folder'
+                : '打开本地工程目录'}
+            </strong>
+            <input
+              type="text"
+              className="mpw-rename-input"
+              autoFocus
+              value={folderDraftPath}
+              onChange={e => setFolderDraftPath(e.target.value)}
+              placeholder="d:\path\to\project"
+              onKeyDown={e => {
+                if (e.key === 'Enter' && folderDraftPath.trim()) {
+                  setFolderDialogOpen(false);
+                  void handleOnboardFolder(folderDraftPath.trim());
+                }
+              }}
+            />
+            <div className="mpw-perm-confirm-actions">
+              <button type="button" onClick={() => setFolderDialogOpen(false)}>
+                {language === 'en' ? 'Cancel' : '取消'}
+              </button>
+              <button
+                type="button"
+                className="is-primary"
+                disabled={!folderDraftPath.trim() || busy}
+                onClick={() => {
+                  const target = folderDraftPath.trim();
+                  if (!target) return;
+                  setFolderDialogOpen(false);
+                  void handleOnboardFolder(target);
+                }}
+              >
+                {language === 'en' ? 'Open folder' : '接入目录'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {infoDialog ? (
+        <div
+          className="mpw-perm-confirm"
+          role="dialog"
+          aria-modal="true"
+          aria-label={infoDialog}
+          onClick={() => setInfoDialog(null)}
+        >
+          <div
+            className="mpw-perm-confirm-card"
+            style={{
+              width: 'min(540px, calc(100vw - 32px))',
+              maxHeight: '80vh',
+              overflow: 'auto',
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <strong style={{fontSize: 15}}>
+                {infoDialog === 'changelog'
+                  ? language === 'en'
+                    ? 'Changelog'
+                    : 'SDLC-Studio 更新日志'
+                  : infoDialog === 'shortcuts'
+                    ? language === 'en'
+                      ? 'Keyboard shortcuts'
+                      : '快捷键说明'
+                    : infoDialog === 'help'
+                      ? language === 'en'
+                        ? 'Multi-Agent Workflow Guide'
+                        : '多人多智能体协同指引'
+                      : 'SDLC-Studio · ForgeOps v5'}
+              </strong>
+              <button
+                type="button"
+                className="sd-btn"
+                onClick={() => setInfoDialog(null)}
+              >
+                <CdsIcon name="X" size="xs" />
+              </button>
+            </div>
+
+            {infoDialog === 'changelog' ? (
+              <div style={{display: 'flex', flexDirection: 'column', gap: 12}}>
+                {CHANGELOG_DOCS.slice(0, 3).map(entry => (
+                  <div
+                    key={entry.version}
+                    style={{
+                      borderTop: '1px solid var(--mp-rule)',
+                      paddingTop: 10,
+                    }}
+                  >
+                    <strong style={{fontSize: 13}}>
+                      {entry.version} · {entry.date}
+                    </strong>
+                    <p
+                      style={{
+                        margin: '3px 0 6px',
+                        fontSize: 12,
+                        color: 'var(--mp-text-secondary)',
+                      }}
+                    >
+                      {language === 'en' ? entry.titleEn : entry.titleZh}
+                    </p>
+                    <ul
+                      style={{
+                        margin: '0 0 0 18px',
+                        fontSize: 12,
+                        color: 'var(--mp-text-muted)',
+                      }}
+                    >
+                      {(language === 'en'
+                        ? entry.highlightsEn
+                        : entry.highlightsZh
+                      ).map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            ) : infoDialog === 'shortcuts' ? (
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                  fontSize: 12.5,
+                }}
+              >
+                {(
+                  [
+                    [
+                      'Ctrl + ,',
+                      language === 'en' ? 'Open Settings' : '打开设置',
+                    ],
+                    [
+                      'Ctrl + K',
+                      language === 'en' ? 'Global Search' : '全局搜索',
+                    ],
+                    [
+                      'Ctrl + B',
+                      language === 'en' ? 'Toggle Sidebar' : '收起/展开侧边栏',
+                    ],
+                    [
+                      'Ctrl + \\',
+                      language === 'en'
+                        ? 'Toggle Right Pane'
+                        : '切换右侧工作区',
+                    ],
+                    [
+                      'Ctrl + N',
+                      language === 'en' ? 'New Session' : '新建协同会话',
+                    ],
+                    [
+                      'Ctrl + U',
+                      language === 'en'
+                        ? 'Attach files / media'
+                        : '附加文件或媒体',
+                    ],
+                    [
+                      'Ctrl + /',
+                      language === 'en'
+                        ? 'Keyboard shortcuts'
+                        : '打开快捷键说明',
+                    ],
+                  ] as const
+                ).map(([keys, desc]) => (
+                  <div
+                    key={keys}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      padding: '4px 0',
+                      borderBottom: '1px solid var(--mp-rule)',
+                    }}
+                  >
+                    <span>{desc}</span>
+                    <kbd className="sd-pill">{keys}</kbd>
+                  </div>
+                ))}
+              </div>
+            ) : infoDialog === 'help' ? (
+              <div
+                style={{
+                  fontSize: 12.5,
+                  lineHeight: '20px',
+                  color: 'var(--mp-text-secondary)',
+                }}
+              >
+                <p style={{margin: '0 0 8px'}}>
+                  {t(
+                    language,
+                    '1. 在讨论流通过 /prd、@pm、@architect 对齐目标并上传截图、视频、链接或文件。',
+                    '1. Use /prd, @pm, or @architect in the steering thread and attach screenshots, videos, links, or files.',
+                  )}
+                </p>
+                <p style={{margin: '0 0 8px'}}>
+                  {t(
+                    language,
+                    '2. 右侧 Google Docs 风格 Design Doc 自动追踪修订与文本锚点批注，并编译冻结 Spec IR 与架构白板。',
+                    '2. Co-edit the live Google Docs Design Doc on the right, resolve anchored comments or queue them into chat steering, and lock Spec IR.',
+                  )}
+                </p>
+                <p style={{margin: 0}}>
+                  {t(
+                    language,
+                    '3. 通过 /decompose → /execute → /ship 触发隔离 Git Worktree 多内核并行开发与独立交叉审校。',
+                    '3. Run /decompose → /execute → /ship for Git Worktree parallel execution and independent cross-audit.',
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div
+                style={{
+                  fontSize: 12.5,
+                  color: 'var(--mp-text-secondary)',
+                  lineHeight: '19px',
+                }}
+              >
+                <p style={{margin: '0 0 6px'}}>
+                  SDLC-Studio · ForgeOps Enterprise Multi-Agent Collaborative
+                  IDE
+                </p>
+                <p style={{margin: 0, color: 'var(--mp-text-muted)'}}>
+                  Account: zjz65 · Profile: {activeProfileName} · Kernels:{' '}
+                  {kernels.length}
+                </p>
+              </div>
+            )}
+
+            <div className="mpw-perm-confirm-actions">
+              <button
+                type="button"
+                className="is-primary"
+                onClick={() => setInfoDialog(null)}
+              >
+                {language === 'en' ? 'Close' : '关闭'}
+              </button>
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

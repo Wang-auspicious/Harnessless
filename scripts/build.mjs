@@ -31,7 +31,13 @@ await esbuild({
   target: 'node24',
   format: 'cjs',
   sourcemap: true,
-  external: ['electron', 'node:sqlite'],
+  external: [
+    'electron',
+    'node:sqlite',
+    'bufferutil',
+    'utf-8-validate',
+    '@lydell/node-pty',
+  ],
 });
 
 await esbuild({

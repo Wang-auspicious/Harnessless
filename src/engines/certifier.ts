@@ -13,6 +13,12 @@ import {
 } from '../core/failure-guard.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
 import {
+  analyzeTestQualityInDiff,
+  detectImportCycles,
+  detectProtectedConfigEdits,
+  detectSuppressionDirectivesInDiff,
+} from '../core/static-gates.ts';
+import {
   dslArray,
   dslBoolean,
   dslNumber,
@@ -264,6 +270,66 @@ export class CompletionCertifier {
       };
     }
 
+    const cfgGuard = detectProtectedConfigEdits(diff.patch, node.assignedRole);
+    if (cfgGuard.blocked) {
+      return {
+        certified: false,
+        score: 0,
+        reasonCode: 'POLICY_DENIED',
+        outcome: 'task_failure',
+        failureCategory: 'test_tampering',
+        errorFingerprint: normalizeErrorFingerprint(
+          'Protected config modification',
+          cfgGuard.findings,
+        ),
+        plainAdvice:
+          '禁止工程节点擅自放宽 tsconfig / eslint / linter 配置。如需调整，请路由给 Steward 节点审批。',
+        summary:
+          'Blocked: unauthorized modification of protected compiler or linter config',
+        diagnostics: cfgGuard.findings,
+      };
+    }
+
+    const suppressions = detectSuppressionDirectivesInDiff(diff.patch);
+    if (suppressions.blocked) {
+      return {
+        certified: false,
+        score: 0,
+        reasonCode: 'GATE_FAILED',
+        outcome: 'task_failure',
+        failureCategory: 'test_tampering',
+        errorFingerprint: normalizeErrorFingerprint(
+          'Type/lint suppression directive',
+          suppressions.findings,
+        ),
+        plainAdvice:
+          '禁止在新增代码中引入 @ts-ignore、as any、eslint-disable 或 //nolint 抑制检查，请从根因修复类型与静态检查问题。',
+        summary: `Blocked: detected ${suppressions.findings.length} prohibited suppression directive(s) in diff`,
+        diagnostics: suppressions.findings,
+      };
+    }
+
+    if (existsSync(change.worktreePath)) {
+      const cycleCheck = detectImportCycles(change.worktreePath);
+      if (cycleCheck.hasCycles) {
+        return {
+          certified: false,
+          score: 0.2,
+          reasonCode: 'DAG_CYCLE',
+          outcome: 'task_failure',
+          failureCategory: 'logic_bug',
+          errorFingerprint: normalizeErrorFingerprint(
+            'Circular module imports',
+            cycleCheck.cycles,
+          ),
+          plainAdvice:
+            '工作区源码存在模块循环引用，请提取公共接口契约消除依赖环。',
+          summary: `Blocked: detected ${cycleCheck.cycles.length} circular module import cycle(s) in worktree`,
+          diagnostics: cycleCheck.cycles,
+        };
+      }
+    }
+
     const drift = detectTerminologyDrift(diff.patch, terms);
     if (drift.length > 0) {
       return {
@@ -355,6 +421,27 @@ export class CompletionCertifier {
       change.worktreePath,
       baselineSha,
     );
+
+    const testQuality = analyzeTestQualityInDiff(diff.patch);
+    if (!testQuality.passed) {
+      return {
+        certified: false,
+        score: 0.2,
+        reasonCode: 'GATE_FAILED',
+        outcome: 'task_failure',
+        failureCategory: testQuality.hasNegativePathCheck
+          ? 'test_tampering'
+          : 'spec_gap',
+        errorFingerprint: normalizeErrorFingerprint(
+          'Incremental test quality gate',
+          testQuality.findings,
+        ),
+        plainAdvice:
+          '新增或修改的测试需包含充分断言及负向/边界错误校验，禁止仅写空断言或快乐路径测试。',
+        summary: `${level.toUpperCase()} Audit rejected low-density or happy-path-only tests.`,
+        diagnostics: testQuality.findings,
+      };
+    }
 
     const adapterProfile = this.store
       .listAdapterProfiles()

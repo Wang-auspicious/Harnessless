@@ -1,5 +1,6 @@
 # Isolated reference materials, legacy prototypes, and local scratch sandboxes
 /.isolated/
+/accordee-demo-clone/
 
 # Dependencies & build artifacts
 /node_modules/

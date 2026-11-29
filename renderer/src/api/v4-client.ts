@@ -3,11 +3,27 @@
  */
 
 import type {
+  LocalCliId,
+  LocalCliRegistrySnapshot,
+} from '../../../src/engines/local-cli-discovery.ts';
+import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import type {
+  BlackboardEntry,
+  BlackboardScope,
+  DispatchSwarmThreadInput,
+  SwarmSnapshot,
+  SwarmThreadRecord,
+  TaskPhaseId,
+} from '../../../src/shared/swarm-types.ts';
+import type {
   AgentBindingKind,
+  AgentPersonaRecord,
+  AgentRoleKey,
   ArtifactPin,
   ArtifactSurfaceType,
   BoardSceneDoc,
   CatchupSummaryItem,
+  CollabChannelRecord,
   CollabDocSnapshot,
   CollabFeedItem,
   CollabPostRecord,
@@ -38,12 +54,25 @@ import type {
   TaskMutation,
   TaskNodeRole,
   TurnDiffSnapshot,
+  UnfurledLinkMeta,
   V4BootstrapPayload,
   V4SessionDetail,
   V4SseEnvelope,
   WorkspaceFileContent,
   WorkspaceFileEntry,
+  WorkspaceGitInfo,
 } from './v4-types.ts';
+import type {
+  AgentToolBundle,
+  ApprovalStatus,
+  ChangePacketRecord,
+  CommandActor,
+  CommandCatalogEntry,
+  CommandDispatchResult,
+  CommandDomain,
+  DecisionLedgerItem,
+  PendingApprovalRecord,
+} from '../../../src/shared/command-types.ts';
 
 export class V4ApiError extends Error {
   readonly status: number;
@@ -64,7 +93,7 @@ export class V4ApiError extends Error {
   }
 }
 
-function getBridgeConfig(): {
+export function getBridgeConfig(): {
   readonly apiBaseUrl: string;
   readonly sessionToken: string;
 } {
@@ -81,6 +110,16 @@ function getBridgeConfig(): {
   };
 }
 
+function getCurrentUiLanguage(): 'en' | 'zh-CN' {
+  try {
+    return window.localStorage.getItem('mp:language:v1') === 'en'
+      ? 'en'
+      : 'zh-CN';
+  } catch {
+    return 'zh-CN';
+  }
+}
+
 async function v4Fetch<T>(
   path: string,
   options?: {
@@ -94,6 +133,7 @@ async function v4Fetch<T>(
     headers: {
       Authorization: `Bearer ${cfg.sessionToken}`,
       'Content-Type': 'application/json',
+      'X-Forge-Language': getCurrentUiLanguage(),
     },
     body:
       options?.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -117,6 +157,12 @@ async function v4Fetch<T>(
     throw new V4ApiError(message, res.status, code, parsed);
   }
   return parsed as T;
+}
+
+export function buildPtyWsUrl(terminalId: string): string {
+  const cfg = getBridgeConfig();
+  const base = cfg.apiBaseUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
+  return `${base}/ws/pty/${encodeURIComponent(terminalId)}?token=${encodeURIComponent(cfg.sessionToken)}`;
 }
 
 export const v4Api = {
@@ -734,7 +780,13 @@ export const v4Api = {
   commentCollabDocBlock: (
     sessionId: string,
     blockId: string,
-    body: {readonly text: string; readonly channelId?: string},
+    body: {
+      readonly text: string;
+      readonly channelId?: string;
+      readonly anchorQuote?: string;
+      readonly suggestedReplacement?: string;
+      readonly queuedForSteering?: boolean;
+    },
   ): Promise<{
     readonly doc: CollabDocSnapshot;
     readonly detail: V4SessionDetail;
@@ -742,6 +794,53 @@ export const v4Api = {
     v4Fetch(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/blocks/${encodeURIComponent(blockId)}/comment`,
       {method: 'POST', body},
+    ),
+
+  updateDocComment: (
+    sessionId: string,
+    blockId: string,
+    commentId: string,
+    body: {
+      readonly action:
+        'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue';
+      readonly replyText?: string;
+    },
+  ): Promise<{
+    readonly doc: CollabDocSnapshot;
+    readonly detail: V4SessionDetail;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/blocks/${encodeURIComponent(blockId)}/comments/${encodeURIComponent(commentId)}`,
+      {method: 'PATCH', body},
+    ),
+
+  applyQueuedDocComments: (
+    sessionId: string,
+    body: {
+      readonly prompt?: string;
+      readonly commentIds?: readonly string[];
+    },
+  ): Promise<{
+    readonly doc: CollabDocSnapshot;
+    readonly specIR: SpecIRContract;
+    readonly appliedCount: number;
+    readonly detail: V4SessionDetail;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/apply-comments`,
+      {method: 'POST', body},
+    ),
+
+  runNestedReviewCouncil: (
+    sessionId: string,
+    body?: {readonly focusBlockId?: string},
+  ): Promise<{
+    readonly doc: CollabDocSnapshot;
+    readonly detail: V4SessionDetail;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/council-review`,
+      {method: 'POST', body: body ?? {}},
     ),
 
   compilePrdToSpec: (
@@ -756,4 +855,241 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/compile-spec`,
       {method: 'POST', body: {}},
     ),
+
+  getCollabDocSyncInfo: (
+    sessionId: string,
+  ): Promise<{
+    readonly roomKey: string;
+    readonly localWsUrl: string;
+    readonly peerCount: number;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/sync-info`,
+    ),
+
+  getWorkspaceGitInfo: (workspacePath?: string): Promise<WorkspaceGitInfo> =>
+    v4Fetch<WorkspaceGitInfo>(
+      `/api/v4/workspace/git-info?path=${encodeURIComponent(workspacePath ?? '.')}`,
+    ),
+
+  checkoutWorkspaceBranch: (body: {
+    readonly folderPath: string;
+    readonly branch: string;
+  }): Promise<{readonly ok: boolean; readonly currentBranch: string}> =>
+    v4Fetch('/api/v4/workspace/checkout-branch', {method: 'POST', body}),
+
+  unfurlLink: (url: string): Promise<UnfurledLinkMeta> =>
+    v4Fetch<UnfurledLinkMeta>('/api/v4/posts/unfurl', {
+      method: 'POST',
+      body: {url},
+    }),
+
+  getCommandBundle: (
+    role = 'master',
+    maxHotTools = 8,
+  ): Promise<{readonly bundle: AgentToolBundle}> =>
+    v4Fetch(
+      `/api/v4/commands/bundle?role=${encodeURIComponent(role)}&maxHotTools=${maxHotTools}`,
+    ),
+
+  searchCommandCatalog: (params?: {
+    readonly q?: string;
+    readonly domain?: CommandDomain;
+    readonly limit?: number;
+  }): Promise<{readonly entries: readonly CommandCatalogEntry[]}> => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.domain) qs.set('domain', params.domain);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    return v4Fetch(`/api/v4/commands/catalog?${qs.toString()}`);
+  },
+
+  dispatchCommand: (
+    sessionId: string,
+    body: {
+      readonly commandId: string;
+      readonly args: Readonly<Record<string, unknown>>;
+      readonly actor?: CommandActor;
+      readonly expectedRevision?: number;
+      readonly idempotencyKey?: string;
+      readonly confirmed?: boolean;
+    },
+  ): Promise<CommandDispatchResult> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/dispatch`,
+      {method: 'POST', body},
+    ),
+
+  undoCommand: (
+    sessionId: string,
+    executionId: string,
+  ): Promise<CommandDispatchResult> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/undo`, {
+      method: 'POST',
+      body: {executionId},
+    }),
+
+  listCommandApprovals: (
+    sessionId: string,
+    status?: ApprovalStatus,
+  ): Promise<{readonly approvals: readonly PendingApprovalRecord[]}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/approvals${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+    ),
+
+  resolveCommandApproval: (
+    sessionId: string,
+    approvalId: string,
+    body: {readonly action: 'approve' | 'reject'; readonly note?: string},
+  ): Promise<{
+    readonly approval: PendingApprovalRecord;
+    readonly execution?: CommandDispatchResult;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/approvals/${encodeURIComponent(approvalId)}`,
+      {method: 'POST', body},
+    ),
+
+  listPackets: (
+    sessionId: string,
+  ): Promise<{readonly packets: readonly ChangePacketRecord[]}> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/packets`),
+
+  listDecisions: (
+    sessionId: string,
+    packetId?: string,
+  ): Promise<{readonly decisions: readonly DecisionLedgerItem[]}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/decisions${packetId ? `?packetId=${encodeURIComponent(packetId)}` : ''}`,
+    ),
+
+  getSwarmSnapshot: (sessionId: string): Promise<SwarmSnapshot> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm`),
+
+  dispatchSwarmThreads: (
+    sessionId: string,
+    body: {
+      readonly threads: readonly DispatchSwarmThreadInput[];
+      readonly channelId?: string;
+      readonly language?: 'en' | 'zh-CN';
+    },
+  ): Promise<{
+    readonly threads: readonly SwarmThreadRecord[];
+    readonly snapshot: SwarmSnapshot;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/dispatch`,
+      {method: 'POST', body},
+    ),
+
+  resumeSwarmThread: (
+    sessionId: string,
+    threadId: string,
+    body: {
+      readonly decision: 'approve' | 'reject';
+      readonly note?: string;
+      readonly language?: 'en' | 'zh-CN';
+    },
+  ): Promise<{
+    readonly thread: SwarmThreadRecord;
+    readonly snapshot: SwarmSnapshot;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/threads/${encodeURIComponent(threadId)}/resume`,
+      {method: 'POST', body},
+    ),
+
+  setSwarmPhase: (
+    sessionId: string,
+    phaseId: TaskPhaseId,
+  ): Promise<SwarmSnapshot> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/phase`, {
+      method: 'POST',
+      body: {phaseId},
+    }),
+
+  writeSwarmBlackboard: (
+    sessionId: string,
+    body: {
+      readonly scope: BlackboardScope;
+      readonly threadId?: string | null;
+      readonly key: string;
+      readonly value: string;
+      readonly updatedBy?: string;
+      readonly expectedVersion?: number;
+    },
+  ): Promise<{
+    readonly entry: BlackboardEntry;
+    readonly snapshot: SwarmSnapshot;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/blackboard`,
+      {method: 'POST', body},
+    ),
+
+  createAgentPersona: (body: {
+    readonly displayName: string;
+    readonly handle?: string;
+    readonly roleKey?: AgentRoleKey;
+    readonly avatarKey?: string;
+    readonly bindingKind?: AgentBindingKind;
+    readonly providerId?: string | null;
+    readonly modelId?: string | null;
+    readonly routingGroupId?: string | null;
+    readonly harnessId?: KernelId | null;
+    readonly systemPrompt?: string;
+  }): Promise<{
+    readonly agent: AgentPersonaRecord;
+    readonly gateway: GatewaySnapshot;
+  }> => v4Fetch('/api/v4/agents', {method: 'POST', body}),
+
+  deleteAgentPersona: (
+    agentId: string,
+  ): Promise<{readonly ok: boolean; readonly gateway: GatewaySnapshot}> =>
+    v4Fetch(`/api/v4/agents/${encodeURIComponent(agentId)}`, {
+      method: 'DELETE',
+    }),
+
+  createChannel: (
+    sessionId: string,
+    body: {
+      readonly title: string;
+      readonly slug?: string;
+      readonly description?: string;
+    },
+  ): Promise<{
+    readonly channel: CollabChannelRecord;
+    readonly detail: V4SessionDetail;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/channels`,
+      {method: 'POST', body},
+    ),
+
+  getDetectedClis: (refresh = false): Promise<LocalCliRegistrySnapshot> =>
+    v4Fetch(`/api/v4/cli/detected${refresh ? '?refresh=1' : ''}`),
+
+  listTerminals: (): Promise<{
+    readonly terminals: readonly PtyTerminalRecord[];
+  }> => v4Fetch('/api/v4/terminals'),
+
+  createTerminal: (body: {
+    readonly cliId: LocalCliId | 'shell';
+    readonly title?: string;
+    readonly model?: string;
+    readonly initialPrompt?: string;
+    readonly cwd?: string;
+    readonly sessionId?: string | null;
+    readonly threadId?: string | null;
+    readonly cols?: number;
+    readonly rows?: number;
+  }): Promise<{readonly terminal: PtyTerminalRecord}> =>
+    v4Fetch('/api/v4/terminals', {method: 'POST', body}),
+
+  deleteTerminal: (
+    terminalId: string,
+  ): Promise<{readonly deleted: boolean; readonly id: string}> =>
+    v4Fetch(`/api/v4/terminals/${encodeURIComponent(terminalId)}`, {
+      method: 'DELETE',
+    }),
 };

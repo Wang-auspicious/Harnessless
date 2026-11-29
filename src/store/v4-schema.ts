@@ -328,5 +328,167 @@ export function initV4Schema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_v4_doc_revisions_session
       ON v4_collab_doc_revisions(session_id, revision DESC);
+
+    CREATE TABLE IF NOT EXISTS v4_change_packets (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      origin_mode TEXT NOT NULL CHECK(origin_mode IN ('greenfield','brownfield')),
+      tier TEXT NOT NULL CHECK(tier IN ('T0','T1','T2','T3')),
+      stage TEXT NOT NULL CHECK(stage IN ('intake','framed','prd_review','spec_frozen','handoff')),
+      title TEXT NOT NULL,
+      raw_intent TEXT NOT NULL,
+      revision INTEGER NOT NULL DEFAULT 1,
+      grounding_snapshot_id TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_change_packets_session
+      ON v4_change_packets(session_id, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS v4_decision_items (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      packet_id TEXT NOT NULL,
+      question TEXT NOT NULL,
+      options_json TEXT NOT NULL,
+      recommended_option_id TEXT NOT NULL,
+      reversibility TEXT NOT NULL CHECK(reversibility IN ('one_way_door','two_way_door')),
+      status TEXT NOT NULL CHECK(status IN ('open','decided','deferred')),
+      chosen_option_id TEXT,
+      rationale TEXT,
+      doc_anchor TEXT,
+      decided_by TEXT,
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_decision_items_packet
+      ON v4_decision_items(session_id, packet_id, status);
+
+    CREATE TABLE IF NOT EXISTS v4_command_audit (
+      execution_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      command_id TEXT NOT NULL,
+      domain TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      actor_kind TEXT NOT NULL CHECK(actor_kind IN ('human','agent','system')),
+      thread_id TEXT,
+      risk_tier TEXT NOT NULL,
+      status TEXT NOT NULL CHECK(status IN ('executed','pending_approval','rejected','replayed')),
+      idempotency_key TEXT,
+      target_lock_key TEXT NOT NULL,
+      expected_revision INTEGER,
+      result_revision INTEGER,
+      input_hash TEXT NOT NULL,
+      input_json TEXT NOT NULL,
+      output_json TEXT,
+      inverse_json TEXT,
+      error_code TEXT,
+      error_message TEXT,
+      undone_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_v4_cmd_audit_idem
+      ON v4_command_audit(session_id, idempotency_key)
+      WHERE idempotency_key IS NOT NULL AND status = 'executed';
+
+    CREATE INDEX IF NOT EXISTS idx_v4_cmd_audit_session
+      ON v4_command_audit(session_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS v4_command_approvals (
+      approval_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      command_id TEXT NOT NULL,
+      actor_id TEXT NOT NULL,
+      thread_id TEXT,
+      post_id TEXT,
+      target_lock_key TEXT NOT NULL,
+      expected_revision INTEGER NOT NULL,
+      payload_hash TEXT NOT NULL,
+      input_json TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      risk_tier TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','approved','rejected','expired','stale')),
+      decided_by TEXT,
+      decision_note TEXT,
+      executed_execution_id TEXT,
+      created_at TEXT NOT NULL,
+      decided_at TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_cmd_approvals_session
+      ON v4_command_approvals(session_id, status, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS v4_swarm_threads (
+      thread_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      root_post_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      phase_id TEXT NOT NULL CHECK(phase_id IN ('intake','architecture','implementation','review')),
+      color_token TEXT NOT NULL CHECK(color_token IN ('sage','mist','sand','lavender')),
+      status TEXT NOT NULL CHECK(status IN ('queued','running','awaiting_human','done','failed')),
+      active_agent_id TEXT NOT NULL,
+      subagents_json TEXT NOT NULL DEFAULT '[]',
+      file_scope_json TEXT NOT NULL DEFAULT '[]',
+      blackboard_rev INTEGER NOT NULL DEFAULT 0,
+      pending_approval_id TEXT,
+      human_gate_prompt TEXT,
+      summary TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_swarm_threads_session
+      ON v4_swarm_threads(session_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS v4_blackboard_entries (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      scope TEXT NOT NULL CHECK(scope IN ('decision_ledger','module_contract','thread_local')),
+      thread_id TEXT,
+      thread_key TEXT NOT NULL DEFAULT '',
+      entry_key TEXT NOT NULL,
+      entry_value TEXT NOT NULL,
+      version INTEGER NOT NULL DEFAULT 1,
+      updated_by TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(session_id, scope, thread_key, entry_key)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_blackboard_session
+      ON v4_blackboard_entries(session_id, scope, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS v4_file_leases (
+      lease_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      thread_id TEXT NOT NULL REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
+      owner_agent_id TEXT NOT NULL,
+      patterns_json TEXT NOT NULL DEFAULT '[]',
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','released')),
+      acquired_at TEXT NOT NULL,
+      released_at TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_file_leases_session
+      ON v4_file_leases(session_id, status);
+
+    CREATE TABLE IF NOT EXISTS v4_swarm_handoffs (
+      id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      thread_id TEXT NOT NULL REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
+      from_agent_id TEXT NOT NULL,
+      to_agent_id TEXT NOT NULL,
+      reason TEXT NOT NULL,
+      gate_status TEXT NOT NULL CHECK(gate_status IN ('passed','blocked','skipped')),
+      gate_detail TEXT NOT NULL DEFAULT '',
+      blackboard_rev INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_v4_swarm_handoffs_thread
+      ON v4_swarm_handoffs(thread_id, created_at ASC);
   `);
 }

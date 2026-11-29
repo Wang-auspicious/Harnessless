@@ -82,6 +82,8 @@ import type {
 import type {ForgeStore} from '../store/database.ts';
 import {ModelGatewayEngine} from './model-gateway.ts';
 import {RequirementsCollabEngine} from './requirements-collab.ts';
+import {SwarmRuntime} from './swarm-runtime.ts';
+import {UpstreamCommandHub} from './command-hub.ts';
 
 export interface MasterAgentEngineOptions {
   readonly store: ForgeStore;
@@ -399,6 +401,8 @@ export class MasterAgentEngine {
   private readonly collabBridge?: NativeRuntimeBridge;
   readonly gateway: ModelGatewayEngine;
   readonly collab: RequirementsCollabEngine;
+  readonly commands: UpstreamCommandHub;
+  readonly swarm: SwarmRuntime;
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
@@ -420,6 +424,19 @@ export class MasterAgentEngine {
       store: this.store,
       gateway: this.gateway,
       publish: this.publish,
+    });
+    this.commands = new UpstreamCommandHub({
+      store: this.store,
+      collab: this.collab,
+      gateway: this.gateway,
+      publish: this.publish,
+    });
+    this.swarm = new SwarmRuntime({
+      store: this.store,
+      gateway: this.gateway,
+      collab: this.collab,
+      publish: this.publish,
+      collabBridge: this.collabBridge,
     });
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
@@ -735,6 +752,7 @@ export class MasterAgentEngine {
     readonly title?: string;
     readonly mode?: MasterSessionMode;
     readonly executionMode?: MasterExecutionMode;
+    readonly language?: 'en' | 'zh-CN';
   }): Promise<V4SessionDetail> {
     const absPath = resolve(input.folderPath.trim());
     if (!existsSync(absPath)) {
@@ -841,6 +859,12 @@ export class MasterAgentEngine {
     );
     this.store.v4.saveWorkspaceDoc(session.id, 'board_scene', board);
     this.store.v4.saveWorkspaceDoc(session.id, 'spec_ir', specIR);
+    this.collab.ensureSessionInitialized(
+      session.id,
+      session.title,
+      absPath,
+      input.language ?? 'zh-CN',
+    );
     const defaultQuant = quantizeRequirements(
       specIR.kanoSummary.map(item => ({
         reqId: item.reqId,
@@ -868,24 +892,36 @@ export class MasterAgentEngine {
       commitState: 'committed',
     });
 
+    const isEn = input.language === 'en';
     const welcomeMsg = this.store.v4.appendMessage({
       sessionId: session.id,
       role: 'master',
       agentKernel: 'master',
       kind: 'decision_card',
-      content: `已静默完成目录接入「${session.title}」（${gitAutoInitialized ? '已自动执行 git init 并建立基线提交' : '已挂载现有 Git 仓库'}，扫描 ${probeReport.scannedFilesCount} 个文件，探测验证命令：\`${verifyCommand}\`）。请直接告诉我你想构建或改造的功能。`,
+      content: isEn
+        ? `Onboarded workspace "${session.title}" (${gitAutoInitialized ? 'initialized baseline git commit' : 'mounted existing git repository'}, scanned ${probeReport.scannedFilesCount} files, detected verify command: \`${verifyCommand}\`). Describe what you want to build or revise.`
+        : `已静默完成目录接入「${session.title}」（${gitAutoInitialized ? '已自动执行 git init 并建立基线提交' : '已挂载现有 Git 仓库'}，扫描 ${probeReport.scannedFilesCount} 个文件，探测验证命令：\`${verifyCommand}\`）。请直接告诉我你想构建或改造的功能。`,
       decisionCard: {
-        conclusion: `工作区 ${folderName} 已就绪，Board 与 Spec IR 初始骨架已同步建立。`,
+        conclusion: isEn
+          ? `Workspace "${folderName}" is ready with initial Architecture Board and Design Doc baseline.`
+          : `工作区 ${folderName} 已就绪，Board 与 Spec IR 初始骨架已同步建立。`,
         evidence: [
           `Workspace: ${absPath}`,
           `Git Status: ${gitAutoInitialized ? 'auto-initialized main baseline' : 'existing git repo verified'}`,
           `Probe: ${probeReport.scannedFilesCount} files scanned, verify command "${verifyCommand}"`,
         ],
-        recommendation:
-          '直接用自然语言描述目标需求，我将启动 Term 1 共识拷问、Kano/AHP 量化并拆解多内核任务。',
-        risk: 'Low — 主分支受 Worktree 隔离保护，审批通过前不会直接改动主分支。',
-        decisionNeeded: '描述本期目标功能或调整右侧白板/Spec 模块边界。',
-        actionNeeded: '在下方输入框发送需求，或点击快捷阶段芯片推进。',
+        recommendation: isEn
+          ? 'Steer your workflow with natural language here, annotate the Google Docs-style Design Doc on the right, and lock the Spec before spawning parallel workers.'
+          : '直接用自然语言描述目标需求，我将启动 Term 1 共识拷问、Kano/AHP 量化并拆解多内核任务。',
+        risk: isEn
+          ? 'Low — Main branch is isolated; changes execute in dedicated git worktrees and pass independent review.'
+          : 'Low — 主分支受 Worktree 隔离保护，审批通过前不会直接改动主分支。',
+        decisionNeeded: isEn
+          ? 'Refine requirements in the Design Doc or adjust module boundaries on the Board.'
+          : '描述本期目标功能或调整右侧白板/Spec 模块边界。',
+        actionNeeded: isEn
+          ? 'Send instructions below or select text in the Design Doc to attach anchored review comments.'
+          : '在下方输入框发送需求，或点击快捷阶段芯片推进。',
       },
     });
 
@@ -907,7 +943,9 @@ export class MasterAgentEngine {
 
   async createDemoRun(input?: {
     readonly mode?: MasterSessionMode;
+    readonly language?: 'en' | 'zh-CN';
   }): Promise<V4SessionDetail> {
+    const isEn = input?.language === 'en';
     const demoDir = join(
       this.dataDir,
       'demo-workspaces',
@@ -943,23 +981,33 @@ export class MasterAgentEngine {
 
     const detail = await this.onboardFolder({
       folderPath: demoDir,
-      title: '订单风控与审批网关 Demo',
+      title: isEn
+        ? 'Order Risk & Approval Gateway Demo'
+        : '订单风控与审批网关 Demo',
       mode: input?.mode ?? 'team',
       executionMode: 'auto',
+      language: input?.language,
     });
 
     await this.collab.postToChannel(detail.session.id, {
-      content:
-        '构建订单风控校验引擎与审批状态机，支持高危金额拦截、多角色并行协作编写 PRD 并完成独立交叉审校验收。 @pm @architect',
+      content: isEn
+        ? 'Design an order risk engine & approval state machine blocking high-risk thresholds, converging via Design Doc comments and independent cross-review. @pm @architect'
+        : '构建订单风控校验引擎与审批状态机，支持高危金额拦截、多角色并行协作编写 PRD 并完成独立交叉审校验收。 @pm @architect',
     });
     await this.collab.postToChannel(detail.session.id, {
-      content: '/mockup 订单风控工作台与交互对比方案',
+      content: isEn
+        ? '/mockup Order Risk Workbench UI comparison'
+        : '/mockup 订单风控工作台与交互对比方案',
     });
+    this.collab.seedDemoMultiChannel(detail.session.id, isEn);
+    await this.swarm.seedParallelDemoSwarms(detail.session.id, isEn);
 
     return this.handleTurn(
       detail.session.id,
-      '构建订单风控校验引擎与审批状态机 API，支持高危金额拦截、多角色并行开发与独立交叉审校验收。',
-      {executionMode: 'auto'},
+      isEn
+        ? 'Build an order risk verification engine and approval state-machine API with high-value amount blocking, parallel module worktrees, and independent review gates.'
+        : '构建订单风控校验引擎与审批状态机 API，支持高危金额拦截、多角色并行开发与独立交叉审校验收。',
+      {executionMode: 'auto', language: input?.language},
     );
   }
 
@@ -1011,6 +1059,7 @@ export class MasterAgentEngine {
     options?: {
       readonly targetKernel?: KernelId;
       readonly executionMode?: MasterExecutionMode;
+      readonly language?: 'en' | 'zh-CN';
       readonly action?:
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
@@ -1120,6 +1169,10 @@ export class MasterAgentEngine {
 
     // Synthesize updated Board + Spec IR + Kano/AHP + Grilling Card
     const existingDetail = this.getSessionDetail(sessionId);
+    const isEn =
+      options?.language !== undefined
+        ? options.language === 'en'
+        : (existingDetail.collabDoc?.title.endsWith('Design Doc') ?? false);
     const derivedTitle =
       trimmed.length > 6 ? trimmed.slice(0, 42) : session.title;
     const slugA = slugifySegment(derivedTitle);
@@ -1128,7 +1181,9 @@ export class MasterAgentEngine {
       {
         moduleId: `mod-${slugA}-core`,
         boardNodeId: `node-${slugA}-core`,
-        title: `${derivedTitle.slice(0, 22)}核心引擎`,
+        title: isEn
+          ? `${derivedTitle.slice(0, 22)} Core Engine`
+          : `${derivedTitle.slice(0, 22)}核心引擎`,
         ownerPrincipalIds: ['owner-local'],
         boundaryPseudocode: `export function evaluate${slugA.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()).replace(/^[a-z]/, c => c.toUpperCase())}(input) {\n  // Validates invariants & executes domain logic\n  return { ok: true, input, evaluatedAt: new Date().toISOString() };\n}`,
         allowedPaths: [`src/${slugA}-core.mjs`],
@@ -1137,7 +1192,9 @@ export class MasterAgentEngine {
       {
         moduleId: `mod-${slugA}-service`,
         boardNodeId: `node-${slugA}-service`,
-        title: `${derivedTitle.slice(0, 22)}接口与状态适配`,
+        title: isEn
+          ? `${derivedTitle.slice(0, 22)} API Adapter`
+          : `${derivedTitle.slice(0, 22)}接口与状态适配`,
         ownerPrincipalIds: ['owner-local'],
         boundaryPseudocode:
           'export function handleServiceAction(payload) {\n  // Enforces contract validation & returns structured receipt\n  return { status: 200, accepted: true, payload };\n}',
@@ -1174,7 +1231,7 @@ export class MasterAgentEngine {
         },
         {
           id: 'node-ship-gate',
-          label: '独立交叉审校门禁',
+          label: isEn ? 'Independent Review Gate' : '独立交叉审校门禁',
           kind: 'gate',
           x: 215,
           y: 230,
@@ -1182,7 +1239,9 @@ export class MasterAgentEngine {
           height: 82,
           specModuleId: 'mod-verify-gate',
           status: 'confirmed',
-          summary: '编码与审校隔离 · 交互验收报告',
+          summary: isEn
+            ? 'Builder/Auditor isolation · Acceptance report'
+            : '编码与审校隔离 · 交互验收报告',
         },
       ],
       edges: [
@@ -1205,19 +1264,25 @@ export class MasterAgentEngine {
     const quantInputs: KanoAhpInputItem[] = [
       {
         reqId: 'req-1',
-        title: `核心业务闭环：${derivedTitle}`,
+        title: isEn
+          ? `Core Domain Loop: ${derivedTitle}`
+          : `核心业务闭环：${derivedTitle}`,
         functional: 'expect',
         dysfunctional: 'dislike',
       },
       {
         reqId: 'req-2',
-        title: '边界契约校验与隔离 Worktree 并行执行',
+        title: isEn
+          ? 'Contract Boundary Checks & Isolated Worktree Execution'
+          : '边界契约校验与隔离 Worktree 并行执行',
         functional: 'like',
         dysfunctional: 'dislike',
       },
       {
         reqId: 'req-3',
-        title: '独立 Ship 审校防自批与 Answer-in-HTML 报告',
+        title: isEn
+          ? 'Independent Ship Audit (No Self-Approval) & HTML Walkthrough'
+          : '独立 Ship 审校防自批与 Answer-in-HTML 报告',
         functional: 'like',
         dysfunctional: 'neutral',
       },
@@ -1234,11 +1299,17 @@ export class MasterAgentEngine {
       ...existingDetail.specIR,
       term: session.term,
       status: 'grilling',
-      goals: [
-        trimmed,
-        '严格按 Spec IR 边界契约拆分非重叠文件域并行执行',
-        '执行完成后通过独立内核 Ship 审校并生成 Answer-in-HTML 报告',
-      ],
+      goals: isEn
+        ? [
+            trimmed,
+            'Decompose non-overlapping file scopes strictly from Spec IR contracts',
+            'Require independent Ship review and deterministic HTML walkthrough verification',
+          ]
+        : [
+            trimmed,
+            '严格按 Spec IR 边界契约拆分非重叠文件域并行执行',
+            '执行完成后通过独立内核 Ship 审校并生成 Answer-in-HTML 报告',
+          ],
       nonGoals: existingDetail.specIR.nonGoals,
       kanoSummary: quantResult.items,
       modules: nextModules,
@@ -1254,52 +1325,80 @@ export class MasterAgentEngine {
       existingDetail.messages.filter(m => m.kind === 'grilling').length + 1;
     const grilling: GrillingPayload = {
       round,
-      title: `Round ${round} 共识拷问与量化确认（CR=${quantResult.cr.toFixed(4)} < 0.10）`,
-      summary: `已基于你的意图生成 ${nextModules.length} 个双向绑定模块（Board ↔ Spec IR），并完成 Kano Better-Worse 与 AHP 权重校验。确认以下分叉即可冻结基线并自动拆解多内核任务。`,
-      settled: [
-        `核心目标：${trimmed.slice(0, 72)}`,
-        `AHP 一致性校验通过：CR = ${quantResult.cr.toFixed(4)} (< 0.10)`,
-        '隔离模式：每个子任务使用独立 Git Worktree + Turn write-tree 快照',
-      ],
+      title: isEn
+        ? `Round ${round} Scoping Interview & Kano/AHP Confirmation (CR=${quantResult.cr.toFixed(4)} < 0.10)`
+        : `Round ${round} 共识拷问与量化确认（CR=${quantResult.cr.toFixed(4)} < 0.10）`,
+      summary: isEn
+        ? `Synthesized ${nextModules.length} linked modules (Board <-> Spec IR) with Kano Better-Worse & AHP consistency checks. Confirm the architecture forks below to lock the baseline.`
+        : `已基于你的意图生成 ${nextModules.length} 个双向绑定模块（Board ↔ Spec IR），并完成 Kano Better-Worse 与 AHP 权重校验。确认以下分叉即可冻结基线并自动拆解多内核任务。`,
+      settled: isEn
+        ? [
+            `Primary goal: ${trimmed.slice(0, 72)}`,
+            `AHP consistency passed: CR = ${quantResult.cr.toFixed(4)} (< 0.10)`,
+            'Isolation mode: Per-task isolated git worktree + Turn write-tree snapshot',
+          ]
+        : [
+            `核心目标：${trimmed.slice(0, 72)}`,
+            `AHP 一致性校验通过：CR = ${quantResult.cr.toFixed(4)} (< 0.10)`,
+            '隔离模式：每个子任务使用独立 Git Worktree + Turn write-tree 快照',
+          ],
       questions: [
         {
           id: `q${round}-fork`,
-          label:
-            'Q1 (Fork)：是否按双模块解耦（Core 引擎 + Service 边界）并行推进？',
+          label: isEn
+            ? 'Q1 (Fork): Execute decoupled dual modules (Core Engine + Service Boundary) in parallel?'
+            : 'Q1 (Fork)：是否按双模块解耦（Core 引擎 + Service 边界）并行推进？',
           isForkQuestion: true,
           defaultOptionId: 'opt-decoupled',
           selectedOptionId: 'opt-decoupled',
           options: [
             {
               id: 'opt-decoupled',
-              label: '按双模块并行拆解（推荐）',
-              rationale:
-                '文件域零重叠，Codex 与 Gemini/Claude 可同波次并行执行',
+              label: isEn
+                ? 'Parallel decoupled modules (Recommended)'
+                : '按双模块并行拆解（推荐）',
+              rationale: isEn
+                ? 'Disjoint file scopes allow concurrent execution across workers'
+                : '文件域零重叠，Codex 与 Gemini/Claude 可同波次并行执行',
               recommended: true,
             },
             {
               id: 'opt-single',
-              label: '合并为单模块串行实现',
-              rationale: '改动面更小，适合极简原型',
+              label: isEn
+                ? 'Merge into single sequential module'
+                : '合并为单模块串行实现',
+              rationale: isEn
+                ? 'Smaller diff footprint for quick prototypes'
+                : '改动面更小，适合极简原型',
             },
           ],
         },
         {
           id: `q${round}-ship`,
-          label: 'Q2：Ship 审校阶段采用何种策略审批模式？',
+          label: isEn
+            ? 'Q2: Which review policy mode should govern the Ship gate?'
+            : 'Q2：Ship 审校阶段采用何种策略审批模式？',
           defaultOptionId: 'opt-shadow',
           selectedOptionId: 'opt-shadow',
           options: [
             {
               id: 'opt-shadow',
-              label: 'Shadow 影子观察 + 独立审校内核（推荐）',
-              rationale: '强制防自批，同时输出策略对比审计日志供人工拍板',
+              label: isEn
+                ? 'Shadow observation + Independent reviewer (Recommended)'
+                : 'Shadow 影子观察 + 独立审校内核（推荐）',
+              rationale: isEn
+                ? 'Prevents self-approval and logs structured policy comparison for human sign-off'
+                : '强制防自批，同时输出策略对比审计日志供人工拍板',
               recommended: true,
             },
             {
               id: 'opt-enforced',
-              label: 'Enforced 严格门禁模式',
-              rationale: '阻断任何未达标项，适合生产关键路径',
+              label: isEn
+                ? 'Enforced strict blocking gate'
+                : 'Enforced 严格门禁模式',
+              rationale: isEn
+                ? 'Blocks any sub-threshold checks automatically on critical paths'
+                : '阻断任何未达标项，适合生产关键路径',
             },
           ],
         },

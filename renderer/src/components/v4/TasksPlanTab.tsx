@@ -8,11 +8,13 @@ import type {
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
-import {ALL_KERNELS, ROLE_LABELS, kernelLabel} from './v4-labels.ts';
+import {t, type StudioLang} from './studioLocale.ts';
+import {ALL_KERNELS, kernelLabel, roleLabel} from './v4-labels.ts';
 
 export interface TasksPlanTabProps {
   readonly plan: TaskDecompositionPlan | null;
   readonly theme?: 'light' | 'dark';
+  readonly language?: StudioLang;
   readonly busy: boolean;
   readonly onDecompose: (force?: boolean) => Promise<void>;
   readonly onMutate: (mutation: TaskMutation) => Promise<void>;
@@ -33,6 +35,7 @@ const ROLES: readonly TaskNodeRole[] = [
 export function TasksPlanTab({
   plan,
   theme = 'light',
+  language = 'zh-CN',
   busy,
   onDecompose,
   onMutate,
@@ -78,16 +81,24 @@ export function TasksPlanTab({
       taskId: task.id,
       parts: [
         {
-          title: `${task.title} · Part A (核心逻辑)`,
-          description: `${task.description} — 核心接口与实现`,
+          title: t(
+            language,
+            `${task.title} · Part A (核心逻辑)`,
+            `${task.title} · Part A (Core Logic)`,
+          ),
+          description: `${task.description} — ${t(language, '核心接口与实现', 'Core contracts & implementation')}`,
           role: task.role,
           assignedKernel: task.assignedKernel,
           fileScope: [baseScope],
           acceptanceChecks: task.acceptanceChecks,
         },
         {
-          title: `${task.title} · Part B (边界与测试)`,
-          description: `${task.description} — 边界校验与单元测试`,
+          title: t(
+            language,
+            `${task.title} · Part B (边界与测试)`,
+            `${task.title} · Part B (Boundaries & Tests)`,
+          ),
+          description: `${task.description} — ${t(language, '边界校验与单元测试', 'Edge validation & unit tests')}`,
           role: 'tester',
           assignedKernel:
             task.assignedKernel === 'codex' ? 'claude-code' : 'codex',
@@ -99,21 +110,30 @@ export function TasksPlanTab({
   };
 
   const tasks = plan?.tasks ?? [];
-  const waves = Array.from(new Set(tasks.map(t => t.waveIndex))).sort(
+  const waves = Array.from(new Set(tasks.map(tItem => tItem.waveIndex))).sort(
     (a, b) => a - b,
   );
   const hasPausedOrFailed = tasks.some(
-    t => t.status === 'failed' || t.status === 'paused',
+    tItem => tItem.status === 'failed' || tItem.status === 'paused',
   );
 
   return (
     <div className="sd-pane">
       <div className="sd-pane-head">
         <div className="sd-pane-title-group">
-          <h3>任务拆解与多内核编排</h3>
+          <h3>
+            {t(
+              language,
+              '任务拆解与多内核编排',
+              'Task Decomposition & Multi-Kernel Orchestration',
+            )}
+          </h3>
           <p>
-            为每个子任务指派文件域 Scope 与原生 Agent 内核，在独立 Git Worktree
-            按波次并行执行。
+            {t(
+              language,
+              '为每个子任务指派文件域 Scope 与原生 Agent 内核，在独立 Git Worktree 按波次并行执行。',
+              'Assign disjoint file scopes and specialist harnesses per slice, executing by topological wave in isolated git worktrees.',
+            )}
           </p>
         </div>
 
@@ -125,7 +145,11 @@ export function TasksPlanTab({
             onClick={() => void onDecompose(Boolean(plan))}
           >
             <CdsIcon name="ArrowClockwise" size="xs" />
-            <span>{plan ? '重新拆解' : '智能拆解'}</span>
+            <span>
+              {plan
+                ? t(language, '重新拆解', 'Re-decompose')
+                : t(language, '智能拆解', 'Decompose Plan')}
+            </span>
           </button>
           <button
             type="button"
@@ -134,7 +158,7 @@ export function TasksPlanTab({
             onClick={() => setShowAddForm(prev => !prev)}
           >
             <CdsIcon name="Add" size="xs" />
-            <span>新增子任务</span>
+            <span>{t(language, '新增子任务', 'Add Task')}</span>
           </button>
           {hasPausedOrFailed ? (
             <button
@@ -144,7 +168,7 @@ export function TasksPlanTab({
               onClick={() => void onExecute({resumeOnly: true})}
             >
               <CdsIcon name="Play" size="xs" />
-              <span>断点续跑</span>
+              <span>{t(language, '断点续跑', 'Resume')}</span>
             </button>
           ) : null}
           <button
@@ -154,7 +178,7 @@ export function TasksPlanTab({
             onClick={() => void onExecute({resumeOnly: false})}
           >
             <CdsIcon name="Play" size="xs" />
-            <span>并行启动全部波次</span>
+            <span>{t(language, '并行启动全部波次', 'Run All Waves')}</span>
           </button>
         </div>
       </div>
@@ -162,13 +186,13 @@ export function TasksPlanTab({
       {showAddForm ? (
         <div className="sd-card">
           <div className="sd-card-head">
-            <span>新增 WBS 子任务</span>
+            <span>{t(language, '新增 WBS 子任务', 'Add Task Slice')}</span>
             <button
               type="button"
               className="sd-btn"
               onClick={() => setShowAddForm(false)}
             >
-              取消
+              {t(language, '取消', 'Cancel')}
             </button>
           </div>
           <div
@@ -187,14 +211,18 @@ export function TasksPlanTab({
                 className="sd-input"
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
-                placeholder="子任务标题"
+                placeholder={t(language, '子任务标题', 'Task title')}
               />
               <input
                 type="text"
                 className="sd-input"
                 value={newScope}
                 onChange={e => setNewScope(e.target.value)}
-                placeholder="文件域 Scope (逗号分隔)"
+                placeholder={t(
+                  language,
+                  '文件域 Scope (逗号分隔)',
+                  'File scope globs (comma-separated)',
+                )}
               />
               <select
                 className="sd-select"
@@ -203,7 +231,7 @@ export function TasksPlanTab({
               >
                 {ROLES.map(r => (
                   <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
+                    {roleLabel(r, language)}
                   </option>
                 ))}
               </select>
@@ -214,7 +242,7 @@ export function TasksPlanTab({
               >
                 {ALL_KERNELS.map(k => (
                   <option key={k} value={k}>
-                    {kernelLabel(k)}
+                    {kernelLabel(k, language)}
                   </option>
                 ))}
               </select>
@@ -224,7 +252,11 @@ export function TasksPlanTab({
               className="sd-input"
               value={newDesc}
               onChange={e => setNewDesc(e.target.value)}
-              placeholder="任务描述与验收边界…"
+              placeholder={t(
+                language,
+                '任务描述与验收边界…',
+                'Implementation boundaries & acceptance checks…',
+              )}
             />
             <div style={{display: 'flex', justifyContent: 'flex-end'}}>
               <button
@@ -233,7 +265,7 @@ export function TasksPlanTab({
                 disabled={busy || !newTitle.trim()}
                 onClick={() => void handleAddTask()}
               >
-                加入计划
+                {t(language, '加入计划', 'Add to Plan')}
               </button>
             </div>
           </div>
@@ -242,15 +274,25 @@ export function TasksPlanTab({
 
       {tasks.length === 0 ? (
         <p className="mp-inspector-empty">
-          尚未生成任务计划。请点击「智能拆解」或在聊天中执行 `/decompose`。
+          {t(
+            language,
+            '尚未生成任务计划。请点击「智能拆解」或在聊天中执行 `/decompose`。',
+            'No task plan yet. Lock the Design Doc and click "Decompose Plan" or type `/decompose`.',
+          )}
         </p>
       ) : (
         waves.map(wave => {
-          const waveTasks = tasks.filter(t => t.waveIndex === wave);
+          const waveTasks = tasks.filter(tItem => tItem.waveIndex === wave);
           return (
             <div key={wave} className="sd-card">
               <div className="sd-card-head">
-                <span>Wave {wave + 1} · 并行波次</span>
+                <span>
+                  {t(
+                    language,
+                    `Wave ${wave + 1} · 并行波次`,
+                    `Wave ${wave + 1} · Parallel Execution`,
+                  )}
+                </span>
                 <span className="sd-pill">{waveTasks.length} tasks</span>
               </div>
 
@@ -285,7 +327,7 @@ export function TasksPlanTab({
                             {task.status}
                           </span>
                           <span className="sd-pill">
-                            {ROLE_LABELS[task.role]}
+                            {roleLabel(task.role, language)}
                           </span>
                         </div>
 
@@ -297,7 +339,11 @@ export function TasksPlanTab({
                           />
                           <label className="settings-select sd-compact-select">
                             <select
-                              aria-label={`选择 ${task.title} 的原生内核`}
+                              aria-label={t(
+                                language,
+                                `选择 ${task.title} 的原生内核`,
+                                `Select kernel for ${task.title}`,
+                              )}
                               disabled={busy}
                               value={task.assignedKernel}
                               onChange={e =>
@@ -310,7 +356,7 @@ export function TasksPlanTab({
                             >
                               {ALL_KERNELS.map(k => (
                                 <option key={k} value={k}>
-                                  {kernelLabel(k)}
+                                  {kernelLabel(k, language)}
                                 </option>
                               ))}
                             </select>
@@ -323,7 +369,7 @@ export function TasksPlanTab({
                             disabled={busy}
                             onClick={() => void handleSplitTask(task)}
                           >
-                            拆分
+                            {t(language, '拆分', 'Split')}
                           </button>
                           <button
                             type="button"
@@ -336,7 +382,7 @@ export function TasksPlanTab({
                               })
                             }
                           >
-                            移除
+                            {t(language, '移除', 'Remove')}
                           </button>
                         </div>
                       </div>

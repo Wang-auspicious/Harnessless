@@ -6,6 +6,11 @@
 import {randomUUID} from 'node:crypto';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {
+  discoverLocalClis,
+  invokeLocalCli,
+  type LocalCliId,
+} from './local-cli-discovery.ts';
 import type {
   AgentBindingKind,
   AgentPersonaRecord,
@@ -1113,9 +1118,12 @@ export class ModelGatewayEngine {
       const modelId = nullableStr(r, 'model_id');
       const routingGroupId = nullableStr(r, 'routing_group_id');
       const harnessId = nullableStr(r, 'harness_id') as KernelId | null;
+      const roleKey = str(r, 'role_key') as AgentRoleKey;
 
       let resolvedModelLabel = '本地规则引擎 (未配置密钥)';
-      if (bindingKind === 'cli_harness' && harnessId) {
+      if (roleKey === 'human_teammate') {
+        resolvedModelLabel = 'Human Teammate';
+      } else if (bindingKind === 'cli_harness' && harnessId) {
         resolvedModelLabel = `CLI: ${harnessId}`;
       } else if (bindingKind === 'routing_group' && routingGroupId) {
         const g = groups.get(routingGroupId);
@@ -1215,6 +1223,100 @@ export class ModelGatewayEngine {
       );
     this.publish({type: 'v4.gateway.updated', scope: 'agents'});
     return this.listAgents().find(a => a.id === agentId)!;
+  }
+
+  createAgentPersona(input: {
+    readonly displayName: string;
+    readonly handle?: string;
+    readonly roleKey?: AgentRoleKey;
+    readonly avatarKey?: string;
+    readonly accentColor?: string;
+    readonly bindingKind?: AgentBindingKind;
+    readonly providerId?: string | null;
+    readonly modelId?: string | null;
+    readonly routingGroupId?: string | null;
+    readonly harnessId?: KernelId | null;
+    readonly systemPrompt?: string;
+  }): AgentPersonaRecord {
+    const displayName = input.displayName.trim();
+    if (!displayName) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'displayName is required to create a team member or agent persona',
+        400,
+      );
+    }
+    const existing = this.listAgents();
+    const rawSlug = (input.handle || displayName)
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    let handle = rawSlug.slice(0, 28) || `member-${randomUUID().slice(0, 4)}`;
+    if (existing.some(a => a.handle.toLowerCase() === handle.toLowerCase())) {
+      handle = `${handle.slice(0, 22)}-${randomUUID().slice(0, 4)}`;
+    }
+    const roleKey: AgentRoleKey = input.roleKey ?? 'custom';
+    const isHuman = roleKey === 'human_teammate';
+    const id = `${isHuman ? 'member' : 'agent'}-${randomUUID().slice(0, 8)}`;
+    const bindingKind: AgentBindingKind = isHuman
+      ? 'provider_model'
+      : (input.bindingKind ??
+        (input.harnessId ? 'cli_harness' : 'routing_group'));
+    const avatarKey =
+      input.avatarKey?.trim() ||
+      (isHuman
+        ? 'human'
+        : input.harnessId || input.providerId || 'claude-code');
+    const accentColor = input.accentColor?.trim() || '#141413';
+    const now = nowIso();
+
+    this.db
+      .prepare(
+        `INSERT INTO v4_agent_roster
+         (id, display_name, handle, role_key, avatar_key, accent_color, binding_kind,
+          provider_id, model_id, routing_group_id, harness_id, system_prompt, enabled, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      )
+      .run(
+        id,
+        displayName,
+        handle,
+        roleKey,
+        avatarKey,
+        accentColor,
+        bindingKind,
+        isHuman ? null : (input.providerId ?? null),
+        isHuman ? null : (input.modelId ?? null),
+        isHuman
+          ? null
+          : (input.routingGroupId ??
+              (bindingKind === 'routing_group' ? 'grp-reasoning' : null)),
+        isHuman ? null : (input.harnessId ?? null),
+        input.systemPrompt?.trim() ||
+          (isHuman
+            ? `${displayName} collaborates with teammates and agents in the timeline.`
+            : `Specialized ${displayName} persona running independently in the workspace.`),
+        now,
+      );
+    this.publish({type: 'v4.gateway.updated', scope: 'agents'});
+    return this.listAgents().find(a => a.id === id)!;
+  }
+
+  deleteAgentPersona(agentId: string): void {
+    if (agentId === 'agent-coordinator') {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Cannot remove the primary Lead Orchestrator persona',
+        403,
+      );
+    }
+    const existing = this.listAgents().find(a => a.id === agentId);
+    if (!existing) {
+      throw new ForgeError('NOT_FOUND', `Agent "${agentId}" not found`, 404);
+    }
+    this.db.prepare('DELETE FROM v4_agent_roster WHERE id = ?').run(agentId);
+    this.publish({type: 'v4.gateway.updated', scope: 'agents'});
   }
 
   listConnectors(): ExternalConnectorRecord[] {
@@ -1387,38 +1489,44 @@ export class ModelGatewayEngine {
     const {maskedText, tokenMap} = applyPrivacyMask(input.userPrompt, privacy);
     const systemPrompt = input.systemPrompt || agent.systemPrompt;
 
-    // 1. Try local CLI harness if bound and allowed
+    // Live local CLI invocation is enabled by default in real runtime; unit tests
+    // under `node --test` or FORGEOPS_OFFLINE_DETERMINISTIC=1 stay fast & offline.
+    const isTestRunner =
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']) ||
+      process.argv.includes('--test');
+    const allowLiveCli = input.allowCli ?? !isTestRunner;
+
+    // 1. Try explicit local CLI harness binding first
     if (
+      allowLiveCli &&
       agent.bindingKind === 'cli_harness' &&
-      agent.harnessId &&
-      input.allowCli
+      agent.harnessId
     ) {
-      const cliCmd =
-        agent.harnessId === 'claude-code'
-          ? 'claude'
-          : agent.harnessId === 'gemini-cli'
-            ? 'gemini'
-            : agent.harnessId;
-      const resolved = this.runner.resolveExecutable(cliCmd);
-      if (resolved) {
-        try {
-          const res = await this.runner.run({
-            executable: cliCmd,
-            args:
-              cliCmd === 'codex' ? ['exec', maskedText] : ['-p', maskedText],
-            cwd: process.cwd(),
-            timeoutMs: 20_000,
-          });
-          if (!res.timedOut && res.exitCode === 0 && res.stdout.trim()) {
-            return {
-              mode: 'live-cli',
-              modelLabel: `CLI: ${agent.harnessId}`,
-              providerName: agent.harnessId,
-              text: restorePrivacyMask(res.stdout.trim(), tokenMap),
-            };
-          }
-        } catch {
-          // Fall through cleanly to API failover or deterministic fallback.
+      const cliIdMap: Partial<Record<string, LocalCliId>> = {
+        agy: 'agy',
+        codex: 'codex',
+        pi: 'pi',
+        'claude-code': 'claude',
+        'gemini-cli': 'gemini',
+        opencode: 'opencode',
+      };
+      const mappedCli = cliIdMap[agent.harnessId];
+      if (mappedCli) {
+        const cliRes = await invokeLocalCli({
+          cliId: mappedCli,
+          model: agent.modelId ?? undefined,
+          systemPrompt,
+          userPrompt: maskedText,
+          timeoutMs: 65_000,
+        });
+        if (cliRes.ok && cliRes.text) {
+          return {
+            mode: 'live-cli',
+            modelLabel: `${cliRes.cliId} / ${cliRes.model}`,
+            providerName: cliRes.cliId,
+            text: restorePrivacyMask(cliRes.text, tokenMap),
+          };
         }
       }
     }
@@ -1471,9 +1579,59 @@ export class ModelGatewayEngine {
       }
     }
 
+    // 3. Zero-config auto-fallback to detected official local CLIs (Orca standard):
+    // Prefer fast/flash native models: agy (gemini-4-hydrogen-low), codex (gpt-5.6-terra),
+    // pi (magpie/auto/deepseek-v4.1-flash). Never auto-invoke claude unless explicitly bound.
+    if (allowLiveCli) {
+      const detected = discoverLocalClis().clis.filter(
+        c => c.available && c.supportsHeadlessPrint && c.id !== 'claude',
+      );
+      const roleOrder: readonly {cli: LocalCliId; model: string}[] =
+        agent.roleKey === 'architect' || agent.roleKey === 'reviewer'
+          ? [
+              {cli: 'codex', model: 'gpt-5.6-terra'},
+              {cli: 'agy', model: 'gemini-4-hydrogen-low'},
+              {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
+            ]
+          : agent.roleKey === 'engineer'
+            ? [
+                {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
+                {cli: 'codex', model: 'gpt-5.6-terra'},
+                {cli: 'agy', model: 'gemini-4-hydrogen-low'},
+              ]
+            : [
+                {cli: 'agy', model: 'gemini-4-hydrogen-low'},
+                {cli: 'codex', model: 'gpt-5.6-terra'},
+                {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
+              ];
+
+      for (const pref of roleOrder) {
+        const hit = detected.find(c => c.id === pref.cli);
+        if (!hit) continue;
+        const cliRes = await invokeLocalCli({
+          cliId: pref.cli,
+          model: pref.model,
+          systemPrompt,
+          userPrompt: maskedText,
+          timeoutMs: 65_000,
+        });
+        if (cliRes.ok && cliRes.text) {
+          return {
+            mode: 'live-cli',
+            modelLabel: `${cliRes.cliId} / ${cliRes.model}`,
+            providerName: cliRes.cliId,
+            text: restorePrivacyMask(cliRes.text, tokenMap),
+          };
+        }
+        if (cliRes.stderr) {
+          lastError = `${pref.cli}: ${cliRes.stderr.slice(0, 160)}`;
+        }
+      }
+    }
+
     return {
       mode: 'local-deterministic',
-      modelLabel: '本地规则引擎 (未配置外部密钥)',
+      modelLabel: '本地规则引擎 (未检测到可用 CLI 或密钥)',
       providerName: null,
       text: null,
       error: lastError,

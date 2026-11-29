@@ -4,6 +4,9 @@
  */
 
 import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {describe, it} from 'node:test';
 import {
   buildRehydrationCapsule,
@@ -14,7 +17,20 @@ import {
   rankAttentionQueue,
   spliceGhostNode,
 } from '../src/core/index.ts';
+import {
+  analyzeTestQualityInDiff,
+  detectImportCycles,
+  detectProtectedConfigEdits,
+  detectSuppressionDirectivesInDiff,
+} from '../src/core/static-gates.ts';
+import {
+  decomposeSpecToTasks,
+  detectRepoStack,
+  validateTaskGraph,
+} from '../src/core/task-decomposer.ts';
+import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
 import {parseFailClosedAuditJson} from '../src/shared/validation.ts';
+import type {SpecIRContract} from '../src/shared/v4-types.ts';
 import {ForgeStore} from '../src/store/database.ts';
 
 describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
@@ -200,6 +216,355 @@ describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
         new Map([[hub.id, coldCapsule.retentionScore]]),
       );
       assert.equal(ranked.length, 1);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('enforces same-wave fileScope mutual exclusion and generates multi-language Wave 0/1/2 plans', () => {
+    const baseSpec: SpecIRContract = {
+      specId: 'spec-multilang-1',
+      term: 1,
+      status: 'committed',
+      goals: ['Build multi-language service'],
+      nonGoals: ['No unsafe config bypass'],
+      kanoSummary: [],
+      ubiquitousTerms: ['VaultStream', 'GraphRenderer'],
+      modules: [
+        {
+          moduleId: 'mod-1',
+          boardNodeId: 'n-1',
+          title: 'Crypto Stream Core',
+          ownerPrincipalIds: ['engineer'],
+          boundaryPseudocode: 'encryptStream() -> void',
+          allowedPaths: ['internal/crypto/**'],
+          verificationChecks: ['CGO_ENABLED=0 go test ./...'],
+        },
+        {
+          moduleId: 'mod-2',
+          boardNodeId: 'n-2',
+          title: 'Canvas UI Viewer',
+          ownerPrincipalIds: ['designer'],
+          boundaryPseudocode: 'renderCanvas() -> JSX',
+          allowedPaths: ['frontend/src/features/canvas/**'],
+          verificationChecks: ['npm test'],
+        },
+      ],
+      settledDecisions: [],
+      openPins: [],
+      uiStateTransitions: [
+        {
+          viewName: 'Canvas',
+          state: 'ready',
+          trigger: 'data loaded',
+          expectedBehavior: 'render nodes cleanly',
+        },
+      ],
+      revision: 1,
+    };
+
+    assert.equal(detectRepoStack(null, baseSpec), 'go-react-fullstack');
+    const goOnlySpec: SpecIRContract = {
+      ...baseSpec,
+      modules: [baseSpec.modules[0]!],
+      uiStateTransitions: undefined,
+    };
+    assert.equal(detectRepoStack(null, goOnlySpec), 'go');
+
+    const pySpec: SpecIRContract = {
+      ...baseSpec,
+      modules: [
+        {
+          ...baseSpec.modules[0]!,
+          allowedPaths: ['src/worker/runner.py'],
+        },
+      ],
+      uiStateTransitions: undefined,
+    };
+    assert.equal(detectRepoStack(null, pySpec), 'python');
+
+    const nowIso = new Date().toISOString();
+    const kernels = [
+      {
+        kernelId: 'claude-code' as const,
+        displayName: 'Claude Code',
+        command: 'claude',
+        installed: true,
+        version: '1.0.0',
+        binaryPath: null,
+        defaultRoles: ['architect', 'reviewer'] as const,
+        status: 'ready' as const,
+        lastCheckedAt: nowIso,
+      },
+      {
+        kernelId: 'codex' as const,
+        displayName: 'Codex',
+        command: 'codex',
+        installed: true,
+        version: '1.0.0',
+        binaryPath: null,
+        defaultRoles: ['coder'] as const,
+        status: 'ready' as const,
+        lastCheckedAt: nowIso,
+      },
+      {
+        kernelId: 'gemini-cli' as const,
+        displayName: 'Gemini CLI',
+        command: 'gemini',
+        installed: true,
+        version: '1.0.0',
+        binaryPath: null,
+        defaultRoles: ['tester'] as const,
+        status: 'ready' as const,
+        lastCheckedAt: nowIso,
+      },
+    ];
+
+    const goTasks = decomposeSpecToTasks({
+      planId: 'plan-go',
+      specIR: goOnlySpec,
+      availableKernels: kernels,
+    });
+    const wave0Go = goTasks.find(t => t.waveIndex === 0)!;
+    assert.ok(wave0Go.fileScope.includes('internal/contracts/contracts.go'));
+    assert.ok(wave0Go.acceptanceChecks.some(c => c.includes('go build')));
+
+    const fullstackTasks = decomposeSpecToTasks({
+      planId: 'plan-fs',
+      specIR: baseSpec,
+      availableKernels: kernels,
+    });
+    const wave0Fs = fullstackTasks.find(t => t.waveIndex === 0)!;
+    assert.ok(
+      wave0Fs.fileScope.includes('frontend/src/styles/design-tokens.css'),
+    );
+
+    const overlapValidation = validateTaskGraph([
+      {
+        ...wave0Go,
+        id: 't1',
+        waveIndex: 1,
+        dependsOn: [],
+        fileScope: ['src/shared/auth.ts'],
+      },
+      {
+        ...wave0Go,
+        id: 't2',
+        waveIndex: 1,
+        dependsOn: [],
+        fileScope: ['src/shared/**'],
+      },
+    ]);
+    assert.equal(overlapValidation.valid, false);
+    assert.ok(
+      overlapValidation.errors.some(e => e.includes('fileScope overlap')),
+    );
+  });
+
+  it('blocks suppression directives, protected config edits, hollow tests, and circular imports via static-gates', () => {
+    const tsIg = '@' + 'ts-ignore';
+    const asAny = 'const x = (val ' + 'as any).foo;';
+    const esDis = '// eslint-' + 'disable-next-line';
+    const goNoLint = 'x := 1 // ' + 'nolint';
+    const pyNoqa = 'x = 1 # ' + 'noqa';
+
+    const dirtyPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,2 +1,6 @@',
+      `+// ${tsIg}`,
+      `+${asAny}`,
+      `+${esDis}`,
+      'diff --git a/pkg/main.go b/pkg/main.go',
+      '+++ b/pkg/main.go',
+      '@@ -1,1 +1,2 @@',
+      `+${goNoLint}`,
+      'diff --git a/app/mod.py b/app/mod.py',
+      '+++ b/app/mod.py',
+      '@@ -1,1 +1,2 @@',
+      `+${pyNoqa}`,
+    ].join('\n');
+
+    const supRes = detectSuppressionDirectivesInDiff(dirtyPatch);
+    assert.equal(supRes.blocked, true);
+    assert.equal(supRes.findings.length, 5);
+
+    const cleanPatch = [
+      'diff --git a/src/app.ts b/src/app.ts',
+      '+++ b/src/app.ts',
+      '@@ -1,1 +1,2 @@',
+      '+export const version = 2;',
+    ].join('\n');
+    assert.equal(detectSuppressionDirectivesInDiff(cleanPatch).blocked, false);
+
+    const cfgPatch = [
+      'diff --git a/tsconfig.json b/tsconfig.json',
+      '+++ b/tsconfig.json',
+      '@@ -1,2 +1,2 @@',
+      '-"strict": true',
+      '+"strict": false',
+    ].join('\n');
+    assert.equal(detectProtectedConfigEdits(cfgPatch, 'worker').blocked, true);
+    assert.equal(
+      detectProtectedConfigEdits(cfgPatch, 'infra_steward').blocked,
+      false,
+    );
+
+    const hollowTests = [
+      'diff --git a/tests/app.test.ts b/tests/app.test.ts',
+      '+++ b/tests/app.test.ts',
+      '@@ -1,1 +1,6 @@',
+      '+it("works", () => { console.log(1); });',
+      '+it("still works", () => { expect(1).toBe(1); });',
+    ].join('\n');
+    assert.equal(analyzeTestQualityInDiff(hollowTests).passed, false);
+
+    const solidTests = [
+      'diff --git a/tests/app.test.ts b/tests/app.test.ts',
+      '+++ b/tests/app.test.ts',
+      '@@ -1,1 +1,6 @@',
+      '+it("accepts valid input", () => { assert.equal(parse("ok"), 1); });',
+      '+it("rejects malformed input", () => { assert.throws(() => parse("bad"), /invalid/); });',
+    ].join('\n');
+    assert.equal(analyzeTestQualityInDiff(solidTests).passed, true);
+
+    const tmpWs = mkdtempSync(join(tmpdir(), 'forgeops-cycle-'));
+    try {
+      mkdirSync(join(tmpWs, 'src'), {recursive: true});
+      writeFileSync(
+        join(tmpWs, 'src', 'a.ts'),
+        "import {b} from './b.ts';\nexport const a = b + 1;\n",
+      );
+      writeFileSync(
+        join(tmpWs, 'src', 'b.ts'),
+        "import {a} from './a.ts';\nexport const b = a + 1;\n",
+      );
+      const cyclic = detectImportCycles(tmpWs);
+      assert.equal(cyclic.hasCycles, true);
+      assert.ok(
+        cyclic.cycles.some(c => c.includes('a.ts') && c.includes('b.ts')),
+      );
+
+      // Type-only back edge must not trigger runtime cycle
+      writeFileSync(
+        join(tmpWs, 'src', 'b.ts'),
+        "import type {Foo} from './a.ts';\nexport const b = 2;\n",
+      );
+      const acyclic = detectImportCycles(tmpWs);
+      assert.equal(acyclic.hasCycles, false);
+    } finally {
+      rmSync(tmpWs, {recursive: true, force: true});
+    }
+  });
+
+  it('prunes rolled-back observations and recent facts while preserving constitutional and pre-checkpoint beliefs', async () => {
+    const store = new ForgeStore(':memory:');
+    try {
+      const hub = store.createHub({
+        name: 'Prune Hub',
+        rootPath: '/tmp/prune-hub',
+        description: 'Prune test hub',
+        permissionTier: 'turbo',
+      });
+      const hindsight = new HindsightEngine(store);
+
+      store.memory.upsertObservation({
+        id: 'mobs-pre-cp',
+        hubId: hub.id,
+        executionMode: 'live',
+        subjectKey: 'arch.baseline',
+        title: 'Pre-checkpoint baseline',
+        statement: 'Baseline belief recorded before checkpoint.',
+        ftsTokens: 'arch baseline checkpoint',
+        beliefStatus: 'active',
+        authorityTier: 'L1_observed',
+        history: [],
+        supportingFactIds: [],
+        contradictingFactIds: [],
+        entityIds: [],
+        pathAnchors: ['src/core.ts'],
+        stabilityHours: 24,
+      });
+
+      await new Promise(resolve => setTimeout(resolve, 25));
+      const checkpointIso = new Date().toISOString();
+      await new Promise(resolve => setTimeout(resolve, 25));
+
+      store.memory.upsertObservation({
+        id: 'mobs-post-cp',
+        hubId: hub.id,
+        executionMode: 'live',
+        subjectKey: 'impl.flawed',
+        title: 'Flawed post-checkpoint attempt',
+        statement: 'Assumed unsafe global cache after checkpoint.',
+        ftsTokens: 'impl flawed unsafe cache',
+        beliefStatus: 'active',
+        authorityTier: 'L1_observed',
+        history: [],
+        supportingFactIds: [],
+        contradictingFactIds: [],
+        entityIds: [],
+        pathAnchors: ['src/cache.ts'],
+        stabilityHours: 4,
+      });
+
+      store.memory.upsertObservation({
+        id: 'mobs-const',
+        hubId: hub.id,
+        executionMode: 'live',
+        subjectKey: 'constitution.rule',
+        title: 'Constitutional invariant',
+        statement: 'Never disable strict TypeScript.',
+        ftsTokens: 'constitution invariant strict typescript',
+        beliefStatus: 'active',
+        authorityTier: 'L3_locked',
+        history: [],
+        supportingFactIds: [],
+        contradictingFactIds: [],
+        entityIds: [],
+        pathAnchors: ['tsconfig.json'],
+        stabilityHours: 999,
+      });
+
+      hindsight.retain({
+        hubId: hub.id,
+        executionMode: 'live',
+        sourceType: 'manual_note',
+        authorityTier: 'L1_observed',
+        rawText: 'Temporary post-checkpoint fact about failed cache rollout.',
+        occurredAt: new Date().toISOString(),
+        structuredFacts: [
+          {
+            kind: 'experience',
+            subjectKey: 'cache.rollout',
+            claim: 'Failed cache rollout after checkpoint',
+            confidence: 0.7,
+          },
+        ],
+      });
+
+      const pruned = hindsight.pruneRolledBackObservations({
+        hubId: hub.id,
+        executionMode: 'live',
+        afterIso: checkpointIso,
+        reason: 'Phase-barrier rewind test',
+      });
+      assert.equal(pruned.retiredObservations, 1);
+      assert.ok(pruned.invalidatedFacts >= 1);
+
+      const allObs = store.memory.listObservations(hub.id, 'live', true);
+      assert.equal(
+        allObs.find(o => o.id === 'mobs-pre-cp')?.beliefStatus,
+        'active',
+      );
+      assert.equal(
+        allObs.find(o => o.id === 'mobs-post-cp')?.beliefStatus,
+        'retired',
+      );
+      assert.equal(
+        allObs.find(o => o.id === 'mobs-const')?.beliefStatus,
+        'active',
+      );
     } finally {
       store.close();
     }
