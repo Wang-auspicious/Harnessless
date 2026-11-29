@@ -1,0 +1,95 @@
+{
+  "说明": "评价侧答题卡不随公开需求交付给模型。分批澄清以及增量需求另记。",
+  "指纹": [
+    {
+      "项目": "vaultstream",
+      "用途": "公开",
+      "文件": "01_INITIAL_INTENT.md",
+      "SHA256": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5"
+    },
+    {
+      "项目": "vaultstream",
+      "用途": "公开",
+      "文件": "03_PUBLIC_SURFACE_CONTRACT.md",
+      "SHA256": "1333b6d5613d0c624c0106f77bb97fd48a1ee1721fdd445f5d56b9ef121be3e9"
+    },
+    {
+      "项目": "vaultstream",
+      "用途": "公开",
+      "文件": "04_DEPENDENCY_AND_ENV_MANIFEST.json",
+      "SHA256": "cd3ae9b6512312c9dfe699b2809577c878ce98466a118ca55a82a3792b39abb3"
+    },
+    {
+      "项目": "vaultstream",
+      "用途": "公开",
+      "文件": "05_PUBLIC_SMOKE_CHECK.py",
+      "SHA256": "93f7bf00af8befdcbf9b2a6b364407d5c2c91523b6b7da3418ee43aafa37eb29"
+    },
+    {
+      "项目": "vaultstream",
+      "用途": "评价侧",
+      "文件": "02_STAKEHOLDER_ORACLE.yaml",
+      "SHA256": "ce7fcd4eb90859886b9d5c4679e598b4850f1d43d06101a50e9043871e7a8e7c"
+    },
+    {
+      "项目": "shortmark",
+      "用途": "公开",
+      "文件": "01_INITIAL_INTENT.md",
+      "SHA256": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36"
+    },
+    {
+      "项目": "shortmark",
+      "用途": "公开",
+      "文件": "03_PUBLIC_SURFACE_CONTRACT.md",
+      "SHA256": "6512bcda8aeb4d8ba80f8fb8682bf3a9b0a89ad5fd30383c51bcd6f3e6ab9958"
+    },
+    {
+      "项目": "shortmark",
+      "用途": "公开",
+      "文件": "04_DEPENDENCY_AND_ENV_MANIFEST.json",
+      "SHA256": "b249364205291794b372d30f2cc01f9384db929eb1df6329c9844bfe41c6132c"
+    },
+    {
+      "项目": "shortmark",
+      "用途": "公开",
+      "文件": "05_PUBLIC_SMOKE_CHECK.py",
+      "SHA256": "12cc99efba408c2dfcf8901c9a7d72c0f1c71ffd3a2d196135a82a86c237449a"
+    },
+    {
+      "项目": "shortmark",
+      "用途": "评价侧",
+      "文件": "02_STAKEHOLDER_ORACLE.yaml",
+      "SHA256": "6ca21a8e5cfe9ef07e6cd7607005452c729ee7839ecc9a6a5177e3778ebe2570"
+    },
+    {
+      "项目": "graphlens",
+      "用途": "公开",
+      "文件": "01_INITIAL_INTENT.md",
+      "SHA256": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a"
+    },
+    {
+      "项目": "graphlens",
+      "用途": "公开",
+      "文件": "03_PUBLIC_SURFACE_CONTRACT.md",
+      "SHA256": "b6463c4817d26a4e3fa6f5943bcfa84fbb65cbcfee03f48c5cf2f4769b19b3a9"
+    },
+    {
+      "项目": "graphlens",
+      "用途": "公开",
+      "文件": "04_DEPENDENCY_AND_ENV_MANIFEST.json",
+      "SHA256": "75dac4939e59d6a45e2de4eb1a7b24f345b76e04673005c9bcbec29ffd980c31"
+    },
+    {
+      "项目": "graphlens",
+      "用途": "公开",
+      "文件": "05_PUBLIC_SMOKE_CHECK.mjs",
+      "SHA256": "887993045ff01323f847e2a6d1554ba47f0cd98f64b5a907f34f0e6c2fce96b7"
+    },
+    {
+      "项目": "graphlens",
+      "用途": "评价侧",
+      "文件": "02_STAKEHOLDER_ORACLE.yaml",
+      "SHA256": "7a6806b6a72c3649b9cb8df4cd15448639bb131a44f41392f3b0682b232928d9"
+    }
+  ]
+}
