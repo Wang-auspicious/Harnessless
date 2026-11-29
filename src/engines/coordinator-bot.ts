@@ -219,8 +219,8 @@ export class CoordinatorBot {
     if (!goal || (request.kind === 'write' && !validFileScope(request.paths))) {
       notice(
         isEn
-          ? 'Use `/delegate goal` for read-only analysis or `/delegate-edit path1,path2 -- goal` for a scoped change.'
-          : '只读分析使用 `/delegate 目标`，限定文件的修改使用 `/delegate-edit 路径1,路径2 -- 目标`。',
+          ? 'Use `/delegate goal` for read-only analysis or `/delegate-edit path1,path2 -- goal` for a scoped change. To retry a missing npm dependency from the local cache, add `--npm-offline` before the paths.'
+          : '只读分析使用 `/delegate 目标`，限定修改使用 `/delegate-edit 路径1,路径2 -- 目标`。在路径前加 `--npm-offline`，可以在缺少 npm 依赖时用本机缓存准备并重验。',
       );
       return 0;
     }
@@ -290,6 +290,7 @@ export class CoordinatorBot {
                 context,
                 isEn,
                 allowCli,
+                retryWithOfflineNpm: request.retryWithOfflineNpm,
                 record: (en, zh) => {
                   collab.postAgentNotice(session.id, {
                     channelId: post.channelId,

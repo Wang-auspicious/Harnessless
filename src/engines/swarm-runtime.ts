@@ -437,6 +437,51 @@ export class SwarmRuntime {
       .run(nowIso(), threadId);
   }
 
+  recoverInterruptedThreads(): void {
+    this.store.atomic(() => {
+      const interrupted = this.db
+        .prepare(
+          `SELECT thread.thread_id, thread.root_post_id, thread.session_id, post.attachments_json
+         FROM v4_swarm_threads thread
+         JOIN v4_swarm_dispatch_sources source ON source.thread_id = thread.thread_id
+         LEFT JOIN v4_collab_posts post ON post.id = thread.root_post_id
+         WHERE thread.status IN ('queued', 'running')`,
+        )
+        .all() as SqlRow[];
+      const fail = this.db.prepare(
+        "UPDATE v4_swarm_threads SET status = 'failed', summary = ?, updated_at = ? WHERE thread_id = ?",
+      );
+      for (const row of interrupted) {
+        const threadId = str(row, 'thread_id');
+        const session = this.store.v4.getSessionOrThrow(str(row, 'session_id'));
+        const summary = /[\u4e00-\u9fff]/.test(session.title)
+          ? '上一次运行中断。已保留工作树与历史，可以重新派工。'
+          : 'The previous run was interrupted. Its worktree and history are available. Dispatch again to retry.';
+        const attachments = parseJson<PostAttachment[]>(
+          str(row, 'attachments_json'),
+          [],
+        ).map(attachment =>
+          attachment.swarmThreadId === threadId
+            ? {...attachment, swarmStatus: 'failed' as const, subtitle: summary}
+            : attachment,
+        );
+        fail.run(summary, nowIso(), threadId);
+        this.updateRootPost(str(row, 'root_post_id'), summary, attachments);
+        this.releaseThreadLeases(threadId);
+      }
+      this.db
+        .prepare(
+          `UPDATE v4_file_leases SET status = 'released', released_at = ?
+         WHERE status = 'active' AND thread_id IN (
+           SELECT thread.thread_id FROM v4_swarm_threads thread
+           JOIN v4_swarm_dispatch_sources source ON source.thread_id = thread.thread_id
+           WHERE thread.status IN ('done','failed')
+         )`,
+        )
+        .run(nowIso());
+    });
+  }
+
   listThreads(sessionId: string): SwarmThreadRecord[] {
     const rows = this.db
       .prepare(

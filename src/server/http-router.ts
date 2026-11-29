@@ -72,6 +72,7 @@ export class ForgeHttpServer {
   private server: Server | null = null;
   private port = 0;
   private readonly sseClients = new Set<ServerResponse>();
+  private readonly activeRequests = new Set<Promise<void>>();
   private heartbeatTimer: NodeJS.Timeout | null = null;
 
   private readonly store: ForgeStore;
@@ -139,7 +140,12 @@ export class ForgeHttpServer {
       return;
     }
     this.server = createServer((req, res) => {
-      void this.handleRequest(req, res);
+      const handling = this.handleRequest(req, res);
+      this.activeRequests.add(handling);
+      const finish = (): void => {
+        this.activeRequests.delete(handling);
+      };
+      void handling.then(finish, finish);
     });
     this.server.on('upgrade', (req, socket, head) => {
       let parsed: URL;
@@ -211,6 +217,7 @@ export class ForgeHttpServer {
       }),
       new Promise<void>(resolve => setTimeout(resolve, 2_000)),
     ]);
+    await Promise.allSettled([...this.activeRequests]);
   }
 
   broadcast(event: ForgeSseEvent | V4SseEvent): void {

@@ -9,7 +9,13 @@
  */
 
 import {execFile, spawn} from 'node:child_process';
-import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -1771,12 +1777,22 @@ async function invokeLocalCliUnchecked(
       }
     }
     if (req.systemPrompt?.trim()) {
+      tempDir = mkdtempSync(join(tmpdir(), 'forge-pi-'));
+      const instructions = join(tempDir, 'instructions.md');
+      try {
+        writeFileSync(instructions, req.systemPrompt.trim(), {mode: 0o600});
+      } catch (error) {
+        rmSync(tempDir, {recursive: true, force: true});
+        throw error;
+      }
       args.push(
         benchmarkModelLocked() ? '--system-prompt' : '--append-system-prompt',
-        req.systemPrompt.trim(),
+        instructions,
       );
     }
-    args.push('-p', req.userPrompt.trim());
+    // Pi reads the first prompt from piped stdin in one-shot JSON mode.
+    args.push('-p');
+    stdinText = req.userPrompt.trim();
   } else if (req.cliId === 'agy') {
     exe = cli.resolvedPath;
     args = [];
@@ -1863,14 +1879,6 @@ async function invokeLocalCliUnchecked(
         }
       }
 
-      if (tempDir) {
-        try {
-          rmSync(tempDir, {recursive: true, force: true});
-        } catch {
-          // Ignore cleanup errors.
-        }
-      }
-
       captureOutput?.(stdout);
       resolvePromise({
         ok: code === 0 && !timedOut && Boolean(finalText),
@@ -1918,5 +1926,13 @@ async function invokeLocalCliUnchecked(
       child.stdin.write(stdinText);
     }
     child.stdin.end();
+  }).finally(() => {
+    if (tempDir) {
+      try {
+        rmSync(tempDir, {recursive: true, force: true});
+      } catch {
+        // A cleanup failure does not change the child's recorded result.
+      }
+    }
   });
 }

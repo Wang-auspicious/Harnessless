@@ -1,5 +1,6 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import type {DatabaseSync} from 'node:sqlite';
 import {
   AgentAdapterHub,
   CollabBus,
@@ -20,6 +21,7 @@ import {
 } from '../engines/index.ts';
 import {MasterAgentEngine} from '../engines/master-agent.ts';
 import {benchmarkModelLocked} from '../engines/benchmark-model-lock.ts';
+import {acquireRuntimeOwnership} from './runtime-ownership.ts';
 import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
 import {GitWorktreeManager, SandboxProcessRunner} from '../sandbox/index.ts';
@@ -116,6 +118,7 @@ export class ForgeRuntime {
   private readonly daemonTimers: NodeJS.Timeout[] = [];
   private readonly activeDaemonPromises = new Set<Promise<unknown>>();
   private readonly seedDemoOnEmpty: boolean;
+  private ownership: DatabaseSync | null = null;
   private shuttingDown = false;
 
   constructor(options: ForgeRuntimeOptions) {
@@ -325,14 +328,26 @@ export class ForgeRuntime {
   }
 
   async start(): Promise<void> {
+    if (this.ownership) return;
+    this.ownership = acquireRuntimeOwnership(this.dataDir);
+    try {
+      await this.startOwnedRuntime();
+    } catch (error) {
+      await this.stop();
+      throw error;
+    }
+  }
+
+  private async startOwnedRuntime(): Promise<void> {
     this.store.suite.recoverInterruptedTaskDispatches();
-    await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
+    this.master.swarm.recoverInterruptedThreads();
     // A closed desktop process cannot finish the reply it claimed. Leave
     // interrupted work available for explicit retry, without rerunning tools.
     this.store.db.exec(
       "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE status = 'processing'",
     );
     this.continuity.recoverInterruptedState();
+    await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
     if (benchmarkModelLocked()) return;
     this.outboxWorker.start();
 
@@ -380,16 +395,26 @@ export class ForgeRuntime {
       return;
     }
     this.shuttingDown = true;
+    const ownership = this.ownership;
+    try {
+      if (ownership) await this.stopOwnedRuntime();
+    } finally {
+      this.store.close();
+      ownership?.close();
+      this.ownership = null;
+    }
+  }
+
+  private async stopOwnedRuntime(): Promise<void> {
     for (const timer of this.daemonTimers) {
       clearInterval(timer);
     }
     this.daemonTimers.length = 0;
 
-    await this.httpServer.stop();
-
     if (!this.rootAbortController.signal.aborted) {
       this.rootAbortController.abort('shutdown');
     }
+    await this.httpServer.stop();
     await Promise.race([
       Promise.allSettled([
         this.continuity.abortAll(),
@@ -408,7 +433,6 @@ export class ForgeRuntime {
     }
 
     await this.mcpStation.stop();
-    this.store.close();
   }
 
   private async synthesizeMemoryText(

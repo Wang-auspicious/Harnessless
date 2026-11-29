@@ -15,8 +15,9 @@ import {
 } from '../src/engines/benchmark-model-lock.ts';
 import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
+import {BenchmarkHttpError, requestBenchmarkJson} from './benchmark-http.ts';
 
-const {AbortSignal, fetch} = globalThis;
+const {AbortSignal} = globalThis;
 const exec = promisify(execFile);
 class RunError extends Error {}
 const {values} = parseArgs({
@@ -32,6 +33,7 @@ const {values} = parseArgs({
     'base-commit': {type: 'string'},
     'model-timeout-seconds': {type: 'string'},
     'verify-timeout-seconds': {type: 'string'},
+    'npm-offline': {type: 'boolean'},
     'export-reply': {type: 'boolean'},
   },
 });
@@ -47,13 +49,14 @@ if (values.help) {
   --resume 已有运行目录      复用该轮的工作区、数据库与会话，再发送一条消息。
   --scope 文件A,文件B        edit 所允许的相对文件路径，最多 4 个。
   --verify-command 命令      新建 edit 空仓时必填，也可覆盖已有仓的自动探测。
+  --npm-offline              缺少 npm 依赖时从本机缓存准备依赖，并重试原验证命令一次。
   --base-commit SHA         仅用于续跑。将隔离仓切至已产生的候选提交。
   --export-reply            另存产品回复文本。模型证据文件始终只含元数据。
 `);
 } else {
   await run().catch(error => {
     process.stderr.write(
-      `${error instanceof RunError ? error.message : '基准运行未完成。'}\n`,
+      `${error instanceof RunError || error instanceof BenchmarkHttpError ? error.message : '基准运行未完成。'}\n`,
     );
     process.exitCode = 1;
   });
@@ -103,6 +106,9 @@ async function run() {
   if (values.resume && values.repo) {
     throw new RunError('续跑使用该轮已配置的仓库。');
   }
+  if (values['npm-offline'] && values.mode !== 'edit') {
+    throw new RunError('--npm-offline 仅用于限定文件的修改。');
+  }
   if (values['verify-command'] && values['verify-command'].length > 512) {
     throw new RunError('验证命令不得超过 512 字符。');
   }
@@ -127,7 +133,7 @@ async function run() {
   const input = (await readFile(resolve(values.input), 'utf8')).trim();
   const content =
     values.mode === 'edit'
-      ? `/delegate-edit ${scope.join(',')} -- ${input}`
+      ? `/delegate-edit ${values['npm-offline'] ? '--npm-offline ' : ''}${scope.join(',')} -- ${input}`
       : input;
   if (
     !input ||
@@ -186,6 +192,12 @@ async function run() {
     startedAt: new Date().toISOString(),
     status: 'running',
     modelEvidence: `models-${attemptId}.jsonl`,
+    ...(values.mode === 'edit'
+      ? {
+          fileScope: scope,
+          retryWithOfflineNpm: values['npm-offline'] === true,
+        }
+      : {}),
   };
   let runtime;
   await writeJson(reportPath, report);
@@ -207,23 +219,14 @@ async function run() {
     process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
-    const request = async (path, body) => {
-      const response = await fetch(`${runtime.httpServer.apiBaseUrl}${path}`, {
-        method: body === undefined ? 'GET' : 'POST',
-        headers: {
-          Authorization: `Bearer ${runtime.httpServer.sessionToken}`,
-          'Content-Type': 'application/json',
-          'X-Forge-Language': 'zh-CN',
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(modelBudget + verifyBudget + 75000),
+    const request = (path, body) =>
+      requestBenchmarkJson(`${runtime.httpServer.apiBaseUrl}${path}`, {
+        token: runtime.httpServer.sessionToken,
+        body,
+        signal: AbortSignal.timeout(
+          modelBudget + verifyBudget * (values['npm-offline'] ? 3 : 1) + 75_000,
+        ),
       });
-      if (!response.ok) {
-        await response.body?.cancel();
-        throw new RunError(`产品接口返回 HTTP ${response.status}。`);
-      }
-      return response.json();
-    };
 
     if (!session) {
       if (values['verify-command']) {
@@ -301,6 +304,15 @@ async function run() {
       );
       report.threadId = thread?.threadId ?? null;
       report.productStatus = thread?.status ?? 'missing';
+      if (thread) {
+        report.progress = (posted.detail.posts ?? [])
+          .filter(
+            post =>
+              post.parentPostId === thread.rootPostId &&
+              post.modelLabel === 'Bot Dispatch',
+          )
+          .map(post => post.content);
+      }
       if (thread?.status !== 'done')
         throw new RunError('限定修改未通过产品验证。请查看保存的工作线程。');
       const verified = await git(repo, [
@@ -343,7 +355,13 @@ async function run() {
   } catch (error) {
     report.status = 'failed';
     report.error =
-      error instanceof RunError ? error.message : '产品基准运行失败。';
+      error instanceof RunError || error instanceof BenchmarkHttpError
+        ? error.message
+        : '产品基准运行失败。';
+    if (error instanceof BenchmarkHttpError) {
+      report.errorCategory = error.category;
+      report.httpStatus = error.httpStatus;
+    }
     throw error;
   } finally {
     try {

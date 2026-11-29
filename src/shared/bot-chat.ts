@@ -42,19 +42,30 @@ export type BotDelegationRequest =
       readonly kind: 'write';
       readonly goal: string;
       readonly paths: readonly string[];
+      readonly retryWithOfflineNpm?: true;
     };
 
 export function parseBotDelegation(text: string): BotDelegationRequest | null {
   const command = stripCoordinatorAddress(text);
   const write = /^\/delegate-edit(?:\s+|$)([\s\S]*)$/i.exec(command);
   if (write) {
-    const parts = /^(.+?)\s+--\s+([\s\S]+)$/.exec(write[1] ?? '');
+    const body = write[1] ?? '';
+    const option = /^--npm-offline(?:\s+|$)/i.exec(body);
+    const parts = /^(.+?)\s+--\s+([\s\S]+)$/.exec(
+      option ? body.slice(option[0].length) : body,
+    );
     const paths =
       parts?.[1]?.split(',').map(path => path.trim().replace(/\\/g, '/')) ?? [];
-    return {kind: 'write', goal: parts?.[2]?.trim() ?? '', paths};
+    return {
+      kind: 'write',
+      goal: parts?.[2]?.trim() ?? '',
+      paths,
+      ...(option ? {retryWithOfflineNpm: true} : {}),
+    };
   }
-  const goal = /^(?:\/delegate(?:\s+|$)|并行派工[：:]\s*)([\s\S]*)$/i.exec(
-    command,
-  );
+  const goal =
+    /^(?:\/delegate(?:\s+|$)|并行派工[：:]\s*|(?:请|帮我)?(?:让|请)(?:工程\s*)?(?:bot|协调员|协调官)\s*(?:分工|并行)(?:分析|评估|梳理)[：:,，\s]*)([\s\S]*)$/i.exec(
+      command,
+    );
   return goal ? {kind: 'analysis', goal: goal[1]?.trim() ?? ''} : null;
 }

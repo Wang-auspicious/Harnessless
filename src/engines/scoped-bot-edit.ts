@@ -2,6 +2,7 @@ import {lstatSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import type {
   IGitWorktreeManager,
+  ProcessRunResult,
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
 import type {RepositoryEntry} from '../shared/types.ts';
@@ -11,6 +12,7 @@ import {
   benchmarkModelLocked,
   benchmarkTimeoutMs,
 } from './benchmark-model-lock.ts';
+import {withOfflineNpmPreparation} from './scoped-npm-preparation.ts';
 
 export type ScopedBotEditResult =
   | {
@@ -129,6 +131,7 @@ export async function executeScopedBotEdit(input: {
   readonly context: string;
   readonly isEn: boolean;
   readonly allowCli?: boolean;
+  readonly retryWithOfflineNpm?: true;
   readonly record: (en: string, zh: string) => void;
 }): Promise<ScopedBotEditResult> {
   const {
@@ -144,6 +147,7 @@ export async function executeScopedBotEdit(input: {
     context,
     isEn,
     allowCli,
+    retryWithOfflineNpm,
     record,
   } = input;
   let modelLabel = 'Bot Dispatch';
@@ -193,8 +197,8 @@ export async function executeScopedBotEdit(input: {
     baseRef: head.stdout.trim(),
   });
   record(
-    `Created isolated worktree on branch ${worktree.branchName}.`,
-    `已创建隔离工作树，分支为 ${worktree.branchName}。`,
+    `Created isolated worktree on branch ${worktree.branchName}. Base: ${worktree.baseCommitSha}. Scope: ${paths.join(', ')}.`,
+    `已创建隔离工作树，分支为 ${worktree.branchName}。基线为 ${worktree.baseCommitSha}，授权范围为 ${paths.join(', ')}。`,
   );
   const targets = new Map<string, string>();
   const sources = new Map<string, string | null>();
@@ -262,6 +266,15 @@ export async function executeScopedBotEdit(input: {
     const files = await worktrees.snapshotWorkingTree(worktree.worktreePath);
     return files.length > 0 && files.every(file => edits.has(file));
   };
+  const proposalStillIntact = () =>
+    [...edits].every(([path, content]) => {
+      const target = targets.get(path);
+      return (
+        target &&
+        lstatSync(target, {throwIfNoEntry: false})?.isFile() &&
+        readFileSync(target, 'utf8') === content
+      );
+    });
   if (!(await scopedChanges())) {
     return failure(
       'Git did not detect a changeset within the authorized scope.',
@@ -273,26 +286,80 @@ export async function executeScopedBotEdit(input: {
     `Applied the proposal in the isolated worktree. Running ${verifyCommand}`,
     `已在隔离工作树应用修改，正在运行 ${verifyCommand}`,
   );
-  const verification = await runner.runCommandString(
-    verifyCommand,
-    worktree.worktreePath,
-    benchmarkModelLocked() ? benchmarkTimeoutMs('verify') : 120_000,
-  );
-  if (verification.exitCode !== 0 || verification.timedOut) {
-    const log = [verification.stdout, verification.stderr]
-      .filter(Boolean)
-      .join('\n')
-      .trim()
-      .slice(-1800);
+  const timeoutMs = benchmarkModelLocked()
+    ? benchmarkTimeoutMs('verify')
+    : 120_000;
+  const verify = () =>
+    runner.runCommandString(verifyCommand, worktree.worktreePath, timeoutMs);
+  const verifyLog = (result: ProcessRunResult) =>
+    [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
+  const verifyFailed = (result: ProcessRunResult) => {
+    const log = verifyLog(result).slice(-1_800);
     return failure(
-      `Verification failed on ${worktree.branchName}: ${verifyCommand} (exit ${verification.exitCode}, timeout ${verification.timedOut}).\n${log}`.trim(),
-      `验证失败。分支 ${worktree.branchName}，命令 ${verifyCommand}，退出码 ${verification.exitCode}，超时：${verification.timedOut ? '是' : '否'}。\n${log}`.trim(),
+      `Verification failed on ${worktree.branchName}: ${verifyCommand} (exit ${result.exitCode}, timeout ${result.timedOut}).\n${log}`.trim(),
+      `验证失败。分支 ${worktree.branchName}，命令 ${verifyCommand}，退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
     );
+  };
+  let verification = await verify();
+  const canPrepare =
+    retryWithOfflineNpm &&
+    verification.exitCode !== 0 &&
+    !verification.timedOut &&
+    /MODULE_NOT_FOUND|cannot find (?:module|package)|not recognized as an internal or external command|不是内部或外部命令|(?:sh|bash|zsh): (?:\d+: )?[^\r\n:]+: (?:command )?not found/i.test(
+      verifyLog(verification),
+    );
+  if (canPrepare) {
+    const initial = verifyFailed(verification);
+    const failedAttempt = verifyLog(verification).slice(-1_800);
+    record(
+      `Initial verification failed (exit=${verification.exitCode}, durationMs=${verification.durationMs}): ${verifyCommand}\n${failedAttempt}`,
+      `首次验证失败（退出码=${verification.exitCode}，用时毫秒=${verification.durationMs}）：${verifyCommand}\n${failedAttempt}`,
+    );
+    if (!proposalStillIntact() || !(await scopedChanges())) {
+      record(
+        'Dependency preparation skipped because verification changed the proposal.',
+        '验证修改了候选内容或文件范围，已跳过依赖准备。',
+      );
+      return initial;
+    }
+    try {
+      verification = await withOfflineNpmPreparation({
+        worktree: worktree.worktreePath,
+        runner,
+        timeoutMs,
+        record,
+        verify: async () => {
+          record(
+            `Retrying unchanged verification command: ${verifyCommand}.`,
+            `正在重试原验证命令：${verifyCommand}。`,
+          );
+          const result = await verify();
+          const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
+          record(
+            `Verification retry finished (${outcome}).`,
+            `验证重试结束（${outcome}）。`,
+          );
+          return result;
+        },
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return failure(
+        `Offline dependency preparation or cleanup failed: ${detail}`,
+        `离线依赖准备或清理失败：${detail}`,
+      );
+    }
   }
-  if (!(await scopedChanges())) {
+  if (verification.exitCode !== 0 || verification.timedOut) {
+    return verifyFailed(verification);
+  }
+  if (
+    !(await scopedChanges()) ||
+    (retryWithOfflineNpm && !proposalStillIntact())
+  ) {
     return failure(
-      `Verification changed files outside the proposed changeset on ${worktree.branchName}.`,
-      `验证后检测到授权修改以外的文件，未生成提交。分支 ${worktree.branchName}。`,
+      `The worktree differs from the proposed changeset after verification on ${worktree.branchName}.`,
+      `验证后的工作树与候选改动不一致，未生成提交。分支 ${worktree.branchName}。`,
     );
   }
   const checkpoint = await worktrees.createCheckpoint({

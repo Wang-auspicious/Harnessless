@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -93,7 +94,8 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     });
     let running = 0;
     let concurrency = 0;
-    let editCase: 'correct' | 'bad-value' | 'outside-scope' | 'anchored' =
+    let editCase:
+      'correct' | 'bad-value' | 'outside-scope' | 'anchored' | 'needs-deps' =
       'correct';
     const gateway = t.mock.method(
       runtime.master.gateway,
@@ -165,7 +167,15 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
                     content:
                       editCase === 'bad-value'
                         ? 'export const result = 43;\n'
-                        : replacement,
+                        : editCase === 'needs-deps'
+                          ? [
+                              'import {existsSync} from "node:fs";',
+                              'if (!existsSync(new URL("./node_modules", import.meta.url))) {',
+                              '  throw new Error("ERR_MODULE_NOT_FOUND: fixture dependency stage missing");',
+                              '}',
+                              replacement,
+                            ].join('\n')
+                          : replacement,
                   },
                 ]),
               );
@@ -197,7 +207,11 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     };
     const commands = await Promise.all([
       request<ChatOutcome>(`${route}/collab/posts`, analysisInput),
-      request<ChatOutcome>(`${route}/collab/posts`, analysisInput),
+      request<ChatOutcome>(`${route}/collab/posts`, {
+        ...analysisInput,
+        content:
+          '请让协调员并行分析：Assess the result contract and acceptance criteria',
+      }),
     ]);
     assert.equal(concurrency, 3);
     const snapshot = await request<SwarmSnapshot>(`${route}/swarm`);
@@ -298,7 +312,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       `${route}/collab/posts`,
       {
         content:
-          '/delegate-edit result.mjs -- Propose an incorrectly verified value',
+          '/delegate-edit --npm-offline result.mjs -- Propose an incorrectly verified value',
         language: 'en',
       },
     );
@@ -308,6 +322,56 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     );
     assert.equal(failed?.status, 'failed');
     assert.match(failed?.summary ?? '', /^Verification failed/);
+    assert.ok(
+      !failedVerification.detail.posts?.some(post =>
+        post.content.startsWith(
+          'Preparing dependencies from the local npm cache',
+        ),
+      ),
+    );
+
+    editCase = 'needs-deps';
+    const retried = await request<ChatOutcome>(`${route}/collab/posts`, {
+      content:
+        '/delegate-edit --npm-offline result.mjs -- Verify with staged npm dependencies',
+      language: 'en',
+    });
+    const afterRetry = await request<SwarmSnapshot>(`${route}/swarm`);
+    const thread = afterRetry.threads.find(
+      item => item.sourcePostId === retried.post.id,
+    );
+    assert.equal(thread?.status, 'done');
+    const timeline = (retried.detail.posts ?? [])
+      .filter(post => post.parentPostId === thread.rootPostId)
+      .map(post => post.content);
+    const first = timeline.findIndex(content =>
+      content.startsWith('Initial verification failed'),
+    );
+    const offline = timeline.findIndex(content =>
+      content.startsWith('Preparing dependencies from the local npm cache'),
+    );
+    const retry = timeline.findIndex(content =>
+      content.startsWith('Retrying unchanged verification command: npm test'),
+    );
+    assert.ok(first >= 0 && offline > first && retry > offline);
+    assert.match(timeline[offline] ?? '', /package\.json SHA-256 [a-f0-9]{64}/);
+    const [, verifiedCommit] =
+      /Verified commit ([a-f0-9]{40,64})/.exec(thread.summary) ?? [];
+    assert.ok(verifiedCommit);
+    const git = await runtime.runner.run({
+      executable: 'git',
+      args: [
+        'diff-tree',
+        '--no-commit-id',
+        '--name-only',
+        '-r',
+        verifiedCommit,
+      ],
+      cwd: repo,
+    });
+    assert.equal(git.exitCode, 0);
+    assert.equal(git.stdout.trim(), 'result.mjs');
+    assert.equal(existsSync(join(repo, 'node_modules')), false);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

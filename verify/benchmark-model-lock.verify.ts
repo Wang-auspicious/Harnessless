@@ -165,12 +165,17 @@ const args = process.argv.slice(2);
 const option = name => args[args.indexOf(name) + 1];
 if (!['--no-extensions', '--no-context-files', '--no-tools'].every(flag => args.includes(flag)) ||
     option('--provider') !== 'opencode-go' || option('--model') !== 'deepseek-v4.1-flash') process.exit(10);
-const input = option('-p');
+if (args.at(-1) !== '-p') process.exit(14);
+const input = require('node:fs').readFileSync(0, 'utf8');
 if (!args.includes('--system-prompt') || args.includes('--append-system-prompt')) process.exit(12);
-if (input.includes('第一条隔离问题') && /直接调用真实工具|Use your real tools/.test(option('--system-prompt'))) process.exit(13);
+const instructions = require('node:fs').readFileSync(option('--system-prompt'), 'utf8');
+if (input.includes('第一条隔离问题') && /直接调用真实工具|Use your real tools/.test(instructions)) process.exit(13);
 if (input.includes('续问检查') && !input.includes('第一条隔离问题')) process.exit(11);
 const drift = input.includes('错误身份探针');
-const text = input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'}]) : '这是隔离夹具的回复。';
+const appendix = '长正文'.repeat(14000)+'正文尾标';
+if (input.includes('核对长文') && !input.includes(appendix)) process.exit(15);
+const text = input.includes('核对长文') ? JSON.stringify([{path:'README.md',replacements:[{before:'正文尾标',after:'核对通过'}]}])
+  : input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'+appendix}]) : '这是隔离夹具的回复。';
 process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assistant', provider: 'opencode-go', model: drift ? 'unexpected-fixture-model' : 'deepseek-v4.1-flash', stopReason: 'stop', content: [{type:'text',text}]}}) + '\\n');
 `,
         {mode: 0o700},
@@ -317,6 +322,25 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         ).stdout,
         /隔离交付/,
       );
+      await invoke('核对长文，并把末尾标记更新为核对通过。', [
+        '--mode',
+        'edit',
+        '--scope',
+        'README.md',
+        '--resume',
+        editDir,
+        '--base-commit',
+        artifact.commit,
+      ]);
+      const updated = readReports(editDir).find(
+        report => report['baseCommit'] === artifact.commit,
+      );
+      assert.equal(updated?.['status'], 'passed');
+      const updatedCommit = (updated?.['artifact'] as {commit: string}).commit;
+      const readme = await exec('git', ['show', `${updatedCommit}:README.md`], {
+        cwd: join(editDir, 'repo'),
+      });
+      assert.match(readme.stdout.trimEnd(), /核对通过$/);
     } finally {
       rmSync(dir, {
         recursive: true,
