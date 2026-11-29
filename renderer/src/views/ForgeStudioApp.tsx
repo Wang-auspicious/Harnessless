@@ -54,6 +54,7 @@ import type {
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
 import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
 import {MasterChatPane} from '../components/v4/MasterChatPane.tsx';
+import {ChatDrafts} from '../components/v4/chat-drafts.ts';
 import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
 import {
   DEFAULT_PREFERENCES,
@@ -384,8 +385,15 @@ export function ForgeStudioApp({
   const [catchupOnly, setCatchupOnly] = useState(false);
 
   const [sessions, setSessions] = useState<readonly MasterSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<V4SessionDetail | null>(null);
+  const [activeSessionId, renderSessionId] = useState<string | null>(null);
+  const selectedSession = useRef<string | null>(null);
+  const selectionVersion = useRef(0);
+  const detailRequest = useRef(0);
+  const bootstrapRequest = useRef(0);
+  const [chatDrafts] = useState(() => new ChatDrafts());
+  const [loadedDetail, setDetail] = useState<V4SessionDetail | null>(null);
+  const detail =
+    loadedDetail?.session.id === activeSessionId ? loadedDetail : null;
   const [kernels, setKernels] = useState<readonly NativeKernelCard[]>([]);
   const [roleRouting, setRoleRouting] =
     useState<Record<TaskNodeRole, KernelId>>(DEFAULT_ROUTING);
@@ -437,6 +445,21 @@ export function ForgeStudioApp({
     readonly width: number;
   } | null>(null);
   const smokeHandledRef = useRef(false);
+
+  const setActiveSessionId = useCallback((id: string | null) => {
+    selectionVersion.current++;
+    if (selectedSession.current === id) return;
+    selectedSession.current = id;
+    detailRequest.current++;
+    setPendingCommandApprovals([]);
+    setSwarmSnapshot(null);
+    setTwinGraph(null);
+    setSessionLoadError(null);
+    setErrorText(null);
+    setActiveThreadRootId(null);
+    setActiveChannel('requirements');
+    renderSessionId(id);
+  }, []);
 
   useEffect(() => {
     document.body.classList.add('studio');
@@ -546,6 +569,8 @@ export function ForgeStudioApp({
   );
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
+    if (selectedSession.current !== sessionId) return;
+    const request = ++detailRequest.current;
     try {
       const isInbox = sessionId === BOT_INBOX_SESSION_ID;
       const [next, appr, swarm, twinRes] = await Promise.all([
@@ -556,6 +581,7 @@ export function ForgeStudioApp({
         isInbox ? null : v4Api.getSwarmSnapshot(sessionId).catch(() => null),
         isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
       ]);
+      if (request !== detailRequest.current) return;
       setDetail(next);
       setPendingCommandApprovals(appr.approvals);
       setSwarmSnapshot(swarm);
@@ -563,7 +589,9 @@ export function ForgeStudioApp({
       setPreferredMode(next.session.mode);
       setSessionLoadError(null);
     } catch (err) {
-      setSessionLoadError(err instanceof Error ? err.message : String(err));
+      if (request === detailRequest.current) {
+        setSessionLoadError(err instanceof Error ? err.message : String(err));
+      }
     }
   }, []);
 
@@ -613,11 +641,13 @@ export function ForgeStudioApp({
   );
 
   const loadBootstrap = useCallback(async () => {
+    const request = ++bootstrapRequest.current;
     try {
       const [boot, ov] = await Promise.all([
         v4Api.getBootstrap(),
         v4Api.getSuperAgentOverview().catch(() => null),
       ]);
+      if (request !== bootstrapRequest.current) return;
       setSessions(boot.sessions);
       setKernels(boot.kernels);
       setRoleRouting({...DEFAULT_ROUTING, ...boot.roleRouting});
@@ -626,19 +656,15 @@ export function ForgeStudioApp({
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       if (ov) setSuperagentOverview(ov);
-      setActiveSessionId(prev => {
-        if (window.location.hash === '#smoke-home') {
-          return null;
-        }
-        if (prev && boot.sessions.some(s => s.id === prev)) {
-          return prev;
-        }
-        return boot.activeSessionId ?? boot.sessions[0]?.id ?? null;
-      });
+      if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
+        setActiveSessionId(
+          boot.activeSessionId ?? boot.sessions[0]?.id ?? null,
+        );
+      }
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     }
-  }, []);
+  }, [setActiveSessionId]);
 
   const handleSeedParallelWorkflows = useCallback(async () => {
     setBusy(true);
@@ -996,14 +1022,16 @@ export function ForgeStudioApp({
     }
   };
 
-  const applySessionDetail = (next: V4SessionDetail): void => {
+  const applySessionDetail = (next: V4SessionDetail): boolean => {
+    void loadBootstrap();
+    if (selectedSession.current !== next.session.id) return false;
+    detailRequest.current++;
     setDetail(next);
-    setActiveSessionId(next.session.id);
     setPreferredMode(next.session.mode);
     setHostedApps(prev =>
       next.hostedApps.length > 0 ? next.hostedApps : prev,
     );
-    void loadBootstrap();
+    return true;
   };
 
   const openInspectorTab = (
@@ -1077,8 +1105,14 @@ export function ForgeStudioApp({
   };
 
   const handleDemoRun = async (): Promise<void> => {
+    const version = selectionVersion.current;
     await withBusy(async () => {
       const next = await v4Api.demoRun({mode: preferredMode});
+      if (version !== selectionVersion.current) {
+        void loadBootstrap();
+        return;
+      }
+      setActiveSessionId(next.session.id);
       applySessionDetail(next);
       setActiveNav('chat');
       const firstCh = next.channels?.[0]?.id;
@@ -1092,12 +1126,18 @@ export function ForgeStudioApp({
   };
 
   const handleOnboardFolder = async (folderPath: string): Promise<void> => {
+    const version = selectionVersion.current;
     await withBusy(async () => {
       const next = await v4Api.onboardFolder({
         folderPath,
         mode: preferredMode,
         executionMode: 'auto',
       });
+      if (version !== selectionVersion.current) {
+        void loadBootstrap();
+        return;
+      }
+      setActiveSessionId(next.session.id);
       applySessionDetail(next);
       setActiveNav('chat');
       const firstCh = next.channels?.[0]?.id;
@@ -1139,6 +1179,32 @@ export function ForgeStudioApp({
     });
   };
 
+  const draftChannel =
+    (
+      detail?.channels?.find(
+        c => c.id === activeChannel || c.slug === activeChannel,
+      ) ?? detail?.channels?.[0]
+    )?.slug ?? activeChannel;
+
+  const enterCreatedConversation = (
+    next: V4SessionDetail,
+    version: number,
+  ): void => {
+    if (version !== selectionVersion.current) {
+      void loadBootstrap();
+      return;
+    }
+    const firstChannel = next.channels?.[0];
+    chatDrafts.openFirstConversation(
+      draftChannel,
+      next.session.id,
+      firstChannel?.slug ?? draftChannel,
+    );
+    setActiveSessionId(next.session.id);
+    applySessionDetail(next);
+    if (firstChannel) setActiveChannel(firstChannel.id);
+  };
+
   const handleSendTurn = async (
     text: string,
     opts?: {
@@ -1148,8 +1214,9 @@ export function ForgeStudioApp({
     },
   ): Promise<boolean> => {
     return withBusy(async () => {
-      let sid = detail?.session.id ?? activeSessionId;
+      let sid = selectedSession.current;
       if (!sid) {
+        const version = selectionVersion.current;
         const readOnlyQuery =
           (!opts?.action || opts.action === 'chat') &&
           (!opts?.targetKernel || opts.targetKernel === 'master') &&
@@ -1157,7 +1224,7 @@ export function ForgeStudioApp({
         const session = readOnlyQuery
           ? await v4Api.openBotInbox(language)
           : await v4Api.demoRun({mode: preferredMode});
-        applySessionDetail(session);
+        enterCreatedConversation(session, version);
         sid = session.session.id;
       }
       const next = await v4Api.sendTurn(sid, {
@@ -1165,7 +1232,7 @@ export function ForgeStudioApp({
         targetKernel: opts?.targetKernel,
         action: opts?.action,
       });
-      applySessionDetail(next);
+      if (!applySessionDetail(next)) return;
       if (opts?.action === 'decompose' || opts?.action === 'execute') {
         openInspectorTab('tasks');
       } else if (opts?.action === 'ship') {
@@ -1509,9 +1576,10 @@ export function ForgeStudioApp({
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
     return withBusy(async () => {
-      let sid = detail?.session.id ?? activeSessionId;
+      let sid = selectedSession.current;
       let resolvedChannelId: string | undefined = input.channelId;
       if (!sid) {
+        const version = selectionVersion.current;
         const startsInBotInbox =
           (!input.attachments?.length &&
             isWorkspaceProjectQuery(input.content)) ||
@@ -1526,12 +1594,9 @@ export function ForgeStudioApp({
               mode: preferredMode,
               executionMode: 'auto',
             });
-        applySessionDetail(created);
+        enterCreatedConversation(created, version);
         sid = created.session.id;
         resolvedChannelId = created.channels?.[0]?.id ?? input.channelId;
-        if (resolvedChannelId) {
-          setActiveChannel(resolvedChannelId);
-        }
       }
       const res = await v4Api.postChannelMessage(sid, {
         channelId: resolvedChannelId,
@@ -2323,6 +2388,7 @@ export function ForgeStudioApp({
           {activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
             'chat' ? (
             <MasterChatPane
+              draftBuffer={chatDrafts.forChannel(activeSessionId, draftChannel)}
               session={detail?.session ?? null}
               specRevision={detail?.specIR.revision ?? 0}
               messages={detail?.messages ?? []}

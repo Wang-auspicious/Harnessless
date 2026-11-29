@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
@@ -11,6 +12,7 @@ import {
   type SetStateAction,
 } from 'react';
 import {v4Api} from '../../api/v4-client.ts';
+import type {ChatDrafts} from './chat-drafts.ts';
 import type {
   AgentBindingKind,
   AgentPersonaRecord,
@@ -109,6 +111,7 @@ interface ModelCatalogEntry {
 }
 
 export interface MasterChatPaneProps {
+  readonly draftBuffer: ReturnType<ChatDrafts['forChannel']>;
   readonly session: MasterSession | null;
   readonly specRevision?: number;
   readonly messages: readonly MasterChatMessage[];
@@ -446,12 +449,8 @@ type ComposerPopupId =
   | 'usage'
   | null;
 
-interface ChatDraft {
-  readonly text: string;
-  readonly attachments: readonly PostAttachment[];
-}
-
 export function MasterChatPane({
+  draftBuffer,
   session,
   messages,
   posts,
@@ -500,20 +499,25 @@ export function MasterChatPane({
   onAdvanceTwin,
   onSelectSessionId,
 }: MasterChatPaneProps): ReactElement {
-  const [composerDraft, setComposerDraft] = useState<
-    ChatDraft & {readonly previousDrafts: readonly ChatDraft[]}
-  >({text: '', attachments: [], previousDrafts: []});
+  const composerDraft = useSyncExternalStore(
+    draftBuffer.subscribe,
+    draftBuffer.read,
+  );
+  const setComposerDraft = draftBuffer.update;
   const {
     text: draft,
     attachments: pendingAttachments,
     previousDrafts,
   } = composerDraft;
-  const setDraft = useCallback((update: SetStateAction<string>): void => {
-    setComposerDraft(current => ({
-      ...current,
-      text: typeof update === 'function' ? update(current.text) : update,
-    }));
-  }, []);
+  const setDraft = useCallback(
+    (update: SetStateAction<string>): void => {
+      setComposerDraft(current => ({
+        ...current,
+        text: typeof update === 'function' ? update(current.text) : update,
+      }));
+    },
+    [setComposerDraft],
+  );
   const setPendingAttachments = (
     update: SetStateAction<readonly PostAttachment[]>,
   ): void => {
