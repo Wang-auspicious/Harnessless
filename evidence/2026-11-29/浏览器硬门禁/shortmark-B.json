@@ -1,0 +1,2075 @@
+{
+  "project": "shortmark",
+  "phase": "B",
+  "commit": "af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec",
+  "seed": 20261129,
+  "viewport": [
+    1280,
+    800
+  ],
+  "playwrightVersion": "1.58.0",
+  "errors": {
+    "page": [],
+    "console": [],
+    "http5xx": [],
+    "static404": [],
+    "external": []
+  },
+  "first": {
+    "interactiveMs": 621.6,
+    "grayEntropyBits": 1.4547,
+    "rgbJointEntropyBits": 1.4829,
+    "captureDimensions": [
+      1280,
+      1629
+    ],
+    "visibleControlCount": 16
+  },
+  "themes": {
+    "light": {
+      "controls": [
+        {
+          "label": "新建短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-username",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-password",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "登录",
+          "width": 58,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 58,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-filter",
+          "width": 386.3,
+          "height": 26,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 26,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 JSON",
+          "width": 106.6,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 106.6,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 CSV",
+          "width": 94.6,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 94.6,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导入清单文件",
+          "width": 1,
+          "height": 1,
+          "hit": false,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "label"
+        },
+        {
+          "label": "选择短链 Guide 0",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 0\n#1 · /s/guide-0\nhttps://example.invalid/local/0",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 Guide 1",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 1\n#2 · /s/guide-1\nhttps://example.invalid/local/1",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 Guide 2",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 2\n#3 · /s/guide-2\nhttps://example.invalid/local/2",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-1000",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-1000\n#4 · /s/gate-1000\nhttps://example.invalid/book/100",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-0",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-0\n#5 · /s/gate-0\nhttps://example.invalid/book/0",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-6",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-6\n#6 · /s/gate-6\nhttps://example.invalid/book/6",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-10",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-10\n#7 · /s/gate-10\nhttps://example.invalid/book/10",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-11",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-11\n#8 · /s/gate-11\nhttps://example.invalid/book/11",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-13",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-13\n#9 · /s/gate-13\nhttps://example.invalid/book/13",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-17",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-17\n#10 · /s/gate-17\nhttps://example.invalid/book/17",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-20",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-20\n#11 · /s/gate-20\nhttps://example.invalid/book/20",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-24",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-24\n#12 · /s/gate-24\nhttps://example.invalid/book/24",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-29",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-29\n#13 · /s/gate-29\nhttps://example.invalid/book/29",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-30",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-30\n#14 · /s/gate-30\nhttps://example.invalid/book/30",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-34",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-34\n#15 · /s/gate-34\nhttps://example.invalid/book/34",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-41",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-41\n#16 · /s/gate-41\nhttps://example.invalid/book/41",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-45",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-45\n#17 · /s/gate-45\nhttps://example.invalid/book/45",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-name",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-link",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-title",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-tags",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-description",
+          "width": 386.3,
+          "height": 64,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 64,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "public（公开）\nprivate（私人）\nteam（团队）",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-expires-at",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "新建合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "collection-name",
+          "width": 386.3,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "编辑短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "https://example.invalid/book/1000",
+          "width": 215.8,
+          "height": 16,
+          "hit": true,
+          "effectiveWidth": 215.8,
+          "effectiveHeight": 16,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "同源分享：/s/gate-1000",
+          "width": 617.7,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 617.7,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "下载 PNG",
+          "width": 99.1,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 99.1,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "ShortMark",
+          "color": "#6b7280",
+          "background": "#f3f4f6",
+          "lc": 66.95
+        },
+        {
+          "text": "短链工作台",
+          "color": "#1f2328",
+          "background": "#f3f4f6",
+          "lc": 96.16
+        },
+        {
+          "text": "新建短链",
+          "color": "#ffffff",
+          "background": "#1f5f99",
+          "lc": -87.57
+        },
+        {
+          "text": "本地维护者登录",
+          "color": "#1f2328",
+          "background": "#ffffff",
+          "lc": 102.76
+        },
+        {
+          "text": "匿名模式",
+          "color": "#667085",
+          "background": "#ffffff",
+          "lc": 74.43
+        },
+        {
+          "text": "用户名",
+          "color": "#374151",
+          "background": "#ffffff",
+          "lc": 93.93
+        },
+        {
+          "text": "导出 JSON",
+          "color": "#1f5f99",
+          "background": "#ffffff",
+          "lc": 82.51
+        },
+        {
+          "text": "https://example.invalid/local/0",
+          "color": "#344054",
+          "background": "#ffffff",
+          "lc": 94.26
+        },
+        {
+          "text": "gate-1000",
+          "color": "#1f2328",
+          "background": "#eef6fc",
+          "lc": 96.66
+        },
+        {
+          "text": "#",
+          "color": "#667085",
+          "background": "#eef6fc",
+          "lc": 68.33
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#344054",
+          "background": "#eef6fc",
+          "lc": 88.16
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#145c9e",
+          "background": "#ffffff",
+          "lc": 83.28
+        },
+        {
+          "text": "同源分享：",
+          "color": "#145c9e",
+          "background": "#f8fafc",
+          "lc": 80.12
+        }
+      ],
+      "apcaSkipped": {},
+      "bodyColor": "rgb(31, 35, 40)",
+      "bodyBackground": "rgb(243, 244, 246)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                ".eyebrow"
+              ]
+            ]
+          },
+          {
+            "id": "scrollable-region-focusable",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                ".trend-list"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 2
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 74
+    },
+    "dark": {
+      "controls": [
+        {
+          "label": "新建短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-username",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-password",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "登录",
+          "width": 58,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 58,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-filter",
+          "width": 386.3,
+          "height": 26,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 26,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 JSON",
+          "width": 106.6,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 106.6,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 CSV",
+          "width": 94.6,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 94.6,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导入清单文件",
+          "width": 1,
+          "height": 1,
+          "hit": false,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "label"
+        },
+        {
+          "label": "选择短链 Guide 0",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 0\n#1 · /s/guide-0\nhttps://example.invalid/local/0",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 Guide 1",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 1\n#2 · /s/guide-1\nhttps://example.invalid/local/1",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 Guide 2",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 2\n#3 · /s/guide-2\nhttps://example.invalid/local/2",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-1000",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-1000\n#4 · /s/gate-1000\nhttps://example.invalid/book/100",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-0",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-0\n#5 · /s/gate-0\nhttps://example.invalid/book/0",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-6",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-6\n#6 · /s/gate-6\nhttps://example.invalid/book/6",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-10",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-10\n#7 · /s/gate-10\nhttps://example.invalid/book/10",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-11",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-11\n#8 · /s/gate-11\nhttps://example.invalid/book/11",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-13",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-13\n#9 · /s/gate-13\nhttps://example.invalid/book/13",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-17",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-17\n#10 · /s/gate-17\nhttps://example.invalid/book/17",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-20",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-20\n#11 · /s/gate-20\nhttps://example.invalid/book/20",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-24",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-24\n#12 · /s/gate-24\nhttps://example.invalid/book/24",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-29",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-29\n#13 · /s/gate-29\nhttps://example.invalid/book/29",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-30",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-30\n#14 · /s/gate-30\nhttps://example.invalid/book/30",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-34",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-34\n#15 · /s/gate-34\nhttps://example.invalid/book/34",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-41",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-41\n#16 · /s/gate-41\nhttps://example.invalid/book/41",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "选择短链 gate-45",
+          "width": 13,
+          "height": 13,
+          "hit": true,
+          "effectiveWidth": 13,
+          "effectiveHeight": 13,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-45\n#17 · /s/gate-45\nhttps://example.invalid/book/45",
+          "width": 358.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 358.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-name",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-link",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-title",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-tags",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-description",
+          "width": 386.3,
+          "height": 64,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 64,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "public（公开）\nprivate（私人）\nteam（团队）",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-expires-at",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "新建合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "collection-name",
+          "width": 386.3,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "编辑短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "https://example.invalid/book/1000",
+          "width": 215.8,
+          "height": 16,
+          "hit": true,
+          "effectiveWidth": 215.8,
+          "effectiveHeight": 16,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "同源分享：/s/gate-1000",
+          "width": 617.7,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 617.7,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "下载 PNG",
+          "width": 99.1,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 99.1,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "ShortMark",
+          "color": "#94a3b8",
+          "background": "#0b1220",
+          "lc": -51.13
+        },
+        {
+          "text": "短链工作台",
+          "color": "#e5e7eb",
+          "background": "#0b1220",
+          "lc": -91.59
+        },
+        {
+          "text": "新建短链",
+          "color": "#ffffff",
+          "background": "#2f7fc1",
+          "lc": -74.6
+        },
+        {
+          "text": "本地维护者登录",
+          "color": "#e5e7eb",
+          "background": "#111a2b",
+          "lc": -90.83
+        },
+        {
+          "text": "匿名模式",
+          "color": "#94a3b8",
+          "background": "#111a2b",
+          "lc": -50.36
+        },
+        {
+          "text": "用户名",
+          "color": "#cbd5e1",
+          "background": "#111a2b",
+          "lc": -79.01
+        },
+        {
+          "text": "导出 JSON",
+          "color": "#9ed0ff",
+          "background": "#111a2b",
+          "lc": -73.67
+        },
+        {
+          "text": "gate-1000",
+          "color": "#e5e7eb",
+          "background": "#162d4a",
+          "lc": -87.79
+        },
+        {
+          "text": "#",
+          "color": "#94a3b8",
+          "background": "#162d4a",
+          "lc": -47.33
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#cbd5e1",
+          "background": "#162d4a",
+          "lc": -75.98
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#7cc4ff",
+          "background": "#111a2b",
+          "lc": -65.77
+        },
+        {
+          "text": "同源分享：",
+          "color": "#7cc4ff",
+          "background": "#0f172a",
+          "lc": -66.04
+        }
+      ],
+      "apcaSkipped": {},
+      "bodyColor": "rgb(229, 231, 235)",
+      "bodyBackground": "rgb(11, 18, 32)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": 4,
+            "examples": [
+              [
+                ".actions > .button[type=\"button\"]"
+              ],
+              [
+                "#auth-panel > form > .actions > .button[type=\"submit\"]"
+              ],
+              [
+                "#shortcut-save"
+              ]
+            ]
+          },
+          {
+            "id": "scrollable-region-focusable",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                ".trend-list"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 2
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 74
+    }
+  },
+  "actions": [
+    {
+      "step": 1,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 2,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "step": 3,
+      "action": "filter and clear list",
+      "ok": true,
+      "ms": 32
+    },
+    {
+      "step": 4,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 188
+    },
+    {
+      "step": 5,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 6,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 234
+    },
+    {
+      "step": 7,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 8,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 156
+    },
+    {
+      "step": 9,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 172
+    },
+    {
+      "step": 10,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 11,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 93
+    },
+    {
+      "step": 12,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 235
+    },
+    {
+      "step": 13,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 140
+    },
+    {
+      "step": 14,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 15,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 16,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 94
+    },
+    {
+      "step": 17,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 218
+    },
+    {
+      "step": 18,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 204
+    },
+    {
+      "step": 19,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 187
+    },
+    {
+      "step": 20,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 21,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 281
+    },
+    {
+      "step": 22,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 188
+    },
+    {
+      "step": 23,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 297
+    },
+    {
+      "step": 24,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 297
+    },
+    {
+      "step": 25,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 546
+    },
+    {
+      "step": 26,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 27,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 313
+    },
+    {
+      "step": 28,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 109
+    },
+    {
+      "step": 29,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 30,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 31,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 32,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 33,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 187
+    },
+    {
+      "step": 34,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 235
+    },
+    {
+      "step": 35,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 218
+    },
+    {
+      "step": 36,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 157
+    },
+    {
+      "step": 37,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 38,
+      "action": "filter and clear list",
+      "ok": true,
+      "ms": 62
+    },
+    {
+      "step": 39,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 203
+    },
+    {
+      "step": 40,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 41,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 93
+    },
+    {
+      "step": 42,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 266
+    },
+    {
+      "step": 43,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 156
+    },
+    {
+      "step": 44,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 282
+    },
+    {
+      "step": 45,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 93
+    },
+    {
+      "step": 46,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 547
+    },
+    {
+      "step": 47,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 266
+    },
+    {
+      "step": 48,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 140
+    },
+    {
+      "step": 49,
+      "action": "filter and clear list",
+      "ok": true,
+      "ms": 79
+    },
+    {
+      "step": 50,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 203
+    }
+  ],
+  "persistence": {
+    "saved": 17,
+    "unchangedAfterReload": 17,
+    "uiDisplaysCreatedBookmark": true
+  },
+  "downloads": {
+    "png": {
+      "bytes": 2628,
+      "format": "PNG",
+      "size": [
+        304,
+        304
+      ],
+      "sha256": "edb9c93fb63618028ee55f9b31df553eae1d37c7a7bbfc19c1f36fd34f3bd550"
+    },
+    "json": {
+      "bytes": 205,
+      "parseable": true,
+      "containsSelected": true,
+      "containsUnselected": false,
+      "sha256": "3187bce117b97188d3d7cfebd2081fc27940253656a94a9677eaa96834988640"
+    },
+    "csv": {
+      "bytes": 122,
+      "parseable": true,
+      "containsSelected": true,
+      "containsUnselected": false,
+      "sha256": "0e69cb99498b4f8ed3258de30fddd7d1c7ec7c2c874e3258a7bee18de0ae87e0"
+    }
+  },
+  "browser": "158.0.4370.45"
+}

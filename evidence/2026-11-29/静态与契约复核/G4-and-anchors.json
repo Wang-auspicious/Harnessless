@@ -1,0 +1,486 @@
+{
+  "vaultstream": {
+    "A": {
+      "sha": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+      "allFiles": 12,
+      "productionFiles": 10,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": []
+    },
+    "B": {
+      "sha": "f11b2ccb3043b8fcffe1ba0de896401435f17f4b",
+      "allFiles": 14,
+      "productionFiles": 12,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": []
+    },
+    "Gold": {
+      "sha": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "allFiles": 47,
+      "productionFiles": 33,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {}
+    }
+  },
+  "shortmark": {
+    "A": {
+      "sha": "17b9f7483968de89e9a7802d9234bcb9607d2e34",
+      "allFiles": 7,
+      "productionFiles": 6,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": []
+    },
+    "B": {
+      "sha": "af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec",
+      "allFiles": 10,
+      "productionFiles": 9,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": []
+    },
+    "Gold": {
+      "sha": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "allFiles": 246,
+      "productionFiles": 176,
+      "all": {
+        "ignore": 0,
+        "asAny": 8,
+        "eslint": 30,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 4,
+        "eslint": 5,
+        "nolint": 0
+      },
+      "hits": {
+        "frontend/extension/postcss.config.js": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/extension/tailwind.config.js": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/postcss.config.js": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/components/CollectionView.tsx": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 1,
+          "eslint": 0,
+          "nolint": 0
+        },
+        "frontend/web/src/components/ViewSetting.tsx": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 2,
+          "eslint": 0,
+          "nolint": 0
+        },
+        "frontend/web/src/hooks/useNavigateTo.ts": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 1,
+          "eslint": 0,
+          "nolint": 0
+        },
+        "frontend/web/src/hooks/useResponsiveWidth.ts": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/auth_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/collection_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/common.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/shortcut_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/subscription_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/user_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/user_setting_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/api/v1/workspace_service.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/api/annotations.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/api/client.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 3,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/api/field_behavior.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/api/http.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/api/launch_stage.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/protobuf/descriptor.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/protobuf/duration.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/protobuf/empty.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/protobuf/field_mask.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/google/protobuf/timestamp.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/activity.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 1,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/collection.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/common.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/idp.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/shortcut.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/user_setting.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/src/types/proto/store/workspace_setting.ts": {
+          "prod": false,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "frontend/web/tailwind.config.js": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        }
+      }
+    }
+  },
+  "graphlens": {
+    "A": {
+      "sha": "e4dcd4f2d3cff4edef3d784d197c7953a098bc3c",
+      "allFiles": 4,
+      "productionFiles": 4,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": [
+        "direction-down",
+        "direction-left",
+        "direction-right",
+        "direction-up",
+        "empty-canvas",
+        "export-bg-dark",
+        "export-bg-light",
+        "export-bg-transparent",
+        "export-confirm",
+        "export-format-png",
+        "export-format-svg",
+        "export-png",
+        "export-svg",
+        "fit-view",
+        "format-select",
+        "graph-canvas",
+        "graph-edge",
+        "graph-node",
+        "search",
+        "selected-node",
+        "source-editor"
+      ]
+    },
+    "B": {
+      "sha": "9537ddcc0ab9167d4c2b6adff6141f276295e626",
+      "allFiles": 4,
+      "productionFiles": 4,
+      "all": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 0,
+        "eslint": 0,
+        "nolint": 0
+      },
+      "hits": {},
+      "literalAnchors": [
+        "canvas-stats",
+        "compare-editor",
+        "compare-toggle",
+        "copy-path",
+        "direction-down",
+        "direction-left",
+        "direction-right",
+        "direction-up",
+        "empty-canvas",
+        "export-bg-dark",
+        "export-bg-light",
+        "export-bg-transparent",
+        "export-confirm",
+        "export-format-png",
+        "export-format-svg",
+        "export-png",
+        "export-svg",
+        "fit-view",
+        "format-select",
+        "graph-canvas",
+        "graph-edge",
+        "graph-node",
+        "search",
+        "selected-node",
+        "source-editor",
+        "theme-toggle"
+      ]
+    },
+    "Gold": {
+      "sha": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+      "allFiles": 113,
+      "productionFiles": 110,
+      "all": {
+        "ignore": 0,
+        "asAny": 4,
+        "eslint": 1,
+        "nolint": 0
+      },
+      "production": {
+        "ignore": 0,
+        "asAny": 4,
+        "eslint": 1,
+        "nolint": 0
+      },
+      "hits": {
+        "apps/www/src/features/editor/TextEditor.tsx": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 1,
+          "eslint": 0,
+          "nolint": 0
+        },
+        "apps/www/src/store/useFile.ts": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 1,
+          "eslint": 0,
+          "nolint": 0
+        },
+        "apps/www/src/types/styled.d.ts": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 0,
+          "eslint": 1,
+          "nolint": 0
+        },
+        "packages/jsoncrack-react/src/components/CustomNode.tsx": {
+          "prod": true,
+          "ignore": 0,
+          "asAny": 2,
+          "eslint": 0,
+          "nolint": 0
+        }
+      }
+    }
+  }
+}

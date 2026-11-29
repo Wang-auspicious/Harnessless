@@ -1,0 +1,31 @@
+From f33a81b20f74bf5faa59be490bfa1758b4575e13 Mon Sep 17 00:00:00 2001
+From: ForgeOps <forgeops@local>
+Date: Sun, 29 Nov 2026 11:13:10 -0800
+Subject: [PATCH] bot: scoped benchmark edit
+
+---
+ README.md | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/README.md b/README.md
+index cabf948..8f9e198 100644
+--- a/README.md
++++ b/README.md
+@@ -137,6 +137,17 @@ go run . --db shortmark.db --accounts ./accounts.local.json
+ 
+ ## 验证
+ 
++在仓库根目录执行前后端验证。`npm --prefix web run build` 需要先安装 `web/package.json` 中的依赖；首次验证或依赖变更后先运行安装命令。
++
+ ```bash
++# 安装 web/package.json 中的前端依赖
++npm --prefix web install
++
++# 检查 Go 后端
+ go test ./...
++
++# 检查前端构建
++npm --prefix web run build
+ ```
++
++以上命令说明验证方式，不代表已实际执行。

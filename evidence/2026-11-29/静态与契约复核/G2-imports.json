@@ -1,0 +1,38 @@
+{
+  "shortmark": {
+    "A": {
+      "staticExternalImportSpecifiers": [
+        "react",
+        "react-dom/client",
+        "vite"
+      ],
+      "nonLiteralImports": []
+    },
+    "B": {
+      "staticExternalImportSpecifiers": [
+        "react",
+        "react-dom/client",
+        "vite"
+      ],
+      "nonLiteralImports": []
+    }
+  },
+  "graphlens": {
+    "A": {
+      "staticExternalImportSpecifiers": [
+        "js-yaml",
+        "react",
+        "react-dom/client"
+      ],
+      "nonLiteralImports": []
+    },
+    "B": {
+      "staticExternalImportSpecifiers": [
+        "js-yaml",
+        "react",
+        "react-dom/client"
+      ],
+      "nonLiteralImports": []
+    }
+  }
+}

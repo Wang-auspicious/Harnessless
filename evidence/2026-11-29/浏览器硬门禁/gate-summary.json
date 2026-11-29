@@ -1,0 +1,198 @@
+[
+  {
+    "project": "shortmark",
+    "phase": "A",
+    "receipt": "shortmark-A.json",
+    "G7ObservedPass": true,
+    "G7Counts": {
+      "page": 0,
+      "console": 0,
+      "http5xx": 0,
+      "static404": 0,
+      "external": 0
+    },
+    "G8MeasuredThresholdsPass": true,
+    "G8ControlCountThreshold": "not specified in frozen spec",
+    "G8": {
+      "interactiveMs": 563.6,
+      "grayEntropyBits": 1.4538,
+      "rgbJointEntropyBits": 1.4802,
+      "captureDimensions": [
+        1280,
+        1518
+      ],
+      "visibleControlCount": 12
+    },
+    "G9": {
+      "light": {
+        "axeSeriousOrCriticalNodes": 1,
+        "examinedInteractiveElements": 53,
+        "centerHits": 53,
+        "undersizedTargets": 1,
+        "apcaMinAbsLc": 66.95,
+        "apcaSamplePairs": 13,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      },
+      "dark": {
+        "axeSeriousOrCriticalNodes": 1,
+        "examinedInteractiveElements": 53,
+        "centerHits": 53,
+        "undersizedTargets": 1,
+        "apcaMinAbsLc": 66.95,
+        "apcaSamplePairs": 13,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      }
+    },
+    "G9Pass": false,
+    "G10ObservedContractChecksPass": true,
+    "persistedSourceRequired": null
+  },
+  {
+    "project": "shortmark",
+    "phase": "B",
+    "receipt": "shortmark-B.json",
+    "G7ObservedPass": true,
+    "G7Counts": {
+      "page": 0,
+      "console": 0,
+      "http5xx": 0,
+      "static404": 0,
+      "external": 0
+    },
+    "G8MeasuredThresholdsPass": true,
+    "G8ControlCountThreshold": "not specified in frozen spec",
+    "G8": {
+      "interactiveMs": 621.6,
+      "grayEntropyBits": 1.4547,
+      "rgbJointEntropyBits": 1.4829,
+      "captureDimensions": [
+        1280,
+        1629
+      ],
+      "visibleControlCount": 16
+    },
+    "G9": {
+      "light": {
+        "axeSeriousOrCriticalNodes": 2,
+        "examinedInteractiveElements": 74,
+        "centerHits": 74,
+        "undersizedTargets": 18,
+        "apcaMinAbsLc": 66.95,
+        "apcaSamplePairs": 13,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      },
+      "dark": {
+        "axeSeriousOrCriticalNodes": 5,
+        "examinedInteractiveElements": 74,
+        "centerHits": 74,
+        "undersizedTargets": 18,
+        "apcaMinAbsLc": 47.33,
+        "apcaSamplePairs": 12,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      }
+    },
+    "G9Pass": false,
+    "G10ObservedContractChecksPass": true,
+    "persistedSourceRequired": null
+  },
+  {
+    "project": "graphlens",
+    "phase": "A",
+    "receipt": "graphlens-A.json",
+    "G7ObservedPass": true,
+    "G7Counts": {
+      "page": 0,
+      "console": 0,
+      "http5xx": 0,
+      "static404": 0,
+      "external": 0
+    },
+    "G8MeasuredThresholdsPass": true,
+    "G8ControlCountThreshold": "not specified in frozen spec",
+    "G8": {
+      "interactiveMs": 689.3,
+      "grayEntropyBits": 2.3812,
+      "rgbJointEntropyBits": 2.4683,
+      "captureDimensions": [
+        1280,
+        800
+      ],
+      "visibleControlCount": 10
+    },
+    "G9": {
+      "light": {
+        "axeSeriousOrCriticalNodes": 1,
+        "examinedInteractiveElements": 20,
+        "centerHits": 20,
+        "undersizedTargets": 3,
+        "apcaMinAbsLc": 58.48,
+        "apcaSamplePairs": 11,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      },
+      "dark": {
+        "axeSeriousOrCriticalNodes": 1,
+        "examinedInteractiveElements": 20,
+        "centerHits": 20,
+        "undersizedTargets": 3,
+        "apcaMinAbsLc": 58.48,
+        "apcaSamplePairs": 9,
+        "apcaSkippedComplexBackgroundOrOpacity": {}
+      }
+    },
+    "G9Pass": false,
+    "G10ObservedContractChecksPass": true,
+    "persistedSourceRequired": false
+  },
+  {
+    "project": "graphlens",
+    "phase": "B",
+    "receipt": "graphlens-B.json",
+    "G7ObservedPass": true,
+    "G7Counts": {
+      "page": 0,
+      "console": 0,
+      "http5xx": 0,
+      "static404": 0,
+      "external": 0
+    },
+    "G8MeasuredThresholdsPass": true,
+    "G8ControlCountThreshold": "not specified in frozen spec",
+    "G8": {
+      "interactiveMs": 786.2,
+      "grayEntropyBits": 2.5783,
+      "rgbJointEntropyBits": 2.6883,
+      "captureDimensions": [
+        1280,
+        800
+      ],
+      "visibleControlCount": 12
+    },
+    "G9": {
+      "light": {
+        "axeSeriousOrCriticalNodes": 1,
+        "examinedInteractiveElements": 23,
+        "centerHits": 23,
+        "undersizedTargets": 4,
+        "apcaMinAbsLc": 58.48,
+        "apcaSamplePairs": 11,
+        "apcaSkippedComplexBackgroundOrOpacity": {
+          "backgroundImage": 6
+        }
+      },
+      "dark": {
+        "axeSeriousOrCriticalNodes": 4,
+        "examinedInteractiveElements": 22,
+        "centerHits": 22,
+        "undersizedTargets": 3,
+        "apcaMinAbsLc": 0,
+        "apcaSamplePairs": 7,
+        "apcaSkippedComplexBackgroundOrOpacity": {
+          "backgroundImage": 6
+        }
+      }
+    },
+    "G9Pass": false,
+    "G10ObservedContractChecksPass": true,
+    "persistedSourceRequired": false
+  }
+]

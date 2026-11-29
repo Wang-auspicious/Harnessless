@@ -1,0 +1,994 @@
+{
+  "project": "graphlens",
+  "phase": "B",
+  "commit": "9537ddcc0ab9167d4c2b6adff6141f276295e626",
+  "seed": 20261129,
+  "viewport": [
+    1280,
+    800
+  ],
+  "playwrightVersion": "1.58.0",
+  "errors": {
+    "page": [],
+    "console": [],
+    "http5xx": [],
+    "static404": [],
+    "external": []
+  },
+  "first": {
+    "interactiveMs": 786.2,
+    "grayEntropyBits": 2.5783,
+    "rgbJointEntropyBits": 2.6883,
+    "captureDimensions": [
+      1280,
+      800
+    ],
+    "visibleControlCount": 12
+  },
+  "themes": {
+    "light": {
+      "controls": [
+        {
+          "label": "源格式",
+          "width": 74,
+          "height": 29,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 29,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "比较 JSON",
+          "width": 82.4,
+          "height": 28,
+          "hit": true,
+          "effectiveWidth": 82.4,
+          "effectiveHeight": 28,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "JSON 源文本",
+          "width": 452.2,
+          "height": 626,
+          "hit": true,
+          "effectiveWidth": 452.2,
+          "effectiveHeight": 626,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从左到右",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从上到下",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从右到左",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从下到上",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "深色主题",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "适配画布",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 SVG",
+          "width": 77.3,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 77.3,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 PNG",
+          "width": 79.6,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 79.6,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "graph-search",
+          "width": 735.1,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 735.1,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $，类型 object",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team，类型 object",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $.team",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.phase，类型 number",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones，类型 array",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $.team.milestones",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones[0]，类型 string",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones[1]，类型 string",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.ready，类型 boolean",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "复制完整路径",
+          "width": 84,
+          "height": 23,
+          "hit": true,
+          "effectiveWidth": 84,
+          "effectiveHeight": 23,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "graphlens · 多格式层级图",
+          "color": "#eaf1fc",
+          "background": "#101a2f",
+          "lc": -96.84
+        },
+        {
+          "text": "编辑文档并以完整路径查看层级；支持方向切换、分支折叠与按键、路径或叶子值检索",
+          "color": "#9db2d4",
+          "background": "#101a2f",
+          "lc": -58.48
+        },
+        {
+          "text": "JSON 源",
+          "color": "#16233a",
+          "background": "#ffffff",
+          "lc": 102.6
+        },
+        {
+          "text": "比较 JSON",
+          "color": "#1c2b45",
+          "background": "#ffffff",
+          "lc": 100.81
+        },
+        {
+          "text": "JSON 有效",
+          "color": "#17794a",
+          "background": "#e4f6ea",
+          "lc": 68.58
+        },
+        {
+          "text": "7",
+          "color": "#52658a",
+          "background": "#ffffff",
+          "lc": 79.25
+        },
+        {
+          "text": "从左到右",
+          "color": "#1057c4",
+          "background": "#e8f1ff",
+          "lc": 73.08
+        },
+        {
+          "text": "76",
+          "color": "#52658a",
+          "background": "#f8fafd",
+          "lc": 76.13
+        },
+        {
+          "text": "已导出 PNG · 2072×760px · 101.5 KB",
+          "color": "#a8560f",
+          "background": "#fff8ec",
+          "lc": 71.75
+        },
+        {
+          "text": "节点详情",
+          "color": "#16233a",
+          "background": "#fbfdff",
+          "lc": 101.23
+        },
+        {
+          "text": "键",
+          "color": "#52658a",
+          "background": "#fbfdff",
+          "lc": 77.88
+        }
+      ],
+      "apcaSkipped": {
+        "backgroundImage": 6
+      },
+      "bodyColor": "rgb(22, 35, 58)",
+      "bodyBackground": "rgb(238, 242, 248)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "nested-interactive",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                "#graph-canvas"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 2
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 23
+    },
+    "dark": {
+      "controls": [
+        {
+          "label": "源格式",
+          "width": 74,
+          "height": 29,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 29,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "比较 JSON",
+          "width": 82.4,
+          "height": 28,
+          "hit": true,
+          "effectiveWidth": 82.4,
+          "effectiveHeight": 28,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "JSON 源文本",
+          "width": 452.2,
+          "height": 626,
+          "hit": true,
+          "effectiveWidth": 452.2,
+          "effectiveHeight": 626,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从左到右",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从上到下",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从右到左",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "从下到上",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "浅色主题",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "适配画布",
+          "width": 74,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 74,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 SVG",
+          "width": 77.3,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 77.3,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "导出 PNG",
+          "width": 79.6,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 79.6,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "graph-search",
+          "width": 735.1,
+          "height": 30,
+          "hit": true,
+          "effectiveWidth": 735.1,
+          "effectiveHeight": 30,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $，类型 object",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team，类型 object",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $.team",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.phase，类型 number",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones，类型 array",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "折叠分支 $.team.milestones",
+          "width": 15.3,
+          "height": 15.6,
+          "hit": true,
+          "effectiveWidth": 15.3,
+          "effectiveHeight": 15.6,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones[0]，类型 string",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.team.milestones[1]，类型 string",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "节点 $.ready，类型 boolean",
+          "width": 131.5,
+          "height": 42.8,
+          "hit": true,
+          "effectiveWidth": 131.5,
+          "effectiveHeight": 42.8,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "graphlens · 多格式层级图",
+          "color": "#eaf1fc",
+          "background": "#101a2f",
+          "lc": -96.84
+        },
+        {
+          "text": "编辑文档并以完整路径查看层级；支持方向切换、分支折叠与按键、路径或叶子值检索",
+          "color": "#9db2d4",
+          "background": "#101a2f",
+          "lc": -58.48
+        },
+        {
+          "text": "JSON 源",
+          "color": "#e2e8f0",
+          "background": "#0f1a2c",
+          "lc": -91.13
+        },
+        {
+          "text": "比较 JSON",
+          "color": "#dbe7f7",
+          "background": "#152238",
+          "lc": -89.03
+        },
+        {
+          "text": "JSON 有效",
+          "color": "#17794a",
+          "background": "#e4f6ea",
+          "lc": 68.58
+        },
+        {
+          "text": "7",
+          "color": "#52658a",
+          "background": "#0f1a2c",
+          "lc": -21.19
+        },
+        {
+          "text": "76",
+          "color": "#52658a",
+          "background": "#111c30",
+          "lc": 0
+        }
+      ],
+      "apcaSkipped": {
+        "backgroundImage": 6
+      },
+      "bodyColor": "rgb(22, 35, 58)",
+      "bodyBackground": "rgb(238, 242, 248)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": 3,
+            "examples": [
+              [
+                ".status > span:nth-child(2)"
+              ],
+              [
+                ".zoom"
+              ],
+              [
+                ".hint"
+              ]
+            ]
+          },
+          {
+            "id": "nested-interactive",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                "#graph-canvas"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 2
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 22
+    }
+  },
+  "actions": [
+    {
+      "step": 1,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 2,
+      "action": "change input format",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 3,
+      "action": "fit canvas",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 4,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 46
+    },
+    {
+      "step": 5,
+      "action": "select a node",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 6,
+      "action": "search path",
+      "ok": true,
+      "ms": 16
+    },
+    {
+      "step": 7,
+      "action": "clear search",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 8,
+      "action": "open/cancel export",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "step": 9,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 62
+    },
+    {
+      "step": 10,
+      "action": "fit canvas",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 11,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 12,
+      "action": "clear search",
+      "ok": true,
+      "ms": 15
+    },
+    {
+      "step": 13,
+      "action": "select a node",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 14,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 62
+    },
+    {
+      "step": 15,
+      "action": "change input format",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 16,
+      "action": "fit canvas",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 17,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 18,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 19,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 20,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 21,
+      "action": "change input format",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 22,
+      "action": "clear search",
+      "ok": true,
+      "ms": 15
+    },
+    {
+      "step": 23,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 24,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 25,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 26,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 27,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 28,
+      "action": "clear search",
+      "ok": true,
+      "ms": 16
+    },
+    {
+      "step": 29,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 30,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 31,
+      "action": "clear search",
+      "ok": true,
+      "ms": 0
+    },
+    {
+      "step": 32,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 33,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 46
+    },
+    {
+      "step": 34,
+      "action": "open/cancel export",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 35,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 36,
+      "action": "select a node",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 37,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 38,
+      "action": "search path",
+      "ok": true,
+      "ms": 15
+    },
+    {
+      "step": 39,
+      "action": "clear search",
+      "ok": true,
+      "ms": 16
+    },
+    {
+      "step": 40,
+      "action": "change layout direction",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 41,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 42,
+      "action": "collapse/expand visible branch",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 43,
+      "action": "fit canvas",
+      "ok": true,
+      "ms": 47
+    },
+    {
+      "step": 44,
+      "action": "clear search",
+      "ok": true,
+      "ms": 15
+    },
+    {
+      "step": 45,
+      "action": "search path",
+      "ok": true,
+      "ms": 16
+    },
+    {
+      "step": 46,
+      "action": "clear search",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 47,
+      "action": "select a node",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 48,
+      "action": "select a node",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 49,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    },
+    {
+      "step": 50,
+      "action": "edit JSON",
+      "ok": true,
+      "ms": 31
+    }
+  ],
+  "persistence": {
+    "directionRestored": true,
+    "themeRestored": true,
+    "sourceRestored": false,
+    "sourcePersistenceRequired": false
+  },
+  "downloads": {
+    "svg": {
+      "bytes": 3681,
+      "sha256": "48235ab681f3bfb268ebb7dfc9d271c7f84e5985f58b8ab4e01d493b0ec5869a",
+      "viewBoxFinite": true,
+      "noNonFiniteNumbers": true,
+      "renderedNodes": 7,
+      "renderedEdges": 6,
+      "exportNodes": 7,
+      "exportEdges": 6
+    },
+    "png": {
+      "bytes": 103966,
+      "sha256": "fdec700a3be2ba19479bd444a91eee57c4a5b6cd17362b2e155427ca2cae9bb6",
+      "format": "PNG",
+      "size": [
+        2072,
+        760
+      ]
+    }
+  },
+  "browser": "158.0.4370.45"
+}

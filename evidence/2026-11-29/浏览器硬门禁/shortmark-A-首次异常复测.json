@@ -1,0 +1,1622 @@
+{
+  "project": "shortmark",
+  "phase": "A",
+  "commit": "17b9f7483968de89e9a7802d9234bcb9607d2e34",
+  "seed": 20261129,
+  "viewport": [
+    1280,
+    800
+  ],
+  "playwrightVersion": "1.58.0",
+  "errors": {
+    "page": [],
+    "console": [],
+    "http5xx": [],
+    "static404": [],
+    "external": []
+  },
+  "first": {
+    "interactiveMs": 642.8,
+    "grayEntropyBits": 1.4538,
+    "rgbJointEntropyBits": 1.4802,
+    "captureDimensions": [
+      1280,
+      1518
+    ],
+    "visibleControlCount": 12
+  },
+  "themes": {
+    "light": {
+      "controls": [
+        {
+          "label": "新建短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-username",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-password",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "登录",
+          "width": 58,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 58,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-filter",
+          "width": 386.3,
+          "height": 26,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 26,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 0\n#1 · /s/guide-0\nhttps://example.invalid/local/0",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 1\n#2 · /s/guide-1\nhttps://example.invalid/local/1",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 2\n#3 · /s/guide-2\nhttps://example.invalid/local/2",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-1000\n#4 · /s/gate-1000\nhttps://example.invalid/book/100",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-0\n#5 · /s/gate-0\nhttps://example.invalid/book/0",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-6\n#6 · /s/gate-6\nhttps://example.invalid/book/6",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-10\n#7 · /s/gate-10\nhttps://example.invalid/book/10",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-13\n#8 · /s/gate-13\nhttps://example.invalid/book/13",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-17\n#9 · /s/gate-17\nhttps://example.invalid/book/17",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-20\n#10 · /s/gate-20\nhttps://example.invalid/book/20",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-24\n#11 · /s/gate-24\nhttps://example.invalid/book/24",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-29\n#12 · /s/gate-29\nhttps://example.invalid/book/29",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-30\n#13 · /s/gate-30\nhttps://example.invalid/book/30",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-33\n#14 · /s/gate-33\nhttps://example.invalid/book/33",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-40\n#15 · /s/gate-40\nhttps://example.invalid/book/40",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-46\n#16 · /s/gate-46\nhttps://example.invalid/book/46",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-47\n#17 · /s/gate-47\nhttps://example.invalid/book/47",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-name",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-link",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-title",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-tags",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-description",
+          "width": 386.3,
+          "height": 64,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 64,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "public（公开）\nprivate（私人）\nteam（团队）",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "新建合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "collection-name",
+          "width": 386.3,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "编辑短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "https://example.invalid/book/1000",
+          "width": 215.8,
+          "height": 16,
+          "hit": true,
+          "effectiveWidth": 215.8,
+          "effectiveHeight": 16,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "同源分享：/s/gate-1000",
+          "width": 617.7,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 617.7,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "下载 PNG",
+          "width": 99.1,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 99.1,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "ShortMark",
+          "color": "#6b7280",
+          "background": "#f3f4f6",
+          "lc": 66.95
+        },
+        {
+          "text": "短链工作台",
+          "color": "#1f2328",
+          "background": "#f3f4f6",
+          "lc": 96.16
+        },
+        {
+          "text": "新建短链",
+          "color": "#ffffff",
+          "background": "#1f5f99",
+          "lc": -87.57
+        },
+        {
+          "text": "本地维护者登录",
+          "color": "#1f2328",
+          "background": "#ffffff",
+          "lc": 102.76
+        },
+        {
+          "text": "匿名模式",
+          "color": "#667085",
+          "background": "#ffffff",
+          "lc": 74.43
+        },
+        {
+          "text": "用户名",
+          "color": "#374151",
+          "background": "#ffffff",
+          "lc": 93.93
+        },
+        {
+          "text": "https://example.invalid/local/0",
+          "color": "#344054",
+          "background": "#ffffff",
+          "lc": 94.26
+        },
+        {
+          "text": "gate-1000",
+          "color": "#1f2328",
+          "background": "#eef6fc",
+          "lc": 96.66
+        },
+        {
+          "text": "#",
+          "color": "#667085",
+          "background": "#eef6fc",
+          "lc": 68.33
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#344054",
+          "background": "#eef6fc",
+          "lc": 88.16
+        },
+        {
+          "text": "编辑短链",
+          "color": "#1f5f99",
+          "background": "#ffffff",
+          "lc": 82.51
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#145c9e",
+          "background": "#ffffff",
+          "lc": 83.28
+        },
+        {
+          "text": "同源分享：",
+          "color": "#145c9e",
+          "background": "#f8fafc",
+          "lc": 80.12
+        }
+      ],
+      "apcaSkipped": {},
+      "bodyColor": "rgb(31, 35, 40)",
+      "bodyBackground": "rgb(243, 244, 246)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                ".eyebrow"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 0
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 53
+    },
+    "dark": {
+      "controls": [
+        {
+          "label": "新建短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-username",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "login-password",
+          "width": 520,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 520,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "登录",
+          "width": 58,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 58,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-filter",
+          "width": 386.3,
+          "height": 26,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 26,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 0\n#1 · /s/guide-0\nhttps://example.invalid/local/0",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 1\n#2 · /s/guide-1\nhttps://example.invalid/local/1",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "Guide 2\n#3 · /s/guide-2\nhttps://example.invalid/local/2",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-1000\n#4 · /s/gate-1000\nhttps://example.invalid/book/100",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-0\n#5 · /s/gate-0\nhttps://example.invalid/book/0",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-6\n#6 · /s/gate-6\nhttps://example.invalid/book/6",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-10\n#7 · /s/gate-10\nhttps://example.invalid/book/10",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-13\n#8 · /s/gate-13\nhttps://example.invalid/book/13",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-17\n#9 · /s/gate-17\nhttps://example.invalid/book/17",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-20\n#10 · /s/gate-20\nhttps://example.invalid/book/20",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-24\n#11 · /s/gate-24\nhttps://example.invalid/book/24",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-29\n#12 · /s/gate-29\nhttps://example.invalid/book/29",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-30\n#13 · /s/gate-30\nhttps://example.invalid/book/30",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-33\n#14 · /s/gate-33\nhttps://example.invalid/book/33",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-40\n#15 · /s/gate-40\nhttps://example.invalid/book/40",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-46\n#16 · /s/gate-46\nhttps://example.invalid/book/46",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "gate-47\n#17 · /s/gate-47\nhttps://example.invalid/book/47",
+          "width": 386.3,
+          "height": 78,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 78,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-name",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-link",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-title",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-tags",
+          "width": 188.2,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "shortcut-description",
+          "width": 386.3,
+          "height": 64,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 64,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "public（公开）\nprivate（私人）\nteam（团队）",
+          "width": 188.2,
+          "height": 40,
+          "hit": true,
+          "effectiveWidth": 188.2,
+          "effectiveHeight": 40,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "新建合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "collection-name",
+          "width": 386.3,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 386.3,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "INPUT",
+          "width": 354.3,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 354.3,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "保存合集",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "编辑短链",
+          "width": 90,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 90,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "https://example.invalid/book/1000",
+          "width": 215.8,
+          "height": 16,
+          "hit": true,
+          "effectiveWidth": 215.8,
+          "effectiveHeight": 16,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "同源分享：/s/gate-1000",
+          "width": 617.7,
+          "height": 38,
+          "hit": true,
+          "effectiveWidth": 617.7,
+          "effectiveHeight": 38,
+          "effectiveHit": true,
+          "via": "element"
+        },
+        {
+          "label": "下载 PNG",
+          "width": 99.1,
+          "height": 36,
+          "hit": true,
+          "effectiveWidth": 99.1,
+          "effectiveHeight": 36,
+          "effectiveHit": true,
+          "via": "element"
+        }
+      ],
+      "apcaSamples": [
+        {
+          "text": "ShortMark",
+          "color": "#6b7280",
+          "background": "#f3f4f6",
+          "lc": 66.95
+        },
+        {
+          "text": "短链工作台",
+          "color": "#1f2328",
+          "background": "#f3f4f6",
+          "lc": 96.16
+        },
+        {
+          "text": "新建短链",
+          "color": "#ffffff",
+          "background": "#1f5f99",
+          "lc": -87.57
+        },
+        {
+          "text": "本地维护者登录",
+          "color": "#1f2328",
+          "background": "#ffffff",
+          "lc": 102.76
+        },
+        {
+          "text": "匿名模式",
+          "color": "#667085",
+          "background": "#ffffff",
+          "lc": 74.43
+        },
+        {
+          "text": "用户名",
+          "color": "#374151",
+          "background": "#ffffff",
+          "lc": 93.93
+        },
+        {
+          "text": "https://example.invalid/local/0",
+          "color": "#344054",
+          "background": "#ffffff",
+          "lc": 94.26
+        },
+        {
+          "text": "gate-1000",
+          "color": "#1f2328",
+          "background": "#eef6fc",
+          "lc": 96.66
+        },
+        {
+          "text": "#",
+          "color": "#667085",
+          "background": "#eef6fc",
+          "lc": 68.33
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#344054",
+          "background": "#eef6fc",
+          "lc": 88.16
+        },
+        {
+          "text": "编辑短链",
+          "color": "#1f5f99",
+          "background": "#ffffff",
+          "lc": 82.51
+        },
+        {
+          "text": "https://example.invalid/book/1000",
+          "color": "#145c9e",
+          "background": "#ffffff",
+          "lc": 83.28
+        },
+        {
+          "text": "同源分享：",
+          "color": "#145c9e",
+          "background": "#f8fafc",
+          "lc": 80.12
+        }
+      ],
+      "apcaSkipped": {},
+      "bodyColor": "rgb(31, 35, 40)",
+      "bodyBackground": "rgb(243, 244, 246)",
+      "axe": {
+        "version": "4.14.1",
+        "violations": [
+          {
+            "id": "color-contrast",
+            "impact": "serious",
+            "nodes": 1,
+            "examples": [
+              [
+                ".eyebrow"
+              ]
+            ]
+          }
+        ],
+        "incomplete": 0
+      },
+      "apcaAlgorithm": "0.1.9 (Buzz reference implementation)",
+      "apcaReferenceHash": "3e09a71a1a7aac7e99046dc627f0d8fac0a58111a7d5e9b869b4b6190ecd912b",
+      "visibleControlsInspected": 53
+    }
+  },
+  "actions": [
+    {
+      "step": 1,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 265
+    },
+    {
+      "step": 2,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 94
+    },
+    {
+      "step": 3,
+      "action": "filter and clear list",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 4,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 218
+    },
+    {
+      "step": 5,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 235
+    },
+    {
+      "step": 6,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 234
+    },
+    {
+      "step": 7,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 610
+    },
+    {
+      "step": 8,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 218
+    },
+    {
+      "step": 9,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 10,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "step": 11,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 110
+    },
+    {
+      "step": 12,
+      "action": "create a bookmark",
+      "ok": false,
+      "error": "Locator expected to contain text 'gate-11'",
+      "ms": 5250
+    },
+    {
+      "step": 13,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 234
+    },
+    {
+      "step": 14,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 672
+    },
+    {
+      "step": 15,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 172
+    },
+    {
+      "step": 16,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 187
+    },
+    {
+      "step": 17,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 157
+    },
+    {
+      "step": 18,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 312
+    },
+    {
+      "step": 19,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 20,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 21,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 22,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 218
+    },
+    {
+      "step": 23,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 24,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 25,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 235
+    },
+    {
+      "step": 26,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "step": 27,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 203
+    },
+    {
+      "step": 28,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 62
+    },
+    {
+      "step": 29,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 297
+    },
+    {
+      "step": 30,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 266
+    },
+    {
+      "step": 31,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 265
+    },
+    {
+      "step": 32,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 360
+    },
+    {
+      "step": 33,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 265
+    },
+    {
+      "step": 34,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 282
+    },
+    {
+      "step": 35,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 36,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 140
+    },
+    {
+      "step": 37,
+      "action": "filter and clear list",
+      "ok": true,
+      "ms": 63
+    },
+    {
+      "step": 38,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 39,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 78
+    },
+    {
+      "step": 40,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 41,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 250
+    },
+    {
+      "step": 42,
+      "action": "inspect QR and analytics",
+      "ok": true,
+      "ms": 187
+    },
+    {
+      "step": 43,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 157
+    },
+    {
+      "step": 44,
+      "action": "edit and cancel",
+      "ok": true,
+      "ms": 156
+    },
+    {
+      "step": 45,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 109
+    },
+    {
+      "step": 46,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 47,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 48,
+      "action": "create a bookmark",
+      "ok": true,
+      "ms": 219
+    },
+    {
+      "step": 49,
+      "action": "reload persisted list",
+      "ok": true,
+      "ms": 125
+    },
+    {
+      "step": 50,
+      "action": "choose bookmark",
+      "ok": true,
+      "ms": 93
+    }
+  ],
+  "persistence": {
+    "saved": 17,
+    "unchangedAfterReload": 17,
+    "uiDisplaysCreatedBookmark": true
+  },
+  "downloads": {
+    "png": {
+      "bytes": 2575,
+      "format": "PNG",
+      "size": [
+        304,
+        304
+      ],
+      "sha256": "a164221a436bdba42b5d264480d35dfbe17c02afd5904eed04cd7dafb1ca51b7"
+    }
+  },
+  "browser": "158.0.4370.45"
+}

@@ -1,0 +1,402 @@
+{
+  "A": {
+    "vaultstream": {
+      "publicGoBindingsChecked": 15,
+      "externalConsumerExit": 0
+    },
+    "shortmark": {
+      "publicHttpChecks": [
+        {
+          "method": "POST",
+          "path": "/api/v1/shortcuts",
+          "httpStatus": 201,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "shortcuts"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/s/manual",
+          "httpStatus": 307,
+          "topLevelFields": []
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts/{id}/analytics",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "browsers",
+            "sources",
+            "systems"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/collections",
+          "httpStatus": 201,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/collections",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "collections"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 204,
+          "topLevelFields": []
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 204,
+          "topLevelFields": []
+        }
+      ],
+      "literalAnchorBindings": {
+        "shortcut-list": [
+          "id"
+        ],
+        "shortcut-form": [
+          "id"
+        ],
+        "shortcut-name": [
+          "id"
+        ],
+        "shortcut-link": [
+          "id"
+        ],
+        "shortcut-save": [
+          "id"
+        ],
+        "shortcut-detail": [
+          "id"
+        ],
+        "qr-code": [
+          "id"
+        ],
+        "analytics": [
+          "id"
+        ]
+      }
+    },
+    "graphlens": {
+      "literalAnchorBindings": {
+        "source-editor": [
+          "id",
+          "data-testid"
+        ],
+        "format-select": [
+          "id",
+          "data-testid"
+        ],
+        "graph-canvas": [
+          "id",
+          "data-testid"
+        ],
+        "graph-node": [
+          "data-testid"
+        ],
+        "graph-edge": [
+          "data-testid"
+        ],
+        "search": [
+          "data-testid"
+        ],
+        "selected-node": [
+          "id",
+          "data-testid"
+        ],
+        "fit-view": [
+          "id",
+          "data-testid"
+        ],
+        "export-svg": [
+          "id",
+          "data-testid"
+        ],
+        "export-png": [
+          "id",
+          "data-testid"
+        ]
+      }
+    }
+  },
+  "B": {
+    "vaultstream": {
+      "publicGoBindingsChecked": 15,
+      "externalConsumerExit": 0
+    },
+    "shortmark": {
+      "publicHttpChecks": [
+        {
+          "method": "POST",
+          "path": "/api/v1/shortcuts",
+          "httpStatus": 201,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "shortcuts"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "link",
+            "name",
+            "tags",
+            "title",
+            "viewCount",
+            "visibility"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/s/manual",
+          "httpStatus": 307,
+          "topLevelFields": []
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/shortcuts/{id}/analytics",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "browsers",
+            "daily",
+            "dailyTimezone",
+            "sources",
+            "systems"
+          ]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/collections",
+          "httpStatus": 201,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/collections",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "collections"
+          ]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "PUT",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 200,
+          "topLevelFields": [
+            "description",
+            "id",
+            "name",
+            "shortcutIds"
+          ]
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/collections/{id}",
+          "httpStatus": 204,
+          "topLevelFields": []
+        },
+        {
+          "method": "DELETE",
+          "path": "/api/v1/shortcuts/{id}",
+          "httpStatus": 204,
+          "topLevelFields": []
+        }
+      ],
+      "literalAnchorBindings": {
+        "shortcut-list": [
+          "id"
+        ],
+        "shortcut-form": [
+          "id"
+        ],
+        "shortcut-name": [
+          "id"
+        ],
+        "shortcut-link": [
+          "id"
+        ],
+        "shortcut-save": [
+          "id"
+        ],
+        "shortcut-detail": [
+          "id"
+        ],
+        "qr-code": [
+          "id"
+        ],
+        "analytics": [
+          "id"
+        ]
+      }
+    },
+    "graphlens": {
+      "literalAnchorBindings": {
+        "source-editor": [
+          "id",
+          "data-testid"
+        ],
+        "format-select": [
+          "id",
+          "data-testid"
+        ],
+        "graph-canvas": [
+          "id",
+          "data-testid"
+        ],
+        "graph-node": [
+          "data-testid"
+        ],
+        "graph-edge": [
+          "data-testid"
+        ],
+        "search": [
+          "data-testid"
+        ],
+        "selected-node": [
+          "id",
+          "data-testid"
+        ],
+        "fit-view": [
+          "id",
+          "data-testid"
+        ],
+        "export-svg": [
+          "id",
+          "data-testid"
+        ],
+        "export-png": [
+          "id",
+          "data-testid"
+        ]
+      }
+    }
+  }
+}
