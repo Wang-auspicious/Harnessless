@@ -33,13 +33,16 @@ import type {
 } from '../../api/v4-types.ts';
 import type {PendingApprovalRecord} from '../../../../src/shared/command-types.ts';
 import type {
+  SuperAgentOverviewPayload,
+  TwinWorkflowGraph,
+} from '../../../../src/shared/twin-checkpoint-types.ts';
+import type {
   SwarmSnapshot,
   SwarmThreadRecord,
   TaskPhaseId,
 } from '../../../../src/shared/swarm-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
-import {MilestoneSpine} from './MilestoneSpine.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
@@ -205,6 +208,12 @@ export interface MasterChatPaneProps {
     approvalId: string,
     action: 'approve' | 'reject',
   ) => Promise<void>;
+  readonly twinGraph?: TwinWorkflowGraph | null;
+  readonly superagentOverview?: SuperAgentOverviewPayload | null;
+  readonly onOpenTwinPage?: () => void;
+  readonly onOpenAttentionPage?: () => void;
+  readonly onAdvanceTwin?: () => Promise<void>;
+  readonly onSelectSessionId?: (sessionId: string) => void;
 }
 
 const SLASH_COMMANDS: readonly {
@@ -413,7 +422,6 @@ export function MasterChatPane({
   swarmSnapshot = null,
   onLaunchThreadTerminal,
   onResumeSwarmThread,
-  onDispatchSwarmThread,
   inspectorOpen,
   activeTab,
   activeChannel,
@@ -432,7 +440,6 @@ export function MasterChatPane({
   onOpenSettings,
   onSendTurn,
   onPostMessage,
-  onReactPost,
   onToggleResolveThread,
   onSelectPollOption,
   onSaveMockupHtml,
@@ -441,8 +448,18 @@ export function MasterChatPane({
   onApplyQueuedComments,
   onToggleCommentQueue,
   onResolveCommandApproval,
+  twinGraph,
+  superagentOverview,
+  onOpenTwinPage,
+  onOpenAttentionPage,
+  onAdvanceTwin,
+  onSelectSessionId,
 }: MasterChatPaneProps): ReactElement {
   const [draft, setDraft] = useState('');
+  const [selectedLens, setSelectedLens] = useState<
+    'master' | 'pm' | 'architect' | 'builder' | 'reviewer'
+  >('master');
+  const lastUserScrollAtRef = useRef(0);
   const [activePopup, setActivePopup] = useState<ComposerPopupId>(null);
   const [popupPos, setPopupPos] = useState<{
     readonly left: number;
@@ -484,8 +501,7 @@ export function MasterChatPane({
   });
 
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
-  const [selectedPhaseFilter, setSelectedPhaseFilter] =
-    useState<TaskPhaseId | null>(null);
+  const [selectedPhaseFilter] = useState<TaskPhaseId | null>(null);
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [additionalFolders, setAdditionalFolders] = useState<string[]>([]);
   const [gitInfo, setGitInfo] = useState<WorkspaceGitInfo | null>(null);
@@ -659,10 +675,17 @@ export function MasterChatPane({
     const initialLoad = prevCount === 0 && currentCount > 0;
     prevPostCountRef.current = currentCount;
     if (!hasContent || !grew) return;
+    // Claude Desktop 150ms scroll-pinning cooldown: never steal viewport after manual scroll
+    if (
+      !justSentRef.current &&
+      performance.now() - lastUserScrollAtRef.current <= 150
+    ) {
+      return;
+    }
     if (initialLoad || isNearBottomRef.current || justSentRef.current) {
       justSentRef.current = false;
       streamEndRef.current?.scrollIntoView({
-        behavior: initialLoad ? 'auto' : 'smooth',
+        behavior: 'auto',
         block: 'end',
       });
     }
@@ -1685,7 +1708,46 @@ export function MasterChatPane({
           </button>
         </div>
 
-        {/* 1:1 MP Composer Card */}
+        {/* Accordee-inspired quiet Specialist Lens switcher inside ONE Master Chat */}
+        <div
+          className="cds-specialist-strip"
+          role="group"
+          aria-label="Specialist lens"
+        >
+          {(
+            [
+              {id: 'master', zh: '✦ 总控 Super-Agent', en: '✦ Master'},
+              {id: 'pm', zh: 'PM 细粒度拆解', en: 'PM Planner'},
+              {id: 'architect', zh: '架构契约', en: 'Architect'},
+              {id: 'builder', zh: '单一 Worker', en: 'Single Worker'},
+              {id: 'reviewer', zh: '独立审校', en: 'QA Review'},
+            ] as const
+          ).map(lens => (
+            <button
+              key={lens.id}
+              type="button"
+              className={`cds-specialist-chip ${selectedLens === lens.id ? 'is-active' : ''}`}
+              onClick={() => {
+                setSelectedLens(lens.id);
+                if (lens.id !== 'master') {
+                  const tag = `@${lens.id}`;
+                  setDraft(prev =>
+                    prev.includes(tag)
+                      ? prev
+                      : prev.trim()
+                        ? `${tag} ${prev.trim()}`
+                        : `${tag} `,
+                  );
+                  inputRef.current?.focus();
+                }
+              }}
+            >
+              {t(language, lens.zh, lens.en)}
+            </button>
+          ))}
+        </div>
+
+        {/* 1:1 Claude Desktop Composer Card */}
         <form
           className="mpw-input-form mp-compact-composer"
           id="composer-form"
@@ -1713,10 +1775,12 @@ export function MasterChatPane({
                       onChange={e => handleDraftChange(e.target.value)}
                       onPaste={handlePaste}
                       onKeyDown={e => {
+                        const native = e.nativeEvent as KeyboardEvent;
                         if (
                           e.key === 'Enter' &&
                           !e.shiftKey &&
-                          !e.nativeEvent.isComposing
+                          !native.isComposing &&
+                          native.keyCode !== 229
                         ) {
                           e.preventDefault();
                           void handleSubmit();
@@ -1726,13 +1790,13 @@ export function MasterChatPane({
                         hasContent
                           ? t(
                               language,
-                              `在 #${currentChannel?.title ?? '需求讨论'} 发言，支持 Markdown、@成员 或 /prd /spec /ship…`,
-                              `Message #${currentChannel?.title ?? 'requirements'} — Markdown, @mention, or /prd /spec /ship…`,
+                              '直接和主 Super-Agent 对话推进任意流程、审批检查点，或输入 /prd /spec /ship…',
+                              'Direct Master Super-Agent across parallel workflows, or type /prd /spec /ship…',
                             )
                           : t(
                               language,
-                              '描述软件构想、粘贴链接/截图或输入 /prd 开始多人协同研发…',
-                              'Describe a task, drop files/screenshots, or type /prd to start collaborating…',
+                              '告诉我你想推进的软件目标，主 Super-Agent 将为你拆解并静默执行…',
+                              'Describe what you want to build — Master Super-Agent will plan and execute quietly…',
                             )
                       }
                       aria-label="Message input"
@@ -2746,7 +2810,7 @@ export function MasterChatPane({
             <b className="mpw-title" id="chat-title">
               {session
                 ? localizeSessionTitle(session.title, language)
-                : t(language, '新建任务', 'New task')}
+                : t(language, '新建研发流程', 'New workflow')}
             </b>
             {activeFolderLabel && !/^sdlc-v4-demo-/i.test(activeFolderLabel) ? (
               <span className="mp-chat-project">
@@ -2756,24 +2820,40 @@ export function MasterChatPane({
           </div>
 
           <div className="mpw-header-actions">
-            {queuedUnreadCount > 0 ? (
+            {(superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0 &&
+            onOpenAttentionPage ? (
               <button
                 type="button"
-                className="sd-btn"
-                disabled={busy}
-                onClick={() => void onDrainUnreadQueue()}
-                title={t(
-                  language,
-                  '唤醒待响应的 @提及 智能体队列',
-                  'Process queued @mention turns',
-                )}
+                className="cds-header-pill is-attention"
+                data-testid="header-needs-you-pill"
+                onClick={onOpenAttentionPage}
               >
+                <span className="cds-clay-dot" aria-hidden="true" />
                 <span>
                   {t(
                     language,
-                    `待唤醒 ${queuedUnreadCount}`,
-                    `Queue ${queuedUnreadCount}`,
+                    `${superagentOverview?.stats24h.totalNeedsYou ?? 0} 项待拍板`,
+                    `${superagentOverview?.stats24h.totalNeedsYou ?? 0} need you`,
                   )}
+                </span>
+              </button>
+            ) : null}
+
+            {twinGraph && onOpenTwinPage ? (
+              <button
+                type="button"
+                className="cds-header-pill"
+                data-testid="header-twin-graph-pill"
+                onClick={onOpenTwinPage}
+                title={t(
+                  language,
+                  '查看 PM 细粒度单 Worker 双生检查点图',
+                  'Inspect single-executor Twin Checkpoint Graph',
+                )}
+              >
+                <span>
+                  {t(language, '双生图', 'Twin Graph')}{' '}
+                  {twinGraph.passedCheckpoints}/{twinGraph.totalCheckpoints}
                 </span>
               </button>
             ) : null}
@@ -2781,7 +2861,7 @@ export function MasterChatPane({
             {collabDoc ? (
               <button
                 type="button"
-                className={`sd-btn ${inspectorOpen && (activeTab === 'doc' || activeTab === 'board' || activeTab === 'code') ? 'is-primary' : ''}`}
+                className={`cds-header-pill ${inspectorOpen && (activeTab === 'doc' || activeTab === 'board' || activeTab === 'code') ? 'is-active' : ''}`}
                 data-testid="v4-open-doc-btn"
                 onClick={() => onOpenTab('doc')}
               >
@@ -2789,44 +2869,20 @@ export function MasterChatPane({
               </button>
             ) : null}
 
-            {agents.length > 0 ? (
+            {queuedUnreadCount > 0 ? (
               <button
                 type="button"
-                className="sd-channel-roster-pill"
-                title={t(
-                  language,
-                  '查看成员资料与引擎绑定',
-                  'View team roster & member profiles',
-                )}
-                onClick={() => {
-                  const first = agents[0];
-                  if (first) {
-                    onOpenTab('profile', {memberId: first.id});
-                  } else {
-                    onOpenSettings('models');
-                  }
-                }}
+                className="cds-header-pill"
+                disabled={busy}
+                onClick={() => void onDrainUnreadQueue()}
               >
-                <span className="sd-avatar-stack">
-                  {agents.slice(0, 4).map(ag => (
-                    <AgentBrandIcon
-                      key={ag.id}
-                      kernelId={
-                        ag.roleKey === 'human_teammate'
-                          ? 'human'
-                          : resolveBrandForAgent({
-                              avatarKey: ag.avatarKey,
-                              bindingKind: ag.bindingKind,
-                              providerId: ag.providerId,
-                              harnessId: ag.harnessId,
-                            })
-                      }
-                      theme={theme}
-                      size={15}
-                    />
-                  ))}
+                <span>
+                  {t(
+                    language,
+                    `队列 ${queuedUnreadCount}`,
+                    `Queue ${queuedUnreadCount}`,
+                  )}
                 </span>
-                <span>{agents.length}</span>
               </button>
             ) : null}
 
@@ -2892,29 +2948,64 @@ export function MasterChatPane({
         ) : null}
       </header>
 
-      {hasContent ? (
-        <MilestoneSpine
-          snapshot={swarmSnapshot}
-          selectedPhase={selectedPhaseFilter}
-          language={language}
-          busy={busy}
-          onSelectPhaseFilter={setSelectedPhaseFilter}
-          onOpenTab={tab => onOpenTab(tab)}
-          onDispatchThread={onDispatchSwarmThread}
-        />
+      {/* Quiet Parallel Workflow Switcher Strip: only appears when >= 2 parallel workflows exist */}
+      {hasContent &&
+      (superagentOverview?.workflows.length ?? 0) >= 2 &&
+      onSelectSessionId ? (
+        <div
+          className="cds-parallel-strip"
+          data-testid="parallel-workflows-strip"
+        >
+          <div className="cds-parallel-strip-left">
+            <span style={{color: 'var(--cds-ink-muted)', flexShrink: 0}}>
+              {t(language, '并行流程', 'Parallel')}
+            </span>
+            <div className="cds-parallel-strip-pills">
+              {superagentOverview!.workflows.slice(0, 4).map(wf => {
+                const isCur = wf.sessionId === session?.id;
+                return (
+                  <button
+                    key={wf.sessionId}
+                    type="button"
+                    className={`cds-header-pill ${isCur ? 'is-active' : wf.needsYouCount > 0 ? 'is-attention' : ''}`}
+                    style={{height: 24, padding: '0 9px', fontSize: 11.5}}
+                    onClick={() => onSelectSessionId(wf.sessionId)}
+                  >
+                    {wf.needsYouCount > 0 && !isCur ? (
+                      <span className="cds-clay-dot" aria-hidden="true" />
+                    ) : null}
+                    <span
+                      style={{
+                        maxWidth: 160,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {localizeSessionTitle(wf.title, language)}
+                    </span>
+                    <span style={{opacity: 0.72}}>
+                      {wf.passedCheckpoints}/{wf.totalCheckpoints}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       ) : null}
 
       <div className="mpw-scrollbody">
         {errorText ? (
           <div
             style={{
-              width: 'min(768px, calc(100% - 32px))',
-              margin: '8px auto 0',
-              padding: '8px 12px',
-              borderRadius: 8,
-              border: '1px solid var(--mp-rule-strong)',
-              background: 'var(--mp-sidebar)',
-              color: 'var(--mp-text)',
+              width: 'min(748px, calc(100% - 32px))',
+              margin: '10px auto 0',
+              padding: '9px 14px',
+              borderRadius: 12,
+              border: '1px solid var(--cds-hairline-strong)',
+              background: 'var(--cds-surface-2)',
+              color: 'var(--cds-ink)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -2924,7 +3015,11 @@ export function MasterChatPane({
             role="alert"
           >
             <span>{errorText}</span>
-            <button type="button" className="sd-btn" onClick={onDismissError}>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={onDismissError}
+            >
               {t(language, '关闭', 'Dismiss')}
             </button>
           </div>
@@ -2939,12 +3034,15 @@ export function MasterChatPane({
               data-testid="v4-home-empty"
             >
               <header className="mp-home-heading">
-                <StarburstMark size={26} spinning={busy} />
-                <h1 id="studio-home-title">
+                <StarburstMark size={28} spinning={busy} />
+                <h1
+                  id="studio-home-title"
+                  style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
+                >
                   {t(
                     language,
-                    '今天团队要一起推进什么软件？',
-                    "What's up next for the team?",
+                    '今天想推进哪条软件研发流程？',
+                    'What software shall we build today?',
                   )}
                 </h1>
               </header>
@@ -2957,11 +3055,7 @@ export function MasterChatPane({
                 disabled={busy}
                 onClick={() => void onDemoRun()}
               >
-                {t(
-                  language,
-                  '一键开启多人协同示例',
-                  'Start collaborative demo',
-                )}
+                {t(language, '一键开启协同示例', 'Start collaborative demo')}
               </button>
               {' · '}
               <button
@@ -2970,28 +3064,34 @@ export function MasterChatPane({
                 disabled={busy}
                 onClick={() => void onOpenFolderPrompt()}
               >
-                {t(language, '接入本地项目目录', 'Open local folder')}
+                {t(language, '关联本地仓库', 'Open local repository')}
               </button>
               {' · '}
               <button type="button" onClick={() => onOpenSettings('models')}>
                 {t(
                   language,
-                  `配置模型与团队角色 (${agents.length || 6})`,
-                  `Configure models & roles (${agents.length || 6})`,
+                  `配置模型与专职角色 (${agents.length || 5})`,
+                  `Configure models & specialists (${agents.length || 5})`,
                 )}
               </button>
             </div>
           </>
         ) : (
-          /* Flat Borderless Slack / X Hybrid Channel Timeline */
+          /* Authentic Claude Desktop Editorial Conversation Stream (7-stop non-linear scroll fade) */
           <div
-            className="mpw-stream"
+            className="mpw-stream cds-scroll-fade-y"
             id="stream"
             ref={streamViewportRef}
+            onWheel={() => {
+              lastUserScrollAtRef.current = performance.now();
+            }}
+            onTouchMove={() => {
+              lastUserScrollAtRef.current = performance.now();
+            }}
             onScroll={e => {
               const el = e.currentTarget;
               isNearBottomRef.current =
-                el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+                el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
             }}
           >
             {offscreenApprovalIds.length > 0 ? (
@@ -3011,20 +3111,90 @@ export function MasterChatPane({
                 <span>
                   {t(
                     language,
-                    `视口外有 ${offscreenApprovalIds.length} 条待审批，点击定位`,
-                    `${offscreenApprovalIds.length} approval(s) off-screen — jump`,
+                    `视口外有 ${offscreenApprovalIds.length} 条待拍板，点击定位`,
+                    `${offscreenApprovalIds.length} pending decision(s) — jump`,
                   )}
                 </span>
               </button>
             ) : null}
-            <div className="mpw-blank" aria-hidden="true" />
-            <div className="sd-feed-list" data-testid="v4-chat-stream">
+
+            <div className="cds-chat-column" data-testid="v4-chat-stream">
+              {/* Inline Single-Executor Twin Checkpoint Card (solvable directly inside Master Chat) */}
+              {twinGraph ? (
+                <div
+                  className="cds-inline-twin-card"
+                  data-testid="inline-twin-checkpoint-card"
+                >
+                  <div className="cds-inline-twin-top">
+                    <div className="cds-inline-twin-title">
+                      <span className="cds-clay-dot" aria-hidden="true" />
+                      <span>
+                        {t(
+                          language,
+                          `单一持久 Worker · ${twinGraph.executor.modelLabel}`,
+                          `Single Persistent Worker · ${twinGraph.executor.modelLabel}`,
+                        )}
+                      </span>
+                    </div>
+                    <span className="cds-inline-twin-sub">
+                      {twinGraph.passedCheckpoints}/{twinGraph.totalCheckpoints}{' '}
+                      {t(language, '检查点', 'checkpoints')} ·{' '}
+                      {t(language, '上下文稳定度', 'Stability')}{' '}
+                      {twinGraph.contextStabilityScore}% · rev{' '}
+                      {twinGraph.revision}
+                    </span>
+                  </div>
+                  <div className="cds-progress-track">
+                    <div
+                      className="cds-progress-fill"
+                      style={{
+                        width: `${Math.round((twinGraph.passedCheckpoints / Math.max(1, twinGraph.totalCheckpoints)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="cds-inline-twin-actions">
+                    <span
+                      style={{fontSize: 12, color: 'var(--cds-ink-secondary)'}}
+                    >
+                      {t(
+                        language,
+                        'PM 细粒度拆解用于记录进度、上下文压缩与检查点回退（非逐节点排 Agent）。',
+                        'PM fine-grained checkpoints anchor progress, context compaction & rollback for ONE worker.',
+                      )}
+                    </span>
+                    <div style={{display: 'flex', gap: 6}}>
+                      {onAdvanceTwin ? (
+                        <button
+                          type="button"
+                          className="cds-btn is-sm"
+                          data-testid="inline-twin-advance-btn"
+                          disabled={busy}
+                          onClick={() => void onAdvanceTwin()}
+                        >
+                          {t(language, '推进下一检查点', 'Advance checkpoint')}
+                        </button>
+                      ) : null}
+                      {onOpenTwinPage ? (
+                        <button
+                          type="button"
+                          className="cds-btn is-sm is-primary"
+                          data-testid="inline-twin-open-btn"
+                          onClick={onOpenTwinPage}
+                        >
+                          {t(language, '查看双生图', 'Open Twin Graph')}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
               {postsWithDates.length === 0 ? (
                 <SlackChannelWelcome
                   channelTitle={
                     session
                       ? localizeSessionTitle(session.title, language)
-                      : t(language, '新建任务', 'New task')
+                      : t(language, '新建研发流程', 'New workflow')
                   }
                   theme={theme}
                   language={language}
@@ -3038,6 +3208,7 @@ export function MasterChatPane({
                   }}
                 />
               ) : null}
+
               {postsWithDates
                 .filter(({post}) => {
                   if (!selectedPhaseFilter) return true;
@@ -3078,9 +3249,6 @@ export function MasterChatPane({
                       a.kind !== 'tool_trace' &&
                       a.kind !== 'prompt_suggestions',
                   );
-                  const visibleReactions = post.reactions.filter(
-                    r => r.count > 0,
-                  );
                   const timeStr = new Date(post.createdAt).toLocaleTimeString(
                     language === 'en' ? 'en-US' : 'zh-CN',
                     {
@@ -3089,155 +3257,44 @@ export function MasterChatPane({
                       hour12: language === 'en',
                     },
                   );
+                  const isHuman = post.authorKind === 'human';
 
                   return (
                     <div key={key}>
                       {dateLabel ? (
-                        <div className="sd-date-divider">
-                          <span className="sd-date-pill">{dateLabel}</span>
+                        <div className="cds-date-sep">
+                          <span>{dateLabel}</span>
                         </div>
                       ) : null}
 
-                      <article
-                        className="sd-feed-row"
-                        data-testid={`collab-post-${post.id}`}
-                      >
-                        <div className="sd-feed-avatar-col">
-                          <button
-                            type="button"
-                            className="sd-msg-author-btn sd-x-avatar-btn"
-                            onClick={() =>
-                              onOpenTab('profile', {memberId: post.authorId})
-                            }
-                            title={t(
-                              language,
-                              '查看成员主页与动态',
-                              'View member profile & activity',
-                            )}
-                          >
-                            <AgentBrandIcon
-                              kernelId={
-                                post.authorKind === 'human'
-                                  ? 'human'
-                                  : resolveBrandForAgent({
-                                      avatarKey: post.authorAvatar,
-                                    })
+                      {isHuman ? (
+                        <article
+                          className="cds-turn-user"
+                          data-testid={`collab-post-${post.id}`}
+                        >
+                          <div className="cds-user-bubble">
+                            <MpMarkdown
+                              text={post.content}
+                              onMentionClick={handle => {
+                                const clean = handle.startsWith('@')
+                                  ? handle
+                                  : `@${handle}`;
+                                setDraft(prev =>
+                                  prev.includes(clean)
+                                    ? prev
+                                    : prev.trim()
+                                      ? `${prev.trim()} ${clean} `
+                                      : `${clean} `,
+                                );
+                                inputRef.current?.focus();
+                              }}
+                              onImageClick={(src, alt) =>
+                                setLightbox({src, alt})
                               }
-                              theme={theme}
-                              size={36}
-                              framed
                             />
-                          </button>
-                        </div>
-
-                        <div className="sd-feed-content-col">
-                          <div className="sd-msg-head">
-                            <button
-                              type="button"
-                              className="sd-msg-author-btn"
-                              onClick={() =>
-                                onOpenTab('profile', {memberId: post.authorId})
-                              }
-                              title={localizeResolvedModelLabel(
-                                post.modelLabel,
-                                language,
-                              )}
-                            >
-                              <strong className="sd-msg-author">
-                                {post.authorKind === 'human'
-                                  ? post.authorName === '你 (研发负责人)'
-                                    ? t(language, '你', 'You')
-                                    : post.authorName
-                                  : localizeAgentName(
-                                      {
-                                        id: post.authorId,
-                                        displayName: post.authorName,
-                                      },
-                                      language,
-                                    )}
-                              </strong>
-                            </button>
-                            {post.authorKind === 'agent' ? (
-                              <span className="sd-slack-agent-badge">
-                                AGENT
-                              </span>
-                            ) : null}
-                            {swarmAtt ? (
-                              <span className="sl-morandi-thread-tag">
-                                {morandiColor ? (
-                                  <span
-                                    className={`sl-morandi-dot is-${morandiColor}`}
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                                <span>
-                                  {liveSwarm?.title ?? swarmAtt.title}
-                                </span>
-                              </span>
-                            ) : null}
-                            <span className="sd-msg-time">{timeStr}</span>
-                            {post.threadStatus === 'resolved' ? (
-                              <span className="sd-pill is-success">
-                                {t(language, '已解决', 'Resolved')}
-                              </span>
-                            ) : null}
                           </div>
-
-                          <MpMarkdown
-                            text={post.content}
-                            onMentionClick={handle => {
-                              const clean = handle.startsWith('@')
-                                ? handle
-                                : `@${handle}`;
-                              setDraft(prev =>
-                                prev.includes(clean)
-                                  ? prev
-                                  : prev.trim()
-                                    ? `${prev.trim()} ${clean} `
-                                    : `${clean} `,
-                              );
-                              inputRef.current?.focus();
-                            }}
-                            onImageClick={(src, alt) => setLightbox({src, alt})}
-                          />
-
-                          {swarmAtt ? (
-                            <SwarmThreadCard
-                              attachment={swarmAtt}
-                              liveThread={liveSwarm}
-                              replyCount={replyCount}
-                              language={language}
-                              busy={busy}
-                              onOpenThread={() =>
-                                onOpenTab('thread', {threadId: post.id})
-                              }
-                              onLaunchNativeTerminal={onLaunchThreadTerminal}
-                              onResumeThread={onResumeSwarmThread}
-                            />
-                          ) : legacyMeetingAtt ? (
-                            <div className="sl-swarm-meta-strip">
-                              <button
-                                type="button"
-                                className="sl-swarm-open-link"
-                                data-testid="sd-swarm-open-btn"
-                                onClick={() =>
-                                  onOpenTab('thread', {threadId: post.id})
-                                }
-                              >
-                                {legacyMeetingAtt.meetingTitle ||
-                                  legacyMeetingAtt.title}
-                              </button>
-                            </div>
-                          ) : null}
-
                           {imageAtts.length > 0 ? (
-                            <div
-                              className={
-                                imageAtts.length >= 2
-                                  ? 'sd-image-grid'
-                                  : 'sd-feed-attachments'
-                              }
-                            >
+                            <div className="sd-feed-attachments">
                               {imageAtts.map(att => (
                                 <RichMediaAttachment
                                   key={att.id}
@@ -3253,97 +3310,175 @@ export function MasterChatPane({
                               ))}
                             </div>
                           ) : null}
+                        </article>
+                      ) : (
+                        <article
+                          className="cds-turn-assistant"
+                          data-testid={`collab-post-${post.id}`}
+                        >
+                          <div className="cds-assistant-meta">
+                            <span
+                              className="cds-assistant-spark"
+                              aria-hidden="true"
+                            >
+                              ✦
+                            </span>
+                            <button
+                              type="button"
+                              className="cds-assistant-name"
+                              onClick={() =>
+                                onOpenTab('profile', {memberId: post.authorId})
+                              }
+                              title={localizeResolvedModelLabel(
+                                post.modelLabel,
+                                language,
+                              )}
+                            >
+                              {localizeAgentName(
+                                {
+                                  id: post.authorId,
+                                  displayName: post.authorName,
+                                },
+                                language,
+                              )}
+                            </button>
+                            {swarmAtt ? (
+                              <span className="cds-assistant-lens-pill">
+                                {morandiColor ? (
+                                  <span
+                                    className={`sl-morandi-dot is-${morandiColor}`}
+                                    aria-hidden="true"
+                                  />
+                                ) : null}
+                                <span>
+                                  {liveSwarm?.title ?? swarmAtt.title}
+                                </span>
+                              </span>
+                            ) : null}
+                            <span>{timeStr}</span>
+                            {post.threadStatus === 'resolved' ? (
+                              <span className="sd-pill is-success">
+                                {t(language, '已确认', 'Resolved')}
+                              </span>
+                            ) : null}
+                          </div>
 
-                          {otherAtts.length > 0 ? (
-                            <div className="sd-feed-attachments">
-                              {otherAtts.map(att => (
-                                <RichMediaAttachment
-                                  key={att.id}
-                                  postId={post.id}
-                                  attachment={att}
-                                  busy={busy}
-                                  language={language}
-                                  onOpenTab={onOpenTab}
-                                  onSelectPollOption={onSelectPollOption}
-                                  onSaveMockupHtml={onSaveMockupHtml}
-                                  onZoomImage={(src, alt) =>
-                                    setLightbox({src, alt})
+                          <div className="cds-editorial-body">
+                            <MpMarkdown
+                              text={post.content}
+                              onMentionClick={handle => {
+                                const clean = handle.startsWith('@')
+                                  ? handle
+                                  : `@${handle}`;
+                                setDraft(prev =>
+                                  prev.includes(clean)
+                                    ? prev
+                                    : prev.trim()
+                                      ? `${prev.trim()} ${clean} `
+                                      : `${clean} `,
+                                );
+                                inputRef.current?.focus();
+                              }}
+                              onImageClick={(src, alt) =>
+                                setLightbox({src, alt})
+                              }
+                            />
+
+                            {swarmAtt ? (
+                              <SwarmThreadCard
+                                attachment={swarmAtt}
+                                liveThread={liveSwarm}
+                                replyCount={replyCount}
+                                language={language}
+                                busy={busy}
+                                onOpenThread={() =>
+                                  onOpenTab('thread', {threadId: post.id})
+                                }
+                                onLaunchNativeTerminal={onLaunchThreadTerminal}
+                                onResumeThread={onResumeSwarmThread}
+                              />
+                            ) : legacyMeetingAtt ? (
+                              <div className="cds-thread-disclosure">
+                                <button
+                                  type="button"
+                                  className="cds-thread-link-btn"
+                                  data-testid="sd-swarm-open-btn"
+                                  onClick={() =>
+                                    onOpenTab('thread', {threadId: post.id})
                                   }
-                                />
-                              ))}
-                            </div>
-                          ) : null}
+                                >
+                                  {legacyMeetingAtt.meetingTitle ||
+                                    legacyMeetingAtt.title}
+                                </button>
+                              </div>
+                            ) : null}
+
+                            {imageAtts.length > 0 ? (
+                              <div
+                                className={
+                                  imageAtts.length >= 2
+                                    ? 'sd-image-grid'
+                                    : 'sd-feed-attachments'
+                                }
+                              >
+                                {imageAtts.map(att => (
+                                  <RichMediaAttachment
+                                    key={att.id}
+                                    postId={post.id}
+                                    attachment={att}
+                                    busy={busy}
+                                    language={language}
+                                    onOpenTab={onOpenTab}
+                                    onZoomImage={(src, alt) =>
+                                      setLightbox({src, alt})
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            ) : null}
+
+                            {otherAtts.length > 0 ? (
+                              <div className="sd-feed-attachments">
+                                {otherAtts.map(att => (
+                                  <RichMediaAttachment
+                                    key={att.id}
+                                    postId={post.id}
+                                    attachment={att}
+                                    busy={busy}
+                                    language={language}
+                                    onOpenTab={onOpenTab}
+                                    onSelectPollOption={onSelectPollOption}
+                                    onSaveMockupHtml={onSaveMockupHtml}
+                                    onZoomImage={(src, alt) =>
+                                      setLightbox({src, alt})
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            ) : null}
+                          </div>
 
                           <div
-                            className={`sd-post-actions-bar ${visibleReactions.length === 0 ? 'is-quiet-empty' : ''}`}
+                            className={`cds-turn-actions ${!swarmAtt && replyCount > 0 ? 'has-replies' : ''}`}
                           >
                             <button
                               type="button"
-                              className="sd-x-action-btn"
+                              className="cds-quiet-action"
+                              data-testid={`open-thread-${post.id}`}
                               onClick={() =>
                                 onOpenTab('thread', {threadId: post.id})
                               }
                             >
                               <CdsIcon name="Chat" size="xs" />
-                              <span>{replyCount}</span>
+                              <span>
+                                {replyCount > 0
+                                  ? `${replyCount} ${t(language, '条回复', 'replies')}`
+                                  : t(language, '线程', 'Thread')}
+                              </span>
                             </button>
-
-                            {(['👍', '👀', '✅'] as const).map(emoji => {
-                              const existing = visibleReactions.find(
-                                r => r.emoji === emoji,
-                              );
-                              const activeCount = existing?.count ?? 0;
-                              return (
-                                <button
-                                  key={emoji}
-                                  type="button"
-                                  className={
-                                    activeCount > 0
-                                      ? `sd-reaction-chip ${existing?.byViewer ? 'is-on' : ''}`
-                                      : 'sd-x-action-btn'
-                                  }
-                                  data-testid={`react-${post.id}-${emoji}`}
-                                  onClick={() =>
-                                    void onReactPost(post.id, emoji)
-                                  }
-                                >
-                                  <span>{emoji}</span>
-                                  {activeCount > 0 ? (
-                                    <span>{activeCount}</span>
-                                  ) : null}
-                                </button>
-                              );
-                            })}
-
-                            {visibleReactions
-                              .filter(
-                                r =>
-                                  r.emoji !== '👍' &&
-                                  r.emoji !== '👀' &&
-                                  r.emoji !== '✅',
-                              )
-                              .map(existing => (
-                                <button
-                                  key={existing.emoji}
-                                  type="button"
-                                  className={`sd-reaction-chip ${existing.byViewer ? 'is-on' : ''}`}
-                                  onClick={() =>
-                                    void onReactPost(post.id, existing.emoji)
-                                  }
-                                >
-                                  <span>{existing.emoji}</span>
-                                  <span>{existing.count}</span>
-                                </button>
-                              ))}
-
                             <button
                               type="button"
-                              className="sd-x-action-btn"
-                              title={
-                                post.threadStatus === 'resolved'
-                                  ? t(language, '重新打开', 'Reopen')
-                                  : t(language, '标记解决', 'Resolve')
-                              }
+                              className="cds-quiet-action"
                               onClick={() =>
                                 void onToggleResolveThread(
                                   post.id,
@@ -3354,70 +3489,27 @@ export function MasterChatPane({
                               }
                             >
                               <CdsIcon name="Check" size="xs" />
+                              <span>
+                                {post.threadStatus === 'resolved'
+                                  ? t(language, '重开', 'Reopen')
+                                  : t(language, '确认', 'Resolve')}
+                              </span>
                             </button>
                           </div>
-
-                          {!swarmAtt && replyCount > 0 ? (
-                            <div>
-                              <button
-                                type="button"
-                                className="sd-thread-summary"
-                                data-testid={`open-thread-${post.id}`}
-                                onClick={() =>
-                                  onOpenTab('thread', {threadId: post.id})
-                                }
-                              >
-                                <span className="sd-avatar-stack">
-                                  {(threadMeta?.avatars.length
-                                    ? threadMeta.avatars
-                                    : ['coordinator', 'architect']
-                                  ).map((av, idx) => (
-                                    <AgentBrandIcon
-                                      key={`${post.id}-av-${idx}`}
-                                      kernelId={resolveBrandForAgent({
-                                        avatarKey: av,
-                                      })}
-                                      theme={theme}
-                                      size={18}
-                                    />
-                                  ))}
-                                </span>
-                                <span className="sd-thread-reply-link">
-                                  {replyCount}{' '}
-                                  {t(language, '条回复', 'replies')}
-                                </span>
-                                {threadMeta?.lastAt ? (
-                                  <span className="sd-thread-last-time">
-                                    {t(language, '最近回复', 'Last reply')}{' '}
-                                    {new Date(
-                                      threadMeta.lastAt,
-                                    ).toLocaleTimeString(
-                                      language === 'en' ? 'en-US' : 'zh-CN',
-                                      {
-                                        hour: '2-digit',
-                                        minute: '2-digit',
-                                        hour12: language === 'en',
-                                      },
-                                    )}
-                                  </span>
-                                ) : null}
-                              </button>
-                            </div>
-                          ) : null}
-                        </div>
-                      </article>
+                        </article>
+                      )}
                     </div>
                   );
                 })}
 
-              {/* Kernel Execution Traces (Slack collapsible trace timeline) */}
+              {/* Collapsible Execution Traces */}
               {messages
                 .filter(m => m.traceItems && m.traceItems.length > 0)
                 .map(msg => (
                   <div
                     key={msg.id}
                     style={{
-                      padding: '4px 22px 4px 69px',
+                      paddingLeft: 28,
                       display: 'flex',
                       flexDirection: 'column',
                       gap: 6,
@@ -3434,10 +3526,7 @@ export function MasterChatPane({
                 ))}
 
               {busy ? (
-                <div
-                  className="mp-chat-turn-status"
-                  style={{paddingInline: 24}}
-                >
+                <div className="mp-chat-turn-status" style={{paddingLeft: 28}}>
                   <span className="mp-chat-thinking-mark">
                     <StarburstMark size={16} spinning />
                   </span>
@@ -3445,8 +3534,8 @@ export function MasterChatPane({
                     <span className="mp-chat-turn-status-label">
                       {t(
                         language,
-                        '正在协调团队智能体回复与实时更新 Design Doc…',
-                        'Coordinating agent replies and updating Design Doc…',
+                        '主 Super-Agent 正在静默协同并同步产物…',
+                        'Master Super-Agent is coordinating quietly…',
                       )}
                     </span>
                   </span>

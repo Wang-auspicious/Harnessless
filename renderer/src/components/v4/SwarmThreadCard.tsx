@@ -18,9 +18,9 @@ export interface SwarmThreadCardProps {
 }
 
 /**
- * Minimalist single-entry Swarm Thread footer inside a flat borderless row.
- * Clicking opens the thread drawer; optionally launches a real native CLI PTY
- * terminal tab for direct handoff into agy / codex / pi / claude.
+ * Calm Claude Desktop inline thread & decision surface.
+ * Replaces loud Slack blue links with a quiet clay hairline disclosure and
+ * McpToolDecisionCard-inspired single-question confirmation when human input is needed.
  */
 export function SwarmThreadCard({
   attachment,
@@ -36,43 +36,57 @@ export function SwarmThreadCard({
   const status = liveThread?.status ?? attachment.swarmStatus ?? 'done';
   const fileScope = liveThread?.fileScope ?? attachment.swarmFileScope ?? [];
   const isAwaiting = status === 'awaiting_human';
+  const title = liveThread?.title ?? attachment.title;
 
   return (
     <div
-      className="sl-swarm-inline-footer"
+      className="cds-thread-disclosure"
       data-testid="sd-swarm-thread-entry"
       data-swarm-thread-id={threadId}
     >
       {isAwaiting && threadId && onResumeThread ? (
-        <div
-          className="sl-action-btn-row"
-          style={{marginTop: 2, marginBottom: 4}}
-        >
-          <button
-            type="button"
-            className="sl-outline-btn"
-            data-testid="sd-swarm-approve-btn"
-            disabled={busy}
-            onClick={() => void onResumeThread(threadId, 'approve')}
-          >
-            {t(language, '同意放行', 'Yes')}
-          </button>
-          <button
-            type="button"
-            className="sl-outline-btn"
-            data-testid="sd-swarm-reject-btn"
-            disabled={busy}
-            onClick={() => void onResumeThread(threadId, 'reject')}
-          >
-            {t(language, '拒绝', 'No')}
-          </button>
+        <div className="cds-decision-card">
+          <div className="cds-decision-head">
+            <span className="cds-decision-title">
+              <span className="cds-clay-dot" aria-hidden="true" />
+              <span>{title}</span>
+            </span>
+            <span className="cds-decision-badge">
+              {t(language, '等待拍板', 'Needs decision')}
+            </span>
+          </div>
+          {liveThread?.humanGatePrompt ? (
+            <div className="cds-decision-body">
+              {liveThread.humanGatePrompt}
+            </div>
+          ) : null}
+          <div className="cds-decision-foot">
+            <button
+              type="button"
+              className="cds-btn is-sm is-danger"
+              data-testid="sd-swarm-reject-btn"
+              disabled={busy}
+              onClick={() => void onResumeThread(threadId, 'reject')}
+            >
+              {t(language, '暂缓 / 拒绝', 'Decline')}
+            </button>
+            <button
+              type="button"
+              className="cds-btn is-sm is-primary"
+              data-testid="sd-swarm-approve-btn"
+              disabled={busy}
+              onClick={() => void onResumeThread(threadId, 'approve')}
+            >
+              {t(language, '同意放行', 'Approve & Continue')}
+            </button>
+          </div>
         </div>
       ) : null}
 
-      <div className="sl-swarm-meta-strip">
+      <div className="cds-thread-meta-row">
         <button
           type="button"
-          className="sl-swarm-open-link"
+          className="cds-thread-link-btn"
           data-testid="sd-swarm-open-btn"
           onClick={onOpenThread}
         >
@@ -80,22 +94,21 @@ export function SwarmThreadCard({
             {replyCount > 0
               ? t(
                   language,
-                  `查看线程执行过程 (${replyCount})`,
-                  `Open thread (${replyCount})`,
+                  `展开线程详情 (${replyCount})`,
+                  `Inspect thread (${replyCount})`,
                 )
-              : t(language, '进入线程', 'Open thread')}
+              : t(language, '展开线程详情', 'Inspect thread')}
           </span>
         </button>
 
         {liveThread && onLaunchNativeTerminal ? (
           <button
             type="button"
-            className="sl-swarm-open-link"
+            className="cds-thread-link-btn"
             data-testid="sd-swarm-pty-btn"
-            style={{opacity: 0.85, fontWeight: 500}}
             onClick={() => onLaunchNativeTerminal(liveThread)}
           >
-            {t(language, '原生终端接管', 'Open in CLI terminal')}
+            {t(language, '终端接管', 'Open CLI terminal')}
           </button>
         ) : null}
 

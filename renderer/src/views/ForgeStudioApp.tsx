@@ -39,7 +39,13 @@ import type {
   SwarmThreadRecord,
   TaskPhaseId,
 } from '../../../src/shared/swarm-types.ts';
-import {AgentDashboardView} from '../components/v4/AgentDashboardView.tsx';
+import type {
+  ProactiveTrustMode,
+  SuperAgentAttentionItem,
+  SuperAgentOverviewPayload,
+  TwinWorkflowGraph,
+} from '../../../src/shared/twin-checkpoint-types.ts';
+import {AttentionInboxView} from '../components/v4/AttentionInboxView.tsx';
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
 import {
   FeedbackTriageView,
@@ -47,6 +53,8 @@ import {
 } from '../components/v4/FeedbackTriageView.tsx';
 import {LibraryViews} from '../components/v4/LibraryViews.tsx';
 import {MasterChatPane} from '../components/v4/MasterChatPane.tsx';
+import {MemoryRulesView} from '../components/v4/MemoryRulesView.tsx';
+import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
 import {RightWorkspacePane} from '../components/v4/RightWorkspacePane.tsx';
 import {
   DEFAULT_PREFERENCES,
@@ -60,7 +68,10 @@ import {
   type SidebarNavView,
   type StudioInfoDialogKind,
 } from '../components/v4/StudioSidebar.tsx';
+import {SuperAgentOverviewView} from '../components/v4/SuperAgentOverviewView.tsx';
+import {TerminalsAppsView} from '../components/v4/TerminalsAppsView.tsx';
 import {TitleBar, type CenterWorkspaceTab} from '../components/v4/TitleBar.tsx';
+import {TwinGraphView} from '../components/v4/TwinGraphView.tsx';
 import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
 import {CHANGELOG_DOCS} from '../i18n.ts';
@@ -267,6 +278,9 @@ export function ForgeStudioApp({
   const [swarmSnapshot, setSwarmSnapshot] = useState<SwarmSnapshot | null>(
     null,
   );
+  const [superagentOverview, setSuperagentOverview] =
+    useState<SuperAgentOverviewPayload | null>(null);
+  const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -359,16 +373,18 @@ export function ForgeStudioApp({
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
     try {
-      const [next, appr, swarm] = await Promise.all([
+      const [next, appr, swarm, twinRes] = await Promise.all([
         v4Api.getSession(sessionId),
         v4Api
           .listCommandApprovals(sessionId, 'pending')
           .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
         v4Api.getSwarmSnapshot(sessionId).catch(() => null),
+        v4Api.getTwinGraph(sessionId).catch(() => null),
       ]);
       setDetail(next);
       setPendingCommandApprovals(appr.approvals);
       setSwarmSnapshot(swarm);
+      setTwinGraph(twinRes?.graph ?? null);
       setPreferredMode(next.session.mode);
       setErrorText(null);
     } catch (err) {
@@ -423,7 +439,10 @@ export function ForgeStudioApp({
 
   const loadBootstrap = useCallback(async () => {
     try {
-      const boot = await v4Api.getBootstrap();
+      const [boot, ov] = await Promise.all([
+        v4Api.getBootstrap(),
+        v4Api.getSuperAgentOverview().catch(() => null),
+      ]);
       setSessions(boot.sessions);
       setKernels(boot.kernels);
       setRoleRouting({...DEFAULT_ROUTING, ...boot.roleRouting});
@@ -431,6 +450,7 @@ export function ForgeStudioApp({
       setDashboard(boot.dashboard ?? null);
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
+      if (ov) setSuperagentOverview(ov);
       setActiveSessionId(prev => {
         if (window.location.hash === '#smoke-home') {
           return null;
@@ -444,6 +464,135 @@ export function ForgeStudioApp({
       setErrorText(err instanceof Error ? err.message : String(err));
     }
   }, []);
+
+  const handleSeedParallelWorkflows = useCallback(async () => {
+    setBusy(true);
+    try {
+      const ov = await v4Api.seedParallelWorkflows(preferences.language);
+      setSuperagentOverview(ov);
+      await loadBootstrap();
+      if (ov.workflows[0]) {
+        setActiveSessionId(ov.workflows[0].sessionId);
+        await loadSessionDetail(ov.workflows[0].sessionId);
+      }
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [preferences.language, loadBootstrap, loadSessionDetail]);
+
+  const handleAdvanceTwin = useCallback(async () => {
+    if (!activeSessionId) return;
+    setBusy(true);
+    try {
+      const res = await v4Api.advanceTwinGraph(activeSessionId);
+      setTwinGraph(res.graph);
+      const ov = await v4Api.getSuperAgentOverview().catch(() => null);
+      if (ov) setSuperagentOverview(ov);
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [activeSessionId]);
+
+  const handleRollbackTwin = useCallback(
+    async (targetNodeId: string, reason: string) => {
+      if (!activeSessionId) return;
+      setBusy(true);
+      try {
+        const res = await v4Api.rollbackTwinGraph(
+          activeSessionId,
+          targetNodeId,
+          reason,
+        );
+        setTwinGraph(res.graph);
+        const ov = await v4Api.getSuperAgentOverview().catch(() => null);
+        if (ov) setSuperagentOverview(ov);
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeSessionId],
+  );
+
+  const handleToggleTwinPhase = useCallback(
+    async (phaseId: string) => {
+      if (!activeSessionId) return;
+      try {
+        const res = await v4Api.toggleTwinPhase(activeSessionId, phaseId);
+        setTwinGraph(res.graph);
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activeSessionId],
+  );
+
+  const handleUpdateRuleTrust = useCallback(
+    async (ruleId: string, mode: ProactiveTrustMode) => {
+      setBusy(true);
+      try {
+        const res = await v4Api.updateProactiveRuleTrust(ruleId, mode);
+        setSuperagentOverview(prev =>
+          prev ? {...prev, proactiveRules: res.rules} : prev,
+        );
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const handleResolveAttention = useCallback(
+    async (
+      item: SuperAgentAttentionItem,
+      decision: 'approve' | 'reject',
+    ): Promise<void> => {
+      setBusy(true);
+      try {
+        if (item.threadId) {
+          await v4Api.resumeSwarmThread(item.sessionId, item.threadId, {
+            decision,
+            language: preferences.language,
+          });
+        } else if (item.approvalId) {
+          await v4Api.resolveCommandApproval(item.sessionId, item.approvalId, {
+            action: decision,
+          });
+        } else if (item.nodeId) {
+          if (decision === 'approve') {
+            await v4Api.advanceTwinGraph(item.sessionId);
+          } else {
+            const gRes = await v4Api.getTwinGraph(item.sessionId);
+            const cp = gRes.graph.nodes.find(n => n.code === 'CP-1');
+            if (cp) {
+              await v4Api.rollbackTwinGraph(
+                item.sessionId,
+                cp.id,
+                'Rolled back from Attention Inbox',
+              );
+            }
+          }
+        }
+        const ov = await v4Api.getSuperAgentOverview().catch(() => null);
+        if (ov) setSuperagentOverview(ov);
+        if (activeSessionId === item.sessionId) {
+          await loadSessionDetail(item.sessionId);
+        }
+      } catch (err) {
+        setErrorText(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [activeSessionId, preferences.language, loadSessionDetail],
+  );
 
   useEffect(() => {
     void loadBootstrap();
@@ -1379,43 +1528,6 @@ export function ForgeStudioApp({
     });
   };
 
-  const handleCreateSchedule = async (input: {
-    readonly targetAgentId: string;
-    readonly intervalLabel: string;
-    readonly promptText: string;
-  }): Promise<void> => {
-    const sid = detail?.session.id ?? activeSessionId ?? sessions[0]?.id;
-    if (!sid) return;
-    await withBusy(async () => {
-      const res = await v4Api.createSchedule(sid, {
-        channelId: activeChannel,
-        ...input,
-      });
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleRunScheduleNow = async (scheduleId: string): Promise<void> => {
-    await withBusy(async () => {
-      const res = await v4Api.runScheduleNow(scheduleId);
-      setDashboard(res.dashboard);
-      if (detail) {
-        await loadSessionDetail(detail.session.id);
-      }
-      await loadBootstrap();
-    });
-  };
-
-  const handleDeleteSchedule = async (scheduleId: string): Promise<void> => {
-    await withBusy(async () => {
-      await v4Api.deleteSchedule(scheduleId);
-      await loadBootstrap();
-      if (detail) {
-        await loadSessionDetail(detail.session.id);
-      }
-    });
-  };
-
   const handleSaveDocBlock = async (
     blockId: string,
     markdown: string,
@@ -1970,6 +2082,9 @@ export function ForgeStudioApp({
         onOpenInfoDialog={kind => setInfoDialog(kind)}
         onSwitchToLegacy={onSwitchToLegacy}
         busy={busy}
+        superagentOverview={superagentOverview}
+        onOpenSearch={() => setSearchOpen(true)}
+        onSeedParallel={handleSeedParallelWorkflows}
       />
 
       <main className="mpw-center-col">
@@ -2041,20 +2156,82 @@ export function ForgeStudioApp({
             onToggleCommentQueue={(blockId, commentId) =>
               handleUpdateDocComment(blockId, commentId, 'toggle_queue')
             }
+            twinGraph={twinGraph}
+            superagentOverview={superagentOverview}
+            onOpenTwinPage={() => handleSelectNav('twin')}
+            onOpenAttentionPage={() => handleSelectNav('attention')}
+            onAdvanceTwin={handleAdvanceTwin}
+            onSelectSessionId={sid => {
+              setActiveCenterTabId(`sess-${sid}`);
+              void handleSelectSession(sid);
+            }}
           />
         ) : activeNav === 'dashboard' ? (
-          <AgentDashboardView
-            dashboard={dashboard}
-            activeSessionId={activeSessionId}
-            theme={theme}
+          <SuperAgentOverviewView
+            overview={superagentOverview}
             language={language}
             busy={busy}
             onRefresh={() => loadBootstrap()}
-            onDrainUnread={sid => handleDrainUnread(sid)}
-            onCreateSchedule={handleCreateSchedule}
-            onRunScheduleNow={handleRunScheduleNow}
-            onDeleteSchedule={handleDeleteSchedule}
-            onOpenSettings={page => openSettings(page ?? 'models')}
+            onSeedParallel={handleSeedParallelWorkflows}
+            onFocusWorkflow={sid => {
+              setActiveNav('chat');
+              setActiveCenterTabId(`sess-${sid}`);
+              void handleSelectSession(sid);
+            }}
+            onOpenTwinForWorkflow={sid => {
+              setActiveSessionId(sid);
+              void loadSessionDetail(sid);
+              setActiveNav('twin');
+            }}
+            onResolveAttention={handleResolveAttention}
+            onOpenPage={page => handleSelectNav(page)}
+            onBackToChat={() => setActiveNav('chat')}
+          />
+        ) : activeNav === 'twin' ? (
+          <TwinGraphView
+            graph={twinGraph}
+            language={language}
+            busy={busy}
+            onAdvance={handleAdvanceTwin}
+            onRollback={handleRollbackTwin}
+            onTogglePhase={handleToggleTwinPhase}
+            onBackToChat={() => setActiveNav('chat')}
+          />
+        ) : activeNav === 'attention' ? (
+          <AttentionInboxView
+            items={superagentOverview?.needsYou ?? []}
+            language={language}
+            busy={busy}
+            onResolve={handleResolveAttention}
+            onFocusInChat={sid => {
+              setActiveNav('chat');
+              setActiveCenterTabId(`sess-${sid}`);
+              void handleSelectSession(sid);
+            }}
+            onBackToChat={() => setActiveNav('chat')}
+          />
+        ) : activeNav === 'memory' ? (
+          <MemoryRulesView
+            rules={superagentOverview?.proactiveRules ?? []}
+            memoryItems={superagentOverview?.memoryItems ?? []}
+            language={language}
+            busy={busy}
+            onUpdateTrustMode={handleUpdateRuleTrust}
+            onFocusWorkflow={sid => {
+              setActiveNav('chat');
+              setActiveCenterTabId(`sess-${sid}`);
+              void handleSelectSession(sid);
+            }}
+            onBackToChat={() => setActiveNav('chat')}
+          />
+        ) : activeNav === 'apps' ? (
+          <TerminalsAppsView
+            detectedClis={detectedClis}
+            language={language}
+            onLaunchCliTerminal={(cliId, opts) => {
+              void handleLaunchCliTerminal(cliId, opts);
+            }}
+            onOpenSettings={openSettings}
             onBackToChat={() => setActiveNav('chat')}
           />
         ) : activeNav === 'triage' ? (
@@ -2165,6 +2342,21 @@ export function ForgeStudioApp({
           />
         )}
       </main>
+
+      {activeNav !== 'chat' ? (
+        <QuickChatDrawer
+          pageLabel={activeNav}
+          language={language}
+          busy={busy}
+          onSendToMaster={async prompt => {
+            await handleSendTurn(prompt, {
+              targetKernel: 'master',
+              action: 'chat',
+            });
+          }}
+          onJumpToMaster={() => setActiveNav('chat')}
+        />
+      ) : null}
 
       <RightWorkspacePane
         isOpen={inspectorOpen}
@@ -2332,6 +2524,102 @@ export function ForgeStudioApp({
             </label>
 
             <div className="mp-global-search-results" role="listbox">
+              {(
+                [
+                  {
+                    id: 'dashboard' as const,
+                    kind: 'PAGE',
+                    title: t(language, '全局总览 (Overview)', 'Overview'),
+                    sub: t(
+                      language,
+                      '待拍板事项与全部并行研发流程',
+                      'Needs-You queue & parallel workflow matrix',
+                    ),
+                  },
+                  {
+                    id: 'twin' as const,
+                    kind: 'TWIN',
+                    title: t(
+                      language,
+                      '双生检查点图 (Twin Graph)',
+                      'Twin Checkpoint Graph',
+                    ),
+                    sub: t(
+                      language,
+                      'PM 细粒度单 Worker 进度与检查点回退',
+                      'Fine-grained single-worker checkpoints & rollback',
+                    ),
+                  },
+                  {
+                    id: 'attention' as const,
+                    kind: 'INBOX',
+                    title: t(
+                      language,
+                      '待我拍板 (Attention)',
+                      'Attention Inbox',
+                    ),
+                    sub: t(
+                      language,
+                      '跨流程待决策与审校收件箱',
+                      'Cross-workflow human decisions & reviews',
+                    ),
+                  },
+                  {
+                    id: 'memory' as const,
+                    kind: 'MEM',
+                    title: t(
+                      language,
+                      '记忆与规则 (Memory & Rules)',
+                      'Memory & Trust Rules',
+                    ),
+                    sub: t(
+                      language,
+                      'Trust Ladder 主动规则与工作区记忆库',
+                      'Proactive Trust Ladder rules & workspace memory',
+                    ),
+                  },
+                  {
+                    id: 'apps' as const,
+                    kind: 'CLI',
+                    title: t(
+                      language,
+                      '终端与连接 (Terminals & Apps)',
+                      'Terminals & Apps',
+                    ),
+                    sub: t(
+                      language,
+                      '本机自动检测官方 CLI 与 ConPTY 终端',
+                      'Auto-discovered local CLIs & native ConPTY tabs',
+                    ),
+                  },
+                ] as const
+              )
+                .filter(p => {
+                  const q = searchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    p.title.toLowerCase().includes(q) ||
+                    p.sub.toLowerCase().includes(q)
+                  );
+                })
+                .map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="mp-global-search-row"
+                    onClick={() => {
+                      setSearchOpen(false);
+                      handleSelectNav(p.id);
+                    }}
+                  >
+                    <span className="mp-global-search-kind">{p.kind}</span>
+                    <span className="mp-global-search-copy">
+                      <strong>{p.title}</strong>
+                      <small>{p.sub}</small>
+                    </span>
+                  </button>
+                ))}
+
               {matchedSessions.map(s => (
                 <button
                   key={s.id}
