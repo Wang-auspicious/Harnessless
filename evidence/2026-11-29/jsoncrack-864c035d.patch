@@ -1,0 +1,122 @@
+diff --git a/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts b/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts
+new file mode 100644
+index 0000000..e58f9db
+--- /dev/null
++++ b/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts
+@@ -0,0 +1,81 @@
++import { describe, expect, it } from "vitest";
++import { isColorFormat } from "../utils/colorFormat";
++
++describe("isColorFormat", () => {
++  describe("十六进制颜色", () => {
++    it.each([
++      "#000",
++      "#fff",
++      "#123",
++      "#1234",
++      "#123456",
++      "#12345678",
++      "#AABBCC",
++      "#aabbccdd",
++    ])("接受合法十六进制颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(true);
++    });
++
++    it.each([
++      "#12",
++      "#12345",
++      "#1234567",
++      "#123456789",
++      "#ggg",
++      "123456",
++      "#12345g",
++    ])("拒绝非法十六进制颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(false);
++    });
++  });
++
++  describe("rgb 颜色", () => {
++    it.each([
++      "rgb(0, 0, 0)",
++      "rgb(255,255,255)",
++      "rgb( 12 , 34 , 56 )",
++      "rgb(0, 255, 0)",
++    ])("接受合法 rgb 颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(true);
++    });
++
++    it.each([
++      "rgb(256, 0, 0)",
++      "rgb(999, 0, 0)",
++      "rgb(0, 256, 0)",
++      "rgb(0, 0, 256)",
++      "rgb(-1, 0, 0)",
++      "rgb(1.5, 0, 0)",
++      "rgb(0, 0, 0, 0.5)",
++      "rgb(255, 0 0)",
++    ])("拒绝非法 rgb 颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(false);
++    });
++  });
++
++  describe("rgba 颜色", () => {
++    it.each([
++      "rgba(0, 0, 0, 0)",
++      "rgba(255, 255, 255, 1)",
++      "rgba(12, 34, 56, 0.5)",
++      "rgba(12,34,56,0.25)",
++      "rgba( 255 , 0 , 0 , 1 )",
++    ])("接受合法 rgba 颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(true);
++    });
++
++    it.each([
++      "rgba(256, 0, 0, 0.5)",
++      "rgba(999, 0, 0, 0.5)",
++      "rgba(0, 256, 0, 0.5)",
++      "rgba(0, 0, 256, 0.5)",
++      "rgba(0, 0, 0, 1.5)",
++      "rgba(0, 0, 0, -0.1)",
++      "rgba(0, 0, 0, 2)",
++      "rgba(0, 0, 0, .5)",
++      "rgba(0, 0, 0)",
++    ])("拒绝非法 rgba 颜色 %s", (value) => {
++      expect(isColorFormat(value)).toBe(false);
++    });
++  });
++});
+diff --git a/packages/jsoncrack-react/src/utils/colorFormat.ts b/packages/jsoncrack-react/src/utils/colorFormat.ts
+index 6626d38..5bdde66 100644
+--- a/packages/jsoncrack-react/src/utils/colorFormat.ts
++++ b/packages/jsoncrack-react/src/utils/colorFormat.ts
+@@ -1,11 +1,26 @@
+-const HEX_CODE_PATTERN = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
++const HEX_CODE_PATTERN = /^#(?:[A-Fa-f0-9]{3}|[A-Fa-f0-9]{4}|[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/;
+ const RGB_PATTERN = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/;
+-const RGBA_PATTERN = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(0|1|0\.\d+)\s*\)$/;
++const RGBA_PATTERN = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(?:0|1|0\.\d+)\s*\)$/;
++
++const isChannelInRange = (channel: string) => {
++  const value = Number(channel);
++  return Number.isInteger(value) && value >= 0 && value <= 255;
++};
++
++const isRgbFormat = (colorString: string) => {
++  const match = RGB_PATTERN.exec(colorString);
++  return match ? match.slice(1).every(isChannelInRange) : false;
++};
++
++const isRgbaFormat = (colorString: string) => {
++  const match = RGBA_PATTERN.exec(colorString);
++  return match ? match.slice(1, 4).every(isChannelInRange) : false;
++};
+ 
+ export const isColorFormat = (colorString: string) => {
+   return (
+     HEX_CODE_PATTERN.test(colorString) ||
+-    RGB_PATTERN.test(colorString) ||
+-    RGBA_PATTERN.test(colorString)
++    isRgbFormat(colorString) ||
++    isRgbaFormat(colorString)
+   );
+ };

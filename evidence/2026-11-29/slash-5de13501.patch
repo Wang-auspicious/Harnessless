@@ -1,0 +1,35 @@
+diff --git a/store/test/store.go b/store/test/store.go
+index dab9deb..428eae0 100644
+--- a/store/test/store.go
++++ b/store/test/store.go
+@@ -16,17 +16,25 @@ import (
+ )
+ 
+ func NewTestingStore(ctx context.Context, t *testing.T) *store.Store {
++	t.Helper()
+ 	profile := getTestingProfile(t)
+ 	dbDriver, err := db.NewDBDriver(profile)
+ 	if err != nil {
+-		fmt.Printf("failed to create db driver, error: %+v\n", err)
++		t.Fatalf("failed to create db driver, error: %+v", err)
+ 	}
++	// t.TempDir registers its removal cleanup before this call. Cleanups run LIFO,
++	// so closing the DB here runs before the temporary directory is removed.
++	t.Cleanup(func() {
++		if err := dbDriver.GetDB().Close(); err != nil {
++			t.Errorf("failed to close db driver, error: %+v", err)
++		}
++	})
+ 	resetTestingDB(ctx, profile, dbDriver)
+-	store := store.New(dbDriver, profile)
+-	if err := store.Migrate(ctx); err != nil {
+-		fmt.Printf("failed to migrate db, error: %+v\n", err)
++	s := store.New(dbDriver, profile)
++	if err := s.Migrate(ctx); err != nil {
++		t.Fatalf("failed to migrate db, error: %+v", err)
+ 	}
+-	return store
++	return s
+ }
+ 
+ func resetTestingDB(ctx context.Context, profile *profile.Profile, dbDriver store.Driver) {

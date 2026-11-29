@@ -1,0 +1,111 @@
+{
+  "说明": "产品调用通过 ForgeRuntime 与 REST；仅计实际模型事件。补丁相对于各自上游固定提交，可以在独立克隆中查看和应用。",
+  "轮次": [
+    {
+      "项目": "slash",
+      "候选运行": "run-ieutu4",
+      "开始UTC": "2026-11-29T15:54:15.356Z",
+      "结束UTC": "2026-11-29T15:55:53.660Z",
+      "原始提交": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "产品结果": "passed",
+      "会话": "v4s-07dacdeb-082",
+      "派工": "sw-a0d36fe1",
+      "调用证据": [
+        {
+          "route": "local-cli",
+          "requestedModel": "opencode-go/deepseek-v4.1-flash",
+          "actualModels": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "outcome": "ok",
+          "durationMs": 47538
+        }
+      ],
+      "产物提交": "5de135017e87c87b27946538559e67e1cadc40d5",
+      "涉及文件": [
+        "store/test/store.go"
+      ],
+      "补丁": "slash-5de13501.patch",
+      "补丁SHA256": "72ec4fb64d685beb7a547a81659d0cf69815a3427491f4832c7fd1a12e2d5bde",
+      "外部复核": {
+        "开始时间UTC": "2026-11-29T15:57:09.7707544Z",
+        "退出码": 0,
+        "用时秒": 138.69,
+        "步骤": "产品-slash-独立Go全量测试",
+        "命令": [
+          "go",
+          "test",
+          "-count=1",
+          "./..."
+        ],
+        "提交": "5de135017e87c87b27946538559e67e1cadc40d5"
+      }
+    },
+    {
+      "项目": "jsoncrack",
+      "候选运行": "run-32RJyT",
+      "开始UTC": "2026-11-29T15:59:04.563Z",
+      "结束UTC": "2026-11-29T16:01:32.865Z",
+      "原始提交": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+      "产品结果": "passed",
+      "会话": "v4s-e42e9cbc-403",
+      "派工": "sw-36d78c9c",
+      "调用证据": [
+        {
+          "route": "local-cli",
+          "requestedModel": "opencode-go/deepseek-v4.1-flash",
+          "actualModels": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "outcome": "ok",
+          "durationMs": 66063
+        }
+      ],
+      "产物提交": "864c035d43123e9d0be49bdbb9ceaea64bbaad45",
+      "涉及文件": [
+        "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts",
+        "packages/jsoncrack-react/src/utils/colorFormat.ts"
+      ],
+      "补丁": "jsoncrack-864c035d.patch",
+      "补丁SHA256": "18489f750d9df498ee9793b2ab1aacebdcaf727ee348957ccaeea1d7ab0f8345",
+      "外部复核": {
+        "提交": "864c035d43123e9d0be49bdbb9ceaea64bbaad45",
+        "退出码": 0,
+        "用时秒": 101.53,
+        "开始时间UTC": "2026-11-29T16:18:49.2331053Z",
+        "独立样本退出码": 0,
+        "命令": [
+          "pnpm",
+          "--filter",
+          "jsoncrack-react",
+          "exec",
+          "vitest",
+          "run"
+        ],
+        "步骤": "产品-jsoncrack-独立包测试"
+      }
+    },
+    {
+      "项目": "age",
+      "候选运行": "run-HiCfwq",
+      "开始UTC": "2026-11-29T15:57:31.390Z",
+      "结束UTC": "2026-11-29T15:58:59.107Z",
+      "原始提交": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "产品结果": "failed",
+      "会话": "v4s-59eb13e0-2d7",
+      "派工": "sw-40d36170",
+      "调用证据": [
+        {
+          "route": "local-cli",
+          "requestedModel": "opencode-go/deepseek-v4.1-flash",
+          "actualModels": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "outcome": "ok",
+          "durationMs": 78740
+        }
+      ],
+      "失败记录": "限定修改未通过产品验证。请查看保存的工作线程。"
+    }
+  ]
+}
