@@ -1,0 +1,17 @@
+{
+  "首页解析的脚本字节": 846967,
+  "首页脚本": {
+    "jsx-runtime-CldxteV5.js": 8292,
+    "index-DFmTWfps.js": 766485,
+    "studioLocale-BkxJ0TiL.js": 71074,
+    "rolldown-runtime-COiEfhsA.js": 1116
+  },
+  "切换专家面板后新增脚本": {
+    "with-selector-BlN8GBrt.js": 1728,
+    "d3-selection-C99T4y4O.js": 12867,
+    "LegacyForgeOpsApp-CHuDA348.js": 228458,
+    "vanilla--C5Lp_AM.js": 387,
+    "d3-interpolate-DpQIiboQ.js": 15850,
+    "style-CsrxpLWC.js": 153565
+  }
+}
