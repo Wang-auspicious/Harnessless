@@ -871,6 +871,11 @@ body[data-ds-dark-theme] strong {
   transform: scale(0.98);
 }
 
+.cds-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .cds-btn.is-primary {
   background: var(--cds-accent);
   border-color: var(--cds-accent);
@@ -1744,6 +1749,11 @@ body[data-ds-dark-theme] .cds-side-btn.is-active {
 .sd-poll-option[aria-pressed='true'] {
   border-color: var(--cds-accent-border) !important;
   background: var(--cds-accent-subtle) !important;
+}
+
+.cds-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .cds-btn.is-primary {

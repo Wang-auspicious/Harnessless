@@ -108,8 +108,8 @@ export function QuickChatDrawer({
         data-testid="quick-chat-trigger"
         style={{
           position: 'fixed',
-          right: 20,
-          bottom: pageLabel === 'twin' ? 92 : 26,
+          right: pageLabel === 'twin' ? 386 : 20,
+          bottom: 22,
           borderRadius: 999,
           height: 36,
           padding: '0 14px',

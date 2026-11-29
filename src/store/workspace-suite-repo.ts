@@ -123,7 +123,7 @@ export function buildDefaultDashboardLayouts(
           id: 'w-chart-throughput',
           type: 'chart_throughput_7d',
           title: '7-Day Delivery Throughput',
-          size: 'lg',
+          size: 'md',
           visible: true,
           order: 4,
           metricWindow: '7d',

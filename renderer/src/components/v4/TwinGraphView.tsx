@@ -507,7 +507,10 @@ export function TwinGraphView({
       : [];
     const spinePos = new Map<string, {x: number; y: number}>();
 
-    let cursor = 36;
+    const PER_ROW = 4;
+    let col = 0;
+    let rowY = 34;
+    let rowMaxH = 150;
     for (const node of liveSpine) {
       const isPhase = node.kind === 'phase';
       const childTasks = isPhase
@@ -515,8 +518,29 @@ export function TwinGraphView({
             n => n.parentPhaseId === node.id && n.status !== 'ghost',
           )
         : [];
-      const x = orientation === 'horizontal' ? cursor : isPhase ? 52 : 84;
-      const y = orientation === 'horizontal' ? (isPhase ? 46 : 86) : cursor;
+      const cardHeight = isPhase
+        ? node.collapsed
+          ? 78
+          : 78 + childTasks.length * 38
+        : 112;
+
+      let x: number;
+      let y: number;
+      if (orientation === 'horizontal') {
+        if (col >= PER_ROW) {
+          col = 0;
+          rowY += rowMaxH + 44;
+          rowMaxH = 140;
+        }
+        x = 34 + col * 340;
+        y = rowY;
+        rowMaxH = Math.max(rowMaxH, cardHeight);
+        col += 1;
+      } else {
+        x = isPhase ? 52 : 84;
+        y = rowY;
+        rowY += cardHeight + 34;
+      }
       spinePos.set(node.id, {x, y});
 
       if (isPhase) {
@@ -541,12 +565,6 @@ export function TwinGraphView({
             orientation,
           },
         });
-        cursor +=
-          orientation === 'horizontal'
-            ? 360
-            : node.collapsed
-              ? 106
-              : 108 + childTasks.length * 40;
       } else {
         nodesOut.push({
           id: node.id,
@@ -561,13 +579,12 @@ export function TwinGraphView({
             orientation,
           },
         });
-        cursor += orientation === 'horizontal' ? 298 : 138;
       }
     }
 
     // Place Restore & Ghost revision nodes along the secondary History Lane
-    let laneCursor = 72;
-    const laneOffset = orientation === 'horizontal' ? 372 : 430;
+    let laneCursor = 34;
+    const laneOffset = orientation === 'horizontal' ? rowY + rowMaxH + 56 : 430;
     for (const rn of restores) {
       const anchor = rn.restoreTargetId
         ? spinePos.get(rn.restoreTargetId)

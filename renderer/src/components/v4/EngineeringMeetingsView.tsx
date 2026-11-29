@@ -638,14 +638,18 @@ export function EngineeringMeetingsView({
                         gap: 5,
                         fontSize: 11.5,
                         color: 'var(--cds-ink-secondary)',
+                        whiteSpace: 'nowrap',
                       }}
                     >
                       <input
                         type="checkbox"
                         checked={useLiveCli}
                         onChange={e => setUseLiveCli(e.target.checked)}
+                        style={{width: 14, height: 14, flexShrink: 0}}
                       />
-                      {t(language, '优先真实本机 CLI', 'Live Local CLI')}
+                      <span>
+                        {t(language, '优先真实本机 CLI', 'Live Local CLI')}
+                      </span>
                     </label>
                     <button
                       type="button"
@@ -987,7 +991,12 @@ export function EngineeringMeetingsView({
                           type="checkbox"
                           checked={ag.done}
                           onChange={() => void handleToggleAgenda(ag.id)}
-                          style={{marginTop: 2}}
+                          style={{
+                            width: 15,
+                            height: 15,
+                            flexShrink: 0,
+                            marginTop: 2,
+                          }}
                         />
                         <span
                           style={{
