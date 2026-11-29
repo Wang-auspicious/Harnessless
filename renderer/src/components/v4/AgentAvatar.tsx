@@ -244,3 +244,93 @@ export function AppBrandIcon({
     />
   );
 }
+
+/**
+ * Map any arbitrary agent/model/CLI/role string into a canonical real model vendor icon id.
+ * Guarantees ZERO rainbow/gradient placeholder avatars across the entire application.
+ */
+export function normalizeVendorBrand(raw?: string | null): AgentBrandId {
+  const s = (raw ?? '').trim().toLowerCase();
+  if (!s) return 'pi';
+  if (s === 'human' || s === 'user' || s === 'you') return 'human';
+  if (s.includes('claude-code') || s.includes('claudecode')) return 'claude-code';
+  if (s.includes('claude') || s.includes('anthropic') || s.includes('opus') || s.includes('sonnet')) {
+    return 'anthropic';
+  }
+  if (s.includes('codex') || s.includes('openai') || s.includes('gpt')) return 'codex';
+  if (s.includes('deepseek')) return 'deepseek';
+  if (s.includes('gemini') || s.includes('google')) return 'gemini';
+  if (s.includes('opencode')) return 'opencode';
+  if (s.includes('agy') || s.includes('antigravity')) return 'agy';
+  if (s.includes('cursor')) return 'cursor';
+  if (s.includes('qwen')) return 'qwen';
+  if (s.includes('copilot')) return 'copilot';
+  if (s.includes('aider')) return 'aider';
+  if (s.includes('pi')) return 'pi';
+  // Role fallbacks map to real heterogeneous vendors rather than generic blobs
+  if (s === 'architect') return 'anthropic';
+  if (s === 'coder' || s === 'worker' || s === 'implementer') return 'codex';
+  if (s === 'reviewer' || s === 'critic' || s === 'qa') return 'deepseek';
+  if (s === 'tester') return 'gemini';
+  if (s === 'pm' || s === 'master') return 'pi';
+  return 'pi';
+}
+
+export function vendorDisplayName(brand: AgentBrandId): string {
+  switch (brand) {
+    case 'anthropic':
+      return 'Claude';
+    case 'claude-code':
+      return 'Claude Code';
+    case 'codex':
+    case 'openai':
+      return 'OpenAI Codex';
+    case 'pi':
+      return 'Pi CLI';
+    case 'deepseek':
+      return 'DeepSeek';
+    case 'gemini':
+    case 'gemini-cli':
+      return 'Gemini';
+    case 'opencode':
+      return 'OpenCode';
+    case 'agy':
+    case 'native-api':
+      return 'Antigravity';
+    case 'cursor':
+      return 'Cursor';
+    case 'qwen':
+      return 'Qwen';
+    case 'copilot':
+      return 'GitHub Copilot';
+    case 'aider':
+      return 'Aider';
+    case 'human':
+      return 'Engineer';
+    default:
+      return 'Harnessless';
+  }
+}
+
+export function VendorChip({
+  vendor,
+  label,
+  theme = 'light',
+  size = 14,
+}: {
+  readonly vendor: string | AgentBrandId;
+  readonly label?: string;
+  readonly theme?: 'light' | 'dark';
+  readonly size?: number;
+}): ReactElement {
+  const brand = normalizeVendorBrand(vendor);
+  return (
+    <span
+      className="suite-pill"
+      style={{gap: 5, padding: '2px 8px 2px 5px', fontWeight: 520}}
+    >
+      <AgentBrandIcon kernelId={brand} theme={theme} size={size} />
+      <span>{label ?? vendorDisplayName(brand)}</span>
+    </span>
+  );
+}

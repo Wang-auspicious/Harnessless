@@ -1,29 +1,43 @@
 import '@xyflow/react/dist/style.css';
 import {
   Background,
+  BackgroundVariant,
   Controls,
+  Handle,
   MarkerType,
+  MiniMap,
+  Position,
   ReactFlow,
   type Edge,
   type Node,
+  type NodeProps,
 } from '@xyflow/react';
 import {useMemo, useState, type ReactElement} from 'react';
 import type {
   TwinCheckpointNode,
   TwinWorkflowGraph,
 } from '../../../../src/shared/twin-checkpoint-types.ts';
+import {
+  AgentBrandIcon,
+  normalizeVendorBrand,
+  vendorDisplayName,
+} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface TwinGraphViewProps {
   readonly graph: TwinWorkflowGraph | null;
   readonly language: StudioLang;
+  readonly theme?: 'light' | 'dark';
   readonly busy: boolean;
   readonly onAdvance: () => Promise<void>;
   readonly onRollback: (targetNodeId: string, reason: string) => Promise<void>;
   readonly onTogglePhase: (phaseId: string) => Promise<void>;
   readonly onBackToChat: () => void;
 }
+
+type LayoutOrientation = 'horizontal' | 'vertical';
+type InspectorTab = 'overview' | 'scope' | 'history';
 
 function statusBadgeLabel(
   status: TwinCheckpointNode['status'],
@@ -47,9 +61,388 @@ function statusBadgeLabel(
   }
 }
 
+function statusPillClass(status: TwinCheckpointNode['status']): string {
+  switch (status) {
+    case 'passed':
+      return 'suite-pill is-ok';
+    case 'active':
+      return 'suite-pill is-info';
+    case 'awaiting_human':
+      return 'suite-pill is-warn';
+    case 'failed':
+      return 'suite-pill is-danger';
+    default:
+      return 'suite-pill';
+  }
+}
+
+function statusDotColor(status: TwinCheckpointNode['status']): string {
+  switch (status) {
+    case 'passed':
+      return '#16a34a';
+    case 'active':
+      return '#2563eb';
+    case 'awaiting_human':
+      return '#d97706';
+    case 'failed':
+      return '#dc2626';
+    case 'rolled_back':
+      return '#0284c7';
+    default:
+      return '#94a3b8';
+  }
+}
+
+interface PhaseNodeData {
+  readonly node: TwinCheckpointNode;
+  readonly childTasks: readonly TwinCheckpointNode[];
+  readonly selectedId: string | null;
+  readonly onSelectNode: (id: string) => void;
+  readonly onTogglePhase: (phaseId: string) => void;
+  readonly vendor: string;
+  readonly theme: 'light' | 'dark';
+  readonly language: StudioLang;
+  readonly orientation: LayoutOrientation;
+  [key: string]: unknown;
+}
+
+interface CheckpointNodeData {
+  readonly node: TwinCheckpointNode;
+  readonly isSelected: boolean;
+  readonly vendor: string;
+  readonly theme: 'light' | 'dark';
+  readonly language: StudioLang;
+  readonly orientation: LayoutOrientation;
+  [key: string]: unknown;
+}
+
+function TwinPhaseNode({data}: NodeProps): ReactElement {
+  const {
+    node,
+    childTasks,
+    selectedId,
+    onSelectNode,
+    onTogglePhase,
+    vendor,
+    theme,
+    language,
+    orientation,
+  } = data as PhaseNodeData;
+
+  const passedCount = childTasks.filter(c => c.status === 'passed').length;
+  const pct =
+    childTasks.length > 0
+      ? Math.round((passedCount / childTasks.length) * 100)
+      : 0;
+  const isCollapsed = Boolean(node.collapsed);
+  const brand = normalizeVendorBrand(vendor);
+
+  return (
+    <div
+      className={`twg-phase-card is-${node.status}`}
+      data-testid={`twin-node-${node.code}`}
+    >
+      <Handle
+        type="target"
+        position={orientation === 'horizontal' ? Position.Left : Position.Top}
+        style={{background: 'var(--cds-ink-muted)', width: 7, height: 7}}
+      />
+      <div className="twg-phase-head">
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            minWidth: 0,
+          }}
+        >
+          <span
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: '50%',
+              background: statusDotColor(node.status),
+              flexShrink: 0,
+            }}
+          />
+          <span
+            style={{
+              fontSize: 10.5,
+              fontFamily: 'var(--mp-font-mono)',
+              color: 'var(--cds-ink-muted)',
+              flexShrink: 0,
+            }}
+          >
+            {node.code}
+          </span>
+          <strong
+            style={{
+              fontSize: 12.2,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {node.title}
+          </strong>
+        </div>
+        <div style={{display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0}}>
+          <AgentBrandIcon kernelId={brand} theme={theme} size={14} />
+          <button
+            type="button"
+            className="suite-pill"
+            style={{cursor: 'pointer', fontFamily: 'var(--mp-font-mono)'}}
+            onClick={e => {
+              e.stopPropagation();
+              onTogglePhase(node.id);
+            }}
+          >
+            {passedCount}/{childTasks.length} {isCollapsed ? '▸' : '▾'}
+          </button>
+        </div>
+      </div>
+
+      {/* Wave completion micro-bar */}
+      <div style={{height: 3, background: 'var(--cds-surface-3)'}}>
+        <div
+          style={{
+            width: `${pct}%`,
+            height: '100%',
+            background: passedCount === childTasks.length && childTasks.length > 0
+              ? '#16a34a'
+              : 'var(--cds-accent)',
+            transition: 'width 200ms ease',
+          }}
+        />
+      </div>
+
+      {!isCollapsed && childTasks.length > 0 ? (
+        <div className="twg-phase-body">
+          {childTasks.map(ct => (
+            <button
+              key={ct.id}
+              type="button"
+              className={`twg-task-slice ${ct.id === selectedId ? 'is-selected' : ''}`}
+              data-testid={`twin-node-${ct.code}`}
+              onClick={e => {
+                e.stopPropagation();
+                onSelectNode(ct.id);
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  minWidth: 0,
+                }}
+              >
+                <span
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: '50%',
+                    background: statusDotColor(ct.status),
+                    flexShrink: 0,
+                  }}
+                />
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontFamily: 'var(--mp-font-mono)',
+                    color: 'var(--cds-ink-muted)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {ct.code}
+                </span>
+                <span
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: 520,
+                    color: 'var(--cds-ink)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {ct.title}
+                </span>
+              </div>
+              <span
+                style={{
+                  fontSize: 10,
+                  color: 'var(--cds-ink-muted)',
+                  fontFamily: 'var(--mp-font-mono)',
+                  flexShrink: 0,
+                }}
+              >
+                {statusBadgeLabel(ct.status, language)}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <Handle
+        type="source"
+        position={orientation === 'horizontal' ? Position.Right : Position.Bottom}
+        style={{background: 'var(--cds-ink-muted)', width: 7, height: 7}}
+      />
+      <Handle
+        type="source"
+        id="ghost-out"
+        position={Position.Bottom}
+        style={{opacity: 0}}
+      />
+    </div>
+  );
+}
+
+function TwinCheckpointNodeCard({data}: NodeProps): ReactElement {
+  const {node, isSelected, vendor, theme, language, orientation} =
+    data as CheckpointNodeData;
+  const isGhost = node.status === 'ghost';
+  const isRestore = node.kind === 'restore';
+  const brand = normalizeVendorBrand(vendor);
+
+  const kindTag = isGhost
+    ? 'GHOST'
+    : isRestore
+      ? 'RESTORE'
+      : node.kind.toUpperCase();
+
+  return (
+    <div
+      className={`twg-node-card is-${isRestore ? 'restore' : node.status} ${isSelected ? 'is-selected' : ''}`}
+      data-testid={isGhost ? `twin-ghost-${node.code}` : `twin-node-${node.code}`}
+    >
+      <Handle
+        type="target"
+        position={
+          isGhost || isRestore
+            ? Position.Top
+            : orientation === 'horizontal'
+              ? Position.Left
+              : Position.Top
+        }
+        style={{background: 'var(--cds-ink-muted)', width: 7, height: 7}}
+      />
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          marginBottom: 5,
+        }}
+      >
+        <span
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            fontSize: 10.5,
+            fontFamily: 'var(--mp-font-mono)',
+            color: 'var(--cds-ink-muted)',
+          }}
+        >
+          <span
+            style={{
+              width: 7,
+              height: 7,
+              borderRadius: '50%',
+              background: statusDotColor(node.status),
+            }}
+          />
+          {node.code} · {kindTag}
+        </span>
+        <span className={statusPillClass(node.status)} style={{fontSize: 10}}>
+          {statusBadgeLabel(node.status, language)}
+        </span>
+      </div>
+
+      <div
+        style={{
+          fontSize: 12.5,
+          fontWeight: 600,
+          color: 'var(--cds-ink)',
+          lineHeight: 1.35,
+          marginBottom: 6,
+        }}
+      >
+        {node.title}
+      </div>
+
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          fontSize: 10.5,
+          color: 'var(--cds-ink-muted)',
+        }}
+      >
+        <span style={{display: 'inline-flex', alignItems: 'center', gap: 5}}>
+          <AgentBrandIcon kernelId={brand} theme={theme} size={13} />
+          <span>{vendorDisplayName(brand)}</span>
+        </span>
+        <span style={{fontFamily: 'var(--mp-font-mono)'}}>
+          {node.checkpointHash ? `#${node.checkpointHash.slice(0, 7)}` : `rev ${node.revision}`}
+          {' · '}ctx {node.contextBudgetPct}%
+        </span>
+      </div>
+
+      {/* Subtle context budget bar */}
+      <div
+        style={{
+          marginTop: 6,
+          height: 3,
+          borderRadius: 99,
+          background: 'var(--cds-surface-3)',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            width: `${Math.min(100, Math.max(4, node.contextBudgetPct))}%`,
+            height: '100%',
+            background:
+              node.contextBudgetPct > 75
+                ? '#dc2626'
+                : node.contextBudgetPct > 55
+                  ? '#d97706'
+                  : 'var(--cds-accent)',
+          }}
+        />
+      </div>
+
+      <Handle
+        type="source"
+        position={
+          isGhost || isRestore
+            ? Position.Bottom
+            : orientation === 'horizontal'
+              ? Position.Right
+              : Position.Bottom
+        }
+        style={{background: 'var(--cds-ink-muted)', width: 7, height: 7}}
+      />
+    </div>
+  );
+}
+
+const TWIN_NODE_TYPES = {
+  twinPhase: TwinPhaseNode,
+  twinCheckpoint: TwinCheckpointNodeCard,
+};
+
 export function TwinGraphView({
   graph,
   language,
+  theme = 'light',
   busy,
   onAdvance,
   onRollback,
@@ -58,11 +451,16 @@ export function TwinGraphView({
 }: TwinGraphViewProps): ReactElement {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState('');
+  const [orientation, setOrientation] = useState<LayoutOrientation>('horizontal');
+  const [showGhosts, setShowGhosts] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
 
   const effectiveSelectedId =
     selectedNodeId ??
     graph?.activeNodeId ??
     graph?.nodes.find(n => n.kind === 'checkpoint')?.id ??
+    graph?.nodes[0]?.id ??
     null;
 
   const selectedNode = useMemo(
@@ -70,10 +468,10 @@ export function TwinGraphView({
     [graph, effectiveSelectedId],
   );
 
-  const phases = useMemo(
+  const executorBrand = useMemo(
     () =>
-      (graph?.nodes ?? []).filter(
-        n => n.kind === 'phase' && n.status !== 'ghost',
+      normalizeVendorBrand(
+        graph?.executor.modelLabel || graph?.executor.kernelId || 'pi',
       ),
     [graph],
   );
@@ -94,260 +492,119 @@ export function TwinGraphView({
       n => n.status !== 'ghost' && n.kind !== 'task' && n.kind !== 'restore',
     );
     const restores = graph.nodes.filter(n => n.kind === 'restore');
-    const ghosts = graph.nodes.filter(n => n.status === 'ghost');
+    const ghosts = showGhosts ? graph.nodes.filter(n => n.status === 'ghost') : [];
+    const spinePos = new Map<string, {x: number; y: number}>();
 
-    let y = 24;
+    let cursor = 36;
     for (const node of liveSpine) {
-      if (node.kind === 'phase') {
-        const childTasks = graph.nodes.filter(
-          n => n.parentPhaseId === node.id && n.status !== 'ghost',
-        );
-        const passedCount = childTasks.filter(
-          c => c.status === 'passed',
-        ).length;
-        const isCollapsed = Boolean(node.collapsed);
+      const isPhase = node.kind === 'phase';
+      const childTasks = isPhase
+        ? graph.nodes.filter(
+            n => n.parentPhaseId === node.id && n.status !== 'ghost',
+          )
+        : [];
+      const x = orientation === 'horizontal' ? cursor : isPhase ? 52 : 84;
+      const y = orientation === 'horizontal' ? (isPhase ? 46 : 86) : cursor;
+      spinePos.set(node.id, {x, y});
 
+      if (isPhase) {
         nodesOut.push({
           id: node.id,
-          position: {x: 80, y},
+          type: 'twinPhase',
+          position: {x, y},
           data: {
-            label: (
-              <div
-                className={`cds-twin-phase-box is-${node.status}`}
-                data-testid={`twin-node-${node.code}`}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    marginBottom: isCollapsed ? 0 : 8,
-                  }}
-                >
-                  <strong style={{fontSize: 12.5}}>{node.title}</strong>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontFamily: 'var(--mp-font-mono)',
-                      color: 'var(--cds-ink-muted)',
-                    }}
-                  >
-                    {passedCount}/{childTasks.length}
-                  </span>
-                </div>
-                {!isCollapsed ? (
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns:
-                        'repeat(auto-fit, minmax(140px, 1fr))',
-                      gap: 6,
-                    }}
-                  >
-                    {childTasks.map(ct => (
-                      <div
-                        key={ct.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={e => {
-                          e.stopPropagation();
-                          setSelectedNodeId(ct.id);
-                        }}
-                        onKeyDown={e => {
-                          if (e.key === 'Enter') setSelectedNodeId(ct.id);
-                        }}
-                        style={{
-                          padding: '6px 8px',
-                          borderRadius: 8,
-                          border:
-                            ct.id === effectiveSelectedId
-                              ? '1.5px solid var(--cds-accent)'
-                              : '1px solid var(--cds-hairline-strong)',
-                          background: 'var(--cds-surface-2)',
-                          textAlign: 'left',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            fontSize: 10.5,
-                            fontFamily: 'var(--mp-font-mono)',
-                            color:
-                              ct.status === 'active'
-                                ? 'var(--cds-ink)'
-                                : ct.status === 'passed'
-                                  ? 'var(--cds-ok)'
-                                  : 'var(--cds-ink-muted)',
-                          }}
-                        >
-                          <span>{ct.code}</span>
-                          <span>{statusBadgeLabel(ct.status, language)}</span>
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 11.5,
-                            fontWeight: 520,
-                            marginTop: 2,
-                            color: 'var(--cds-ink)',
-                          }}
-                        >
-                          {ct.title}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ),
-          },
-          style: {
-            background: 'transparent',
-            border: 0,
-            padding: 0,
-            width: 500,
+            node,
+            childTasks,
+            selectedId: effectiveSelectedId,
+            onSelectNode: (id: string) => {
+              setSelectedNodeId(id);
+              setInspectorOpen(true);
+            },
+            onTogglePhase: (pid: string) => {
+              void onTogglePhase(pid);
+            },
+            vendor: graph.executor.modelLabel || graph.executor.kernelId,
+            theme,
+            language,
+            orientation,
           },
         });
-        y += isCollapsed ? 86 : 165;
+        cursor +=
+          orientation === 'horizontal'
+            ? 360
+            : node.collapsed
+              ? 106
+              : 108 + childTasks.length * 40;
       } else {
-        const isSelected = node.id === effectiveSelectedId;
         nodesOut.push({
           id: node.id,
-          position: {x: 195, y},
+          type: 'twinCheckpoint',
+          position: {x, y},
           data: {
-            label: (
-              <div
-                className={`cds-twin-node is-${node.status}`}
-                data-testid={`twin-node-${node.code}`}
-                style={
-                  isSelected
-                    ? {outline: '2px solid var(--cds-accent)', outlineOffset: 2}
-                    : undefined
-                }
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    fontSize: 10.5,
-                    fontFamily: 'var(--mp-font-mono)',
-                    color: 'var(--cds-ink-muted)',
-                    marginBottom: 3,
-                  }}
-                >
-                  <span>
-                    {node.code} · {node.kind.toUpperCase()}
-                  </span>
-                  <span>{statusBadgeLabel(node.status, language)}</span>
-                </div>
-                <div style={{fontWeight: 560, fontSize: 12.5}}>
-                  {node.title}
-                </div>
-                {node.checkpointHash ? (
-                  <div
-                    style={{
-                      marginTop: 3,
-                      fontSize: 10.5,
-                      fontFamily: 'var(--mp-font-mono)',
-                      color: 'var(--cds-ink-muted)',
-                    }}
-                  >
-                    sha:{node.checkpointHash} · ctx {node.contextBudgetPct}%
-                  </div>
-                ) : null}
-              </div>
-            ),
-          },
-          style: {
-            background: 'transparent',
-            border: 0,
-            padding: 0,
-            width: 270,
+            node,
+            isSelected: node.id === effectiveSelectedId,
+            vendor: graph.executor.modelLabel || graph.executor.kernelId,
+            theme,
+            language,
+            orientation,
           },
         });
-        y += 108;
+        cursor += orientation === 'horizontal' ? 298 : 138;
       }
     }
 
-    // Place Restore & Ghost revision nodes cleanly on the right revision lane
-    let rightY = 140;
+    // Place Restore & Ghost revision nodes along the secondary History Lane
+    let laneCursor = 72;
+    const laneOffset = orientation === 'horizontal' ? 372 : 430;
     for (const rn of restores) {
+      const anchor = rn.restoreTargetId ? spinePos.get(rn.restoreTargetId) : null;
+      const pos =
+        orientation === 'horizontal'
+          ? {x: anchor ? anchor.x : laneCursor, y: laneOffset}
+          : {x: laneOffset, y: anchor ? anchor.y : laneCursor};
       nodesOut.push({
         id: rn.id,
-        position: {x: 640, y: rightY},
+        type: 'twinCheckpoint',
+        position: pos,
         data: {
-          label: (
-            <div
-              className="cds-twin-node is-restore"
-              data-testid={`twin-node-${rn.code}`}
-            >
-              <div
-                style={{
-                  fontSize: 10.5,
-                  fontFamily: 'var(--mp-font-mono)',
-                  color: 'var(--cds-ink)',
-                }}
-              >
-                {rn.code} · ROLLBACK
-              </div>
-              <div style={{fontWeight: 580, marginTop: 2}}>{rn.title}</div>
-              <div
-                style={{
-                  fontSize: 11,
-                  color: 'var(--cds-ink-secondary)',
-                  marginTop: 2,
-                }}
-              >
-                {rn.description}
-              </div>
-            </div>
-          ),
+          node: rn,
+          isSelected: rn.id === effectiveSelectedId,
+          vendor: graph.executor.modelLabel || graph.executor.kernelId,
+          theme,
+          language,
+          orientation,
         },
-        style: {background: 'transparent', border: 0, padding: 0, width: 250},
       });
-      rightY += 126;
+      laneCursor += 290;
     }
 
-    for (const gn of ghosts.slice(0, 6)) {
+    let ghostIdx = 0;
+    for (const gn of ghosts.slice(0, 8)) {
+      const anchor = gn.ghostOfNodeId ? spinePos.get(gn.ghostOfNodeId) : null;
+      const pos =
+        orientation === 'horizontal'
+          ? {
+              x: anchor ? anchor.x + 28 : 72 + ghostIdx * 280,
+              y: laneOffset + 148,
+            }
+          : {
+              x: laneOffset + 280,
+              y: anchor ? anchor.y : 72 + ghostIdx * 136,
+            };
       nodesOut.push({
         id: gn.id,
-        position: {x: 640, y: rightY},
+        type: 'twinCheckpoint',
+        position: pos,
         data: {
-          label: (
-            <div
-              className="cds-twin-node is-ghost"
-              data-testid={`twin-ghost-${gn.code}`}
-            >
-              <div
-                style={{
-                  fontSize: 10.5,
-                  fontFamily: 'var(--mp-font-mono)',
-                  color: 'var(--cds-ink-muted)',
-                }}
-              >
-                {gn.code} · GHOST
-              </div>
-              <div
-                style={{
-                  fontWeight: 520,
-                  marginTop: 2,
-                  display: '-webkit-box',
-                  WebkitLineClamp: 2,
-                  WebkitBoxOrient: 'vertical',
-                  overflow: 'hidden',
-                }}
-              >
-                {gn.title}
-              </div>
-            </div>
-          ),
+          node: gn,
+          isSelected: gn.id === effectiveSelectedId,
+          vendor: graph.executor.modelLabel || graph.executor.kernelId,
+          theme,
+          language,
+          orientation,
         },
-        style: {background: 'transparent', border: 0, padding: 0, width: 240},
       });
-      rightY += 108;
+      ghostIdx += 1;
     }
 
     const visibleIds = new Set(nodesOut.map(n => n.id));
@@ -356,424 +613,627 @@ export function TwinGraphView({
         continue;
       }
       const isRollback = edge.kind === 'rollback';
-      const isGhost = edge.kind === 'ghost_branch';
+      const isGhostEdge = edge.kind === 'ghost_branch';
+      const isGate = edge.kind === 'gate_pass';
       edgesOut.push({
         id: edge.id,
         source: edge.source,
         target: edge.target,
-        label: edge.label || undefined,
+        type: 'smoothstep',
         animated: isRollback,
+        label: edge.label || undefined,
         labelStyle: {
           fontSize: 10,
-          fill: isRollback ? '#5e5e59' : '#8a8a83',
-          fontWeight: 500,
+          fill: 'var(--cds-ink-muted)',
+          fontFamily: 'var(--mp-font-mono)',
         },
         labelBgStyle: {
           fill: 'var(--cds-surface-1)',
-          fillOpacity: 0.92,
+          fillOpacity: 0.9,
         },
-        labelBgPadding: [4, 2] as [number, number],
-        labelBgBorderRadius: 4,
         style: {
           stroke: isRollback
-            ? 'var(--cds-ink)'
-            : isGhost
-              ? 'var(--cds-ink-muted)'
-              : 'var(--cds-hairline-strong)',
+            ? '#0284c7'
+            : isGhostEdge
+              ? '#94a3b8'
+              : isGate
+                ? '#16a34a'
+                : 'var(--cds-ink-muted)',
           strokeWidth: isRollback ? 2 : 1.5,
-          strokeDasharray: isRollback || isGhost ? '5 4' : undefined,
+          strokeDasharray: isGhostEdge ? '5 4' : isRollback ? '6 3' : undefined,
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isRollback ? '#5e5e59' : '#8a8a83',
+          width: 14,
+          height: 14,
+          color: isRollback
+            ? '#0284c7'
+            : isGate
+              ? '#16a34a'
+              : '#64748b',
         },
       });
     }
 
     return {rfNodes: nodesOut, rfEdges: edgesOut};
-  }, [graph, effectiveSelectedId, language]);
+  }, [graph, effectiveSelectedId, language, theme, orientation, showGhosts, onTogglePhase]);
 
   if (!graph) {
     return (
-      <section className="cds-page" data-testid="v4-view-twin">
-        <div className="cds-page-inner">
-          <div className="cds-page-header">
-            <div>
-              <h1>
-                {t(
-                  language,
-                  '双生检查点图 (Single-Executor Twin Graph)',
-                  'Single-Executor Twin Checkpoint Graph',
-                )}
-              </h1>
-              <p>
-                {t(
-                  language,
-                  '先在主对话启动一个软件研发流程，PM 将自动生成细粒度检查点双生图。',
-                  'Start a software workflow in Master Chat to generate its fine-grained Twin Checkpoint Graph.',
-                )}
-              </p>
-            </div>
-            <button type="button" className="cds-btn" onClick={onBackToChat}>
-              {t(language, '返回主对话', 'Back to Master Chat')}
+      <section className="twg-page" data-testid="twin-graph-view">
+        <div className="twg-topbar">
+          <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+            <button type="button" className="cds-btn is-sm" onClick={onBackToChat}>
+              <CdsIcon name="ArrowLeft" size="xs" />
+              <span>{t(language, '返回对话', 'Back to Chat')}</span>
             </button>
+            <strong style={{fontSize: 14}}>
+              {t(language, 'Twin 双生检查点图', 'Twin Checkpoint Graph')}
+            </strong>
           </div>
+        </div>
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            color: 'var(--cds-ink-muted)',
+            fontSize: 13,
+          }}
+        >
+          {t(language, '正在加载当前流程的双生检查点图…', 'Loading Twin Checkpoint Graph…')}
         </div>
       </section>
     );
   }
 
-  const pct = Math.round(
-    (graph.passedCheckpoints / Math.max(1, graph.totalCheckpoints)) * 100,
-  );
+  const progressPct =
+    graph.totalCheckpoints > 0
+      ? Math.round((graph.passedCheckpoints / graph.totalCheckpoints) * 100)
+      : 0;
+
   const canRollbackSelected =
     selectedNode &&
     selectedNode.status !== 'ghost' &&
-    selectedNode.kind !== 'phase' &&
-    selectedNode.kind !== 'archive' &&
-    selectedNode.kind !== 'restore';
+    selectedNode.kind !== 'restore' &&
+    selectedNode.id !== graph.activeNodeId;
 
   return (
-    <section
-      className="cds-twin-shell"
-      data-testid="v4-view-twin"
-      aria-label="Single-Executor Twin Checkpoint Graph"
-    >
-      {/* Left Progress & Phase Outline Rail (ASF Workstation clarity in Claude warmth) */}
-      <aside className="cds-twin-rail">
-        <div className="cds-twin-rail-head">
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <strong style={{fontSize: 13}}>
-              {t(language, '单一执行器进度', 'Single-Worker Progress')}
-            </strong>
-            <span
-              style={{
-                fontFamily: 'var(--mp-font-mono)',
-                fontSize: 12,
-                color: 'var(--cds-ink)',
-                fontWeight: 600,
-              }}
-            >
-              {pct}%
-            </span>
-          </div>
-          <div className="cds-progress-track">
-            <div className="cds-progress-fill" style={{width: `${pct}%`}} />
-          </div>
-          <div
-            style={{
-              fontSize: 11.5,
-              color: 'var(--cds-ink-muted)',
-              display: 'flex',
-              justifyContent: 'space-between',
-            }}
-          >
-            <span>
-              {graph.passedCheckpoints}/{graph.totalCheckpoints}{' '}
-              {t(language, '检查点', 'checkpoints')}
-            </span>
-            <span>
-              {t(language, '稳定度', 'Stability')} {graph.contextStabilityScore}
-              %
-            </span>
-          </div>
-          <div
-            style={{
-              padding: '7px 9px',
-              borderRadius: 9,
-              border: '1px solid var(--cds-hairline)',
-              background: 'var(--cds-surface-2)',
-              fontSize: 11.5,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 3,
-            }}
-          >
-            <span style={{fontWeight: 560, color: 'var(--cds-ink)'}}>
-              1 Worker · {graph.executor.modelLabel}
-            </span>
-            <span style={{color: 'var(--cds-ink-muted)'}}>
+    <section className="twg-page" data-testid="twin-graph-view">
+      {/* Top Action Header */}
+      <div className="twg-topbar">
+        <div style={{display: 'flex', alignItems: 'center', gap: 10, minWidth: 0}}>
+          <button type="button" className="cds-btn is-sm" onClick={onBackToChat}>
+            <CdsIcon name="ArrowLeft" size="xs" />
+            <span>{t(language, '返回对话', 'Chat')}</span>
+          </button>
+          <div style={{minWidth: 0}}>
+            <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+              <strong
+                style={{
+                  fontSize: 14,
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {graph.title}
+              </strong>
+              <span className="suite-pill">
+                rev {graph.revision}
+              </span>
+            </div>
+            <div style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
               {t(
                 language,
-                `上下文占用 ${graph.executor.contextBudgetPct}% · 自动压缩 ${graph.executor.compactionCount} 次 · rev ${graph.revision}`,
-                `Context ${graph.executor.contextBudgetPct}% · ${graph.executor.compactionCount} compactions · rev ${graph.revision}`,
+                'ForgeOps v2.2 波次拓扑 · 单一 Worker 细粒度检查点与 Ghost 回退分支',
+                'Wave DAG Topology · Single-Worker Fine-Grained Checkpoints & Ghost Rollback',
               )}
-            </span>
+            </div>
           </div>
         </div>
 
-        <div className="cds-twin-rail-list">
-          {phases.map(phase => {
-            const tasks = graph.nodes.filter(
-              n => n.parentPhaseId === phase.id && n.status !== 'ghost',
-            );
-            const done = tasks.filter(n => n.status === 'passed').length;
-            return (
-              <div
-                key={phase.id}
-                style={{
-                  border: '1px solid var(--cds-hairline)',
-                  borderRadius: 10,
-                  background: 'var(--cds-surface-2)',
-                  padding: '8px 9px',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => void onTogglePhase(phase.id)}
-                  style={{
-                    width: '100%',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    border: 0,
-                    background: 'transparent',
-                    padding: 0,
-                    cursor: 'pointer',
-                    color: 'var(--cds-ink)',
-                    fontSize: 12,
-                    fontWeight: 560,
-                  }}
-                >
-                  <span>{phase.title}</span>
+        <div style={{display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap'}}>
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={() =>
+              setOrientation(o => (o === 'horizontal' ? 'vertical' : 'horizontal'))
+            }
+          >
+            {orientation === 'horizontal'
+              ? t(language, '横向波次', 'Horizontal Waves')
+              : t(language, '纵向主干', 'Vertical Spine')}
+          </button>
+
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={() => setShowGhosts(g => !g)}
+          >
+            {showGhosts
+              ? t(language, `隐藏 Ghost (${ghostNodes.length})`, `Hide Ghosts (${ghostNodes.length})`)
+              : t(language, `显示 Ghost (${ghostNodes.length})`, `Show Ghosts (${ghostNodes.length})`)}
+          </button>
+
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={() => setInspectorOpen(v => !v)}
+          >
+            {inspectorOpen
+              ? t(language, '收起检视器', 'Hide Inspector')
+              : t(language, '展开检视器', 'Show Inspector')}
+          </button>
+
+          <button
+            type="button"
+            className="cds-btn is-sm is-primary"
+            data-testid="twin-advance-btn"
+            disabled={busy}
+            onClick={() => void onAdvance()}
+          >
+            <CdsIcon name="Play" size="xs" />
+            <span>{t(language, '推进下一检查点', 'Advance Checkpoint')}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Telemetry & Single-Executor Binding Strip */}
+      <div className="twg-strip">
+        <div className="twg-metric-pill">
+          <AgentBrandIcon kernelId={executorBrand} theme={theme} size={15} />
+          <span>{t(language, '执行器', 'Executor')}</span>
+          <strong>{graph.executor.modelLabel || graph.executor.displayName}</strong>
+        </div>
+
+        <div className="twg-metric-pill">
+          <span>{t(language, '检查点进度', 'Checkpoints')}</span>
+          <strong>
+            {graph.passedCheckpoints}/{graph.totalCheckpoints} ({progressPct}%)
+          </strong>
+          <div
+            style={{
+              width: 64,
+              height: 5,
+              borderRadius: 99,
+              background: 'var(--cds-surface-3)',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${progressPct}%`,
+                height: '100%',
+                background: '#16a34a',
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="twg-metric-pill">
+          <span>{t(language, '上下文稳定性', 'Context Stability')}</span>
+          <strong>{graph.contextStabilityScore}%</strong>
+        </div>
+
+        <div className="twg-metric-pill">
+          <span>{t(language, '压缩重置', 'Compactions')}</span>
+          <strong>{graph.executor.compactionCount}</strong>
+        </div>
+
+        <div className="twg-metric-pill">
+          <span>{t(language, '回退记录', 'Rollbacks')}</span>
+          <strong>{graph.rollbackHistory.length}</strong>
+        </div>
+      </div>
+
+      {/* Interactive DAG Canvas + Floating Inspector */}
+      <div className="twg-canvas-shell">
+        <ReactFlow
+          key={`${graph.graphId}-${orientation}`}
+          nodes={rfNodes}
+          edges={rfEdges}
+          nodeTypes={TWIN_NODE_TYPES}
+          fitView
+          fitViewOptions={{padding: 0.18}}
+          minZoom={0.25}
+          maxZoom={1.65}
+          colorMode={theme}
+          onNodeClick={(_ev, node) => {
+            setSelectedNodeId(node.id);
+            setInspectorOpen(true);
+          }}
+          proOptions={{hideAttribution: true}}
+        >
+          <Background
+            variant={BackgroundVariant.Dots}
+            gap={20}
+            size={1.2}
+            color={theme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)'}
+          />
+          <Controls showInteractive={false} />
+          <MiniMap
+            pannable
+            zoomable
+            nodeStrokeWidth={2}
+            style={{
+              bottom: 14,
+              left: 54,
+              width: 158,
+              height: 94,
+              background: 'var(--cds-surface-1)',
+              border: '1px solid var(--cds-hairline)',
+              borderRadius: 9,
+            }}
+            nodeColor={n => {
+              const d = n.data as {node?: TwinCheckpointNode} | undefined;
+              return statusDotColor(d?.node?.status ?? 'pending');
+            }}
+          />
+        </ReactFlow>
+
+        {inspectorOpen && selectedNode ? (
+          <aside
+            className="twg-inspector-drawer"
+            data-testid="twin-node-inspector"
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                padding: '11px 14px',
+                borderBottom: '1px solid var(--cds-hairline)',
+                background: 'var(--cds-surface-0)',
+              }}
+            >
+              <div style={{minWidth: 0}}>
+                <div style={{display: 'flex', alignItems: 'center', gap: 6}}>
                   <span
                     style={{
-                      fontSize: 11,
                       fontFamily: 'var(--mp-font-mono)',
+                      fontSize: 11,
                       color: 'var(--cds-ink-muted)',
                     }}
                   >
-                    {done}/{tasks.length}
+                    {selectedNode.code}
                   </span>
-                </button>
-                {!phase.collapsed ? (
-                  <div
-                    style={{
-                      marginTop: 6,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    {tasks.map(task => (
-                      <button
-                        key={task.id}
-                        type="button"
-                        onClick={() => setSelectedNodeId(task.id)}
-                        style={{
-                          textAlign: 'left',
-                          padding: '5px 7px',
-                          borderRadius: 7,
-                          border:
-                            task.id === effectiveSelectedId
-                              ? '1px solid var(--cds-accent-border)'
-                              : '1px solid transparent',
-                          background:
-                            task.id === effectiveSelectedId
-                              ? 'var(--cds-selected)'
-                              : 'transparent',
-                          cursor: 'pointer',
-                          fontSize: 11.8,
-                          color: 'var(--cds-ink-secondary)',
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            gap: 6,
-                          }}
-                        >
-                          <strong style={{color: 'var(--cds-ink)'}}>
-                            {task.code}
-                          </strong>
-                          <span style={{fontSize: 10.5}}>
-                            {statusBadgeLabel(task.status, language)}
-                          </span>
-                        </div>
-                        <div style={{marginTop: 1}}>{task.title}</div>
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-
-          {ghostNodes.length > 0 ? (
-            <div
-              style={{
-                marginTop: 6,
-                padding: '8px 10px',
-                borderRadius: 10,
-                border: '1px dashed var(--cds-hairline-strong)',
-                fontSize: 11.5,
-                color: 'var(--cds-ink-muted)',
-              }}
-            >
-              {t(
-                language,
-                `已归档 ${ghostNodes.length} 个 Ghost 回退历史节点（共 ${graph.rollbackHistory.length} 次回退）`,
-                `${ghostNodes.length} Ghost revision node(s) archived (${graph.rollbackHistory.length} rollback(s))`,
-              )}
-            </div>
-          ) : null}
-        </div>
-      </aside>
-
-      {/* Right Interactive ReactFlow Canvas + Bottom Checkpoint Inspector */}
-      <div className="cds-twin-canvas-wrap">
-        <div className="cds-twin-toolbar">
-          <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              onClick={onBackToChat}
-            >
-              <CdsIcon name="ArrowLeft" size="xs" />
-              <span>{t(language, '主对话', 'Master Chat')}</span>
-            </button>
-            <div>
-              <strong style={{fontSize: 13.5}}>{graph.title}</strong>
-              <span
-                style={{
-                  marginLeft: 8,
-                  fontSize: 11.5,
-                  color: 'var(--cds-ink-muted)',
-                }}
-              >
-                {t(
-                  language,
-                  'PM 细粒度拆解 · 单一持久 Worker 推进与检查点回退',
-                  'PM fine-grained plan · Single persistent worker & checkpoint rollback',
-                )}
-              </span>
-            </div>
-          </div>
-
-          <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-            <button
-              type="button"
-              className="cds-btn is-sm is-primary"
-              data-testid="twin-advance-btn"
-              disabled={busy || !graph.activeNodeId}
-              onClick={() => void onAdvance()}
-            >
-              {t(
-                language,
-                '单一 Worker 推进下一步 →',
-                'Advance Single Worker →',
-              )}
-            </button>
-          </div>
-        </div>
-
-        <div className="cds-twin-flow-seat">
-          <ReactFlow
-            nodes={rfNodes}
-            edges={rfEdges}
-            fitView
-            onNodeClick={(_ev, node) => setSelectedNodeId(node.id)}
-            proOptions={{hideAttribution: true}}
-          >
-            <Background gap={20} size={1} color="var(--cds-hairline-strong)" />
-            <Controls showInteractive={false} />
-          </ReactFlow>
-        </div>
-
-        {/* Selected Node Details & 1-Click Checkpoint Rollback */}
-        {selectedNode ? (
-          <div
-            className="cds-twin-inspector-bar"
-            data-testid="twin-node-inspector"
-          >
-            <div style={{minWidth: 0, flex: '1 1 320px'}}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 12.5,
-                }}
-              >
-                <strong>
-                  {selectedNode.code} · {selectedNode.title}
-                </strong>
-                <span className="cds-side-btn-badge">
-                  {statusBadgeLabel(selectedNode.status, language)}
-                </span>
-                {selectedNode.checkpointHash ? (
-                  <code style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
-                    sha:{selectedNode.checkpointHash}
-                  </code>
-                ) : null}
-              </div>
-              <div
-                style={{
-                  marginTop: 3,
-                  fontSize: 12,
-                  color: 'var(--cds-ink-secondary)',
-                }}
-              >
-                {selectedNode.contextDigest}
-              </div>
-            </div>
-
-            {canRollbackSelected ? (
-              <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-                <input
-                  type="text"
-                  value={rollbackReason}
-                  onChange={e => setRollbackReason(e.target.value)}
-                  placeholder={t(
-                    language,
-                    '回退原因（可选）…',
-                    'Rollback reason (optional)…',
-                  )}
+                  <span className={statusPillClass(selectedNode.status)}>
+                    {statusBadgeLabel(selectedNode.status, language)}
+                  </span>
+                </div>
+                <div
                   style={{
-                    height: 28,
-                    padding: '0 9px',
-                    borderRadius: 8,
-                    border: '1px solid var(--cds-hairline-strong)',
-                    background: 'var(--cds-surface-1)',
-                    color: 'var(--cds-ink)',
-                    fontSize: 12,
-                    width: 190,
-                  }}
-                />
-                <button
-                  type="button"
-                  className="cds-btn is-sm is-danger"
-                  data-testid="twin-rollback-btn"
-                  disabled={busy}
-                  onClick={() => {
-                    void onRollback(
-                      selectedNode.id,
-                      rollbackReason.trim() ||
-                        t(
-                          language,
-                          `手动回退至检查点 ${selectedNode.code}`,
-                          `Manual rollback to ${selectedNode.code}`,
-                        ),
-                    );
-                    setRollbackReason('');
+                    fontSize: 13,
+                    fontWeight: 600,
+                    marginTop: 3,
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
                   }}
                 >
-                  {t(
-                    language,
-                    `回退至 ${selectedNode.code}`,
-                    `Rollback to ${selectedNode.code}`,
-                  )}
-                </button>
+                  {selectedNode.title}
+                </div>
               </div>
-            ) : null}
-          </div>
+              <button
+                type="button"
+                className="cds-quiet-action"
+                onClick={() => setInspectorOpen(false)}
+                aria-label="Close inspector"
+              >
+                <CdsIcon name="X" size="xs" />
+              </button>
+            </div>
+
+            {/* Inspector Subtabs */}
+            <div
+              style={{
+                display: 'flex',
+                gap: 4,
+                padding: '7px 12px',
+                borderBottom: '1px solid var(--cds-hairline)',
+              }}
+            >
+              {(
+                [
+                  ['overview', t(language, '概览契约', 'Overview')],
+                  ['scope', t(language, '文件与门禁', 'Scope & Checks')],
+                  ['history', t(language, '回退与日志', 'Diff & Logs')],
+                ] as const
+              ).map(([tabId, label]) => (
+                <button
+                  key={tabId}
+                  type="button"
+                  className={`suite-tab-btn ${inspectorTab === tabId ? 'is-active' : ''}`}
+                  style={{padding: '4px 8px', fontSize: 11.5}}
+                  onClick={() => setInspectorTab(tabId)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: 14,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                fontSize: 12.2,
+              }}
+            >
+              {inspectorTab === 'overview' ? (
+                <>
+                  <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
+                    <span className="suite-pill">
+                      <AgentBrandIcon
+                        kernelId={executorBrand}
+                        theme={theme}
+                        size={13}
+                      />
+                      <span>{vendorDisplayName(executorBrand)}</span>
+                    </span>
+                    <span className="suite-pill" style={{fontFamily: 'var(--mp-font-mono)'}}>
+                      attempt #{selectedNode.attempt} · rev {selectedNode.revision}
+                    </span>
+                    {selectedNode.checkpointHash ? (
+                      <span className="suite-pill" style={{fontFamily: 'var(--mp-font-mono)'}}>
+                        sha:{selectedNode.checkpointHash.slice(0, 8)}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <p style={{margin: 0, color: 'var(--cds-ink-secondary)', lineHeight: 1.55}}>
+                    {selectedNode.description}
+                  </p>
+
+                  <div
+                    className="suite-card"
+                    style={{padding: 10, background: 'var(--cds-surface-0)'}}
+                  >
+                    <div
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: 600,
+                        color: 'var(--cds-ink-muted)',
+                        textTransform: 'uppercase',
+                        letterSpacing: '0.04em',
+                        marginBottom: 6,
+                      }}
+                    >
+                      {t(language, '认知移交摘要 (Context Digest)', 'Epistemic Context Digest')}
+                    </div>
+                    <div style={{lineHeight: 1.5, color: 'var(--cds-ink)'}}>
+                      {selectedNode.contextDigest}
+                    </div>
+                    <div
+                      style={{
+                        marginTop: 8,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        fontSize: 11,
+                        color: 'var(--cds-ink-muted)',
+                      }}
+                    >
+                      <span>{t(language, '上下文占用', 'Context Budget')}</span>
+                      <span style={{fontFamily: 'var(--mp-font-mono)'}}>
+                        {selectedNode.contextBudgetPct}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+                    <div>
+                      <div style={{fontSize: 11, fontWeight: 600, color: 'var(--cds-ink-muted)'}}>
+                        {t(language, '输入契约', 'Input Contract')}
+                      </div>
+                      <div style={{marginTop: 2, color: 'var(--cds-ink-secondary)'}}>
+                        {selectedNode.inputContract}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{fontSize: 11, fontWeight: 600, color: 'var(--cds-ink-muted)'}}>
+                        {t(language, '输出契约', 'Output Contract')}
+                      </div>
+                      <div style={{marginTop: 2, color: 'var(--cds-ink-secondary)'}}>
+                        {selectedNode.outputContract}
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : inspectorTab === 'scope' ? (
+                <>
+                  <div>
+                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
+                      {t(language, '文件隔离边界', 'File Scope Boundaries')} (
+                      {selectedNode.fileScope.length})
+                    </div>
+                    <div style={{display: 'flex', flexWrap: 'wrap', gap: 6}}>
+                      {selectedNode.fileScope.length > 0 ? (
+                        selectedNode.fileScope.map(f => (
+                          <code
+                            key={f}
+                            className="suite-pill"
+                            style={{fontFamily: 'var(--mp-font-mono)', fontSize: 11}}
+                          >
+                            {f}
+                          </code>
+                        ))
+                      ) : (
+                        <span style={{color: 'var(--cds-ink-muted)'}}>
+                          {t(language, '全局只读 / 协调节点', 'Workspace coordination node')}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div>
+                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
+                      {t(language, '确定性验收门禁', 'Acceptance Checks')} (
+                      {selectedNode.acceptanceChecks.length})
+                    </div>
+                    <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                      {selectedNode.acceptanceChecks.map((chk, idx) => (
+                        <div
+                          key={idx}
+                          className="suite-card"
+                          style={{
+                            padding: '7px 10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontSize: 11.8,
+                          }}
+                        >
+                          <span
+                            style={{
+                              color:
+                                selectedNode.status === 'passed'
+                                  ? '#16a34a'
+                                  : 'var(--cds-ink-muted)',
+                            }}
+                          >
+                            {selectedNode.status === 'passed' ? '✓' : '○'}
+                          </span>
+                          <span>{chk}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="suite-card" style={{padding: 10}}>
+                    <div style={{fontSize: 11, fontWeight: 600, marginBottom: 5}}>
+                      {t(language, '检查点快照摘要', 'Checkpoint Snapshot Diff')}
+                    </div>
+                    <pre
+                      style={{
+                        margin: 0,
+                        fontFamily: 'var(--mp-font-mono)',
+                        fontSize: 11,
+                        whiteSpace: 'pre-wrap',
+                        color: 'var(--cds-ink-secondary)',
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      {selectedNode.fileScope.length > 0
+                        ? selectedNode.fileScope
+                            .map(f => `M  ${f}  (+verified @ ${selectedNode.checkpointHash?.slice(0, 7) ?? 'head'})`)
+                            .join('\n')
+                        : `checkpoint ${selectedNode.code} · status=${selectedNode.status}\nupdated=${selectedNode.updatedAt}`}
+                    </pre>
+                  </div>
+
+                  <div>
+                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
+                      {t(language, '回退与 Ghost 历史', 'Rollback & Ghost History')} (
+                      {graph.rollbackHistory.length})
+                    </div>
+                    {graph.rollbackHistory.length === 0 ? (
+                      <div style={{color: 'var(--cds-ink-muted)', fontSize: 11.8}}>
+                        {t(
+                          language,
+                          '尚未发生回退；选中任意已通过检查点可随时安全回退并保留 Ghost 分支。',
+                          'No rollbacks yet. Select any checkpoint to rewind safely with Ghost preservation.',
+                        )}
+                      </div>
+                    ) : (
+                      <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                        {graph.rollbackHistory.map(rb => (
+                          <div
+                            key={rb.id}
+                            className="suite-card"
+                            style={{padding: '8px 10px', fontSize: 11.5}}
+                          >
+                            <div style={{fontWeight: 600}}>
+                              → {rb.targetCheckpointId} (rev {rb.restoredRevision})
+                            </div>
+                            <div style={{color: 'var(--cds-ink-secondary)', marginTop: 2}}>
+                              {rb.reason}
+                            </div>
+                            <div
+                              style={{
+                                fontSize: 10.5,
+                                color: 'var(--cds-ink-muted)',
+                                marginTop: 3,
+                              }}
+                            >
+                              {rb.ghostedNodeIds.length}{' '}
+                              {t(language, '个旧节点已归档为 Ghost', 'nodes archived as Ghost')}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            {/* Footer Actions: Rollback or Advance */}
+            <div
+              style={{
+                padding: '10px 14px',
+                borderTop: '1px solid var(--cds-hairline)',
+                background: 'var(--cds-surface-0)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              {canRollbackSelected ? (
+                <div style={{display: 'flex', gap: 6}}>
+                  <input
+                    type="text"
+                    className="suite-input"
+                    value={rollbackReason}
+                    onChange={e => setRollbackReason(e.target.value)}
+                    placeholder={t(
+                      language,
+                      '回退原因（保留 Ghost 分支）…',
+                      'Rollback reason (keeps Ghost branch)…',
+                    )}
+                    style={{flex: 1, minWidth: 0, height: 30, fontSize: 11.8}}
+                  />
+                  <button
+                    type="button"
+                    className="cds-btn is-sm is-danger"
+                    data-testid="twin-rollback-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      void onRollback(
+                        selectedNode.id,
+                        rollbackReason.trim() ||
+                          t(
+                            language,
+                            `回退至检查点 ${selectedNode.code}`,
+                            `Rollback to ${selectedNode.code}`,
+                          ),
+                      );
+                      setRollbackReason('');
+                    }}
+                  >
+                    {t(language, `回退至 ${selectedNode.code}`, `Rollback ${selectedNode.code}`)}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="cds-btn is-sm is-primary"
+                  disabled={busy}
+                  onClick={() => void onAdvance()}
+                >
+                  <CdsIcon name="Play" size="xs" />
+                  <span>{t(language, '继续推进当前检查点', 'Continue Current Checkpoint')}</span>
+                </button>
+              )}
+            </div>
+          </aside>
         ) : null}
       </div>
     </section>

@@ -2231,6 +2231,7 @@ export function ForgeStudioApp({
             <TwinGraphView
               graph={twinGraph}
               language={language}
+              theme={theme}
               busy={busy}
               onAdvance={handleAdvanceTwin}
               onRollback={handleRollbackTwin}
