@@ -8,6 +8,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type ReactElement,
+  type SetStateAction,
 } from 'react';
 import {v4Api} from '../../api/v4-client.ts';
 import type {
@@ -180,12 +181,12 @@ export interface MasterChatPaneProps {
       readonly action?:
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly onPostMessage: (input: {
     readonly channelId: string;
     readonly content: string;
     readonly attachments?: readonly PostAttachment[];
-  }) => Promise<void>;
+  }) => Promise<boolean>;
   readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
   readonly onToggleResolveThread: (
     postId: string,
@@ -213,7 +214,7 @@ export interface MasterChatPaneProps {
   readonly onApplyQueuedComments?: (
     prompt?: string,
     commentIds?: readonly string[],
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly onToggleCommentQueue?: (
     blockId: string,
     commentId: string,
@@ -445,6 +446,11 @@ type ComposerPopupId =
   | 'usage'
   | null;
 
+interface ChatDraft {
+  readonly text: string;
+  readonly attachments: readonly PostAttachment[];
+}
+
 export function MasterChatPane({
   session,
   messages,
@@ -494,7 +500,30 @@ export function MasterChatPane({
   onAdvanceTwin,
   onSelectSessionId,
 }: MasterChatPaneProps): ReactElement {
-  const [draft, setDraft] = useState('');
+  const [composerDraft, setComposerDraft] = useState<
+    ChatDraft & {readonly previousDrafts: readonly ChatDraft[]}
+  >({text: '', attachments: [], previousDrafts: []});
+  const {
+    text: draft,
+    attachments: pendingAttachments,
+    previousDrafts,
+  } = composerDraft;
+  const setDraft = useCallback((update: SetStateAction<string>): void => {
+    setComposerDraft(current => ({
+      ...current,
+      text: typeof update === 'function' ? update(current.text) : update,
+    }));
+  }, []);
+  const setPendingAttachments = (
+    update: SetStateAction<readonly PostAttachment[]>,
+  ): void => {
+    setComposerDraft(current => ({
+      ...current,
+      attachments:
+        typeof update === 'function' ? update(current.attachments) : update,
+    }));
+  };
+  const submittingRef = useRef(false);
   const lastUserScrollAtRef = useRef(0);
   const [activePopup, setActivePopup] = useState<ComposerPopupId>(null);
   const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
@@ -556,9 +585,6 @@ export function MasterChatPane({
       '<div style="font-family:sans-serif;padding:16px"><h3>Interactive Mockup Draft</h3><p>Paste HTML here so teammates and agents can inspect and refine it live.</p><button style="padding:8px 14px;border-radius:8px;border:0;background:#141413;color:#fff">Primary Action</button></div>',
     ),
   );
-  const [pendingAttachments, setPendingAttachments] = useState<
-    PostAttachment[]
-  >([]);
   const [lightbox, setLightbox] = useState<{
     readonly src: string;
     readonly alt: string;
@@ -618,7 +644,7 @@ export function MasterChatPane({
       return prev.trim() ? `${handle} ${prev}` : `${handle} `;
     });
     inputRef.current?.focus();
-  }, [prefillMention]);
+  }, [prefillMention, setDraft]);
 
   const queuedComments = useMemo(() => {
     if (!collabDoc) return [];
@@ -1148,37 +1174,68 @@ export function MasterChatPane({
     setActivePopup(null);
   };
 
-  const handleSubmit = async (): Promise<void> => {
+  const handleSubmit = async (applyCommentsOnly = false): Promise<void> => {
     const trimmed = draft.trim();
-    const hasQueuedDocComments =
-      queuedComments.length > 0 && Boolean(onApplyQueuedComments);
+    const submitComments =
+      queuedComments.length > 0 &&
+      (applyCommentsOnly ||
+        (pendingAttachments.length === 0 && !trimmed.startsWith('/')))
+        ? onApplyQueuedComments
+        : undefined;
     if (
-      (!trimmed && pendingAttachments.length === 0 && !hasQueuedDocComments) ||
-      busy
+      busy ||
+      submittingRef.current ||
+      (!trimmed && pendingAttachments.length === 0 && !submitComments)
     ) {
       return;
     }
 
-    if (
-      hasQueuedDocComments &&
-      onApplyQueuedComments &&
-      pendingAttachments.length === 0 &&
-      !trimmed.startsWith('/')
-    ) {
-      setDraft('');
-      setActivePopup(null);
-      await onApplyQueuedComments(
-        trimmed || undefined,
-        queuedComments.map(q => q.comment.id),
-      );
-      return;
-    }
-
-    const attachmentsToSend = [...pendingAttachments];
-    setDraft('');
-    setPendingAttachments([]);
+    const submitted = {
+      text: draft,
+      attachments: submitComments ? [] : pendingAttachments,
+    };
+    submittingRef.current = true;
+    inputRef.current?.focus({preventScroll: true});
+    setComposerDraft(current => ({
+      ...current,
+      text: '',
+      attachments: submitComments ? current.attachments : [],
+    }));
     setActivePopup(null);
+    let sent = false;
+    try {
+      if (submitComments) {
+        sent = await submitComments(
+          trimmed || undefined,
+          queuedComments.map(q => q.comment.id),
+        );
+      } else {
+        justSentRef.current = true;
+        sent = await sendChatDraft(trimmed, submitted.attachments);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (!sent) {
+        justSentRef.current = false;
+        setComposerDraft(current => {
+          if (!submitted.text && submitted.attachments.length === 0)
+            return current;
+          if (!current.text && current.attachments.length === 0) {
+            return {...current, ...submitted};
+          }
+          return {
+            ...current,
+            previousDrafts: [...current.previousDrafts, submitted],
+          };
+        });
+      }
+    }
+  };
 
+  const sendChatDraft = async (
+    trimmed: string,
+    attachmentsToSend: readonly PostAttachment[],
+  ): Promise<boolean> => {
     const lower = trimmed.toLowerCase();
     const matchedSlash = SLASH_COMMANDS.find(
       c => lower === c.cmd || lower.startsWith(`${c.cmd} `),
@@ -1187,9 +1244,7 @@ export function MasterChatPane({
       if (matchedSlash.openTab) {
         onOpenTab(matchedSlash.openTab);
       }
-      justSentRef.current = true;
-      await onSendTurn(trimmed, {action: matchedSlash.turnAction});
-      return;
+      return onSendTurn(trimmed, {action: matchedSlash.turnAction});
     }
 
     if (matchedSlash?.openTab) {
@@ -1221,8 +1276,7 @@ export function MasterChatPane({
     }
 
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
-    justSentRef.current = true;
-    await onPostMessage({
+    return onPostMessage({
       channelId: currentChannel?.id ?? activeChannel,
       content:
         trimmed ||
@@ -1340,6 +1394,32 @@ export function MasterChatPane({
       onDrop={handleDrop}
     >
       <div className="mpw-composer-stack">
+        {previousDrafts.length > 0 ? (
+          <div className="mp-pending-comments-bar">
+            <button
+              type="button"
+              className="sd-btn"
+              disabled={busy}
+              onClick={() => {
+                setComposerDraft(current => {
+                  const [previous, ...rest] = current.previousDrafts;
+                  if (!previous) return current;
+                  const {text, attachments} = current;
+                  return {
+                    ...previous,
+                    previousDrafts:
+                      text || attachments.length > 0
+                        ? [...rest, {text, attachments}]
+                        : rest,
+                  };
+                });
+                inputRef.current?.focus({preventScroll: true});
+              }}
+            >
+              {t(language, '切换到之前的草稿', 'Switch to previous draft')}
+            </button>
+          </div>
+        ) : null}
         {/* Pending Anchored Design Doc Comments Queue Capsule */}
         {queuedComments.length > 0 ? (
           <div
@@ -1373,14 +1453,7 @@ export function MasterChatPane({
                   style={{height: 24, fontSize: 11.5}}
                   disabled={busy}
                   data-testid="composer-apply-comments-btn"
-                  onClick={() => {
-                    const prompt = draft.trim() || undefined;
-                    setDraft('');
-                    void onApplyQueuedComments(
-                      prompt,
-                      queuedComments.map(q => q.comment.id),
-                    );
-                  }}
+                  onClick={() => void handleSubmit(true)}
                 >
                   {t(language, '立即批量合入文档', 'Apply to Design Doc')}
                 </button>
@@ -1827,7 +1900,6 @@ export function MasterChatPane({
                       rows={1}
                       maxLength={12000}
                       value={draft}
-                      disabled={busy}
                       onChange={e => handleDraftChange(e.target.value)}
                       onPaste={handlePaste}
                       onKeyDown={e => {
@@ -3119,56 +3191,26 @@ export function MasterChatPane({
         ) : null}
 
         {!hasContent ? (
-          <>
-            <section
-              className="mp-studio-home"
-              id="studio-home"
-              aria-label="Studio home"
-              data-testid="v4-home-empty"
-            >
-              <header className="mp-home-heading">
-                <StarburstMark size={28} spinning={busy} />
-                <h1
-                  id="studio-home-title"
-                  style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
-                >
-                  {t(
-                    language,
-                    '今天想推进哪条软件研发流程？',
-                    'What software shall we build today?',
-                  )}
-                </h1>
-              </header>
-            </section>
-            {composerSeat}
-            <div className="sd-home-quiet-hint">
-              <button
-                type="button"
-                data-testid="v4-demo-run-btn"
-                disabled={busy}
-                onClick={() => void onDemoRun()}
+          <section
+            className="mp-studio-home"
+            id="studio-home"
+            aria-label="Studio home"
+            data-testid="v4-home-empty"
+          >
+            <header className="mp-home-heading">
+              <StarburstMark size={28} spinning={busy} />
+              <h1
+                id="studio-home-title"
+                style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
               >
-                {t(language, '一键开启协同示例', 'Start collaborative demo')}
-              </button>
-              {' · '}
-              <button
-                type="button"
-                data-testid="v4-open-folder-btn"
-                disabled={busy}
-                onClick={() => void onOpenFolderPrompt()}
-              >
-                {t(language, '关联本地仓库', 'Open local repository')}
-              </button>
-              {' · '}
-              <button type="button" onClick={() => onOpenSettings('models')}>
                 {t(
                   language,
-                  `配置模型与专职角色 (${agents.length || 5})`,
-                  `Configure models & specialists (${agents.length || 5})`,
+                  '今天想推进哪条软件研发流程？',
+                  'What software shall we build today?',
                 )}
-              </button>
-            </div>
-          </>
+              </h1>
+            </header>
+          </section>
         ) : (
           /* Authentic Claude Desktop Editorial Conversation Stream (7-stop non-linear scroll fade) */
           <div
@@ -3669,9 +3711,38 @@ export function MasterChatPane({
             </div>
           </div>
         )}
-      </div>
 
-      {hasContent ? composerSeat : null}
+        {composerSeat}
+        {!hasContent ? (
+          <div className="sd-home-quiet-hint">
+            <button
+              type="button"
+              data-testid="v4-demo-run-btn"
+              disabled={busy}
+              onClick={() => void onDemoRun()}
+            >
+              {t(language, '一键开启协同示例', 'Start collaborative demo')}
+            </button>
+            {' · '}
+            <button
+              type="button"
+              data-testid="v4-open-folder-btn"
+              disabled={busy}
+              onClick={() => void onOpenFolderPrompt()}
+            >
+              {t(language, '关联本地仓库', 'Open local repository')}
+            </button>
+            {' · '}
+            <button type="button" onClick={() => onOpenSettings('models')}>
+              {t(
+                language,
+                `配置模型与专职角色 (${agents.length || 5})`,
+                `Configure models & specialists (${agents.length || 5})`,
+              )}
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       {lightbox ? (
         <div

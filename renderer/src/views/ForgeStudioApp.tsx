@@ -385,6 +385,7 @@ export function ForgeStudioApp({
 
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
   const [selfApprovalBlockedMsg, setSelfApprovalBlockedMsg] = useState<
     string | null
   >(null);
@@ -516,9 +517,9 @@ export function ForgeStudioApp({
       setSwarmSnapshot(swarm);
       setTwinGraph(twinRes?.graph ?? null);
       setPreferredMode(next.session.mode);
-      setErrorText(null);
+      setSessionLoadError(null);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      setSessionLoadError(err instanceof Error ? err.message : String(err));
     }
   }, []);
 
@@ -937,13 +938,15 @@ export function ForgeStudioApp({
     setSettingsOpen(true);
   };
 
-  const withBusy = async (fn: () => Promise<void>): Promise<void> => {
+  const withBusy = async (fn: () => Promise<void>): Promise<boolean> => {
     setBusy(true);
     setErrorText(null);
     try {
       await fn();
+      return true;
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -1099,8 +1102,8 @@ export function ForgeStudioApp({
       readonly action?:
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
-  ): Promise<void> => {
-    await withBusy(async () => {
+  ): Promise<boolean> => {
+    return withBusy(async () => {
       let sid = detail?.session.id ?? activeSessionId;
       if (!sid) {
         const demo = await v4Api.demoRun({mode: preferredMode});
@@ -1446,8 +1449,8 @@ export function ForgeStudioApp({
     readonly channelId: string;
     readonly content: string;
     readonly attachments?: readonly PostAttachment[];
-  }): Promise<void> => {
-    await withBusy(async () => {
+  }): Promise<boolean> => {
+    return withBusy(async () => {
       let sid = detail?.session.id ?? activeSessionId;
       let resolvedChannelId: string | undefined = input.channelId;
       if (!sid) {
@@ -1698,9 +1701,9 @@ export function ForgeStudioApp({
   const handleApplyQueuedComments = async (
     prompt?: string,
     commentIds?: readonly string[],
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
+  ): Promise<boolean> => {
+    if (!detail) return false;
+    return withBusy(async () => {
       const res = await v4Api.applyQueuedDocComments(detail.session.id, {
         prompt,
         commentIds,
@@ -2243,8 +2246,11 @@ export function ForgeStudioApp({
               language={language}
               prefillMention={prefillMention}
               busy={busy}
-              errorText={errorText}
-              onDismissError={() => setErrorText(null)}
+              errorText={errorText ?? sessionLoadError}
+              onDismissError={() => {
+                setErrorText(null);
+                setSessionLoadError(null);
+              }}
               onDemoRun={handleDemoRun}
               onOpenFolderPrompt={handleOpenFolderPrompt}
               onSelectWorkspaceFolder={handleOnboardFolder}
@@ -2567,7 +2573,9 @@ export function ForgeStudioApp({
             onSaveDocBlock={handleSaveDocBlock}
             onAddDocComment={handleAddDocComment}
             onUpdateDocComment={handleUpdateDocComment}
-            onApplyQueuedComments={handleApplyQueuedComments}
+            onApplyQueuedComments={async (prompt, commentIds) => {
+              await handleApplyQueuedComments(prompt, commentIds);
+            }}
             onRunNestedCouncil={handleRunNestedCouncil}
             onCompilePrdToSpec={handleCompilePrdToSpec}
             onReplyThread={handleReplyThread}
