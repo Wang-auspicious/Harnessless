@@ -1,0 +1,7 @@
+{
+  "baseManifest": "产品源码清单.json",
+  "baseManifestSHA256": "725161518d664dfce8eedc5fb755374fc138ca41ac9ef26c18ffa2e52829a72b",
+  "onlyChangedFile": "src/shared/bot-chat.ts",
+  "beforeSHA256": "1c040662dfe23f6dd94e9c3b317a37c1ac89b77a5ff4c8dd1ab9d254dca1fdc3",
+  "afterSHA256": "fd48fdaf1defc3b8be6eb71830286c5f9ef2492ac09c641fda55f75396f32685"
+}

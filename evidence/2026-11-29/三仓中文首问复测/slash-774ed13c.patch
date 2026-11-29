@@ -1,0 +1,16 @@
+diff --git a/store/test/store.go b/store/test/store.go
+index dab9deb..40cab4c 100644
+--- a/store/test/store.go
++++ b/store/test/store.go
+@@ -21,6 +21,11 @@ func NewTestingStore(ctx context.Context, t *testing.T) *store.Store {
+ 	if err != nil {
+ 		fmt.Printf("failed to create db driver, error: %+v\n", err)
+ 	}
++	t.Cleanup(func() {
++		if err := dbDriver.GetDB().Close(); err != nil {
++			t.Errorf("failed to close testing db, error: %+v", err)
++		}
++	})
+ 	resetTestingDB(ctx, profile, dbDriver)
+ 	store := store.New(dbDriver, profile)
+ 	if err := store.Migrate(ctx); err != nil {

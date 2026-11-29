@@ -1,0 +1,22 @@
+{
+  "baseManifest": "产品源码清单.json",
+  "baseManifestSHA256": "725161518d664dfce8eedc5fb755374fc138ca41ac9ef26c18ffa2e52829a72b",
+  "overlaidFiles": {
+    "src/engines/scoped-bot-edit.ts": {
+      "beforeSHA256": "9dfb0ce62c79cc9d7a5121940a7fc181545d0da7950076c92c4c98629c03cd49",
+      "afterSHA256": "1854c7be776476139385239b49a1f80d84006b0b5ee3bd24a7f2da06baf3d6d4"
+    },
+    "src/engines/scoped-file-observer.ts": {
+      "beforeSHA256": null,
+      "afterSHA256": "238d3441acbcce352e4245b917e5269a44920d8b7525a1a080b13ecf1816e700"
+    },
+    "src/engines/task-git-candidate.ts": {
+      "beforeSHA256": "6e9041cf4473986474315b8f73a216dcf3dd486895a4ffc0e55fce49e33d90fe",
+      "afterSHA256": "1f29e7e7a05db575626a785be4676f82b79fb9a1017144423cc45bfacc547958"
+    },
+    "src/shared/bot-chat.ts": {
+      "beforeSHA256": "1c040662dfe23f6dd94e9c3b317a37c1ac89b77a5ff4c8dd1ab9d254dca1fdc3",
+      "afterSHA256": "550d25adc35bd872d9b3da915c502791074139952d8365b66d7933f874b618e0"
+    }
+  }
+}

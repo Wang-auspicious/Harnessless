@@ -1,0 +1,40 @@
+{
+  "productModelLock": "pi@opencode-go/deepseek-v4.1-flash",
+  "maxConcurrentModelCalls": 1,
+  "mode": "edit --natural-input",
+  "modelBudgetSeconds": 360,
+  "verificationBudgetSeconds": 900,
+  "cases": {
+    "slash": {
+      "upstream": "yourselfhosted/slash",
+      "base": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "input": "Slash-首问.md",
+      "scope": ["store/test/store.go"],
+      "verifyCommand": "go test -count=1 ./..."
+    },
+    "age": {
+      "upstream": "FiloSottile/age",
+      "base": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "input": "age-首问.md",
+      "additionalInputs": {"-retry": "age-首问-独立重跑.md"},
+      "scope": ["armor/stream_chunks_test.go"],
+      "verifyCommand": "go test -short -count=1 ./..."
+    },
+    "jsoncrack": {
+      "upstream": "AykutSarac/jsoncrack.com",
+      "base": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+      "input": "JSONCrack-首问.md",
+      "additionalInputs": {
+        "-retry": "JSONCrack-首问.md",
+        "-third": "JSONCrack-首问.md",
+        "-fourth": "JSONCrack-首问.md",
+        "-fifth": "JSONCrack-首问.md"
+      },
+      "scope": [
+        "packages/jsoncrack-react/src/utils/colorFormat.ts",
+        "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts"
+      ],
+      "verifyCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run"
+    }
+  }
+}

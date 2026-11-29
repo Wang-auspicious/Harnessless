@@ -1,0 +1,14 @@
+{
+  "sourceManifest": "JSONCrack-最终源码清单.json",
+  "base": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+  "originalFirstProposalTree": "74b188df7c1b37dee6a1060a5236384c2606c3a6",
+  "nativeCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "nativeExitCode": 0,
+  "vitestFilesPassed": 4,
+  "vitestTestsPassed": 80,
+  "authorizedInputsChanged": false,
+  "authorizedInputsObservedChanged": false,
+  "gitDeregistrationExitCode": 0,
+  "detachedVerifyDirectoriesLeft": 0,
+  "modelCalls": 0
+}

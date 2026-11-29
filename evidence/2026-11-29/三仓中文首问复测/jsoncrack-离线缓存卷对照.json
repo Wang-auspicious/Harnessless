@@ -1,0 +1,29 @@
+{
+  "failedProductRun": "run-IneoYA",
+  "verificationOutsideLongProductRun": true,
+  "verificationDirectoryCharacters": 43,
+  "nativeModulePackageManifestCharacters": 154,
+  "verificationDirectoryRemoved": true,
+  "originalRepositoryVolume": "D:",
+  "temporaryVerificationVolume": "C:",
+  "pnpmVersion": "10.31.0",
+  "pnpmStorePathDefaultChangesWithVolume": true,
+  "offlineInstallExitCode": 1,
+  "nativeTestStepStarted": false,
+  "offlineInstallError": "ERR_PNPM_NO_OFFLINE_TARBALL",
+  "missingArtifact": "react-19.3.0.tgz",
+  "independentCrossVolumeCheckWithOriginalStore": {
+    "proposalTree": "5be2d050339ebd23ecc6508785b18f0fa7758101",
+    "configurationScope": "one verifier process",
+    "configurationVariable": "npm_config_store_dir",
+    "pnpmStorePathMatchesOriginalVolumeStore": true,
+    "nativeCommandUnchanged": true,
+    "nativeExitCode": 0,
+    "vitestFilesPassed": 4,
+    "vitestTestsPassed": 83,
+    "authorizedFilesChanged": false,
+    "gitCleanupExitCode": 0,
+    "detachedVerifyDirectoriesLeft": 0,
+    "modelCalls": 0
+  }
+}

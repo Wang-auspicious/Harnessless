@@ -1,0 +1,55 @@
+[
+  {
+    "width": 1440,
+    "aside": {
+      "x": 277,
+      "y": 160,
+      "width": 910,
+      "height": 453
+    },
+    "cards": [
+      {
+        "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45",
+        "width": 114,
+        "height": 140
+      },
+      {
+        "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30",
+        "width": 114,
+        "height": 120
+      },
+      {
+        "text": "Release Go / No-Go: Harnessless Workspace Suite v4.3\n8:30 – 9:15",
+        "width": 114,
+        "height": 120
+      }
+    ]
+  },
+  {
+    "width": 900,
+    "aside": {
+      "x": 277,
+      "y": 160,
+      "width": 587,
+      "height": 693
+    },
+    "cards": [
+      {
+        "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45",
+        "width": 68,
+        "height": 240
+      },
+      {
+        "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30",
+        "width": 68,
+        "height": 180
+      },
+      {
+        "text": "Release Go / No-Go: Harnessless Workspace Suite v4.3\n8:30 – 9:15",
+        "width": 68,
+        "height": 200
+      }
+    ],
+    "enterOpensMeeting": true
+  }
+]

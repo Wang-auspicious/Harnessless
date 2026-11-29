@@ -1,0 +1,390 @@
+[
+  {
+    "theme": "light",
+    "width": 1440,
+    "height": 900,
+    "taskStatusControls": [
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "阻塞"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "评审中"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "已完成"
+      }
+    ],
+    "priorityAPCA": {
+      "medium": {
+        "priority": "medium",
+        "label": "中",
+        "fore": "#1d4ed8",
+        "back": "#ebf1fd",
+        "lc": 73.63
+      },
+      "high": {
+        "priority": "high",
+        "label": "高",
+        "fore": "#92400e",
+        "back": "#fcf3e9",
+        "lc": 77.54
+      },
+      "urgent": {
+        "priority": "urgent",
+        "label": "紧急",
+        "fore": "#991b1b",
+        "back": "#fcebeb",
+        "lc": 77.44
+      }
+    },
+    "tasksAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "keyboardTask": {
+      "focusedByTab": true,
+      "focusAfterMove": true,
+      "before": "open",
+      "persisted": "done",
+      "aria": "- combobox \"更改「Run headless Chromium visual regression across all 7 workspace views」的状态\":\n  - option \"待办\"\n  - option \"阻塞\"\n  - option \"评审中\"\n  - option \"已完成\" [selected]"
+    },
+    "week": {
+      "columns": 7,
+      "sameDayMeetings": [
+        {
+          "width": 118,
+          "height": 142,
+          "hit": true,
+          "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45"
+        },
+        {
+          "width": 118,
+          "height": 122,
+          "hit": true,
+          "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30"
+        }
+      ],
+      "prevNext": true
+    },
+    "meetingsAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "meetingKeyboard": {
+      "openedTitle": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus",
+      "detailWidth": 620
+    }
+  },
+  {
+    "theme": "light",
+    "width": 900,
+    "height": 650,
+    "taskStatusControls": [
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "阻塞"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "评审中"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "已完成"
+      }
+    ],
+    "priorityAPCA": {
+      "medium": {
+        "priority": "medium",
+        "label": "中",
+        "fore": "#1d4ed8",
+        "back": "#ebf1fd",
+        "lc": 73.63
+      },
+      "high": {
+        "priority": "high",
+        "label": "高",
+        "fore": "#92400e",
+        "back": "#fcf3e9",
+        "lc": 77.54
+      },
+      "urgent": {
+        "priority": "urgent",
+        "label": "紧急",
+        "fore": "#991b1b",
+        "back": "#fcebeb",
+        "lc": 77.44
+      }
+    },
+    "tasksAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "keyboardTask": {
+      "focusedByTab": true,
+      "focusAfterMove": true,
+      "before": "open",
+      "persisted": "done",
+      "aria": "- combobox \"更改「Run headless Chromium visual regression across all 7 workspace views」的状态\":\n  - option \"待办\"\n  - option \"阻塞\"\n  - option \"评审中\"\n  - option \"已完成\" [selected]"
+    },
+    "week": {
+      "columns": 1,
+      "sameDayMeetings": [
+        {
+          "width": 477,
+          "height": 62,
+          "hit": true,
+          "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45"
+        },
+        {
+          "width": 477,
+          "height": 62,
+          "hit": true,
+          "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30"
+        }
+      ],
+      "prevNext": true
+    },
+    "meetingsAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "meetingKeyboard": {
+      "openedTitle": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus",
+      "detailWidth": 634
+    }
+  },
+  {
+    "theme": "dark",
+    "width": 1440,
+    "height": 900,
+    "taskStatusControls": [
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "阻塞"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "评审中"
+      },
+      {
+        "width": 146,
+        "height": 32,
+        "hit": true,
+        "option": "已完成"
+      }
+    ],
+    "priorityAPCA": {
+      "medium": {
+        "priority": "medium",
+        "label": "中",
+        "fore": "#a6c5ff",
+        "back": "#0d131e",
+        "lc": 70.4
+      },
+      "high": {
+        "priority": "high",
+        "label": "高",
+        "fore": "#f5c17a",
+        "back": "#1e150a",
+        "lc": 73.51
+      },
+      "urgent": {
+        "priority": "urgent",
+        "label": "紧急",
+        "fore": "#ffaaa5",
+        "back": "#1e0d0d",
+        "lc": 68.2
+      }
+    },
+    "tasksAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "keyboardTask": {
+      "focusedByTab": true,
+      "focusAfterMove": true,
+      "before": "open",
+      "persisted": "done",
+      "aria": "- combobox \"更改「Run headless Chromium visual regression across all 7 workspace views」的状态\":\n  - option \"待办\"\n  - option \"阻塞\"\n  - option \"评审中\"\n  - option \"已完成\" [selected]"
+    },
+    "week": {
+      "columns": 7,
+      "sameDayMeetings": [
+        {
+          "width": 118,
+          "height": 142,
+          "hit": true,
+          "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45"
+        },
+        {
+          "width": 118,
+          "height": 122,
+          "hit": true,
+          "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30"
+        }
+      ],
+      "prevNext": true
+    },
+    "meetingsAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "meetingKeyboard": {
+      "openedTitle": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus",
+      "detailWidth": 620
+    }
+  },
+  {
+    "theme": "dark",
+    "width": 900,
+    "height": 650,
+    "taskStatusControls": [
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "待办"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "阻塞"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "评审中"
+      },
+      {
+        "width": 159,
+        "height": 32,
+        "hit": true,
+        "option": "已完成"
+      }
+    ],
+    "priorityAPCA": {
+      "medium": {
+        "priority": "medium",
+        "label": "中",
+        "fore": "#a6c5ff",
+        "back": "#0d131e",
+        "lc": 70.4
+      },
+      "high": {
+        "priority": "high",
+        "label": "高",
+        "fore": "#f5c17a",
+        "back": "#1e150a",
+        "lc": 73.51
+      },
+      "urgent": {
+        "priority": "urgent",
+        "label": "紧急",
+        "fore": "#ffaaa5",
+        "back": "#1e0d0d",
+        "lc": 68.2
+      }
+    },
+    "tasksAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "keyboardTask": {
+      "focusedByTab": true,
+      "focusAfterMove": true,
+      "before": "open",
+      "persisted": "done",
+      "aria": "- combobox \"更改「Run headless Chromium visual regression across all 7 workspace views」的状态\":\n  - option \"待办\"\n  - option \"阻塞\"\n  - option \"评审中\"\n  - option \"已完成\" [selected]"
+    },
+    "week": {
+      "columns": 1,
+      "sameDayMeetings": [
+        {
+          "width": 477,
+          "height": 62,
+          "hit": true,
+          "text": "Twin-Graph Checkpoint Rollback & Spec IR Architecture Review\n2:00 – 2:45"
+        },
+        {
+          "width": 477,
+          "height": 62,
+          "hit": true,
+          "text": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus\n6:00 – 6:30"
+        }
+      ],
+      "prevNext": true
+    },
+    "meetingsAxe": {
+      "version": "4.14.1",
+      "violations": []
+    },
+    "meetingKeyboard": {
+      "openedTitle": "PR #418 Risk Triage: ConPTY Resize & Multi-Tab Focus",
+      "detailWidth": 634
+    }
+  }
+]

@@ -1,0 +1,163 @@
+diff --git a/armor/stream_chunks_test.go b/armor/stream_chunks_test.go
+new file mode 100644
+index 0000000..ce461e6
+--- /dev/null
++++ b/armor/stream_chunks_test.go
+@@ -0,0 +1,157 @@
++package armor_test
++
++import (
++	"bytes"
++	"encoding/base64"
++	"fmt"
++	"io"
++	"strings"
++	"testing"
++
++	"filippo.io/age/armor"
++)
++
++const (
++	armorHeader = "-----BEGIN AGE ENCRYPTED FILE-----"
++	armorFooter = "-----END AGE ENCRYPTED FILE-----"
++	lineWidth   = 64
++)
++
++func TestStreamRoundTrip(t *testing.T) {
++	tests := []struct {
++		name   string
++		data   []byte
++		chunks []int
++	}{
++		{name: "empty", data: []byte{}},
++		{name: "exactly one line", data: bytes.Repeat([]byte{0xAB}, 48)},
++		{name: "cross one line", data: bytes.Repeat([]byte{0xCD}, 49)},
++		{name: "multi write varying sizes", data: bytes.Repeat([]byte{0xEF}, 200), chunks: []int{1, 7, 13, 29, 50, 100}},
++	}
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var buf bytes.Buffer
++			w := armor.NewWriter(&buf)
++			if tt.chunks == nil {
++				if _, err := w.Write(tt.data); err != nil {
++					t.Fatalf("write: %v", err)
++				}
++			} else {
++				offset := 0
++				for _, n := range tt.chunks {
++					if offset >= len(tt.data) {
++						break
++					}
++					end := offset + n
++					if end > len(tt.data) {
++						end = len(tt.data)
++					}
++					if _, err := w.Write(tt.data[offset:end]); err != nil {
++						t.Fatalf("write chunk: %v", err)
++					}
++					offset = end
++				}
++				if offset < len(tt.data) {
++					if _, err := w.Write(tt.data[offset:]); err != nil {
++						t.Fatalf("write remainder: %v", err)
++					}
++				}
++			}
++			if err := w.Close(); err != nil {
++				t.Fatalf("close writer: %v", err)
++			}
++
++			verifyArmor(t, buf.Bytes(), tt.data)
++
++			r := armor.NewReader(bytes.NewReader(buf.Bytes()))
++			got, err := io.ReadAll(r)
++			if err != nil {
++				t.Fatalf("read: %v", err)
++			}
++			if !bytes.Equal(got, tt.data) {
++				t.Errorf("round-trip got %x, want %x", got, tt.data)
++			}
++		})
++	}
++}
++
++func TestStreamChunkedWrites(t *testing.T) {
++	data := bytes.Repeat([]byte{0x42}, 150)
++	patterns := [][]int{
++		{1, 2, 3, 4, 5, 6, 7, 8, 9, 10},
++		{7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7},
++		{64, 64, 22},
++		{150},
++		{1, 149},
++		{149, 1},
++	}
++	for _, pattern := range patterns {
++		t.Run(fmt.Sprintf("pattern_%v", pattern), func(t *testing.T) {
++			var buf bytes.Buffer
++			w := armor.NewWriter(&buf)
++			offset := 0
++			for _, n := range pattern {
++				if offset >= len(data) {
++					break
++				}
++				end := offset + n
++				if end > len(data) {
++					end = len(data)
++				}
++				if _, err := w.Write(data[offset:end]); err != nil {
++					t.Fatalf("write: %v", err)
++				}
++				offset = end
++			}
++			if offset < len(data) {
++				if _, err := w.Write(data[offset:]); err != nil {
++					t.Fatalf("write remainder: %v", err)
++				}
++			}
++			if err := w.Close(); err != nil {
++				t.Fatalf("close: %v", err)
++			}
++			verifyArmor(t, buf.Bytes(), data)
++			r := armor.NewReader(bytes.NewReader(buf.Bytes()))
++			got, err := io.ReadAll(r)
++			if err != nil {
++				t.Fatalf("read: %v", err)
++			}
++			if !bytes.Equal(got, data) {
++				t.Errorf("round-trip got %x, want %x", got, data)
++			}
++		})
++	}
++}
++
++func verifyArmor(t *testing.T, armored, want []byte) {
++	t.Helper()
++	lines := strings.Split(strings.TrimRight(string(armored), "\n"), "\n")
++	if len(lines) < 2 {
++		t.Fatalf("armored output too short: %q", armored)
++	}
++	if lines[0] != armorHeader {
++		t.Errorf("first line = %q, want %q", lines[0], armorHeader)
++	}
++	if lines[len(lines)-1] != armorFooter {
++		t.Errorf("last line = %q, want %q", lines[len(lines)-1], armorFooter)
++	}
++	var b64 strings.Builder
++	dataLines := lines[1 : len(lines)-1]
++	for i, line := range dataLines {
++		if len(line) > lineWidth {
++			t.Errorf("data line %d length = %d, want <= %d", i, len(line), lineWidth)
++		}
++		if i < len(dataLines)-1 && len(line) != lineWidth {
++			t.Errorf("non-final data line %d length = %d, want %d", i, len(line), lineWidth)
++		}
++		b64.WriteString(line)
++	}
++	decoded, err := base64.StdEncoding.DecodeString(b64.String())
++	if err != nil {
++		t.Fatalf("base64 decode: %v", err)
++	}
++	if !bytes.Equal(decoded, want) {
++		t.Errorf("base64 decoded data = %x, want %x", decoded, want)
++	}
++}

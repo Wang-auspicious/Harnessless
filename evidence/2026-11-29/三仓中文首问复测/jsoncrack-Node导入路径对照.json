@@ -1,0 +1,33 @@
+{
+  "platform": "Windows",
+  "nodeVersion": "24.13.1",
+  "packageImportsSpecifier": "#module-sync-enabled",
+  "changedVariable": "absolute package.json path length",
+  "identicalManifestTrials": [
+    {"characters": 259, "imported": true},
+    {"characters": 260, "error": "ERR_PACKAGE_IMPORT_NOT_DEFINED"},
+    {"characters": 261, "error": "ERR_PACKAGE_IMPORT_NOT_DEFINED"},
+    {"characters": 262, "error": "ERR_PACKAGE_IMPORT_NOT_DEFINED"}
+  ],
+  "vitePackageManifestInSuccessfulOfflineProbeCharacters": 259,
+  "vitePackageManifestInFailedProductTrialCharacters": 262,
+  "failedProductRun": "run-UXeyt3",
+  "failedProductNativeChecks": {
+    "pnpmLockfileInstallCompleted": true,
+    "packageCount": 810,
+    "vitestLoaded": false,
+    "verificationExitCode": 1,
+    "detachedVerifyDirectoriesLeft": 0
+  },
+  "sameProposalInShortIndependentClone": {
+    "tree": "b50238f58e7bd582ded11b3fb059f5367ae9e4b1",
+    "vitePackageManifestCharacters": 240,
+    "unchangedVerificationCommandExitCode": 0,
+    "vitestFilesPassed": 4,
+    "vitestTestsPassed": 58,
+    "independentColorSamplesPassed": 11,
+    "authorizedFilesChangedByVerification": false,
+    "detachedVerifyDirectoriesLeft": 0,
+    "modelCalls": 0
+  }
+}

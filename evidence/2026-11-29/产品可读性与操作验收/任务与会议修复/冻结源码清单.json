@@ -1,0 +1,25 @@
+{
+  "base": "87059ba2a785180f8aee01d9903bbee89c5754e5",
+  "overlays": [
+    {
+      "sha256": "db92af8ddceed43d4277e0191c789c611815751b2cab24a2022e25970e6872cb",
+      "path": "renderer/src/components/v4/EngineeringTasksView.tsx"
+    },
+    {
+      "sha256": "6a9d04ca8e7b2335a6f1b4e663159c92556e6d04220d29b6b9861d5ac67f32c9",
+      "path": "renderer/src/components/v4/EngineeringMeetingsView.tsx"
+    },
+    {
+      "sha256": "22fd84599034a6b9e464a1585939ea9f414bcacba4c93e95f900d6bf35d89e0c",
+      "path": "renderer/src/components/v4/engineering-tasks.css"
+    },
+    {
+      "sha256": "fa33aa4ea0ad88f70938fea0479cd4a0bc131145944438fff5ab1fd17dc7e39f",
+      "path": "renderer/src/components/v4/engineering-meetings.css"
+    },
+    {
+      "path": "renderer/src/components/v4/QuickChatToolbarSlot.tsx",
+      "sha256": "2face9d714160a5ef18985c79dbadeda21fd51ebef15c8b2df2e356dea2aec08"
+    }
+  ]
+}

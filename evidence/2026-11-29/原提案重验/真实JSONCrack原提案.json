@@ -1,0 +1,41 @@
+{
+  "工程": "JSONCrack",
+  "原失败线程": "sw-ac35a5f2",
+  "重验线程": "sw-628c995f",
+  "两次提交同一请求键": true,
+  "两次回到相同原帖和新线程": true,
+  "原始与重验线程终态": [
+    "failed",
+    "done"
+  ],
+  "重验执行新增模型调用": 0,
+  "两份模型日志字节": [
+    0,
+    0
+  ],
+  "候选": "af15993b8785c133cf268e914a06cddea652c607",
+  "树": "74b188df7c1b37dee6a1060a5236384c2606c3a6",
+  "基线": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+  "原验收命令": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "登记命令修订号": 0,
+  "原始与重放授权文本逐字节相同": true,
+  "各文件SHA256": {
+    "packages/jsoncrack-react/src/utils/colorFormat.ts": "34b7793f933bcca958d6507c5c988d7c58117eb14417d79fe494c4ab3b22ac53",
+    "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts": "90600b7492aac7fc521aabb5e263bd7d26e883f9ebead86cd601ab037997ba6a"
+  },
+  "原始产品回执未变": true,
+  "原始模型回执未变": true,
+  "原始提案收据未变": true,
+  "原始产品回执SHA256": "da03cbc55d8edaf8a6d81d025a0d30edd79d82ed3fc81b6eff460333ba5cb27e",
+  "原始模型回执SHA256": "9692426fa716274cca0f562e9d71b9ba207bcff4695c52c6d8a1de25fa6131c2",
+  "原始提案收据SHA256": "59d4617bdf7d106811e6491e046fd3ca599ed1cbf6aaa10adb5ad49c769c8ead",
+  "产品步骤中的原生命令结果": [
+    "仓库命令已结束（exit=0, timeout=false, durationMs=80938）。"
+  ],
+  "独立干净克隆": {
+    "锁文件离线安装": "通过",
+    "Vitest文件": "4/4",
+    "Vitest用例": "80/80",
+    "跟踪文件被测试改写": false
+  }
+}

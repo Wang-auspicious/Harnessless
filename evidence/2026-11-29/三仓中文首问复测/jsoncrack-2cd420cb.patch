@@ -1,0 +1,83 @@
+diff --git a/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts b/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts
+new file mode 100644
+index 0000000..012f222
+--- /dev/null
++++ b/packages/jsoncrack-react/src/__tests__/colorFormat.test.ts
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from "vitest";
++import { isColorFormat } from "../utils/colorFormat";
++
++describe("isColorFormat", () => {
++  it("accepts supported hex colors including alpha channels", () => {
++    expect(isColorFormat("#123")).toBe(true);
++    expect(isColorFormat("#1234")).toBe(true);
++    expect(isColorFormat("#123456")).toBe(true);
++    expect(isColorFormat("#12345678")).toBe(true);
++    expect(isColorFormat("#ABCDEF")).toBe(true);
++    expect(isColorFormat("#abcdef12")).toBe(true);
++  });
++
++  it("rejects invalid hex colors", () => {
++    expect(isColorFormat("#12")).toBe(false);
++    expect(isColorFormat("#12345")).toBe(false);
++    expect(isColorFormat("#1234567")).toBe(false);
++    expect(isColorFormat("#123456789")).toBe(false);
++    expect(isColorFormat("#12GG34")).toBe(false);
++  });
++
++  it("accepts RGB channels within 0-255", () => {
++    expect(isColorFormat("rgb(0, 0, 0)")).toBe(true);
++    expect(isColorFormat("rgb(255, 255, 255)")).toBe(true);
++    expect(isColorFormat("rgb(12,34,56)")).toBe(true);
++  });
++
++  it("rejects RGB channels outside 0-255", () => {
++    expect(isColorFormat("rgb(999, 0, 0)")).toBe(false);
++    expect(isColorFormat("rgb(256, 0, 0)")).toBe(false);
++    expect(isColorFormat("rgb(0, 300, 0)")).toBe(false);
++    expect(isColorFormat("rgb(0, 0, -1)")).toBe(false);
++  });
++
++  it("accepts RGBA colors with decimal alpha values", () => {
++    expect(isColorFormat("rgba(0, 0, 0, 0)")).toBe(true);
++    expect(isColorFormat("rgba(255, 255, 255, 1)")).toBe(true);
++    expect(isColorFormat("rgba(12, 34, 56, 0.5)")).toBe(true);
++  });
++
++  it("rejects RGBA colors with invalid channels or alpha values", () => {
++    expect(isColorFormat("rgba(256, 0, 0, 0.5)")).toBe(false);
++    expect(isColorFormat("rgba(0, 0, 0, 1.5)")).toBe(false);
++    expect(isColorFormat("rgba(0, 0, 0, 2)")).toBe(false);
++    expect(isColorFormat("rgba(0, 0, 0, 0.5.1)")).toBe(false);
++  });
++});
+diff --git a/packages/jsoncrack-react/src/utils/colorFormat.ts b/packages/jsoncrack-react/src/utils/colorFormat.ts
+index 6626d38..d0e2d19 100644
+--- a/packages/jsoncrack-react/src/utils/colorFormat.ts
++++ b/packages/jsoncrack-react/src/utils/colorFormat.ts
+@@ -1,11 +1,19 @@
+-const HEX_CODE_PATTERN = /^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$/;
++const HEX_CODE_PATTERN = /^#(?:[A-Fa-f0-9]{3}|[A-Fa-f0-9]{4}|[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})$/;
+ const RGB_PATTERN = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/;
+ const RGBA_PATTERN = /^rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(0|1|0\.\d+)\s*\)$/;
+ 
++const isRgbChannelInRange = (channel: string) => Number(channel) <= 255;
++
+ export const isColorFormat = (colorString: string) => {
+-  return (
+-    HEX_CODE_PATTERN.test(colorString) ||
+-    RGB_PATTERN.test(colorString) ||
+-    RGBA_PATTERN.test(colorString)
+-  );
++  const rgbMatch = colorString.match(RGB_PATTERN);
++  if (rgbMatch) {
++    return rgbMatch.slice(1).every(isRgbChannelInRange);
++  }
++
++  const rgbaMatch = colorString.match(RGBA_PATTERN);
++  if (rgbaMatch) {
++    return rgbaMatch.slice(1, 4).every(isRgbChannelInRange);
++  }
++
++  return HEX_CODE_PATTERN.test(colorString);
+ };

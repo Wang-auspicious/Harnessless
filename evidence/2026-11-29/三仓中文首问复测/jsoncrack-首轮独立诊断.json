@@ -1,0 +1,22 @@
+{
+  "originalRun": "run-RmRoHe",
+  "originalResult": "failed-without-candidate",
+  "base": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+  "stagedProposalTreeInIndependentClone": "74b188df7c1b37dee6a1060a5236384c2606c3a6",
+  "nativeCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "nativeExitCode": 0,
+  "timedOut": false,
+  "vitestFilesPassed": 4,
+  "vitestTestsPassed": 80,
+  "supplementaryColorSamplesPassed": 11,
+  "cleanupCommand": "git worktree remove --force <owned-verify-checkout>",
+  "cleanupException": "ForgeError/GATE_FAILED",
+  "cleanupDetail": "Filename too long",
+  "originalCheckoutResidue": {
+    "ordinaryFiles": 50691,
+    "ordinaryDirectories": 8414,
+    "reparsePoints": 2353,
+    "pathsLongerThan260": 23209,
+    "maxPathLength": 365
+  }
+}

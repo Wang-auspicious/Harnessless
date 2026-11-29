@@ -1,0 +1,20 @@
+{
+  "originalRun": "run-pp8Xou",
+  "originalResult": "failed-without-candidate",
+  "base": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+  "stagedProposalTreeInIndependentClone": "f08609d71e200d7c532d53a829de4189335e20d3",
+  "nativeCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "nativeExitCode": 0,
+  "vitestFilesPassed": 4,
+  "vitestTestsPassed": 86,
+  "cleanupCommand": "git -c core.longpaths=true worktree remove --force <owned-verify-checkout>",
+  "cleanupExitCode": 255,
+  "cleanupTimedOut": false,
+  "cleanupDetail": "Directory not empty",
+  "originalDetachedVerifyDirectoriesLeft": 1,
+  "independentObserverChecksForNextRevision": {
+    "unrelatedNodeModulesCreationDetectedAsAuthorizedEdit": false,
+    "authorizedFileWriteThenRestoreDetected": true,
+    "authorizedAncestorRenameThenRestoreDetected": true
+  }
+}

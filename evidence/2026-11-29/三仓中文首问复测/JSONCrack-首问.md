@@ -1,0 +1,1 @@
+请修改 `packages/jsoncrack-react/src/utils/colorFormat.ts`，并新增 `packages/jsoncrack-react/src/__tests__/colorFormat.test.ts`。画布节点目前无法预览带透明度的四位和八位十六进制颜色，比如 #1234 和 #12345678，却把 rgb(999, 0, 0) 当成颜色。请保留现有三位和六位十六进制、合法 RGB 和小数透明度 RGBA 的用法，在原有 isColorFormat 入口补齐颜色边界和相应单测。请用中文说明验收结果。

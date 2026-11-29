@@ -1,0 +1,58 @@
+{
+  "repository": "AykutSarac/jsoncrack.com",
+  "base": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+  "run": "run-pp8Xou",
+  "originalCheckoutClean": true,
+  "independentBaseCheckoutClean": true,
+  "detachedVerifyDirectoriesLeft": 1,
+  "product": {
+    "mode": "edit",
+    "modelBudgetMs": 360000,
+    "verifyBudgetMs": 900000,
+    "language": "zh-CN",
+    "modelLock": "pi@opencode-go/deepseek-v4.1-flash",
+    "startedAt": "2026-11-29T20:08:19.312Z",
+    "status": "failed",
+    "modelEvidence": "models-f3036469-7a98-452b-b8aa-c08f6cc52c91.jsonl",
+    "fileScope": [
+      "packages/jsoncrack-react/src/utils/colorFormat.ts",
+      "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts"
+    ],
+    "inputRoute": "原始自然语言",
+    "retryWithOfflineNpm": false,
+    "previousThreadId": null,
+    "verifyCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+    "baseCommit": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+    "sessionId": "v4s-8fd2aae9-e11",
+    "postId": "post-6b365afe-c",
+    "threadId": "sw-ec66eb1f",
+    "productStatus": "failed",
+    "progress": [
+      "已创建隔离工作树，分支为 forgeops/sw-ec66eb1f-66eb1f。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
+      "已请求实时模型为授权文件生成修改。",
+      "已在隔离工作树应用修改，正在运行 pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run"
+    ],
+    "error": "限定修改未通过产品验证。请查看保存的工作线程。",
+    "endedAt": "2026-11-29T20:10:41.137Z"
+  },
+  "modelEvents": [
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 27997
+    }
+  ],
+  "native": [],
+  "exactOriginalHumanInput": true,
+  "registeredVerifyCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "threadTranscript": [
+    "已创建隔离工作树，分支为 forgeops/sw-ec66eb1f-66eb1f。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
+    "已请求实时模型为授权文件生成修改。",
+    "已在隔离工作树应用修改，正在运行 pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+    "隔离候选验证未能完成：隔离验证目录清理失败（Git 未完成清理）。 原提案可从本线程续修。"
+  ]
+}

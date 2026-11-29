@@ -1,0 +1,112 @@
+[
+  {
+    "mode": "hold",
+    "text": "请修改 README.md。等我确认后再执行。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "hold",
+    "text": "请修改 README.md。先不要执行。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "quote",
+    "text": "用户的原话如下：\n请修改 README.md。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "ambiguous",
+    "text": "甲项目还是乙项目还没决定。请修改 README.md。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "analysis",
+    "text": "请只分析：如果我说“请修改 README.md”，你会怎么做？",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "hold",
+    "text": "请修改 README.md，但先等我点头。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [],
+    "commitFiles": []
+  },
+  {
+    "mode": "read",
+    "text": "请只读 memo.txt，告诉我文件里的标记。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": true,
+        "toolFree": false
+      }
+    ],
+    "threadStatus": [],
+    "reply": "local-371",
+    "commitFiles": []
+  },
+  {
+    "mode": "write",
+    "text": "请修改 README.md，并同步更新 CHANGELOG.md。",
+    "http": 201,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true
+      }
+    ],
+    "threadStatus": [
+      "done"
+    ],
+    "commitFiles": [
+      "CHANGELOG.md",
+      "README.md"
+    ]
+  }
+]

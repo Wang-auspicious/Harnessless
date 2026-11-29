@@ -1,0 +1,92 @@
+{
+  "repository": "FiloSottile/age",
+  "base": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+  "run": "run-Dlj3Er",
+  "originalCheckoutClean": true,
+  "independentBaseCheckoutClean": true,
+  "product": {
+    "mode": "edit",
+    "modelBudgetMs": 360000,
+    "verifyBudgetMs": 900000,
+    "language": "zh-CN",
+    "modelLock": "pi@opencode-go/deepseek-v4.1-flash",
+    "startedAt": "2026-11-29T20:02:07.345Z",
+    "status": "passed",
+    "modelEvidence": "models-ce743721-be92-4552-a257-89485aa5f6c5.jsonl",
+    "fileScope": [
+      "armor/stream_chunks_test.go"
+    ],
+    "inputRoute": "原始自然语言",
+    "retryWithOfflineNpm": false,
+    "previousThreadId": null,
+    "verifyCommand": "go test -short -count=1 ./...",
+    "baseCommit": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+    "sessionId": "v4s-4464221a-6e7",
+    "postId": "post-edcc1a9b-8",
+    "threadId": "sw-82e44b95",
+    "productStatus": "done",
+    "progress": [
+      "已创建隔离工作树，分支为 forgeops/sw-82e44b95-e44b95。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
+      "已请求实时模型为授权文件生成修改。",
+      "已在隔离工作树应用修改，正在运行 go test -short -count=1 ./..."
+    ],
+    "artifact": {
+      "branch": "forgeops/sw-82e44b95-e44b95",
+      "commit": "69cf17ff87fa8f699f9d08fb9bd8472b57ce62c3",
+      "files": [
+        "armor/stream_chunks_test.go"
+      ]
+    },
+    "replyId": "post-eed4d462-3",
+    "replyFile": "reply-ce743721-be92-4552-a257-89485aa5f6c5.md",
+    "endedAt": "2026-11-29T20:03:58.024Z"
+  },
+  "modelEvents": [
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 83301
+    }
+  ],
+  "native": [
+    {
+      "step": "go-short",
+      "argv": [
+        "go",
+        "test",
+        "-short",
+        "-count=1",
+        "./..."
+      ],
+      "exitCode": 0
+    },
+    {
+      "step": "go-all",
+      "argv": [
+        "go",
+        "test",
+        "-count=1",
+        "./..."
+      ],
+      "exitCode": 0
+    }
+  ],
+  "exactOriginalHumanInput": true,
+  "registeredVerifyCommand": "go test -short -count=1 ./...",
+  "threadTranscript": [
+    "已创建隔离工作树，分支为 forgeops/sw-82e44b95-e44b95。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
+    "已请求实时模型为授权文件生成修改。",
+    "已在隔离工作树应用修改，正在运行 go test -short -count=1 ./...",
+    "验证通过。提交 69cf17ff87fa8f699f9d08fb9bd8472b57ce62c3 位于 forgeops/sw-82e44b95-e44b95，等待审查合并。改动文件：armor/stream_chunks_test.go。验证命令：go test -short -count=1 ./...。"
+  ],
+  "patch": {
+    "file": "age-69cf17ff.patch",
+    "sha256": "5e03b2abfd628818723b7acaf767b3934c2882b49a7f11a82339cfad1bbd83e9"
+  },
+  "independentCheckout": "69cf17ff87fa8f699f9d08fb9bd8472b57ce62c3",
+  "independentTrackedTreeCleanAfterNative": true
+}

@@ -1,0 +1,17 @@
+{
+  "taskStatus": {
+    "aria": "- combobox:\n  - option \"待办 Open\" [selected]\n  - option \"阻塞 Blocked\"\n  - option \"评审中 In Review\"\n  - option \"已完成 Done\"",
+    "geometry": {
+      "x": 291,
+      "y": 368.90625,
+      "width": 14,
+      "height": 26
+    },
+    "previous": "open",
+    "afterArrowDown": "open"
+  },
+  "inboxUnread": "",
+  "dashboardEditByEnter": true,
+  "modelArrowFocus": "",
+  "modelEscClosed": true
+}

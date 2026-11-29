@@ -1,0 +1,14 @@
+{
+  "run": "run-bT8aSB",
+  "repositoryAndVerificationSameVolume": true,
+  "verificationDirectoryCharacters": 117,
+  "vitePackageManifestPathCharacters": 228,
+  "verificationDirectoryRemoved": true,
+  "publishedCandidate": "2cd420cbc9c484afe058edd28363ea861b71dd10",
+  "independentCloneCheckedOutPublishedCandidate": true,
+  "independentOfflineLockfileInstallExitCode": 0,
+  "independentVitestExitCode": 0,
+  "independentVitestFilesPassed": 4,
+  "independentVitestTestsPassed": 58,
+  "independentColorSamplesPassed": 11
+}
