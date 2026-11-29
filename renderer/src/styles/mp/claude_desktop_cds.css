@@ -203,17 +203,22 @@ body[data-ds-dark-theme] strong {
 }
 
 .cds-header-pill {
-  display: inline-flex;
-  align-items: center;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 11px !important;
+  border-radius: 999px !important;
   border: 1px solid var(--cds-hairline);
   background: var(--cds-surface-2);
   color: var(--cds-ink-secondary);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1 !important;
+  white-space: nowrap !important;
+  flex-shrink: 0;
   cursor: pointer;
   transition:
     background 140ms ease,

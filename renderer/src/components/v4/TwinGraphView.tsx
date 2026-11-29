@@ -306,9 +306,9 @@ export function TwinGraphView({
             </div>
           ),
         },
-        style: {background: 'transparent', border: 0, padding: 0, width: 240},
+        style: {background: 'transparent', border: 0, padding: 0, width: 250},
       });
-      rightY += 112;
+      rightY += 126;
     }
 
     for (const gn of ghosts.slice(0, 6)) {
@@ -330,13 +330,24 @@ export function TwinGraphView({
               >
                 {gn.code} · GHOST
               </div>
-              <div style={{fontWeight: 520, marginTop: 2}}>{gn.title}</div>
+              <div
+                style={{
+                  fontWeight: 520,
+                  marginTop: 2,
+                  display: '-webkit-box',
+                  WebkitLineClamp: 2,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {gn.title}
+              </div>
             </div>
           ),
         },
-        style: {background: 'transparent', border: 0, padding: 0, width: 220},
+        style: {background: 'transparent', border: 0, padding: 0, width: 240},
       });
-      rightY += 86;
+      rightY += 108;
     }
 
     const visibleIds = new Set(nodesOut.map(n => n.id));
@@ -352,6 +363,17 @@ export function TwinGraphView({
         target: edge.target,
         label: edge.label || undefined,
         animated: isRollback,
+        labelStyle: {
+          fontSize: 10,
+          fill: isRollback ? '#d97757' : '#8a877f',
+          fontWeight: 500,
+        },
+        labelBgStyle: {
+          fill: 'var(--cds-surface-1)',
+          fillOpacity: 0.92,
+        },
+        labelBgPadding: [4, 2] as [number, number],
+        labelBgBorderRadius: 4,
         style: {
           stroke: isRollback
             ? 'var(--cds-clay)'

@@ -463,11 +463,13 @@ export function discoverLocalClis(
     }
 
     let models: DiscoveredCliModel[] = [];
-    if (def.id === 'agy') {
+    const skipSlowSubprobes =
+      process.env.FORGEOPS_OFFLINE_DETERMINISTIC === '1';
+    if (def.id === 'agy' && !skipSlowSubprobes) {
       models = discoverAgyModels(resolvedPath);
     } else if (def.id === 'codex') {
       models = discoverCodexModels();
-    } else if (def.id === 'pi') {
+    } else if (def.id === 'pi' && !skipSlowSubprobes) {
       models = discoverPiModels(resolvedPath, directNodeEntry);
     }
     if (models.length === 0) {

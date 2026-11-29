@@ -43,7 +43,7 @@ export function QuickChatDrawer({
         style={{
           position: 'fixed',
           right: 20,
-          bottom: 36,
+          bottom: pageLabel === 'twin' ? 92 : 36,
           borderRadius: 999,
           height: 36,
           padding: '0 15px',

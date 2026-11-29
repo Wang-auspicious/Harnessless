@@ -1806,14 +1806,17 @@ export function ForgeStudioApp({
   // Auto-detect all locally installed official CLIs on mount (zero config, zero proxy)
   useEffect(() => {
     let cancelled = false;
-    void v4Api
-      .getDetectedClis()
-      .then(snap => {
-        if (!cancelled) setDetectedClis(snap.clis);
-      })
-      .catch(() => undefined);
+    const timer = window.setTimeout(() => {
+      void v4Api
+        .getDetectedClis()
+        .then(snap => {
+          if (!cancelled) setDetectedClis(snap.clis);
+        })
+        .catch(() => undefined);
+    }, 900);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, []);
 
