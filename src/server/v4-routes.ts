@@ -1876,6 +1876,94 @@ export async function handleV4Route(
     return true;
   }
 
+  /* ------------------------------------------------------------------------ */
+  /* Super-Agent Cross-Workflow Overview, Trust Rules & Single-Executor Twin  */
+  /* ------------------------------------------------------------------------ */
+  if (method === 'GET' && path === '/api/v4/superagent/overview') {
+    const lang = resolveRequestLanguage(req) ?? 'zh-CN';
+    helpers.sendJson(res, 200, master.superagent.getOverview(lang));
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/superagent/seed-parallel') {
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const overview = await master.superagent.seedParallelWorkflows(lang);
+    helpers.sendJson(res, 200, overview);
+    return true;
+  }
+
+  const ruleTrustMatch = /^\/api\/v4\/superagent\/rules\/([^/]+)$/.exec(path);
+  if (method === 'PATCH' && ruleTrustMatch) {
+    const ruleId = decodeURIComponent(ruleTrustMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const trustRaw = optString(body, 'trustMode', 'observe', 16);
+    const trustMode = (
+      ['off', 'observe', 'auto'].includes(trustRaw) ? trustRaw : 'observe'
+    ) as 'off' | 'observe' | 'auto';
+    const rules = master.superagent.updateProactiveRuleTrust(
+      ruleId,
+      trustMode,
+      lang,
+    );
+    helpers.sendJson(res, 200, {rules});
+    return true;
+  }
+
+  const twinGetMatch = /^\/api\/v4\/sessions\/([^/]+)\/twin-graph$/.exec(path);
+  if (method === 'GET' && twinGetMatch) {
+    const sessionId = decodeURIComponent(twinGetMatch[1]!);
+    const lang = resolveRequestLanguage(req) ?? 'zh-CN';
+    const graph = master.superagent.getOrBuildTwinGraph(sessionId, lang);
+    helpers.sendJson(res, 200, {graph});
+    return true;
+  }
+
+  const twinAdvanceMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/advance$/.exec(path);
+  if (method === 'POST' && twinAdvanceMatch) {
+    const sessionId = decodeURIComponent(twinAdvanceMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const graph = master.superagent.advanceTwinGraph(sessionId, {
+      note: optString(body, 'note', '', 600) || undefined,
+      language: lang,
+    });
+    helpers.sendJson(res, 200, {graph});
+    return true;
+  }
+
+  const twinRollbackMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/rollback$/.exec(path);
+  if (method === 'POST' && twinRollbackMatch) {
+    const sessionId = decodeURIComponent(twinRollbackMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const targetNodeId = reqString(body, 'targetNodeId', 200);
+    const reason = optString(body, 'reason', 'Manual checkpoint rollback', 600);
+    const graph = master.superagent.rollbackTwinGraph(
+      sessionId,
+      targetNodeId,
+      reason,
+      lang,
+    );
+    helpers.sendJson(res, 200, {graph});
+    return true;
+  }
+
+  const twinToggleMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/toggle-phase$/.exec(path);
+  if (method === 'POST' && twinToggleMatch) {
+    const sessionId = decodeURIComponent(twinToggleMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const phaseId = reqString(body, 'phaseId', 200);
+    const graph = master.superagent.togglePhase(sessionId, phaseId, lang);
+    helpers.sendJson(res, 200, {graph});
+    return true;
+  }
+
   helpers.sendJson(res, 404, {
     code: 'NOT_FOUND',
     error: `Unknown v4 route: ${method} ${path}`,

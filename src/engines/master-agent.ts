@@ -38,6 +38,7 @@ import {
   scanRepositoriesForProbe,
 } from '../sandbox/repo-scanner.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {SuperAgentHub} from './superagent-hub.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
   ArtifactPin,
@@ -403,6 +404,7 @@ export class MasterAgentEngine {
   readonly collab: RequirementsCollabEngine;
   readonly commands: UpstreamCommandHub;
   readonly swarm: SwarmRuntime;
+  readonly superagent: SuperAgentHub;
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
@@ -438,6 +440,7 @@ export class MasterAgentEngine {
       publish: this.publish,
       collabBridge: this.collabBridge,
     });
+    this.superagent = new SuperAgentHub(this.store.db, this);
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
     this.roleRouting = {

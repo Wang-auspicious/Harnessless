@@ -8,6 +8,12 @@ import type {
 } from '../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
 import type {
+  ProactiveRuleRecord,
+  ProactiveTrustMode,
+  SuperAgentOverviewPayload,
+  TwinWorkflowGraph,
+} from '../../../src/shared/twin-checkpoint-types.ts';
+import type {
   BlackboardEntry,
   BlackboardScope,
   DispatchSwarmThreadInput,
@@ -1092,4 +1098,57 @@ export const v4Api = {
     v4Fetch(`/api/v4/terminals/${encodeURIComponent(terminalId)}`, {
       method: 'DELETE',
     }),
+
+  getSuperAgentOverview: (): Promise<SuperAgentOverviewPayload> =>
+    v4Fetch('/api/v4/superagent/overview'),
+
+  seedParallelWorkflows: (
+    language?: 'en' | 'zh-CN',
+  ): Promise<SuperAgentOverviewPayload> =>
+    v4Fetch('/api/v4/superagent/seed-parallel', {
+      method: 'POST',
+      body: {language},
+    }),
+
+  updateProactiveRuleTrust: (
+    ruleId: string,
+    trustMode: ProactiveTrustMode,
+  ): Promise<{readonly rules: readonly ProactiveRuleRecord[]}> =>
+    v4Fetch(`/api/v4/superagent/rules/${encodeURIComponent(ruleId)}`, {
+      method: 'PATCH',
+      body: {trustMode},
+    }),
+
+  getTwinGraph: (
+    sessionId: string,
+  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph`),
+
+  advanceTwinGraph: (
+    sessionId: string,
+    note?: string,
+  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/advance`,
+      {method: 'POST', body: {note}},
+    ),
+
+  rollbackTwinGraph: (
+    sessionId: string,
+    targetNodeId: string,
+    reason?: string,
+  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/rollback`,
+      {method: 'POST', body: {targetNodeId, reason}},
+    ),
+
+  toggleTwinPhase: (
+    sessionId: string,
+    phaseId: string,
+  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/toggle-phase`,
+      {method: 'POST', body: {phaseId}},
+    ),
 };

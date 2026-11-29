@@ -14,3 +14,4 @@ export * from './trial-simulator.ts';
 export * from './impact-analyzer.ts';
 export * from './change-packet.ts';
 export * from './command-registry.ts';
+export * from './twin-checkpoint-engine.ts';
