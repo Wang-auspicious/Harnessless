@@ -7,6 +7,7 @@ interface ChatDraft {
 
 interface ComposerDraft extends ChatDraft {
   readonly previousDrafts: readonly ChatDraft[];
+  readonly sendError?: string;
 }
 
 class DraftBuffer {

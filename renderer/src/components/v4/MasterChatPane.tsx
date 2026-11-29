@@ -495,8 +495,8 @@ export function MasterChatPane({
   language = 'zh-CN',
   prefillMention,
   busy,
-  errorText,
-  onDismissError,
+  errorText: generalError,
+  onDismissError: dismissGeneralError,
   onDemoRun,
   onOpenFolderPrompt,
   onSelectWorkspaceFolder,
@@ -526,6 +526,11 @@ export function MasterChatPane({
     draftBuffer.read,
   );
   const setComposerDraft = draftBuffer.update;
+  const errorText = composerDraft.sendError ?? generalError;
+  const onDismissError = (): void => {
+    setComposerDraft(current => ({...current, sendError: undefined}));
+    dismissGeneralError();
+  };
   const {
     text: draft,
     attachments: pendingAttachments,

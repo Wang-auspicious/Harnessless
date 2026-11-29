@@ -1008,14 +1008,17 @@ export function ForgeStudioApp({
     setSettingsOpen(true);
   };
 
-  const withBusy = async (fn: () => Promise<void>): Promise<boolean> => {
+  const withBusy = async (
+    fn: () => Promise<void>,
+    onError: (message: string) => void = setErrorText,
+  ): Promise<boolean> => {
     setBusy(true);
     setErrorText(null);
     try {
       await fn();
       return true;
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      onError(err instanceof Error ? err.message : String(err));
       return false;
     } finally {
       setBusy(false);
@@ -1205,6 +1208,17 @@ export function ForgeStudioApp({
     if (firstChannel) setActiveChannel(firstChannel.id);
   };
 
+  const withChatBusy = (fn: () => Promise<void>): Promise<boolean> => {
+    const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
+    owner.update(draft => ({...draft, sendError: undefined}));
+    return withBusy(fn, message =>
+      owner.update(draft => ({
+        ...draft,
+        sendError: message,
+      })),
+    );
+  };
+
   const handleSendTurn = async (
     text: string,
     opts?: {
@@ -1213,7 +1227,7 @@ export function ForgeStudioApp({
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
   ): Promise<boolean> => {
-    return withBusy(async () => {
+    return withChatBusy(async () => {
       let sid = selectedSession.current;
       if (!sid) {
         const version = selectionVersion.current;
@@ -1575,7 +1589,7 @@ export function ForgeStudioApp({
     readonly content: string;
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
-    return withBusy(async () => {
+    return withChatBusy(async () => {
       let sid = selectedSession.current;
       let resolvedChannelId: string | undefined = input.channelId;
       if (!sid) {
@@ -1832,7 +1846,7 @@ export function ForgeStudioApp({
     commentIds?: readonly string[],
   ): Promise<boolean> => {
     if (!detail) return false;
-    return withBusy(async () => {
+    return withChatBusy(async () => {
       const res = await v4Api.applyQueuedDocComments(detail.session.id, {
         prompt,
         commentIds,
