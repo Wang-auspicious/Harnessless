@@ -14,11 +14,17 @@ export interface NativePtyTerminalViewProps {
   readonly onRestartTerminal?: (terminal: PtyTerminalRecord) => void;
 }
 
+const RESIZE_DEBOUNCE_MS = 50;
+
 /**
- * Genuine native interactive CLI terminal powered by `@xterm/xterm` +
- * `@xterm/addon-fit` connected via authenticated WebSocket to `@lydell/node-pty`
- * (Windows ConPTY / POSIX PTY). Renders the actual native CLI TUI (`agy`,
- * `codex`, `pi`, `claude`, `gemini`, or local shell) with zero fake chat rendering.
+ * Orca-style edge-to-edge native interactive CLI terminal (`@xterm/xterm` +
+ * `@xterm/addon-fit`) streamed over authenticated WebSocket from ConPTY / PTY.
+ *
+ * Design invariants (matching Orca TerminalPaneSurface):
+ * - Zero redundant inner title/status header strip: full native canvas fill.
+ * - Effect keyed strictly on `terminal.id` so status ticks never tear down xterm.
+ * - RequestAnimationFrame output coalescing for tear-free 60fps TUI redraws.
+ * - Debounced ResizeObserver fit so Claude Code / Pi / Codex TUIs stay aligned.
  */
 export function NativePtyTerminalView({
   terminal,
@@ -27,33 +33,42 @@ export function NativePtyTerminalView({
   onRestartTerminal,
 }: NativePtyTerminalViewProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const initialStatusRef = useRef(terminal.status);
+  const initialExitCodeRef = useRef(terminal.exitCode);
   const [connState, setConnState] = useState<'connecting' | 'live' | 'exited'>(
     terminal.status === 'exited' ? 'exited' : 'connecting',
   );
   const [exitCode, setExitCode] = useState<number | null>(terminal.exitCode);
 
+  initialStatusRef.current = terminal.status;
+  initialExitCodeRef.current = terminal.exitCode;
+
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
 
-    setConnState(terminal.status === 'exited' ? 'exited' : 'connecting');
-    setExitCode(terminal.exitCode);
+    setConnState(
+      initialStatusRef.current === 'exited' ? 'exited' : 'connecting',
+    );
+    setExitCode(initialExitCodeRef.current);
 
     const xterm = new Terminal({
       cursorBlink: true,
       cursorStyle: 'block',
       fontSize: 13,
-      lineHeight: 1.38,
+      lineHeight: 1.24,
+      letterSpacing: 0,
       fontFamily:
-        '"anthropic-mono", "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace',
-      scrollback: 5000,
+        '"Cascadia Mono", "JetBrains Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace',
+      scrollback: 10_000,
+      smoothScrollDuration: 0,
       allowProposedApi: true,
       theme: {
-        background: '#0a0a0c',
-        foreground: '#e4e4e7',
-        cursor: '#f4f4f5',
-        cursorAccent: '#0a0a0c',
-        selectionBackground: 'rgba(134, 172, 234, 0.28)',
+        background: '#0f1012',
+        foreground: '#e5e7eb',
+        cursor: '#f3f4f6',
+        cursorAccent: '#0f1012',
+        selectionBackground: 'rgba(99, 102, 241, 0.30)',
         black: '#18181b',
         red: '#f87171',
         green: '#4ade80',
@@ -61,7 +76,7 @@ export function NativePtyTerminalView({
         blue: '#60a5fa',
         magenta: '#c084fc',
         cyan: '#22d3ee',
-        white: '#e4e4e7',
+        white: '#e5e7eb',
         brightBlack: '#71717a',
         brightRed: '#fca5a5',
         brightGreen: '#86efac',
@@ -77,34 +92,71 @@ export function NativePtyTerminalView({
     xterm.loadAddon(fitAddon);
     xterm.open(container);
 
-    const fitSafe = (): {cols: number; rows: number} | null => {
-      try {
-        fitAddon.fit();
-        return {cols: xterm.cols, rows: xterm.rows};
-      } catch {
-        return null;
+    let lastCols = 0;
+    let lastRows = 0;
+    let resizeTimer: number | null = null;
+    let pendingWrite = '';
+    let writeRafId: number | null = null;
+    let disposed = false;
+
+    const flushWrites = (): void => {
+      writeRafId = null;
+      if (disposed || !pendingWrite) return;
+      const chunk = pendingWrite;
+      pendingWrite = '';
+      xterm.write(chunk);
+    };
+
+    const queueWrite = (chunk: string): void => {
+      pendingWrite += chunk;
+      if (writeRafId === null) {
+        writeRafId = window.requestAnimationFrame(flushWrites);
       }
     };
 
     const wsUrl = buildPtyWsUrl(terminal.id);
     const ws = new WebSocket(wsUrl);
 
-    const sendResize = (): void => {
-      const dims = fitSafe();
-      if (dims && ws.readyState === WebSocket.OPEN) {
-        ws.send(
-          JSON.stringify({type: 'resize', cols: dims.cols, rows: dims.rows}),
-        );
+    const fitAndNotify = (force = false): void => {
+      if (disposed) return;
+      try {
+        if (container.clientWidth < 32 || container.clientHeight < 32) {
+          return;
+        }
+        fitAddon.fit();
+        const {cols, rows} = xterm;
+        if (
+          ws.readyState === WebSocket.OPEN &&
+          (force || cols !== lastCols || rows !== lastRows)
+        ) {
+          lastCols = cols;
+          lastRows = rows;
+          ws.send(JSON.stringify({type: 'resize', cols, rows}));
+        }
+      } catch {
+        // Ignore transient layout measurements while hidden.
       }
     };
 
+    const scheduleResize = (): void => {
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        fitAndNotify(false);
+      }, RESIZE_DEBOUNCE_MS);
+    };
+
     ws.addEventListener('open', () => {
+      if (disposed) return;
       setConnState('live');
-      sendResize();
+      fitAndNotify(true);
       xterm.focus();
     });
 
     ws.addEventListener('message', ev => {
+      if (disposed) return;
       try {
         const msg = JSON.parse(String(ev.data)) as {
           type?: string;
@@ -112,8 +164,12 @@ export function NativePtyTerminalView({
           exitCode?: number;
         };
         if (msg.type === 'data' && typeof msg.data === 'string') {
-          xterm.write(msg.data);
+          queueWrite(msg.data);
         } else if (msg.type === 'exit') {
+          if (writeRafId !== null) {
+            window.cancelAnimationFrame(writeRafId);
+            flushWrites();
+          }
           setConnState('exited');
           setExitCode(typeof msg.exitCode === 'number' ? msg.exitCode : 0);
           xterm.writeln(
@@ -126,7 +182,8 @@ export function NativePtyTerminalView({
     });
 
     ws.addEventListener('close', () => {
-      setConnState(prev => (prev === 'exited' ? 'exited' : 'exited'));
+      if (disposed) return;
+      setConnState('exited');
     });
 
     const dataDisp = xterm.onData(data => {
@@ -136,14 +193,23 @@ export function NativePtyTerminalView({
     });
 
     const ro = new ResizeObserver(() => {
-      sendResize();
+      scheduleResize();
     });
     ro.observe(container);
 
-    const initFitTimer = window.setTimeout(sendResize, 60);
+    const initFitRaf = window.requestAnimationFrame(() => {
+      fitAndNotify(true);
+    });
 
     return () => {
-      window.clearTimeout(initFitTimer);
+      disposed = true;
+      window.cancelAnimationFrame(initFitRaf);
+      if (writeRafId !== null) {
+        window.cancelAnimationFrame(writeRafId);
+      }
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+      }
       ro.disconnect();
       dataDisp.dispose();
       try {
@@ -153,23 +219,7 @@ export function NativePtyTerminalView({
       }
       xterm.dispose();
     };
-  }, [terminal.id, terminal.status, terminal.exitCode]);
-
-  const statusPillClass =
-    connState === 'live'
-      ? ''
-      : connState === 'connecting'
-        ? 'is-awaiting'
-        : 'is-done';
-
-  const statusText =
-    connState === 'live'
-      ? t(language, 'working', 'running')
-      : connState === 'connecting'
-        ? t(language, 'connecting', 'connecting')
-        : exitCode !== null
-          ? `exit ${exitCode}`
-          : t(language, 'exited', 'exited');
+  }, [terminal.id]);
 
   return (
     <section
@@ -177,31 +227,27 @@ export function NativePtyTerminalView({
       data-testid="hrd-native-pty-terminal"
       data-terminal-id={terminal.id}
       data-cli-id={terminal.cliId}
+      onMouseDown={() => {
+        const textarea = hostRef.current?.querySelector('textarea');
+        if (textarea instanceof HTMLTextAreaElement) {
+          textarea.focus();
+        }
+      }}
     >
-      <header className="hrd-term-header">
-        <div className="hrd-term-header-left">
-          <span
-            className={`hrd-tab-dot ${
-              connState === 'live'
-                ? 'is-running'
-                : connState === 'connecting'
-                  ? 'is-awaiting'
-                  : 'is-done'
-            }`}
-            aria-hidden="true"
-          />
-          <strong className="hrd-term-title">{terminal.title}</strong>
-          <span className="hrd-term-path" title={terminal.cwd}>
-            {terminal.command}
-          </span>
-        </div>
+      <div
+        className="hrd-xterm-host"
+        ref={hostRef}
+        data-testid="hrd-xterm-canvas"
+      />
 
-        <div className="hrd-term-header-right">
-          <span className={`hrd-term-status-pill ${statusPillClass}`}>
-            <span>•</span>
-            <span>{statusText}</span>
+      {connState === 'exited' ? (
+        <div className="hrd-term-exit-bar" data-testid="hrd-pty-exit-bar">
+          <span className="hrd-term-exit-label">
+            {exitCode !== null
+              ? t(language, `进程已退出 (${exitCode})`, `Exited (${exitCode})`)
+              : t(language, '进程已退出', 'Process exited')}
           </span>
-          {connState === 'exited' && onRestartTerminal ? (
+          {onRestartTerminal ? (
             <button
               type="button"
               className="hrd-term-back-btn"
@@ -215,20 +261,14 @@ export function NativePtyTerminalView({
             type="button"
             className="hrd-term-back-btn"
             data-testid="hrd-pty-close-btn"
-            title={t(language, '关闭终端进程', 'Close terminal')}
+            title={t(language, '关闭终端标签', 'Close terminal tab')}
             onClick={() => onCloseTerminal(terminal.id)}
           >
             <CdsIcon name="X" size="xs" />
             <span>{t(language, '关闭', 'Close')}</span>
           </button>
         </div>
-      </header>
-
-      <div
-        className="hrd-xterm-host"
-        ref={hostRef}
-        data-testid="hrd-xterm-canvas"
-      />
+      ) : null}
     </section>
   );
 }
