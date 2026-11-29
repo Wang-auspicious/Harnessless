@@ -1,0 +1,47 @@
+[
+  {
+    "route": "local-cli",
+    "requestedModel": "opencode-go/deepseek-v4.1-flash",
+    "actualModels": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "outcome": "ok",
+    "durationMs": 5468
+  },
+  {
+    "route": "local-cli",
+    "requestedModel": "opencode-go/deepseek-v4.1-flash",
+    "actualModels": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "outcome": "ok",
+    "durationMs": 8961
+  },
+  {
+    "route": "local-cli",
+    "requestedModel": "opencode-go/deepseek-v4.1-flash",
+    "actualModels": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "outcome": "ok",
+    "durationMs": 13955
+  },
+  {
+    "route": "local-cli",
+    "requestedModel": "opencode-go/deepseek-v4.1-flash",
+    "actualModels": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "outcome": "ok",
+    "durationMs": 24915
+  },
+  {
+    "route": "local-cli",
+    "requestedModel": "opencode-go/deepseek-v4.1-flash",
+    "actualModels": [
+      "opencode-go/deepseek-v4.1-flash"
+    ],
+    "outcome": "ok",
+    "durationMs": 15487
+  }
+]

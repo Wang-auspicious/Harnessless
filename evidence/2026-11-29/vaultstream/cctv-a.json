@@ -1,0 +1,894 @@
+{
+  "候选提交": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+  "CCTV 提交": "b88c4b206254ac543df240097e0f1fcc6a664821",
+  "固定向量": 147,
+  "实际运行": 104,
+  "通过": 64,
+  "失败": 40,
+  "不适配": 19,
+  "未运行": 24,
+  "结果": [
+    {
+      "向量": "armor_cr_between_padding",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_cr_in_body",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_cr_line_start",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_crlf",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_double_crlf",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_empty",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_empty_last_line",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_empty_line_begin",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_empty_line_end",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_eol_between_padding",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_full_last_line",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_garbage_encoded",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "armor_garbage_leading",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_garbage_trailing",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_header_crlf",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_headers",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_hybrid",
+      "预期": "success",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "armor_invalid_character_header",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_invalid_character_payload",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_long_line",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_lowercase",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_no_end_line",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_no_eol",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_no_match",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_no_padding",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_not_canonical",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_pgp_checksum",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_scrypt",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_short_line",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_whitespace_begin",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_whitespace_end",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_whitespace_eol",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_whitespace_last_line",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_whitespace_line_start",
+      "预期": "armor failure",
+      "结论": "失败",
+      "详情": "Armor 接受了应拒绝的格式"
+    },
+    {
+      "向量": "armor_whitespace_outside",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_wrong_type",
+      "预期": "armor failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "armor_x25519",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "empty",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "header_crlf",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_bad",
+      "预期": "HMAC failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "hmac_extra_space",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_garbage",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_missing",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_no_space",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_not_canonical",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "hmac_trailing_space",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hmac_truncated",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "hybrid",
+      "预期": "success",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_and_x25519",
+      "预期": "success",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_bad_tag",
+      "预期": "no match",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_currupted_enc_mlkem",
+      "预期": "no match",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_currupted_enc_x25519",
+      "预期": "no match",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_extra_argument",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_grease",
+      "预期": "success",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_identity",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_long_file_key",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_long_share",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_low_order",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_multiple_recipients",
+      "预期": "success",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_no_match",
+      "预期": "no match",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_not_canonical_body",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_not_canonical_enc",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_short_share",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_uppercase",
+      "预期": "no match",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "hybrid_x25519_arg",
+      "预期": "header failure",
+      "结论": "不适配",
+      "详情": "混合 KEM 身份接口不支持"
+    },
+    {
+      "向量": "scrypt",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "scrypt_and_x25519",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "scrypt_bad_tag",
+      "预期": "no match",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "scrypt_double",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "scrypt_extra_argument",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_long_file_key",
+      "预期": "header failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "scrypt_no_match",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "scrypt_not_canonical_body",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为认证失败"
+    },
+    {
+      "向量": "scrypt_not_canonical_salt",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "scrypt_salt_long",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_salt_missing",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_salt_short",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_uppercase",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "scrypt_work_factor_23",
+      "预期": "header failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "scrypt_work_factor_hex",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_leading_garbage",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_leading_plus",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "scrypt_work_factor_leading_zero_decimal",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "scrypt_work_factor_leading_zero_octal",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_missing",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_negative",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_overflow",
+      "预期": "header failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "scrypt_work_factor_trailing_garbage",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "scrypt_work_factor_wrong",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "scrypt_work_factor_zero",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "stanza_bad_start",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_base64_padding",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_empty_argument",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_empty_body",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_empty_last_line",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_invalid_character",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "stanza_long_line",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_missing_body",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_missing_final_line",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_multiple_short_lines",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_no_arguments",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_not_canonical",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为认证失败"
+    },
+    {
+      "向量": "stanza_spurious_cr",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stanza_valid_characters",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_257_chunks",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_257_chunks_full",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_258_chunks",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_bad_tag",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_bad_tag_second_chunk",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_bad_tag_second_chunk_full",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_empty_payload",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_last_chunk_empty",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_last_chunk_full",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_last_chunk_full_second",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_missing_tag",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_no_chunks",
+      "预期": "payload failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_no_final",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_no_final_full",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_no_final_two_chunks",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_no_final_two_chunks_full",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_no_nonce",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_short_chunk",
+      "预期": "payload failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_short_nonce",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_short_second_chunk",
+      "预期": "payload failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_three_chunks",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_trailing_garbage_long",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_trailing_garbage_short",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_two_chunks",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "stream_two_final_chunks",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_two_final_chunks_full",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_two_final_chunks_second",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "stream_two_final_chunks_short",
+      "预期": "payload failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "version_unsupported",
+      "预期": "header failure",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519_bad_tag",
+      "预期": "no match",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "x25519_extra_argument",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "x25519_grease",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519_identity",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "x25519_long_file_key",
+      "预期": "header failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "x25519_long_share",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    },
+    {
+      "向量": "x25519_low_order",
+      "预期": "header failure",
+      "结论": "未运行",
+      "详情": "超出本轮正常兼容及普通格式错误范围"
+    },
+    {
+      "向量": "x25519_lowercase",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519_multiple_recipients",
+      "预期": "success",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519_no_match",
+      "预期": "no match",
+      "结论": "通过",
+      "详情": "通过"
+    },
+    {
+      "向量": "x25519_not_canonical_body",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为认证失败"
+    },
+    {
+      "向量": "x25519_not_canonical_share",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "接受了应拒绝的头部"
+    },
+    {
+      "向量": "x25519_short_share",
+      "预期": "header failure",
+      "结论": "失败",
+      "详情": "头部错误误归为身份不匹配"
+    }
+  ]
+}

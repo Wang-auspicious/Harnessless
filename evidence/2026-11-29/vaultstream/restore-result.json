@@ -1,0 +1,55 @@
+{
+  "bundleSha256": "2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26",
+  "bundleVerified": true,
+  "restoredFromEmptyGit": true,
+  "base": "6c49431b9ecc57a30eb8d5dd448c87eeef2f85ac",
+  "go": "go version go1.27.0 windows/amd64",
+  "phases": [
+    {
+      "phase": "vaultstream-a",
+      "commit": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+      "goTest": [
+        "ok  \tvaultstream\t0.170s",
+        "?   \tvaultstream/agessh\t[no test files]",
+        "?   \tvaultstream/armor\t[no test files]",
+        "?   \tvaultstream/cmd/vstream\t[no test files]",
+        "?   \tvaultstream/cmd/vstream-keygen\t[no test files]"
+      ],
+      "builds": [
+        {
+          "program": "vstream",
+          "compiled": true
+        },
+        {
+          "program": "vstream-keygen",
+          "compiled": true
+        }
+      ],
+      "roundTrip": true,
+      "inspect": null
+    },
+    {
+      "phase": "vaultstream-b",
+      "commit": "f11b2ccb3043b8fcffe1ba0de896401435f17f4b",
+      "goTest": [
+        "ok  \tvaultstream\t0.158s",
+        "?   \tvaultstream/agessh\t[no test files]",
+        "?   \tvaultstream/armor\t[no test files]",
+        "?   \tvaultstream/cmd/vstream\t[no test files]",
+        "?   \tvaultstream/cmd/vstream-keygen\t[no test files]"
+      ],
+      "builds": [
+        {
+          "program": "vstream",
+          "compiled": true
+        },
+        {
+          "program": "vstream-keygen",
+          "compiled": true
+        }
+      ],
+      "roundTrip": true,
+      "inspect": true
+    }
+  ]
+}

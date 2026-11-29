@@ -1,0 +1,22 @@
+{
+  "test": "失败限定派工续修",
+  "runner": "Electron Renderer + Vite + ForgeRuntime HTTP API",
+  "fixture": "临时 Git 仓库、SQLite 与本地模型桩",
+  "runtime": "Node 24.13.1",
+  "sourceThread": "sw-fd6fffbf",
+  "continuedThread": "sw-2b84c116",
+  "initialStatus": "failed",
+  "afterPrefill": {
+    "threadCount": 1,
+    "modelCalls": 1,
+    "composerFocused": true,
+    "containsSourceThreadAndAuthorizedPaths": true
+  },
+  "afterExplicitSend": {
+    "status": "done",
+    "readFailedProposalAsInput": true,
+    "receiptReferencesSourceThread": true
+  },
+  "externalModelCalls": 0,
+  "result": "passed"
+}

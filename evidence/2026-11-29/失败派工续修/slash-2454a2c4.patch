@@ -1,0 +1,34 @@
+diff --git a/README.md b/README.md
+index d2dfb02..32eaaa6 100644
+--- a/README.md
++++ b/README.md
+@@ -29,6 +29,10 @@ docker run -d --name slash -p 5231:5231 -v ~/.slash/:/var/opt/slash yourselfhost
+ 
+ Learn more in [Self-hosting Slash with Docker](https://github.com/yourselfhosted/slash/blob/main/docs/install.md). Getting started with Slash's [Shortcuts](https://github.com/yourselfhosted/slash/blob/main/docs/getting-started/shortcuts.md) and [Collections](https://github.com/yourselfhosted/slash/blob/main/docs/getting-started/collections.md).
+ 
++## Windows 测试说明
++
++在仓库根目录运行 `go test -count=1 ./...` 以执行 Go 测试。对于共享 SQLite 临时文件的测试，请确保相关资源关闭后再进行清理，避免 Windows 文件占用导致清理失败。
++
+ ## Browser Extension
+ 
+ Slash provides a browser extension to help you use your shortcuts in the search bar to go to the corresponding URL.
+diff --git a/store/test/store.go b/store/test/store.go
+index dab9deb..4b60840 100644
+--- a/store/test/store.go
++++ b/store/test/store.go
+@@ -21,6 +21,14 @@ func NewTestingStore(ctx context.Context, t *testing.T) *store.Store {
+ 	if err != nil {
+ 		fmt.Printf("failed to create db driver, error: %+v\n", err)
+ 	}
++	// getTestingProfile registers t.TempDir cleanup before this cleanup.
++	// Register the DB close afterwards so it runs first (LIFO), before the
++	// temporary directory is removed on Windows.
++	t.Cleanup(func() {
++		if err := dbDriver.GetDB().Close(); err != nil {
++			t.Errorf("failed to close testing db: %v", err)
++		}
++	})
+ 	resetTestingDB(ctx, profile, dbDriver)
+ 	store := store.New(dbDriver, profile)
+ 	if err := store.Migrate(ctx); err != nil {

@@ -1,0 +1,54 @@
+{
+  "项目": "slash",
+  "轮次": [
+    {
+      "线程": "sw-82f5ada1",
+      "前次线程": null,
+      "状态": "failed",
+      "原命令": "go test -count=1 ./...",
+      "基线": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "提交": null,
+      "模型": [
+        {
+          "观察到": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "结果": "ok",
+          "毫秒": 8416
+        }
+      ],
+      "收到的文件": {
+        "README.md": "9e56a84fc6cdfb5f7e74be7d27ad5585875c783f428d0d2b4c9e89d66b299439"
+      }
+    },
+    {
+      "线程": "sw-56c7ae1a",
+      "前次线程": "sw-82f5ada1",
+      "状态": "done",
+      "原命令": "go test -count=1 ./...",
+      "基线": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "提交": "2454a2c48fba4c1a942f1029a86a1d2a0b437b36",
+      "模型": [
+        {
+          "观察到": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "结果": "ok",
+          "毫秒": 17000
+        }
+      ],
+      "收到的文件": {
+        "README.md": "9e56a84fc6cdfb5f7e74be7d27ad5585875c783f428d0d2b4c9e89d66b299439",
+        "store/test/store.go": "a86e3b3c1de4bfebf8feb74b7f3e980c23d95f1447a28179f71b37ee85a55c4c"
+      }
+    }
+  ],
+  "独立验收": {
+    "退出码": 0,
+    "工作目录说明字节SHA256": "9e56a84fc6cdfb5f7e74be7d27ad5585875c783f428d0d2b4c9e89d66b299439",
+    "耗时秒": 19.98,
+    "命令": "go test -count=1 ./...",
+    "候选": "2454a2c48fba4c1a942f1029a86a1d2a0b437b36"
+  },
+  "说明": "初次只授权 README.md，仓库原生测试未通过。续修原样带入说明并新授权 store/test/store.go。Windows 工作树说明文件的字节哈希与初次提案相同；Git 按既有 autocrlf 配置将文本 blob 保存为 LF。"
+}
