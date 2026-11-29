@@ -6,6 +6,7 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
+import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
 export function initV4Schema(db: DatabaseSync): void {
   db.exec(`
@@ -491,4 +492,5 @@ export function initV4Schema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_v4_swarm_handoffs_thread
       ON v4_swarm_handoffs(thread_id, created_at ASC);
   `);
+  initWorkspaceSuiteSchema(db);
 }

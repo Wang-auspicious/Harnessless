@@ -39,6 +39,7 @@ import {
 } from '../sandbox/repo-scanner.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {SuperAgentHub} from './superagent-hub.ts';
+import {WorkspaceSuiteEngine} from './workspace-suite-engine.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
   ArtifactPin,
@@ -410,6 +411,7 @@ export class MasterAgentEngine {
   readonly commands: UpstreamCommandHub;
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
+  readonly suiteEngine: WorkspaceSuiteEngine;
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
@@ -446,6 +448,7 @@ export class MasterAgentEngine {
       collabBridge: this.collabBridge,
     });
     this.superagent = new SuperAgentHub(this.store.db, this);
+    this.suiteEngine = new WorkspaceSuiteEngine(this.store, process.cwd());
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
     this.roleRouting = {
@@ -463,6 +466,10 @@ export class MasterAgentEngine {
         });
       });
     }
+  }
+
+  getStore(): ForgeStore {
+    return this.store;
   }
 
   private getFastInitialKernels(): readonly NativeKernelCard[] {

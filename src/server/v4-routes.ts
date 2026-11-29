@@ -13,6 +13,7 @@ import {
 } from '../engines/local-cli-discovery.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
 import type {PtyTerminalHub} from './pty-hub.ts';
+import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
   ApprovalStatus,
@@ -155,6 +156,23 @@ export async function handleV4Route(
       error: 'MasterAgentEngine is not configured on this runtime.',
       message: 'MasterAgentEngine is not configured on this runtime.',
     });
+    return true;
+  }
+
+  // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
+  if (
+    await handleWorkspaceSuiteRoute(
+      req,
+      res,
+      url,
+      master.getStore(),
+      master.suiteEngine,
+      {
+        readJsonBody: helpers.readJsonBody,
+        sendJson: helpers.sendJson,
+      },
+    )
+  ) {
     return true;
   }
 
