@@ -29,6 +29,8 @@ export interface EngineeringWhiteboardsViewProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly twinGraph: TwinWorkflowGraph | null;
+  readonly boardId?: string;
+  readonly onQuickChatRecordChange?: (board: WhiteboardRecord | null) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -99,12 +101,16 @@ export function EngineeringWhiteboardsView({
   language,
   theme,
   twinGraph,
+  boardId,
+  onQuickChatRecordChange,
   onBackToChat,
 }: EngineeringWhiteboardsViewProps): ReactElement {
   const [boards, setBoards] = useState<WhiteboardRecord[]>([]);
   const boardsRef = useRef<WhiteboardRecord[]>([]);
   const saves = getWhiteboardSaves();
-  const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
+  const [activeBoardId, setActiveBoardId] = useState<string | null>(
+    boardId ?? null,
+  );
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
   const [query, setQuery] = useState('');
@@ -229,6 +235,16 @@ export function EngineeringWhiteboardsView({
   }
 
   const activeBoard = boards.find(board => board.id === activeBoardId);
+  useEffect(() => {
+    if (boardId) setActiveBoardId(boardId);
+  }, [boardId]);
+  useEffect(() => {
+    onQuickChatRecordChange?.(activeBoard ?? null);
+  }, [activeBoard, onQuickChatRecordChange]);
+  useEffect(
+    () => () => onQuickChatRecordChange?.(null),
+    [onQuickChatRecordChange],
+  );
   const searchable = query.trim().toLocaleLowerCase();
   const filteredBoards = boards.filter(board => {
     const name = t(language, ...TEMPLATE_NAMES[board.template]);

@@ -84,7 +84,10 @@ function findChromiumBinary() {
   );
 }
 
-function createStaticAndApiProxyServer(apiTargetUrl) {
+function createStaticAndApiProxyServer(
+  apiTargetUrl,
+  rendererDir = DIST_RENDERER_DIR,
+) {
   const target = new URL(apiTargetUrl);
   const openRes = new Set();
 
@@ -134,14 +137,14 @@ function createStaticAndApiProxyServer(apiTargetUrl) {
       /^\/+/,
       '',
     );
-    let targetFile = normalize(join(DIST_RENDERER_DIR, reqRelPath));
-    if (!targetFile.startsWith(DIST_RENDERER_DIR)) {
+    let targetFile = normalize(join(rendererDir, reqRelPath));
+    if (!targetFile.startsWith(rendererDir)) {
       res.writeHead(403);
       res.end('Forbidden');
       return;
     }
     if (!existsSync(targetFile) || statSync(targetFile).isDirectory()) {
-      targetFile = join(DIST_RENDERER_DIR, 'index.html');
+      targetFile = join(rendererDir, 'index.html');
     }
     const ext = extname(targetFile).toLowerCase();
     const mime = MIME_TYPES[ext] ?? 'application/octet-stream';
@@ -1451,4 +1454,12 @@ async function main() {
   }
 }
 
-await main();
+export {
+  CdpClient,
+  createStaticAndApiProxyServer,
+  findChromiumBinary,
+  launchHeadlessChrome,
+  waitForCondition,
+};
+
+if (import.meta.main) await main();

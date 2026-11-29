@@ -30,6 +30,10 @@ type Drag = {
     | {kind: 'element' | 'entity'; id: string; origin: Point; zoom: number};
 };
 type Position = {id: string; point: Point};
+type ViewportSize = Pick<Box, 'width' | 'height'>;
+
+const OVERVIEW_WIDTH = 144;
+const OVERVIEW_HEIGHT = 72;
 
 const ENTITY_LABELS: Record<EmbeddedEntityType, string> = {
   spec_ir: 'Spec IR',
@@ -45,16 +49,26 @@ function itemHeight(item: Item): number {
   return 132;
 }
 
-function boardBounds(board: WhiteboardRecord): Box | null {
-  const items: Item[] = [
+function boardItems(board: WhiteboardRecord): Item[] {
+  return [
     ...board.elements.filter(element => element.kind !== 'connector'),
     ...board.embeddedEntities,
   ];
+}
+
+function itemBounds(
+  items: readonly Item[],
+  moving: Position | null = null,
+): Box | null {
   if (!items.length) return null;
-  const left = Math.min(...items.map(item => item.x));
-  const top = Math.min(...items.map(item => item.y));
-  const right = Math.max(...items.map(item => item.x + item.width));
-  const bottom = Math.max(...items.map(item => item.y + itemHeight(item)));
+  const left = Math.min(...items.map(item => worldPosition(item, moving).x));
+  const top = Math.min(...items.map(item => worldPosition(item, moving).y));
+  const right = Math.max(
+    ...items.map(item => worldPosition(item, moving).x + item.width),
+  );
+  const bottom = Math.max(
+    ...items.map(item => worldPosition(item, moving).y + itemHeight(item)),
+  );
   return {x: left, y: top, width: right - left, height: bottom - top};
 }
 
@@ -62,12 +76,44 @@ function worldPosition(item: Item, moving: Position | null): Point {
   return moving?.id === item.id ? moving.point : item;
 }
 
+function overviewProjection(bounds: Box, view: Camera, viewport: ViewportSize) {
+  const scale = Math.min(
+    (OVERVIEW_WIDTH - 12) / Math.max(1, bounds.width),
+    (OVERVIEW_HEIGHT - 12) / Math.max(1, bounds.height),
+  );
+  const x = (OVERVIEW_WIDTH - bounds.width * scale) / 2 - bounds.x * scale;
+  const y = (OVERVIEW_HEIGHT - bounds.height * scale) / 2 - bounds.y * scale;
+  const factor = scale / view.zoom;
+  function range(offset: number, start: number, size: number, limit: number) {
+    const min = Math.max(1, Math.min(limit - 4, offset - start * factor));
+    const max = Math.max(
+      min + 3,
+      Math.min(limit - 1, offset + (size - start) * factor),
+    );
+    return [min, max - min];
+  }
+  const [left = 0, width = 0] = range(
+    x,
+    view.x,
+    viewport.width,
+    OVERVIEW_WIDTH,
+  );
+  const [top = 0, height = 0] = range(
+    y,
+    view.y,
+    viewport.height,
+    OVERVIEW_HEIGHT,
+  );
+  return {x, y, scale, visible: {x: left, y: top, width, height}};
+}
+
 export function WhiteboardPreview({
   board,
 }: {
   board: WhiteboardRecord;
 }): ReactElement {
-  const bounds = boardBounds(board);
+  const items = boardItems(board);
+  const bounds = itemBounds(items);
   return (
     <span className="wb-preview" aria-hidden="true">
       {bounds && bounds.width > 0 && bounds.height > 0 ? (
@@ -79,14 +125,7 @@ export function WhiteboardPreview({
               aspectRatio: bounds.width / bounds.height,
             }}
           >
-            {(
-              [
-                ...board.elements.filter(
-                  element => element.kind !== 'connector',
-                ),
-                ...board.embeddedEntities,
-              ] as Item[]
-            ).map(item => {
+            {items.map(item => {
               const kind = 'entityType' in item ? 'entity' : item.kind;
               const tone = 'tone' in item ? item.tone : undefined;
               return (
@@ -144,6 +183,10 @@ export function EngineeringWhiteboardCanvas({
   const fitOnResize = useRef(true);
   const camera = useRef<Camera>({x: 0, y: 0, zoom: 1});
   const [view, setView] = useState(camera.current);
+  const [viewportSize, setViewportSize] = useState<ViewportSize>({
+    width: 0,
+    height: 0,
+  });
   const [moving, setMoving] = useState<Position | null>(null);
   const [dragKind, setDragKind] = useState<Drag['target']['kind'] | null>(null);
   const [handMode, setHandMode] = useState(false);
@@ -161,9 +204,10 @@ export function EngineeringWhiteboardCanvas({
   function fit(): void {
     const viewport = host.current;
     if (!viewport) return;
-    const bounds = boardBounds(scene.current);
+    const bounds = itemBounds(boardItems(scene.current));
     const width = viewport.clientWidth;
-    const height = Math.max(80, viewport.clientHeight - 64);
+    const height = viewport.clientHeight;
+    if (!width || !height) return;
     fitOnResize.current = true;
     if (!bounds) {
       showCamera({x: width / 2, y: height / 2, zoom: 1});
@@ -201,10 +245,51 @@ export function EngineeringWhiteboardCanvas({
   useLayoutEffect(() => {
     const viewport = host.current;
     if (!viewport) return;
-    fit();
-    const observer = new ResizeObserver(() => {
-      if (fitOnResize.current) fit();
-    });
+    let previous = {width: 0, height: 0};
+    function resize() {
+      if (!viewport) return;
+      const next = {width: viewport.clientWidth, height: viewport.clientHeight};
+      if (next.width === previous.width && next.height === previous.height)
+        return;
+      setViewportSize(next);
+      if (fitOnResize.current) {
+        fit();
+      } else {
+        const current = camera.current;
+        const nextCamera = {
+          x: current.x + (next.width - previous.width) / 2,
+          y: current.y + (next.height - previous.height) / 2,
+          zoom: current.zoom,
+        };
+        const editor = document.activeElement;
+        if (
+          editor instanceof HTMLTextAreaElement &&
+          viewport.contains(editor)
+        ) {
+          const bounds = editor.getBoundingClientRect();
+          const hostBounds = viewport.getBoundingClientRect();
+          const x =
+            bounds.left +
+            bounds.width / 2 -
+            hostBounds.left +
+            nextCamera.x -
+            current.x;
+          const y =
+            bounds.top +
+            bounds.height / 2 -
+            hostBounds.top +
+            nextCamera.y -
+            current.y;
+          if (x < 18 || x > next.width - 18) nextCamera.x += next.width / 2 - x;
+          if (y < 18 || y > next.height - 18)
+            nextCamera.y += next.height / 2 - y;
+        }
+        showCamera(nextCamera);
+      }
+      previous = next;
+    }
+    resize();
+    const observer = new ResizeObserver(resize);
     observer.observe(viewport);
     return () => observer.disconnect();
   }, []);
@@ -251,7 +336,7 @@ export function EngineeringWhiteboardCanvas({
     const viewport = host.current;
     const {x, y, zoom} = camera.current;
     const viewportWidth = viewport?.clientWidth ?? 0;
-    const viewportHeight = Math.max(0, (viewport?.clientHeight ?? 0) - 64);
+    const viewportHeight = viewport?.clientHeight ?? 0;
     const center = {
       x: Math.round((viewportWidth / 2 - x) / zoom - width / 2),
       y: Math.round((viewportHeight / 2 - y) / zoom - height / 2),
@@ -422,13 +507,26 @@ export function EngineeringWhiteboardCanvas({
   const zoomCenter = (factor: number): void =>
     zoomAt(factor, {
       x: (host.current?.clientWidth ?? 0) / 2,
-      y: Math.max(0, (host.current?.clientHeight ?? 0) - 64) / 2,
+      y: (host.current?.clientHeight ?? 0) / 2,
     });
   const label = (zh: string, en: string): string => t(language, zh, en);
   const positions = new Map<string, Item>(
     [...board.elements, ...entities].map(item => [item.id, item]),
   );
   const query = trayQuery.trim().toLocaleLowerCase();
+  const overviewItems = boardItems(board);
+  const overviewBounds = itemBounds(overviewItems, moving);
+  const overview =
+    overviewBounds && overviewProjection(overviewBounds, view, viewportSize);
+
+  function navigateTo(point: Point): void {
+    fitOnResize.current = false;
+    showCamera({
+      x: viewportSize.width / 2 - point.x * view.zoom,
+      y: viewportSize.height / 2 - point.y * view.zoom,
+      zoom: view.zoom,
+    });
+  }
 
   return (
     <div className="wb-workspace" data-tray-open={trayOpen}>
@@ -438,6 +536,10 @@ export function EngineeringWhiteboardCanvas({
         data-testid="whiteboard-canvas"
         data-hand={handMode}
         data-dragging={dragKind ?? undefined}
+        onFocusCapture={event => {
+          if (event.target instanceof HTMLTextAreaElement)
+            fitOnResize.current = false;
+        }}
         onPointerDown={event => beginDrag(event)}
         onPointerMove={moveDrag}
         onPointerUp={event => endDrag(event, true)}
@@ -606,6 +708,8 @@ export function EngineeringWhiteboardCanvas({
             );
           })}
         </div>
+      </div>
+      <div className="wb-controls">
         <div
           className="wb-toolbar"
           role="toolbar"
@@ -712,18 +816,102 @@ export function EngineeringWhiteboardCanvas({
             </button>
           </div>
         </div>
-        {!trayOpen && (
-          <button
-            type="button"
-            className="cds-btn is-sm wb-tray-toggle"
-            aria-expanded={trayOpen}
-            aria-controls="whiteboard-entity-tray"
-            onClick={() => setTrayOpen(true)}
-          >
-            <CdsIcon name="Add" size="xs" />{' '}
-            {label('工程实体', 'Engineering entities')}
-          </button>
-        )}
+        <div className="wb-navigation">
+          {!trayOpen && (
+            <button
+              type="button"
+              className="cds-btn is-sm wb-tray-toggle"
+              aria-expanded={trayOpen}
+              aria-controls="whiteboard-entity-tray"
+              onPointerDown={event => event.preventDefault()}
+              onClick={() => setTrayOpen(true)}
+            >
+              <CdsIcon name="Add" size="xs" />{' '}
+              {label('工程实体', 'Engineering entities')}
+            </button>
+          )}
+          {overview && (
+            <button
+              type="button"
+              className="wb-overview"
+              data-testid="whiteboard-overview"
+              aria-label={label('画布全览', 'Canvas overview')}
+              title={label(
+                '画布全览 · 点击定位',
+                'Canvas overview · Click to navigate',
+              )}
+              onClick={event => {
+                if (!event.detail) {
+                  fit();
+                  return;
+                }
+                const rect = event.currentTarget
+                  .querySelector('svg')
+                  ?.getBoundingClientRect();
+                if (!rect?.width || !rect.height) return;
+                navigateTo({
+                  x:
+                    (((event.clientX - rect.left) * OVERVIEW_WIDTH) /
+                      rect.width -
+                      overview.x) /
+                    overview.scale,
+                  y:
+                    (((event.clientY - rect.top) * OVERVIEW_HEIGHT) /
+                      rect.height -
+                      overview.y) /
+                    overview.scale,
+                });
+              }}
+              onKeyDown={event => {
+                const dx =
+                  Number(event.key === 'ArrowRight') -
+                  Number(event.key === 'ArrowLeft');
+                const dy =
+                  Number(event.key === 'ArrowDown') -
+                  Number(event.key === 'ArrowUp');
+                if (!dx && !dy) return;
+                event.preventDefault();
+                navigateTo({
+                  x:
+                    (viewportSize.width * (0.5 + dx * 0.25) - view.x) /
+                    view.zoom,
+                  y:
+                    (viewportSize.height * (0.5 + dy * 0.25) - view.y) /
+                    view.zoom,
+                });
+              }}
+            >
+              <svg
+                aria-hidden="true"
+                viewBox={`0 0 ${OVERVIEW_WIDTH} ${OVERVIEW_HEIGHT}`}
+              >
+                {overviewItems.map(item => {
+                  const point = worldPosition(item, moving);
+                  const kind = 'entityType' in item ? 'entity' : item.kind;
+                  return (
+                    <rect
+                      key={item.id}
+                      className="wb-overview-item"
+                      data-kind={kind}
+                      data-tone={'tone' in item ? item.tone : undefined}
+                      x={overview.x + point.x * overview.scale}
+                      y={overview.y + point.y * overview.scale}
+                      width={Math.max(1.5, item.width * overview.scale)}
+                      height={Math.max(1.5, itemHeight(item) * overview.scale)}
+                      rx="1"
+                    />
+                  );
+                })}
+                <rect
+                  className="wb-overview-range"
+                  data-testid="whiteboard-visible-range"
+                  {...overview.visible}
+                  rx="2"
+                />
+              </svg>
+            </button>
+          )}
+        </div>
       </div>
       {trayOpen && (
         <aside className="wb-tray" id="whiteboard-entity-tray">
