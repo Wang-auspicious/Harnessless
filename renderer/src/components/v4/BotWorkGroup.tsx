@@ -78,10 +78,15 @@ export function BotWorkGroup({
   onOpen,
   onLaunchNativeTerminal,
   onResumeThread,
+  onContinueFailedEdit,
 }: {
   readonly work: BotWork;
   readonly language: StudioLang;
   readonly onOpen: (rootId: string) => void;
+  readonly onContinueFailedEdit: (
+    threadId: string,
+    paths: readonly string[],
+  ) => void;
 } & Pick<
   SwarmThreadCardProps,
   'busy' | 'onLaunchNativeTerminal' | 'onResumeThread'
@@ -140,6 +145,22 @@ export function BotWorkGroup({
                 onLaunchNativeTerminal={onLaunchNativeTerminal}
                 onResumeThread={onResumeThread}
               />
+              {thread.status === 'failed' && !!thread.resumePaths?.length && (
+                <button
+                  type="button"
+                  className="sd-btn"
+                  data-testid="continue-failed-bot-edit"
+                  disabled={busy}
+                  onClick={() =>
+                    onContinueFailedEdit(
+                      thread.threadId,
+                      thread.resumePaths ?? [],
+                    )
+                  }
+                >
+                  {t(language, '续修失败提案', 'Continue failed proposal')}
+                </button>
+              )}
             </div>
           ))}
         </details>

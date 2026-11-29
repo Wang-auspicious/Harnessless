@@ -12,6 +12,7 @@ import {
   type SetStateAction,
 } from 'react';
 import {v4Api} from '../../api/v4-client.ts';
+import {BOT_INBOX_SESSION_ID} from '../../../../src/shared/bot-chat.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
 import type {
   AgentBindingKind,
@@ -60,6 +61,7 @@ import {
 } from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
 import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
+import {scopedEditResumePrefix} from '../../../../src/shared/bot-chat.ts';
 import {CHANNELS} from './StudioSidebar.tsx';
 import {
   formatRelativeDayLabel,
@@ -651,15 +653,21 @@ export function MasterChatPane({
     el.style.height = `${Math.min(168, Math.max(28, el.scrollHeight))}px`;
   }, [draft]);
 
-  // Fetch real Git branch & recent folders whenever active session workspace changes
+  const workspaceBot = session?.id === BOT_INBOX_SESSION_ID;
+  const gitRequest = useRef(0);
   const refreshGitInfo = useCallback(async () => {
+    const request = ++gitRequest.current;
+    if (workspaceBot) {
+      setGitInfo(null);
+      return;
+    }
     try {
       const info = await v4Api.getWorkspaceGitInfo(session?.workspacePath);
-      setGitInfo(info);
+      if (request === gitRequest.current) setGitInfo(info);
     } catch {
-      // Non-fatal fallback
+      if (request === gitRequest.current) setGitInfo(null);
     }
-  }, [session?.workspacePath]);
+  }, [session?.workspacePath, workspaceBot]);
 
   useEffect(() => {
     void refreshGitInfo();
@@ -1342,7 +1350,9 @@ export function MasterChatPane({
   };
 
   const filteredSlash = SLASH_COMMANDS.filter(
-    c => !slashFilter || c.cmd.slice(1).includes(slashFilter),
+    c =>
+      (!workspaceBot || c.cmd === '/projects' || c.cmd === '/delegate') &&
+      (!slashFilter || c.cmd.slice(1).includes(slashFilter)),
   );
 
   const recentFolderList = useMemo(() => {
@@ -1781,7 +1791,7 @@ export function MasterChatPane({
             </div>
           ) : null}
 
-          {activeFolderLabel || session ? (
+          {!workspaceBot && (activeFolderLabel || session) ? (
             <div className="mp-composer-git-context" id="composer-git-context">
               <button
                 ref={branchBtnRef}
@@ -3059,7 +3069,7 @@ export function MasterChatPane({
               </button>
             ) : null}
 
-            {collabDoc ? (
+            {collabDoc && !workspaceBot ? (
               <button
                 type="button"
                 className={`cds-header-pill ${inspectorOpen && (activeTab === 'doc' || activeTab === 'board' || activeTab === 'code') ? 'is-active' : ''}`}
@@ -3239,13 +3249,50 @@ export function MasterChatPane({
                 id="studio-home-title"
                 style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
               >
-                {t(
-                  language,
-                  '今天想推进哪条软件研发流程？',
-                  'What software shall we build today?',
-                )}
+                {workspaceBot
+                  ? t(
+                      language,
+                      '哪些项目需要你关注？',
+                      'What needs your attention?',
+                    )
+                  : t(
+                      language,
+                      '今天想推进哪条软件研发流程？',
+                      'What software shall we build today?',
+                    )}
               </h1>
             </header>
+            {workspaceBot && (
+              <div className="cds-bot-starters">
+                {[
+                  t(
+                    language,
+                    '我正在推进哪些项目？',
+                    'Which projects am I working on?',
+                  ),
+                  t(
+                    language,
+                    '哪些事项需要我确认？',
+                    'Which decisions need my input?',
+                  ),
+                ].map(content => (
+                  <button
+                    key={content}
+                    type="button"
+                    className="cds-btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void onPostMessage({
+                        channelId: currentChannel?.id ?? activeChannel,
+                        content,
+                      })
+                    }
+                  >
+                    {content}
+                  </button>
+                ))}
+              </div>
+            )}
           </section>
         ) : (
           /* Authentic Claude Desktop Editorial Conversation Stream (7-stop non-linear scroll fade) */
@@ -3700,6 +3747,27 @@ export function MasterChatPane({
                           }
                           onLaunchNativeTerminal={onLaunchThreadTerminal}
                           onResumeThread={onResumeSwarmThread}
+                          onContinueFailedEdit={(threadId, paths) => {
+                            const prefix = scopedEditResumePrefix(
+                              threadId,
+                              paths,
+                            );
+                            setComposerDraft(current => {
+                              if (current.text.startsWith(prefix))
+                                return current;
+                              const {text, attachments, previousDrafts} =
+                                current;
+                              return {
+                                text: prefix,
+                                attachments: [],
+                                previousDrafts:
+                                  text || attachments.length
+                                    ? [...previousDrafts, {text, attachments}]
+                                    : previousDrafts,
+                              };
+                            });
+                            inputRef.current?.focus();
+                          }}
                         />
                       )}
                     </div>
@@ -3763,7 +3831,7 @@ export function MasterChatPane({
         )}
 
         {composerSeat}
-        {!hasContent ? (
+        {!hasContent && !workspaceBot ? (
           <div className="sd-home-quiet-hint">
             <button
               type="button"

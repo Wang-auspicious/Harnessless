@@ -36,6 +36,13 @@ export function isWorkspaceProjectQuery(text: string): boolean {
 }
 export const BOT_INBOX_SESSION_ID = 'engineering-bot-inbox';
 
+export function scopedEditResumePrefix(
+  threadId: string,
+  paths: readonly string[],
+): string {
+  return `/delegate-edit --resume-failed ${threadId} ${paths.join(',')} -- `;
+}
+
 export type BotDelegationRequest =
   | {readonly kind: 'analysis'; readonly goal: string}
   | {
@@ -43,24 +50,38 @@ export type BotDelegationRequest =
       readonly goal: string;
       readonly paths: readonly string[];
       readonly retryWithOfflineNpm?: true;
+      readonly resumeFailedThreadId?: string;
     };
 
 export function parseBotDelegation(text: string): BotDelegationRequest | null {
   const command = stripCoordinatorAddress(text);
   const write = /^\/delegate-edit(?:\s+|$)([\s\S]*)$/i.exec(command);
   if (write) {
-    const body = write[1] ?? '';
-    const option = /^--npm-offline(?:\s+|$)/i.exec(body);
-    const parts = /^(.+?)\s+--\s+([\s\S]+)$/.exec(
-      option ? body.slice(option[0].length) : body,
-    );
+    let body = write[1] ?? '';
+    let retryWithOfflineNpm: true | undefined;
+    let resumeFailedThreadId: string | undefined;
+    while (body.startsWith('--')) {
+      const offline = /^--npm-offline\s+/i.exec(body);
+      const resume = /^--resume-failed\s+(sw-[a-f0-9]{8})\s+/i.exec(body);
+      if (offline && !retryWithOfflineNpm) {
+        retryWithOfflineNpm = true;
+        body = body.slice(offline[0].length);
+      } else if (resume?.[1] && !resumeFailedThreadId) {
+        resumeFailedThreadId = resume[1].toLowerCase();
+        body = body.slice(resume[0].length);
+      } else {
+        return {kind: 'write', goal: '', paths: []};
+      }
+    }
+    const parts = /^(.+?)\s+--\s+([\s\S]+)$/.exec(body);
     const paths =
       parts?.[1]?.split(',').map(path => path.trim().replace(/\\/g, '/')) ?? [];
     return {
       kind: 'write',
       goal: parts?.[2]?.trim() ?? '',
       paths,
-      ...(option ? {retryWithOfflineNpm: true} : {}),
+      retryWithOfflineNpm,
+      resumeFailedThreadId,
     };
   }
   const goal =

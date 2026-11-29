@@ -75,7 +75,9 @@ export function describeWorkspaceProjects(
   store: ForgeStore,
   dataDir: string,
   language: 'en' | 'zh-CN',
+  purpose: 'list' | 'conversation' = 'list',
 ): string {
+  const activeSessions: string[] = [];
   const repositories = new Map(
     store.listRepositories().map(repo => [repo.id, repo]),
   );
@@ -84,6 +86,7 @@ export function describeWorkspaceProjects(
     {
       readonly path: string;
       readonly name: string;
+      readonly registeredNames: Set<string>;
       readonly stages: Map<keyof typeof STAGES, number>;
       readonly missionStages: Map<MissionStage, number>;
     }
@@ -113,6 +116,7 @@ export function describeWorkspaceProjects(
       project = {
         path,
         name: basename(path) || path,
+        registeredNames: new Set(),
         stages: new Map(),
         missionStages: new Map(),
       };
@@ -128,6 +132,8 @@ export function describeWorkspaceProjects(
       repository?.localPath || session.workspacePath,
     );
     if (!project) continue;
+    activeSessions.push(session.id);
+    if (repository?.name) project.registeredNames.add(repository.name);
     project.stages.set(
       session.stage,
       (project.stages.get(session.stage) ?? 0) + 1,
@@ -144,6 +150,7 @@ export function describeWorkspaceProjects(
       const project = projectForPath(repository.localPath);
       if (!project || seen.has(project.path)) continue;
       seen.add(project.path);
+      if (repository.name) project.registeredNames.add(repository.name);
       project.missionStages.set(
         mission.stage,
         (project.missionStages.get(mission.stage) ?? 0) + 1,
@@ -169,9 +176,43 @@ export function describeWorkspaceProjects(
         ? `${MISSION_STAGES[stage][language]} (${count} ${count === 1 ? 'mission' : 'missions'})`
         : `${MISSION_STAGES[stage][language]}（${count} 个任务流程）`,
     );
-    return `- ${project.name} (${project.path}) · ${[...sessions, ...missions].join(isEn ? ', ' : '、')}`;
+    const names = [...project.registeredNames].join(isEn ? ', ' : '、');
+    const label =
+      purpose === 'list'
+        ? `${project.name} (${project.path})`
+        : isEn
+          ? `Project directory name: ${project.name}; registered repository name: ${names || 'unrecorded'}`
+          : `项目目录名称「${project.name}」，仓库登记全名「${names || '未登记'}」`;
+    return `- ${label} · ${[...sessions, ...missions].join(isEn ? ', ' : '、')}`;
   });
-  return [heading, ...(lines.length ? ['', ...lines] : []), '', source].join(
-    '\n',
-  );
+  const text = [heading, ...(lines.length ? ['', ...lines] : []), '', source];
+  if (purpose === 'conversation') {
+    const rows = store.db
+      .prepare(
+        `
+      WITH active(id) AS (SELECT value FROM json_each(?)),
+      items AS (
+        SELECT session_id, summary, created_at AS updated FROM v4_command_approvals
+        WHERE status = 'pending' AND session_id IN active
+        UNION ALL
+        SELECT session_id, COALESCE(NULLIF(human_gate_prompt,''), title), updated_at FROM v4_swarm_threads t
+        WHERE status = 'awaiting_human' AND session_id IN active AND NOT EXISTS (
+          SELECT 1 FROM v4_command_approvals a WHERE a.approval_id = t.pending_approval_id AND a.status = 'pending')
+      )
+      SELECT s.title AS project, i.summary, COUNT(*) OVER() AS total FROM items i
+      JOIN v4_master_sessions s ON s.id = i.session_id ORDER BY i.updated DESC LIMIT 12
+    `,
+      )
+      .all(JSON.stringify(activeSessions));
+    const total = Number(rows[0]?.total ?? 0);
+    text.push(
+      '',
+      isEn
+        ? `Pending decisions: ${total}. Most recent first.`
+        : `待确认事项共 ${total} 项，以下按最近更新时间排列。`,
+    );
+    for (const row of rows)
+      text.push(`- ${row.project} · ${String(row.summary).slice(0, 360)}`);
+  }
+  return text.join('\n');
 }

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +15,7 @@ import {test} from 'node:test';
 import {setTimeout} from 'node:timers/promises';
 import type {ModelInvocationResult} from '../src/engines/model-gateway.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
+import {scopedEditResumePrefix} from '../src/shared/bot-chat.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {
   CollabPostRecord,
@@ -29,7 +32,17 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
   writeFileSync(join(repo, 'result.mjs'), initial);
   writeFileSync(
     join(repo, 'result.test.mjs'),
-    'import assert from "node:assert/strict";\nimport {result} from "./result.mjs";\nassert.equal(result, 42);\n',
+    [
+      'import assert from "node:assert/strict";',
+      'import {readFileSync, writeFileSync} from "node:fs";',
+      'import {result} from "./result.mjs";',
+      'assert.equal(result, 42);',
+      'const source = readFileSync("result.mjs", "utf8");',
+      'if (source.includes("fixture-rewrite")) {',
+      '  writeFileSync("result.mjs", source + "// temporary edit");',
+      '  writeFileSync("result.mjs", source);',
+      '}',
+    ].join('\n'),
   );
   writeFileSync(
     join(repo, 'package.json'),
@@ -86,6 +99,63 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       title: 'Math Service',
     });
     const route = `/api/v4/sessions/${project.session.id}`;
+    runtime.store.db
+      .prepare(
+        `INSERT INTO v4_command_approvals
+      (approval_id,session_id,command_id,actor_id,target_lock_key,expected_revision,payload_hash,input_json,
+       summary,risk_tier,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        'approval-fixture',
+        project.session.id,
+        'test',
+        'human',
+        'project',
+        0,
+        'fixture',
+        '{}',
+        'Confirm decimal rounding',
+        'low',
+        'pending',
+        new Date().toISOString(),
+      );
+    const registryBefore = runtime.store
+      .listRepositories()
+      .map(repository => repository.id);
+    const workspaceModel = t.mock.method(
+      runtime.master.gateway,
+      'invokeAgentModel',
+      async (
+        input: Parameters<typeof runtime.master.gateway.invokeAgentModel>[0],
+      ) => {
+        assert.equal(input.toolFree, true);
+        assert.equal(input.enableTools, false);
+        assert.equal(input.agentId, 'agent-coordinator');
+        assert.match(input.userPrompt, /Confirm decimal rounding/);
+        assert.match(input.userPrompt, /Pending decisions: 1/);
+        assert.doesNotMatch(input.userPrompt, /forgeops-bot-/);
+        return {
+          mode: 'live-api' as const,
+          providerName: 'fixture',
+          modelLabel: 'fixture model',
+          text: 'One decision: confirm decimal rounding.',
+        };
+      },
+    );
+    const followup = await request<ChatOutcome>(`${inboxRoute}/collab/posts`, {
+      content: 'Which of those projects needs me to make a decision?',
+      language: 'en',
+    });
+    assert.equal(
+      followup.detail.posts?.at(-1)?.content,
+      'One decision: confirm decimal rounding.',
+    );
+    assert.equal(workspaceModel.mock.callCount(), 1);
+    workspaceModel.mock.restore();
+    assert.deepEqual(
+      runtime.store.listRepositories().map(repository => repository.id),
+      registryBefore,
+    );
     const model = (text: string): ModelInvocationResult => ({
       mode: 'live-api',
       modelLabel: 'fixture model',
@@ -95,8 +165,14 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     let running = 0;
     let concurrency = 0;
     let editCase:
-      'correct' | 'bad-value' | 'outside-scope' | 'anchored' | 'needs-deps' =
-      'correct';
+      | 'correct'
+      | 'bad-value'
+      | 'outside-scope'
+      | 'anchored'
+      | 'needs-deps'
+      | 'failed-replay'
+      | 'resume-edit'
+      | 'rewrite' = 'correct';
     const gateway = t.mock.method(
       runtime.master.gateway,
       'invokeAgentModel',
@@ -150,7 +226,50 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
                 text: 'Synthetic audit passed',
               };
             case 'agent-engineer':
+              if (editCase === 'resume-edit') {
+                assert.match(
+                  input.userPrompt,
+                  /replaying the saved failed proposal/,
+                );
+                assert.match(input.userPrompt, /export const result = 43/);
+                assert.match(input.userPrompt, /saved carryover/);
+                assert.doesNotMatch(
+                  input.userPrompt,
+                  /tampered checkout|user WIP/,
+                );
+                return model(
+                  JSON.stringify([
+                    {
+                      path: 'result.mjs',
+                      replacements: [
+                        {before: 'result = 43', after: 'result = 42'},
+                      ],
+                    },
+                  ]),
+                );
+              }
               assert.match(input.userPrompt, /export const result = 0/);
+              if (editCase === 'failed-replay') {
+                return model(
+                  JSON.stringify([
+                    {
+                      path: 'result.mjs',
+                      content: 'export const result = 43;\n',
+                    },
+                    {path: 'carry.txt', content: 'saved carryover\n'},
+                  ]),
+                );
+              }
+              if (editCase === 'rewrite') {
+                return model(
+                  JSON.stringify([
+                    {
+                      path: 'result.mjs',
+                      content: replacement + '// fixture-rewrite\n',
+                    },
+                  ]),
+                );
+              }
               if (editCase === 'anchored') {
                 return model(
                   JSON.stringify([
@@ -256,6 +375,27 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       );
     }
     assert.equal(gateway.mock.calls.length, 10);
+    const workspaceDispatch = await request<ChatOutcome>(
+      `${inboxRoute}/collab/posts`,
+      {
+        ...analysisInput,
+        content:
+          '/delegate Assess the result contract and acceptance criteria for Math Service across the workspace',
+      },
+    );
+    assert.equal(workspaceDispatch.spawnedCount, 3);
+    assert.equal(workspaceDispatch.detail.session.workspacePath, '');
+    assert.ok(
+      workspaceDispatch.detail.posts?.some(
+        post =>
+          post.parentPostId === workspaceDispatch.post.id &&
+          post.attachments.some(item => item.kind === 'bot_summary'),
+      ),
+    );
+    assert.deepEqual(
+      runtime.store.listRepositories().map(repository => repository.id),
+      registryBefore,
+    );
 
     const edit = await request<ChatOutcome>(`${route}/collab/posts`, {
       content: '/delegate-edit result.mjs -- Set the result to 42',
@@ -387,6 +527,217 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     assert.equal(git.exitCode, 0);
     assert.equal(git.stdout.trim(), 'result.mjs');
     assert.equal(existsSync(join(repo, 'node_modules')), false);
+
+    const postEdit = (content: string, path = route) =>
+      request<ChatOutcome>(`${path}/collab/posts`, {content, language: 'en'});
+    const associatedThread = async (outcome: ChatOutcome) =>
+      (await request<SwarmSnapshot>(`${route}/swarm`)).threads.find(
+        item => item.sourcePostId === outcome.post.id,
+      );
+    editCase = 'rewrite';
+    const rewrite = await associatedThread(
+      await postEdit(
+        '/delegate-edit result.mjs -- Validate integrity tracking',
+      ),
+    );
+    assert.equal(rewrite?.status, 'failed');
+    assert.match(rewrite.summary, /Verification changed the candidate/);
+
+    editCase = 'failed-replay';
+    const older = await associatedThread(
+      await postEdit('/delegate-edit result.mjs,carry.txt -- Start a repair'),
+    );
+    assert.ok(older);
+    assert.equal(older.status, 'failed');
+    assert.deepEqual(older.resumePaths, ['result.mjs', 'carry.txt']);
+    assert.doesNotMatch(JSON.stringify(older), /saved carryover/);
+    const saved = runtime.store.v4.getScopedEditReceipt(older.threadId);
+    assert.ok(saved);
+    assert.equal(saved.verifyCommand, 'npm test');
+    assert.equal(
+      saved.edits[1]?.sha256,
+      createHash('sha256').update('saved carryover\n').digest('hex'),
+    );
+    const persisted = new DatabaseSync(join(dataDir, 'forgeops.sqlite'), {
+      readOnly: true,
+    });
+    try {
+      assert.equal(
+        persisted
+          .prepare(
+            'SELECT recipe_version FROM v4_scoped_edit_receipts WHERE thread_id = ?',
+          )
+          .get(older.threadId)?.recipe_version,
+        1,
+      );
+    } finally {
+      persisted.close();
+    }
+
+    const requestBeforeResume = gateway.mock.calls.length;
+    const incomplete = await postEdit(
+      scopedEditResumePrefix(older.threadId, ['result.mjs']) +
+        'Repair the value',
+    );
+    assert.equal(incomplete.spawnedCount, 0);
+    assert.match(
+      incomplete.detail.posts?.at(-1)?.content ?? '',
+      /Missing: carry.txt/,
+    );
+    const noReceipt = after.threads.find(
+      item => item.sourcePostId === rejected.post.id,
+    );
+    assert.ok(noReceipt);
+    const legacy = await postEdit(
+      scopedEditResumePrefix(noReceipt.threadId, ['result.mjs']) +
+        'Repair the value',
+    );
+    assert.equal(legacy.spawnedCount, 0);
+    assert.match(
+      legacy.detail.posts?.at(-1)?.content ?? '',
+      /no saved proposal/,
+    );
+    const different = runtime.store.v4.createSession({
+      title: 'Math Service second session',
+      workspacePath: repo,
+      executionMode: 'auto',
+      mode: 'solo',
+      repoId: project.session.repoId,
+      hubId: project.session.hubId,
+    });
+    const cross = await postEdit(
+      scopedEditResumePrefix(older.threadId, older.resumePaths ?? []) +
+        'Repair the value',
+      `/api/v4/sessions/${different.id}`,
+    );
+    assert.equal(cross.spawnedCount, 0);
+    assert.match(
+      cross.detail.posts?.at(-1)?.content ?? '',
+      /current|this project session/,
+    );
+    assert.equal(gateway.mock.calls.length, requestBeforeResume);
+
+    const gitRun = async (args: readonly string[]) => {
+      const result = await runtime.runner.run({
+        executable: 'git',
+        args,
+        cwd: repo,
+      });
+      assert.equal(result.exitCode, 0, result.stderr);
+      return result.stdout;
+    };
+    const trees = await gitRun(['worktree', 'list', '--porcelain']);
+    const failedTree = trees
+      .split(/\r?\n\r?\n/)
+      .find(block =>
+        block.includes(`branch refs/heads/forgeops/${older.threadId}-`),
+      )
+      ?.split(/\r?\n/)[0]
+      ?.slice('worktree '.length);
+    assert.ok(failedTree);
+    writeFileSync(join(failedTree, 'result.mjs'), '// tampered checkout\n');
+    writeFileSync(join(failedTree, 'carry.txt'), '// tampered checkout\n');
+    writeFileSync(join(repo, 'result.mjs'), '// user WIP\n');
+    writeFileSync(join(repo, 'staged.txt'), 'user staged\n');
+    await gitRun(['add', 'staged.txt']);
+    const indexBytes = readFileSync(join(repo, '.git', 'index'));
+    const prefix = scopedEditResumePrefix(
+      older.threadId,
+      older.resumePaths ?? [],
+    );
+    editCase = 'resume-edit';
+    const resumed = await associatedThread(
+      await postEdit(
+        prefix + 'Repair the value and retain the other proposed file',
+      ),
+    );
+    assert.ok(resumed);
+    assert.equal(resumed.status, 'done', resumed.summary);
+    assert.equal(
+      runtime.store.v4.getScopedEditReceipt(resumed.threadId)?.previousThreadId,
+      older.threadId,
+    );
+    assert.deepEqual(
+      runtime.store.v4.getScopedEditReceipt(older.threadId),
+      saved,
+    );
+    assert.equal(
+      (await request<SwarmSnapshot>(`${route}/swarm`)).threads.find(
+        item => item.threadId === older.threadId,
+      )?.status,
+      'failed',
+    );
+    const resumedCommit = /Verified commit ([0-9a-f]{40,64})/.exec(
+      resumed.summary,
+    )?.[1];
+    assert.ok(resumedCommit);
+    assert.equal(
+      await gitRun(['show', `${resumedCommit}:carry.txt`]),
+      'saved carryover\n',
+    );
+    assert.equal(
+      await gitRun(['show', `${resumedCommit}:result.mjs`]),
+      replacement,
+    );
+    assert.equal(
+      (await gitRun(['rev-parse', `${resumedCommit}^`])).trim(),
+      saved.baseCommit,
+    );
+    assert.deepEqual(readFileSync(join(repo, '.git', 'index')), indexBytes);
+    assert.equal(
+      readFileSync(join(repo, 'result.mjs'), 'utf8'),
+      '// user WIP\n',
+    );
+    assert.equal(
+      readFileSync(join(failedTree, 'result.mjs'), 'utf8'),
+      '// tampered checkout\n',
+    );
+    assert.equal(
+      (await gitRun(['rev-parse', 'HEAD'])).trim(),
+      saved.baseCommit,
+    );
+
+    const attempts = gateway.mock.calls.length;
+    const successCannotReplay = await postEdit(
+      scopedEditResumePrefix(resumed.threadId, older.resumePaths ?? []) +
+        'Retry a successful thread',
+    );
+    assert.equal(successCannotReplay.spawnedCount, 0);
+    assert.match(
+      successCannotReplay.detail.posts?.at(-1)?.content ?? '',
+      /failed scoped edit/,
+    );
+    const updateVerifier = runtime.store.db.prepare(
+      'UPDATE repositories SET verify_command = ? WHERE id = ?',
+    );
+    updateVerifier.run('node --test', project.session.repoId);
+    const differentVerifier = await associatedThread(
+      await postEdit(prefix + 'Attempt after changing verification'),
+    );
+    assert.equal(differentVerifier?.status, 'failed');
+    assert.match(differentVerifier.summary, /verification command/);
+    assert.equal(gateway.mock.calls.length, attempts);
+    updateVerifier.run(saved.verifyCommand, project.session.repoId);
+
+    await gitRun([
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@local',
+      'commit',
+      '-m',
+      'Move base',
+    ]);
+    const callsBeforeOldBase = gateway.mock.calls.length;
+    const stale = await associatedThread(
+      await postEdit(prefix + 'Attempt after the baseline moved'),
+    );
+    assert.equal(stale?.status, 'failed');
+    assert.match(
+      stale.summary,
+      /different repository, base commit, or verification command/,
+    );
+    assert.equal(gateway.mock.calls.length, callsBeforeOldBase);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

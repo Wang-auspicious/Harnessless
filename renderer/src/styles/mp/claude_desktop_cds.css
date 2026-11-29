@@ -909,6 +909,14 @@ body[data-ds-dark-theme] strong {
   color: var(--cds-ink);
 }
 
+.cds-bot-starters {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .cds-bot-work summary {
   cursor: pointer;
   color: var(--cds-ink-muted);

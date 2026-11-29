@@ -32,6 +32,7 @@ const {values} = parseArgs({
     scope: {type: 'string'},
     'verify-command': {type: 'string'},
     'base-commit': {type: 'string'},
+    'resume-failed': {type: 'string'},
     'model-timeout-seconds': {type: 'string'},
     'verify-timeout-seconds': {type: 'string'},
     'npm-offline': {type: 'boolean'},
@@ -52,6 +53,7 @@ if (values.help) {
   --verify-command 命令      新建 edit 空仓时必填，也可覆盖已有仓的自动探测。
   --npm-offline              缺少 npm 依赖时从本机缓存准备依赖，并重试原验证命令一次。
   --base-commit SHA         仅用于续跑。将隔离仓切至已产生的候选提交。
+  --resume-failed 线程ID     在 --resume 的同一项目、基线和验证命令下续修失败提案，--scope 须包含带入文件。
   --export-reply            另存产品回复文本。模型证据文件始终只含元数据。
 `);
 } else {
@@ -110,6 +112,17 @@ async function run() {
   if (values['npm-offline'] && values.mode !== 'edit') {
     throw new RunError('--npm-offline 仅用于限定文件的修改。');
   }
+  if (
+    values['resume-failed'] &&
+    (values.mode !== 'edit' ||
+      !values.resume ||
+      values['base-commit'] ||
+      !/^sw-[a-f0-9]{8}$/i.test(values['resume-failed']))
+  ) {
+    throw new RunError(
+      '--resume-failed 需要 --resume、--mode edit 和失败线程 ID，不能切换基线。',
+    );
+  }
   if (values['verify-command'] && values['verify-command'].length > 512) {
     throw new RunError('验证命令不得超过 512 字符。');
   }
@@ -134,7 +147,11 @@ async function run() {
   const input = (await readFile(resolve(values.input), 'utf8')).trim();
   let content = input;
   if (values.mode === 'edit') {
-    content = `/delegate-edit ${values['npm-offline'] ? '--npm-offline ' : ''}${scope.join(',')} -- ${input}`;
+    const offline = values['npm-offline'] ? '--npm-offline ' : '';
+    const continuation = values['resume-failed']
+      ? `--resume-failed ${values['resume-failed']} `
+      : '';
+    content = `/delegate-edit ${offline}${continuation}${scope.join(',')} -- ${input}`;
   } else if (
     values.mode === 'analysis' &&
     parseBotDelegation(input)?.kind !== 'analysis'
@@ -202,6 +219,7 @@ async function run() {
       ? {
           fileScope: scope,
           retryWithOfflineNpm: values['npm-offline'] === true,
+          previousThreadId: values['resume-failed'] ?? null,
         }
       : {}),
   };
@@ -318,6 +336,14 @@ async function run() {
             post =>
               post.parentPostId === thread.rootPostId &&
               post.modelLabel === 'Bot Dispatch',
+          )
+          .map(post => post.content);
+      } else {
+        report.progress = (posted.detail.posts ?? [])
+          .filter(
+            post =>
+              post.parentPostId === posted.post.id ||
+              (!priorPosts.has(post.id) && post.modelLabel === 'Bot Dispatch'),
           )
           .map(post => post.content);
       }

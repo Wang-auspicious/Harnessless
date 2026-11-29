@@ -505,18 +505,23 @@ export class SwarmRuntime {
   }
 
   private mapThreadRow(r: SqlRow): SwarmThreadRecord {
+    const threadId = str(r, 'thread_id');
+    const status = str(r, 'status') as SwarmThreadStatus;
+    const receipt =
+      status === 'failed' ? this.store.v4.getScopedEditReceipt(threadId) : null;
     return {
-      threadId: str(r, 'thread_id'),
+      threadId,
       sessionId: str(r, 'session_id'),
       rootPostId: str(r, 'root_post_id'),
       sourcePostId: nullableStr(r, 'source_post_id'),
       title: str(r, 'title'),
       phaseId: str(r, 'phase_id') as TaskPhaseId,
       colorToken: str(r, 'color_token') as MorandiTint,
-      status: str(r, 'status') as SwarmThreadStatus,
+      status,
       activeAgentId: str(r, 'active_agent_id'),
       subagents: parseJson<string[]>(str(r, 'subagents_json'), []),
       fileScope: parseJson<string[]>(str(r, 'file_scope_json'), []),
+      resumePaths: receipt?.edits.map(edit => edit.path),
       blackboardRev: num(r, 'blackboard_rev', 0),
       pendingApprovalId: nullableStr(r, 'pending_approval_id'),
       humanGatePrompt: nullableStr(r, 'human_gate_prompt'),
@@ -678,12 +683,12 @@ export class SwarmRuntime {
 
   private updateRootPost(
     postId: string,
-    content: string,
+    content: string | null,
     attachments: readonly PostAttachment[],
   ): void {
     this.db
       .prepare(
-        'UPDATE v4_collab_posts SET content = ?, attachments_json = ?, updated_at = ? WHERE id = ?',
+        'UPDATE v4_collab_posts SET content = COALESCE(?, content), attachments_json = ?, updated_at = ? WHERE id = ?',
       )
       .run(content, JSON.stringify(attachments), nowIso(), postId);
   }
@@ -820,15 +825,19 @@ export class SwarmRuntime {
       const rootPost = this.collab.postAgentNotice(sessionId, {
         channelId,
         authorId: 'agent-coordinator',
-        authorName: 'PM',
+        authorName: botExecution
+          ? isEn
+            ? 'Engineering Bot'
+            : '工程 Bot'
+          : 'PM',
         authorAvatar: 'master',
         authorColor: '#141413',
         modelLabel: 'PM Swarm',
         content:
           botExecution?.kind === 'analysis'
             ? isEn
-              ? `Assigned read-only analysis: ${spec.title}.`
-              : `已派发只读分析「${spec.title}」。`
+              ? `Assigned read-only analysis: ${spec.title}.\n\n${spec.goal}`
+              : `已派发只读分析「${spec.title}」。\n\n${spec.goal}`
             : isEn
               ? `Dispatched thread "${spec.title}". Working inside isolated scope.`
               : `已派发线程「${spec.title}」，小队正在独立工作区内推进。`,
@@ -977,7 +986,7 @@ export class SwarmRuntime {
       status,
       summary,
     });
-    this.updateRootPost(thread.rootPostId, summary, [
+    this.updateRootPost(thread.rootPostId, null, [
       {
         id: `att-sw-${thread.threadId}`,
         kind: 'swarm_thread',

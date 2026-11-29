@@ -15,6 +15,7 @@ import type {
   SessionMode,
 } from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
+import {BOT_INBOX_SESSION_ID} from '../../../../src/shared/bot-chat.ts';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
   localizeProfileName,
@@ -255,6 +256,7 @@ export function StudioSidebar({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleSessions = sessions.filter(s => {
+    if (s.id === BOT_INBOX_SESSION_ID) return false;
     if (catchupOnly && s.stage !== 'spec' && s.stage !== 'review') {
       return false;
     }
@@ -390,6 +392,15 @@ export function StudioSidebar({
           >
             <CdsIcon name="Add" size="small" />
             <span>{t(language, '新建研发流程', 'New workflow')}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`cds-side-btn ${activeNav === 'chat' && activeSessionId === BOT_INBOX_SESSION_ID ? 'is-active' : ''}`}
+            onClick={() => onSelectSession(BOT_INBOX_SESSION_ID)}
+          >
+            <CdsIcon name="Sparkle" size="small" />
+            <span>{t(language, '工程 Bot', 'Engineering Bot')}</span>
           </button>
 
           <button

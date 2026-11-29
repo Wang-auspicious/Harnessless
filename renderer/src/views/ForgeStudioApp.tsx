@@ -458,6 +458,7 @@ export function ForgeStudioApp({
     setErrorText(null);
     setActiveThreadRootId(null);
     setActiveChannel('requirements');
+    if (id === BOT_INBOX_SESSION_ID) setInspectorOpen(false);
     renderSessionId(id);
   }, []);
 
@@ -568,32 +569,37 @@ export function ForgeStudioApp({
     [navCursor],
   );
 
-  const loadSessionDetail = useCallback(async (sessionId: string) => {
-    if (selectedSession.current !== sessionId) return;
-    const request = ++detailRequest.current;
-    try {
-      const isInbox = sessionId === BOT_INBOX_SESSION_ID;
-      const [next, appr, swarm, twinRes] = await Promise.all([
-        v4Api.getSession(sessionId),
-        v4Api
-          .listCommandApprovals(sessionId, 'pending')
-          .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
-        isInbox ? null : v4Api.getSwarmSnapshot(sessionId).catch(() => null),
-        isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
-      ]);
-      if (request !== detailRequest.current) return;
-      setDetail(next);
-      setPendingCommandApprovals(appr.approvals);
-      setSwarmSnapshot(swarm);
-      setTwinGraph(twinRes?.graph ?? null);
-      setPreferredMode(next.session.mode);
-      setSessionLoadError(null);
-    } catch (err) {
-      if (request === detailRequest.current) {
-        setSessionLoadError(err instanceof Error ? err.message : String(err));
+  const loadSessionDetail = useCallback(
+    async (sessionId: string) => {
+      if (selectedSession.current !== sessionId) return;
+      const request = ++detailRequest.current;
+      try {
+        const isInbox = sessionId === BOT_INBOX_SESSION_ID;
+        const [next, appr, swarm, twinRes] = await Promise.all([
+          isInbox
+            ? v4Api.openBotInbox(preferences.language)
+            : v4Api.getSession(sessionId),
+          v4Api
+            .listCommandApprovals(sessionId, 'pending')
+            .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
+          v4Api.getSwarmSnapshot(sessionId).catch(() => null),
+          isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
+        ]);
+        if (request !== detailRequest.current) return;
+        setDetail(next);
+        setPendingCommandApprovals(appr.approvals);
+        setSwarmSnapshot(swarm);
+        setTwinGraph(twinRes?.graph ?? null);
+        setPreferredMode(next.session.mode);
+        setSessionLoadError(null);
+      } catch (err) {
+        if (request === detailRequest.current) {
+          setSessionLoadError(err instanceof Error ? err.message : String(err));
+        }
       }
-    }
-  }, []);
+    },
+    [preferences.language],
+  );
 
   const handleResumeSwarmThread = useCallback(
     async (threadId: string, decision: 'approve' | 'reject'): Promise<void> => {

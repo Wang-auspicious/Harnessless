@@ -498,6 +498,14 @@ export function initV4Schema(db: DatabaseSync): void {
       thread_id TEXT PRIMARY KEY REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
       source_post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS v4_scoped_edit_receipts (
+      thread_id TEXT PRIMARY KEY REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      recipe_version INTEGER NOT NULL,
+      receipt_json TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
   if (
     !db

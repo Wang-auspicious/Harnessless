@@ -2,8 +2,12 @@ import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
-import type {BotDelegationRequest} from '../shared/bot-chat.ts';
+import {
+  BOT_INBOX_SESSION_ID,
+  type BotDelegationRequest,
+} from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
+import type {ScopedEditReceipt} from '../shared/scoped-edit-receipt.ts';
 import type {DispatchSwarmThreadInput} from '../shared/swarm-types.ts';
 import type {RepositoryEntry} from '../shared/types.ts';
 import type {CollabPostRecord, MasterSession} from '../shared/v4-types.ts';
@@ -13,6 +17,7 @@ import type {
 } from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
+import {describeWorkspaceProjects} from './workspace-project-summary.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
 import {
   executeScopedBotEdit,
@@ -72,6 +77,7 @@ function readDelegationPlan(
 }
 
 interface CoordinatorBotOptions {
+  readonly dataDir: string;
   readonly store: ForgeStore;
   readonly gateway: ModelGatewayEngine;
   readonly collab: RequirementsCollabEngine;
@@ -208,7 +214,11 @@ export class CoordinatorBot {
         content,
       });
     const repo = store.getRepository(session.repoId);
-    if (!repo) {
+    const workspaceReview =
+      session.id === BOT_INBOX_SESSION_ID &&
+      request.kind === 'analysis' &&
+      store.listRepositories().length > 0;
+    if (!repo && !workspaceReview) {
       notice(
         isEn
           ? 'Select an engineering project and send `/delegate` followed by a goal for parallel analysis.'
@@ -220,8 +230,8 @@ export class CoordinatorBot {
     if (!goal || (request.kind === 'write' && !validFileScope(request.paths))) {
       notice(
         isEn
-          ? 'Use `/delegate goal` for read-only analysis or `/delegate-edit path1,path2 -- goal` for a scoped change. To retry a missing npm dependency from the local cache, add `--npm-offline` before the paths.'
-          : '只读分析使用 `/delegate 目标`，限定修改使用 `/delegate-edit 路径1,路径2 -- 目标`。在路径前加 `--npm-offline`，可以在缺少 npm 依赖时用本机缓存准备并重验。',
+          ? 'Use `/delegate goal` for read-only analysis, `/delegate-edit path1,path2 -- goal` for a scoped change, or `/delegate-edit --resume-failed THREAD path1,path2 -- fix` to continue a failed proposal. Add `--npm-offline` before the paths to prepare missing npm dependencies from the local cache.'
+          : '只读分析使用 `/delegate 目标`，限定修改使用 `/delegate-edit 路径1,路径2 -- 目标`，续修使用 `/delegate-edit --resume-failed 线程ID 路径1,路径2 -- 修正目标`。缺少 npm 依赖时可在路径前加 `--npm-offline` 使用本机缓存准备并重验。',
       );
       return 0;
     }
@@ -245,8 +255,60 @@ export class CoordinatorBot {
           ? attachment.markdownContent.slice(0, 1_000)
           : undefined,
     }));
-    const context = `Project: ${session.title}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}\nSelected artifacts: ${JSON.stringify(selectedArtifacts)}`;
-    if (request.kind === 'write') {
+    const projectContext = workspaceReview
+      ? describeWorkspaceProjects(
+          store,
+          this.options.dataDir,
+          isEn ? 'en' : 'zh-CN',
+          'conversation',
+        )
+      : `Project: ${session.title}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}`;
+    const context = `${projectContext}\nSelected artifacts: ${JSON.stringify(selectedArtifacts)}`;
+    if (request.kind === 'write' && repo) {
+      let previous: ScopedEditReceipt | undefined;
+      if (request.resumeFailedThreadId) {
+        const source = this.options.swarm.getThread(
+          request.resumeFailedThreadId,
+        );
+        if (
+          !source ||
+          source.sessionId !== session.id ||
+          source.status !== 'failed'
+        ) {
+          notice(
+            isEn
+              ? 'Resume requires a failed scoped edit in this project session.'
+              : '只能续修当前项目会话中失败的限定修改。',
+          );
+          return 0;
+        }
+        const receipt = store.v4.getScopedEditReceipt(source.threadId);
+        if (
+          !receipt ||
+          receipt.sessionId !== session.id ||
+          receipt.repoId !== repo.id
+        ) {
+          notice(
+            isEn
+              ? 'This failed thread has no saved proposal to replay. Start a new scoped edit against the current baseline.'
+              : '这个失败线程没有可重放的提案收据。请以当前基线发起新的限定修改。',
+          );
+          return 0;
+        }
+        const missing = receipt.edits.filter(
+          edit => !request.paths.includes(edit.path),
+        );
+        if (missing.length > 0) {
+          const names = missing.map(edit => edit.path).join(', ');
+          notice(
+            isEn
+              ? `Authorize every replayed file in the new command. Missing: ${names}.`
+              : `请在新指令中重申全部带入的文件。缺少：${names}。`,
+          );
+          return 0;
+        }
+        previous = receipt;
+      }
       const worker = candidates.find(agent => agent.handle === 'engineer');
       if (!worker) {
         notice(
@@ -286,6 +348,11 @@ export class CoordinatorBot {
                 repo,
                 agentId: worker.id,
                 threadId: thread.threadId,
+                receipt: {
+                  previous,
+                  sessionId: session.id,
+                  persist: receipt => store.v4.recordScopedEditReceipt(receipt),
+                },
                 goal,
                 paths: request.paths,
                 context,

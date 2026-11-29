@@ -6,6 +6,7 @@
 
 import {randomUUID} from 'node:crypto';
 import {ForgeError} from '../shared/errors.ts';
+import type {ScopedEditReceipt} from '../shared/scoped-edit-receipt.ts';
 import type {
   ArtifactPin,
   ArtifactPinStatus,
@@ -226,6 +227,57 @@ function mapHostedApp(row: SqlRow): HostedAppCard {
 }
 
 export class V4Repository {
+  recordScopedEditReceipt(receipt: ScopedEditReceipt): void {
+    this.ctx.db
+      .prepare(
+        `INSERT INTO v4_scoped_edit_receipts
+       (thread_id, session_id, recipe_version, receipt_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(
+        receipt.threadId,
+        receipt.sessionId,
+        receipt.version,
+        JSON.stringify(receipt),
+        nowIso(),
+      );
+  }
+
+  getScopedEditReceipt(threadId: string): ScopedEditReceipt | null {
+    const row = this.ctx.db
+      .prepare(
+        `SELECT receipt_json FROM v4_scoped_edit_receipts
+       WHERE thread_id = ? AND recipe_version = 1`,
+      )
+      .get(threadId);
+    if (typeof row?.receipt_json !== 'string') return null;
+    const receipt = parseJson<ScopedEditReceipt | null>(row.receipt_json, null);
+    if (
+      receipt?.version !== 1 ||
+      receipt.threadId !== threadId ||
+      ![
+        receipt.sessionId,
+        receipt.repoId,
+        receipt.repositoryRoot,
+        receipt.gitCommonDirectory,
+        receipt.baseCommit,
+        receipt.verifyCommand,
+      ].every(value => typeof value === 'string' && value.length > 0) ||
+      !Array.isArray(receipt.authorizedPaths) ||
+      !receipt.authorizedPaths.every(path => typeof path === 'string') ||
+      !Array.isArray(receipt.edits) ||
+      !receipt.edits.every(
+        edit =>
+          edit &&
+          typeof edit.path === 'string' &&
+          typeof edit.content === 'string' &&
+          typeof edit.sha256 === 'string',
+      )
+    )
+      return null;
+    return receipt;
+  }
+
   private readonly ctx: StoreContext;
 
   constructor(ctx: StoreContext) {

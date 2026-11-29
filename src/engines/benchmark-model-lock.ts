@@ -249,7 +249,12 @@ export function assertBenchmarkRestRoute(method: string, path: string): void {
   if (!benchmarkModelLocked()) return;
   if (
     method === 'POST' &&
-    ['/api/hubs', '/api/repositories', '/api/v4/onboard-folder'].includes(path)
+    [
+      '/api/hubs',
+      '/api/repositories',
+      '/api/v4/onboard-folder',
+      '/api/v4/bot/inbox',
+    ].includes(path)
   )
     return;
   const route =

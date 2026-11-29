@@ -54,6 +54,7 @@ export interface SwarmThreadRecord {
   readonly activeAgentId: string;
   readonly subagents: readonly string[];
   readonly fileScope: readonly string[];
+  readonly resumePaths?: readonly string[];
   readonly blackboardRev: number;
   readonly pendingApprovalId: string | null;
   readonly humanGatePrompt: string | null;

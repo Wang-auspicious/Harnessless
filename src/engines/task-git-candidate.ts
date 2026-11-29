@@ -62,6 +62,7 @@ export class TaskGitCandidate {
     readonly parent: string;
     readonly ref: string;
     readonly message: string;
+    readonly expectedPrevious?: string;
   }) {
     const commit = (
       await this.git(input.repositoryRoot, [
@@ -83,7 +84,7 @@ export class TaskGitCandidate {
       'update-ref',
       input.ref,
       commit,
-      '0'.repeat(commit.length),
+      input.expectedPrevious ?? '0'.repeat(commit.length),
     ]);
     return commit;
   }

@@ -488,6 +488,7 @@ export class MasterAgentEngine {
       collabBridge: this.collabBridge,
     });
     this.bot = new CoordinatorBot({
+      dataDir: this.dataDir,
       store: this.store,
       gateway: this.gateway,
       collab: this.collab,
