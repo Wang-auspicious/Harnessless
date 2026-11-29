@@ -13,6 +13,8 @@ import type {
   DashboardViewLayout,
   EngineeringTaskPriority,
   EngineeringTaskRecord,
+  EngineeringTaskDispatchRun,
+  EngineeringTaskProject,
   EngineeringTaskStatus,
   InboxCategory,
   InboxItemRecord,
@@ -247,8 +249,10 @@ export const deleteNote = (id: string): Promise<{deleted: boolean}> =>
 
 /* --------------------------- Engineering Tasks -------------------------- */
 
-export const fetchTasks = (): Promise<{tasks: EngineeringTaskRecord[]}> =>
-  suiteReq('/api/v4/tasks');
+export const fetchTasks = (): Promise<{
+  tasks: EngineeringTaskRecord[];
+  projects: EngineeringTaskProject[];
+}> => suiteReq('/api/v4/tasks');
 
 export const createTask = (input: {
   title: string;
@@ -284,12 +288,23 @@ export const updateTask = (
 
 export const dispatchTask = (
   id: string,
-  useLiveCli = false,
+  input: {
+    expectedRunId: string | null;
+    sessionId: string;
+    repoId: string;
+    fileScope: readonly string[];
+    language: 'en' | 'zh-CN';
+  },
 ): Promise<{task: EngineeringTaskRecord}> =>
   suiteReq(`/api/v4/tasks/${encodeURIComponent(id)}/dispatch`, {
     method: 'POST',
-    body: {useLiveCli},
+    body: input,
   });
+
+export const fetchTaskArtifact = (
+  id: string,
+): Promise<{run: EngineeringTaskDispatchRun; patch: string}> =>
+  suiteReq(`/api/v4/tasks/${encodeURIComponent(id)}/artifact`);
 
 export const deleteTask = (id: string): Promise<{deleted: boolean}> =>
   suiteReq(`/api/v4/tasks/${encodeURIComponent(id)}`, {method: 'DELETE'});

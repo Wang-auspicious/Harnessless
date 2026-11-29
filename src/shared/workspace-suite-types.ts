@@ -280,6 +280,45 @@ export interface WorkspaceNoteRecord {
 export type EngineeringTaskStatus = 'open' | 'blocked' | 'in_review' | 'done';
 export type EngineeringTaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
+export type EngineeringTaskDispatchStatus =
+  | 'idle'
+  | 'historical_unverified'
+  | 'queued'
+  | 'running'
+  | 'failed'
+  | 'verified';
+
+export interface VerifiedEngineeringEdit {
+  readonly branch: string;
+  readonly commitSha: string;
+  readonly changedFiles: readonly string[];
+  readonly verification: {
+    readonly command: string;
+    readonly exitCode: number;
+    readonly output: string;
+  };
+}
+
+export interface EngineeringTaskDispatchRun {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly repoId: string;
+  readonly fileScope: readonly string[];
+  readonly goal: string;
+  readonly createdAt: string;
+  readonly startedAt: string | null;
+  readonly finishedAt: string | null;
+  readonly modelLabel: string | null;
+  readonly artifact: VerifiedEngineeringEdit | null;
+}
+
+export interface EngineeringTaskProject {
+  readonly sessionId: string;
+  readonly repoId: string;
+  readonly title: string;
+  readonly path: string;
+}
+
 export interface EngineeringTaskRecord {
   readonly id: string;
   readonly sessionId: string | null;
@@ -295,8 +334,9 @@ export interface EngineeringTaskRecord {
   readonly linkedEntityLabel: string;
   readonly repoLabel: string;
   readonly dueLabel: string;
-  readonly dispatchStatus: 'idle' | 'dispatched' | 'running' | 'completed';
+  readonly dispatchStatus: EngineeringTaskDispatchStatus;
   readonly dispatchOutput: string;
+  readonly dispatchRun: EngineeringTaskDispatchRun | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }

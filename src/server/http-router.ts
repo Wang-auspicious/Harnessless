@@ -58,6 +58,7 @@ import type {DreamingEngine} from '../engines/dreaming.ts';
 import type {InfraStewardEngine} from '../engines/infra-steward.ts';
 import type {MissionOrchestrator} from '../engines/mission-orchestrator.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
+import {assertBenchmarkRestRoute} from '../engines/benchmark-model-lock.ts';
 import type {RequirementClosureEngine} from '../engines/requirement-closure.ts';
 import type {V4SseEvent} from '../shared/v4-types.ts';
 import type {EngineeringRoomsService} from './rooms-service.ts';
@@ -282,6 +283,7 @@ export class ForgeHttpServer {
     try {
       const method = req.method ?? 'GET';
       const path = url.pathname;
+      assertBenchmarkRestRoute(method, path);
 
       if (method === 'GET' && path === '/api/events') {
         res.writeHead(200, {

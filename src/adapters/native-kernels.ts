@@ -84,7 +84,7 @@ const RECOMMENDED_ROLES_BY_KERNEL: Readonly<Record<string, readonly string[]>> =
     'native-api': ['fallback', 'steward', 'fast-checks'],
   };
 
-const MAX_PROBE_TIMEOUT_MS = 5_000;
+const MAX_PROBE_TIMEOUT_MS = 8_000;
 
 export function listAllKernelManifests(): readonly AgentAdapterManifest[] {
   const seen = new Set<string>();
@@ -223,7 +223,7 @@ async function probeSingleKernel(
     command: manifest.command,
     available,
     resolvedPath,
-    version,
+    version: available ? version : null,
     authHint,
     transport: manifest.transport,
     supportedRoles: manifest.supportedRoles,

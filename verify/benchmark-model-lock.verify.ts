@@ -1,0 +1,327 @@
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {delimiter, join, resolve} from 'node:path';
+import process from 'node:process';
+import {test} from 'node:test';
+import {promisify} from 'node:util';
+import {runAcpSession} from '../src/adapters/acp-client.ts';
+import {runCliStreamSession} from '../src/adapters/cli-stream.ts';
+import {runNativeApiSession} from '../src/adapters/native-api.ts';
+import {
+  assertBenchmarkLocalModel,
+  assertBenchmarkRestRoute,
+  BENCHMARK_MODEL_LOCK_ENV,
+  BENCHMARK_MODEL_LOCK_VALUE,
+  BENCHMARK_PI_MODEL,
+  benchmarkModelLocked,
+  readBenchmarkModelEvidence,
+  recordBenchmarkPiResult,
+} from '../src/engines/benchmark-model-lock.ts';
+import {
+  buildInteractivePtySpec,
+  invokeLocalCli,
+} from '../src/engines/local-cli-discovery.ts';
+import {ForgeRuntime} from '../src/server/runtime.ts';
+
+const blocked = {code: 'POLICY_DENIED'};
+
+test('opt-in benchmark rejects invalid flags, other CLI models, interactive sessions and legacy adapters', async () => {
+  const prior = process.env[BENCHMARK_MODEL_LOCK_ENV];
+  const dir = mkdtempSync(join(tmpdir(), 'forgeops-benchmark-guard-'));
+  try {
+    delete process.env[BENCHMARK_MODEL_LOCK_ENV];
+    assert.equal(assertBenchmarkLocalModel('codex', 'other'), false);
+    assert.doesNotThrow(() => assertBenchmarkRestRoute('POST', '/api/tasks'));
+    process.env[BENCHMARK_MODEL_LOCK_ENV] = 'another-model';
+    assert.throws(() => new ForgeRuntime({dataDir: dir}), {
+      code: 'VALIDATION_ERROR',
+    });
+    process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
+    assert.equal(benchmarkModelLocked(), true);
+    assert.equal(assertBenchmarkLocalModel('pi', BENCHMARK_PI_MODEL), true);
+    await assert.rejects(
+      invokeLocalCli({cliId: 'codex', userPrompt: 'private text'}),
+      blocked,
+    );
+    await assert.rejects(
+      invokeLocalCli({
+        cliId: 'pi',
+        model: 'deepseek-v4.1-flash',
+        userPrompt: 'private text',
+      }),
+      blocked,
+    );
+    await assert.rejects(
+      invokeLocalCli({cliId: 'pi', userPrompt: 'private text'}),
+      blocked,
+    );
+    assert.throws(
+      () => buildInteractivePtySpec('pi', {model: BENCHMARK_PI_MODEL}),
+      blocked,
+    );
+    assert.throws(
+      () =>
+        assertBenchmarkRestRoute('POST', '/api/v4/sessions/a/swarm/dispatch'),
+      blocked,
+    );
+    await assert.rejects(runAcpSession({} as never, {} as never), blocked);
+    await assert.rejects(
+      runCliStreamSession({} as never, {} as never),
+      blocked,
+    );
+    await assert.rejects(
+      runNativeApiSession({} as never, {} as never, () => null),
+      blocked,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(readBenchmarkModelEvidence()),
+      /private text/,
+    );
+  } finally {
+    if (prior === undefined) delete process.env[BENCHMARK_MODEL_LOCK_ENV];
+    else process.env[BENCHMARK_MODEL_LOCK_ENV] = prior;
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('Pi attestation requires a completed assistant event with the exact model on the entire stream', () => {
+  const event = (
+    provider: string,
+    model: string,
+    stopReason = 'stop',
+  ): string =>
+    JSON.stringify({
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        provider,
+        model,
+        stopReason,
+        content: [{type: 'text', text: 'sensitive fixture output'}],
+      },
+    });
+  const good = event('opencode-go', 'deepseek-v4.1-flash');
+  const successful = {ok: true, timedOut: false, durationMs: 91};
+  assert.equal(recordBenchmarkPiResult(good, successful), 'ok');
+  assert.equal(recordBenchmarkPiResult('plain text', successful), 'unattested');
+  assert.equal(
+    recordBenchmarkPiResult(
+      event('opencode-go', 'deepseek-v4.1-flash', 'length'),
+      successful,
+    ),
+    'unattested',
+  );
+  assert.equal(
+    recordBenchmarkPiResult(
+      `${event('opencode-go', 'another')}\n${good}`,
+      successful,
+    ),
+    'model-mismatch',
+  );
+  assert.equal(
+    recordBenchmarkPiResult(good, {...successful, ok: false}),
+    'failed',
+  );
+  assert.equal(
+    recordBenchmarkPiResult('', {...successful, ok: false, timedOut: true}),
+    'timeout',
+  );
+  assert.doesNotMatch(
+    JSON.stringify(readBenchmarkModelEvidence()),
+    /sensitive fixture output/,
+  );
+});
+
+test(
+  'benchmark driver uses authenticated product REST, validates scoped edits and resumes one session over process restart',
+  {timeout: 180_000},
+  async () => {
+    const dir = mkdtempSync(
+      join(tmpdir(), 'forgeops-product-benchmark-fixture-'),
+    );
+    const exec = promisify(execFile);
+    const appData = join(dir, 'appdata');
+    const bin = join(appData, 'npm');
+    const output = join(dir, 'runs');
+    const input = join(dir, '需求.txt');
+    const isWindows = process.platform === 'win32';
+    try {
+      mkdirSync(bin, {recursive: true});
+      const shim = isWindows ? join(bin, 'fixture.cjs') : join(bin, 'pi');
+      writeFileSync(
+        shim,
+        `${isWindows ? '' : '#!/usr/bin/env node\n'}
+const args = process.argv.slice(2);
+const option = name => args[args.indexOf(name) + 1];
+if (!['--no-extensions', '--no-context-files', '--no-tools'].every(flag => args.includes(flag)) ||
+    option('--provider') !== 'opencode-go' || option('--model') !== 'deepseek-v4.1-flash') process.exit(10);
+const input = option('-p');
+if (input.includes('续问检查') && !input.includes('第一条隔离问题')) process.exit(11);
+const drift = input.includes('错误身份探针');
+const text = input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'}]) : '这是隔离夹具的回复。';
+process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assistant', provider: 'opencode-go', model: drift ? 'unexpected-fixture-model' : 'deepseek-v4.1-flash', stopReason: 'stop', content: [{type:'text',text}]}}) + '\\n');
+`,
+        {mode: 0o700},
+      );
+      if (isWindows)
+        writeFileSync(
+          join(bin, 'pi.cmd'),
+          '"node" "%dp0%\\fixture.cjs" %*\r\n',
+        );
+      const env = {
+        ...process.env,
+        APPDATA: appData,
+        LOCALAPPDATA: appData,
+        PATH: `${bin}${delimiter}${process.env['PATH'] ?? ''}`,
+      };
+      const script = resolve(
+        import.meta.dirname,
+        '../scripts/benchmark-product.mjs',
+      );
+      const invoke = async (
+        text: string,
+        flags: string[] = [],
+      ): Promise<string> => {
+        writeFileSync(input, text);
+        return (
+          await exec(
+            process.execPath,
+            [script, '--input', input, '--output-dir', output, ...flags],
+            {
+              env,
+              timeout: 60_000,
+              windowsHide: true,
+            },
+          )
+        ).stdout;
+      };
+      const readReports = (run: string): Record<string, unknown>[] =>
+        readdirSync(run)
+          .filter(name => name.startsWith('result-'))
+          .map(
+            name =>
+              JSON.parse(readFileSync(join(run, name), 'utf8')) as Record<
+                string,
+                unknown
+              >,
+          );
+
+      // The output directory can itself live beneath an existing Git project.
+      await exec('git', ['init', '-b', 'main'], {cwd: dir});
+      await exec(
+        'git',
+        [
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.invalid',
+          'commit',
+          '--allow-empty',
+          '-m',
+          'parent',
+        ],
+        {cwd: dir},
+      );
+      const parentHead = (
+        await exec('git', ['rev-parse', 'HEAD'], {cwd: dir})
+      ).stdout.trim();
+      assert.match(
+        await invoke('第一条隔离问题。', ['--export-reply']),
+        /基准运行通过/,
+      );
+      const runDir = join(output, readdirSync(output)[0]!);
+      const ownedRepo = join(runDir, 'repo');
+      const ownedRoot = (
+        await exec('git', ['rev-parse', '--show-toplevel'], {cwd: ownedRepo})
+      ).stdout.trim();
+      assert.equal(resolve(ownedRoot), resolve(ownedRepo));
+      await assert.rejects(
+        exec('git', ['cat-file', '-e', parentHead], {cwd: ownedRepo}),
+      );
+      const first = readReports(runDir)[0]!;
+      assert.equal(first['status'], 'passed');
+      assert.match(
+        readFileSync(join(runDir, String(first['replyFile'])), 'utf8'),
+        /夹具的回复/,
+      );
+      await invoke('续问检查。', ['--resume', runDir]);
+      await assert.rejects(invoke('错误身份探针。', ['--resume', runDir]));
+      const reports = readReports(runDir);
+      assert.equal(reports.length, 3);
+      assert.ok(
+        reports.every(report => report['sessionId'] === first['sessionId']),
+      );
+      const failed = reports.find(report => report['status'] === 'failed');
+      assert.ok(failed);
+      const evidence = readFileSync(
+        join(runDir, String(failed['modelEvidence'])),
+        'utf8',
+      );
+      assert.match(evidence, /model-mismatch/);
+      assert.match(evidence, /unexpected-fixture-model/);
+      assert.doesNotMatch(evidence, /错误身份探针|第一条隔离问题|夹具的回复/);
+
+      renameSync(
+        join(ownedRepo, '.git'),
+        join(ownedRepo, 'saved-git-metadata'),
+      );
+      await assert.rejects(
+        invoke('不得继承父仓。', [
+          '--resume',
+          runDir,
+          '--base-commit',
+          parentHead,
+        ]),
+      );
+      assert.equal(
+        (await exec('git', ['rev-parse', 'HEAD'], {cwd: dir})).stdout.trim(),
+        parentHead,
+      );
+      renameSync(
+        join(ownedRepo, 'saved-git-metadata'),
+        join(ownedRepo, '.git'),
+      );
+
+      await invoke('空仓实现。', [
+        '--mode',
+        'edit',
+        '--scope',
+        'README.md',
+        '--verify-command',
+        'git diff --check',
+      ]);
+      const editDir = readdirSync(output)
+        .map(name => join(output, name))
+        .find(path => path !== runDir)!;
+      const edit = readReports(editDir)[0]!;
+      assert.equal(edit['productStatus'], 'done');
+      const artifact = edit['artifact'] as {commit: string; files: string[]};
+      assert.deepEqual(artifact.files, ['README.md']);
+      assert.match(
+        (
+          await exec('git', ['show', `${artifact.commit}:README.md`], {
+            cwd: join(editDir, 'repo'),
+          })
+        ).stdout,
+        /隔离交付/,
+      );
+    } finally {
+      rmSync(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+    }
+  },
+);

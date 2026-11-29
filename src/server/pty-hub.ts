@@ -69,6 +69,17 @@ interface InternalPtySession {
 const MAX_SCROLLBACK_CHARS = 128_000;
 const OUTPUT_COALESCE_MS = 8;
 
+function flushTerminalOutput(entry: InternalPtySession): void {
+  if (entry.flushTimer) clearTimeout(entry.flushTimer);
+  entry.flushTimer = null;
+  if (!entry.pendingOut) return;
+  const payload = JSON.stringify({type: 'data', data: entry.pendingOut});
+  entry.pendingOut = '';
+  for (const ws of entry.clients) {
+    if (ws.readyState === ws.OPEN) ws.send(payload);
+  }
+}
+
 function spawnNativePty(
   ptyMod: NodePtyModule,
   file: string,
@@ -199,35 +210,26 @@ export class PtyTerminalHub {
     };
     this.sessions.set(id, entry);
 
-    const flushPending = (): void => {
-      entry.flushTimer = null;
-      if (!entry.pendingOut) return;
-      const batch = entry.pendingOut;
-      entry.pendingOut = '';
-      const payload = JSON.stringify({type: 'data', data: batch});
-      for (const ws of entry.clients) {
-        if (ws.readyState === ws.OPEN) {
-          ws.send(payload);
-        }
-      }
-    };
-
     proc.onData(chunk => {
+      const pid = proc.pid;
+      if (pid > 0 && pid !== entry.record.pid) {
+        entry.record = {...entry.record, pid};
+      }
       entry.scrollback += chunk;
       if (entry.scrollback.length > MAX_SCROLLBACK_CHARS) {
         entry.scrollback = entry.scrollback.slice(-MAX_SCROLLBACK_CHARS);
       }
       entry.pendingOut += chunk;
       if (!entry.flushTimer) {
-        entry.flushTimer = setTimeout(flushPending, OUTPUT_COALESCE_MS);
+        entry.flushTimer = setTimeout(
+          () => flushTerminalOutput(entry),
+          OUTPUT_COALESCE_MS,
+        );
       }
     });
 
     proc.onExit(({exitCode}) => {
-      if (entry.flushTimer) {
-        clearTimeout(entry.flushTimer);
-        flushPending();
-      }
+      flushTerminalOutput(entry);
       entry.record = {
         ...entry.record,
         status: 'exited',
@@ -283,6 +285,8 @@ export class PtyTerminalHub {
     }
 
     this.wss.handleUpgrade(req, socket, head, ws => {
+      // Flush to existing clients before the new client receives the same bytes in its replay.
+      flushTerminalOutput(entry);
       entry.clients.add(ws);
       if (entry.scrollback.length > 0) {
         ws.send(JSON.stringify({type: 'data', data: entry.scrollback}));

@@ -98,13 +98,18 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     });
     assert.equal(wb.embeddedEntities.length, 1);
 
-    // 4. Task dispatch
-    const dispatched = await engine1.dispatchTask(
-      distilled.tasks[0]!.id,
-      false,
+    // 4. A task with only a repository label still needs a project binding.
+    await assert.rejects(
+      engine1.dispatchTask(distilled.tasks[0]!.id, {
+        expectedRunId: null,
+        fileScope: ['src/service.ts'],
+      }),
+      /Select the task’s registered engineering project/,
     );
-    assert.equal(dispatched.dispatchStatus, 'completed');
-    assert.equal(dispatched.status, 'in_review');
+    assert.equal(
+      store1.suite.getTask(distilled.tasks[0]!.id)?.dispatchStatus,
+      'idle',
+    );
 
     // 5. Automation workflow trigger creates real side effects & run log
     const wfs = store1.suite.listWorkflows();

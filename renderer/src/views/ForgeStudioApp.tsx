@@ -2090,7 +2090,9 @@ export function ForgeStudioApp({
         readonly model?: string;
         readonly title?: string;
         readonly initialPrompt?: string;
-        readonly threadId?: string;
+        readonly cwd?: string;
+        readonly sessionId?: string | null;
+        readonly threadId?: string | null;
       },
     ): Promise<void> => {
       try {
@@ -2099,8 +2101,9 @@ export function ForgeStudioApp({
           model: opts?.model,
           title: opts?.title ?? `${cliId}`,
           initialPrompt: opts?.initialPrompt,
-          cwd: detail?.session.workspacePath,
-          sessionId: activeSessionId,
+          cwd: opts?.cwd ?? detail?.session.workspacePath,
+          sessionId:
+            opts?.sessionId !== undefined ? opts.sessionId : activeSessionId,
           threadId: opts?.threadId ?? null,
         });
         const newTab: CenterWorkspaceTab = {
@@ -2148,9 +2151,25 @@ export function ForgeStudioApp({
       void handleLaunchCliTerminal(oldTerm.cliId, {
         model: oldTerm.model || undefined,
         title: oldTerm.title,
+        cwd: oldTerm.cwd,
+        sessionId: oldTerm.sessionId,
+        threadId: oldTerm.threadId,
       });
     },
     [handleCloseCenterTab, handleLaunchCliTerminal],
+  );
+
+  const handleTerminalExit = useCallback(
+    (terminalId: string, exitCode: number) => {
+      setOpenTabs(tabs =>
+        tabs.map(tab =>
+          tab.kind === 'terminal' && tab.id === terminalId
+            ? {...tab, terminal: {...tab.terminal, status: 'exited', exitCode}}
+            : tab,
+        ),
+      );
+    },
+    [],
   );
 
   const availableCliCount = detectedClis.filter(c => c.available).length;
@@ -2276,14 +2295,25 @@ export function ForgeStudioApp({
 
       <main className="mpw-center-col">
         <Suspense fallback={null}>
-          {activeNav === 'chat' && activeTerminalTab ? (
-            <NativePtyTerminalView
-              terminal={activeTerminalTab}
-              language={language}
-              onCloseTerminal={handleCloseCenterTab}
-              onRestartTerminal={handleRestartTerminal}
-            />
-          ) : activeNav === 'chat' ? (
+          {openTabs.map(tab =>
+            tab.kind === 'terminal' ? (
+              <NativePtyTerminalView
+                key={tab.id}
+                terminal={tab.terminal}
+                active={
+                  activeNav === 'chat' && activeTerminalTab?.id === tab.id
+                }
+                language={language}
+                onCloseTerminal={handleCloseCenterTab}
+                onTerminalExit={handleTerminalExit}
+                onRestartTerminal={handleRestartTerminal}
+              />
+            ) : null,
+          )}
+        </Suspense>
+        <Suspense fallback={null}>
+          {activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
+            'chat' ? (
             <MasterChatPane
               session={detail?.session ?? null}
               specRevision={detail?.specIR.revision ?? 0}

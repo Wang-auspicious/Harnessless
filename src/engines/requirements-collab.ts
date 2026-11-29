@@ -17,6 +17,10 @@ import {
   parseBotDelegation,
 } from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+} from './benchmark-model-lock.ts';
 import type {
   AgentPersonaRecord,
   BoardEdge,
@@ -2387,6 +2391,15 @@ export class RequirementsCollabEngine {
         : channels[0]!.id;
 
     const trimmed = input.content.trim();
+    const benchmarkLocked = benchmarkModelLocked();
+    const delegation = !input.parentPostId ? parseBotDelegation(trimmed) : null;
+    if (
+      benchmarkLocked &&
+      (delegation?.kind === 'analysis' ||
+        (trimmed.startsWith('/') && delegation?.kind !== 'write'))
+    ) {
+      blockBenchmarkModelRoute('rest');
+    }
     if (!trimmed && (!input.attachments || input.attachments.length === 0)) {
       throw new ForgeError(
         'VALIDATION_ERROR',
@@ -2413,7 +2426,11 @@ export class RequirementsCollabEngine {
       attachments: input.attachments ?? [],
     });
 
-    if (!input.attachments?.length && isWorkspaceProjectQuery(trimmed)) {
+    if (
+      !benchmarkLocked &&
+      !input.attachments?.length &&
+      isWorkspaceProjectQuery(trimmed)
+    ) {
       const command = isWorkspaceProjectsCommand(trimmed);
       const language =
         input.language ??
@@ -2444,7 +2461,6 @@ export class RequirementsCollabEngine {
       };
     }
 
-    const delegation = !input.parentPostId ? parseBotDelegation(trimmed) : null;
     if (delegation) {
       const spawnedCount = await this.delegate({
         session,
@@ -2498,14 +2514,18 @@ export class RequirementsCollabEngine {
     );
 
     const isDeterministicMode =
-      input.allowCli === false ||
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
-      Boolean(process.env['NODE_TEST_CONTEXT']) ||
-      process.argv.includes('--test');
+      !benchmarkLocked &&
+      (input.allowCli === false ||
+        process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+        Boolean(process.env['NODE_TEST_CONTEXT']) ||
+        process.argv.includes('--test'));
 
     const coordinatorAgent = agents.find(a => a.handle === 'coordinator');
-    const targets: AgentPersonaRecord[] =
-      matchedAgents.length > 0
+    const targets: AgentPersonaRecord[] = benchmarkLocked
+      ? coordinatorAgent
+        ? [coordinatorAgent]
+        : []
+      : matchedAgents.length > 0
         ? matchedAgents
         : !isDeterministicMode &&
             coordinatorAgent &&
@@ -3040,12 +3060,13 @@ export class RequirementsCollabEngine {
 
       const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';
       const liveRequested =
-        allowCli ??
-        !(
-          process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
-          process.env['NODE_TEST_CONTEXT'] ||
-          process.argv.includes('--test')
-        );
+        benchmarkModelLocked() ||
+        (allowCli ??
+          !(
+            process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+            process.env['NODE_TEST_CONTEXT'] ||
+            process.argv.includes('--test')
+          ));
       if (liveRequested && (!isLiveResponse || !inv.text?.trim())) {
         this.store.atomic(() => {
           this.insertPost({

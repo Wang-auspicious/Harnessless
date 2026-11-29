@@ -64,72 +64,86 @@ async function callMcp(
 }
 
 describe('Native Multi-Agent Kernels, CollabBus & MCP Collaboration', () => {
-  it('resolves and probes installed native CLIs (claude, codex, gemini) with bounded timeout', async () => {
-    const runner = new SandboxProcessRunner();
+  it('probes known CLI versions within the requested budget and distinguishes missing, failed, and timed out probes', async () => {
+    const calls: ProcessRunOptions[] = [];
+    const outcomes: Record<string, ProcessRunResult> = {
+      claude: {
+        exitCode: 0,
+        stdout: 'Claude Code 2.1.0\n',
+        stderr: '',
+        timedOut: false,
+        durationMs: 80,
+      },
+      codex: {
+        exitCode: 1,
+        stdout: '',
+        stderr: 'Local executable is not runnable',
+        timedOut: false,
+        durationMs: 30,
+      },
+      gemini: {
+        exitCode: 124,
+        stdout: '',
+        stderr: '',
+        timedOut: true,
+        durationMs: 5_000,
+      },
+    };
+    const runner: ISandboxProcessRunner = {
+      resolveExecutable: command =>
+        outcomes[command] ? '/fixture/' + command : null,
+      run: async options => {
+        calls.push(options);
+        return outcomes[options.executable]!;
+      },
+      runCommandString: async () => {
+        throw new Error(
+          'Kernel probes must invoke the resolved command directly',
+        );
+      },
+    };
     const manifests = listAllKernelManifests();
-
-    assert.ok(manifests.some(m => m.id === 'claude-code'));
-    assert.ok(manifests.some(m => m.id === 'codex'));
-    assert.ok(manifests.some(m => m.id === 'gemini-cli'));
-    assert.ok(manifests.some(m => m.id === 'native-api'));
+    assert.ok(manifests.some(manifest => manifest.id === 'native-api'));
     assert.equal(GEMINI_CLI_MANIFEST.command, 'gemini');
     assert.equal(GEMINI_CLI_MANIFEST.jsonlParser, 'generic-jsonl');
 
-    // Direct runner resolution & --version probe for each locally installed CLI
-    for (const cmd of ['claude', 'codex', 'gemini']) {
-      const resolved = runner.resolveExecutable(cmd);
-      assert.ok(
-        resolved,
-        `Expected "${cmd}" to resolve on PATH on this Windows host`,
-      );
-      assert.ok(
-        !/\.ps1$/i.test(resolved),
-        `Expected "${cmd}" resolution not to select PowerShell .ps1 shim: ${resolved}`,
-      );
-      const probe = await runner.run({
-        executable: cmd,
-        args: ['--version'],
-        cwd: process.cwd(),
-        timeoutMs: 5_000,
-      });
-      assert.equal(
-        probe.timedOut,
-        false,
-        `Expected "${cmd} --version" not to time out`,
-      );
-      assert.equal(
-        probe.exitCode,
-        0,
-        `Expected "${cmd} --version" exitCode 0, got ${probe.exitCode} (stderr: ${probe.stderr})`,
-      );
-      assert.ok(
-        `${probe.stdout}${probe.stderr}`.trim().length > 0,
-        `Expected non-empty version output for "${cmd}"`,
-      );
-    }
-
-    const startedAt = Date.now();
     const statuses = await probeNativeKernels(runner, undefined, 5_000);
-    const elapsedMs = Date.now() - startedAt;
-
-    assert.ok(
-      elapsedMs < 15_000,
-      `Expected parallel kernel probe to stay bounded (took ${elapsedMs}ms)`,
-    );
-
-    const byId = new Map(statuses.map(s => [s.id, s]));
-    for (const id of ['claude-code', 'codex', 'gemini-cli', 'native-api']) {
-      const st = byId.get(id);
-      assert.ok(st, `Expected kernel status entry for "${id}"`);
-      assert.equal(
-        st.available,
-        true,
-        `Expected kernel "${id}" available=true, got detail: ${st.statusDetail}`,
-      );
-      assert.ok(st.resolvedPath, `Expected resolvedPath for "${id}"`);
-      assert.ok(st.version, `Expected version for "${id}"`);
-      assert.ok(st.recommendedFor.length > 0);
+    const byId = new Map(statuses.map(status => [status.id, status]));
+    assert.deepEqual(calls.map(call => call.executable).sort(), [
+      'claude',
+      'codex',
+      'gemini',
+    ]);
+    for (const call of calls) {
+      assert.deepEqual(call.args, ['--version']);
+      assert.equal(call.timeoutMs, 5_000);
     }
+    assert.equal(byId.get('claude-code')?.available, true);
+    assert.match(byId.get('claude-code')?.version ?? '', /2[.]1[.]0/);
+    assert.equal(byId.get('codex')?.available, false);
+    assert.equal(byId.get('codex')?.resolvedPath, '/fixture/codex');
+    assert.equal(byId.get('codex')?.version, null);
+    assert.match(byId.get('codex')?.statusDetail ?? '', /exited with code 1/);
+    assert.equal(byId.get('gemini-cli')?.available, false);
+    assert.equal(byId.get('gemini-cli')?.resolvedPath, '/fixture/gemini');
+    assert.match(
+      byId.get('gemini-cli')?.statusDetail ?? '',
+      /timed out after 5000ms/,
+    );
+    assert.equal(byId.get('native-api')?.available, true);
+    assert.equal(byId.get('native-api')?.version, 'builtin');
+    const withMissingGemini = await probeNativeKernels({
+      ...runner,
+      resolveExecutable: command =>
+        command === 'gemini' ? null : runner.resolveExecutable(command),
+    });
+    const missing = withMissingGemini.find(
+      status => status.id === 'gemini-cli',
+    );
+    assert.equal(missing?.available, false);
+    assert.equal(missing?.resolvedPath, null);
+    assert.match(missing?.statusDetail ?? '', /not found on PATH/);
+    assert.ok(calls.slice(3).every(call => call.timeoutMs === 8_000));
   });
 
   it('enforces Buzz/Ankole audience-intersection gates on CollabBus queries and subscriptions', () => {

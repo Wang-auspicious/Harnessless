@@ -9,8 +9,10 @@ import {t, type StudioLang} from './studioLocale.ts';
 
 export interface NativePtyTerminalViewProps {
   readonly terminal: PtyTerminalRecord;
+  readonly active: boolean;
   readonly language: StudioLang;
   readonly onCloseTerminal: (terminalId: string) => void;
+  readonly onTerminalExit: (terminalId: string, exitCode: number) => void;
   readonly onRestartTerminal?: (terminal: PtyTerminalRecord) => void;
 }
 
@@ -28,11 +30,15 @@ const RESIZE_DEBOUNCE_MS = 50;
  */
 export function NativePtyTerminalView({
   terminal,
+  active,
   language,
   onCloseTerminal,
+  onTerminalExit,
   onRestartTerminal,
 }: NativePtyTerminalViewProps): ReactElement {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const activeRef = useRef(active);
+  const activateRef = useRef<(() => void) | null>(null);
   const initialStatusRef = useRef(terminal.status);
   const initialExitCodeRef = useRef(terminal.exitCode);
   const [connState, setConnState] = useState<'connecting' | 'live' | 'exited'>(
@@ -42,6 +48,7 @@ export function NativePtyTerminalView({
 
   initialStatusRef.current = terminal.status;
   initialExitCodeRef.current = terminal.exitCode;
+  activeRef.current = active;
 
   useEffect(() => {
     const container = hostRef.current;
@@ -117,8 +124,8 @@ export function NativePtyTerminalView({
     const wsUrl = buildPtyWsUrl(terminal.id);
     const ws = new WebSocket(wsUrl);
 
-    const fitAndNotify = (force = false): void => {
-      if (disposed) return;
+    const fitAndNotify = (): void => {
+      if (disposed || !activeRef.current) return;
       try {
         if (container.clientWidth < 32 || container.clientHeight < 32) {
           return;
@@ -127,7 +134,7 @@ export function NativePtyTerminalView({
         const {cols, rows} = xterm;
         if (
           ws.readyState === WebSocket.OPEN &&
-          (force || cols !== lastCols || rows !== lastRows)
+          (cols !== lastCols || rows !== lastRows)
         ) {
           lastCols = cols;
           lastRows = rows;
@@ -138,21 +145,27 @@ export function NativePtyTerminalView({
       }
     };
 
+    const activate = (): void => {
+      if (!activeRef.current || disposed) return;
+      fitAndNotify();
+      if (ws.readyState === WebSocket.OPEN) xterm.focus();
+    };
+    activateRef.current = activate;
+
     const scheduleResize = (): void => {
       if (resizeTimer !== null) {
         window.clearTimeout(resizeTimer);
       }
       resizeTimer = window.setTimeout(() => {
         resizeTimer = null;
-        fitAndNotify(false);
+        fitAndNotify();
       }, RESIZE_DEBOUNCE_MS);
     };
 
     ws.addEventListener('open', () => {
       if (disposed) return;
       setConnState('live');
-      fitAndNotify(true);
-      xterm.focus();
+      activate();
     });
 
     ws.addEventListener('message', ev => {
@@ -171,9 +184,11 @@ export function NativePtyTerminalView({
             flushWrites();
           }
           setConnState('exited');
-          setExitCode(typeof msg.exitCode === 'number' ? msg.exitCode : 0);
+          const code = typeof msg.exitCode === 'number' ? msg.exitCode : 0;
+          setExitCode(code);
+          onTerminalExit(terminal.id, code);
           xterm.writeln(
-            `\r\n\x1b[90m[process exited with code ${msg.exitCode ?? 0}]\x1b[0m`,
+            `\r\n\x1b[90m[process exited with code ${code}]\x1b[0m`,
           );
         }
       } catch {
@@ -197,12 +212,11 @@ export function NativePtyTerminalView({
     });
     ro.observe(container);
 
-    const initFitRaf = window.requestAnimationFrame(() => {
-      fitAndNotify(true);
-    });
+    const initFitRaf = window.requestAnimationFrame(fitAndNotify);
 
     return () => {
       disposed = true;
+      activateRef.current = null;
       window.cancelAnimationFrame(initFitRaf);
       if (writeRafId !== null) {
         window.cancelAnimationFrame(writeRafId);
@@ -219,11 +233,16 @@ export function NativePtyTerminalView({
       }
       xterm.dispose();
     };
-  }, [terminal.id]);
+  }, [terminal.id, onTerminalExit]);
+
+  useEffect(() => {
+    if (active) activateRef.current?.();
+  }, [active]);
 
   return (
     <section
       className="hrd-term-island"
+      hidden={!active}
       data-testid="hrd-native-pty-terminal"
       data-terminal-id={terminal.id}
       data-cli-id={terminal.cliId}

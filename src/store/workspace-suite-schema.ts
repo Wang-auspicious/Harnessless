@@ -111,6 +111,8 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       due_label TEXT NOT NULL DEFAULT 'This week',
       dispatch_status TEXT NOT NULL DEFAULT 'idle',
       dispatch_output TEXT NOT NULL DEFAULT '',
+      dispatch_run_id TEXT,
+      dispatch_run_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -231,5 +233,16 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
   const meetingColumns = db.prepare('PRAGMA table_info(v4_meetings)').all();
   if (!meetingColumns.some(column => column['name'] === 'linked_adr_note_id')) {
     db.exec('ALTER TABLE v4_meetings ADD COLUMN linked_adr_note_id TEXT');
+  }
+  const taskColumns = db
+    .prepare('PRAGMA table_info(v4_engineering_tasks)')
+    .all();
+  if (!taskColumns.some(column => column['name'] === 'dispatch_run_id')) {
+    db.exec('ALTER TABLE v4_engineering_tasks ADD COLUMN dispatch_run_id TEXT');
+  }
+  if (!taskColumns.some(column => column['name'] === 'dispatch_run_json')) {
+    db.exec(
+      'ALTER TABLE v4_engineering_tasks ADD COLUMN dispatch_run_json TEXT',
+    );
   }
 }

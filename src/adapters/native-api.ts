@@ -10,6 +10,10 @@ import {
 } from 'node:fs';
 import {dirname, relative} from 'node:path';
 import {isFileInsideScope, normalizeRepoPath} from '../core/glob-scope.ts';
+import {
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+} from '../engines/benchmark-model-lock.ts';
 import type {IGitWorktreeManager} from '../sandbox/contracts.ts';
 import type {
   AgentInvocationRequest,
@@ -385,6 +389,7 @@ export async function runNativeApiSession(
   worktrees: IGitWorktreeManager,
   lookupProvider: ProviderSecretLookup,
 ): Promise<AgentInvocationResult> {
+  if (benchmarkModelLocked()) blockBenchmarkModelRoute('legacy-adapter');
   const startedAt = Date.now();
   const provider = resolveProviderConfig(req, lookupProvider);
   const modelId = req.model || req.adapter.defaultModel;

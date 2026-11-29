@@ -14,6 +14,8 @@ import type {
   DashboardWidgetConfig,
   DocumentFormat,
   EngineeringTaskPriority,
+  EngineeringTaskDispatchRun,
+  EngineeringTaskDispatchStatus,
   EngineeringTaskRecord,
   EngineeringTaskStatus,
   InboxCategory,
@@ -1817,6 +1819,25 @@ export class WorkspaceSuiteRepository {
   /* --------------------------- Engineering Tasks -------------------------- */
 
   private mapTask(r: Row): EngineeringTaskRecord {
+    const dispatchRun = parseJson<EngineeringTaskDispatchRun | null>(
+      optStr(r, 'dispatch_run_json'),
+      null,
+    );
+    const storedStatus = str(r, 'dispatch_status');
+    let dispatchStatus: EngineeringTaskDispatchStatus = 'idle';
+    if (
+      storedStatus === 'queued' ||
+      storedStatus === 'running' ||
+      storedStatus === 'failed' ||
+      storedStatus === 'verified'
+    ) {
+      dispatchStatus =
+        dispatchRun && (storedStatus !== 'verified' || dispatchRun.artifact)
+          ? storedStatus
+          : 'historical_unverified';
+    } else if (storedStatus !== 'idle') {
+      dispatchStatus = 'historical_unverified';
+    }
     return {
       id: str(r, 'id'),
       sessionId: optStr(r, 'session_id'),
@@ -1834,11 +1855,12 @@ export class WorkspaceSuiteRepository {
       linkedEntityLabel: str(r, 'linked_entity_label'),
       repoLabel: str(r, 'repo_label'),
       dueLabel: str(r, 'due_label'),
-      dispatchStatus: str(
-        r,
-        'dispatch_status',
-      ) as EngineeringTaskRecord['dispatchStatus'],
-      dispatchOutput: str(r, 'dispatch_output'),
+      dispatchStatus,
+      dispatchOutput:
+        dispatchStatus === 'historical_unverified'
+          ? ''
+          : str(r, 'dispatch_output'),
+      dispatchRun,
       createdAt: str(r, 'created_at'),
       updatedAt: str(r, 'updated_at'),
     };
@@ -1915,8 +1937,6 @@ export class WorkspaceSuiteRepository {
       assigneeName: string;
       assigneeVendor: VendorBrandId;
       dueLabel: string;
-      dispatchStatus: EngineeringTaskRecord['dispatchStatus'];
-      dispatchOutput: string;
     }>,
   ): EngineeringTaskRecord | null {
     const existing = this.getTask(id);
@@ -1926,7 +1946,7 @@ export class WorkspaceSuiteRepository {
       .prepare(
         `UPDATE v4_engineering_tasks
          SET title = ?, description = ?, status = ?, priority = ?, assignee_name = ?,
-             assignee_vendor = ?, due_label = ?, dispatch_status = ?, dispatch_output = ?, updated_at = ?
+             assignee_vendor = ?, due_label = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -1937,17 +1957,86 @@ export class WorkspaceSuiteRepository {
         patch.assigneeName ?? existing.assigneeName,
         patch.assigneeVendor ?? existing.assigneeVendor,
         patch.dueLabel ?? existing.dueLabel,
-        patch.dispatchStatus ?? existing.dispatchStatus,
-        patch.dispatchOutput ?? existing.dispatchOutput,
         now,
         id,
       );
     return this.getTask(id);
   }
 
+  claimTaskDispatch(
+    id: string,
+    expectedRunId: string | null,
+    run: EngineeringTaskDispatchRun,
+  ): boolean {
+    const result = this.ctx.db
+      .prepare(
+        `UPDATE v4_engineering_tasks
+       SET session_id = ?, dispatch_status = 'queued', dispatch_output = '',
+           dispatch_run_id = ?, dispatch_run_json = ?, updated_at = ?
+       WHERE id = ? AND dispatch_run_id IS ?
+         AND (session_id IS NULL OR session_id = ?)
+         AND (dispatch_run_id IS NULL OR dispatch_status NOT IN ('queued', 'running', 'verified'))`,
+      )
+      .run(
+        run.sessionId,
+        run.id,
+        JSON.stringify(run),
+        run.createdAt,
+        id,
+        expectedRunId,
+        run.sessionId,
+      );
+    return Number(result.changes) === 1;
+  }
+
+  advanceTaskDispatch(
+    id: string,
+    run: EngineeringTaskDispatchRun,
+    status: 'running' | 'verified' | 'failed',
+    output = '',
+  ): boolean {
+    const result = this.ctx.db
+      .prepare(
+        `UPDATE v4_engineering_tasks SET dispatch_status = ?, dispatch_output = ?,
+         dispatch_run_json = ?, updated_at = ?,
+         status = CASE WHEN ? = 'verified' AND status = 'open' THEN 'in_review' ELSE status END
+       WHERE id = ? AND dispatch_run_id = ? AND (
+         (dispatch_status = 'queued' AND ? IN ('running', 'failed')) OR
+         (dispatch_status = 'running' AND ? IN ('running', 'verified', 'failed'))
+       )`,
+      )
+      .run(
+        status,
+        output,
+        JSON.stringify(run),
+        this.nowIso(),
+        status,
+        id,
+        run.id,
+        status,
+        status,
+      );
+    return Number(result.changes) === 1;
+  }
+
+  recoverInterruptedTaskDispatches(): void {
+    const now = this.nowIso();
+    this.ctx.db
+      .prepare(
+        `UPDATE v4_engineering_tasks SET dispatch_status = 'failed',
+         dispatch_output = '运行因应用重启而中断，可重新派工。 / The application restarted during dispatch. Retry the task.',
+         dispatch_run_json = json_set(dispatch_run_json, '$.finishedAt', ?), updated_at = ?
+       WHERE dispatch_run_id IS NOT NULL AND dispatch_status IN ('queued', 'running')`,
+      )
+      .run(now, now);
+  }
+
   deleteTask(id: string): boolean {
     const res = this.ctx.db
-      .prepare('DELETE FROM v4_engineering_tasks WHERE id = ?')
+      .prepare(
+        `DELETE FROM v4_engineering_tasks WHERE id = ?
+        AND (dispatch_run_id IS NULL OR dispatch_status NOT IN ('queued', 'running'))`,
+      )
       .run(id);
     return Number(res.changes) > 0;
   }

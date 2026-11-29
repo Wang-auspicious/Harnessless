@@ -330,6 +330,7 @@ export function TitleBar({
               data-testid={`hrd-tab-${tab.kind}-${tab.id}`}
               onClick={() => onSelectCenterTab?.(tab.id)}
               onKeyDown={e => {
+                if (e.target !== e.currentTarget) return;
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   onSelectCenterTab?.(tab.id);

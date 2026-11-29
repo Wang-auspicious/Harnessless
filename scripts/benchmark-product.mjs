@@ -1,0 +1,342 @@
+import {execFile} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
+import {join, relative, resolve} from 'node:path';
+import process from 'node:process';
+import {parseArgs, promisify} from 'node:util';
+import {
+  BENCHMARK_MODEL_LOCK_ENV,
+  BENCHMARK_MODEL_LOCK_VALUE,
+  BENCHMARK_PI_MODEL,
+  readBenchmarkModelEvidence,
+} from '../src/engines/benchmark-model-lock.ts';
+import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
+import {ForgeRuntime} from '../src/server/runtime.ts';
+
+const {AbortSignal, fetch} = globalThis;
+const exec = promisify(execFile);
+class RunError extends Error {}
+const {values} = parseArgs({
+  options: {
+    help: {type: 'boolean'},
+    input: {type: 'string'},
+    mode: {type: 'string', default: 'chat'},
+    repo: {type: 'string'},
+    'output-dir': {type: 'string', default: 'benchmark-runs'},
+    resume: {type: 'string'},
+    scope: {type: 'string'},
+    'verify-command': {type: 'string'},
+    'base-commit': {type: 'string'},
+    'export-reply': {type: 'boolean'},
+  },
+});
+
+if (values.help) {
+  process.stdout
+    .write(`用法：node scripts/benchmark-product.mjs --input 需求.md [选项]
+  --mode chat|edit          默认 chat。edit 通过产品中的限定文件派工执行。
+  --repo 本地仓库           复制该 Git 仓库的已提交内容。留空则创建空仓。
+  --output-dir 输出目录     新一轮数据保存在该目录的独立子目录下。
+  --resume 已有运行目录      复用该轮的工作区、数据库与会话，再发送一条消息。
+  --scope 文件A,文件B        edit 所允许的相对文件路径，最多 4 个。
+  --verify-command 命令      新建 edit 空仓时必填，也可覆盖已有仓的自动探测。
+  --base-commit SHA         仅用于续跑。将隔离仓切至已产生的候选提交。
+  --export-reply            另存产品回复文本。模型证据文件始终只含元数据。
+`);
+} else {
+  await run().catch(error => {
+    process.stderr.write(
+      `${error instanceof RunError ? error.message : '基准运行未完成。'}\n`,
+    );
+    process.exitCode = 1;
+  });
+}
+
+async function writeJson(file, content) {
+  await writeFile(file, `${JSON.stringify(content, null, 2)}\n`, {mode: 0o600});
+}
+
+async function git(cwd, args) {
+  try {
+    return (
+      await exec('git', args, {cwd, timeout: 120000, windowsHide: true})
+    ).stdout.trim();
+  } catch {
+    throw new RunError('隔离 Git 仓库操作失败。');
+  }
+}
+
+async function requireOwnedRepo(repo) {
+  const [top, common] = await Promise.all([
+    git(repo, ['rev-parse', '--show-toplevel']),
+    git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+  ]);
+  const root = await realpath(repo);
+  if (
+    relative(root, await realpath(top)) ||
+    relative(join(root, '.git'), await realpath(common))
+  ) {
+    throw new RunError(
+      '候选目录没有独立的 Git 根与对象库，已停止；请重新创建这轮基准。',
+    );
+  }
+}
+
+function readSession(detail) {
+  if (!detail.session?.id || !detail.channels?.[0]?.id) {
+    throw new RunError('产品未返回可用的工程会话和频道。');
+  }
+  return {sessionId: detail.session.id, channelId: detail.channels[0].id};
+}
+
+async function run() {
+  if (!values.input || !['chat', 'edit'].includes(values.mode)) {
+    throw new RunError('请指定 --input 和有效的 --mode。');
+  }
+  if (values.resume && values.repo) {
+    throw new RunError('续跑使用该轮已配置的仓库。');
+  }
+  if (values['verify-command'] && values['verify-command'].length > 512) {
+    throw new RunError('验证命令不得超过 512 字符。');
+  }
+  if (
+    values['base-commit'] &&
+    (!values.resume || !/^[a-f0-9]{40,64}$/i.test(values['base-commit']))
+  ) {
+    throw new RunError('--base-commit 仅接受续跑时的完整 Git 提交 SHA。');
+  }
+  const scope = (values.scope ?? '').split(',').map(path => path.trim());
+  if (values.mode === 'edit' && !validFileScope(scope)) {
+    throw new RunError('限定修改需要 1–4 个有效、互不重复的仓库相对路径。');
+  }
+  if (
+    values.mode === 'edit' &&
+    !values.resume &&
+    !values.repo &&
+    !values['verify-command']?.trim()
+  ) {
+    throw new RunError('空仓限定修改需要 --verify-command。');
+  }
+  const input = (await readFile(resolve(values.input), 'utf8')).trim();
+  const content =
+    values.mode === 'edit'
+      ? `/delegate-edit ${scope.join(',')} -- ${input}`
+      : input;
+  if (
+    !input ||
+    content.length > 8000 ||
+    (values.mode === 'chat' && /^\s*(?:@coordinator\s+)?\//i.test(input))
+  ) {
+    throw new RunError(
+      '需求文件须为非空文本，发送内容不得超过 8000 字符。对话模式只接受普通消息。',
+    );
+  }
+
+  const outputRoot = resolve(values['output-dir']);
+  if (!values.resume) await mkdir(outputRoot, {recursive: true, mode: 0o700});
+  const runDir = await realpath(
+    values.resume
+      ? resolve(values.resume)
+      : await mkdtemp(join(outputRoot, 'run-')),
+  );
+  const repo = join(runDir, 'repo');
+  const dataDir = join(runDir, 'data');
+  const sessionFile = join(runDir, 'run.json');
+  let session;
+  if (values.resume) {
+    session = JSON.parse(await readFile(sessionFile, 'utf8'));
+    if (
+      session.modelLock !== BENCHMARK_MODEL_LOCK_VALUE ||
+      !/^v4s-[a-z0-9-]+$/i.test(session.sessionId ?? '') ||
+      typeof session.channelId !== 'string' ||
+      (await realpath(repo)) !== repo ||
+      (await realpath(dataDir)) !== dataDir
+    ) {
+      throw new RunError('指定目录缺少有效的基准运行信息。');
+    }
+  }
+  const attemptId = randomUUID();
+  const reportPath = join(runDir, `result-${attemptId}.json`);
+  const evidencePath = join(runDir, `models-${attemptId}.jsonl`);
+  const report = {
+    mode: values.mode,
+    language: 'zh-CN',
+    modelLock: BENCHMARK_MODEL_LOCK_VALUE,
+    startedAt: new Date().toISOString(),
+    status: 'running',
+    modelEvidence: `models-${attemptId}.jsonl`,
+  };
+  let runtime;
+  await writeJson(reportPath, report);
+  process.stdout.write(`运行目录 ${runDir}\n结果文件 ${reportPath}\n`);
+  try {
+    if (!session && values.repo) {
+      await git(runDir, [
+        'clone',
+        '--no-local',
+        '--',
+        resolve(values.repo),
+        repo,
+      ]);
+    } else if (!session) {
+      await mkdir(repo, {mode: 0o700});
+      await git(repo, ['init', '-b', 'main']);
+    }
+    await requireOwnedRepo(repo);
+    if (values['base-commit']) {
+      if (await git(repo, ['status', '--porcelain']))
+        throw new RunError('隔离仓中有未提交的改动，无法切换基准。');
+      await git(repo, ['checkout', '--detach', values['base-commit']]);
+    }
+
+    process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
+    runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    await runtime.start();
+    const request = async (path, body) => {
+      const response = await fetch(`${runtime.httpServer.apiBaseUrl}${path}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: {
+          Authorization: `Bearer ${runtime.httpServer.sessionToken}`,
+          'Content-Type': 'application/json',
+          'X-Forge-Language': 'zh-CN',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(360000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new RunError(`产品接口返回 HTTP ${response.status}。`);
+      }
+      return response.json();
+    };
+
+    if (!session) {
+      if (values['verify-command']) {
+        const hub = await request('/api/hubs', {
+          name: '隔离基准',
+          rootPath: repo,
+          permissionTier: 'supervised',
+        });
+        await request('/api/repositories', {
+          hubId: hub.id,
+          name: '隔离工作区',
+          tier: 'service',
+          localPath: repo,
+          boundedContext: 'benchmark',
+          verifyCommand: values['verify-command'],
+        });
+      }
+      session = readSession(
+        await request('/api/v4/onboard-folder', {
+          folderPath: repo,
+          title: '隔离工程基准',
+          mode: 'solo',
+          language: 'zh-CN',
+        }),
+      );
+      await writeJson(sessionFile, {
+        ...session,
+        modelLock: BENCHMARK_MODEL_LOCK_VALUE,
+      });
+    }
+    const sessionPath = `/api/v4/sessions/${encodeURIComponent(session.sessionId)}`;
+    const detailBefore = await request(sessionPath);
+    if ((await realpath(detailBefore.session.workspacePath)) !== repo)
+      throw new RunError('产品会话与隔离仓库不匹配。');
+    const bound = runtime.store.getRepository(
+      runtime.store.v4.getSessionOrThrow(session.sessionId).repoId,
+    );
+    if (!bound || relative(repo, await realpath(bound.localPath))) {
+      throw new RunError('会话与候选 Git 仓库不一致。');
+    }
+    if (
+      values['verify-command'] &&
+      bound.verifyCommand !== values['verify-command'].trim()
+    ) {
+      throw new RunError(
+        '调用者指定的验证命令与已登记命令不一致，请创建新的隔离轮次。',
+      );
+    }
+    report.verifyCommand = bound.verifyCommand;
+    report.baseCommit = await git(repo, ['rev-parse', 'HEAD']);
+    report.sessionId = session.sessionId;
+    const posted = await request(`${sessionPath}/collab/posts`, {
+      channelId: session.channelId,
+      content,
+      language: 'zh-CN',
+    });
+    report.postId = posted.post.id;
+    const priorPosts = new Set((detailBefore.posts ?? []).map(post => post.id));
+    const reply = posted.detail.posts?.findLast(
+      post =>
+        !priorPosts.has(post.id) &&
+        post.authorKind === 'agent' &&
+        post.modelLabel === `pi · ${BENCHMARK_PI_MODEL}`,
+    );
+    if (values.mode === 'edit') {
+      const swarm = await request(`${sessionPath}/swarm`);
+      const thread = swarm.threads.find(
+        item => item.sourcePostId === posted.post.id,
+      );
+      report.threadId = thread?.threadId ?? null;
+      report.productStatus = thread?.status ?? 'missing';
+      if (thread?.status !== 'done')
+        throw new RunError('限定修改未通过产品验证。请查看保存的工作线程。');
+      const verified = await git(repo, [
+        'for-each-ref',
+        '--format=%(refname:short) %(objectname)',
+        `refs/heads/forgeops/${thread.threadId}*`,
+      ]);
+      const [branch, commit] = verified.split(' ');
+      if (!branch || !/^[a-f0-9]{40,64}$/i.test(commit ?? ''))
+        throw new RunError('产品未留下可验证的 Git 提交。');
+      report.artifact = {
+        branch,
+        commit,
+        files: (
+          await git(repo, [
+            'diff-tree',
+            '--no-commit-id',
+            '--name-only',
+            '-r',
+            commit,
+          ])
+        )
+          .split(/\r?\n/)
+          .filter(Boolean),
+      };
+    }
+    const calls = readBenchmarkModelEvidence();
+    if (!reply || calls.length !== 1 || calls[0].outcome !== 'ok') {
+      report.productStatus ??= 'no-attested-reply';
+      throw new RunError('产品未产生一次可验证的锁定模型回复。');
+    }
+    report.replyId = reply.id;
+    if (values['export-reply']) {
+      report.replyFile = `reply-${attemptId}.md`;
+      await writeFile(join(runDir, report.replyFile), `${reply.content}\n`, {
+        mode: 0o600,
+      });
+    }
+    report.status = 'passed';
+  } catch (error) {
+    report.status = 'failed';
+    report.error =
+      error instanceof RunError ? error.message : '产品基准运行失败。';
+    throw error;
+  } finally {
+    try {
+      await runtime?.stop();
+    } finally {
+      const calls = readBenchmarkModelEvidence();
+      await writeFile(
+        evidencePath,
+        calls.map(call => `${JSON.stringify(call)}\n`).join(''),
+        {mode: 0o600},
+      );
+      report.endedAt = new Date().toISOString();
+      await writeJson(reportPath, report);
+    }
+  }
+  process.stdout.write('基准运行通过。\n');
+}

@@ -5,12 +5,16 @@
  * Accordee-inspired SE view executes genuine closed-loop engineering actions.
  */
 
+import {randomUUID} from 'node:crypto';
+import {isAbsolute, relative} from 'node:path';
 import process from 'node:process';
 import {ForgeError} from '../shared/errors.ts';
 import type {
   AutomationRunRecord,
   DashboardMetricsSnapshot,
   EngineeringTaskRecord,
+  EngineeringTaskDispatchRun,
+  EngineeringTaskProject,
   InboxItemRecord,
   MeetingDetailPayload,
   MeetingDistillResult,
@@ -22,42 +26,13 @@ import type {
 } from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import type {CoordinatorBot} from './coordinator-bot.ts';
+import {validFileScope, type ScopedBotEditResult} from './scoped-bot-edit.ts';
 import {
   discoverLocalClisAsync,
   invokeLocalCli,
   type DiscoveredLocalCli,
-  type LocalCliId,
 } from './local-cli-discovery.ts';
-
-function pickReadyCli(
-  clis: Awaited<ReturnType<typeof discoverLocalClisAsync>>['clis'],
-  preferredCliId?: string,
-): {cliId: LocalCliId; model: string} | null {
-  if (preferredCliId) {
-    const exact = clis.find(
-      c =>
-        c.id === preferredCliId &&
-        c.available &&
-        c.authReady &&
-        c.supportsHeadlessPrint,
-    );
-    if (exact) {
-      return {cliId: exact.id, model: exact.fastModel || exact.defaultModel};
-    }
-  }
-  const pi = clis.find(
-    c => c.id === 'pi' && c.available && c.authReady && c.supportsHeadlessPrint,
-  );
-  if (pi) {
-    return {cliId: pi.id, model: pi.fastModel || pi.defaultModel};
-  }
-  const anyReady = clis.find(
-    c => c.available && c.authReady && c.supportsHeadlessPrint,
-  );
-  return anyReady
-    ? {cliId: anyReady.id, model: anyReady.fastModel || anyReady.defaultModel}
-    : null;
-}
 
 interface MeetingModels {
   discover: () => Promise<readonly DiscoveredLocalCli[]>;
@@ -80,16 +55,19 @@ export class WorkspaceSuiteEngine {
   private readonly store: ForgeStore;
   private readonly workspaceCwd: string;
   private readonly meetingModels: MeetingModels;
+  private readonly taskBot?: CoordinatorBot;
   private readonly meetingRounds = new Map<string, MeetingRoundState>();
 
   constructor(
     store: ForgeStore,
     workspaceCwd: string,
     meetingModels = localMeetingModels,
+    taskBot?: CoordinatorBot,
   ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
     this.meetingModels = meetingModels;
+    this.taskBot = taskBot;
   }
 
   /* ----------------------- Real Aggregated Metrics ----------------------- */
@@ -576,55 +554,183 @@ export class WorkspaceSuiteEngine {
   }
   /* ---------------------------- Task Dispatch ---------------------------- */
 
+  private taskProject(sessionId: string) {
+    if (sessionId === BOT_INBOX_SESSION_ID) return null;
+    const session = this.store.v4.getSession(sessionId);
+    const repo = session ? this.store.getRepository(session.repoId) : null;
+    if (
+      !session ||
+      !repo ||
+      repo.hubId !== session.hubId ||
+      !isAbsolute(repo.localPath) ||
+      !isAbsolute(session.workspacePath) ||
+      relative(repo.localPath, session.workspacePath)
+    )
+      return null;
+    return {session, repo};
+  }
+
+  listTaskProjects(): EngineeringTaskProject[] {
+    return this.store.v4.listSessions().flatMap(session => {
+      const project = this.taskProject(session.id);
+      return project
+        ? [
+            {
+              sessionId: session.id,
+              repoId: project.repo.id,
+              title: session.title,
+              path: project.repo.localPath,
+            },
+          ]
+        : [];
+    });
+  }
+
   async dispatchTask(
     taskId: string,
-    useLiveCli = false,
+    input: {
+      readonly expectedRunId: string | null;
+      readonly sessionId?: string;
+      readonly repoId?: string;
+      readonly fileScope: readonly string[];
+      readonly language?: 'en' | 'zh-CN';
+    },
   ): Promise<EngineeringTaskRecord> {
     const task = this.store.suite.getTask(taskId);
-    if (!task) {
-      throw new Error(`Task "${taskId}" not found.`);
+    if (!task) throw new ForgeError('NOT_FOUND', 'Task not found.', 404);
+    if (
+      (task.dispatchRun?.id ?? null) !== input.expectedRunId ||
+      task.dispatchStatus === 'queued' ||
+      task.dispatchStatus === 'running' ||
+      task.dispatchStatus === 'verified'
+    )
+      return task;
+
+    const sessionId = task.sessionId ?? input.sessionId;
+    const project = sessionId ? this.taskProject(sessionId) : null;
+    if (
+      !project ||
+      (input.sessionId && input.sessionId !== project.session.id) ||
+      (input.repoId && input.repoId !== project.repo.id)
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select the task’s registered engineering project.',
+        400,
+      );
+    }
+    const fileScope = input.fileScope.map(path =>
+      path.trim().replace(/\\/g, '/'),
+    );
+    if (!validFileScope(fileScope)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Provide one to four exact repository-relative file paths.',
+        400,
+      );
+    }
+    if (!this.taskBot)
+      throw new ForgeError(
+        'INTERNAL_ERROR',
+        'Task execution is unavailable.',
+        503,
+      );
+    let run: EngineeringTaskDispatchRun = {
+      id: 'task-run-' + randomUUID(),
+      sessionId: project.session.id,
+      repoId: project.repo.id,
+      fileScope,
+      goal: [task.title, task.description].filter(Boolean).join('\n\n'),
+      createdAt: new Date().toISOString(),
+      startedAt: null,
+      finishedAt: null,
+      modelLabel: null,
+      artifact: null,
+    };
+    if (!this.store.suite.claimTaskDispatch(taskId, input.expectedRunId, run)) {
+      return this.store.suite.getTask(taskId) ?? task;
     }
 
-    let output = `[${task.assigneeName}] Dispatched in isolated worktree for "${task.title}". Verified scope in ${task.repoLabel}, prepared patch checklist, and queued deterministic gates.`;
-
-    if (useLiveCli) {
-      try {
-        const snap = await discoverLocalClisAsync(false);
-        const picked = pickReadyCli(snap.clis);
-        if (picked) {
-          const res = await invokeLocalCli({
-            cliId: picked.cliId,
-            model: picked.model,
-            cwd: this.workspaceCwd,
-            timeoutMs: 10000,
-            userPrompt: `Provide a crisp 2-sentence engineering execution plan for task: "${task.title}" (${task.description}).`,
-          });
-          if (res.ok && res.text.trim()) {
-            output = `[${picked.cliId} · ${picked.model}] ${res.text.trim().slice(0, 600)}`;
+    const isEn = input.language === 'en';
+    let result: ScopedBotEditResult;
+    try {
+      result = await this.taskBot.runTaskEdit({
+        run,
+        repo: project.repo,
+        isEn,
+        onStart: () => {
+          run = {...run, startedAt: new Date().toISOString()};
+          if (!this.store.suite.advanceTaskDispatch(taskId, run, 'running')) {
+            throw new ForgeError(
+              'CONFLICT',
+              'This task run is no longer queued.',
+              409,
+            );
           }
-        }
-      } catch {
-        // Fallback already set
-      }
+        },
+        onProgress: output => {
+          this.store.suite.advanceTaskDispatch(taskId, run, 'running', output);
+        },
+      });
+    } catch {
+      result = {
+        status: 'failed',
+        modelLabel: 'Bot Dispatch',
+        content: isEn
+          ? 'The task stopped before verification completed.'
+          : '任务在验证完成前中止。',
+      };
     }
-
-    const updated = this.store.suite.updateTask(task.id, {
-      status: task.status === 'open' ? 'in_review' : task.status,
-      dispatchStatus: 'completed',
-      dispatchOutput: output,
-    })!;
-
-    this.store.suite.createMemory({
-      sessionId: task.sessionId,
-      agentName: task.assigneeName,
-      vendorBrand: task.assigneeVendor,
-      kind: 'checkpoint',
-      title: `Task Dispatched: ${task.title}`,
-      summary: output.slice(0, 260),
-      pinned: false,
+    run = {
+      ...run,
+      finishedAt: new Date().toISOString(),
+      modelLabel: result.modelLabel,
+      artifact: result.status === 'done' ? result.artifact : null,
+    };
+    const dispatchStatus = result.status === 'done' ? 'verified' : 'failed';
+    this.store.atomic(() => {
+      if (
+        this.store.suite.advanceTaskDispatch(
+          taskId,
+          run,
+          dispatchStatus,
+          result.content,
+        ) &&
+        result.status === 'done'
+      ) {
+        this.store.suite.createMemory({
+          sessionId: run.sessionId,
+          agentName: result.modelLabel,
+          vendorBrand: task.assigneeVendor,
+          kind: 'checkpoint',
+          title: 'Task verified: ' + task.title,
+          summary: result.content.slice(0, 260),
+          pinned: false,
+        });
+      }
     });
+    return this.store.suite.getTask(taskId) ?? task;
+  }
 
-    return updated;
+  async getTaskArtifact(taskId: string) {
+    const task = this.store.suite.getTask(taskId);
+    const run = task?.dispatchRun;
+    const project = run ? this.taskProject(run.sessionId) : null;
+    if (
+      task?.dispatchStatus !== 'verified' ||
+      !run?.artifact ||
+      !project ||
+      project.repo.id !== run.repoId ||
+      !this.taskBot
+    ) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        'No verified artifact is available for this task.',
+        404,
+      );
+    }
+    const patch = await this.taskBot.readTaskPatch(project.repo, run.artifact);
+    return {run, patch};
   }
 
   /* --------------------- Automation Workflow Execution ------------------- */

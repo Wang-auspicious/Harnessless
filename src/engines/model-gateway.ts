@@ -7,6 +7,11 @@ import {randomUUID} from 'node:crypto';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {
+  BENCHMARK_PI_MODEL,
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+} from './benchmark-model-lock.ts';
+import {
   discoverLocalClis,
   invokeLocalCli,
   pickBestCallableCliModel,
@@ -1629,6 +1634,7 @@ export class ModelGatewayEngine {
     readonly cliOverride?: LocalCliId;
     readonly modelOverride?: string;
   }): Promise<ModelInvocationResult> {
+    const locked = benchmarkModelLocked();
     const allAgents = this.listAgents();
     const agent =
       allAgents.find(
@@ -1636,6 +1642,8 @@ export class ModelGatewayEngine {
       ) ?? allAgents[0];
     const coordinator = allAgents.find(a => a.id === 'agent-coordinator');
     if (!agent) {
+      if (locked)
+        throw new ForgeError('NOT_FOUND', '基准请求找不到模型角色。', 404);
       return {
         mode: 'local-deterministic',
         modelLabel: '本地规则引擎 (未配置角色)',
@@ -1647,6 +1655,33 @@ export class ModelGatewayEngine {
     const privacy = this.getPrivacyMasking();
     const {maskedText, tokenMap} = applyPrivacyMask(input.userPrompt, privacy);
     const systemPrompt = input.systemPrompt || agent.systemPrompt;
+
+    if (locked) {
+      if (input.allowCli === false) blockBenchmarkModelRoute('offline-gateway');
+      const result = await invokeLocalCli({
+        cliId: 'pi',
+        model: BENCHMARK_PI_MODEL,
+        systemPrompt: `${systemPrompt}\n默认使用中文回答。若任务要求固定 JSON 结构，请遵守原字段名和格式。你没有外部工具，只能依据提供的材料作答，不可声称已检查文件、执行命令或应用修改。`,
+        userPrompt: maskedText,
+        cwd: input.cwd,
+        enableTools: false,
+        thinkingLevel: input.thinkingLevel,
+        timeoutMs: 120_000,
+      });
+      if (!result.ok || !result.text) {
+        throw new ForgeError(
+          'ADAPTER_UNAVAILABLE',
+          '锁定的基准 Pi 模型未返回可验证的响应。',
+          503,
+        );
+      }
+      return {
+        mode: 'live-cli',
+        modelLabel: `pi · ${BENCHMARK_PI_MODEL}`,
+        providerName: 'pi',
+        text: restorePrivacyMask(result.text, tokenMap),
+      };
+    }
 
     // Live local CLI invocation is enabled by default in real runtime; unit tests
     // under `node --test` or FORGEOPS_OFFLINE_DETERMINISTIC=1 stay fast & offline.

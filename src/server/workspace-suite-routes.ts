@@ -452,7 +452,10 @@ export async function handleWorkspaceSuiteRoute(
 
   /* ------------------------- 5. Engineering Tasks ------------------------ */
   if (method === 'GET' && path === '/api/v4/tasks') {
-    helpers.sendJson(res, 200, {tasks: store.suite.listTasks()});
+    helpers.sendJson(res, 200, {
+      tasks: store.suite.listTasks(),
+      projects: engine.listTaskProjects(),
+    });
     return true;
   }
 
@@ -488,11 +491,35 @@ export async function handleWorkspaceSuiteRoute(
   if (taskDispatchMatch && method === 'POST') {
     const id = decodeURIComponent(taskDispatchMatch[1]!);
     const body = asObj(await helpers.readJsonBody(req));
-    const task = await engine.dispatchTask(
-      id,
-      boolOpt(body, 'useLiveCli') ?? false,
-    );
+    const rawScope = body['fileScope'];
+    if (
+      !Array.isArray(rawScope) ||
+      rawScope.length > 4 ||
+      !rawScope.every(path => typeof path === 'string')
+    ) {
+      helpers.sendJson(res, 400, {
+        error: 'Provide one to four exact repository-relative file paths.',
+      });
+      return true;
+    }
+    const task = await engine.dispatchTask(id, {
+      expectedRunId: strOpt(body, 'expectedRunId') ?? null,
+      sessionId: strOpt(body, 'sessionId'),
+      repoId: strOpt(body, 'repoId'),
+      fileScope: rawScope,
+      language: body['language'] === 'en' ? 'en' : 'zh-CN',
+    });
     helpers.sendJson(res, 200, {task});
+    return true;
+  }
+
+  const taskArtifactMatch = /^\/api\/v4\/tasks\/([^/]+)\/artifact$/.exec(path);
+  if (taskArtifactMatch && method === 'GET') {
+    helpers.sendJson(
+      res,
+      200,
+      await engine.getTaskArtifact(decodeURIComponent(taskArtifactMatch[1]!)),
+    );
     return true;
   }
 

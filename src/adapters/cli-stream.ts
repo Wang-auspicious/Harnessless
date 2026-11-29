@@ -4,6 +4,10 @@
  */
 
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
+import {
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+} from '../engines/benchmark-model-lock.ts';
 import type {AgentAdapterManifest} from '../shared/types.ts';
 import type {
   AgentInvocationRequest,
@@ -415,6 +419,7 @@ export async function runCliStreamSession(
   req: AgentInvocationRequest,
   runner: ISandboxProcessRunner,
 ): Promise<AgentInvocationResult> {
+  if (benchmarkModelLocked()) blockBenchmarkModelRoute('legacy-adapter');
   const startedAt = Date.now();
   const resolved = runner.resolveExecutable(req.adapter.command);
   if (!resolved) {

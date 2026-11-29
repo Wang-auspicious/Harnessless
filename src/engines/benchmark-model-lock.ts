@@ -1,0 +1,245 @@
+import process from 'node:process';
+import {ForgeError} from '../shared/errors.ts';
+
+export const BENCHMARK_PI_MODEL = 'opencode-go/deepseek-v4.1-flash';
+export const BENCHMARK_MODEL_LOCK_ENV = 'FORGEOPS_BENCHMARK_MODEL_LOCK';
+export const BENCHMARK_MODEL_LOCK_VALUE = `pi@${BENCHMARK_PI_MODEL}`;
+
+type Outcome =
+  'ok' | 'failed' | 'timeout' | 'blocked' | 'model-mismatch' | 'unattested';
+type Route =
+  | 'local-cli'
+  | 'offline-gateway'
+  | 'legacy-adapter'
+  | 'interactive-terminal'
+  | 'rest';
+
+export interface BenchmarkModelEvidence {
+  readonly route: Route;
+  readonly requestedModel: typeof BENCHMARK_PI_MODEL;
+  readonly actualModels: readonly string[];
+  readonly outcome: Outcome;
+  readonly durationMs: number;
+  readonly 失败原因?: string;
+  readonly 结束状态?: readonly string[];
+  readonly 回复形态?: readonly string[];
+}
+
+const evidence: BenchmarkModelEvidence[] = [];
+
+export function benchmarkModelLocked(): boolean {
+  const flag = process.env[BENCHMARK_MODEL_LOCK_ENV];
+  if (flag === undefined) return false;
+  if (flag === BENCHMARK_MODEL_LOCK_VALUE) return true;
+  throw new ForgeError(
+    'VALIDATION_ERROR',
+    '基准模型锁无效。请使用精确的 Pi 模型锁标志。',
+    400,
+  );
+}
+
+export function readBenchmarkModelEvidence(): readonly BenchmarkModelEvidence[] {
+  return evidence.map(entry => ({
+    ...entry,
+    actualModels: [...entry.actualModels],
+  }));
+}
+
+export function blockBenchmarkModelRoute(route: Route): never {
+  evidence.push({
+    route,
+    requestedModel: BENCHMARK_PI_MODEL,
+    actualModels: [],
+    outcome: 'blocked',
+    durationMs: 0,
+  });
+  throw new ForgeError('POLICY_DENIED', '基准模型锁拒绝这条调用路径。', 403);
+}
+
+export function assertBenchmarkLocalModel(
+  cli: string,
+  model?: string,
+): boolean {
+  const locked = benchmarkModelLocked();
+  if (locked && (cli !== 'pi' || model !== BENCHMARK_PI_MODEL)) {
+    blockBenchmarkModelRoute('local-cli');
+  }
+  return locked;
+}
+
+// Only persist a category. Providers can include request bodies and credentials
+// in error descriptions, so raw model events never belong in the journal.
+function providerFailureCategory(message: string): string {
+  if (
+    /429|quota|rate.?limit|usage.limit|余额|额度|too many requests|insufficient.credit/i.test(
+      message,
+    )
+  )
+    return '用量或速率限制';
+  if (
+    /401|403|authoriz|authenticat|api.key|forbidden|unauth|权限/i.test(message)
+  )
+    return '身份或权限错误';
+  if (
+    /context.length|context.window|too many tokens|maximum.context|input.*too long/i.test(
+      message,
+    )
+  )
+    return '上下文超限';
+  if (/timeout|timed out|deadline/i.test(message)) return '上游超时';
+  if (
+    /ECONN|fetch failed|network|socket|connection|ENOTFOUND|DNS/i.test(message)
+  )
+    return '模型服务连接失败';
+  if (
+    /capacity|overload|temporarily|unavailable|502|503|504|500|internal.server/i.test(
+      message,
+    )
+  )
+    return '上游服务暂不可用';
+  if (
+    /invalid.request|bad.request|unsupported|invalid.argument|400/i.test(
+      message,
+    )
+  )
+    return '上游拒绝请求参数';
+  if (/abort|cancel/i.test(message)) return '请求中断';
+  return '上游返回未分类错误';
+}
+
+export function recordBenchmarkPiResult(
+  stdout: string,
+  result: {
+    readonly ok: boolean;
+    readonly timedOut: boolean;
+    readonly durationMs: number;
+    readonly stderr?: string;
+    readonly exitCode?: number | null;
+  },
+): Outcome {
+  const actualModels = new Set<string>();
+  let missingIdentity = false;
+  let completed = false;
+  let failureReason: string | undefined;
+  const stopReasons = new Set<string>();
+  const contentTypes = new Set<string>();
+  for (const line of stdout.split(/\r?\n/)) {
+    if (!line.trimStart().startsWith('{')) continue;
+    let value: unknown;
+    try {
+      value = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!value || typeof value !== 'object' || !('type' in value)) continue;
+    if (value.type !== 'message_end' && value.type !== 'turn_end') continue;
+    if (
+      !('message' in value) ||
+      !value.message ||
+      typeof value.message !== 'object'
+    )
+      continue;
+    const message = value.message as Record<string, unknown>;
+    if (message['role'] !== 'assistant') continue;
+    if (
+      message['stopReason'] === 'error' ||
+      message['stopReason'] === 'aborted'
+    ) {
+      failureReason = providerFailureCategory(
+        String(message['errorMessage'] ?? message['stopReason']),
+      );
+    }
+    if (message['stopReason'] === 'length') failureReason = '输出长度达到上限';
+    const knownReasons = ['stop', 'length', 'toolUse', 'aborted', 'error'];
+    const reason = String(message['stopReason'] ?? '');
+    stopReasons.add(knownReasons.includes(reason) ? reason : '其他');
+    if (Array.isArray(message['content'])) {
+      for (const block of message['content']) {
+        const kind = block?.type;
+        if (kind === 'text') {
+          const t = typeof block.text === 'string' ? block.text.trim() : '';
+          contentTypes.add(
+            !t
+              ? '空文本'
+              : /<[｜|]DSML[｜|]/.test(t)
+                ? '含工具标记的文本'
+                : '正文',
+          );
+        } else if (kind === 'thinking') contentTypes.add('推理');
+        else if (kind === 'toolCall') contentTypes.add('工具请求');
+        else contentTypes.add('其他');
+      }
+    }
+    const provider = message['provider'];
+    const model = message['model'];
+    if (
+      typeof provider !== 'string' ||
+      !/^[a-z0-9._-]{1,80}$/i.test(provider) ||
+      typeof model !== 'string' ||
+      !/^[a-z0-9._:/-]{1,140}$/i.test(model)
+    ) {
+      missingIdentity = true;
+      continue;
+    }
+    actualModels.add(`${provider}/${model}`);
+    if (message['stopReason'] === 'stop' && Array.isArray(message['content'])) {
+      completed ||= message['content'].some(
+        (block: unknown) =>
+          block !== null &&
+          typeof block === 'object' &&
+          'type' in block &&
+          block.type === 'text' &&
+          'text' in block &&
+          typeof block.text === 'string' &&
+          block.text.trim().length > 0,
+      );
+    }
+  }
+  let outcome: Outcome = 'ok';
+  if ([...actualModels].some(model => model !== BENCHMARK_PI_MODEL))
+    outcome = 'model-mismatch';
+  else if (result.timedOut) outcome = 'timeout';
+  else if (!result.ok) outcome = 'failed';
+  else if (missingIdentity || actualModels.size !== 1 || !completed)
+    outcome = 'unattested';
+  evidence.push({
+    route: 'local-cli',
+    requestedModel: BENCHMARK_PI_MODEL,
+    actualModels: [...actualModels],
+    outcome,
+    durationMs: result.durationMs,
+    ...(outcome !== 'ok' && {
+      结束状态: [...stopReasons],
+      回复形态: [...contentTypes],
+      失败原因:
+        failureReason ??
+        (result.timedOut
+          ? '本地调用超时'
+          : result.stderr
+            ? providerFailureCategory(result.stderr)
+            : result.exitCode
+              ? `CLI 退出码 ${result.exitCode}`
+              : '没有已完成的可核验回复'),
+    }),
+  });
+  return outcome;
+}
+
+export function assertBenchmarkRestRoute(method: string, path: string): void {
+  if (!benchmarkModelLocked()) return;
+  if (
+    method === 'POST' &&
+    ['/api/hubs', '/api/repositories', '/api/v4/onboard-folder'].includes(path)
+  )
+    return;
+  const route =
+    /^\/api\/v4\/sessions\/[^/]+(\/turn|\/collab\/posts|\/swarm)?$/.exec(path);
+  if (
+    route &&
+    ((method === 'GET' && route[1] !== '/turn') ||
+      (method === 'POST' &&
+        (route[1] === '/turn' || route[1] === '/collab/posts')))
+  )
+    return;
+  blockBenchmarkModelRoute('rest');
+}

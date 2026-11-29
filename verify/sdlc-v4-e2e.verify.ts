@@ -12,6 +12,7 @@ import {existsSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
+import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
 import type {
   ArtifactPin,
@@ -807,38 +808,32 @@ describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
       assert.ok(byId.has('gemini-cli'));
       assert.ok(byId.has('native-api'));
 
-      // Verify real detection of installed local native CLIs on this host
-      const detectedClis = (['claude-code', 'codex', 'gemini-cli'] as const)
-        .map(id => byId.get(id)!)
-        .filter(k => k.installed);
-      assert.ok(
-        detectedClis.length >= 1,
-        'Expected at least one installed local native CLI (claude/codex/gemini) to be probed',
-      );
-      for (const cli of detectedClis) {
-        assert.ok(
-          cli.binaryPath && cli.binaryPath.length > 0,
-          `${cli.kernelId} must report resolved binaryPath`,
-        );
-        assert.ok(
-          cli.version && cli.version.length > 0,
-          `${cli.kernelId} must report real --version output`,
-        );
-      }
-      if (process.platform === 'win32') {
-        for (const expectedId of [
-          'claude-code',
-          'codex',
-          'gemini-cli',
-        ] as const) {
-          const card = byId.get(expectedId);
-          assert.ok(card, `Kernel ${expectedId} missing from probe output`);
+      const processRunner = new SandboxProcessRunner();
+      const expectedCommands = [
+        ['claude-code', 'claude'],
+        ['codex', 'codex'],
+        ['gemini-cli', 'gemini'],
+      ] as const;
+      for (const [id, command] of expectedCommands) {
+        const card = byId.get(id);
+        assert.ok(card);
+        const resolved = processRunner.resolveExecutable(command);
+        assert.equal(card.binaryPath, resolved);
+        assert.equal(card.installed, resolved !== null);
+        if (!resolved) {
+          assert.equal(card.status, 'missing');
+        } else if (card.status === 'ready') {
+          assert.ok(card.version, id + ' must report real --version output');
+        } else {
           assert.equal(
-            card.installed,
-            true,
-            `Expected ${expectedId} to be detected on this Windows host`,
+            card.status,
+            'degraded',
+            id + ' resolved but could not complete its version probe',
           );
-          assert.equal(card.status, 'ready');
+          assert.match(
+            card.statusDetail ?? '',
+            /Probe (timed out|exited with code)/,
+          );
         }
       }
 

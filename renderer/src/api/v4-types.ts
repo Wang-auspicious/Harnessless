@@ -447,6 +447,7 @@ export interface NativeKernelCard {
   readonly binaryPath: string | null;
   readonly defaultRoles: readonly TaskNodeRole[];
   readonly status: 'ready' | 'missing' | 'degraded' | 'builtin';
+  readonly statusDetail?: string;
   readonly lastCheckedAt: string;
 }
 

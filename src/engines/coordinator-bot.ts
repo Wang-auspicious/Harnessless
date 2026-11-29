@@ -3,12 +3,22 @@ import type {
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
 import type {BotDelegationRequest} from '../shared/bot-chat.ts';
+import {ForgeError} from '../shared/errors.ts';
 import type {DispatchSwarmThreadInput} from '../shared/swarm-types.ts';
+import type {RepositoryEntry} from '../shared/types.ts';
 import type {CollabPostRecord, MasterSession} from '../shared/v4-types.ts';
+import type {
+  EngineeringTaskDispatchRun,
+  VerifiedEngineeringEdit,
+} from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
-import {executeScopedBotEdit} from './scoped-bot-edit.ts';
+import {
+  executeScopedBotEdit,
+  validFileScope,
+  type ScopedBotEditResult,
+} from './scoped-bot-edit.ts';
 import type {BotThreadResult, SwarmRuntime} from './swarm-runtime.ts';
 
 function readDelegationPlan(
@@ -61,35 +71,6 @@ function readDelegationPlan(
   return tasks;
 }
 
-function validFileScope(paths: readonly string[]): boolean {
-  const distinct = new Set(
-    paths.map(path =>
-      process.platform === 'win32' ? path.toLowerCase() : path,
-    ),
-  );
-  return (
-    paths.length > 0 &&
-    paths.length <= 4 &&
-    distinct.size === paths.length &&
-    paths.every(
-      path =>
-        path.length <= 200 &&
-        path
-          .split('/')
-          .every(
-            segment =>
-              segment &&
-              segment !== '.' &&
-              segment !== '..' &&
-              segment.toLowerCase() !== '.git' &&
-              !/^[\s.]$|[\s.]$|^[\s]|[<>:"|?*]/.test(segment) &&
-              !Array.from(segment).some(char => char.charCodeAt(0) < 32) &&
-              !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment),
-          ),
-    )
-  );
-}
-
 interface CoordinatorBotOptions {
   readonly store: ForgeStore;
   readonly gateway: ModelGatewayEngine;
@@ -111,14 +92,100 @@ export class CoordinatorBot {
   private dispatch(
     ...args: Parameters<SwarmRuntime['dispatchParallelThreads']>
   ) {
-    const batch = this.queuedBatch.then(() =>
+    return this.enqueue(() =>
       this.options.swarm.dispatchParallelThreads(...args),
     );
+  }
+
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const batch = this.queuedBatch.then(operation);
     this.queuedBatch = batch.then(
       () => undefined,
       () => undefined,
     );
     return batch;
+  }
+
+  runTaskEdit(input: {
+    readonly run: EngineeringTaskDispatchRun;
+    readonly repo: RepositoryEntry;
+    readonly isEn: boolean;
+    readonly onStart: () => void;
+    readonly onProgress: (content: string) => void;
+  }): Promise<ScopedBotEditResult> {
+    return this.enqueue(async () => {
+      input.onStart();
+      const {store, gateway, runner, worktrees, worktreesRoot} = this.options;
+      const {run, repo, isEn} = input;
+      const worker = gateway
+        .listAgents()
+        .find(agent => agent.handle === 'engineer' && agent.enabled);
+      if (!worker) {
+        return {
+          status: 'failed',
+          modelLabel: 'Bot Dispatch',
+          content: isEn
+            ? 'Enable the engineer role to dispatch this task.'
+            : '请启用开发工程师角色后派发任务。',
+        };
+      }
+      const spec = store.v4.getSpecIR(run.sessionId);
+      return executeScopedBotEdit({
+        gateway,
+        runner,
+        worktrees,
+        worktreesRoot,
+        repo,
+        agentId: worker.id,
+        threadId: run.id,
+        goal: run.goal,
+        paths: run.fileScope,
+        context: `Project: ${repo.name}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}`,
+        isEn,
+        record: (en, zh) => input.onProgress(isEn ? en : zh),
+      });
+    });
+  }
+
+  async readTaskPatch(
+    repo: RepositoryEntry,
+    artifact: VerifiedEngineeringEdit,
+  ): Promise<string> {
+    if (
+      !/^[a-f0-9]{40,64}$/i.test(artifact.commitSha) ||
+      !validFileScope(artifact.changedFiles)
+    ) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        'The verified Git artifact could not be found.',
+        404,
+      );
+    }
+    const result = await this.options.runner.run({
+      executable: 'git',
+      args: [
+        '--literal-pathspecs',
+        '-c',
+        'color.ui=false',
+        'show',
+        '--format=',
+        '--no-ext-diff',
+        '--no-textconv',
+        artifact.commitSha,
+        '--',
+        ...artifact.changedFiles,
+      ],
+      cwd: repo.localPath,
+      timeoutMs: 10_000,
+    });
+    if (result.exitCode !== 0 || result.timedOut) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        'The verified Git artifact could not be found.',
+        404,
+      );
+    }
+    return result.stdout;
   }
 
   async delegate(input: {

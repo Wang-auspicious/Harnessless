@@ -16,6 +16,7 @@
     "fix": "eslint --fix --no-error-on-unmatched-pattern src renderer verify scripts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "verify:gates": "node --experimental-strip-types --test --test-concurrency=1 \"verify/**/*.verify.ts\"",
+    "verify:native-cli-host": "node --experimental-strip-types verify/native-cli-host-smoke.mjs",
     "verify:ui-probe": "node --experimental-strip-types scripts/verify-ui-probe.mjs",
     "verify": "npm run lint && npm run typecheck && npm run build && npm run verify:gates"
   },

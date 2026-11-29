@@ -13,6 +13,13 @@ import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {
+  assertBenchmarkLocalModel,
+  BENCHMARK_PI_MODEL,
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+  recordBenchmarkPiResult,
+} from './benchmark-model-lock.ts';
 
 export type LocalCliId =
   | 'agy'
@@ -1258,6 +1265,7 @@ function buildSnapshotFromProbes(
 export async function discoverLocalClisAsync(
   forceRefresh = false,
 ): Promise<LocalCliRegistrySnapshot> {
+  if (benchmarkModelLocked()) return discoverLocalClis();
   const now = Date.now();
   if (
     !forceRefresh &&
@@ -1358,6 +1366,47 @@ export async function discoverLocalClisAsync(
 export function discoverLocalClis(
   forceRefresh = false,
 ): LocalCliRegistrySnapshot {
+  if (benchmarkModelLocked()) {
+    const def = CLI_DEFINITIONS.find(candidate => candidate.id === 'pi')!;
+    const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
+    const directNodeEntry =
+      process.platform === 'win32'
+        ? resolveDirectNodeEntry(def, resolvedPath)
+        : null;
+    const available = Boolean(
+      resolvedPath &&
+      (!/\.(?:cmd|bat)$/i.test(resolvedPath) || directNodeEntry),
+    );
+    return {
+      scannedAt: new Date().toISOString(),
+      recommendedCliId: available ? 'pi' : null,
+      recommendedModel: available ? BENCHMARK_PI_MODEL : null,
+      clis: [
+        {
+          id: 'pi',
+          label: def.label,
+          command: def.command,
+          available,
+          authReady: false,
+          resolvedPath,
+          directNodeEntry,
+          version: null,
+          defaultModel: BENCHMARK_PI_MODEL,
+          fastModel: BENCHMARK_PI_MODEL,
+          supportsInteractivePty: false,
+          supportsHeadlessPrint: true,
+          models: [
+            {
+              id: BENCHMARK_PI_MODEL,
+              label: BENCHMARK_PI_MODEL,
+              provider: 'opencode-go',
+            },
+          ],
+          authNote: '基准模型锁通过实际 Pi 回复核验模型身份。',
+        },
+      ],
+    };
+  }
   const now = Date.now();
   if (!forceRefresh && cachedSnapshot && now - cachedAtMs < CACHE_TTL_MS) {
     return cachedSnapshot;
@@ -1521,6 +1570,7 @@ export function buildInteractivePtySpec(
   cliId: LocalCliId | 'shell',
   opts?: {readonly model?: string; readonly initialPrompt?: string},
 ): InteractivePtyCommandSpec {
+  if (benchmarkModelLocked()) blockBenchmarkModelRoute('interactive-terminal');
   const isWin = process.platform === 'win32';
   if (cliId === 'shell') {
     const shell = isWin
@@ -1637,6 +1687,42 @@ export function buildInteractivePtySpec(
  */
 export async function invokeLocalCli(
   req: LocalCliInvokeRequest,
+): Promise<LocalCliInvokeResult> {
+  if (!assertBenchmarkLocalModel(req.cliId, req.model))
+    return invokeLocalCliUnchecked(req);
+  let stdout = '';
+  const start = Date.now();
+  const result = await invokeLocalCliUnchecked(
+    {...req, enableTools: false},
+    output => {
+      stdout = output;
+    },
+  ).catch(() => ({
+    ok: false,
+    cliId: req.cliId,
+    model: req.model!,
+    text: '',
+    stderr: '',
+    durationMs: Date.now() - start,
+    exitCode: null,
+    timedOut: false,
+  }));
+  const outcome = recordBenchmarkPiResult(stdout, result);
+  return outcome === 'ok'
+    ? {...result, stderr: ''}
+    : {
+        ...result,
+        ok: false,
+        text: '',
+        thinking: undefined,
+        toolTraces: undefined,
+        stderr: `基准 Pi 调用失败（${outcome}）。`,
+      };
+}
+
+async function invokeLocalCliUnchecked(
+  req: LocalCliInvokeRequest,
+  captureOutput?: (stdout: string) => void,
 ): Promise<LocalCliInvokeResult> {
   const t0 = Date.now();
   const cli = getDiscoveredCli(req.cliId);
@@ -1782,6 +1868,7 @@ export async function invokeLocalCli(
         }
       }
 
+      captureOutput?.(stdout);
       resolvePromise({
         ok: code === 0 && !timedOut && Boolean(finalText),
         cliId: req.cliId,

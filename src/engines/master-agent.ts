@@ -42,6 +42,10 @@ import {
   scanRepositoriesForProbe,
 } from '../sandbox/repo-scanner.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {
+  benchmarkModelLocked,
+  blockBenchmarkModelRoute,
+} from './benchmark-model-lock.ts';
 import {SuperAgentHub} from './superagent-hub.ts';
 import {CoordinatorBot} from './coordinator-bot.ts';
 import {WorkspaceSuiteEngine} from './workspace-suite-engine.ts';
@@ -469,7 +473,12 @@ export class MasterAgentEngine {
       worktreesRoot: this.worktreesRoot,
     });
     this.superagent = new SuperAgentHub(this.store.db, this);
-    this.suiteEngine = new WorkspaceSuiteEngine(this.store, process.cwd());
+    this.suiteEngine = new WorkspaceSuiteEngine(
+      this.store,
+      process.cwd(),
+      undefined,
+      this.bot,
+    );
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
     this.roleRouting = {
@@ -1144,7 +1153,17 @@ export class MasterAgentEngine {
   ): Promise<V4SessionDetail> {
     let session = this.store.v4.getSessionOrThrow(sessionId);
     const trimmed = text.trim();
+    const benchmarkLocked = benchmarkModelLocked();
+    if (
+      benchmarkLocked &&
+      (!trimmed ||
+        options?.skipLiveModel ||
+        (options?.action && options.action !== 'chat'))
+    ) {
+      blockBenchmarkModelRoute('rest');
+    }
     const isWorkspaceQuery =
+      !benchmarkLocked &&
       (!options?.action || options.action === 'chat') &&
       (!options?.targetKernel || options.targetKernel === 'master') &&
       isWorkspaceProjectQuery(trimmed);
@@ -1276,10 +1295,11 @@ export class MasterAgentEngine {
 
     // Live Master Agent execution (real tools & real workspace cwd) for ordinary chat turns
     const isDeterministicMode =
-      Boolean(options?.skipLiveModel) ||
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
-      Boolean(process.env['NODE_TEST_CONTEXT']) ||
-      process.argv.includes('--test');
+      !benchmarkLocked &&
+      (Boolean(options?.skipLiveModel) ||
+        process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+        Boolean(process.env['NODE_TEST_CONTEXT']) ||
+        process.argv.includes('--test'));
     if (
       !isDeterministicMode &&
       trimmed &&

@@ -1,6 +1,14 @@
-import {useEffect, useMemo, useState, type ReactElement} from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import type {
   EngineeringTaskPriority,
+  EngineeringTaskProject,
   EngineeringTaskRecord,
   EngineeringTaskStatus,
   VendorBrandId,
@@ -9,6 +17,7 @@ import {
   createTask,
   deleteTask,
   dispatchTask,
+  fetchTaskArtifact,
   fetchTasks,
   updateTask,
 } from '../../api/workspace-suite-client.ts';
@@ -54,6 +63,25 @@ function priorityPill(p: EngineeringTaskPriority): string {
   return 'suite-pill';
 }
 
+const DISPATCH_LABELS = {
+  idle: ['', ''],
+  historical_unverified: [
+    '历史派工 · 未验证',
+    'Historical dispatch · unverified',
+  ],
+  queued: ['已排队', 'Queued'],
+  running: ['执行中', 'Running'],
+  failed: ['派工失败', 'Dispatch failed'],
+  verified: ['已验证', 'Verified'],
+} satisfies Record<
+  EngineeringTaskRecord['dispatchStatus'],
+  readonly [string, string]
+>;
+
+function isDispatchActive(task: EngineeringTaskRecord): boolean {
+  return task.dispatchStatus === 'queued' || task.dispatchStatus === 'running';
+}
+
 export function EngineeringTasksView({
   language,
   theme,
@@ -62,7 +90,10 @@ export function EngineeringTasksView({
   onOpenMeeting,
 }: EngineeringTasksViewProps): ReactElement {
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
+  const [projects, setProjects] = useState<EngineeringTaskProject[]>([]);
   const [showAll, setShowAll] = useState(false);
+  const [tableTaskId, setTableTaskId] = useState<string | null>(null);
+  const selectedTaskId = tableTaskId ?? (showAll ? undefined : taskId);
   const [viewMode, setViewMode] = useState<'kanban' | 'table' | 'list'>(
     'kanban',
   );
@@ -75,16 +106,42 @@ export function EngineeringTasksView({
   const [newPriority, setNewPriority] =
     useState<EngineeringTaskPriority>('high');
   const [newVendor, setNewVendor] = useState<VendorBrandId>('codex');
-  const [dispatchingId, setDispatchingId] = useState<string | null>(null);
+  const activeRequests = useRef(new Set<string>());
+  const [drafts, setDrafts] = useState<
+    Record<string, {sessionId: string; paths: string}>
+  >({});
+  const [dispatchErrors, setDispatchErrors] = useState<Record<string, string>>(
+    {},
+  );
+  const [artifact, setArtifact] = useState<
+    (Awaited<ReturnType<typeof fetchTaskArtifact>> & {taskId: string}) | null
+  >(null);
 
-  const loadTasks = async (): Promise<void> => {
+  const loadTasks = useCallback(async (): Promise<void> => {
     const res = await fetchTasks();
-    setTasks(res.tasks);
-  };
+    setTasks(prev => {
+      const prior = new Map(prev.map(task => [task.id, task]));
+      return res.tasks.map(task => {
+        const previous = prior.get(task.id);
+        return previous && previous.updatedAt > task.updatedAt
+          ? previous
+          : task;
+      });
+    });
+    setProjects(res.projects);
+  }, []);
 
   useEffect(() => {
     void loadTasks();
-  }, []);
+  }, [loadTasks]);
+  const polling = tasks.some(isDispatchActive);
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => {
+      void loadTasks().catch(() => {});
+    }, 750);
+    return () => window.clearInterval(timer);
+  }, [loadTasks, polling]);
 
   const filtered = useMemo(
     () =>
@@ -121,19 +178,91 @@ export function EngineeringTasksView({
     setTasks(prev => prev.map(tk => (tk.id === taskId ? res.task : tk)));
   };
 
-  const handleDispatch = async (taskId: string): Promise<void> => {
-    setDispatchingId(taskId);
+  const getDraft = (task: EngineeringTaskRecord) =>
+    drafts[task.id] ?? {
+      sessionId: task.sessionId ?? '',
+      paths: task.dispatchRun?.fileScope.join(', ') ?? '',
+    };
+
+  const handleDispatch = async (task: EngineeringTaskRecord): Promise<void> => {
+    const draft = getDraft(task);
+    const project = projects.find(
+      project => project.sessionId === draft.sessionId,
+    );
+    const fileScope = draft.paths
+      .split(',')
+      .map(path => path.trim())
+      .filter(Boolean);
+    if (
+      !project ||
+      !fileScope.length ||
+      activeRequests.current.has(task.id) ||
+      isDispatchActive(task)
+    )
+      return;
+    activeRequests.current.add(task.id);
+    setDispatchErrors(prev => ({...prev, [task.id]: ''}));
+    setTasks(prev =>
+      prev.map(item =>
+        item.id === task.id
+          ? {...item, dispatchStatus: 'queued', dispatchOutput: ''}
+          : item,
+      ),
+    );
     try {
-      const res = await dispatchTask(taskId, false);
-      setTasks(prev => prev.map(tk => (tk.id === taskId ? res.task : tk)));
+      const res = await dispatchTask(task.id, {
+        expectedRunId: task.dispatchRun?.id ?? null,
+        sessionId: project.sessionId,
+        repoId: project.repoId,
+        fileScope,
+        language,
+      });
+      setTasks(prev =>
+        prev.map(item =>
+          item.id === task.id && res.task.updatedAt >= item.updatedAt
+            ? res.task
+            : item,
+        ),
+      );
+    } catch (error) {
+      setDispatchErrors(prev => ({
+        ...prev,
+        [task.id]: error instanceof Error ? error.message : String(error),
+      }));
+      setTasks(prev =>
+        prev.map(item =>
+          item.id === task.id && item.dispatchRun?.id === task.dispatchRun?.id
+            ? task
+            : item,
+        ),
+      );
+      await loadTasks().catch(() => {});
     } finally {
-      setDispatchingId(null);
+      activeRequests.current.delete(task.id);
+    }
+  };
+
+  const handleArtifact = async (taskId: string): Promise<void> => {
+    if (artifact?.taskId === taskId) {
+      setArtifact(null);
+      return;
+    }
+    try {
+      const result = await fetchTaskArtifact(taskId);
+      setDispatchErrors(prev => ({...prev, [taskId]: ''}));
+      setArtifact({...result, taskId});
+    } catch (error) {
+      setDispatchErrors(prev => ({
+        ...prev,
+        [taskId]: error instanceof Error ? error.message : String(error),
+      }));
     }
   };
 
   const handleDelete = async (taskId: string): Promise<void> => {
-    await deleteTask(taskId);
-    setTasks(prev => prev.filter(tk => tk.id !== taskId));
+    const result = await deleteTask(taskId);
+    if (result.deleted) setTasks(prev => prev.filter(tk => tk.id !== taskId));
+    else await loadTasks();
   };
 
   const renderTaskSource = (
@@ -154,140 +283,265 @@ export function EngineeringTasksView({
       task.linkedEntityLabel || task.repoLabel
     );
 
-  const renderTaskCard = (tk: EngineeringTaskRecord): ReactElement => (
-    <div
-      key={tk.id}
-      className="suite-card"
-      data-testid={`task-card-${tk.id}`}
-      style={{
-        padding: '12px 13px',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-      }}
-    >
+  const renderTaskCard = (tk: EngineeringTaskRecord): ReactElement => {
+    const draft = getDraft(tk);
+    const project = projects.find(
+      project => project.sessionId === draft.sessionId,
+    );
+    const active = isDispatchActive(tk);
+    const verified = tk.dispatchStatus === 'verified';
+    return (
       <div
+        key={tk.id}
+        className="suite-card"
+        data-testid={`task-card-${tk.id}`}
         style={{
+          padding: '12px 13px',
           display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
+          flexDirection: 'column',
           gap: 8,
         }}
       >
-        <div style={{fontSize: 12.8, fontWeight: 600, lineHeight: 1.35}}>
-          {tk.title}
-        </div>
-        <span className={priorityPill(tk.priority)}>{tk.priority}</span>
-      </div>
-
-      {tk.description ? (
         <div
           style={{
-            fontSize: 11.8,
-            color: 'var(--cds-ink-secondary)',
-            lineHeight: 1.45,
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            gap: 8,
           }}
         >
-          {tk.description}
+          <div style={{fontSize: 12.8, fontWeight: 600, lineHeight: 1.35}}>
+            {tk.title}
+          </div>
+          <span className={priorityPill(tk.priority)}>{tk.priority}</span>
         </div>
-      ) : null}
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 6,
-          flexWrap: 'wrap',
-        }}
-      >
-        <span
+        {tk.description ? (
+          <div
+            style={{
+              fontSize: 11.8,
+              color: 'var(--cds-ink-secondary)',
+              lineHeight: 1.45,
+            }}
+          >
+            {tk.description}
+          </div>
+        ) : null}
+
+        <div
           style={{
-            display: 'inline-flex',
+            display: 'flex',
             alignItems: 'center',
+            justifyContent: 'space-between',
             gap: 6,
-            fontSize: 11.5,
+            flexWrap: 'wrap',
           }}
         >
-          <AgentBrandIcon
-            kernelId={normalizeVendorBrand(tk.assigneeVendor)}
-            theme={theme}
-            size={15}
-          />
-          <span>{tk.assigneeName}</span>
-        </span>
-        {tk.linkedEntityLabel || tk.linkedEntityId
-          ? renderTaskSource(tk)
-          : null}
-      </div>
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              fontSize: 11.5,
+            }}
+          >
+            <AgentBrandIcon
+              kernelId={normalizeVendorBrand(tk.assigneeVendor)}
+              theme={theme}
+              size={15}
+            />
+            <span>{tk.assigneeName}</span>
+          </span>
+          {tk.linkedEntityLabel || tk.linkedEntityId
+            ? renderTaskSource(tk)
+            : null}
+        </div>
 
-      {tk.dispatchOutput ? (
+        {tk.dispatchStatus !== 'idle' ? (
+          <div
+            aria-live="polite"
+            className="suite-pill"
+            data-testid={`task-dispatch-status-${tk.id}`}
+          >
+            {t(language, ...DISPATCH_LABELS[tk.dispatchStatus])}
+          </div>
+        ) : null}
+
+        {tk.dispatchOutput ? (
+          <div
+            style={{
+              padding: '7px 9px',
+              borderRadius: 8,
+              background: 'var(--cds-surface-0)',
+              border: '1px solid var(--cds-hairline)',
+              fontSize: 11,
+              color: 'var(--cds-ink-secondary)',
+              lineHeight: 1.45,
+            }}
+          >
+            {tk.dispatchOutput}
+          </div>
+        ) : null}
+
+        {dispatchErrors[tk.id] ? (
+          <div role="alert">{dispatchErrors[tk.id]}</div>
+        ) : null}
+
+        {verified ? (
+          <div>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              data-testid={`task-artifact-${tk.id}`}
+              onClick={() => void handleArtifact(tk.id)}
+            >
+              {artifact?.taskId === tk.id
+                ? t(language, '收起产物', 'Hide artifact')
+                : t(language, '查看验证产物', 'View verified artifact')}
+            </button>
+            {artifact?.taskId === tk.id && artifact.run.artifact ? (
+              <div data-testid={`task-artifact-detail-${tk.id}`}>
+                <div>
+                  <code>{artifact.run.artifact.branch}</code>
+                </div>
+                <div style={{overflowWrap: 'anywhere'}}>
+                  <code>{artifact.run.artifact.commitSha}</code>
+                </div>
+                <div>{artifact.run.artifact.changedFiles.join(', ')}</div>
+                <div>
+                  <code>{artifact.run.artifact.verification.command}</code>
+                </div>
+                {artifact.run.modelLabel && (
+                  <div>{artifact.run.modelLabel}</div>
+                )}
+                {artifact.run.artifact.verification.output && (
+                  <details>
+                    <summary>
+                      {t(language, '验证输出', 'Verification output')}
+                    </summary>
+                    <pre style={{overflow: 'auto', maxHeight: 150}}>
+                      {artifact.run.artifact.verification.output}
+                    </pre>
+                  </details>
+                )}
+                <pre style={{overflow: 'auto', maxHeight: 260}}>
+                  {artifact.patch}
+                </pre>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div style={{display: 'grid', gap: 6}}>
+            {!tk.sessionId ? (
+              <select
+                className="suite-select"
+                value={draft.sessionId}
+                disabled={active}
+                data-testid={`task-project-${tk.id}`}
+                aria-label={t(language, '工程项目', 'Engineering project')}
+                onChange={event =>
+                  setDrafts(prev => ({
+                    ...prev,
+                    [tk.id]: {...draft, sessionId: event.target.value},
+                  }))
+                }
+              >
+                <option value="">
+                  {t(language, '选择工程项目', 'Select an engineering project')}
+                </option>
+                {projects.map(option => (
+                  <option key={option.sessionId} value={option.sessionId}>
+                    {option.title} · {option.path}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div>
+                {project?.path ??
+                  t(
+                    language,
+                    '绑定的工程项目不可用',
+                    'The linked engineering project is unavailable',
+                  )}
+              </div>
+            )}
+            <input
+              className="suite-input"
+              value={draft.paths}
+              disabled={active}
+              data-testid={`task-scope-${tk.id}`}
+              aria-label={t(language, '允许修改的文件', 'Authorized files')}
+              placeholder={t(
+                language,
+                '仓库相对路径，以逗号分隔',
+                'Repo-relative files, comma separated',
+              )}
+              onChange={event =>
+                setDrafts(prev => ({
+                  ...prev,
+                  [tk.id]: {...draft, paths: event.target.value},
+                }))
+              }
+            />
+          </div>
+        )}
+
         <div
           style={{
-            padding: '7px 9px',
-            borderRadius: 8,
-            background: 'var(--cds-surface-0)',
-            border: '1px solid var(--cds-hairline)',
-            fontSize: 11,
-            color: 'var(--cds-ink-secondary)',
-            lineHeight: 1.45,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            marginTop: 2,
           }}
         >
-          {tk.dispatchOutput}
-        </div>
-      ) : null}
-
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 6,
-          marginTop: 2,
-        }}
-      >
-        <select
-          className="suite-select"
-          value={tk.status}
-          onChange={e =>
-            void handleStatusChange(
-              tk.id,
-              e.target.value as EngineeringTaskStatus,
-            )
-          }
-          style={{height: 26, padding: '0 6px', fontSize: 11}}
-        >
-          {STATUS_COLS.map(c => (
-            <option key={c.id} value={c.id}>
-              {language === 'zh-CN' ? c.zh : c.en}
-            </option>
-          ))}
-        </select>
-
-        <div style={{display: 'flex', gap: 5}}>
-          <button
-            type="button"
-            className="cds-btn is-sm is-primary"
-            style={{height: 26, padding: '0 9px', fontSize: 11}}
-            disabled={dispatchingId === tk.id}
-            onClick={() => void handleDispatch(tk.id)}
+          <select
+            className="suite-select"
+            value={tk.status}
+            onChange={e =>
+              void handleStatusChange(
+                tk.id,
+                e.target.value as EngineeringTaskStatus,
+              )
+            }
+            style={{height: 26, padding: '0 6px', fontSize: 11}}
           >
-            {dispatchingId === tk.id
-              ? t(language, '派发中…', 'Running…')
-              : t(language, '派发执行', 'Dispatch')}
-          </button>
-          <button
-            type="button"
-            className="cds-btn is-sm"
-            style={{height: 26, padding: '0 7px', fontSize: 11}}
-            onClick={() => void handleDelete(tk.id)}
-          >
-            ×
-          </button>
+            {STATUS_COLS.map(c => (
+              <option key={c.id} value={c.id}>
+                {language === 'zh-CN' ? c.zh : c.en}
+              </option>
+            ))}
+          </select>
+
+          <div style={{display: 'flex', gap: 5}}>
+            {!verified && (
+              <button
+                type="button"
+                className="cds-btn is-sm is-primary"
+                style={{height: 26, padding: '0 9px', fontSize: 11}}
+                disabled={active || !project || !draft.paths.trim()}
+                data-testid={`task-dispatch-${tk.id}`}
+                onClick={() => void handleDispatch(tk)}
+              >
+                {tk.dispatchStatus === 'failed'
+                  ? t(language, '重新派工', 'Retry')
+                  : t(language, '派发执行', 'Dispatch')}
+              </button>
+            )}
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              style={{height: 26, padding: '0 7px', fontSize: 11}}
+              disabled={active}
+              onClick={() => void handleDelete(tk.id)}
+            >
+              ×
+            </button>
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <section className="suite-page" data-testid="engineering-tasks-view">
@@ -433,17 +687,22 @@ export function EngineeringTasksView({
       ) : null}
 
       <div className="suite-body">
-        {taskId && !showAll ? (
+        {selectedTaskId ? (
           <div style={{display: 'grid', gap: 12, maxWidth: 560}}>
             <button
               type="button"
               className="cds-btn is-sm"
-              onClick={() => setShowAll(true)}
+              onClick={() => {
+                setShowAll(true);
+                setTableTaskId(null);
+              }}
               style={{justifySelf: 'start'}}
             >
               {t(language, '查看全部任务', 'All tasks')}
             </button>
-            {tasks.filter(task => task.id === taskId).map(renderTaskCard)}
+            {tasks
+              .filter(task => task.id === selectedTaskId)
+              .map(renderTaskCard)}
           </div>
         ) : viewMode === 'kanban' ? (
           <div
@@ -497,6 +756,11 @@ export function EngineeringTasksView({
                   <tr key={tk.id}>
                     <td>
                       <div style={{fontWeight: 600}}>{tk.title}</div>
+                      {tk.dispatchStatus !== 'idle' && (
+                        <span className="suite-pill">
+                          {t(language, ...DISPATCH_LABELS[tk.dispatchStatus])}
+                        </span>
+                      )}
                       {tk.dispatchOutput ? (
                         <div
                           style={{
@@ -556,12 +820,9 @@ export function EngineeringTasksView({
                       <button
                         type="button"
                         className="cds-btn is-sm is-primary"
-                        disabled={dispatchingId === tk.id}
-                        onClick={() => void handleDispatch(tk.id)}
+                        onClick={() => setTableTaskId(tk.id)}
                       >
-                        {dispatchingId === tk.id
-                          ? t(language, '执行中…', 'Running…')
-                          : t(language, '派发', 'Dispatch')}
+                        {t(language, '打开任务', 'Open task')}
                       </button>
                     </td>
                   </tr>

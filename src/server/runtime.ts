@@ -19,6 +19,7 @@ import {
   RequirementClosureEngine,
 } from '../engines/index.ts';
 import {MasterAgentEngine} from '../engines/master-agent.ts';
+import {benchmarkModelLocked} from '../engines/benchmark-model-lock.ts';
 import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
 import {GitWorktreeManager, SandboxProcessRunner} from '../sandbox/index.ts';
@@ -118,8 +119,10 @@ export class ForgeRuntime {
   private shuttingDown = false;
 
   constructor(options: ForgeRuntimeOptions) {
+    const benchmarkLocked = benchmarkModelLocked();
     this.dataDir = options.dataDir;
-    this.seedDemoOnEmpty = options.seedDemoOnEmpty ?? true;
+    this.seedDemoOnEmpty =
+      !benchmarkLocked && (options.seedDemoOnEmpty ?? true);
     this.worktreesRoot = join(this.dataDir, 'worktrees');
     mkdirSync(this.worktreesRoot, {recursive: true});
 
@@ -235,7 +238,7 @@ export class ForgeRuntime {
             kernelId: asKernelId(k.id),
             displayName: k.label,
             command: k.command,
-            installed: k.available,
+            installed: k.resolvedPath !== null,
             version: k.version,
             binaryPath: k.resolvedPath,
             defaultRoles: mapAdapterRoles(k.supportedRoles),
@@ -244,7 +247,10 @@ export class ForgeRuntime {
                 ? 'builtin'
                 : k.available
                   ? 'ready'
-                  : 'missing',
+                  : k.resolvedPath
+                    ? 'degraded'
+                    : 'missing',
+            statusDetail: k.statusDetail,
             lastCheckedAt: now,
           }));
       },
@@ -319,6 +325,7 @@ export class ForgeRuntime {
   }
 
   async start(): Promise<void> {
+    this.store.suite.recoverInterruptedTaskDispatches();
     await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
     // A closed desktop process cannot finish the reply it claimed. Leave
     // interrupted work available for explicit retry, without rerunning tools.
@@ -326,6 +333,7 @@ export class ForgeRuntime {
       "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE status = 'processing'",
     );
     this.continuity.recoverInterruptedState();
+    if (benchmarkModelLocked()) return;
     this.outboxWorker.start();
 
     if (this.seedDemoOnEmpty && this.store.listHubs(true).length === 0) {
@@ -410,6 +418,7 @@ export class ForgeRuntime {
     if (
       this.shuttingDown ||
       this.rootAbortController.signal.aborted ||
+      benchmarkModelLocked() ||
       process.env['FORGEOPS_OFFLINE_VERIFY'] === '1'
     ) {
       return null;
@@ -514,6 +523,7 @@ export class ForgeRuntime {
     if (
       this.shuttingDown ||
       this.rootAbortController.signal.aborted ||
+      benchmarkModelLocked() ||
       process.env['FORGEOPS_OFFLINE_VERIFY'] === '1'
     ) {
       return null;
