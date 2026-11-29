@@ -46,6 +46,7 @@ export interface SwarmThreadRecord {
   readonly threadId: string;
   readonly sessionId: string;
   readonly rootPostId: string;
+  readonly sourcePostId: string | null;
   readonly title: string;
   readonly phaseId: TaskPhaseId;
   readonly colorToken: MorandiTint;

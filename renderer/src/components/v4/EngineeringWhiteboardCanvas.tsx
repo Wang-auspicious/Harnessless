@@ -531,7 +531,7 @@ export function EngineeringWhiteboardCanvas({
                   <textarea
                     autoFocus={focusItem === item.id}
                     aria-label={itemLabel}
-                    defaultValue={item.text}
+                    value={item.text}
                     placeholder={label('输入内容…', 'Write here…')}
                     onChange={event => {
                       const value = event.currentTarget.value;

@@ -24,6 +24,10 @@ import {basename, dirname, join, resolve} from 'node:path';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
+  BOT_INBOX_SESSION_ID,
+  isWorkspaceProjectQuery,
+} from '../shared/bot-chat.ts';
+import {
   applyTaskMutation,
   decomposeSpecToTasks,
   DEFAULT_ROLE_ROUTING,
@@ -39,11 +43,11 @@ import {
 } from '../sandbox/repo-scanner.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {SuperAgentHub} from './superagent-hub.ts';
+import {CoordinatorBot} from './coordinator-bot.ts';
 import {WorkspaceSuiteEngine} from './workspace-suite-engine.ts';
 import {
   DEMO_WORKSPACES_DIR,
   describeWorkspaceProjects,
-  isWorkspaceProjectQuery,
 } from './workspace-project-summary.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
@@ -413,6 +417,7 @@ export class MasterAgentEngine {
   private readonly collabBridge?: NativeRuntimeBridge;
   readonly gateway: ModelGatewayEngine;
   readonly collab: RequirementsCollabEngine;
+  private readonly bot: CoordinatorBot;
   readonly commands: UpstreamCommandHub;
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
@@ -438,6 +443,7 @@ export class MasterAgentEngine {
       store: this.store,
       gateway: this.gateway,
       dataDir: this.dataDir,
+      delegate: input => this.bot.delegate(input),
       publish: this.publish,
     });
     this.commands = new UpstreamCommandHub({
@@ -452,6 +458,15 @@ export class MasterAgentEngine {
       collab: this.collab,
       publish: this.publish,
       collabBridge: this.collabBridge,
+    });
+    this.bot = new CoordinatorBot({
+      store: this.store,
+      gateway: this.gateway,
+      collab: this.collab,
+      swarm: this.swarm,
+      runner: this.runner,
+      worktrees: this.worktrees,
+      worktreesRoot: this.worktreesRoot,
     });
     this.superagent = new SuperAgentHub(this.store.db, this);
     this.suiteEngine = new WorkspaceSuiteEngine(this.store, process.cwd());
@@ -554,7 +569,32 @@ export class MasterAgentEngine {
   }
 
   listSessions(): MasterSession[] {
-    return this.store.v4.listSessions();
+    return this.store.v4
+      .listSessions()
+      .filter(session => session.id !== BOT_INBOX_SESSION_ID);
+  }
+
+  openBotInbox(language: 'en' | 'zh-CN' = 'zh-CN'): V4SessionDetail {
+    const existing = this.store.v4.getSession(BOT_INBOX_SESSION_ID);
+    if (!existing) {
+      const session = this.store.v4.createSession({
+        id: BOT_INBOX_SESSION_ID,
+        title: language === 'en' ? 'Engineering Bot' : '工程 Bot',
+        mode: 'solo',
+        executionMode: 'local',
+        workspacePath: '',
+        hubId: '',
+        repoId: '',
+      });
+      this.collab.ensureSessionInitialized(
+        session.id,
+        session.title,
+        '',
+        language,
+      );
+      this.publish({type: 'v4.session.updated', session});
+    }
+    return this.getSessionDetail(BOT_INBOX_SESSION_ID);
   }
 
   getCatchup(): CatchupSummaryItem[] {
@@ -1108,6 +1148,13 @@ export class MasterAgentEngine {
       (!options?.action || options.action === 'chat') &&
       (!options?.targetKernel || options.targetKernel === 'master') &&
       isWorkspaceProjectQuery(trimmed);
+    if (sessionId === BOT_INBOX_SESSION_ID && !isWorkspaceQuery) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select a project before starting engineering work.',
+        400,
+      );
+    }
     if (
       !isWorkspaceQuery &&
       options?.executionMode &&
@@ -1149,7 +1196,8 @@ export class MasterAgentEngine {
         content: describeWorkspaceProjects(
           this.store,
           this.dataDir,
-          options?.language ?? (/[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en'),
+          options?.language ??
+            (/[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en'),
         ),
       });
       this.publish({type: 'v4.message.added', sessionId, message});

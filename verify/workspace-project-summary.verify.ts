@@ -4,7 +4,10 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../src/server/runtime.ts';
-import type {V4SessionDetail} from '../src/shared/v4-types.ts';
+import type {
+  CollabPostRecord,
+  V4SessionDetail,
+} from '../src/shared/v4-types.ts';
 
 test('Home answers the first workspace-wide project query from local records', async () => {
   const root = mkdtempSync(join(tmpdir(), 'forgeops-project-summary-'));
@@ -228,12 +231,13 @@ test('Home answers the first workspace-wide project query from local records', a
       '/projects',
     ]) {
       const queried = await postChat(prompt);
-      const agentReply = queried.detail.posts?.find(
-        post =>
-          post.authorKind === 'agent' &&
-          post.content === reply.content &&
-          !replies.has(post.id),
-      );
+      const agentReply: CollabPostRecord | undefined =
+        queried.detail.posts?.find(
+          post =>
+            post.authorKind === 'agent' &&
+            post.content === reply.content &&
+            !replies.has(post.id),
+        );
       assert.ok(agentReply, prompt);
       replies.add(agentReply.id);
       assert.equal(queried.spawnedCount, 0);

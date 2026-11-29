@@ -38,6 +38,18 @@ import type {RequirementsCollabEngine} from './requirements-collab.ts';
 
 type SqlRow = Record<string, unknown>;
 
+export interface BotThreadResult {
+  readonly status: 'done' | 'failed';
+  readonly content: string;
+  readonly modelLabel: string;
+}
+
+interface BotThreadExecution {
+  readonly sourcePostId: string;
+  readonly kind: 'analysis' | 'write';
+  run(thread: SwarmThreadRecord, goal: string): Promise<BotThreadResult>;
+}
+
 const MORANDI_CYCLE: readonly MorandiTint[] = [
   'sage',
   'mist',
@@ -428,7 +440,9 @@ export class SwarmRuntime {
   listThreads(sessionId: string): SwarmThreadRecord[] {
     const rows = this.db
       .prepare(
-        'SELECT * FROM v4_swarm_threads WHERE session_id = ? ORDER BY created_at ASC',
+        `SELECT thread.*, source.source_post_id FROM v4_swarm_threads thread
+         LEFT JOIN v4_swarm_dispatch_sources source ON source.thread_id = thread.thread_id
+         WHERE thread.session_id = ? ORDER BY thread.created_at ASC`,
       )
       .all(sessionId) as SqlRow[];
     return rows.map(r => this.mapThreadRow(r));
@@ -436,7 +450,11 @@ export class SwarmRuntime {
 
   getThread(threadId: string): SwarmThreadRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM v4_swarm_threads WHERE thread_id = ?')
+      .prepare(
+        `SELECT thread.*, source.source_post_id FROM v4_swarm_threads thread
+         LEFT JOIN v4_swarm_dispatch_sources source ON source.thread_id = thread.thread_id
+         WHERE thread.thread_id = ?`,
+      )
       .get(threadId) as SqlRow | undefined;
     return row ? this.mapThreadRow(row) : null;
   }
@@ -446,6 +464,7 @@ export class SwarmRuntime {
       threadId: str(r, 'thread_id'),
       sessionId: str(r, 'session_id'),
       rootPostId: str(r, 'root_post_id'),
+      sourcePostId: nullableStr(r, 'source_post_id'),
       title: str(r, 'title'),
       phaseId: str(r, 'phase_id') as TaskPhaseId,
       colorToken: str(r, 'color_token') as MorandiTint,
@@ -691,13 +710,29 @@ export class SwarmRuntime {
       readonly isEn?: boolean;
       readonly channelId?: string;
       readonly allowCli?: boolean;
+      readonly botExecution?: BotThreadExecution;
     },
   ): Promise<SwarmThreadRecord[]> {
     if (specs.length === 0) return [];
     const isEn = options?.isEn ?? false;
     const allowCli = options?.allowCli;
+    const botExecution = options?.botExecution;
     const channelId = options?.channelId ?? this.getPrimaryChannelId(sessionId);
     const existingCount = this.listThreads(sessionId).length;
+    if (
+      botExecution &&
+      !this.db
+        .prepare(
+          "SELECT id FROM v4_collab_posts WHERE id = ? AND session_id = ? AND channel_id = ? AND author_kind = 'human'",
+        )
+        .get(botExecution.sourcePostId, sessionId, channelId)
+    ) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        'The delegation request is not in this channel.',
+        404,
+      );
+    }
 
     // 1. Validate intra-batch FileScope disjointness before mutating anything
     for (let i = 0; i < specs.length; i += 1) {
@@ -744,9 +779,14 @@ export class SwarmRuntime {
         authorAvatar: 'master',
         authorColor: '#141413',
         modelLabel: 'PM Swarm',
-        content: isEn
-          ? `Dispatched thread "${spec.title}". Working inside isolated scope.`
-          : `已派发线程「${spec.title}」，小队正在独立工作区内推进。`,
+        content:
+          botExecution?.kind === 'analysis'
+            ? isEn
+              ? `Assigned read-only analysis: ${spec.title}.`
+              : `已派发只读分析「${spec.title}」。`
+            : isEn
+              ? `Dispatched thread "${spec.title}". Working inside isolated scope.`
+              : `已派发线程「${spec.title}」，小队正在独立工作区内推进。`,
         attachments: [
           {
             id: `att-sw-${threadId}`,
@@ -789,6 +829,13 @@ export class SwarmRuntime {
         );
 
       try {
+        if (botExecution) {
+          this.db
+            .prepare(
+              'INSERT INTO v4_swarm_dispatch_sources (thread_id, source_post_id) VALUES (?, ?)',
+            )
+            .run(threadId, botExecution.sourcePostId);
+        }
         if (fileScope.length > 0) {
           this.acquireFileLease({
             sessionId,
@@ -824,13 +871,81 @@ export class SwarmRuntime {
     // 3. Execute all Thread Swarms concurrently via Promise.all
     const results = await Promise.all(
       created.map(({thread, spec}) =>
-        this.executeThreadSwarm(thread, spec, channelId, isEn, allowCli),
+        botExecution
+          ? this.executeBotThread({
+              thread,
+              goal: spec.goal,
+              execution: botExecution,
+              channelId,
+              isEn,
+            })
+          : this.executeThreadSwarm(thread, spec, channelId, isEn, allowCli),
       ),
     );
 
     this.emitRefresh(sessionId);
 
     return results;
+  }
+
+  private async executeBotThread(input: {
+    readonly thread: SwarmThreadRecord;
+    readonly goal: string;
+    readonly execution: BotThreadExecution;
+    readonly channelId: string;
+    readonly isEn: boolean;
+  }): Promise<SwarmThreadRecord> {
+    const {thread, goal, execution, channelId, isEn} = input;
+    const agent = this.gateway
+      .listAgents()
+      .find(agent => agent.id === thread.activeAgentId && agent.enabled);
+    const child = {
+      channelId,
+      parentPostId: thread.rootPostId,
+      authorId: thread.activeAgentId,
+      authorName: agent?.displayName ?? thread.activeAgentId,
+      authorAvatar: agent?.avatarKey,
+      authorColor: agent?.accentColor,
+    };
+    let result: BotThreadResult;
+    try {
+      result = await execution.run(thread, goal);
+    } catch {
+      result = {
+        status: 'failed',
+        modelLabel: 'Bot Dispatch',
+        content: isEn
+          ? 'The assigned work stopped unexpectedly. See the thread for recorded steps.'
+          : '派发的工作意外中止，请查看线程中已记录的步骤。',
+      };
+    } finally {
+      this.releaseThreadLeases(thread.threadId);
+    }
+    const {status, modelLabel, content} = result;
+    this.collab.postAgentNotice(thread.sessionId, {
+      ...child,
+      modelLabel,
+      content,
+    });
+    const summary = content.slice(0, 400);
+    const finished = this.updateThreadRecord(thread.threadId, {
+      status,
+      summary,
+    });
+    this.updateRootPost(thread.rootPostId, summary, [
+      {
+        id: `att-sw-${thread.threadId}`,
+        kind: 'swarm_thread',
+        title: thread.title,
+        subtitle: summary,
+        swarmThreadId: thread.threadId,
+        swarmColor: thread.colorToken,
+        swarmPhase: thread.phaseId,
+        swarmStatus: status,
+        swarmFileScope: thread.fileScope,
+      },
+    ]);
+    return finished;
   }
 
   private async executeThreadSwarm(

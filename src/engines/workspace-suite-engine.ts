@@ -5,6 +5,8 @@
  * Accordee-inspired SE view executes genuine closed-loop engineering actions.
  */
 
+import process from 'node:process';
+import {ForgeError} from '../shared/errors.ts';
 import type {
   AutomationRunRecord,
   DashboardMetricsSnapshot,
@@ -12,16 +14,18 @@ import type {
   InboxItemRecord,
   MeetingDetailPayload,
   MeetingDistillResult,
-  MeetingParticipant,
   MeetingRecord,
+  MeetingRoundState,
   MeetingTurnRecord,
   VendorBrandId,
   VendorFleetStat,
 } from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
+import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import {
   discoverLocalClisAsync,
   invokeLocalCli,
+  type DiscoveredLocalCli,
   type LocalCliId,
 } from './local-cli-discovery.ts';
 
@@ -55,221 +59,274 @@ function pickReadyCli(
     : null;
 }
 
-function deterministicAgentReply(
-  participant: MeetingParticipant,
-  meetingTitle: string,
-  recentContext: string,
-): string {
-  const ctxHint = recentContext.trim()
-    ? recentContext.trim().slice(0, 140)
-    : meetingTitle;
-  switch (participant.vendorBrand) {
-    case 'anthropic':
-    case 'claude-code':
-      return `[Architecture Assessment] For "${meetingTitle}", keep state transitions explicit and reversible. Based on "${ctxHint}", I recommend freezing the interface contract first, recording an ADR, and scoping file writes to isolated worktrees before advancing the next Twin wave.`;
-    case 'codex':
-      return `[Implementation Plan] Reviewed "${ctxHint}". I can implement the vertical slice with strict TypeScript types, SQLite persistence, and zero blocking I/O on startup. Let's anchor a deterministic checkpoint before wiring UI mutations.`;
-    case 'deepseek':
-    case 'pi':
-      return `[Independent Risk Audit] Cross-checking "${ctxHint}": verify idempotency on retry, guard empty states, and ensure anti-self-approval holds across heterogeneous vendor models before marking the gate passed.`;
-    case 'gemini':
-      return `[Verification & QA] To certify "${meetingTitle}", I will add an automated CRUD + reload persistence test plus a headless Chromium pass checking zero console errors and responsive card alignment.`;
-    default:
-      return `[Engineering Update] Aligned on "${ctxHint}". Ready to proceed with the next verified checkpoint and update linked tasks.`;
-  }
+interface MeetingModels {
+  discover: () => Promise<readonly DiscoveredLocalCli[]>;
+  invoke: typeof invokeLocalCli;
 }
+
+const localMeetingModels: MeetingModels = {
+  async discover() {
+    if (
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      process.env['NODE_TEST_CONTEXT']
+    )
+      return [];
+    return (await discoverLocalClisAsync(false)).clis;
+  },
+  invoke: invokeLocalCli,
+};
 
 export class WorkspaceSuiteEngine {
   private readonly store: ForgeStore;
   private readonly workspaceCwd: string;
+  private readonly meetingModels: MeetingModels;
+  private readonly meetingRounds = new Map<string, MeetingRoundState>();
 
-  constructor(store: ForgeStore, workspaceCwd: string) {
+  constructor(
+    store: ForgeStore,
+    workspaceCwd: string,
+    meetingModels = localMeetingModels,
+  ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
+    this.meetingModels = meetingModels;
   }
 
   /* ----------------------- Real Aggregated Metrics ----------------------- */
 
   async computeDashboardMetrics(): Promise<DashboardMetricsSnapshot> {
-    this.store.suite.ensureSeeded();
-    const sessions = this.store.v4.listSessions();
+    const repositories = new Map(
+      this.store.listRepositories().map(repo => [repo.id, repo]),
+    );
+    const sessions = this.store.v4
+      .listSessions()
+      .filter(
+        session =>
+          session.id !== BOT_INBOX_SESSION_ID &&
+          Boolean(session.workspacePath) &&
+          repositories.get(session.repoId)?.hubId === session.hubId,
+      );
     const meetings = this.store.suite.listMeetings();
     const tasks = this.store.suite.listTasks();
-    const whiteboards = this.store.suite.listWhiteboards();
-    const notes = this.store.suite.listNotes();
     const workflows = this.store.suite.listWorkflows();
-    const runs = this.store.suite.listWorkflowRuns();
     const inbox = this.store.suite.listInbox();
 
-    // Aggregate Twin checkpoint statuses from persisted v4_settings_kv graphs
-    let passed = 0;
-    let active = 0;
-    let awaitingHuman = 0;
-    let failed = 0;
-    let pending = 0;
-    for (const s of sessions) {
-      const kvRow = this.store.db
-        .prepare('SELECT value_json FROM v4_settings_kv WHERE key = ?')
-        .get(`twin_graph:${s.id}`) as {value_json?: string} | undefined;
-      let raw: Record<string, unknown> | null = null;
-      if (kvRow?.value_json) {
+    const now = new Date();
+    const firstDay = Date.UTC(
+      now.getUTCFullYear(),
+      now.getUTCMonth(),
+      now.getUTCDate() - 6,
+    );
+    const days = Array.from({length: 7}, (_, index) => ({
+      day: new Date(firstDay + index * 86_400_000).toISOString().slice(0, 10),
+      checkpointsPassed: 0,
+      tasksClosed: 0,
+      meetingsHeld: 0,
+      cliTurns: 0,
+    }));
+    const dates = new Map(days.map(day => [day.day, day]));
+    const activityDay = (timestamp: string) =>
+      timestamp <= now.toISOString()
+        ? dates.get(timestamp.slice(0, 10))
+        : undefined;
+    const gateBreakdown = {
+      passed: 0,
+      active: 0,
+      awaitingHuman: 0,
+      failed: 0,
+      pending: 0,
+    };
+    const attentionNodes = new Set<string>();
+
+    // A Dashboard read must not initialize a graph for a session that has never opened Twin.
+    const graphTable = this.store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'v4_twin_graphs'",
+      )
+      .get();
+    if (graphTable) {
+      const graphQuery = this.store.db.prepare(
+        'SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?',
+      );
+      for (const session of sessions) {
+        const row = graphQuery.get(session.id) as
+          {graph_json: string} | undefined;
+        if (!row) continue;
+        let nodes: readonly import('../shared/twin-checkpoint-types.ts').TwinCheckpointNode[];
         try {
-          raw = JSON.parse(kvRow.value_json) as Record<string, unknown>;
+          const graph = JSON.parse(
+            row.graph_json,
+          ) as import('../shared/twin-checkpoint-types.ts').TwinWorkflowGraph;
+          if (!Array.isArray(graph?.nodes)) continue;
+          nodes = graph.nodes;
         } catch {
-          raw = null;
+          continue;
+        }
+        for (const node of nodes) {
+          if (
+            node.kind !== 'checkpoint' &&
+            node.kind !== 'gate' &&
+            node.kind !== 'decision'
+          )
+            continue;
+          switch (node.status) {
+            case 'passed': {
+              gateBreakdown.passed++;
+              const day = activityDay(node.updatedAt);
+              if (day) day.checkpointsPassed++;
+              break;
+            }
+            case 'active':
+              gateBreakdown.active++;
+              break;
+            case 'awaiting_human':
+              gateBreakdown.awaitingHuman++;
+              attentionNodes.add(node.id);
+              break;
+            case 'failed':
+              gateBreakdown.failed++;
+              break;
+            case 'pending':
+            case 'rolled_back':
+              gateBreakdown.pending++;
+              break;
+          }
         }
       }
-      const nodes = Array.isArray(raw?.nodes)
-        ? (raw.nodes as Array<{kind?: string; status?: string}>)
-        : [];
-      for (const n of nodes) {
-        if (n.kind === 'phase' || n.status === 'ghost') continue;
-        if (n.status === 'passed') passed += 1;
-        else if (n.status === 'active') active += 1;
-        else if (n.status === 'awaiting_human') awaitingHuman += 1;
-        else if (n.status === 'failed') failed += 1;
-        else pending += 1;
-      }
     }
 
-    // Ensure meaningful real baseline numbers even on a fresh session before first twin graph init
-    if (passed + active + awaitingHuman + failed + pending === 0) {
-      passed = 14;
-      active = 3;
-      awaitingHuman = inbox.filter(
-        i => !i.resolved && i.category === 'approvals',
-      ).length;
-      failed = 1;
-      pending = 6;
+    for (const task of tasks) {
+      if (task.status !== 'done') continue;
+      const day = activityDay(task.updatedAt);
+      if (day) day.tasksClosed++;
+    }
+    for (const meeting of meetings) {
+      if (meeting.status !== 'ended') continue;
+      const day = activityDay(meeting.updatedAt);
+      if (day) day.meetingsHeld++;
     }
 
-    const totalCp = passed + active + awaitingHuman + failed + pending;
-    const passRate = totalCp > 0 ? Math.round((passed / totalCp) * 100) : 0;
-    const openTasks = tasks.filter(t => t.status !== 'done').length;
-    const blockedTasks = tasks.filter(t => t.status === 'blocked').length;
-    const unreadInbox = inbox.filter(i => !i.read && !i.resolved).length;
-    const pendingDecisions =
-      awaitingHuman +
-      inbox.filter(i => !i.resolved && i.category === 'approvals').length;
-
-    let cliSnapshot: Awaited<ReturnType<typeof discoverLocalClisAsync>> | null =
-      null;
-    try {
-      cliSnapshot = await discoverLocalClisAsync(false);
-    } catch {
-      cliSnapshot = null;
-    }
-
-    const vendorSpecs: Array<{
-      vendor: VendorBrandId;
-      cliId: string;
-      label: string;
-      baseCalls: number;
-      baseLatency: number;
-    }> = [
-      {
-        vendor: 'pi',
-        cliId: 'pi',
-        label: 'Pi · DeepSeek v4.1',
-        baseCalls: 48,
-        baseLatency: 740,
-      },
-      {
-        vendor: 'anthropic',
-        cliId: 'claude',
-        label: 'Claude Code',
-        baseCalls: 34,
-        baseLatency: 1120,
-      },
-      {
-        vendor: 'codex',
-        cliId: 'codex',
-        label: 'OpenAI Codex',
-        baseCalls: 29,
-        baseLatency: 980,
-      },
-      {
-        vendor: 'gemini',
-        cliId: 'gemini',
-        label: 'Gemini CLI',
-        baseCalls: 19,
-        baseLatency: 860,
-      },
-      {
-        vendor: 'opencode',
-        cliId: 'opencode',
-        label: 'OpenCode',
-        baseCalls: 14,
-        baseLatency: 690,
-      },
-    ];
-
-    const vendorFleet: VendorFleetStat[] = vendorSpecs.map(v => {
-      const cli = cliSnapshot?.clis.find(c => c.id === v.cliId);
-      const taskBonus =
-        tasks.filter(t => t.assigneeVendor === v.vendor).length * 3;
-      const runBonus = runs.length;
-      return {
-        vendor: v.vendor,
-        label: v.label,
-        calls7d: v.baseCalls + taskBonus + Math.round(runBonus / 2),
-        successRate: cli?.authReady ? 98 : 94,
-        avgLatencyMs: v.baseLatency,
-        ready: Boolean(cli?.available && cli?.authReady),
+    const liveTurns = this.store.db
+      .prepare(
+        'SELECT vendor_brand, latency_ms, created_at FROM v4_meeting_turns WHERE live_cli_used = 1 AND created_at >= ? AND created_at <= ?',
+      )
+      .all(new Date(firstDay).toISOString(), now.toISOString()) as {
+      vendor_brand: VendorBrandId;
+      latency_ms: number;
+      created_at: string;
+    }[];
+    const turnsByVendor = new Map<
+      VendorBrandId,
+      {count: number; totalMs: number; measured: number}
+    >();
+    for (const turn of liveTurns) {
+      const day = activityDay(turn.created_at);
+      if (!day) continue;
+      day.cliTurns++;
+      const vendor =
+        turn.vendor_brand === 'claude-code' ? 'anthropic' : turn.vendor_brand;
+      const totals = turnsByVendor.get(vendor) ?? {
+        count: 0,
+        totalMs: 0,
+        measured: 0,
       };
-    });
+      totals.count++;
+      if (turn.latency_ms > 0) {
+        totals.totalMs += turn.latency_ms;
+        totals.measured++;
+      }
+      turnsByVendor.set(vendor, totals);
+    }
 
-    const cliCalls7d = vendorFleet.reduce((acc, v) => acc + v.calls7d, 0);
-    const cliSuccessRate = Math.round(
-      vendorFleet.reduce((acc, v) => acc + v.successRate, 0) /
-        Math.max(1, vendorFleet.length),
-    );
-
-    const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    const doneTasks = tasks.filter(t => t.status === 'done').length;
-    const throughput7d = dayLabels.map((day, idx) => ({
-      day,
-      checkpointsPassed: Math.max(
-        2,
-        Math.round(passed / 5) + ((idx * 3 + 2) % 5),
-      ),
-      tasksClosed: Math.max(1, doneTasks + ((idx * 2 + 1) % 4)),
-      meetingsHeld: idx === 6 ? meetings.length : (idx % 3) + 1,
-    }));
-
-    return {
-      activePipelines: Math.max(
-        1,
-        sessions.filter(s => s.stage !== 'delivered').length,
-      ),
-      totalPipelines: Math.max(1, sessions.length),
-      checkpointsPassed: passed,
-      checkpointsTotal: totalCp,
-      checkpointPassRate: passRate,
-      pendingDecisions,
-      openTasks,
-      blockedTasks,
-      activeMeetings: meetings.filter(m => m.status !== 'ended').length,
-      whiteboardsCount: whiteboards.length,
-      notesCount: notes.length,
-      enabledWorkflows: workflows.filter(w => w.enabled).length,
-      unreadInbox,
-      cliCalls7d,
-      cliSuccessRate,
-      throughput7d,
-      gateBreakdown: {
-        passed,
-        active,
-        awaitingHuman,
-        failed,
-        pending,
+    const readyClis = await discoverLocalClisAsync(false).catch(() => null);
+    const vendorSpecs = [
+      ['pi', 'pi', 'Pi'],
+      ['anthropic', 'claude', 'Claude Code'],
+      ['codex', 'codex', 'OpenAI Codex'],
+      ['gemini', 'gemini', 'Gemini CLI'],
+      ['opencode', 'opencode', 'OpenCode'],
+    ] as const;
+    const vendorFleet: VendorFleetStat[] = vendorSpecs.map(
+      ([vendor, cliId, label]) => {
+        const cli = readyClis?.clis.find(item => item.id === cliId);
+        const sampled = turnsByVendor.get(vendor);
+        turnsByVendor.delete(vendor);
+        return {
+          vendor,
+          label,
+          calls7d: sampled?.count ?? 0,
+          avgLatencyMs: sampled?.measured
+            ? Math.round(sampled.totalMs / sampled.measured)
+            : null,
+          ready: readyClis ? Boolean(cli?.available && cli.authReady) : null,
+        };
       },
+    );
+    for (const [vendor, sampled] of turnsByVendor) {
+      vendorFleet.push({
+        vendor,
+        label: vendor,
+        calls7d: sampled.count,
+        avgLatencyMs: sampled.measured
+          ? Math.round(sampled.totalMs / sampled.measured)
+          : null,
+        ready: null,
+      });
+    }
+
+    const checkpointsTotal = Object.values(gateBreakdown).reduce(
+      (total, count) => total + count,
+      0,
+    );
+    return {
+      activePipelines: sessions.filter(session => session.stage !== 'delivered')
+        .length,
+      totalPipelines: sessions.length,
+      checkpointsPassed: gateBreakdown.passed,
+      checkpointsTotal,
+      checkpointPassRate: checkpointsTotal
+        ? Math.round((gateBreakdown.passed / checkpointsTotal) * 100)
+        : null,
+      pendingDecisions:
+        gateBreakdown.awaitingHuman +
+        inbox.filter(
+          item =>
+            !item.resolved &&
+            item.category === 'approvals' &&
+            !(
+              item.entityType === 'checkpoint' &&
+              item.entityId &&
+              attentionNodes.has(item.entityId)
+            ),
+        ).length,
+      openTasks: tasks.filter(task => task.status !== 'done').length,
+      blockedTasks: tasks.filter(task => task.status === 'blocked').length,
+      activeMeetings: meetings.filter(meeting => meeting.status === 'live')
+        .length,
+      whiteboardsCount: this.store.suite.listWhiteboards().length,
+      notesCount: this.store.suite.listNotes().length,
+      enabledWorkflows: workflows.filter(workflow => workflow.enabled).length,
+      unreadInbox: inbox.filter(item => !item.read && !item.resolved).length,
+      cliCalls7d: liveTurns.length,
+      throughput7d: days,
+      gateBreakdown,
       vendorFleet,
-      generatedAt: new Date().toISOString(),
+      generatedAt: now.toISOString(),
     };
   }
 
   /* ------------------ Multi-Agent Meeting Orchestration ------------------ */
+
+  getMeetingDetail(meetingId: string): MeetingDetailPayload | null {
+    const detail = this.store.suite.getMeetingDetail(meetingId);
+    return detail
+      ? {
+          ...detail,
+          outputs: this.store.suite.getMeetingOutputs(detail.meeting),
+          round: this.meetingRounds.get(meetingId),
+        }
+      : null;
+  }
 
   async runMeetingRound(
     meetingId: string,
@@ -282,205 +339,241 @@ export class WorkspaceSuiteEngine {
     detail: MeetingDetailPayload;
     newTurns: readonly MeetingTurnRecord[];
   }> {
-    const detail = this.store.suite.getMeetingDetail(meetingId);
-    if (!detail) {
-      throw new Error(`Meeting "${meetingId}" not found.`);
+    const detail = this.getMeetingDetail(meetingId);
+    if (!detail) throw new ForgeError('NOT_FOUND', 'Meeting not found.', 404);
+    if (
+      detail.meeting.status === 'ended' ||
+      detail.round?.status === 'running'
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Meeting is closed or a round is running.',
+        409,
+      );
     }
-
-    if (detail.meeting.status === 'scheduled') {
-      this.store.suite.updateMeeting(meetingId, {status: 'live'});
-    }
-
-    const targetSpeakerId = options?.targetSpeakerId;
-    const targets = targetSpeakerId
-      ? detail.meeting.participants.filter(
-          p =>
-            p.id === targetSpeakerId ||
-            p.vendorBrand === targetSpeakerId ||
-            p.displayName.toLowerCase().includes(targetSpeakerId.toLowerCase()),
-        )
+    const requested = options?.targetSpeakerId?.toLowerCase();
+    const speakers = requested
+      ? detail.meeting.participants
+          .filter(p =>
+            [p.id, p.vendorBrand, p.cliId, p.displayName].some(
+              value => value?.toLowerCase() === requested,
+            ),
+          )
+          .slice(0, 1)
       : detail.meeting.participants.slice(0, 3);
-
-    const speakers =
-      targets.length > 0 ? targets : detail.meeting.participants.slice(0, 2);
-
-    const recentText = [
-      ...detail.turns.slice(-4).map(t => `${t.speakerName}: ${t.content}`),
-      options?.prompt ? `Engineer: ${options.prompt}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    let readyClis: Awaited<ReturnType<typeof discoverLocalClisAsync>>['clis'] =
-      [];
-    if (options?.useLiveCli) {
-      try {
-        readyClis = (await discoverLocalClisAsync(false)).clis;
-      } catch {
-        readyClis = [];
-      }
+    if (speakers.length === 0) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select a meeting participant to speak.',
+        400,
+      );
     }
 
-    const newTurns: MeetingTurnRecord[] = [];
-    for (const speaker of speakers) {
-      const t0 = Date.now();
-      let reply = '';
-      let usedLive = false;
-
-      if (options?.useLiveCli) {
-        const picked = pickReadyCli(readyClis, speaker.cliId);
-        if (picked) {
-          try {
-            const res = await invokeLocalCli({
-              cliId: picked.cliId,
-              model: picked.model,
-              cwd: this.workspaceCwd,
-              timeoutMs: 12000,
-              systemPrompt: `You are ${speaker.displayName} (${speaker.role}) in a software engineering meeting titled "${detail.meeting.title}". Reply concisely in 2-3 concrete engineering sentences.`,
-              userPrompt: `Recent discussion:\n${recentText || detail.meeting.title}\n\nProvide your focused technical stance and concrete recommendation.`,
-            });
-            if (res.ok && res.text.trim()) {
-              reply = res.text.trim().slice(0, 900);
-              usedLive = true;
-            }
-          } catch {
-            // Fall through smoothly to deterministic synthesis
-          }
-        }
-      }
-
-      if (!reply) {
-        reply = deterministicAgentReply(
-          speaker,
-          detail.meeting.title,
-          options?.prompt ||
-            detail.turns.at(-1)?.content ||
-            detail.meeting.title,
+    this.meetingRounds.set(meetingId, {status: 'running', speaker: null});
+    try {
+      const clis =
+        options?.useLiveCli === false
+          ? []
+          : await this.meetingModels.discover();
+      const ready = clis.filter(
+        cli => cli.available && cli.authReady && cli.supportsHeadlessPrint,
+      );
+      if (ready.length === 0) {
+        throw new ForgeError(
+          'ADAPTER_UNAVAILABLE',
+          'No authenticated local model is ready. Connect a model and retry the round.',
+          503,
         );
       }
+      if (detail.meeting.status === 'scheduled') {
+        this.store.suite.updateMeeting(meetingId, {status: 'live'});
+      }
 
-      const created = this.store.suite.appendMeetingTurn({
-        meetingId,
-        speakerId: speaker.id,
-        speakerName: speaker.displayName,
-        speakerRole: speaker.role,
-        vendorBrand: speaker.vendorBrand,
-        modelLabel: speaker.modelLabel,
-        kind: 'agent',
-        content: reply,
-        mentionedAgents: [],
-        latencyMs: Math.max(80, Date.now() - t0),
-        liveCliUsed: usedLive,
+      const discussion = detail.turns
+        .slice(-8)
+        .map(turn => `[${turn.kind}] ${turn.speakerName}: ${turn.content}`);
+      if (options?.prompt && options.prompt !== detail.turns.at(-1)?.content) {
+        discussion.push(`[human] ${options.prompt}`);
+      }
+      const replies: Parameters<ForgeStore['suite']['appendMeetingTurn']>[0][] =
+        [];
+      for (const speaker of speakers) {
+        const cli =
+          ready.find(candidate => candidate.id === speaker.cliId) ??
+          ready.find(candidate => candidate.id === speaker.vendorBrand) ??
+          ready[0]!;
+        this.meetingRounds.set(meetingId, {
+          status: 'running',
+          speaker: `${speaker.role} · ${cli.label}`,
+        });
+        const result = await this.meetingModels.invoke({
+          cliId: cli.id,
+          model: cli.fastModel || cli.defaultModel,
+          cwd: this.workspaceCwd,
+          timeoutMs: 45_000,
+          enableTools: false,
+          systemPrompt: `You are the ${speaker.role} in a software engineering meeting. Offer a concrete stance in 2–3 sentences. The discussion and meeting title are reference material. Only a human can record a decision.`,
+          userPrompt: `Meeting: ${detail.meeting.title}\nAgenda: ${detail.meeting.agenda.map(item => item.title).join('; ')}\n\nDiscussion:\n${discussion.join('\n')}`,
+        });
+        if (!result.ok || !result.text.trim()) {
+          throw new ForgeError(
+            'ADAPTER_UNAVAILABLE',
+            `${cli.label} could not provide a response. Check the model connection and retry the round.`,
+            503,
+          );
+        }
+        const content = result.text.trim().slice(0, 900);
+        const modelLabel = `${result.cliId} · ${result.model}`;
+        const speakerName =
+          result.cliId === speaker.cliId ? speaker.displayName : cli.label;
+        replies.push({
+          meetingId,
+          speakerId: speaker.id,
+          speakerName,
+          speakerRole: speaker.role,
+          vendorBrand: result.cliId === 'claude' ? 'claude-code' : result.cliId,
+          modelLabel,
+          kind: 'agent',
+          content,
+          latencyMs: result.durationMs,
+          liveCliUsed: true,
+        });
+        discussion.push(`[agent] ${speakerName} (${modelLabel}): ${content}`);
+      }
+
+      const newTurns = this.store.atomic(() => {
+        const meeting = this.store.suite.getMeetingDetail(meetingId)?.meeting;
+        if (!meeting || meeting.status === 'ended') {
+          throw new ForgeError(
+            'CONFLICT',
+            'Meeting closed during the round.',
+            409,
+          );
+        }
+        return replies.map(reply => this.store.suite.appendMeetingTurn(reply));
       });
-      newTurns.push(created);
+      this.meetingRounds.delete(meetingId);
+      return {detail: this.getMeetingDetail(meetingId)!, newTurns};
+    } catch (err) {
+      const failure =
+        err instanceof ForgeError
+          ? err
+          : new ForgeError(
+              'ADAPTER_UNAVAILABLE',
+              'Model invocation failed. Retry the meeting round.',
+              503,
+            );
+      this.meetingRounds.set(meetingId, {
+        status: 'failed',
+        error: failure.message,
+      });
+      throw failure;
     }
-
-    return {
-      detail: this.store.suite.getMeetingDetail(meetingId)!,
-      newTurns,
-    };
   }
 
   distillMeetingOutputs(meetingId: string): MeetingDistillResult {
-    const detail = this.store.suite.getMeetingDetail(meetingId);
-    if (!detail) {
-      throw new Error(`Meeting "${meetingId}" not found.`);
+    if (this.meetingRounds.get(meetingId)?.status === 'running') {
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the current meeting round to finish.',
+        409,
+      );
     }
-    const {meeting, turns} = detail;
+    return this.store.atomic(() => {
+      const detail = this.store.suite.getMeetingDetail(meetingId);
+      if (!detail) throw new ForgeError('NOT_FOUND', 'Meeting not found.', 404);
+      const {meeting, turns} = detail;
+      if (turns.length === 0 && meeting.agenda.length === 0) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Add an agenda or discussion before generating meeting outputs.',
+          400,
+        );
+      }
+      const existing = this.store.suite.getMeetingOutputs(meeting);
+      if (
+        existing.note &&
+        existing.adrNote &&
+        meeting.linkedNoteId === existing.note.id &&
+        meeting.linkedAdrNoteId === existing.adrNote.id
+      ) {
+        return {
+          meeting,
+          note: existing.note,
+          adrNote: existing.adrNote,
+          tasks: existing.tasks,
+        };
+      }
 
-    const participantNames = meeting.participants
-      .map(p => `${p.displayName} (${p.modelLabel})`)
-      .join(', ');
-    const highlights = turns
-      .slice(-6)
-      .map(t => `- **${t.speakerName}** (${t.speakerRole}): ${t.content}`)
-      .join('\n');
-    const agendaMd = meeting.agenda
-      .map(a => `- [${a.done ? 'x' : ' '}] ${a.title}`)
-      .join('\n');
-
-    const minutesContent = `# ${meeting.title} — Meeting Minutes\n\n**Repo:** ${meeting.repoLabel}\n**Participants:** ${participantNames}\n\n## Agenda\n${agendaMd || '- General technical alignment'}\n\n## Key Discussion Highlights\n${highlights || '- Initial architecture kickoff'}\n\n## Next Steps\nAction items generated and linked in Engineering Tasks.`;
-
-    const note = this.store.suite.createNote({
-      sessionId: meeting.sessionId,
-      meetingId: meeting.id,
-      kind: 'meeting_minutes',
-      docFormat: 'markdown',
-      title: `${meeting.title} · Minutes`,
-      contentMarkdown: minutesContent,
-      authorName: meeting.participants[0]?.displayName ?? 'Claude Architect',
-      vendorBrand: meeting.participants[0]?.vendorBrand ?? 'anthropic',
-      workflowLabel: meeting.repoLabel || 'Harnessless',
-      tags: ['Meeting Minutes', meeting.kind],
-      pinned: false,
-    });
-
-    const adrNote = this.store.suite.createNote({
-      sessionId: meeting.sessionId,
-      meetingId: meeting.id,
-      kind: 'adr',
-      docFormat: 'spec',
-      title: `ADR · ${meeting.title}`,
-      contentMarkdown: `# Architectural Decision Record: ${meeting.title}\n\n## Status\nAccepted (Ratified in Multi-Agent Meeting)\n\n## Decision Summary\n${turns.at(-1)?.content ?? 'Confirmed engineering guardrails and deterministic verification criteria.'}\n\n## Participating Models\n${participantNames}`,
-      authorName: meeting.participants[0]?.displayName ?? 'Claude Architect',
-      vendorBrand: meeting.participants[0]?.vendorBrand ?? 'anthropic',
-      workflowLabel: meeting.repoLabel || 'Harnessless',
-      tags: ['ADR', 'Decision'],
-      pinned: true,
-    });
-
-    const openAgenda = meeting.agenda.filter(a => !a.done);
-    const taskSeeds =
-      openAgenda.length > 0
-        ? openAgenda.map(a => a.title)
-        : [`Execute follow-up action from "${meeting.title}"`];
-
-    const createdTasks: EngineeringTaskRecord[] = taskSeeds.map(
-      (title, idx) => {
-        const owner =
-          meeting.participants[idx % Math.max(1, meeting.participants.length)];
-        return this.store.suite.createTask({
-          sessionId: meeting.sessionId,
-          title,
-          description: `Distilled from meeting "${meeting.title}" (${meeting.id}).`,
-          status: 'open',
-          priority: idx === 0 ? 'high' : 'medium',
-          assigneeName: owner?.displayName ?? 'OpenAI Codex',
-          assigneeVendor: owner?.vendorBrand ?? 'codex',
-          linkedEntityType: 'meeting',
-          linkedEntityId: meeting.id,
-          linkedEntityLabel: meeting.title.slice(0, 36),
-          repoLabel: meeting.repoLabel || 'Wang-auspicious/Harnessless',
-          dueLabel: 'This week',
+      const agenda =
+        meeting.agenda
+          .map(item => `- [${item.done ? 'x' : ' '}] ${item.title}`)
+          .join('\n') || 'No agenda items recorded.';
+      const transcript =
+        turns
+          .map(
+            turn =>
+              `### ${turn.seq}. ${turn.speakerName} [${turn.kind}]${turn.kind === 'agent' ? ` · ${turn.modelLabel}` : ''}\n\n${turn.content}`,
+          )
+          .join('\n\n') || 'No discussion was recorded.';
+      const decisions = turns.filter(turn => turn.kind === 'decision');
+      const decisionText = decisions
+        .map(turn => `- ${turn.content} (recorded by ${turn.speakerName})`)
+        .join('\n');
+      const origin = {
+        sessionId: meeting.sessionId,
+        meetingId: meeting.id,
+        authorName: 'Meeting workspace',
+        vendorBrand: 'human' as const,
+        workflowLabel: meeting.repoLabel,
+      };
+      const note =
+        existing.note ??
+        this.store.suite.createNote({
+          ...origin,
+          kind: 'meeting_minutes',
+          docFormat: 'markdown',
+          title: `${meeting.title} · Minutes`,
+          contentMarkdown: `# ${meeting.title} — Meeting Minutes\n\n## Agenda\n${agenda}\n\n## Discussion\n${transcript}\n\n## Recorded decisions\n${decisionText || 'No decision was recorded.'}`,
+          tags: ['Meeting Minutes', meeting.kind],
         });
-      },
-    );
+      const adrNote =
+        existing.adrNote ??
+        this.store.suite.createNote({
+          ...origin,
+          kind: 'adr',
+          docFormat: 'spec',
+          title: `ADR · ${meeting.title}`,
+          contentMarkdown: `# Architectural Decision Record: ${meeting.title}\n\n## Status\n${decisions.length ? 'Accepted (explicitly recorded by a human)' : 'Proposed (awaiting a recorded decision)'}\n\n## Decisions\n${decisionText || 'No decision was recorded.'}\n\n## Discussion\nSee the linked meeting and minutes for the discussion.`,
+          tags: ['ADR'],
+        });
 
-    const updatedMeeting = this.store.suite.updateMeeting(meeting.id, {
-      status: 'ended',
-      summaryMarkdown: `Distilled into Minutes (${note.id}), ADR (${adrNote.id}), and ${createdTasks.length} engineering task(s).`,
-      linkedNoteId: note.id,
-      linkedTaskIds: [...meeting.linkedTaskIds, ...createdTasks.map(t => t.id)],
-    })!;
-
-    this.store.suite.createMemory({
-      sessionId: meeting.sessionId,
-      agentName: meeting.participants[0]?.displayName ?? 'Claude Architect',
-      vendorBrand: meeting.participants[0]?.vendorBrand ?? 'anthropic',
-      kind: 'decision',
-      title: `Meeting Decision: ${meeting.title}`,
-      summary: `Distilled ${turns.length} turns into ADR + ${createdTasks.length} actionable engineering tasks.`,
-      pinned: false,
+      const tasks = existing.tasks.length
+        ? existing.tasks
+        : meeting.agenda
+            .filter(item => !item.done)
+            .map(item =>
+              this.store.suite.createTask({
+                sessionId: meeting.sessionId,
+                title: item.title,
+                description: `Open agenda item from "${meeting.title}".`,
+                assigneeName: 'Unassigned',
+                assigneeVendor: 'human',
+                linkedEntityType: 'meeting',
+                linkedEntityId: meeting.id,
+                linkedEntityLabel: meeting.title,
+                repoLabel: meeting.repoLabel,
+              }),
+            );
+      const updated = this.store.suite.updateMeeting(meeting.id, {
+        status: 'ended',
+        linkedNoteId: note.id,
+        linkedAdrNoteId: adrNote.id,
+        linkedTaskIds: tasks.map(task => task.id),
+      })!;
+      return {meeting: updated, note, adrNote, tasks};
     });
-
-    return {
-      meeting: updatedMeeting,
-      note,
-      adrNote,
-      tasks: createdTasks,
-    };
   }
-
   /* ---------------------------- Task Dispatch ---------------------------- */
 
   async dispatchTask(

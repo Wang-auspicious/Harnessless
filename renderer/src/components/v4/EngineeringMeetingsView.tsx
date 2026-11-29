@@ -1,7 +1,6 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import type {
   MeetingDetailPayload,
-  MeetingDistillResult,
   MeetingKind,
   MeetingParticipant,
   MeetingRecord,
@@ -18,11 +17,14 @@ import {
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './engineering-meetings.css';
 
 export interface EngineeringMeetingsViewProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
-  readonly onOpenPage: (page: 'notes' | 'tasks') => void;
+  readonly meetingId?: string;
+  readonly onSelectMeeting: (id: string) => void;
+  readonly onOpenPage: (page: 'notes' | 'tasks', id: string) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -89,18 +91,25 @@ function kindLabel(kind: MeetingKind, language: StudioLang): string {
 export function EngineeringMeetingsView({
   language,
   theme,
+  meetingId,
+  onSelectMeeting,
   onOpenPage,
   onBackToChat,
 }: EngineeringMeetingsViewProps): ReactElement {
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<MeetingDetailPayload | null>(null);
-  const [viewMode, setViewMode] = useState<'room' | 'schedule'>('room');
+  const activeId = meetingId ?? meetings[0]?.id;
+  const [snapshot, setSnapshot] = useState<MeetingDetailPayload | null>(null);
+  const detail = snapshot?.meeting.id === activeId ? snapshot : null;
+  const [viewMode, setViewMode] = useState<'room' | 'schedule'>(
+    meetingId ? 'room' : 'schedule',
+  );
   const [draft, setDraft] = useState('');
-  const [useLiveCli, setUseLiveCli] = useState(false);
+  const [speakerName, setSpeakerName] = useState(
+    () => window.localStorage.getItem('forgeops.meeting.speaker') ?? '',
+  );
   const [running, setRunning] = useState(false);
-  const [distillResult, setDistillResult] =
-    useState<MeetingDistillResult | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<MeetingKind>('architecture_review');
@@ -110,99 +119,134 @@ export function EngineeringMeetingsView({
     'preset-pi',
   ]);
   const [newAgendaLine, setNewAgendaLine] = useState('');
-
-  const loadList = async (selectId?: string): Promise<void> => {
-    const res = await fetchMeetings();
-    setMeetings(res.meetings);
-    const nextId = selectId ?? activeId ?? res.meetings[0]?.id ?? null;
-    if (nextId) {
-      setActiveId(nextId);
-      const det = await fetchMeetingDetail(nextId);
-      setDetail(det);
-    }
-  };
+  const [newStart, setNewStart] = useState('');
+  const [newEnd, setNewEnd] = useState('');
+  const [calendarDay, setCalendarDay] = useState(() => new Date());
+  const [calendarMode, setCalendarMode] = useState<'week' | 'month'>('week');
 
   useEffect(() => {
-    void loadList();
+    let active = true;
+    const refresh = async (): Promise<void> => {
+      try {
+        const res = await fetchMeetings();
+        if (active) setMeetings(res.meetings);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 4000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, []);
 
-  const handleSelectMeeting = async (id: string): Promise<void> => {
-    setActiveId(id);
-    setDistillResult(null);
+  useEffect(() => {
+    if (meetingId) setViewMode('room');
+  }, [meetingId]);
+
+  useEffect(() => {
+    if (!activeId || viewMode !== 'room') return;
+    let active = true;
+    let next: number;
+    const refresh = async (): Promise<void> => {
+      try {
+        const data = await fetchMeetingDetail(activeId);
+        if (active) setSnapshot(data);
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        if (active) next = window.setTimeout(() => void refresh(), 900);
+      }
+    };
+    void refresh();
+    return () => {
+      active = false;
+      window.clearTimeout(next);
+    };
+  }, [activeId, viewMode]);
+
+  const handleSelectMeeting = (id: string): void => {
+    setError(null);
+    setDraft('');
+    onSelectMeeting(id);
     setViewMode('room');
-    const det = await fetchMeetingDetail(id);
-    setDetail(det);
   };
 
   const handleCreateMeeting = async (): Promise<void> => {
     const clean = newTitle.trim();
-    if (!clean) return;
-    const participants = AGENT_PRESETS.filter(p =>
-      selectedPresetIds.includes(p.id),
-    );
-    const res = await createMeeting({
-      title: clean,
-      kind: newKind,
-      status: 'live',
-      participants:
-        participants.length > 0 ? participants : AGENT_PRESETS.slice(0, 3),
-      agenda: [
-        {
-          id: `ag-${Date.now()}`,
-          title:
-            newAgendaLine.trim() ||
-            `Align architecture & acceptance checks for ${clean}`,
-          done: false,
-        },
-      ],
-    });
-    setNewTitle('');
-    setNewAgendaLine('');
-    setShowCreate(false);
-    await loadList(res.meeting.id);
-    setViewMode('room');
-  };
-
-  const handleSendHumanTurn = async (): Promise<void> => {
-    if (!detail || !draft.trim() || running) return;
-    const text = draft.trim();
-    setDraft('');
+    if (!clean || running) return;
     setRunning(true);
+    setError(null);
     try {
-      const mentionMatch = /@([a-zA-Z0-9_-]+)/.exec(text);
-      const posted = await postMeetingTurn(detail.meeting.id, {
-        content: text,
-        speakerName: 'Engineer',
-        vendorBrand: 'human',
-        kind: 'human',
-        mentionedAgents: mentionMatch ? [mentionMatch[1]!] : [],
+      const res = await createMeeting({
+        title: clean,
+        kind: newKind,
+        status: newStart ? 'scheduled' : 'live',
+        scheduledStart: newStart ? new Date(newStart).toISOString() : undefined,
+        scheduledEnd: newEnd ? new Date(newEnd).toISOString() : undefined,
+        participants: AGENT_PRESETS.filter(p =>
+          selectedPresetIds.includes(p.id),
+        ),
+        agenda: newAgendaLine.trim()
+          ? [{id: `ag-${Date.now()}`, title: newAgendaLine.trim(), done: false}]
+          : [],
       });
-      setDetail(posted.detail);
-      const round = await runMeetingRound(detail.meeting.id, {
-        prompt: text,
-        targetSpeakerId: mentionMatch?.[1],
-        useLiveCli,
-      });
-      setDetail(round.detail);
+      setMeetings(prev => [...prev, res.meeting]);
+      setNewTitle('');
+      setNewAgendaLine('');
+      setNewStart('');
+      setNewEnd('');
+      setShowCreate(false);
+      handleSelectMeeting(res.meeting.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
   };
 
   const handleRunRound = async (targetSpeakerId?: string): Promise<void> => {
-    if (!detail || running) return;
+    if (!detail || running || detail.round?.status === 'running') return;
     setRunning(true);
+    setError(null);
     try {
-      const round = await runMeetingRound(detail.meeting.id, {
-        targetSpeakerId,
-        useLiveCli,
-      });
-      setDetail(round.detail);
-      const res = await fetchMeetings();
-      setMeetings(res.meetings);
+      const round = await runMeetingRound(detail.meeting.id, {targetSpeakerId});
+      setSnapshot(round.detail);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
+  };
+
+  const handleSendHumanTurn = async (
+    kind: 'human' | 'decision' = 'human',
+  ): Promise<void> => {
+    if (!detail || !draft.trim() || sending) return;
+    const text = draft.trim();
+    const mention =
+      kind === 'human' ? /@([a-zA-Z0-9_-]+)/.exec(text)?.[1] : undefined;
+    setDraft('');
+    setSending(true);
+    setError(null);
+    try {
+      const posted = await postMeetingTurn(detail.meeting.id, {
+        content: text,
+        speakerName: speakerName.trim() || t(language, '工程师', 'Engineer'),
+        kind,
+        mentionedAgents: mention ? [mention] : [],
+      });
+      setSnapshot(posted.detail);
+    } catch (err) {
+      setDraft(current => current || text);
+      setError(err instanceof Error ? err.message : String(err));
+      return;
+    } finally {
+      setSending(false);
+    }
+    if (mention) await handleRunRound(mention);
   };
 
   const handleToggleAgenda = async (agendaId: string): Promise<void> => {
@@ -210,32 +254,109 @@ export function EngineeringMeetingsView({
     const nextAgenda = detail.meeting.agenda.map(a =>
       a.id === agendaId ? {...a, done: !a.done} : a,
     );
-    const res = await updateMeeting(detail.meeting.id, {agenda: nextAgenda});
-    setDetail({...detail, meeting: res.meeting});
+    try {
+      const res = await updateMeeting(detail.meeting.id, {agenda: nextAgenda});
+      setSnapshot(current =>
+        current?.meeting.id === res.meeting.id
+          ? {...current, meeting: res.meeting}
+          : current,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleDistill = async (): Promise<void> => {
-    if (!detail || running) return;
+    if (!detail || running || detail.round?.status === 'running') return;
     setRunning(true);
+    setError(null);
     try {
       const res = await distillMeeting(detail.meeting.id);
-      setDistillResult(res);
-      setDetail({...detail, meeting: res.meeting});
-      const listRes = await fetchMeetings();
-      setMeetings(listRes.meetings);
+      setSnapshot(current =>
+        current?.meeting.id === res.meeting.id
+          ? {
+              ...current,
+              meeting: res.meeting,
+              outputs: {note: res.note, adrNote: res.adrNote, tasks: res.tasks},
+            }
+          : current,
+      );
+      setMeetings(prev =>
+        prev.map(meeting =>
+          meeting.id === res.meeting.id ? res.meeting : meeting,
+        ),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setRunning(false);
     }
   };
 
-  const weekSlots = useMemo(() => {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-    return days.map((d, idx) => ({
-      day: d,
-      items: meetings.filter((_, mi) => mi % days.length === idx),
-    }));
-  }, [meetings]);
+  const calendar = useMemo(() => {
+    const anchor = new Date(
+      calendarDay.getFullYear(),
+      calendarDay.getMonth(),
+      calendarMode === 'month' ? 1 : calendarDay.getDate(),
+    );
+    const start = new Date(anchor);
+    start.setDate(anchor.getDate() - ((anchor.getDay() + 6) % 7));
+    const length = calendarMode === 'week' ? 7 : 42;
+    const days = Array.from({length}, (_, index) => {
+      const date = new Date(start);
+      date.setDate(start.getDate() + index);
+      return {
+        date,
+        items: meetings
+          .filter(
+            meeting =>
+              new Date(meeting.scheduledStart).toDateString() ===
+              date.toDateString(),
+          )
+          .sort(
+            (first, second) =>
+              Date.parse(first.scheduledStart) -
+              Date.parse(second.scheduledStart),
+          ),
+      };
+    });
+    return {days, start, last: days.at(-1)!.date};
+  }, [meetings, calendarDay, calendarMode]);
 
+  const stepCalendar = (direction: number): void => {
+    setCalendarDay(day =>
+      calendarMode === 'month'
+        ? new Date(day.getFullYear(), day.getMonth() + direction, 1)
+        : new Date(
+            day.getFullYear(),
+            day.getMonth(),
+            day.getDate() + direction * 7,
+          ),
+    );
+  };
+
+  const upcoming = meetings
+    .filter(
+      meeting =>
+        meeting.status !== 'ended' &&
+        Date.parse(meeting.scheduledEnd) >= Date.now(),
+    )
+    .sort(
+      (first, second) =>
+        Date.parse(first.scheduledStart) - Date.parse(second.scheduledStart),
+    )
+    .slice(0, 5);
+  const roundRunning = running || detail?.round?.status === 'running';
+  const meetingError =
+    error ?? (detail?.round?.status === 'failed' ? detail.round.error : null);
+  const dateLabel = new Intl.DateTimeFormat(language, {
+    month: 'short',
+    day: 'numeric',
+  });
+  const timeLabel = new Intl.DateTimeFormat(language, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
   return (
     <section className="suite-page" data-testid="engineering-meetings-view">
       {/* Header */}
@@ -335,6 +456,31 @@ export function EngineeringMeetingsView({
               style={{flex: '1 1 220px'}}
             />
           </div>
+          <div className="meeting-schedule-fields">
+            <label>
+              {t(
+                language,
+                '开始时间（留空则立即开始）',
+                'Start time (leave blank to start now)',
+              )}
+              <input
+                type="datetime-local"
+                className="suite-input"
+                value={newStart}
+                onChange={e => setNewStart(e.target.value)}
+              />
+            </label>
+            <label>
+              {t(language, '结束时间（可选）', 'End time (optional)')}
+              <input
+                type="datetime-local"
+                className="suite-input"
+                min={newStart || undefined}
+                value={newEnd}
+                onChange={e => setNewEnd(e.target.value)}
+              />
+            </label>
+          </div>
 
           <div
             style={{
@@ -403,73 +549,125 @@ export function EngineeringMeetingsView({
         </div>
       ) : null}
 
+      {meetingError ? (
+        <div className="meeting-room-status is-error" role="alert">
+          {meetingError}
+        </div>
+      ) : null}
+
       {/* Main Content */}
       {viewMode === 'schedule' ? (
-        <div className="suite-body">
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-              gap: 12,
-            }}
-          >
-            {weekSlots.map(col => (
-              <div
-                key={col.day}
-                className="suite-card"
-                style={{padding: 12, minHeight: 360}}
+        <div className="suite-body meeting-calendar">
+          <div className="meeting-calendar-toolbar">
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={() => setCalendarDay(new Date())}
+            >
+              {t(language, '今天', 'Today')}
+            </button>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              aria-label={t(language, '上一时段', 'Previous period')}
+              onClick={() => stepCalendar(-1)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              aria-label={t(language, '下一时段', 'Next period')}
+              onClick={() => stepCalendar(1)}
+            >
+              ›
+            </button>
+            <strong>
+              {calendarMode === 'week'
+                ? `${dateLabel.format(calendar.start)} – ${dateLabel.format(calendar.last)}`
+                : new Intl.DateTimeFormat(language, {
+                    year: 'numeric',
+                    month: 'long',
+                  }).format(calendarDay)}
+            </strong>
+            <div className="meeting-calendar-switch">
+              <button
+                type="button"
+                className="suite-tab-btn"
+                aria-pressed={calendarMode === 'week'}
+                onClick={() => setCalendarMode('week')}
               >
-                <div
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    paddingBottom: 8,
-                    borderBottom: '1px solid var(--cds-hairline)',
-                    marginBottom: 10,
-                  }}
+                {t(language, '周', 'Week')}
+              </button>
+              <button
+                type="button"
+                className="suite-tab-btn"
+                aria-pressed={calendarMode === 'month'}
+                onClick={() => setCalendarMode('month')}
+              >
+                {t(language, '月', 'Month')}
+              </button>
+            </div>
+          </div>
+          <div className="meeting-calendar-body">
+            <div className={`meeting-calendar-grid is-${calendarMode}`}>
+              {calendar.days.map(({date, items}) => (
+                <section
+                  key={date.toDateString()}
+                  className="meeting-calendar-day"
+                  data-today={date.toDateString() === new Date().toDateString()}
                 >
-                  {col.day}
-                </div>
-                <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
-                  {col.items.map(m => (
+                  <span className="meeting-calendar-date">
+                    {new Intl.DateTimeFormat(language, {
+                      weekday: 'short',
+                      day: 'numeric',
+                    }).format(date)}
+                  </span>
+                  {items.map(meeting => (
                     <button
-                      key={m.id}
+                      key={meeting.id}
                       type="button"
-                      className="suite-card"
-                      style={{
-                        padding: 10,
-                        textAlign: 'left',
-                        cursor: 'pointer',
-                        borderLeft: `3px solid ${m.status === 'live' ? '#16a34a' : '#2563eb'}`,
-                        background: 'var(--cds-surface-0)',
-                      }}
-                      onClick={() => void handleSelectMeeting(m.id)}
+                      className="meeting-calendar-event"
+                      data-status={meeting.status}
+                      onClick={() => handleSelectMeeting(meeting.id)}
                     >
-                      <div
-                        style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}
-                      >
-                        {kindLabel(m.kind, language)}
-                      </div>
-                      <div
-                        style={{fontSize: 12.5, fontWeight: 600, marginTop: 3}}
-                      >
-                        {m.title}
-                      </div>
-                      <div style={{display: 'flex', gap: 4, marginTop: 6}}>
-                        {m.participants.map(p => (
-                          <AgentBrandIcon
-                            key={p.id}
-                            kernelId={normalizeVendorBrand(p.vendorBrand)}
-                            theme={theme}
-                            size={14}
-                          />
-                        ))}
-                      </div>
+                      <strong>{meeting.title}</strong>
+                      <span>
+                        {timeLabel.format(new Date(meeting.scheduledStart))} –{' '}
+                        {timeLabel.format(new Date(meeting.scheduledEnd))}
+                      </span>
                     </button>
                   ))}
-                </div>
-              </div>
-            ))}
+                </section>
+              ))}
+            </div>
+            <aside className="meeting-calendar-upcoming">
+              <strong>{t(language, '即将开始', 'Upcoming')}</strong>
+              {upcoming.length ? (
+                upcoming.map(meeting => (
+                  <button
+                    key={meeting.id}
+                    type="button"
+                    className="meeting-calendar-event"
+                    data-status={meeting.status}
+                    onClick={() => handleSelectMeeting(meeting.id)}
+                  >
+                    <strong>{meeting.title}</strong>
+                    <span>
+                      {dateLabel.format(new Date(meeting.scheduledStart))} ·{' '}
+                      {timeLabel.format(new Date(meeting.scheduledStart))}
+                    </span>
+                    {meeting.repoLabel ? (
+                      <span>{meeting.repoLabel}</span>
+                    ) : null}
+                  </button>
+                ))
+              ) : (
+                <span>
+                  {t(language, '暂无待开始的会议', 'No upcoming meetings')}
+                </span>
+              )}
+            </aside>
           </div>
         </div>
       ) : (
@@ -619,7 +817,16 @@ export function EngineeringMeetingsView({
                         marginTop: 2,
                       }}
                     >
-                      {detail.meeting.repoLabel} · {detail.turns.length}{' '}
+                      {detail.meeting.repoLabel
+                        ? `${detail.meeting.repoLabel} · `
+                        : ''}
+                      {dateLabel.format(
+                        new Date(detail.meeting.scheduledStart),
+                      )}{' '}
+                      {timeLabel.format(
+                        new Date(detail.meeting.scheduledStart),
+                      )}{' '}
+                      · {detail.turns.length}{' '}
                       {t(language, '条发言记录', 'turns recorded')}
                     </div>
                   </div>
@@ -631,34 +838,16 @@ export function EngineeringMeetingsView({
                       flexWrap: 'wrap',
                     }}
                   >
-                    <label
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        fontSize: 11.5,
-                        color: 'var(--cds-ink-secondary)',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={useLiveCli}
-                        onChange={e => setUseLiveCli(e.target.checked)}
-                        style={{width: 14, height: 14, flexShrink: 0}}
-                      />
-                      <span>
-                        {t(language, '优先真实本机 CLI', 'Live Local CLI')}
-                      </span>
-                    </label>
                     <button
                       type="button"
                       className="cds-btn is-sm"
                       data-testid="meeting-run-round-btn"
-                      disabled={running}
+                      disabled={
+                        roundRunning || detail.meeting.status === 'ended'
+                      }
                       onClick={() => void handleRunRound()}
                     >
-                      {running
+                      {roundRunning
                         ? t(language, '多模型讨论中…', 'Running Round…')
                         : t(
                             language,
@@ -670,7 +859,7 @@ export function EngineeringMeetingsView({
                       type="button"
                       className="cds-btn is-sm is-primary"
                       data-testid="meeting-distill-btn"
-                      disabled={running}
+                      disabled={roundRunning}
                       onClick={() => void handleDistill()}
                     >
                       {t(
@@ -682,46 +871,62 @@ export function EngineeringMeetingsView({
                   </div>
                 </div>
 
-                {/* Distill Confirmation Banner */}
-                {distillResult ? (
+                {detail.round?.status === 'running' ? (
                   <div
-                    style={{
-                      padding: '10px 18px',
-                      borderBottom: '1px solid var(--cds-hairline)',
-                      background: 'rgba(22, 163, 74, 0.07)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 10,
-                      fontSize: 12,
-                    }}
+                    className="meeting-room-status"
+                    role="status"
+                    data-testid="meeting-current-speaker"
                   >
-                    <span>
-                      ✓ {t(language, '已写入数据库：', 'Persisted to SQLite: ')}{' '}
-                      <strong>{distillResult.note.title}</strong> ·{' '}
-                      <strong>{distillResult.adrNote.title}</strong> ·{' '}
-                      {distillResult.tasks.length}{' '}
-                      {t(language, '条任务', 'task(s)')}
-                    </span>
-                    <div style={{display: 'flex', gap: 6}}>
-                      <button
-                        type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => onOpenPage('notes')}
-                      >
-                        {t(language, '查看笔记/ADR', 'Open Notes')}
-                      </button>
-                      <button
-                        type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => onOpenPage('tasks')}
-                      >
-                        {t(language, '查看任务', 'Open Tasks')}
-                      </button>
-                    </div>
+                    {detail.round.speaker
+                      ? t(
+                          language,
+                          `${detail.round.speaker} 正在发言`,
+                          `${detail.round.speaker} is speaking`,
+                        )
+                      : t(language, '正在连接模型…', 'Connecting to a model…')}
                   </div>
                 ) : null}
-
+                {detail.outputs?.note ||
+                detail.outputs?.adrNote ||
+                detail.outputs?.tasks.length ? (
+                  <div className="meeting-room-outputs">
+                    {detail.outputs.note ? (
+                      <button
+                        type="button"
+                        className="cds-btn is-sm"
+                        data-testid="meeting-open-minutes"
+                        onClick={() =>
+                          onOpenPage('notes', detail.outputs!.note!.id)
+                        }
+                      >
+                        {t(language, '打开纪要', 'Open minutes')}
+                      </button>
+                    ) : null}
+                    {detail.outputs.adrNote ? (
+                      <button
+                        type="button"
+                        className="cds-btn is-sm"
+                        data-testid="meeting-open-adr"
+                        onClick={() =>
+                          onOpenPage('notes', detail.outputs!.adrNote!.id)
+                        }
+                      >
+                        {t(language, '打开 ADR', 'Open ADR')}
+                      </button>
+                    ) : null}
+                    {detail.outputs.tasks.map(task => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        className="cds-btn is-sm"
+                        data-testid={`meeting-open-task-${task.id}`}
+                        onClick={() => onOpenPage('tasks', task.id)}
+                      >
+                        {task.title}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
                 {/* Transcript Stream */}
                 <div
                   style={{
@@ -761,15 +966,31 @@ export function EngineeringMeetingsView({
                             gap: 8,
                           }}
                         >
-                          <AgentBrandIcon
-                            kernelId={normalizeVendorBrand(turn.vendorBrand)}
-                            theme={theme}
-                            size={18}
-                          />
+                          {turn.vendorBrand === 'kimi' ||
+                          turn.vendorBrand === 'hermes' ? (
+                            <CdsIcon name="Sparkle" size="sm" />
+                          ) : (
+                            <AgentBrandIcon
+                              kernelId={normalizeVendorBrand(turn.vendorBrand)}
+                              theme={theme}
+                              size={18}
+                            />
+                          )}
                           <strong style={{fontSize: 12.8}}>
                             {turn.speakerName}
                           </strong>
-                          <span className="suite-pill">{turn.speakerRole}</span>
+                          <span className="suite-pill" data-kind={turn.kind}>
+                            {turn.kind === 'decision'
+                              ? t(language, '已记录决定', 'Recorded decision')
+                              : turn.kind === 'human'
+                                ? t(language, '人工发言', 'Human')
+                                : turn.kind === 'agent'
+                                  ? turn.liveCliUsed
+                                    ? t(language, '模型发言', 'Model')
+                                    : t(language, '历史演示', 'Historical demo')
+                                  : t(language, '系统', 'System')}
+                          </span>
+                          <span>{turn.speakerRole}</span>
                           {turn.modelLabel ? (
                             <span
                               style={{
@@ -806,76 +1027,107 @@ export function EngineeringMeetingsView({
                 </div>
 
                 {/* Human Interjection Composer */}
-                <div
-                  style={{
-                    padding: '12px 18px',
-                    borderTop: '1px solid var(--cds-hairline)',
-                    background: 'var(--cds-surface-0)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 8,
-                  }}
-                >
+                {detail.meeting.status !== 'ended' ? (
                   <div
                     style={{
+                      padding: '12px 18px',
+                      borderTop: '1px solid var(--cds-hairline)',
+                      background: 'var(--cds-surface-0)',
                       display: 'flex',
-                      gap: 6,
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
+                      flexDirection: 'column',
+                      gap: 8,
                     }}
                   >
-                    <span style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
-                      {t(language, '点名发言：', 'Mention model:')}
-                    </span>
-                    {detail.meeting.participants.map(p => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="suite-pill"
-                        style={{cursor: 'pointer'}}
-                        onClick={() =>
-                          setDraft(d => `${d ? `${d} ` : ''}@${p.vendorBrand} `)
-                        }
-                      >
-                        <AgentBrandIcon
-                          kernelId={normalizeVendorBrand(p.vendorBrand)}
-                          theme={theme}
-                          size={12}
-                        />
-                        <span>@{p.vendorBrand}</span>
-                      </button>
-                    ))}
-                  </div>
-                  <div style={{display: 'flex', gap: 8}}>
-                    <input
-                      type="text"
-                      className="suite-input"
-                      data-testid="meeting-composer-input"
-                      value={draft}
-                      onChange={e => setDraft(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendHumanTurn();
-                        }
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
                       }}
-                      placeholder={t(
-                        language,
-                        '插话提问或 @anthropic / @codex / @deepseek 点名评审…',
-                        'Interject or mention @anthropic / @codex / @deepseek…',
-                      )}
-                      style={{flex: 1, height: 36}}
-                    />
-                    <button
-                      type="button"
-                      className="cds-btn is-primary"
-                      disabled={running || !draft.trim()}
-                      onClick={() => void handleSendHumanTurn()}
                     >
-                      {t(language, '发言并触发回应', 'Speak')}
-                    </button>
+                      <input
+                        type="text"
+                        className="suite-input"
+                        aria-label={t(language, '发言人姓名', 'Speaker name')}
+                        placeholder={t(language, '发言人姓名', 'Speaker name')}
+                        value={speakerName}
+                        onChange={e => {
+                          setSpeakerName(e.target.value);
+                          window.localStorage.setItem(
+                            'forgeops.meeting.speaker',
+                            e.target.value,
+                          );
+                        }}
+                      />
+                      <span
+                        style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}
+                      >
+                        {t(language, '点名发言：', 'Mention model:')}
+                      </span>
+                      {detail.meeting.participants.map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="suite-pill"
+                          style={{cursor: 'pointer'}}
+                          onClick={() =>
+                            setDraft(d => `${d ? `${d} ` : ''}@${p.id} `)
+                          }
+                        >
+                          <AgentBrandIcon
+                            kernelId={normalizeVendorBrand(p.vendorBrand)}
+                            theme={theme}
+                            size={12}
+                          />
+                          <span>{p.displayName}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{display: 'flex', gap: 8}}>
+                      <input
+                        type="text"
+                        className="suite-input"
+                        data-testid="meeting-composer-input"
+                        value={draft}
+                        onChange={e => setDraft(e.target.value)}
+                        onKeyDown={e => {
+                          if (
+                            e.key === 'Enter' &&
+                            !e.shiftKey &&
+                            !e.nativeEvent.isComposing &&
+                            e.nativeEvent.keyCode !== 229
+                          ) {
+                            e.preventDefault();
+                            void handleSendHumanTurn();
+                          }
+                        }}
+                        placeholder={t(
+                          language,
+                          '插话提问或 @anthropic / @codex / @deepseek 点名评审…',
+                          'Interject or mention @anthropic / @codex / @deepseek…',
+                        )}
+                        style={{flex: 1, height: 36}}
+                      />
+                      <button
+                        type="button"
+                        className="cds-btn is-primary"
+                        disabled={sending || !draft.trim()}
+                        onClick={() => void handleSendHumanTurn()}
+                      >
+                        {t(language, '发言', 'Speak')}
+                      </button>
+                      <button
+                        type="button"
+                        className="cds-btn"
+                        disabled={sending || !draft.trim()}
+                        onClick={() => void handleSendHumanTurn('decision')}
+                      >
+                        {t(language, '记录决定', 'Record decision')}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                ) : null}
               </>
             ) : null}
           </div>
@@ -955,7 +1207,9 @@ export function EngineeringMeetingsView({
                           type="button"
                           className="cds-btn is-sm"
                           style={{height: 24, padding: '0 7px', fontSize: 11}}
-                          disabled={running}
+                          disabled={
+                            roundRunning || detail.meeting.status === 'ended'
+                          }
                           onClick={() => void handleRunRound(p.id)}
                         >
                           {t(language, '点名', 'Ask')}

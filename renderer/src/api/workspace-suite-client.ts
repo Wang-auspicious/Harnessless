@@ -102,6 +102,8 @@ export const createMeeting = (input: {
   title: string;
   kind: MeetingKind;
   status?: MeetingStatus;
+  scheduledStart?: string;
+  scheduledEnd?: string;
   repoLabel?: string;
   participants?: readonly MeetingParticipant[];
   agenda?: readonly MeetingAgendaItem[];
@@ -113,6 +115,8 @@ export const updateMeeting = (
   patch: Partial<{
     title: string;
     status: MeetingStatus;
+    scheduledStart: string;
+    scheduledEnd: string;
     agenda: readonly MeetingAgendaItem[];
     participants: readonly MeetingParticipant[];
     summaryMarkdown: string;
@@ -128,8 +132,7 @@ export const postMeetingTurn = (
   input: {
     content: string;
     speakerName?: string;
-    vendorBrand?: VendorBrandId;
-    kind?: 'human' | 'agent' | 'decision' | 'system';
+    kind?: 'human' | 'decision';
     mentionedAgents?: readonly string[];
   },
 ): Promise<{turn: MeetingTurnRecord; detail: MeetingDetailPayload}> =>
@@ -162,6 +165,11 @@ export const fetchWhiteboards = (): Promise<{
   whiteboards: WhiteboardRecord[];
 }> => suiteReq('/api/v4/whiteboards');
 
+export const fetchWhiteboard = (
+  id: string,
+): Promise<{whiteboard: WhiteboardRecord}> =>
+  suiteReq(`/api/v4/whiteboards/${encodeURIComponent(id)}`);
+
 export const createWhiteboard = (input: {
   title: string;
   template: WhiteboardTemplate;
@@ -181,6 +189,7 @@ export const updateWhiteboard = (
     elements: readonly WhiteboardElement[];
     embeddedEntities: readonly WhiteboardEmbeddedEntity[];
     excalidrawJson: string | null;
+    expectedUpdatedAt: string;
   }>,
 ): Promise<{whiteboard: WhiteboardRecord}> =>
   suiteReq(`/api/v4/whiteboards/${encodeURIComponent(id)}`, {

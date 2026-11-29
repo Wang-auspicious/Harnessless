@@ -23,6 +23,7 @@ import {
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './engineering-dashboard.css';
 
 export interface EngineeringDashboardViewProps {
   readonly overview: SuperAgentOverviewPayload | null;
@@ -84,8 +85,8 @@ const WIDGET_CATALOG: readonly {
   },
   {
     type: 'kpi_cli_invocations',
-    titleEn: 'Model CLI Calls (7d)',
-    titleZh: '模型 CLI 调用 (7日)',
+    titleEn: 'Live CLI Meeting Turns',
+    titleZh: '会议 CLI 实跑轮次',
     defaultSize: 'sm',
   },
   {
@@ -132,54 +133,25 @@ const WIDGET_CATALOG: readonly {
   },
 ];
 
-function sizeToSpan(size: DashboardWidgetSize): string {
-  switch (size) {
-    case 'sm':
-      return 'span 3';
-    case 'md':
-      return 'span 6';
-    case 'lg':
-      return 'span 8';
-    case 'full':
-      return 'span 12';
-  }
+function widgetTitle(
+  widget: DashboardWidgetConfig,
+  language: StudioLang,
+): string {
+  const meta = WIDGET_CATALOG.find(entry => entry.type === widget.type);
+  if (!meta) return widget.title;
+  const canonicalTitle =
+    widget.title === meta.titleEn ||
+    widget.title === meta.titleZh ||
+    (widget.type === 'kpi_cli_invocations' &&
+      widget.title === 'Model CLI Calls (7d)');
+  return canonicalTitle
+    ? t(language, meta.titleZh, meta.titleEn)
+    : widget.title;
 }
 
 function nextSize(size: DashboardWidgetSize): DashboardWidgetSize {
   const order: DashboardWidgetSize[] = ['sm', 'md', 'lg', 'full'];
   return order[(order.indexOf(size) + 1) % order.length]!;
-}
-
-function MiniSparkline({
-  values,
-  stroke = '#2563eb',
-}: {
-  readonly values: readonly number[];
-  readonly stroke?: string;
-}): ReactElement {
-  const max = Math.max(1, ...values);
-  const min = Math.min(0, ...values);
-  const pts = values
-    .map((v, i) => {
-      const x = values.length > 1 ? (i / (values.length - 1)) * 68 : 34;
-      const y = 22 - ((v - min) / Math.max(1, max - min)) * 18;
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(' ');
-  const last = pts.split(' ').at(-1)?.split(',') ?? ['68', '12'];
-  return (
-    <svg width="72" height="26" viewBox="0 0 72 26" aria-hidden="true">
-      <polyline
-        fill="none"
-        stroke={stroke}
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        points={pts}
-      />
-      <circle cx={last[0]} cy={last[1]} r="2.2" fill={stroke} />
-    </svg>
-  );
 }
 
 export function EngineeringDashboardView({
@@ -202,6 +174,7 @@ export function EngineeringDashboardView({
   const [workflows, setWorkflows] = useState<AutomationWorkflowRecord[]>([]);
   const [editMode, setEditMode] = useState(false);
   const [showAddPicker, setShowAddPicker] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dragWidgetId, setDragWidgetId] = useState<string | null>(null);
 
@@ -221,7 +194,10 @@ export function EngineeringDashboardView({
   };
 
   useEffect(() => {
-    void loadAll();
+    void loadAll().then(
+      () => setLoadError(false),
+      () => setLoadError(true),
+    );
   }, []);
 
   const currentLayout = useMemo(
@@ -342,292 +318,214 @@ export function EngineeringDashboardView({
     switch (w.type) {
       case 'kpi_active_pipelines':
         return (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 650,
-                  fontVariantNumeric: 'tabular-nums',
-                  lineHeight: 1.1,
-                }}
-              >
-                {metrics.activePipelines}
-              </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--cds-ink-muted)',
-                  marginTop: 4,
-                }}
-              >
-                {t(
-                  language,
-                  `共 ${metrics.totalPipelines} 条并行流程 · ${metrics.whiteboardsCount} 块白板`,
-                  `${metrics.totalPipelines} total flows · ${metrics.whiteboardsCount} boards`,
-                )}
-              </div>
-            </div>
-            <MiniSparkline
-              values={metrics.throughput7d.map(p => p.checkpointsPassed)}
-              stroke="#2563eb"
-            />
+          <div className="eng-kpi">
+            <strong>{metrics.activePipelines}</strong>
+            <span>
+              {t(language, '并行流程总数', 'All workflows')} ·{' '}
+              {metrics.totalPipelines}
+            </span>
           </div>
         );
-
       case 'kpi_checkpoint_pass_rate':
         return (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 650,
-                  fontVariantNumeric: 'tabular-nums',
-                  lineHeight: 1.1,
-                }}
-              >
-                {metrics.checkpointPassRate}%
-              </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--cds-ink-muted)',
-                  marginTop: 4,
-                }}
-              >
-                {metrics.checkpointsPassed}/{metrics.checkpointsTotal}{' '}
-                {t(language, '检查点已封板', 'checkpoints sealed')}
-              </div>
-            </div>
-            <MiniSparkline
-              values={[72, 76, 81, 84, 88, 91, metrics.checkpointPassRate]}
-              stroke="#16a34a"
-            />
+          <div className="eng-kpi">
+            <strong>
+              {metrics.checkpointPassRate === null
+                ? '—'
+                : metrics.checkpointPassRate + '%'}
+            </strong>
+            <span>
+              {metrics.checkpointsTotal
+                ? metrics.checkpointsPassed + ' / ' + metrics.checkpointsTotal
+                : t(language, '暂无检查点', 'No checkpoints recorded')}
+            </span>
           </div>
         );
-
       case 'kpi_pending_decisions':
         return (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 650,
-                  fontVariantNumeric: 'tabular-nums',
-                  lineHeight: 1.1,
-                }}
-              >
-                {metrics.pendingDecisions}
-              </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color:
-                    metrics.blockedTasks > 0
-                      ? '#b91c1c'
-                      : 'var(--cds-ink-muted)',
-                  marginTop: 4,
-                }}
-              >
-                {metrics.blockedTasks} {t(language, '阻塞任务', 'blocked')} ·{' '}
-                {metrics.unreadInbox} {t(language, '未读告警', 'unread')}
-              </div>
-            </div>
+          <div className="eng-kpi">
+            <strong>{metrics.pendingDecisions}</strong>
+            <span>
+              {metrics.blockedTasks} {t(language, '项阻塞', 'blocked')} ·{' '}
+              {metrics.unreadInbox} {t(language, '条未读', 'unread')}
+            </span>
             <button
               type="button"
-              className="cds-btn is-sm"
+              className="cds-btn is-sm eng-kpi-action"
+              data-testid="dashboard-open-inbox"
               onClick={() => onOpenPage('attention')}
             >
-              {t(language, '去处理', 'Review')}
+              {t(language, '收件箱', 'Inbox')}{' '}
+              <CdsIcon name="ArrowRight" size="xs" />
             </button>
           </div>
         );
-
       case 'kpi_cli_invocations':
         return (
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-end',
-              gap: 10,
-            }}
-          >
-            <div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 650,
-                  fontVariantNumeric: 'tabular-nums',
-                  lineHeight: 1.1,
-                }}
-              >
-                {metrics.cliCalls7d}
-              </div>
-              <div
-                style={{
-                  fontSize: 11.5,
-                  color: 'var(--cds-ink-muted)',
-                  marginTop: 4,
-                }}
-              >
-                {metrics.cliSuccessRate}%{' '}
-                {t(
-                  language,
-                  '成功率 · 5 家厂商 CLI',
-                  'success · 5 vendor CLIs',
-                )}
-              </div>
-            </div>
-            <MiniSparkline
-              values={[18, 22, 19, 25, 28, 31, 34]}
-              stroke="#0f766e"
-            />
+          <div className="eng-kpi">
+            <strong>{metrics.cliCalls7d}</strong>
+            <span>
+              {t(
+                language,
+                '近 7 日会议实跑轮次',
+                'Live CLI meeting turns in 7 days',
+              )}
+            </span>
           </div>
         );
-
       case 'chart_throughput_7d': {
         const pts = metrics.throughput7d;
-        const maxVal = Math.max(
-          8,
-          ...pts.flatMap(p => [p.checkpointsPassed, p.tasksClosed]),
+        const series = [
+          {
+            key: 'checkpointsPassed',
+            label: t(language, '已通过检查点', 'Passed checkpoints'),
+            color: 'var(--eng-trend-blue)',
+          },
+          {
+            key: 'tasksClosed',
+            label: t(language, '已完成任务', 'Completed tasks'),
+            color: 'var(--eng-trend-green)',
+          },
+          {
+            key: 'meetingsHeld',
+            label: t(language, '已结束会议', 'Ended meetings'),
+            color: 'var(--eng-trend-orange)',
+          },
+        ] as const;
+        const highest = Math.max(
+          0,
+          ...pts.flatMap(point => series.map(line => point[line.key])),
         );
-        const W = 520;
-        const H = 160;
-        const padX = 28;
-        const padY = 16;
-        const toX = (i: number) =>
-          padX + (i / Math.max(1, pts.length - 1)) * (W - padX * 2);
-        const toY = (v: number) => H - padY - (v / maxVal) * (H - padY * 2);
-        const cpLine = pts
-          .map((p, i) => `${toX(i)},${toY(p.checkpointsPassed)}`)
-          .join(' ');
-        const taskLine = pts
-          .map((p, i) => `${toX(i)},${toY(p.tasksClosed)}`)
-          .join(' ');
+        if (!highest)
+          return (
+            <p className="eng-dash-empty" data-testid="dashboard-empty-trend">
+              {t(
+                language,
+                '近 7 日暂无交付记录。',
+                'No delivery records in the last 7 days.',
+              )}
+            </p>
+          );
+        const step = Math.max(1, Math.ceil(highest / 4));
+        const count = Math.ceil(highest / step);
+        const toX = (index: number) =>
+          34 + (index * 452) / Math.max(1, pts.length - 1);
+        const toY = (value: number) => 138 - (value / (count * step)) * 120;
+        const date = new Intl.DateTimeFormat(language, {
+          month: 'short',
+          day: 'numeric',
+          timeZone: 'UTC',
+        });
         return (
-          <div>
-            <div
-              style={{
-                display: 'flex',
-                gap: 14,
-                fontSize: 11.5,
-                color: 'var(--cds-ink-secondary)',
-                marginBottom: 8,
-              }}
-            >
-              <span
-                style={{display: 'inline-flex', alignItems: 'center', gap: 5}}
-              >
-                <span
-                  style={{
-                    width: 10,
-                    height: 2.5,
-                    background: '#2563eb',
-                    borderRadius: 2,
-                  }}
-                />
-                {t(language, '通过检查点', 'Checkpoints Passed')}
-              </span>
-              <span
-                style={{display: 'inline-flex', alignItems: 'center', gap: 5}}
-              >
-                <span
-                  style={{
-                    width: 10,
-                    height: 2.5,
-                    background: '#16a34a',
-                    borderRadius: 2,
-                  }}
-                />
-                {t(language, '关闭任务', 'Tasks Closed')}
-              </span>
+          <div className="eng-trend" data-testid="dashboard-delivery-chart">
+            <div className="eng-trend-legend">
+              {series.map(line => (
+                <span key={line.key}>
+                  <i style={{background: line.color}} />
+                  {line.label}
+                </span>
+              ))}
             </div>
             <svg
-              viewBox={`0 0 ${W} ${H + 18}`}
-              style={{width: '100%', height: 185, display: 'block'}}
+              viewBox="0 0 520 167"
+              role="img"
+              aria-label={t(
+                language,
+                '近七日交付记录',
+                'Last seven days of delivery records',
+              )}
             >
-              {[0.25, 0.5, 0.75, 1].map(ratio => {
-                const y = H - padY - ratio * (H - padY * 2);
-                return (
-                  <line
-                    key={ratio}
-                    x1={padX}
-                    y1={y}
-                    x2={W - padX}
-                    y2={y}
-                    stroke="var(--cds-hairline)"
-                    strokeDasharray="3 3"
+              {Array.from({length: count + 1}, (_, index) => index * step).map(
+                tick => (
+                  <g key={tick}>
+                    <line
+                      x1="34"
+                      x2="486"
+                      y1={toY(tick)}
+                      y2={toY(tick)}
+                      stroke="var(--cds-hairline)"
+                    />
+                    <text
+                      x="25"
+                      y={toY(tick) + 3}
+                      textAnchor="end"
+                      fill="var(--cds-ink-muted)"
+                      fontSize="10"
+                    >
+                      {tick}
+                    </text>
+                  </g>
+                ),
+              )}
+              {series.map(line => (
+                <g key={line.key} fill={line.color}>
+                  <polyline
+                    fill="none"
+                    stroke={line.color}
+                    strokeWidth="2"
+                    points={pts
+                      .map((point, index) =>
+                        [toX(index), toY(point[line.key])].join(','),
+                      )
+                      .join(' ')}
                   />
-                );
-              })}
-              <polyline
-                fill="none"
-                stroke="#2563eb"
-                strokeWidth="2"
-                points={cpLine}
-              />
-              <polyline
-                fill="none"
-                stroke="#16a34a"
-                strokeWidth="2"
-                points={taskLine}
-              />
-              {pts.map((p, i) => (
-                <g key={p.day}>
-                  <circle
-                    cx={toX(i)}
-                    cy={toY(p.checkpointsPassed)}
-                    r="3.2"
-                    fill="#2563eb"
-                  />
-                  <circle
-                    cx={toX(i)}
-                    cy={toY(p.tasksClosed)}
-                    r="3.2"
-                    fill="#16a34a"
-                  />
-                  <text
-                    x={toX(i)}
-                    y={H + 10}
-                    textAnchor="middle"
-                    fontSize="10.5"
-                    fill="var(--cds-ink-muted)"
-                  >
-                    {p.day}
-                  </text>
+                  {pts.map(
+                    (point, index) =>
+                      point[line.key] > 0 && (
+                        <circle
+                          key={point.day}
+                          cx={toX(index)}
+                          cy={toY(point[line.key])}
+                          r="3"
+                        >
+                          <title>
+                            {[
+                              date.format(new Date(point.day)),
+                              line.label,
+                              point[line.key],
+                            ].join(' · ')}
+                          </title>
+                        </circle>
+                      ),
+                  )}
                 </g>
               ))}
+              {pts.map((point, index) => (
+                <text
+                  key={point.day}
+                  x={toX(index)}
+                  y="158"
+                  textAnchor="middle"
+                  fill="var(--cds-ink-muted)"
+                  fontSize="10"
+                >
+                  {date.format(new Date(point.day))}
+                </text>
+              ))}
             </svg>
+            <p className="eng-trend-note">
+              {t(
+                language,
+                '按记录最近更新日统计，UTC',
+                'By record’s most recent update, UTC',
+              )}
+            </p>
           </div>
         );
       }
 
       case 'chart_gate_breakdown': {
         const g = metrics.gateBreakdown;
+        if (!metrics.checkpointsTotal)
+          return (
+            <p className="eng-dash-empty" data-testid="dashboard-empty-gates">
+              {t(
+                language,
+                '流程尚未记录检查点。',
+                'No checkpoints recorded for these workflows.',
+              )}
+            </p>
+          );
         const segments = [
           {
             label: t(language, '已封板', 'Passed'),
@@ -655,10 +553,7 @@ export function EngineeringDashboardView({
             color: '#94a3b8',
           },
         ];
-        const total = Math.max(
-          1,
-          segments.reduce((a, s) => a + s.count, 0),
-        );
+        const total = metrics.checkpointsTotal;
         const R = 42;
         const C = 2 * Math.PI * R;
         let acc = 0;
@@ -778,72 +673,55 @@ export function EngineeringDashboardView({
 
       case 'chart_vendor_fleet':
         return (
-          <div style={{display: 'flex', flexDirection: 'column', gap: 9}}>
-            {metrics.vendorFleet.map(v => {
-              const brand = normalizeVendorBrand(v.vendor);
-              const pct = Math.min(
-                100,
-                Math.round(
-                  (v.calls7d / Math.max(1, metrics.cliCalls7d)) * 100 * 2.2,
-                ),
-              );
-              return (
-                <div
-                  key={v.vendor}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 10,
-                    fontSize: 12.2,
-                  }}
-                >
-                  <AgentBrandIcon kernelId={brand} theme={theme} size={18} />
-                  <div style={{minWidth: 128}}>
-                    <div style={{fontWeight: 560}}>{v.label}</div>
-                    <div
-                      style={{fontSize: 10.5, color: 'var(--cds-ink-muted)'}}
-                    >
-                      {v.avgLatencyMs}ms · {v.successRate}% ok
-                    </div>
-                  </div>
-                  <div
+          <div className="eng-fleet">
+            <p className="eng-trend-note">
+              {metrics.cliCalls7d
+                ? t(
+                    language,
+                    '按会议发言者厂商统计，近 7 日',
+                    'Last 7 days, by meeting speaker vendor',
+                  )
+                : t(
+                    language,
+                    '近 7 日暂无会议 CLI 实跑记录。',
+                    'No live CLI meeting turns in the last 7 days.',
+                  )}
+            </p>
+            {metrics.vendorFleet.map(vendor => (
+              <div className="eng-fleet-row" key={vendor.vendor}>
+                <AgentBrandIcon
+                  kernelId={normalizeVendorBrand(vendor.vendor)}
+                  theme={theme}
+                  size={17}
+                />
+                <strong>{vendor.label}</strong>
+                <div className="eng-fleet-bar" aria-hidden="true">
+                  <i
                     style={{
-                      flex: 1,
-                      height: 7,
-                      borderRadius: 99,
-                      background: 'var(--cds-surface-3)',
-                      overflow: 'hidden',
+                      width:
+                        (metrics.cliCalls7d
+                          ? (vendor.calls7d / metrics.cliCalls7d) * 100
+                          : 0) + '%',
                     }}
-                  >
-                    <div
-                      style={{
-                        width: `${pct}%`,
-                        height: '100%',
-                        background: 'var(--cds-accent)',
-                      }}
-                    />
-                  </div>
-                  <span
-                    style={{
-                      fontFamily: 'var(--mp-font-mono)',
-                      fontSize: 11.5,
-                      minWidth: 32,
-                      textAlign: 'right',
-                    }}
-                  >
-                    {v.calls7d}
-                  </span>
-                  <span
-                    className={`suite-pill ${v.ready ? 'is-ok' : ''}`}
-                    style={{fontSize: 10}}
-                  >
-                    {v.ready
-                      ? t(language, '就绪', 'Ready')
-                      : t(language, '待检', 'Standby')}
-                  </span>
+                  />
                 </div>
-              );
-            })}
+                <span className="eng-fleet-sample">
+                  {vendor.calls7d}
+                  {vendor.avgLatencyMs === null
+                    ? ''
+                    : ' · ' + vendor.avgLatencyMs + ' ms'}
+                </span>
+                {vendor.ready !== null && (
+                  <span
+                    className={'suite-pill ' + (vendor.ready ? 'is-ok' : '')}
+                  >
+                    {vendor.ready
+                      ? t(language, '已就绪', 'Ready')
+                      : t(language, '未就绪', 'Unavailable')}
+                  </span>
+                )}
+              </div>
+            ))}
           </div>
         );
 
@@ -1096,9 +974,12 @@ export function EngineeringDashboardView({
   };
 
   return (
-    <section className="suite-page" data-testid="engineering-dashboard-view">
+    <section
+      className="suite-page eng-dashboard"
+      data-testid="engineering-dashboard-view"
+    >
       {/* Top Bar */}
-      <header className="suite-header">
+      <header className="suite-header eng-dashboard-header">
         <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
           <button
             type="button"
@@ -1109,11 +990,11 @@ export function EngineeringDashboardView({
             <span>{t(language, '主对话', 'Agents')}</span>
           </button>
           <strong style={{fontSize: 15}}>
-            {t(language, '工程总览 Dashboard', 'Engineering Dashboard')}
+            {t(language, '工程总览', 'Engineering Dashboard')}
           </strong>
           {saving ? (
             <span className="suite-pill">
-              {t(language, '已自动保存', 'Saving…')}
+              {t(language, '正在保存…', 'Saving…')}
             </span>
           ) : null}
         </div>
@@ -1125,7 +1006,10 @@ export function EngineeringDashboardView({
             disabled={busy}
             onClick={() => {
               void onRefresh();
-              void loadAll();
+              void loadAll().then(
+                () => setLoadError(false),
+                () => setLoadError(true),
+              );
             }}
           >
             {t(language, '刷新', 'Refresh')}
@@ -1225,14 +1109,17 @@ export function EngineeringDashboardView({
       ) : null}
 
       {/* 12-Column Responsive Widget Grid */}
-      <div className="suite-body">
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(12, minmax(0, 1fr))',
-            gap: 'var(--suite-gap, 14px)',
-          }}
-        >
+      <div className="suite-body eng-dashboard-body">
+        {loadError && (
+          <p className="eng-dash-empty" role="alert">
+            {t(
+              language,
+              '无法加载看板，请重试刷新。',
+              'The dashboard could not load. Try refreshing.',
+            )}
+          </p>
+        )}
+        <div className="eng-dashboard-grid">
           {displayedWidgets.map(w => (
             <div
               key={w.id}
@@ -1242,10 +1129,11 @@ export function EngineeringDashboardView({
                 if (editMode) e.preventDefault();
               }}
               onDrop={() => handleDropWidget(w.id)}
-              className="suite-card"
+              className="suite-card eng-dashboard-card"
+              data-size={w.size}
+              data-type={w.type}
               data-testid={`dashboard-widget-${w.id}`}
               style={{
-                gridColumn: sizeToSpan(w.size),
                 padding: '14px 16px',
                 opacity: w.visible ? 1 : 0.48,
                 borderStyle: editMode ? 'dashed' : 'solid',
@@ -1273,7 +1161,7 @@ export function EngineeringDashboardView({
                     color: 'var(--cds-ink-secondary)',
                   }}
                 >
-                  {w.title}
+                  {widgetTitle(w, language)}
                 </span>
 
                 {editMode ? (

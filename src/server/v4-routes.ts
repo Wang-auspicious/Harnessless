@@ -256,6 +256,16 @@ export async function handleV4Route(
     return true;
   }
 
+  if (method === 'POST' && path === '/api/v4/bot/inbox') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    helpers.sendJson(
+      res,
+      200,
+      master.openBotInbox(resolveRequestLanguage(req, body)),
+    );
+    return true;
+  }
+
   if (method === 'POST' && path === '/api/v4/onboard-folder') {
     const body = asRecord(await helpers.readJsonBody(req));
     const folderPath = reqString(body, 'folderPath', 1024);

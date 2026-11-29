@@ -2,6 +2,7 @@ import {statSync} from 'node:fs';
 import {basename, isAbsolute, relative, resolve, sep} from 'node:path';
 import type {MasterSession, MasterStage} from '../shared/v4-types.ts';
 import type {MissionStage} from '../shared/v3-types.ts';
+import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
 import type {ForgeStore} from '../store/database.ts';
 
 export const DEMO_WORKSPACES_DIR = 'demo-workspaces';
@@ -29,43 +30,6 @@ const MISSION_STAGES = {
     'zh-CN': '认证与交付审查',
   },
 } satisfies Record<MissionStage, Record<'en' | 'zh-CN', string>>;
-
-export function isWorkspaceProjectsCommand(text: string): boolean {
-  return stripCoordinatorAddress(text).toLowerCase() === '/projects';
-}
-
-function stripCoordinatorAddress(text: string): string {
-  return text
-    .trim()
-    .replace(/^@coordinator(?:[\s,，:：]+|$)/i, '')
-    .trim();
-}
-
-export function isWorkspaceProjectQuery(text: string): boolean {
-  if (isWorkspaceProjectsCommand(text)) return true;
-  const question = stripCoordinatorAddress(text).replace(/[?？。.!！]+$/, '');
-  const chinese = question
-    .replace(/^(?:你)?(?:能不能|能否|可以|能|请)(?:帮我|给我)?/, '')
-    .replace(/^(?:解答一下|看一下|看看|说一下)[，,\s]*/, '')
-    .replace(/^我手上/, '我');
-  return (
-    /^(?:告诉我)?(?:目前|当前|现在)?我?(?:目前|当前|现在)?(?:正在|还在|在)?(?:同步|并行)?(?:推进|进行|开展|做)的项目(?:都有|有|是)(?:哪些|哪几个|什么)(?:吗|呢)?$/.test(
-      chinese,
-    ) ||
-    /^(?:列出|列一下)(?:我)?(?:目前|当前|现在)?(?:正在|还在|在)?(?:同步|并行)?(?:推进|进行|开展|做)的(?:工作区)?项目$/.test(
-      chinese,
-    ) ||
-    /^(?:我)?(?:目前|当前|现在)?(?:都有|有)哪些(?:正在|还在|在)?(?:同步|并行)?(?:推进|进行|开展|做)的(?:工作区)?项目(?:吗|呢)?$/.test(
-      chinese,
-    ) ||
-    /^(?:(?:这个|当前)(?:工作区|工作空间)(?:里|中))?(?:我)?(?:目前|当前|现在)?(?:都)?(?:正在|还在|在)?(?:同步|并行)?(?:推进|进行|开展|做)(?:哪些|什么)(?:工作区)?项目(?:吗|呢)?$/.test(
-      chinese,
-    ) ||
-    /^(?:please\s+)?(?:(?:can|could) you\s+)?(?:list (?:my|the) (?:currently )?(?:active|in-progress) (?:workspace )?projects|(?:tell me )?(?:what|which) projects (?:am i|are we) (?:currently )?working on(?: in parallel)?|(?:what|which) (?:workspace )?projects are (?:currently )?in progress)$/i.test(
-      question,
-    )
-  );
-}
 
 function isQueryOnlySession(
   store: ForgeStore,

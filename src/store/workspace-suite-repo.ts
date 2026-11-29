@@ -22,6 +22,7 @@ import type {
   MeetingAgendaItem,
   MeetingDetailPayload,
   MeetingKind,
+  MeetingOutputs,
   MeetingParticipant,
   MeetingRecord,
   MeetingStatus,
@@ -1304,6 +1305,7 @@ export class WorkspaceSuiteRepository {
       agenda: parseJson<MeetingAgendaItem[]>(str(r, 'agenda_json'), []),
       summaryMarkdown: str(r, 'summary_markdown'),
       linkedNoteId: optStr(r, 'linked_note_id'),
+      linkedAdrNoteId: optStr(r, 'linked_adr_note_id'),
       linkedTaskIds: parseJson<string[]>(str(r, 'linked_task_ids_json'), []),
       createdAt: str(r, 'created_at'),
       updatedAt: str(r, 'updated_at'),
@@ -1353,6 +1355,39 @@ export class WorkspaceSuiteRepository {
         .all(id) as Row[]
     ).map(r => this.mapMeetingTurn(r));
     return {meeting: this.mapMeeting(row), turns};
+  }
+
+  getMeetingOutputs(meeting: MeetingRecord): MeetingOutputs {
+    const notes = this.ctx.db
+      .prepare(
+        "SELECT * FROM v4_notes WHERE meeting_id = ? AND (id IN (?, ?) OR kind IN ('meeting_minutes', 'adr')) ORDER BY created_at, id",
+      )
+      .all(meeting.id, meeting.linkedNoteId, meeting.linkedAdrNoteId) as Row[];
+    const minutes =
+      notes.find(row => str(row, 'id') === meeting.linkedNoteId) ??
+      notes.find(row => str(row, 'kind') === 'meeting_minutes');
+    const adr =
+      notes.find(row => str(row, 'id') === meeting.linkedAdrNoteId) ??
+      notes.find(row => str(row, 'kind') === 'adr' && row !== minutes);
+    const linked = this.ctx.db
+      .prepare(
+        "SELECT * FROM v4_engineering_tasks WHERE linked_entity_type = 'meeting' AND linked_entity_id = ? ORDER BY created_at, id",
+      )
+      .all(meeting.id) as Row[];
+    const tasks = new Map<string, EngineeringTaskRecord>();
+    for (const id of meeting.linkedTaskIds) {
+      const task = this.getTask(id);
+      if (task) tasks.set(id, task);
+    }
+    for (const row of linked) {
+      const task = this.mapTask(row);
+      tasks.set(task.id, task);
+    }
+    return {
+      note: minutes ? this.mapNote(minutes) : null,
+      adrNote: adr ? this.mapNote(adr) : null,
+      tasks: [...tasks.values()],
+    };
   }
 
   createMeeting(input: {
@@ -1406,8 +1441,11 @@ export class WorkspaceSuiteRepository {
       status: MeetingStatus;
       agenda: readonly MeetingAgendaItem[];
       participants: readonly MeetingParticipant[];
+      scheduledStart: string;
+      scheduledEnd: string;
       summaryMarkdown: string;
       linkedNoteId: string | null;
+      linkedAdrNoteId: string | null;
       linkedTaskIds: readonly string[];
     }>,
   ): MeetingRecord | null {
@@ -1417,8 +1455,8 @@ export class WorkspaceSuiteRepository {
     this.ctx.db
       .prepare(
         `UPDATE v4_meetings
-         SET title = ?, status = ?, agenda_json = ?, participants_json = ?,
-             summary_markdown = ?, linked_note_id = ?, linked_task_ids_json = ?, updated_at = ?
+         SET title = ?, status = ?, agenda_json = ?, participants_json = ?, scheduled_start = ?, scheduled_end = ?,
+             summary_markdown = ?, linked_note_id = ?, linked_adr_note_id = ?, linked_task_ids_json = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -1426,10 +1464,15 @@ export class WorkspaceSuiteRepository {
         patch.status ?? existing.status,
         JSON.stringify(patch.agenda ?? existing.agenda),
         JSON.stringify(patch.participants ?? existing.participants),
+        patch.scheduledStart ?? existing.scheduledStart,
+        patch.scheduledEnd ?? existing.scheduledEnd,
         patch.summaryMarkdown ?? existing.summaryMarkdown,
         patch.linkedNoteId !== undefined
           ? patch.linkedNoteId
           : existing.linkedNoteId,
+        patch.linkedAdrNoteId !== undefined
+          ? patch.linkedAdrNoteId
+          : existing.linkedAdrNoteId,
         JSON.stringify(patch.linkedTaskIds ?? existing.linkedTaskIds),
         now,
         id,
@@ -1585,7 +1628,9 @@ export class WorkspaceSuiteRepository {
   ): WhiteboardRecord | null {
     const existing = this.getWhiteboard(id);
     if (!existing) return null;
-    const now = this.nowIso();
+    const now = new Date(
+      Math.max(Date.now(), Date.parse(existing.updatedAt) + 1),
+    ).toISOString();
     this.ctx.db
       .prepare(
         `UPDATE v4_whiteboards

@@ -1624,6 +1624,7 @@ export class ModelGatewayEngine {
     readonly allowCli?: boolean;
     readonly cwd?: string;
     readonly enableTools?: boolean;
+    readonly toolFree?: boolean;
     readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
     readonly cliOverride?: LocalCliId;
     readonly modelOverride?: string;
@@ -1662,6 +1663,7 @@ export class ModelGatewayEngine {
       cliId: LocalCliId,
       model: string | undefined,
     ): Promise<ModelInvocationResult | null> => {
+      if (input.toolFree && cliId !== 'pi') return null;
       const key = JSON.stringify([cliId, model ?? '']);
       if (attempted.has(key)) return null;
       attempted.add(key);
@@ -1671,7 +1673,7 @@ export class ModelGatewayEngine {
         systemPrompt,
         userPrompt: maskedText,
         cwd: input.cwd,
-        enableTools: input.enableTools,
+        enableTools: input.toolFree ? false : input.enableTools,
         thinkingLevel: input.thinkingLevel,
         timeoutMs: input.enableTools ? 120_000 : 75_000,
       });

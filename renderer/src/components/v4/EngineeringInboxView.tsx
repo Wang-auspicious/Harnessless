@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState, type ReactElement} from 'react';
+import {useEffect, useState, type ReactElement} from 'react';
 import type {
   InboxCategory,
   InboxItemRecord,
@@ -8,12 +8,31 @@ import {
   escalateInboxToMeeting,
   escalateInboxToTask,
   fetchInbox,
+  fetchMeetingDetail,
+  fetchNotes,
+  fetchTasks,
+  fetchWhiteboards,
+  fetchWorkflows,
   markAllInboxRead,
   updateInboxItem,
 } from '../../api/workspace-suite-client.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './engineering-inbox.css';
+
+type InboxPage = 'tasks' | 'meetings' | 'notes' | 'whiteboards' | 'workflows';
+type InboxTab = 'all' | 'unread' | InboxCategory;
+type LinkedRecord = {title: string; page: InboxPage};
+const PAGE_LINKS: Record<InboxPage, readonly [string, string]> = {
+  tasks: ['前往任务', 'Open tasks'],
+  meetings: ['前往会议', 'Open meetings'],
+  notes: ['前往笔记', 'Open notes'],
+  whiteboards: ['前往白板', 'Open whiteboards'],
+  workflows: ['前往工作流', 'Open workflows'],
+};
+type LinkState =
+  {kind: 'loading'} | {kind: 'missing'} | {kind: 'ready'; record: LinkedRecord};
 
 export interface EngineeringInboxViewProps {
   readonly superagentItems: readonly SuperAgentAttentionItem[];
@@ -25,23 +44,72 @@ export interface EngineeringInboxViewProps {
     optionId: string,
   ) => Promise<void>;
   readonly onFocusInChat: (sessionId: string) => void;
-  readonly onOpenPage: (page: 'tasks' | 'meetings') => void;
+  readonly onOpenPage: (page: InboxPage) => void;
   readonly onBackToChat: () => void;
 }
 
 const CATEGORIES: readonly {
-  readonly id: 'all' | 'unread' | InboxCategory;
-  readonly zh: string;
-  readonly en: string;
+  id: InboxTab;
+  zh: string;
+  en: string;
+  icon: string;
 }[] = [
-  {id: 'all', zh: '全部', en: 'All'},
-  {id: 'unread', zh: '未读', en: 'Unread'},
-  {id: 'approvals', zh: '审批拍板', en: 'Approvals'},
-  {id: 'reviews', zh: '代码审校', en: 'Reviews'},
-  {id: 'ci_tests', zh: 'CI 与测试', en: 'CI & Tests'},
-  {id: 'meetings', zh: '工程会议', en: 'Meetings'},
-  {id: 'escalations', zh: '阻塞升级', en: 'Escalations'},
+  {id: 'all', zh: '全部', en: 'All', icon: 'Inbox'},
+  {id: 'unread', zh: '未读', en: 'Unread', icon: 'Inbox'},
+  {id: 'approvals', zh: '审批', en: 'Approvals', icon: 'CheckCircle'},
+  {id: 'reviews', zh: '审校', en: 'Reviews', icon: 'GitPullRequest'},
+  {id: 'ci_tests', zh: 'CI 与测试', en: 'CI & Tests', icon: 'Terminal'},
+  {id: 'meetings', zh: '会议', en: 'Meetings', icon: 'VideoCamera'},
+  {id: 'escalations', zh: '升级', en: 'Escalations', icon: 'Warning'},
 ];
+
+function entityPage(kind: string | null): InboxPage | null {
+  switch (kind) {
+    case 'task':
+      return 'tasks';
+    case 'meeting':
+      return 'meetings';
+    case 'note':
+    case 'document':
+      return 'notes';
+    case 'whiteboard':
+      return 'whiteboards';
+    case 'workflow':
+      return 'workflows';
+    default:
+      return null;
+  }
+}
+
+async function loadLinkedRecord(
+  page: InboxPage,
+  id: string,
+): Promise<LinkedRecord | null> {
+  switch (page) {
+    case 'tasks': {
+      const item = (await fetchTasks()).tasks.find(task => task.id === id);
+      return item ? {title: item.title, page} : null;
+    }
+    case 'meetings':
+      return {title: (await fetchMeetingDetail(id)).meeting.title, page};
+    case 'notes': {
+      const item = (await fetchNotes()).notes.find(note => note.id === id);
+      return item ? {title: item.title, page} : null;
+    }
+    case 'whiteboards': {
+      const item = (await fetchWhiteboards()).whiteboards.find(
+        board => board.id === id,
+      );
+      return item ? {title: item.title, page} : null;
+    }
+    case 'workflows': {
+      const item = (await fetchWorkflows()).workflows.find(
+        workflow => workflow.id === id,
+      );
+      return item ? {title: item.name, page} : null;
+    }
+  }
+}
 
 export function EngineeringInboxView({
   superagentItems,
@@ -54,338 +122,487 @@ export function EngineeringInboxView({
   onBackToChat,
 }: EngineeringInboxViewProps): ReactElement {
   const [items, setItems] = useState<InboxItemRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<'all' | 'unread' | InboxCategory>(
-    'all',
-  );
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const loadInbox = async (): Promise<void> => {
-    const res = await fetchInbox();
-    setItems(res.items);
-  };
+  const [activeTab, setActiveTab] = useState<InboxTab>('all');
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [links, setLinks] = useState<Record<string, LinkState | undefined>>({});
+  const [notice, setNotice] = useState<LinkedRecord | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [reload, setReload] = useState(0);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<'load' | 'action' | null>(null);
 
   useEffect(() => {
-    void loadInbox();
-  }, []);
+    let stale = false;
+    void fetchInbox()
+      .then(
+        result => {
+          if (!stale) {
+            setItems(result.items);
+            setError(null);
+          }
+        },
+        () => {
+          if (!stale) setError('load');
+        },
+      )
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [reload]);
 
-  const filtered = useMemo(() => {
-    if (activeTab === 'all') return items;
-    if (activeTab === 'unread')
-      return items.filter(i => !i.read && !i.resolved);
-    return items.filter(i => i.category === activeTab);
-  }, [items, activeTab]);
-
-  const handleMarkAllRead = async (): Promise<void> => {
-    await markAllInboxRead();
-    setItems(prev => prev.map(i => ({...i, read: true})));
-  };
-
-  const handleResolveItem = async (id: string): Promise<void> => {
-    const res = await updateInboxItem(id, {read: true, resolved: true});
-    setItems(prev => prev.map(i => (i.id === id ? res.item : i)));
-  };
-
-  const handleEscalateTask = async (id: string): Promise<void> => {
-    const res = await escalateInboxToTask(id);
-    setItems(prev => prev.map(i => (i.id === id ? res.inboxItem : i)));
-    setNotice(
-      t(
-        language,
-        `已转为工程任务：${res.task.title}`,
-        `Converted to task: ${res.task.title}`,
-      ),
+  function updateItem(updated: InboxItemRecord): void {
+    setItems(previous =>
+      previous.map(item => (item.id === updated.id ? updated : item)),
     );
-  };
+  }
 
-  const handleEscalateMeeting = async (id: string): Promise<void> => {
-    const res = await escalateInboxToMeeting(id);
-    setItems(prev => prev.map(i => (i.id === id ? res.inboxItem : i)));
-    setNotice(
-      t(
-        language,
-        `已拉起会诊会议：${res.meeting.title}`,
-        `Opened triage meeting: ${res.meeting.title}`,
-      ),
+  async function runAction(action: () => Promise<void>): Promise<void> {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await action();
+    } catch {
+      setError('action');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function open(item: InboxItemRecord, source = false): void {
+    setActiveId(!source && activeId === item.id ? null : item.id);
+    if (!item.read && !pending) {
+      void runAction(async () =>
+        updateItem((await updateInboxItem(item.id, {read: true})).item),
+      );
+    }
+    const page = entityPage(item.entityType);
+    if (!page || !item.entityId || links[item.id]) return;
+    setLinks(previous => ({...previous, [item.id]: {kind: 'loading'}}));
+    void loadLinkedRecord(page, item.entityId).then(
+      record => {
+        setLinks(previous => ({
+          ...previous,
+          [item.id]: record ? {kind: 'ready', record} : {kind: 'missing'},
+        }));
+      },
+      () => setLinks(previous => ({...previous, [item.id]: {kind: 'missing'}})),
     );
-  };
+  }
+
+  const unread = items.filter(item => !item.read && !item.resolved);
+  const visible = items.filter(
+    item =>
+      activeTab === 'all' ||
+      (activeTab === 'unread'
+        ? (!item.read && !item.resolved) || item.id === activeId
+        : item.category === activeTab),
+  );
+  const showingApprovals =
+    (activeTab === 'all' || activeTab === 'approvals') &&
+    superagentItems.length > 0;
+  const groups = new Map<string, InboxItemRecord[]>();
+  for (const item of [...visible].sort((left, right) =>
+    right.createdAt.localeCompare(left.createdAt),
+  )) {
+    const parsed = new Date(item.createdAt);
+    const day = Number.isNaN(parsed.valueOf()) ? '' : parsed.toDateString();
+    const group = groups.get(day) ?? [];
+    group.push(item);
+    groups.set(day, group);
+  }
+  const today = new Date();
+  const yesterday = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() - 1,
+  );
+  const dateLabel = new Intl.DateTimeFormat(language, {
+    month: 'long',
+    day: 'numeric',
+  });
+  const timeLabel = new Intl.DateTimeFormat(language, {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  const showDate = (day: string) =>
+    !day
+      ? t(language, '日期未知', 'Unknown date')
+      : day === today.toDateString()
+        ? t(language, '今天', 'Today')
+        : day === yesterday.toDateString()
+          ? t(language, '昨天', 'Yesterday')
+          : dateLabel.format(new Date(day));
 
   return (
-    <section className="suite-page" data-testid="engineering-inbox-view">
-      <header className="suite-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
-          <button
-            type="button"
-            className="cds-btn is-sm"
-            onClick={onBackToChat}
-          >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
-          </button>
-          <strong style={{fontSize: 15}}>
-            {t(language, '研发收件箱 Inbox', 'Engineering Inbox')}
-          </strong>
-        </div>
-
-        <button
-          type="button"
-          className="cds-btn is-sm"
-          onClick={() => void handleMarkAllRead()}
-        >
-          ✓ {t(language, '全部标为已读', 'Mark all as read')}
+    <section
+      className="suite-page eng-inbox"
+      data-testid="engineering-inbox-view"
+    >
+      <header className="suite-header eng-inbox-header">
+        <button type="button" className="cds-btn is-sm" onClick={onBackToChat}>
+          <CdsIcon name="ArrowLeft" size="xs" />{' '}
+          {t(language, '主对话', 'Agents')}
         </button>
+        <h1>{t(language, '研发收件箱', 'Engineering Inbox')}</h1>
       </header>
-
-      <div className="suite-subbar">
-        <div style={{display: 'flex', gap: 4, flexWrap: 'wrap'}}>
-          {CATEGORIES.map(cat => {
+      <div className="suite-subbar eng-inbox-toolbar">
+        <div
+          className="eng-inbox-tabs"
+          role="group"
+          aria-label={t(language, '收件箱筛选', 'Inbox filters')}
+        >
+          {CATEGORIES.map(category => {
             const count =
-              cat.id === 'all'
-                ? items.length
-                : cat.id === 'unread'
-                  ? items.filter(i => !i.read && !i.resolved).length
-                  : items.filter(i => i.category === cat.id).length;
+              category.id === 'all'
+                ? items.length + superagentItems.length
+                : category.id === 'unread'
+                  ? unread.length
+                  : items.filter(item => item.category === category.id).length +
+                    (category.id === 'approvals' ? superagentItems.length : 0);
             return (
               <button
-                key={cat.id}
+                key={category.id}
                 type="button"
-                className={`suite-tab-btn ${activeTab === cat.id ? 'is-active' : ''}`}
-                onClick={() => setActiveTab(cat.id)}
+                className={
+                  'suite-tab-btn' +
+                  (activeTab === category.id ? ' is-active' : '')
+                }
+                aria-pressed={activeTab === category.id}
+                onClick={() => {
+                  setActiveTab(category.id);
+                  setActiveId(null);
+                }}
               >
-                <span>{language === 'zh-CN' ? cat.zh : cat.en}</span>
-                <span style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
-                  {count}
-                </span>
+                {t(language, category.zh, category.en)}
+                <small>{count}</small>
               </button>
             );
           })}
         </div>
+        <button
+          type="button"
+          className="cds-btn is-sm"
+          disabled={!unread.length || pending}
+          onClick={() =>
+            void runAction(async () => {
+              await markAllInboxRead();
+              setItems(previous =>
+                previous.map(item => ({...item, read: true})),
+              );
+            })
+          }
+        >
+          <CdsIcon name="Check" size="xs" />{' '}
+          {t(language, '全部标为已读', 'Mark all as read')}
+        </button>
       </div>
 
-      {notice ? (
-        <div
-          style={{
-            padding: '9px 20px',
-            borderBottom: '1px solid var(--cds-hairline)',
-            background: 'rgba(22, 163, 74, 0.08)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: 12,
-          }}
-        >
-          <span>✓ {notice}</span>
-          <div style={{display: 'flex', gap: 6}}>
+      <div className="suite-body eng-inbox-body">
+        {error && (
+          <div className="eng-inbox-notice" role="alert">
+            {error === 'load'
+              ? t(language, '无法加载收件箱。', 'Could not load the inbox.')
+              : t(
+                  language,
+                  '操作失败，请重试。',
+                  'The action failed. Try again.',
+                )}
+            {error === 'load' && (
+              <button
+                type="button"
+                className="cds-btn is-sm"
+                onClick={() => {
+                  setLoading(true);
+                  setReload(value => value + 1);
+                }}
+              >
+                {t(language, '重试', 'Retry')}
+              </button>
+            )}
+          </div>
+        )}
+        {notice && (
+          <div className="eng-inbox-notice" role="status">
+            <span>
+              {t(language, '已创建', 'Created')} · {notice.title}
+            </span>
             <button
               type="button"
               className="cds-btn is-sm"
-              onClick={() => onOpenPage('tasks')}
+              onClick={() => onOpenPage(notice.page)}
             >
-              {t(language, '前往任务', 'Tasks')}
+              {notice.page === 'tasks'
+                ? t(language, '前往任务', 'Open tasks')
+                : t(language, '前往会议', 'Open meetings')}
             </button>
             <button
               type="button"
               className="cds-btn is-sm"
-              onClick={() => onOpenPage('meetings')}
-            >
-              {t(language, '前往会议', 'Meetings')}
-            </button>
-            <button
-              type="button"
-              className="cds-quiet-action"
+              aria-label={t(language, '关闭提示', 'Close notice')}
               onClick={() => setNotice(null)}
             >
-              ×
+              <CdsIcon name="X" size="xs" />
             </button>
           </div>
-        </div>
-      ) : null}
-
-      <div
-        className="suite-body"
-        style={{display: 'flex', flexDirection: 'column', gap: 14}}
-      >
-        {/* Live Super-Agent Needs-You Approvals */}
-        {superagentItems.length > 0 &&
-        (activeTab === 'all' || activeTab === 'approvals') ? (
-          <div className="suite-card" style={{padding: 14}}>
-            <div style={{fontSize: 12, fontWeight: 600, marginBottom: 10}}>
-              {t(
-                language,
-                '并行流程实时待拍板 (Needs You)',
-                'Live Workflow Approvals (Needs You)',
-              )}{' '}
-              ({superagentItems.length})
-            </div>
-            <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+        )}
+        {loading && (
+          <p className="eng-inbox-empty" role="status">
+            {t(language, '正在加载…', 'Loading inbox…')}
+          </p>
+        )}
+        {!loading && !error && !groups.size && !showingApprovals && (
+          <p className="eng-inbox-empty">
+            {activeTab === 'unread'
+              ? t(language, '没有未读消息。', 'No unread notifications.')
+              : t(
+                  language,
+                  '当前筛选下没有消息。',
+                  'No notifications match this view.',
+                )}
+          </p>
+        )}
+        {showingApprovals && (
+          <section className="eng-inbox-group">
+            <h2>{t(language, '流程决策', 'Workflow decisions')}</h2>
+            <ul className="suite-card eng-inbox-list">
               {superagentItems.map(item => (
-                <div
-                  key={item.id}
-                  style={{
-                    padding: '10px 12px',
-                    borderRadius: 9,
-                    border: '1px solid var(--cds-hairline)',
-                    background: 'var(--cds-surface-0)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{minWidth: 0, flex: '1 1 280px'}}>
-                    <div style={{fontSize: 12.6, fontWeight: 600}}>
-                      {item.title}
-                    </div>
-                    <div
-                      style={{
-                        fontSize: 11.8,
-                        color: 'var(--cds-ink-secondary)',
-                        marginTop: 2,
-                      }}
-                    >
-                      {item.question}
-                    </div>
+                <li key={item.id} className="eng-inbox-approval">
+                  <div>
+                    <strong>{item.title}</strong>
+                    <p>{item.question}</p>
                   </div>
-                  <div style={{display: 'flex', gap: 6, flexWrap: 'wrap'}}>
-                    {item.options.map(opt => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        className={`cds-btn is-sm ${opt.id === item.recommendedOptionId ? 'is-primary' : ''}`}
-                        disabled={busy}
-                        onClick={() => void onResolveSuperagent(item, opt.id)}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+                  <div className="eng-inbox-actions">
                     <button
                       type="button"
                       className="cds-btn is-sm"
                       onClick={() => onFocusInChat(item.sessionId)}
                     >
-                      {t(language, '定位流程', 'Focus')}
+                      {item.workflowTitle}{' '}
+                      <CdsIcon name="ArrowRight" size="xs" />
                     </button>
+                    {item.options.map(option => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        disabled={busy || pending}
+                        className={
+                          'cds-btn is-sm' +
+                          (option.id === item.recommendedOptionId
+                            ? ' is-primary'
+                            : '')
+                        }
+                        onClick={() =>
+                          void runAction(() =>
+                            onResolveSuperagent(item, option.id),
+                          )
+                        }
+                      >
+                        {option.label}
+                      </button>
+                    ))}
                   </div>
-                </div>
+                </li>
               ))}
-            </div>
-          </div>
-        ) : null}
+            </ul>
+          </section>
+        )}
 
-        {/* Accordee-style Categorized Inbox Stream */}
-        <div className="suite-card" style={{overflow: 'hidden'}}>
-          {filtered.map((item, idx) => (
-            <div
-              key={item.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                padding: '12px 16px',
-                borderTop: idx > 0 ? '1px solid var(--cds-hairline)' : 'none',
-                opacity: item.resolved ? 0.56 : 1,
-                background: item.read ? 'transparent' : 'var(--cds-surface-0)',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: 10,
-                  minWidth: 0,
-                  flex: '1 1 340px',
-                }}
-              >
-                <AgentBrandIcon
-                  kernelId={normalizeVendorBrand(item.vendorBrand)}
-                  theme={theme}
-                  size={18}
-                />
-                <div style={{minWidth: 0}}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 7,
-                      flexWrap: 'wrap',
-                    }}
+        {[...groups].map(([day, group]) => (
+          <section key={day} className="eng-inbox-group">
+            <h2>{showDate(day)}</h2>
+            <ul className="suite-card eng-inbox-list">
+              {group.map(item => {
+                const category = CATEGORIES.find(
+                  entry => entry.id === item.category,
+                );
+                const link = links[item.id];
+                const expanded = activeId === item.id;
+                return (
+                  <li
+                    className="eng-inbox-item"
+                    key={item.id}
+                    data-testid={'inbox-item-' + item.id}
+                    data-unread={!item.read && !item.resolved}
+                    data-resolved={item.resolved}
                   >
-                    <strong style={{fontSize: 13}}>{item.title}</strong>
-                    <span
-                      className={`suite-pill ${item.severity === 'critical' ? 'is-danger' : item.severity === 'high' ? 'is-warn' : ''}`}
-                    >
-                      {item.category}
-                    </span>
-                    <span className="suite-pill">{item.sourceLabel}</span>
-                    {!item.read && !item.resolved ? (
+                    <div className="eng-inbox-row">
+                      <button
+                        type="button"
+                        className="eng-inbox-summary"
+                        aria-expanded={expanded}
+                        onClick={() => open(item)}
+                      >
+                        <span
+                          className="eng-inbox-icon"
+                          data-severity={item.severity}
+                          title={
+                            category
+                              ? t(language, category.zh, category.en)
+                              : undefined
+                          }
+                        >
+                          <CdsIcon name={category?.icon ?? 'Inbox'} size="xs" />
+                        </span>
+                        <strong>{item.title}</strong>
+                        <span>{item.body}</span>
+                      </button>
+                      {item.sourceLabel &&
+                        ((item.entityId && entityPage(item.entityType)) ||
+                        item.sessionId ? (
+                          <button
+                            type="button"
+                            className="cds-btn is-sm eng-inbox-source"
+                            onClick={() => open(item, true)}
+                          >
+                            <AgentBrandIcon
+                              kernelId={normalizeVendorBrand(item.vendorBrand)}
+                              theme={theme}
+                              size={15}
+                            />
+                            <span>{item.sourceLabel}</span>
+                          </button>
+                        ) : (
+                          <span className="eng-inbox-source">
+                            {item.sourceLabel}
+                          </span>
+                        ))}
+                      <time dateTime={item.createdAt}>
+                        {day ? timeLabel.format(new Date(item.createdAt)) : '—'}
+                      </time>
                       <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: 99,
-                          background: '#2563eb',
-                        }}
+                        className="eng-inbox-indicator"
+                        aria-label={
+                          !item.read && !item.resolved
+                            ? t(language, '未读', 'Unread')
+                            : undefined
+                        }
                       />
-                    ) : null}
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12,
-                      color: 'var(--cds-ink-secondary)',
-                      marginTop: 3,
-                    }}
-                  >
-                    {item.body}
-                  </div>
-                  {item.resolutionNote ? (
-                    <div style={{fontSize: 11, color: '#15803d', marginTop: 3}}>
-                      ✓ {item.resolutionNote}
                     </div>
-                  ) : null}
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  flexShrink: 0,
-                }}
-              >
-                <button
-                  type="button"
-                  className="cds-btn is-sm"
-                  onClick={() => void handleEscalateTask(item.id)}
-                >
-                  {t(language, '转任务', 'To Task')}
-                </button>
-                <button
-                  type="button"
-                  className="cds-btn is-sm"
-                  onClick={() => void handleEscalateMeeting(item.id)}
-                >
-                  {t(language, '进会议', 'Meet')}
-                </button>
-                {!item.resolved ? (
-                  <button
-                    type="button"
-                    className="cds-btn is-sm is-primary"
-                    onClick={() => void handleResolveItem(item.id)}
-                  >
-                    {t(language, '处理完成', 'Resolve')}
-                  </button>
-                ) : (
-                  <span className="suite-pill is-ok">
-                    {t(language, '已处理', 'Resolved')}
-                  </span>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
+                    {expanded && (
+                      <div className="eng-inbox-detail">
+                        <p>{item.body}</p>
+                        {item.resolutionNote && <p>{item.resolutionNote}</p>}
+                        {link?.kind === 'loading' && (
+                          <span role="status">
+                            {t(
+                              language,
+                              '正在载入关联记录…',
+                              'Loading linked record…',
+                            )}
+                          </span>
+                        )}
+                        {link?.kind === 'missing' && (
+                          <span>
+                            {t(
+                              language,
+                              '关联记录不可用。',
+                              'Linked record is unavailable.',
+                            )}
+                          </span>
+                        )}
+                        {link?.kind === 'ready' && (
+                          <p className="eng-inbox-linked-title">
+                            {link.record.title}
+                          </p>
+                        )}
+                        <div className="eng-inbox-actions">
+                          {link?.kind === 'ready' && (
+                            <button
+                              type="button"
+                              className="cds-btn is-sm"
+                              onClick={() => onOpenPage(link.record.page)}
+                            >
+                              {t(language, ...PAGE_LINKS[link.record.page])}{' '}
+                              <CdsIcon name="ArrowRight" size="xs" />
+                            </button>
+                          )}
+                          {item.sessionId && (
+                            <button
+                              type="button"
+                              className="cds-btn is-sm"
+                              onClick={() => onFocusInChat(item.sessionId!)}
+                            >
+                              {t(
+                                language,
+                                '打开关联流程',
+                                'Open linked workflow',
+                              )}
+                            </button>
+                          )}
+                          {!item.resolved && (
+                            <>
+                              <button
+                                type="button"
+                                className="cds-btn is-sm"
+                                disabled={pending}
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    const result = await escalateInboxToTask(
+                                      item.id,
+                                    );
+                                    updateItem(result.inboxItem);
+                                    setNotice({
+                                      page: 'tasks',
+                                      title: result.task.title,
+                                    });
+                                  })
+                                }
+                              >
+                                {t(language, '转为任务', 'Create task')}
+                              </button>
+                              <button
+                                type="button"
+                                className="cds-btn is-sm"
+                                disabled={pending}
+                                onClick={() =>
+                                  void runAction(async () => {
+                                    const result = await escalateInboxToMeeting(
+                                      item.id,
+                                    );
+                                    updateItem(result.inboxItem);
+                                    setNotice({
+                                      page: 'meetings',
+                                      title: result.meeting.title,
+                                    });
+                                  })
+                                }
+                              >
+                                {t(language, '召开会议', 'Start meeting')}
+                              </button>
+                              <button
+                                type="button"
+                                className="cds-btn is-sm"
+                                disabled={pending}
+                                onClick={() =>
+                                  void runAction(async () =>
+                                    updateItem(
+                                      (
+                                        await updateInboxItem(item.id, {
+                                          read: true,
+                                          resolved: true,
+                                        })
+                                      ).item,
+                                    ),
+                                  )
+                                }
+                              >
+                                {t(language, '标为已处理', 'Resolve')}
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
       </div>
     </section>
   );

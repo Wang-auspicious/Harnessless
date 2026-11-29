@@ -491,6 +491,11 @@ export function initV4Schema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_v4_swarm_handoffs_thread
       ON v4_swarm_handoffs(thread_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS v4_swarm_dispatch_sources (
+      thread_id TEXT PRIMARY KEY REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
+      source_post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE
+    );
   `);
   initWorkspaceSuiteSchema(db);
 }

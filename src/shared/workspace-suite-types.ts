@@ -16,6 +16,8 @@ export type VendorBrandId =
   | 'agy'
   | 'cursor'
   | 'qwen'
+  | 'kimi'
+  | 'hermes'
   | 'human';
 
 /* -------------------------------------------------------------------------- */
@@ -61,9 +63,8 @@ export interface VendorFleetStat {
   readonly vendor: VendorBrandId;
   readonly label: string;
   readonly calls7d: number;
-  readonly successRate: number;
-  readonly avgLatencyMs: number;
-  readonly ready: boolean;
+  readonly avgLatencyMs: number | null;
+  readonly ready: boolean | null;
 }
 
 export interface ThroughputPoint {
@@ -71,6 +72,7 @@ export interface ThroughputPoint {
   readonly checkpointsPassed: number;
   readonly tasksClosed: number;
   readonly meetingsHeld: number;
+  readonly cliTurns: number;
 }
 
 export interface DashboardMetricsSnapshot {
@@ -78,7 +80,7 @@ export interface DashboardMetricsSnapshot {
   readonly totalPipelines: number;
   readonly checkpointsPassed: number;
   readonly checkpointsTotal: number;
-  readonly checkpointPassRate: number;
+  readonly checkpointPassRate: number | null;
   readonly pendingDecisions: number;
   readonly openTasks: number;
   readonly blockedTasks: number;
@@ -88,7 +90,6 @@ export interface DashboardMetricsSnapshot {
   readonly enabledWorkflows: number;
   readonly unreadInbox: number;
   readonly cliCalls7d: number;
-  readonly cliSuccessRate: number;
   readonly throughput7d: readonly ThroughputPoint[];
   readonly gateBreakdown: {
     readonly passed: number;
@@ -142,6 +143,7 @@ export interface MeetingRecord {
   readonly agenda: readonly MeetingAgendaItem[];
   readonly summaryMarkdown: string;
   readonly linkedNoteId: string | null;
+  readonly linkedAdrNoteId: string | null;
   readonly linkedTaskIds: readonly string[];
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -167,7 +169,19 @@ export interface MeetingTurnRecord {
 export interface MeetingDetailPayload {
   readonly meeting: MeetingRecord;
   readonly turns: readonly MeetingTurnRecord[];
+  readonly outputs?: MeetingOutputs;
+  readonly round?: MeetingRoundState;
 }
+
+export interface MeetingOutputs {
+  readonly note: WorkspaceNoteRecord | null;
+  readonly adrNote: WorkspaceNoteRecord | null;
+  readonly tasks: readonly EngineeringTaskRecord[];
+}
+
+export type MeetingRoundState =
+  | {readonly status: 'running'; readonly speaker: string | null}
+  | {readonly status: 'failed'; readonly error: string};
 
 export interface MeetingDistillResult {
   readonly meeting: MeetingRecord;

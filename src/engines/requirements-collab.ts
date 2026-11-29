@@ -10,6 +10,12 @@ import {randomUUID} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
+import {
+  BOT_INBOX_SESSION_ID,
+  isWorkspaceProjectsCommand,
+  isWorkspaceProjectQuery,
+  parseBotDelegation,
+} from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
   AgentPersonaRecord,
@@ -41,11 +47,10 @@ import type {
   V4SseEvent,
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
+import type {CoordinatorBot} from './coordinator-bot.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import {
   describeWorkspaceProjects,
-  isWorkspaceProjectsCommand,
-  isWorkspaceProjectQuery,
   WORKSPACE_PROJECT_SUMMARY_SOURCE,
 } from './workspace-project-summary.ts';
 
@@ -778,17 +783,20 @@ export class RequirementsCollabEngine {
   private readonly store: ForgeStore;
   private readonly gateway: ModelGatewayEngine;
   private readonly dataDir: string;
+  private readonly delegate: CoordinatorBot['delegate'];
   private readonly publish: (event: V4SseEvent) => void;
 
   constructor(options: {
     readonly store: ForgeStore;
     readonly gateway: ModelGatewayEngine;
     readonly dataDir: string;
+    readonly delegate: CoordinatorBot['delegate'];
     readonly publish: (event: V4SseEvent) => void;
   }) {
     this.store = options.store;
     this.gateway = options.gateway;
     this.dataDir = options.dataDir;
+    this.delegate = options.delegate;
     this.publish = options.publish;
   }
 
@@ -2407,8 +2415,15 @@ export class RequirementsCollabEngine {
 
     if (!input.attachments?.length && isWorkspaceProjectQuery(trimmed)) {
       const command = isWorkspaceProjectsCommand(trimmed);
-      const language = input.language ??
-        (command ? (isEn ? 'en' : 'zh-CN') : /[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en');
+      const language =
+        input.language ??
+        (command
+          ? isEn
+            ? 'en'
+            : 'zh-CN'
+          : /[\u4e00-\u9fff]/.test(trimmed)
+            ? 'zh-CN'
+            : 'en');
       this.insertPost({
         sessionId,
         channelId,
@@ -2422,7 +2437,39 @@ export class RequirementsCollabEngine {
         content: describeWorkspaceProjects(this.store, this.dataDir, language),
         mentions: [],
       });
-      return {post: humanPost, triggeredCommand: command ? 'projects' : null, spawnedCount: 0};
+      return {
+        post: humanPost,
+        triggeredCommand: command ? 'projects' : null,
+        spawnedCount: 0,
+      };
+    }
+
+    const delegation = !input.parentPostId ? parseBotDelegation(trimmed) : null;
+    if (delegation) {
+      const spawnedCount = await this.delegate({
+        session,
+        post: humanPost,
+        request: delegation,
+        isEn,
+        allowCli: input.allowCli,
+      });
+      return {
+        post: humanPost,
+        triggeredCommand:
+          delegation.kind === 'write' ? 'delegate-edit' : 'delegate',
+        spawnedCount,
+      };
+    }
+
+    if (sessionId === BOT_INBOX_SESSION_ID) {
+      this.postAgentNotice(sessionId, {
+        channelId,
+        modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+        content: isEn
+          ? 'Use `/projects` to list active projects, or select a project to continue engineering work.'
+          : '发送 `/projects` 查看正在推进的项目，或选择一个项目继续工程工作。',
+      });
+      return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
 
     const cmdMatch = /^\/([a-zA-Z_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
@@ -3561,7 +3608,9 @@ export class RequirementsCollabEngine {
 
   getDashboardSummary(): DashboardSummaryPayload {
     const agents = this.gateway.listAgents();
-    const sessions = this.store.v4.listSessions();
+    const sessions = this.store.v4
+      .listSessions()
+      .filter(session => session.id !== BOT_INBOX_SESSION_ID);
     const queuedItems = this.listUnreadQueue();
     const schedules = this.listSchedules();
     const revRows = this.db

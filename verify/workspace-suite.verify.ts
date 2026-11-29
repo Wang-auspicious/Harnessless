@@ -10,13 +10,16 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {WorkspaceSuiteEngine} from '../src/engines/workspace-suite-engine.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
+import type {DashboardMetricsSnapshot} from '../src/shared/workspace-suite-types.ts';
 import {ForgeStore} from '../src/store/database.ts';
 
 test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps & Theme across SQLite reopen', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-suite-'));
   const dbPath = join(dir, 'suite.db');
+  let store1: ForgeStore | undefined;
+  let store2: ForgeStore | undefined;
   try {
-    const store1 = new ForgeStore(dbPath);
+    store1 = new ForgeStore(dbPath);
     const engine1 = new WorkspaceSuiteEngine(store1, dir);
 
     // 1. Dashboard layout edit + metrics
@@ -64,11 +67,10 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
       ],
       agenda: [{id: 'a1', title: 'Finalize SQLite indices', done: false}],
     });
-    const round = await engine1.runMeetingRound(mtg.id, {
-      prompt: 'Check index performance',
-      useLiveCli: false,
+    await assert.rejects(engine1.runMeetingRound(mtg.id, {useLiveCli: false}), {
+      code: 'ADAPTER_UNAVAILABLE',
     });
-    assert.equal(round.newTurns.length, 2);
+    assert.equal(engine1.getMeetingDetail(mtg.id)?.turns.length, 0);
     const distilled = engine1.distillMeetingOutputs(mtg.id);
     assert.equal(distilled.meeting.status, 'ended');
     assert.ok(distilled.note.id);
@@ -138,7 +140,7 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     store1.close();
 
     // Reopen fresh SQLite connection to verify true disk persistence
-    const store2 = new ForgeStore(dbPath);
+    store2 = new ForgeStore(dbPath);
     const reloadedOverview = store2.suite
       .listDashboardLayouts()
       .find(l => l.viewId === 'overview')!;
@@ -149,6 +151,8 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     assert.ok(store2.suite.listWorkflowRuns(wfs[0]!.id).length >= 1);
     store2.close();
   } finally {
+    store1?.close();
+    store2?.close();
     rmSync(dir, {recursive: true, force: true});
   }
 });
@@ -168,12 +172,29 @@ test('HTTP /api/v4/* workspace suite endpoints serve full CRUD over live server'
       Authorization: `Bearer ${runtime.httpServer.sessionToken}`,
     };
 
+    runtime.master.openBotInbox('en');
     const mRes = await fetch(`${base}/api/v4/dashboard/metrics`, {headers});
     assert.equal(mRes.status, 200);
     const mData = (await mRes.json()) as {
-      metrics: {checkpointPassRate: number};
+      metrics: DashboardMetricsSnapshot;
     };
-    assert.equal(typeof mData.metrics.checkpointPassRate, 'number');
+    assert.equal(mData.metrics.checkpointPassRate, null);
+    assert.equal(
+      mData.metrics.totalPipelines,
+      0,
+      'The virtual bot inbox is not a delivery workflow',
+    );
+    assert.equal(mData.metrics.checkpointsTotal, 0);
+    assert.equal(mData.metrics.cliCalls7d, 0);
+    assert.ok(
+      mData.metrics.throughput7d.every(
+        day =>
+          !day.checkpointsPassed &&
+          !day.tasksClosed &&
+          !day.meetingsHeld &&
+          !day.cliTurns,
+      ),
+    );
 
     const wbRes = await fetch(`${base}/api/v4/whiteboards`, {
       method: 'POST',
@@ -185,9 +206,30 @@ test('HTTP /api/v4/* workspace suite endpoints serve full CRUD over live server'
     });
     assert.equal(wbRes.status, 201);
     const wbData = (await wbRes.json()) as {
-      whiteboard: {id: string; title: string};
+      whiteboard: {id: string; title: string; updatedAt: string};
     };
     assert.equal(wbData.whiteboard.title, 'HTTP Test Board');
+    const boardUrl = `${base}/api/v4/whiteboards/${wbData.whiteboard.id}`;
+    const patchBoard = (title: string, expectedUpdatedAt: string) =>
+      fetch(boardUrl, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({title, expectedUpdatedAt}),
+      });
+    const firstEdit = await patchBoard(
+      'Latest title',
+      wbData.whiteboard.updatedAt,
+    );
+    assert.equal(firstEdit.status, 200);
+    const staleEdit = await patchBoard(
+      'Stale title',
+      wbData.whiteboard.updatedAt,
+    );
+    assert.equal(staleEdit.status, 409);
+    const latestBoard = (await (
+      await fetch(boardUrl, {headers})
+    ).json()) as typeof wbData;
+    assert.equal(latestBoard.whiteboard.title, 'Latest title');
 
     const themeRes = await fetch(`${base}/api/v4/theme`, {
       method: 'PUT',

@@ -14,7 +14,6 @@ import {
   fetchMeetings,
   fetchTasks,
   fetchWhiteboards,
-  updateWhiteboard,
 } from '../../api/workspace-suite-client.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -23,6 +22,7 @@ import {
   WhiteboardPreview,
 } from './EngineeringWhiteboardCanvas.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {getWhiteboardSaves, type BoardPatch} from './whiteboard-saves.ts';
 import './engineering-whiteboards.css';
 
 export interface EngineeringWhiteboardsViewProps {
@@ -66,11 +66,6 @@ const TEMPLATE_SECTIONS: Record<
   ],
 };
 
-type BoardPatch = Partial<
-  Pick<WhiteboardRecord, 'elements' | 'embeddedEntities'>
->;
-type SaveJob = {pending: BoardPatch; running: boolean};
-type SaveState = 'saving' | 'error';
 type EntitySource = Omit<WhiteboardEmbeddedEntity, 'id' | 'x' | 'y' | 'width'>;
 
 const QUICK_CARDS: readonly EntitySource[] = [
@@ -108,8 +103,7 @@ export function EngineeringWhiteboardsView({
 }: EngineeringWhiteboardsViewProps): ReactElement {
   const [boards, setBoards] = useState<WhiteboardRecord[]>([]);
   const boardsRef = useRef<WhiteboardRecord[]>([]);
-  const saves = useRef(new Map<string, SaveJob>());
-  const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
+  const saves = getWhiteboardSaves();
   const [activeBoardId, setActiveBoardId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
@@ -134,7 +128,8 @@ export function EngineeringWhiteboardsView({
     setError(null);
     void fetchWhiteboards()
       .then(({whiteboards}) => {
-        if (!cancelled) replaceBoards(whiteboards);
+        if (!cancelled)
+          replaceBoards(whiteboards.map(board => saves.observe(board)));
       })
       .catch(() => {
         if (!cancelled) setError('load');
@@ -157,60 +152,22 @@ export function EngineeringWhiteboardsView({
     return () => {
       cancelled = true;
     };
-  }, [reload]);
+  }, [reload, saves]);
 
-  function saveState(id: string, state?: SaveState): void {
-    setSaveStates(previous => {
-      const next = {...previous};
-      if (state) next[id] = state;
-      else delete next[id];
-      return next;
-    });
-  }
-
-  async function flushSave(id: string): Promise<void> {
-    const job = saves.current.get(id);
-    if (!job || job.running) return;
-    job.running = true;
-    saveState(id, 'saving');
-    while (Object.keys(job.pending).length > 0) {
-      const patch = job.pending;
-      job.pending = {};
-      try {
-        const {whiteboard} = await updateWhiteboard(id, patch);
-        replaceBoards(
-          boardsRef.current.map(board =>
-            board.id === id ? {...whiteboard, ...job.pending} : board,
-          ),
-        );
-      } catch {
-        job.pending = {...patch, ...job.pending};
-        job.running = false;
-        saveState(id, 'error');
-        return;
-      }
-    }
-    saves.current.delete(id);
-    saveState(id);
-  }
+  useEffect(
+    () =>
+      saves.subscribe(() => {
+        replaceBoards(boardsRef.current.map(board => saves.project(board)));
+      }),
+    [saves],
+  );
 
   function changeBoard(
     id: string,
     change: (board: WhiteboardRecord) => BoardPatch,
   ): void {
     const board = boardsRef.current.find(candidate => candidate.id === id);
-    if (!board) return;
-    const patch = change(board);
-    if (Object.keys(patch).length === 0) return;
-    replaceBoards(
-      boardsRef.current.map(candidate =>
-        candidate.id === id ? {...candidate, ...patch} : candidate,
-      ),
-    );
-    const job = saves.current.get(id) ?? {pending: {}, running: false};
-    job.pending = {...job.pending, ...patch};
-    saves.current.set(id, job);
-    void flushSave(id);
+    if (board) saves.change(board, change(board));
   }
 
   async function handleCreate(): Promise<void> {
@@ -238,7 +195,7 @@ export function EngineeringWhiteboardsView({
         template: newTemplate,
         elements,
       });
-      replaceBoards([whiteboard, ...boardsRef.current]);
+      replaceBoards([saves.observe(whiteboard), ...boardsRef.current]);
       setNewTitle('');
       setShowCreate(false);
       setActiveBoardId(whiteboard.id);
@@ -250,7 +207,7 @@ export function EngineeringWhiteboardsView({
   }
 
   async function handleDelete(board: WhiteboardRecord): Promise<void> {
-    if (saves.current.has(board.id) || deletingId) return;
+    if (saves.status(board.id) || deletingId) return;
     if (
       !window.confirm(
         t(language, `删除白板「${board.title}」？`, `Delete “${board.title}”?`),
@@ -261,6 +218,7 @@ export function EngineeringWhiteboardsView({
     setError(null);
     try {
       await deleteWhiteboard(board.id);
+      saves.forget(board.id);
       replaceBoards(boardsRef.current.filter(item => item.id !== board.id));
       setActiveBoardId(current => (current === board.id ? null : current));
     } catch {
@@ -368,19 +326,49 @@ export function EngineeringWhiteboardsView({
         </div>
         {activeBoard && (
           <div className="wb-heading-actions">
-            {saveStates[activeBoard.id] === 'saving' && (
+            {saves.status(activeBoard.id) === 'saving' && (
               <span className="wb-save-status" role="status">
                 {t(language, '正在保存…', 'Saving…')}
               </span>
             )}
-            {saveStates[activeBoard.id] === 'error' && (
+            {saves.status(activeBoard.id) === 'error' && (
               <button
                 type="button"
                 className="cds-btn is-sm"
-                onClick={() => void flushSave(activeBoard.id)}
+                onClick={() => void saves.flush(activeBoard.id)}
               >
                 {t(language, '保存失败 · 重试', 'Save failed · Retry')}
               </button>
+            )}
+            {saves.status(activeBoard.id) === 'conflict' && (
+              <div className="wb-heading-actions" role="alert">
+                <span className="wb-save-status">
+                  {t(
+                    language,
+                    '同一内容已在别处更新，草稿仍保留。',
+                    'This content changed elsewhere. Your draft is kept.',
+                  )}
+                </span>
+                <button
+                  type="button"
+                  className="cds-btn is-sm"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        t(
+                          language,
+                          '放弃本地草稿并载入已保存内容？',
+                          'Discard this draft and load the saved board?',
+                        ),
+                      )
+                    ) {
+                      saves.discardConflictedDraft(activeBoard.id);
+                    }
+                  }}
+                >
+                  {t(language, '载入已保存版本', 'Load saved board')}
+                </button>
+              </div>
             )}
             <div className="wb-collaborators">
               {activeBoard.collaborators.map((brand, index) => (
@@ -534,6 +522,17 @@ export function EngineeringWhiteboardsView({
                       <WhiteboardPreview board={board} />
                       <span className="wb-board-meta">
                         <strong>{board.title}</strong>
+                        {saves.status(board.id) && (
+                          <span role="status">
+                            {saves.status(board.id) === 'saving'
+                              ? t(language, '正在保存…', 'Saving…')
+                              : t(
+                                  language,
+                                  '有未保存的更改',
+                                  'Unsaved changes',
+                                )}
+                          </span>
+                        )}
                         <span>
                           {t(language, ...TEMPLATE_NAMES[board.template])} ·{' '}
                           {t(
@@ -552,7 +551,7 @@ export function EngineeringWhiteboardsView({
                         `删除白板 ${board.title}`,
                         `Delete ${board.title}`,
                       )}
-                      disabled={Boolean(deletingId || saveStates[board.id])}
+                      disabled={Boolean(deletingId || saves.status(board.id))}
                       onClick={() => void handleDelete(board)}
                     >
                       <CdsIcon name="Trash" size="xs" />

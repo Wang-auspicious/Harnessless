@@ -28,6 +28,7 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       agenda_json TEXT NOT NULL,
       summary_markdown TEXT NOT NULL DEFAULT '',
       linked_note_id TEXT,
+      linked_adr_note_id TEXT,
       linked_task_ids_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -227,4 +228,8 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL
     );
   `);
+  const meetingColumns = db.prepare('PRAGMA table_info(v4_meetings)').all();
+  if (!meetingColumns.some(column => column['name'] === 'linked_adr_note_id')) {
+    db.exec('ALTER TABLE v4_meetings ADD COLUMN linked_adr_note_id TEXT');
+  }
 }

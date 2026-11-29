@@ -20,6 +20,8 @@ export interface EngineeringTasksViewProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onBackToChat: () => void;
+  readonly taskId?: string;
+  readonly onOpenMeeting?: (id: string) => void;
 }
 
 const STATUS_COLS: readonly {
@@ -56,8 +58,11 @@ export function EngineeringTasksView({
   language,
   theme,
   onBackToChat,
+  taskId,
+  onOpenMeeting,
 }: EngineeringTasksViewProps): ReactElement {
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
+  const [showAll, setShowAll] = useState(false);
   const [viewMode, setViewMode] = useState<'kanban' | 'table' | 'list'>(
     'kanban',
   );
@@ -131,6 +136,24 @@ export function EngineeringTasksView({
     setTasks(prev => prev.filter(tk => tk.id !== taskId));
   };
 
+  const renderTaskSource = (
+    task: EngineeringTaskRecord,
+  ): ReactElement | string =>
+    task.linkedEntityType === 'meeting' &&
+    task.linkedEntityId &&
+    onOpenMeeting ? (
+      <button
+        type="button"
+        className="cds-btn is-sm"
+        data-testid="task-source-meeting"
+        onClick={() => onOpenMeeting(task.linkedEntityId!)}
+      >
+        {task.linkedEntityLabel || t(language, '来源会议', 'Source meeting')}
+      </button>
+    ) : (
+      task.linkedEntityLabel || task.repoLabel
+    );
+
   const renderTaskCard = (tk: EngineeringTaskRecord): ReactElement => (
     <div
       key={tk.id}
@@ -193,11 +216,9 @@ export function EngineeringTasksView({
           />
           <span>{tk.assigneeName}</span>
         </span>
-        {tk.linkedEntityLabel ? (
-          <span className="suite-pill" style={{fontSize: 10.5}}>
-            {tk.linkedEntityLabel}
-          </span>
-        ) : null}
+        {tk.linkedEntityLabel || tk.linkedEntityId
+          ? renderTaskSource(tk)
+          : null}
       </div>
 
       {tk.dispatchOutput ? (
@@ -412,7 +433,19 @@ export function EngineeringTasksView({
       ) : null}
 
       <div className="suite-body">
-        {viewMode === 'kanban' ? (
+        {taskId && !showAll ? (
+          <div style={{display: 'grid', gap: 12, maxWidth: 560}}>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={() => setShowAll(true)}
+              style={{justifySelf: 'start'}}
+            >
+              {t(language, '查看全部任务', 'All tasks')}
+            </button>
+            {tasks.filter(task => task.id === taskId).map(renderTaskCard)}
+          </div>
+        ) : viewMode === 'kanban' ? (
           <div
             style={{
               display: 'grid',
@@ -517,9 +550,7 @@ export function EngineeringTasksView({
                       </span>
                     </td>
                     <td>
-                      <span className="suite-pill">
-                        {tk.linkedEntityLabel || tk.repoLabel}
-                      </span>
+                      <span className="suite-pill">{renderTaskSource(tk)}</span>
                     </td>
                     <td>
                       <button

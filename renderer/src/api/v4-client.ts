@@ -178,6 +178,12 @@ export const v4Api = {
   getCatchup: (): Promise<{readonly items: readonly CatchupSummaryItem[]}> =>
     v4Fetch<{readonly items: readonly CatchupSummaryItem[]}>('/api/v4/catchup'),
 
+  openBotInbox: (language: 'en' | 'zh-CN') =>
+    v4Fetch<V4SessionDetail>('/api/v4/bot/inbox', {
+      method: 'POST',
+      body: {language},
+    }),
+
   onboardFolder: (body: {
     readonly folderPath: string;
     readonly title?: string;

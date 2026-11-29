@@ -18,6 +18,8 @@ export interface EngineeringNotesDocsViewProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onBackToChat: () => void;
+  readonly noteId?: string;
+  readonly onOpenMeeting?: (id: string) => void;
 }
 
 const NOTE_TABS: readonly {
@@ -38,13 +40,15 @@ export function EngineeringNotesDocsView({
   language,
   theme,
   onBackToChat,
+  noteId,
+  onOpenMeeting,
 }: EngineeringNotesDocsViewProps): ReactElement {
   const [notes, setNotes] = useState<WorkspaceNoteRecord[]>([]);
   const [activeKind, setActiveKind] = useState<'all' | NoteKind>(
     mode === 'documents' ? 'document' : 'all',
   );
   const [query, setQuery] = useState('');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(noteId ?? null);
   const [editTitle, setEditTitle] = useState('');
   const [editContent, setEditContent] = useState('');
   const [saving, setSaving] = useState(false);
@@ -60,7 +64,10 @@ export function EngineeringNotesDocsView({
     });
     setNotes(res.notes);
     const next = selectId ?? selectedId ?? res.notes[0]?.id ?? null;
-    const found = res.notes.find(n => n.id === next) ?? res.notes[0] ?? null;
+    const found =
+      res.notes.find(n => n.id === next) ??
+      (next === noteId ? null : res.notes[0]) ??
+      null;
     if (found) {
       setSelectedId(found.id);
       setEditTitle(found.title);
@@ -326,6 +333,16 @@ export function EngineeringNotesDocsView({
                   }}
                 />
                 <div style={{display: 'flex', gap: 6}}>
+                  {selectedNote.meetingId && onOpenMeeting ? (
+                    <button
+                      type="button"
+                      className="cds-btn is-sm"
+                      data-testid="note-source-meeting"
+                      onClick={() => onOpenMeeting(selectedNote.meetingId!)}
+                    >
+                      {t(language, '打开来源会议', 'Open source meeting')}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="cds-btn is-sm"

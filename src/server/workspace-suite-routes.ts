@@ -54,6 +54,16 @@ function boolOpt(o: Record<string, unknown>, k: string): boolean | undefined {
   return typeof v === 'boolean' ? v : undefined;
 }
 
+function validMeetingWindow(start?: string, end?: string): boolean {
+  return (
+    (start === undefined || Number.isFinite(Date.parse(start))) &&
+    (end === undefined || Number.isFinite(Date.parse(end))) &&
+    (start === undefined ||
+      end === undefined ||
+      Date.parse(start) < Date.parse(end))
+  );
+}
+
 export async function handleWorkspaceSuiteRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -116,6 +126,14 @@ export async function handleWorkspaceSuiteRoute(
       helpers.sendJson(res, 400, {error: 'Meeting title is required.'});
       return true;
     }
+    const start = strOpt(body, 'scheduledStart');
+    const end = strOpt(body, 'scheduledEnd');
+    if (!validMeetingWindow(start ?? new Date().toISOString(), end)) {
+      helpers.sendJson(res, 400, {
+        error: 'Meeting end must be after its start.',
+      });
+      return true;
+    }
     const participants = Array.isArray(body.participants)
       ? (body.participants as MeetingParticipant[])
       : [
@@ -149,9 +167,9 @@ export async function handleWorkspaceSuiteRoute(
       title,
       kind: (strOpt(body, 'kind') ?? 'architecture_review') as MeetingKind,
       status: (strOpt(body, 'status') ?? 'live') as MeetingStatus,
-      scheduledStart: strOpt(body, 'scheduledStart'),
-      scheduledEnd: strOpt(body, 'scheduledEnd'),
-      repoLabel: strOpt(body, 'repoLabel') ?? 'Wang-auspicious/Harnessless',
+      scheduledStart: start,
+      scheduledEnd: end,
+      repoLabel: strOpt(body, 'repoLabel') ?? '',
       participants,
       agenda: Array.isArray(body.agenda)
         ? (body.agenda as MeetingAgendaItem[])
@@ -165,7 +183,7 @@ export async function handleWorkspaceSuiteRoute(
   if (mtgDetailMatch) {
     const id = decodeURIComponent(mtgDetailMatch[1]!);
     if (method === 'GET') {
-      const detail = store.suite.getMeetingDetail(id);
+      const detail = engine.getMeetingDetail(id);
       if (!detail) {
         helpers.sendJson(res, 404, {error: 'Meeting not found'});
         return true;
@@ -175,9 +193,29 @@ export async function handleWorkspaceSuiteRoute(
     }
     if (method === 'PATCH') {
       const body = asObj(await helpers.readJsonBody(req));
+      const current = engine.getMeetingDetail(id);
+      if (!current) {
+        helpers.sendJson(res, 404, {error: 'Meeting not found'});
+        return true;
+      }
+      const start = strOpt(body, 'scheduledStart');
+      const end = strOpt(body, 'scheduledEnd');
+      if (
+        !validMeetingWindow(
+          start ?? current.meeting.scheduledStart,
+          end ?? current.meeting.scheduledEnd,
+        )
+      ) {
+        helpers.sendJson(res, 400, {
+          error: 'Meeting end must be after its start.',
+        });
+        return true;
+      }
       const updated = store.suite.updateMeeting(id, {
         title: strOpt(body, 'title'),
         status: strOpt(body, 'status') as MeetingStatus | undefined,
+        scheduledStart: start,
+        scheduledEnd: end,
         agenda: Array.isArray(body.agenda)
           ? (body.agenda as MeetingAgendaItem[])
           : undefined,
@@ -208,21 +246,34 @@ export async function handleWorkspaceSuiteRoute(
       helpers.sendJson(res, 400, {error: 'Turn content is required.'});
       return true;
     }
+    const kind = strOpt(body, 'kind') ?? 'human';
+    if (kind !== 'human' && kind !== 'decision') {
+      helpers.sendJson(res, 400, {
+        error: 'Only human discussion and recorded decisions can be posted.',
+      });
+      return true;
+    }
+    const meeting = store.suite.getMeetingDetail(id)?.meeting;
+    if (!meeting || meeting.status === 'ended') {
+      helpers.sendJson(res, meeting ? 409 : 404, {
+        error: meeting ? 'Meeting has ended.' : 'Meeting not found.',
+      });
+      return true;
+    }
     const turn = store.suite.appendMeetingTurn({
       meetingId: id,
       speakerId: strOpt(body, 'speakerId') ?? 'human-eng',
       speakerName: strOpt(body, 'speakerName') ?? 'Engineer',
       speakerRole: strOpt(body, 'speakerRole') ?? 'Tech Lead',
-      vendorBrand: (strOpt(body, 'vendorBrand') ?? 'human') as VendorBrandId,
-      modelLabel: strOpt(body, 'modelLabel') ?? 'Human',
-      kind: (strOpt(body, 'kind') ?? 'human') as
-        'human' | 'agent' | 'decision' | 'system',
+      vendorBrand: 'human',
+      modelLabel: 'Human',
+      kind,
       content,
       mentionedAgents: Array.isArray(body.mentionedAgents)
         ? (body.mentionedAgents as string[])
         : [],
     });
-    const detail = store.suite.getMeetingDetail(id);
+    const detail = engine.getMeetingDetail(id);
     helpers.sendJson(res, 201, {turn, detail});
     return true;
   }
@@ -234,7 +285,7 @@ export async function handleWorkspaceSuiteRoute(
     const result = await engine.runMeetingRound(id, {
       prompt: strOpt(body, 'prompt'),
       targetSpeakerId: strOpt(body, 'targetSpeakerId'),
-      useLiveCli: boolOpt(body, 'useLiveCli') ?? false,
+      useLiveCli: boolOpt(body, 'useLiveCli'),
     });
     helpers.sendJson(res, 200, result);
     return true;
@@ -296,6 +347,20 @@ export async function handleWorkspaceSuiteRoute(
     }
     if (method === 'PATCH') {
       const body = asObj(await helpers.readJsonBody(req));
+      const expectedUpdatedAt = strOpt(body, 'expectedUpdatedAt');
+      if (expectedUpdatedAt !== undefined) {
+        const current = store.suite.getWhiteboard(id);
+        if (!current) {
+          helpers.sendJson(res, 404, {error: 'Whiteboard not found'});
+          return true;
+        }
+        if (current.updatedAt !== expectedUpdatedAt) {
+          helpers.sendJson(res, 409, {
+            error: 'Whiteboard changed since it was read.',
+          });
+          return true;
+        }
+      }
       const updated = store.suite.updateWhiteboard(id, {
         title: strOpt(body, 'title'),
         summary: strOpt(body, 'summary'),

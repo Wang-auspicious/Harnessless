@@ -35,6 +35,11 @@ import type {
   LocalCliId,
 } from '../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import {
+  BOT_INBOX_SESSION_ID,
+  isWorkspaceProjectQuery,
+  parseBotDelegation,
+} from '../../../src/shared/bot-chat.ts';
 import type {PendingApprovalRecord} from '../../../src/shared/command-types.ts';
 import type {
   SwarmSnapshot,
@@ -298,6 +303,16 @@ function readTriageTopics(): readonly TriageTopic[] {
 interface NavHistoryEntry {
   readonly nav: SidebarNavView;
   readonly sessionId: string | null;
+  readonly recordId?: string;
+}
+
+type SuiteRecordPage = 'meetings' | 'notes' | 'tasks';
+
+function readSuiteRecordLink(): {page: SuiteRecordPage; id: string} | null {
+  const match = /^#(meetings|notes|tasks)\/([a-z0-9-]+)$/.exec(
+    window.location.hash,
+  );
+  return match ? {page: match[1] as SuiteRecordPage, id: match[2]!} : null;
 }
 
 export function ForgeStudioApp({
@@ -307,7 +322,34 @@ export function ForgeStudioApp({
   const [preferences, setPreferences] =
     useState<StudioPreferences>(readPreferences);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [activeNav, setActiveNav] = useState<SidebarNavView>('chat');
+  const [activeNav, setActiveNav] = useState<SidebarNavView>(
+    () => readSuiteRecordLink()?.page ?? 'chat',
+  );
+  const [suiteRecord, setSuiteRecord] = useState(readSuiteRecordLink);
+  useEffect(() => {
+    const handleRecordLink = (): void => {
+      const link = readSuiteRecordLink();
+      if (!link) return;
+      setSuiteRecord(link);
+      setActiveNav(link.page);
+    };
+    window.addEventListener('hashchange', handleRecordLink);
+    return () => window.removeEventListener('hashchange', handleRecordLink);
+  }, []);
+  useEffect(() => {
+    if (
+      suiteRecord &&
+      suiteRecord.page !== activeNav &&
+      readSuiteRecordLink()?.page !== activeNav
+    ) {
+      setSuiteRecord(null);
+      window.history.replaceState(
+        null,
+        '',
+        `${window.location.pathname}${window.location.search}`,
+      );
+    }
+  }, [activeNav, suiteRecord]);
   const [openTabs, setOpenTabs] = useState<readonly CenterWorkspaceTab[]>([]);
   const [activeCenterTabId, setActiveCenterTabId] = useState<string | null>(
     null,
@@ -490,7 +532,8 @@ export function ForgeStudioApp({
         if (
           last &&
           last.nav === entry.nav &&
-          last.sessionId === entry.sessionId
+          last.sessionId === entry.sessionId &&
+          last.recordId === entry.recordId
         ) {
           return prev;
         }
@@ -504,13 +547,14 @@ export function ForgeStudioApp({
 
   const loadSessionDetail = useCallback(async (sessionId: string) => {
     try {
+      const isInbox = sessionId === BOT_INBOX_SESSION_ID;
       const [next, appr, swarm, twinRes] = await Promise.all([
         v4Api.getSession(sessionId),
         v4Api
           .listCommandApprovals(sessionId, 'pending')
           .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
-        v4Api.getSwarmSnapshot(sessionId).catch(() => null),
-        v4Api.getTwinGraph(sessionId).catch(() => null),
+        isInbox ? null : v4Api.getSwarmSnapshot(sessionId).catch(() => null),
+        isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
       ]);
       setDetail(next);
       setPendingCommandApprovals(appr.approvals);
@@ -1106,9 +1150,15 @@ export function ForgeStudioApp({
     return withBusy(async () => {
       let sid = detail?.session.id ?? activeSessionId;
       if (!sid) {
-        const demo = await v4Api.demoRun({mode: preferredMode});
-        applySessionDetail(demo);
-        sid = demo.session.id;
+        const readOnlyQuery =
+          (!opts?.action || opts.action === 'chat') &&
+          (!opts?.targetKernel || opts.targetKernel === 'master') &&
+          isWorkspaceProjectQuery(text);
+        const session = readOnlyQuery
+          ? await v4Api.openBotInbox(language)
+          : await v4Api.demoRun({mode: preferredMode});
+        applySessionDetail(session);
+        sid = session.session.id;
       }
       const next = await v4Api.sendTurn(sid, {
         text,
@@ -1454,14 +1504,20 @@ export function ForgeStudioApp({
       let sid = detail?.session.id ?? activeSessionId;
       let resolvedChannelId: string | undefined = input.channelId;
       if (!sid) {
-        const created = await v4Api.onboardFolder({
-          folderPath: '.',
-          title:
-            input.content.trim().slice(0, 44) ||
-            t(language, '多人需求协同会话', 'Team Collaborative Session'),
-          mode: preferredMode,
-          executionMode: 'auto',
-        });
+        const startsInBotInbox =
+          (!input.attachments?.length &&
+            isWorkspaceProjectQuery(input.content)) ||
+          Boolean(parseBotDelegation(input.content));
+        const created = startsInBotInbox
+          ? await v4Api.openBotInbox(language)
+          : await v4Api.onboardFolder({
+              folderPath: '.',
+              title:
+                input.content.trim().slice(0, 44) ||
+                t(language, '多人需求协同会话', 'Team Collaborative Session'),
+              mode: preferredMode,
+              executionMode: 'auto',
+            });
         applySessionDetail(created);
         sid = created.session.id;
         resolvedChannelId = created.channels?.[0]?.id ?? input.channelId;
@@ -1846,6 +1902,17 @@ export function ForgeStudioApp({
     pushHistory({nav, sessionId: activeSessionId});
   };
 
+  const setSuiteRecordLocation = (page: SuiteRecordPage, id: string): void => {
+    setSuiteRecord({page, id});
+    window.history.replaceState(null, '', `#${page}/${encodeURIComponent(id)}`);
+  };
+
+  const openSuiteRecord = (page: SuiteRecordPage, id: string): void => {
+    setSuiteRecordLocation(page, id);
+    setActiveNav(page);
+    pushHistory({nav: page, sessionId: activeSessionId, recordId: id});
+  };
+
   const handleSelectSession = (sessionId: string): void => {
     setActiveNav('chat');
     setActiveSessionId(sessionId);
@@ -1867,6 +1934,8 @@ export function ForgeStudioApp({
     if (entry) {
       setNavCursor(nextIdx);
       setActiveNav(entry.nav);
+      if (entry.recordId)
+        setSuiteRecordLocation(entry.nav as SuiteRecordPage, entry.recordId);
       setActiveSessionId(entry.sessionId);
     }
   };
@@ -1878,6 +1947,8 @@ export function ForgeStudioApp({
     if (entry) {
       setNavCursor(nextIdx);
       setActiveNav(entry.nav);
+      if (entry.recordId)
+        setSuiteRecordLocation(entry.nav as SuiteRecordPage, entry.recordId);
       setActiveSessionId(entry.sessionId);
     }
   };
@@ -2349,20 +2420,34 @@ export function ForgeStudioApp({
             <EngineeringMeetingsView
               language={language}
               theme={theme}
-              onOpenPage={page => handleSelectNav(page)}
+              meetingId={
+                suiteRecord?.page === 'meetings' ? suiteRecord.id : undefined
+              }
+              onSelectMeeting={id => openSuiteRecord('meetings', id)}
+              onOpenPage={openSuiteRecord}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'tasks' ? (
             <EngineeringTasksView
+              key={suiteRecord?.page === 'tasks' ? suiteRecord.id : 'tasks'}
               language={language}
               theme={theme}
+              taskId={
+                suiteRecord?.page === 'tasks' ? suiteRecord.id : undefined
+              }
+              onOpenMeeting={id => openSuiteRecord('meetings', id)}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'notes' ? (
             <EngineeringNotesDocsView
+              key={suiteRecord?.page === 'notes' ? suiteRecord.id : 'notes'}
               mode="notes"
               language={language}
               theme={theme}
+              noteId={
+                suiteRecord?.page === 'notes' ? suiteRecord.id : undefined
+              }
+              onOpenMeeting={id => openSuiteRecord('meetings', id)}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'documents' ? (
