@@ -349,28 +349,61 @@ function extractStandaloneUrls(text: string): readonly string[] {
   return Array.from(found);
 }
 
+interface AnchoredPopupPos {
+  readonly left: number;
+  readonly top?: number;
+  readonly bottom?: number;
+}
+
 function anchorAboveRect(
   triggerEl: HTMLElement | null,
   estWidth: number,
   estHeight: number,
   alignRight = false,
-): {readonly left: number; readonly top: number} {
+): AnchoredPopupPos {
   if (!triggerEl) {
-    return {left: 16, top: 200};
+    return {left: 16, bottom: 96};
   }
   const rect = triggerEl.getBoundingClientRect();
-  const margin = 8;
+  const composerEl = (triggerEl
+    .closest('#composer-form')
+    ?.querySelector('.mpw-scroll') ??
+    triggerEl.closest('#composer-form')) as HTMLElement | null;
+  const composerRect = composerEl?.getBoundingClientRect();
+  const anchorTop =
+    composerRect && composerRect.height > 0 && composerRect.top > 0
+      ? Math.min(rect.top, composerRect.top)
+      : rect.top;
+  const margin = 10;
   const rawLeft = alignRight ? rect.right - estWidth : rect.left;
   const left = Math.max(
     margin,
     Math.min(rawLeft, window.innerWidth - estWidth - margin),
   );
-  const aboveTop = rect.top - estHeight - 6;
-  const top =
-    aboveTop >= 42
-      ? aboveTop
-      : Math.min(rect.bottom + 6, window.innerHeight - estHeight - margin);
-  return {left: Math.round(left), top: Math.round(top)};
+  // Anchor bottom-edge strictly 8px above the composer input box so
+  // variable-height menus NEVER overlap the input textarea or send button.
+  if (anchorTop >= Math.min(180, estHeight + 48)) {
+    return {
+      left: Math.round(left),
+      bottom: Math.max(12, Math.round(window.innerHeight - anchorTop + 8)),
+    };
+  }
+  return {
+    left: Math.round(left),
+    top: Math.round(
+      Math.min(
+        rect.bottom + 6,
+        Math.max(42, window.innerHeight - estHeight - margin),
+      ),
+    ),
+  };
+}
+
+function popupPosToStyle(pos: AnchoredPopupPos): React.CSSProperties {
+  if (pos.bottom !== undefined) {
+    return {left: pos.left, bottom: pos.bottom, top: 'auto'};
+  }
+  return {left: pos.left, top: pos.top ?? 200};
 }
 
 function TraceDisclosure({
@@ -471,15 +504,12 @@ export function MasterChatPane({
   onSelectSessionId,
 }: MasterChatPaneProps): ReactElement {
   const [draft, setDraft] = useState('');
-  const [selectedLens, setSelectedLens] = useState<
-    'master' | 'pm' | 'architect' | 'builder' | 'reviewer'
-  >('master');
   const lastUserScrollAtRef = useRef(0);
   const [activePopup, setActivePopup] = useState<ComposerPopupId>(null);
-  const [popupPos, setPopupPos] = useState<{
-    readonly left: number;
-    readonly top: number;
-  }>({left: 24, top: 200});
+  const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
+    left: 24,
+    bottom: 84,
+  });
   const [slashFilter, setSlashFilter] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
   const [modelMoreOpen, setModelMoreOpen] = useState(false);
@@ -832,11 +862,28 @@ export function MasterChatPane({
         const key = `cli::${cli.id}::${m.id}`;
         if (seenKeys.has(key)) continue;
         seenKeys.add(key);
+        const rawLabel = m.label || m.id;
+        const parenMatch = /^(.+?)\s*\(([^)]+)\)$/.exec(rawLabel);
+        const shortLabel = parenMatch?.[1]?.trim() || rawLabel;
+        const subProv = parenMatch?.[2]?.trim() || '';
+        const cliShort =
+          cli.id === 'pi'
+            ? 'Pi'
+            : cli.id === 'codex'
+              ? 'Codex'
+              : cli.id === 'claude'
+                ? 'Claude'
+                : cli.id === 'agy'
+                  ? 'Agy'
+                  : cli.id === 'opencode'
+                    ? 'OpenCode'
+                    : 'Gemini';
+        const compactProvider = subProv ? `${cliShort} · ${subProv}` : cliShort;
         list.push({
           key,
           id: m.id,
-          label: m.label || m.id,
-          provider: `${cli.label}${m.isUserDefault ? ' · Default' : ''}`,
+          label: shortLabel,
+          provider: compactProvider,
           bindingKind: 'cli_harness',
           harnessId,
           modelId: m.id,
@@ -1549,7 +1596,7 @@ export function MasterChatPane({
               id="composer-workspace-menu"
               role="menu"
               aria-label="Select working directory"
-              style={{left: popupPos.left, top: popupPos.top}}
+              style={popupPosToStyle(popupPos)}
             >
               <button
                 type="button"
@@ -1679,7 +1726,7 @@ export function MasterChatPane({
               id="composer-branch-menu"
               role="menu"
               aria-label="Select branch"
-              style={{left: popupPos.left, top: popupPos.top}}
+              style={popupPosToStyle(popupPos)}
             >
               <div className="mp-branch-menu-search">
                 <CdsIcon name="Search" size="small" />
@@ -1765,46 +1812,7 @@ export function MasterChatPane({
           </button>
         </div>
 
-        {/* Accordee-inspired quiet Specialist Lens switcher inside ONE Master Chat */}
-        <div
-          className="cds-specialist-strip"
-          role="group"
-          aria-label="Specialist lens"
-        >
-          {(
-            [
-              {id: 'master', zh: '总控 Super-Agent', en: 'Master'},
-              {id: 'pm', zh: 'PM 细粒度拆解', en: 'PM Planner'},
-              {id: 'architect', zh: '架构契约', en: 'Architect'},
-              {id: 'builder', zh: '单一 Worker', en: 'Single Worker'},
-              {id: 'reviewer', zh: '独立审校', en: 'QA Review'},
-            ] as const
-          ).map(lens => (
-            <button
-              key={lens.id}
-              type="button"
-              className={`cds-specialist-chip ${selectedLens === lens.id ? 'is-active' : ''}`}
-              onClick={() => {
-                setSelectedLens(lens.id);
-                if (lens.id !== 'master') {
-                  const tag = `@${lens.id}`;
-                  setDraft(prev =>
-                    prev.includes(tag)
-                      ? prev
-                      : prev.trim()
-                        ? `${tag} ${prev.trim()}`
-                        : `${tag} `,
-                  );
-                  inputRef.current?.focus();
-                }
-              }}
-            >
-              {t(language, lens.zh, lens.en)}
-            </button>
-          ))}
-        </div>
-
-        {/* 1:1 Claude Desktop Composer Card */}
+        {/* 1:1 Claude Desktop / Magic Pointer Composer Card */}
         <form
           className="mpw-input-form mp-compact-composer"
           id="composer-form"
@@ -1847,13 +1855,13 @@ export function MasterChatPane({
                         hasContent
                           ? t(
                               language,
-                              '直接和主 Super-Agent 对话推进任意流程、审批检查点，或输入 /prd /spec /ship…',
-                              'Direct Master Super-Agent across parallel workflows, or type /prd /spec /ship…',
+                              '给主 Agent 发消息，或输入 / 命令',
+                              'Message Master Agent, or type /',
                             )
                           : t(
                               language,
-                              '告诉我你想推进的软件目标，主 Super-Agent 将为你拆解并静默执行…',
-                              'Describe what you want to build — Master Super-Agent will plan and execute quietly…',
+                              '今天想推进什么软件目标？',
+                              'What would you like to build today?',
                             )
                       }
                       aria-label="Message input"
@@ -1958,7 +1966,7 @@ export function MasterChatPane({
                       id="composer-attach-menu"
                       role="menu"
                       aria-label="Add"
-                      style={{left: popupPos.left, top: popupPos.top}}
+                      style={popupPosToStyle(popupPos)}
                     >
                       <button
                         type="button"
@@ -2076,7 +2084,7 @@ export function MasterChatPane({
                       className="mpw-add-menu mpw-slash-menu"
                       id="composer-add-menu"
                       role="menu"
-                      style={{left: popupPos.left, top: popupPos.top}}
+                      style={popupPosToStyle(popupPos)}
                     >
                       <input
                         type="search"
@@ -2145,8 +2153,7 @@ export function MasterChatPane({
                       role="listbox"
                       aria-label="Mention team member"
                       style={{
-                        left: popupPos.left,
-                        top: popupPos.top,
+                        ...popupPosToStyle(popupPos),
                         minWidth: 270,
                       }}
                     >
@@ -2229,7 +2236,7 @@ export function MasterChatPane({
                       className="mpw-perm-menu mp-permission-menu-seat"
                       id="composer-permission-menu"
                       role="listbox"
-                      style={{left: popupPos.left, top: popupPos.top}}
+                      style={popupPosToStyle(popupPos)}
                     >
                       {(
                         [
@@ -2317,8 +2324,8 @@ export function MasterChatPane({
                       openAnchoredPopup(
                         'model',
                         modelBtnRef.current,
-                        290,
-                        250,
+                        304,
+                        260,
                         true,
                       )
                     }
@@ -2357,8 +2364,7 @@ export function MasterChatPane({
                       role="listbox"
                       aria-label="Model catalog"
                       style={{
-                        left: popupPos.left,
-                        top: popupPos.top,
+                        ...popupPosToStyle(popupPos),
                         overflow: 'visible',
                       }}
                     >
@@ -2380,6 +2386,11 @@ export function MasterChatPane({
                                   coordinator?.modelId === entry.modelId)
                               : coordinator?.providerId === entry.providerId &&
                                 coordinator?.modelId === entry.modelId);
+                          const brandId = resolveBrandForAgent({
+                            bindingKind: entry.bindingKind,
+                            providerId: entry.providerId,
+                            harnessId: entry.harnessId,
+                          });
                           return (
                             <button
                               key={entry.key}
@@ -2400,10 +2411,21 @@ export function MasterChatPane({
                               }}
                             >
                               <span className="mpw-model-name">
-                                <span className="mpw-model-label">
+                                <AgentBrandIcon
+                                  kernelId={brandId}
+                                  theme={theme}
+                                  size={14}
+                                />
+                                <span
+                                  className="mpw-model-label"
+                                  title={entry.label}
+                                >
                                   {entry.label}
                                 </span>
-                                <span className="mpw-model-source">
+                                <span
+                                  className="mpw-model-source"
+                                  title={entry.provider}
+                                >
                                   {entry.provider}
                                 </span>
                               </span>
@@ -2459,17 +2481,26 @@ export function MasterChatPane({
                           role="group"
                           aria-label="More models"
                           style={{
-                            left: Math.min(
-                              popupPos.left + 294,
-                              window.innerWidth - 328,
-                            ),
-                            top: Math.max(42, popupPos.top - 40),
+                            left:
+                              popupPos.left + 282 + 312 <= window.innerWidth
+                                ? popupPos.left + 282
+                                : Math.max(12, popupPos.left - 320),
+                            ...(popupPos.bottom !== undefined
+                              ? {bottom: popupPos.bottom, top: 'auto'}
+                              : {
+                                  top: Math.max(42, (popupPos.top ?? 200) - 40),
+                                }),
                           }}
                         >
                           {modelCatalog.map(entry => {
                             const pinned = effectivePinnedEntries.some(
                               p => p.key === entry.key,
                             );
+                            const brandId = resolveBrandForAgent({
+                              bindingKind: entry.bindingKind,
+                              providerId: entry.providerId,
+                              harnessId: entry.harnessId,
+                            });
                             return (
                               <button
                                 key={entry.key}
@@ -2485,10 +2516,21 @@ export function MasterChatPane({
                                   ) : null}
                                 </span>
                                 <span className="mpw-model-name">
-                                  <span className="mpw-model-label">
+                                  <AgentBrandIcon
+                                    kernelId={brandId}
+                                    theme={theme}
+                                    size={14}
+                                  />
+                                  <span
+                                    className="mpw-model-label"
+                                    title={entry.label}
+                                  >
                                     {entry.label}
                                   </span>
-                                  <span className="mpw-model-source">
+                                  <span
+                                    className="mpw-model-source"
+                                    title={entry.provider}
+                                  >
                                     {entry.provider}
                                   </span>
                                 </span>
@@ -2529,8 +2571,7 @@ export function MasterChatPane({
                       role="dialog"
                       aria-label="Reasoning effort"
                       style={{
-                        left: popupPos.left,
-                        top: popupPos.top,
+                        ...popupPosToStyle(popupPos),
                         padding: '10px 12px',
                       }}
                     >
@@ -2690,7 +2731,7 @@ export function MasterChatPane({
                       id="composer-usage-popover"
                       role="dialog"
                       aria-label="Model usage for this session"
-                      style={{left: popupPos.left, top: popupPos.top}}
+                      style={popupPosToStyle(popupPos)}
                     >
                       <button
                         type="button"
@@ -2766,7 +2807,9 @@ export function MasterChatPane({
                       aria-label="Context window breakdown"
                       style={{
                         left: Math.max(12, popupPos.left - 312),
-                        top: Math.max(42, popupPos.top - 140),
+                        ...(popupPos.bottom !== undefined
+                          ? {bottom: popupPos.bottom, top: 'auto'}
+                          : {top: Math.max(42, (popupPos.top ?? 200) - 140)}),
                       }}
                     >
                       <div className="mp-usage-head">
