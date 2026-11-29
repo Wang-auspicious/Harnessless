@@ -1,5 +1,5 @@
 import {statSync} from 'node:fs';
-import {basename, isAbsolute, relative, resolve, sep} from 'node:path';
+import {basename, dirname, isAbsolute, relative, resolve, sep} from 'node:path';
 import type {MasterSession, MasterStage} from '../shared/v4-types.ts';
 import type {MissionStage} from '../shared/v3-types.ts';
 import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
@@ -75,7 +75,8 @@ export function describeWorkspaceProjects(
   store: ForgeStore,
   dataDir: string,
   language: 'en' | 'zh-CN',
-  purpose: 'list' | 'conversation' = 'list',
+  purpose: 'list' | 'conversation' | 'inventory' = 'list',
+  namedIn?: string,
 ): string {
   const activeSessions: string[] = [];
   const repositories = new Map(
@@ -162,10 +163,26 @@ export function describeWorkspaceProjects(
   const source = isEn
     ? 'Source: local repository registrations, session stages, and mission stages.'
     : '来源为本地工作区的仓库登记与会话阶段记录，以及任务流程阶段。';
+  const visibleProjects = [...projects.values()].filter(project => {
+    if (!namedIn) return true;
+    return [project.name, ...project.registeredNames].some(name => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return (
+        name.length >= 3 &&
+        (/^[\w.-]+$/.test(name)
+          ? new RegExp(`(?<![\\w.-])${escaped}(?![\\w.-])`, 'i').test(namedIn)
+          : namedIn.toLowerCase().includes(name.toLowerCase()))
+      );
+    });
+  });
+  if (namedIn && !visibleProjects.length) return '';
+  const projectCount = visibleProjects.length;
   const heading = isEn
-    ? `${projects.size} ${projects.size === 1 ? 'project' : 'projects'} in progress in this workspace.`
-    : `这个工作区目前有 ${projects.size} 个项目在推进。`;
-  const lines = [...projects.values()].map(project => {
+    ? `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} in progress in this workspace.`
+    : `这个工作区目前有 ${projectCount} 个项目在推进。`;
+  const lines = (
+    purpose === 'inventory' ? visibleProjects.slice(0, 12) : visibleProjects
+  ).map(project => {
     const sessions = [...project.stages].map(([stage, count]) =>
       isEn
         ? `${STAGES[stage][language]} (${count} ${count === 1 ? 'session' : 'sessions'})`
@@ -177,9 +194,14 @@ export function describeWorkspaceProjects(
         : `${MISSION_STAGES[stage][language]}（${count} 个任务流程）`,
     );
     const names = [...project.registeredNames].join(isEn ? ', ' : '、');
+    const managedName =
+      project.registeredNames.size === 1 &&
+      dirname(project.path) === resolve(dataDir, 'projects')
+        ? names
+        : project.name;
     const label =
       purpose === 'list'
-        ? `${project.name} (${project.path})`
+        ? `${managedName} (${project.path})`
         : isEn
           ? `Project directory name: ${project.name}; registered repository name: ${names || 'unrecorded'}`
           : `项目目录名称「${project.name}」，仓库登记全名「${names || '未登记'}」`;

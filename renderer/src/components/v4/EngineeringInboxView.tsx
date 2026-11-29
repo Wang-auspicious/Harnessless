@@ -35,6 +35,10 @@ type LinkState =
   {kind: 'loading'} | {kind: 'missing'} | {kind: 'ready'; record: LinkedRecord};
 
 export interface EngineeringInboxViewProps {
+  readonly inboxItemId?: string;
+  readonly onQuickChatRecordChange?: (
+    record: {readonly id: string; readonly title: string} | null,
+  ) => void;
   readonly superagentItems: readonly SuperAgentAttentionItem[];
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
@@ -120,6 +124,8 @@ export function EngineeringInboxView({
   onFocusInChat,
   onOpenPage,
   onBackToChat,
+  inboxItemId,
+  onQuickChatRecordChange,
 }: EngineeringInboxViewProps): ReactElement {
   const [items, setItems] = useState<InboxItemRecord[]>([]);
   const [activeTab, setActiveTab] = useState<InboxTab>('all');
@@ -130,6 +136,13 @@ export function EngineeringInboxView({
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<'load' | 'action' | null>(null);
+
+  useEffect(() => {
+    if (inboxItemId) {
+      setActiveTab('all');
+      setActiveId(inboxItemId);
+    }
+  }, [inboxItemId]);
 
   useEffect(() => {
     let stale = false;
@@ -201,6 +214,11 @@ export function EngineeringInboxView({
         ? (!item.read && !item.resolved) || item.id === activeId
         : item.category === activeTab),
   );
+  const quickChatItem = visible.find(item => item.id === activeId);
+  useEffect(() => {
+    onQuickChatRecordChange?.(quickChatItem ?? null);
+    return () => onQuickChatRecordChange?.(null);
+  }, [onQuickChatRecordChange, quickChatItem]);
   const showingApprovals =
     (activeTab === 'all' || activeTab === 'approvals') &&
     superagentItems.length > 0;

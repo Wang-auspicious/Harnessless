@@ -7,6 +7,13 @@ export const BENCHMARK_MODEL_LOCK_VALUE = `pi@${BENCHMARK_PI_MODEL}`;
 
 export const BENCHMARK_MODEL_SECONDS_ENV = 'FORGEOPS_BENCHMARK_MODEL_SECONDS';
 export const BENCHMARK_VERIFY_SECONDS_ENV = 'FORGEOPS_BENCHMARK_VERIFY_SECONDS';
+export const BENCHMARK_DESKTOP_VIEW_ENV = 'FORGEOPS_BENCHMARK_DESKTOP_VIEW';
+
+export function benchmarkDesktopView(): boolean {
+  return (
+    process.env[BENCHMARK_DESKTOP_VIEW_ENV] === '1' && benchmarkModelLocked()
+  );
+}
 
 export function benchmarkTimeoutMs(kind: 'model' | 'verify'): number {
   const model = kind === 'model';
@@ -247,6 +254,35 @@ export function recordBenchmarkPiResult(
 
 export function assertBenchmarkRestRoute(method: string, path: string): void {
   if (!benchmarkModelLocked()) return;
+  if (
+    benchmarkDesktopView() &&
+    ((method === 'POST' &&
+      ['/api/v4/bot/quick-chat', '/api/v4/new-project'].includes(path)) ||
+      (method === 'GET' &&
+        (/^\/api\/v4\/(?:inbox|tasks|notes|meetings|whiteboards|workflows)$/.test(
+          path,
+        ) ||
+          /^\/api\/v4\/(?:meetings|whiteboards)\/[^/]+$/.test(path) ||
+          /^\/api\/v4\/dashboard\/(?:layout|metrics)$/.test(path))))
+  )
+    return;
+  if (
+    benchmarkDesktopView() &&
+    method === 'GET' &&
+    ([
+      '/api/events',
+      '/api/v4/bootstrap',
+      '/api/v4/superagent/overview',
+      '/api/v4/theme',
+      '/api/v4/gateway',
+      '/api/v4/cli/detected',
+      '/api/v4/terminals',
+    ].includes(path) ||
+      /^\/api\/v4\/sessions\/[^/]+\/(?:commands\/approvals|twin-graph)$/.test(
+        path,
+      ))
+  )
+    return;
   if (
     method === 'POST' &&
     [

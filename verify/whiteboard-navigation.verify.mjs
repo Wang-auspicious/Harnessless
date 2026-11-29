@@ -199,6 +199,16 @@ try {
       await cdp.evaluate(`getComputedStyle(${script(canvas)}).backgroundImage`),
       'none',
     );
+    await wait(
+      "Boolean(document.querySelector('.wb-header [data-testid=quick-chat-trigger]'))",
+    );
+    assert.equal(
+      await cdp.evaluate(`
+      document.querySelector('.wb-header [data-testid=quick-chat-trigger]').getBoundingClientRect().bottom <=
+      document.querySelector('.wb-overview').getBoundingClientRect().top
+    `),
+      true,
+    );
     assert.deepEqual(
       await cdp.evaluate(
         `[...document.querySelectorAll(${JSON.stringify(overview + ' .wb-overview-item')})].map(el=>el.dataset.kind).sort()`,

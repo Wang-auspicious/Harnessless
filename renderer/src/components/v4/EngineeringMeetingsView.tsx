@@ -20,6 +20,9 @@ import {t, type StudioLang} from './studioLocale.ts';
 import './engineering-meetings.css';
 
 export interface EngineeringMeetingsViewProps {
+  readonly onQuickChatRecordChange?: (
+    record: {readonly id: string; readonly title: string} | null,
+  ) => void;
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly meetingId?: string;
@@ -95,6 +98,7 @@ export function EngineeringMeetingsView({
   onSelectMeeting,
   onOpenPage,
   onBackToChat,
+  onQuickChatRecordChange,
 }: EngineeringMeetingsViewProps): ReactElement {
   const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
   const activeId = meetingId ?? meetings[0]?.id;
@@ -103,6 +107,11 @@ export function EngineeringMeetingsView({
   const [viewMode, setViewMode] = useState<'room' | 'schedule'>(
     meetingId ? 'room' : 'schedule',
   );
+  const quickChatMeeting = viewMode === 'room' ? detail?.meeting : undefined;
+  useEffect(() => {
+    onQuickChatRecordChange?.(quickChatMeeting ?? null);
+    return () => onQuickChatRecordChange?.(null);
+  }, [onQuickChatRecordChange, quickChatMeeting]);
   const [draft, setDraft] = useState('');
   const [speakerName, setSpeakerName] = useState(
     () => window.localStorage.getItem('forgeops.meeting.speaker') ?? '',

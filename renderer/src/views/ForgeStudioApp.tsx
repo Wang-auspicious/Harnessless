@@ -3,12 +3,21 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
 import {v4Api} from '../api/v4-client.ts';
+import {
+  isQuickChatPage,
+  isQuickChatRecordPage,
+  quickChatPageLabel,
+  type QuickChatPage,
+  type QuickChatRecordPage,
+  type QuickChatRecordSelection,
+} from '../../../src/shared/quick-chat.ts';
 import type {
   AgentBindingKind,
   BoardSceneDoc,
@@ -54,7 +63,10 @@ import type {
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
 import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
 import {MasterChatPane} from '../components/v4/MasterChatPane.tsx';
-import {ChatDrafts} from '../components/v4/chat-drafts.ts';
+import {
+  ChatDrafts,
+  type ChannelSendIntent,
+} from '../components/v4/chat-drafts.ts';
 import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
 import {
   DEFAULT_PREFERENCES,
@@ -307,13 +319,21 @@ interface NavHistoryEntry {
   readonly recordId?: string;
 }
 
-type SuiteRecordPage = 'meetings' | 'notes' | 'tasks';
+type SuiteRecordPage = QuickChatRecordPage;
 
 function readSuiteRecordLink(): {page: SuiteRecordPage; id: string} | null {
-  const match = /^#(meetings|notes|tasks)\/([a-z0-9-]+)$/.exec(
-    window.location.hash,
-  );
-  return match ? {page: match[1] as SuiteRecordPage, id: match[2]!} : null;
+  const match =
+    /^#(meetings|notes|tasks|attention|whiteboards)\/([a-z0-9_-]+)$/i.exec(
+      window.location.hash,
+    );
+  const page = match?.[1];
+  const id = match?.[2];
+  return id && isQuickChatRecordPage(page) ? {page, id} : null;
+}
+
+function readQuickChatPageLink(): QuickChatPage | null {
+  const page = window.location.hash.slice(1);
+  return isQuickChatPage(page) ? page : null;
 }
 
 export function ForgeStudioApp({
@@ -324,15 +344,40 @@ export function ForgeStudioApp({
     useState<StudioPreferences>(readPreferences);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeNav, setActiveNav] = useState<SidebarNavView>(
-    () => readSuiteRecordLink()?.page ?? 'chat',
+    () => readSuiteRecordLink()?.page ?? readQuickChatPageLink() ?? 'chat',
   );
   const [suiteRecord, setSuiteRecord] = useState(readSuiteRecordLink);
+  const [whiteboardQuickHost, setWhiteboardQuickHost] =
+    useState<HTMLSpanElement | null>(null);
+  const [quickRecords, setQuickRecords] = useState<
+    Partial<Record<QuickChatPage, QuickChatRecordSelection | null>>
+  >({});
+  const quickSelection = useMemo(() => {
+    const report =
+      (page: QuickChatPage) =>
+      (record: QuickChatRecordSelection | null): void => {
+        setQuickRecords(current =>
+          current[page]?.id === record?.id &&
+          current[page]?.title === record?.title
+            ? current
+            : {...current, [page]: record},
+        );
+      };
+    return {
+      attention: report('attention'),
+      meetings: report('meetings'),
+      tasks: report('tasks'),
+      notes: report('notes'),
+      whiteboards: report('whiteboards'),
+    };
+  }, []);
   useEffect(() => {
     const handleRecordLink = (): void => {
       const link = readSuiteRecordLink();
-      if (!link) return;
+      const page = link?.page ?? readQuickChatPageLink();
+      if (!page) return;
       setSuiteRecord(link);
-      setActiveNav(link.page);
+      setActiveNav(page);
     };
     window.addEventListener('hashchange', handleRecordLink);
     return () => window.removeEventListener('hashchange', handleRecordLink);
@@ -387,6 +432,7 @@ export function ForgeStudioApp({
   const [sessions, setSessions] = useState<readonly MasterSession[]>([]);
   const [activeSessionId, renderSessionId] = useState<string | null>(null);
   const selectedSession = useRef<string | null>(null);
+  const newProjectRequest = useRef<string | null>(null);
   const selectionVersion = useRef(0);
   const detailRequest = useRef(0);
   const bootstrapRequest = useRef(0);
@@ -448,6 +494,7 @@ export function ForgeStudioApp({
 
   const setActiveSessionId = useCallback((id: string | null) => {
     selectionVersion.current++;
+    if (id === null) newProjectRequest.current = null;
     if (selectedSession.current === id) return;
     selectedSession.current = id;
     detailRequest.current++;
@@ -1225,6 +1272,17 @@ export function ForgeStudioApp({
     );
   };
 
+  const startHomeProject = (text: string) => {
+    newProjectRequest.current ??= crypto.randomUUID();
+    return v4Api.startNewProject({
+      requestId: newProjectRequest.current,
+      title:
+        text.trim().slice(0, 44) || t(language, '新研发工程', 'New project'),
+      mode: preferredMode,
+      language,
+    });
+  };
+
   const handleSendTurn = async (
     text: string,
     opts?: {
@@ -1243,7 +1301,7 @@ export function ForgeStudioApp({
           isWorkspaceProjectQuery(text);
         const session = readOnlyQuery
           ? await v4Api.openBotInbox(language)
-          : await v4Api.demoRun({mode: preferredMode});
+          : await startHomeProject(text);
         enterCreatedConversation(session, version);
         sid = session.session.id;
       }
@@ -1593,11 +1651,15 @@ export function ForgeStudioApp({
   const handlePostMessage = async (input: {
     readonly channelId: string;
     readonly content: string;
+    readonly intent: ChannelSendIntent;
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
+    const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
     return withChatBusy(async () => {
-      let sid = selectedSession.current;
-      let resolvedChannelId: string | undefined = input.channelId;
+      let sid = input.intent.destination?.sessionId ?? selectedSession.current;
+      let resolvedChannelId = input.intent.destination
+        ? input.intent.destination.channelId
+        : input.channelId;
       if (!sid) {
         const version = selectionVersion.current;
         const startsInBotInbox =
@@ -1606,24 +1668,32 @@ export function ForgeStudioApp({
           Boolean(parseBotDelegation(input.content));
         const created = startsInBotInbox
           ? await v4Api.openBotInbox(language)
-          : await v4Api.onboardFolder({
-              folderPath: '.',
-              title:
-                input.content.trim().slice(0, 44) ||
-                t(language, '多人需求协同会话', 'Team Collaborative Session'),
-              mode: preferredMode,
-              executionMode: 'auto',
-            });
+          : await startHomeProject(input.content);
         enterCreatedConversation(created, version);
         sid = created.session.id;
         resolvedChannelId = created.channels?.[0]?.id ?? input.channelId;
       }
+      input.intent.destination ??= {
+        sessionId: sid,
+        channelId: resolvedChannelId,
+      };
       const res = await v4Api.postChannelMessage(sid, {
         channelId: resolvedChannelId,
+        requestId: input.intent.id,
         content: input.content,
         attachments: input.attachments,
       });
       applySessionDetail(res.detail);
+      if (res.deliveryState === 'unconfirmed') {
+        owner.update(draft => ({
+          ...draft,
+          sendError: t(
+            language,
+            '原文已送达，后续处理结果待确认。请查看频道回复，需要时可发起新的请求。',
+            'Your message was received. Check the original post for replies, and start a new request if needed.',
+          ),
+        }));
+      }
     });
   };
 
@@ -2515,6 +2585,10 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'attention' ? (
             <EngineeringInboxView
+              inboxItemId={
+                suiteRecord?.page === 'attention' ? suiteRecord.id : undefined
+              }
+              onQuickChatRecordChange={quickSelection.attention}
               superagentItems={superagentOverview?.needsYou ?? []}
               language={language}
               theme={theme}
@@ -2542,6 +2616,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'meetings' ? (
             <EngineeringMeetingsView
+              onQuickChatRecordChange={quickSelection.meetings}
               language={language}
               theme={theme}
               meetingId={
@@ -2553,6 +2628,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'tasks' ? (
             <EngineeringTasksView
+              onQuickChatRecordChange={quickSelection.tasks}
               key={suiteRecord?.page === 'tasks' ? suiteRecord.id : 'tasks'}
               language={language}
               theme={theme}
@@ -2564,6 +2640,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'notes' ? (
             <EngineeringNotesDocsView
+              onQuickChatRecordChange={quickSelection.notes}
               key={suiteRecord?.page === 'notes' ? suiteRecord.id : 'notes'}
               mode="notes"
               language={language}
@@ -2583,6 +2660,11 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'whiteboards' ? (
             <EngineeringWhiteboardsView
+              boardId={
+                suiteRecord?.page === 'whiteboards' ? suiteRecord.id : undefined
+              }
+              onQuickChatRecordChange={quickSelection.whiteboards}
+              onQuickChatHostChange={setWhiteboardQuickHost}
               language={language}
               theme={theme}
               twinGraph={twinGraph}
@@ -2721,22 +2803,28 @@ export function ForgeStudioApp({
         </Suspense>
       </main>
 
-      {activeNav !== 'chat' ? (
-        <QuickChatDrawer
-          pageLabel={activeNav}
-          contextSummary={detail?.session.title ?? undefined}
-          language={language}
-          theme={theme}
-          busy={busy}
-          onSendToMaster={async prompt => {
-            await handleSendTurn(prompt, {
-              targetKernel: 'master',
-              action: 'chat',
-            });
-          }}
-          onJumpToMaster={() => setActiveNav('chat')}
-        />
-      ) : null}
+      <QuickChatDrawer
+        triggerHost={activeNav === 'whiteboards' ? whiteboardQuickHost : null}
+        scope={
+          isQuickChatPage(activeNav)
+            ? {page: activeNav, recordId: quickRecords[activeNav]?.id}
+            : null
+        }
+        sourceTitle={
+          isQuickChatPage(activeNav)
+            ? (quickRecords[activeNav]?.title ??
+              quickChatPageLabel(activeNav, language))
+            : ''
+        }
+        language={language}
+        onAsk={async (scope, content) => {
+          const reply = await v4Api.askQuickChat(scope, content);
+          if (selectedSession.current === BOT_INBOX_SESSION_ID)
+            void loadSessionDetail(BOT_INBOX_SESSION_ID);
+          return reply;
+        }}
+        onOpenBot={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
+      />
 
       <ThemesModal
         open={themesOpen}

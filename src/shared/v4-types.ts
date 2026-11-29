@@ -855,6 +855,7 @@ export type PostAttachmentKind =
   | 'bot_summary'
   | 'tool_trace'
   | 'prompt_suggestions'
+  | 'quick_chat_source'
   | 'file';
 
 export interface SlackTraceSourceRef {

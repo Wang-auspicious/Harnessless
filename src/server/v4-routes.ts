@@ -15,6 +15,8 @@ import type {MasterAgentEngine} from '../engines/master-agent.ts';
 import type {PtyTerminalHub} from './pty-hub.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {quickChatAttachment} from '../engines/quick-chat-context.ts';
+import {isQuickChatPage, type QuickChatAnswer} from '../shared/quick-chat.ts';
 import type {
   ApprovalStatus,
   CommandActor,
@@ -263,6 +265,72 @@ export async function handleV4Route(
       200,
       master.openBotInbox(resolveRequestLanguage(req, body)),
     );
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/bot/quick-chat') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const page = body['page'];
+    const content = reqString(body, 'content', 8000).trim();
+    if (!isQuickChatPage(page) || !content) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'A page and question are required.',
+        400,
+      );
+    }
+    const language = resolveRequestLanguage(req, body);
+    const recordId = optString(body, 'recordId', '', 120) || undefined;
+    const source = quickChatAttachment(
+      master.getStore(),
+      {page, recordId},
+      language === 'en',
+    );
+    const {session} = master.openBotInbox(language);
+    const result = await master.collab.postToChannel(session.id, {
+      content,
+      quickChatSource: source,
+      language,
+    });
+    const attachmentId = result.post.attachments[0]?.id;
+    const reply =
+      result.spawnedCount > 0
+        ? master.collab
+            .listPosts(session.id, result.post.channelId)
+            .find(
+              item =>
+                item.authorKind === 'agent' &&
+                item.attachments.some(
+                  attachment => attachment.id === attachmentId,
+                ),
+            )
+        : undefined;
+    if (!reply) {
+      const message =
+        language === 'en'
+          ? 'No model reply was received. You can edit the question and retry.'
+          : '未收到模型回复。可编辑问题并重试。';
+      helpers.sendJson(res, 502, {error: message, message});
+      return true;
+    }
+    helpers.sendJson(res, 201, {
+      content: reply.content,
+      modelLabel: reply.modelLabel ?? '',
+      title: source.title,
+      href: source.url ?? '',
+    } satisfies QuickChatAnswer);
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/new-project') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const detail = await master.startNewProject({
+      requestId: reqString(body, 'requestId', 36),
+      title: reqString(body, 'title', 200),
+      mode: optEnum(body, 'mode', VALID_MODES) ?? 'solo',
+      language: resolveRequestLanguage(req, body) ?? 'zh-CN',
+    });
+    helpers.sendJson(res, 201, detail);
     return true;
   }
 
@@ -1218,6 +1286,10 @@ export async function handleV4Route(
       const body = asRecord(await helpers.readJsonBody(req));
       const resData = await master.collab.postToChannel(sessionId, {
         channelId: optString(body, 'channelId', '', 120) || undefined,
+        requestId:
+          body['requestId'] === undefined
+            ? undefined
+            : reqString(body, 'requestId', 80),
         content: optString(body, 'content', '', 8000),
         parentPostId:
           body['parentPostId'] === null

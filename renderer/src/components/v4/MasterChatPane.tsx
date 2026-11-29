@@ -13,7 +13,7 @@ import {
 } from 'react';
 import {v4Api} from '../../api/v4-client.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../../src/shared/bot-chat.ts';
-import type {ChatDrafts} from './chat-drafts.ts';
+import type {ChannelSendIntent, ChatDrafts} from './chat-drafts.ts';
 import type {
   AgentBindingKind,
   AgentPersonaRecord,
@@ -191,6 +191,7 @@ export interface MasterChatPaneProps {
   readonly onPostMessage: (input: {
     readonly channelId: string;
     readonly content: string;
+    readonly intent: ChannelSendIntent;
     readonly attachments?: readonly PostAttachment[];
   }) => Promise<boolean>;
   readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
@@ -537,24 +538,30 @@ export function MasterChatPane({
     text: draft,
     attachments: pendingAttachments,
     previousDrafts,
+    intent,
   } = composerDraft;
   const setDraft = useCallback(
     (update: SetStateAction<string>): void => {
-      setComposerDraft(current => ({
-        ...current,
-        text: typeof update === 'function' ? update(current.text) : update,
-      }));
+      setComposerDraft(current => {
+        const text =
+          typeof update === 'function' ? update(current.text) : update;
+        return text === current.text
+          ? current
+          : {...current, text, intent: undefined};
+      });
     },
     [setComposerDraft],
   );
   const setPendingAttachments = (
     update: SetStateAction<readonly PostAttachment[]>,
   ): void => {
-    setComposerDraft(current => ({
-      ...current,
-      attachments:
-        typeof update === 'function' ? update(current.attachments) : update,
-    }));
+    setComposerDraft(current => {
+      const attachments =
+        typeof update === 'function' ? update(current.attachments) : update;
+      return attachments === current.attachments
+        ? current
+        : {...current, attachments, intent: undefined};
+    });
   };
   const submittingRef = useRef(false);
   const lastUserScrollAtRef = useRef(0);
@@ -1232,6 +1239,9 @@ export function MasterChatPane({
     const submitted = {
       text: draft,
       attachments: submitComments ? [] : pendingAttachments,
+      intent: submitComments
+        ? undefined
+        : (intent ?? {id: crypto.randomUUID()}),
     };
     submittingRef.current = true;
     inputRef.current?.focus({preventScroll: true});
@@ -1239,6 +1249,7 @@ export function MasterChatPane({
       ...current,
       text: '',
       attachments: submitComments ? current.attachments : [],
+      intent: undefined,
     }));
     setActivePopup(null);
     let sent = false;
@@ -1250,7 +1261,13 @@ export function MasterChatPane({
         );
       } else {
         justSentRef.current = true;
-        sent = await sendChatDraft(trimmed, submitted.attachments);
+        if (submitted.intent) {
+          sent = await sendChatDraft(
+            trimmed,
+            submitted.attachments,
+            submitted.intent,
+          );
+        }
       }
     } finally {
       submittingRef.current = false;
@@ -1274,6 +1291,7 @@ export function MasterChatPane({
   const sendChatDraft = async (
     trimmed: string,
     attachmentsToSend: readonly PostAttachment[],
+    sendIntent: ChannelSendIntent,
   ): Promise<boolean> => {
     const lower = trimmed.toLowerCase();
     const matchedSlash = SLASH_COMMANDS.find(
@@ -1288,6 +1306,15 @@ export function MasterChatPane({
 
     if (matchedSlash?.openTab) {
       onOpenTab(matchedSlash.openTab);
+    }
+
+    const channelId = currentChannel?.id ?? activeChannel;
+    if (sendIntent.payload) {
+      return onPostMessage({
+        channelId,
+        intent: sendIntent,
+        ...sendIntent.payload,
+      });
     }
 
     // Auto-unfurl plain standalone URLs when no explicit link_preview attached
@@ -1315,8 +1342,7 @@ export function MasterChatPane({
     }
 
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
-    return onPostMessage({
-      channelId: currentChannel?.id ?? activeChannel,
+    sendIntent.payload = {
       content:
         trimmed ||
         (combinedAttachments.length > 0
@@ -1328,6 +1354,11 @@ export function MasterChatPane({
           : ''),
       attachments:
         combinedAttachments.length > 0 ? combinedAttachments : undefined,
+    };
+    return onPostMessage({
+      channelId,
+      intent: sendIntent,
+      ...sendIntent.payload,
     });
   };
 
@@ -1450,12 +1481,12 @@ export function MasterChatPane({
                 setComposerDraft(current => {
                   const [previous, ...rest] = current.previousDrafts;
                   if (!previous) return current;
-                  const {text, attachments} = current;
+                  const {text, attachments, intent} = current;
                   return {
                     ...previous,
                     previousDrafts:
                       text || attachments.length > 0
-                        ? [...rest, {text, attachments}]
+                        ? [...rest, {text, attachments, intent}]
                         : rest,
                   };
                 });
@@ -3285,6 +3316,7 @@ export function MasterChatPane({
                       void onPostMessage({
                         channelId: currentChannel?.id ?? activeChannel,
                         content,
+                        intent: {id: crypto.randomUUID()},
                       })
                     }
                   >
@@ -3422,6 +3454,7 @@ export function MasterChatPane({
                     void onPostMessage({
                       channelId: currentChannel?.id ?? activeChannel,
                       content: prompt,
+                      intent: {id: crypto.randomUUID()},
                     });
                   }}
                 />
@@ -3755,14 +3788,21 @@ export function MasterChatPane({
                             setComposerDraft(current => {
                               if (current.text.startsWith(prefix))
                                 return current;
-                              const {text, attachments, previousDrafts} =
-                                current;
+                              const {
+                                text,
+                                attachments,
+                                previousDrafts,
+                                intent,
+                              } = current;
                               return {
                                 text: prefix,
                                 attachments: [],
                                 previousDrafts:
                                   text || attachments.length
-                                    ? [...previousDrafts, {text, attachments}]
+                                    ? [
+                                        ...previousDrafts,
+                                        {text, attachments, intent},
+                                      ]
                                     : previousDrafts,
                               };
                             });

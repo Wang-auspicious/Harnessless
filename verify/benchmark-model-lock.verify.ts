@@ -18,6 +18,7 @@ import {runAcpSession} from '../src/adapters/acp-client.ts';
 import {runCliStreamSession} from '../src/adapters/cli-stream.ts';
 import {runNativeApiSession} from '../src/adapters/native-api.ts';
 import {
+  BENCHMARK_DESKTOP_VIEW_ENV,
   assertBenchmarkLocalModel,
   assertBenchmarkRestRoute,
   BENCHMARK_MODEL_LOCK_ENV,
@@ -74,6 +75,29 @@ test('opt-in benchmark rejects invalid flags, other CLI models, interactive sess
         assertBenchmarkRestRoute('POST', '/api/v4/sessions/a/swarm/dispatch'),
       blocked,
     );
+    assert.throws(
+      () => assertBenchmarkRestRoute('GET', '/api/v4/bootstrap'),
+      blocked,
+    );
+    const previousView = process.env[BENCHMARK_DESKTOP_VIEW_ENV];
+    try {
+      process.env[BENCHMARK_DESKTOP_VIEW_ENV] = '1';
+      assert.doesNotThrow(() =>
+        assertBenchmarkRestRoute('GET', '/api/v4/bootstrap'),
+      );
+      assert.throws(
+        () => assertBenchmarkRestRoute('POST', '/api/v4/terminals'),
+        blocked,
+      );
+      assert.throws(
+        () => assertBenchmarkRestRoute('GET', '/api/v4/workspace/file'),
+        blocked,
+      );
+    } finally {
+      if (previousView === undefined)
+        delete process.env[BENCHMARK_DESKTOP_VIEW_ENV];
+      else process.env[BENCHMARK_DESKTOP_VIEW_ENV] = previousView;
+    }
     await assert.rejects(runAcpSession({} as never, {} as never), blocked);
     await assert.rejects(
       runCliStreamSession({} as never, {} as never),

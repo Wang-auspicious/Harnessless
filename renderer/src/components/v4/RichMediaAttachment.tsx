@@ -43,6 +43,17 @@ export function RichMediaAttachment({
   );
   const [fileExpanded, setFileExpanded] = useState(false);
 
+  if (
+    attachment.kind === 'quick_chat_source' &&
+    attachment.url?.startsWith('#')
+  ) {
+    return (
+      <a className="cds-btn is-sm" href={attachment.url}>
+        {attachment.title}
+      </a>
+    );
+  }
+
   // 1. Slack Canvas / Design Doc / Spec / Whiteboard compact card (Image 1 parity)
   if (
     attachment.kind === 'prd_card' ||

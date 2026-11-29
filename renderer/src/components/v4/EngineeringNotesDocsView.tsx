@@ -14,6 +14,9 @@ import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface EngineeringNotesDocsViewProps {
+  readonly onQuickChatRecordChange?: (
+    record: {readonly id: string; readonly title: string} | null,
+  ) => void;
   readonly mode: 'notes' | 'documents';
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
@@ -42,6 +45,7 @@ export function EngineeringNotesDocsView({
   onBackToChat,
   noteId,
   onOpenMeeting,
+  onQuickChatRecordChange,
 }: EngineeringNotesDocsViewProps): ReactElement {
   const [notes, setNotes] = useState<WorkspaceNoteRecord[]>([]);
   const [activeKind, setActiveKind] = useState<'all' | NoteKind>(
@@ -87,6 +91,10 @@ export function EngineeringNotesDocsView({
     () => notes.find(n => n.id === selectedId) ?? null,
     [notes, selectedId],
   );
+  useEffect(() => {
+    onQuickChatRecordChange?.(selectedNote);
+    return () => onQuickChatRecordChange?.(null);
+  }, [onQuickChatRecordChange, selectedNote]);
 
   const handleSelect = (n: WorkspaceNoteRecord): void => {
     setSelectedId(n.id);

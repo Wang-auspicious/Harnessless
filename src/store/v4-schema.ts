@@ -10,6 +10,13 @@ import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
 export function initV4Schema(db: DatabaseSync): void {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS v4_new_project_requests (
+      request_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      folder_name TEXT NOT NULL,
+      mode TEXT NOT NULL,
+      language TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS v4_master_sessions (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -269,6 +276,17 @@ export function initV4Schema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_v4_collab_posts_session
       ON v4_collab_posts(session_id, channel_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS v4_collab_post_requests (
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      request_id TEXT NOT NULL,
+      fingerprint TEXT NOT NULL,
+      post_id TEXT NOT NULL UNIQUE REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
+      state TEXT NOT NULL CHECK(state IN ('running', 'completed', 'interrupted')),
+      triggered_command TEXT,
+      spawned_count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (session_id, request_id)
+    );
 
     CREATE TABLE IF NOT EXISTS v4_collab_unread_queue (
       id TEXT PRIMARY KEY,

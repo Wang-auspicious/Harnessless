@@ -1,8 +1,19 @@
 import type {PostAttachment} from '../../api/v4-types.ts';
 
+/** The destination and normalized payload are bound on the first send attempt. */
+export interface ChannelSendIntent {
+  readonly id: string;
+  destination?: {readonly sessionId: string; readonly channelId?: string};
+  payload?: {
+    readonly content: string;
+    readonly attachments?: readonly PostAttachment[];
+  };
+}
+
 interface ChatDraft {
   readonly text: string;
   readonly attachments: readonly PostAttachment[];
+  readonly intent?: ChannelSendIntent;
 }
 
 interface ComposerDraft extends ChatDraft {
@@ -58,7 +69,11 @@ export class ChatDrafts {
     if (existing) {
       const saved = [...existing.previousDrafts];
       if (existing.text || existing.attachments.length) {
-        saved.push({text: existing.text, attachments: existing.attachments});
+        saved.push({
+          text: existing.text,
+          attachments: existing.attachments,
+          intent: existing.intent,
+        });
       }
       if (saved.length)
         home.update(draft => ({

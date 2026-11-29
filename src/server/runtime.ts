@@ -20,7 +20,11 @@ import {
   RequirementClosureEngine,
 } from '../engines/index.ts';
 import {MasterAgentEngine} from '../engines/master-agent.ts';
-import {benchmarkModelLocked} from '../engines/benchmark-model-lock.ts';
+import {
+  benchmarkDesktopView,
+  benchmarkModelLocked,
+  readBenchmarkModelEvidence,
+} from '../engines/benchmark-model-lock.ts';
 import {acquireRuntimeOwnership} from './runtime-ownership.ts';
 import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
@@ -399,9 +403,19 @@ export class ForgeRuntime {
     try {
       if (ownership) await this.stopOwnedRuntime();
     } finally {
-      this.store.close();
-      ownership?.close();
-      this.ownership = null;
+      try {
+        if (ownership && benchmarkDesktopView()) {
+          writeFileSync(
+            join(this.dataDir, 'desktop-model-evidence.json'),
+            JSON.stringify(readBenchmarkModelEvidence(), null, 2),
+            {mode: 0o600},
+          );
+        }
+      } finally {
+        this.store.close();
+        ownership?.close();
+        this.ownership = null;
+      }
     }
   }
 

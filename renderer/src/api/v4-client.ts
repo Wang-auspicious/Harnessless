@@ -178,11 +178,28 @@ export const v4Api = {
   getCatchup: (): Promise<{readonly items: readonly CatchupSummaryItem[]}> =>
     v4Fetch<{readonly items: readonly CatchupSummaryItem[]}>('/api/v4/catchup'),
 
+  askQuickChat: (
+    scope: import('../../../src/shared/quick-chat.ts').QuickChatScope,
+    content: string,
+  ): Promise<import('../../../src/shared/quick-chat.ts').QuickChatAnswer> =>
+    v4Fetch('/api/v4/bot/quick-chat', {
+      method: 'POST',
+      body: {...scope, content},
+    }),
+
   openBotInbox: (language: 'en' | 'zh-CN') =>
     v4Fetch<V4SessionDetail>('/api/v4/bot/inbox', {
       method: 'POST',
       body: {language},
     }),
+
+  startNewProject: (body: {
+    readonly requestId: string;
+    readonly title: string;
+    readonly mode: SessionMode;
+    readonly language: 'en' | 'zh-CN';
+  }): Promise<V4SessionDetail> =>
+    v4Fetch('/api/v4/new-project', {method: 'POST', body}),
 
   onboardFolder: (body: {
     readonly folderPath: string;
@@ -677,6 +694,7 @@ export const v4Api = {
     sessionId: string,
     body: {
       readonly channelId?: string;
+      readonly requestId?: string;
       readonly content: string;
       readonly parentPostId?: string | null;
       readonly attachments?: readonly PostAttachment[];
@@ -685,6 +703,7 @@ export const v4Api = {
     readonly post: CollabPostRecord;
     readonly triggeredCommand: string | null;
     readonly spawnedCount: number;
+    readonly deliveryState?: 'completed' | 'unconfirmed';
     readonly detail: V4SessionDetail;
   }> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/posts`, {

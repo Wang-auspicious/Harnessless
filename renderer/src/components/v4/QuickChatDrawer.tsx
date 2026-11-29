@@ -1,264 +1,214 @@
-import {useState, type ReactElement} from 'react';
-import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {useEffect, useRef, useState, type ReactElement} from 'react';
+import {createPortal} from 'react-dom';
+import type {
+  QuickChatAnswer,
+  QuickChatScope,
+} from '../../../../src/shared/quick-chat.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
-export interface QuickChatDrawerProps {
-  readonly pageLabel: string;
-  readonly contextSummary?: string;
+interface QuickChatDrawerProps {
+  readonly scope: QuickChatScope | null;
+  readonly sourceTitle: string;
+  readonly triggerHost?: HTMLElement | null;
   readonly language: StudioLang;
-  readonly theme?: 'light' | 'dark';
-  readonly busy: boolean;
-  readonly onSendToMaster: (prompt: string) => Promise<void>;
-  readonly onJumpToMaster: () => void;
+  readonly onAsk: (
+    scope: QuickChatScope,
+    content: string,
+  ) => Promise<QuickChatAnswer>;
+  readonly onOpenBot: () => void;
 }
 
-const CONTEXT_SUGGESTIONS: Record<string, readonly {zh: string; en: string}[]> =
-  {
-    dashboard: [
-      {
-        zh: '总结全部并行流程的交付风险与卡点',
-        en: 'Summarize delivery risks across all parallel pipelines',
-      },
-      {
-        zh: '列出当前待拍板队列并给出推荐选项',
-        en: 'List pending human decisions with recommendations',
-      },
-    ],
-    twin: [
-      {
-        zh: '评估当前 Twin 检查点是否需要回退并保留 Ghost 分支',
-        en: 'Assess whether to rollback current Twin checkpoint',
-      },
-      {
-        zh: '检查当前波次文件边界与门禁覆盖率',
-        en: 'Audit current wave file scopes and gate coverage',
-      },
-    ],
-    meetings: [
-      {
-        zh: '总结当前工程会议的关键分歧与 ADR 草案',
-        en: 'Summarize key disagreements and draft an ADR',
-      },
-      {
-        zh: '把未完成议程拆解为可执行的工程任务',
-        en: 'Convert open agenda items into engineering tasks',
-      },
-    ],
-    whiteboards: [
-      {
-        zh: '把当前白板的架构便签整理为 Spec IR 契约',
-        en: 'Compile whiteboard sticky notes into a Spec IR contract',
-      },
-      {
-        zh: '找出白板中风险卡对应的待办任务',
-        en: 'Identify tasks linked to risk sticky notes',
-      },
-    ],
-    tasks: [
-      {
-        zh: '按优先级重排阻塞任务并建议派发的模型厂商',
-        en: 'Prioritize blocked tasks and suggest vendor models',
-      },
-    ],
-    workflows: [
-      {
-        zh: '建议一条新的 CI 失败自动分流自动化规则',
-        en: 'Propose a new CI-failure triage automation rule',
-      },
-    ],
-  };
-
-/**
- * Accordee-inspired contextual Quick Chat drawer available on every dedicated page:
- * carries live page & entity context directly into the Master Super-Agent.
- */
 export function QuickChatDrawer({
-  pageLabel,
-  contextSummary,
+  scope,
+  sourceTitle,
+  triggerHost,
   language,
-  theme = 'light',
-  busy,
-  onSendToMaster,
-  onJumpToMaster,
-}: QuickChatDrawerProps): ReactElement {
+  onAsk,
+  onOpenBot,
+}: QuickChatDrawerProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [answer, setAnswer] = useState<QuickChatAnswer | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const submitting = useRef(false);
+  const visible = open && scope !== null;
 
-  const suggestions =
-    CONTEXT_SUGGESTIONS[pageLabel] ?? CONTEXT_SUGGESTIONS.dashboard!;
+  useEffect(() => {
+    if (visible) input.current?.focus();
+  }, [visible]);
 
-  const handleSubmit = async (customText?: string): Promise<void> => {
-    const clean = (customText ?? draft).trim();
-    if (!clean || busy) return;
-    setDraft('');
-    const ctxTag = contextSummary
-      ? `${pageLabel} · ${contextSummary}`
-      : pageLabel;
-    await onSendToMaster(`[Context: ${ctxTag}] ${clean}`);
-    setOpen(false);
-    onJumpToMaster();
-  };
+  if (!scope) return null;
+  const label = t(language, '快捷问答', 'Quick Chat');
+  const bottom = 24;
+
+  async function send(source: QuickChatScope): Promise<void> {
+    if (!draft.trim() || submitting.current) return;
+    const submitted = draft;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const reply = await onAsk(source, submitted.trim());
+      setAnswer(reply);
+      setDraft(current => (current === submitted ? '' : current));
+    } catch (reason) {
+      setError(
+        reason instanceof Error
+          ? reason.message
+          : t(language, '发送失败，请重试。', 'Sending failed. Retry.'),
+      );
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
 
   if (!open) {
-    return (
+    const trigger = (
       <button
-        type="button"
-        className="cds-btn is-primary"
+        className={triggerHost ? 'cds-btn is-sm' : 'cds-btn is-primary'}
         data-testid="quick-chat-trigger"
-        style={{
-          position: 'fixed',
-          right: pageLabel === 'twin' ? 386 : 20,
-          bottom: 22,
-          borderRadius: 999,
-          height: 36,
-          padding: '0 14px',
-          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.14)',
-          zIndex: 55,
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 7,
-        }}
+        style={
+          triggerHost
+            ? undefined
+            : {
+                position: 'fixed',
+                right: scope.page === 'twin' ? 'clamp(20px, 28vw, 386px)' : 20,
+                bottom,
+                borderRadius: 999,
+                zIndex: 55,
+              }
+        }
+        type="button"
         onClick={() => setOpen(true)}
       >
-        <AgentBrandIcon
-          kernelId="pi"
-          theme={theme === 'light' ? 'dark' : 'light'}
-          size={15}
-        />
-        <span>{t(language, 'Quick Chat · 问主 Agent', 'Quick Chat')}</span>
+        {label}
       </button>
     );
+    return triggerHost ? createPortal(trigger, triggerHost) : trigger;
   }
 
   return (
-    <div
-      className="cds-quick-chat-drawer"
+    <section
       role="dialog"
-      aria-label="Quick Chat with Master Super-Agent"
+      aria-label={label}
       data-testid="quick-chat-drawer"
+      className="cds-quick-chat-drawer"
       style={{
         position: 'fixed',
         right: 20,
-        bottom: 24,
+        bottom,
         width: 380,
         maxWidth: 'calc(100vw - 32px)',
+        maxHeight: `calc(100vh - ${bottom + 24}px)`,
         borderRadius: 14,
         background: 'var(--cds-surface-1)',
         border: '1px solid var(--cds-hairline)',
         boxShadow: '0 16px 40px rgba(0, 0, 0, 0.18)',
-        overflow: 'hidden',
+        overflow: 'auto',
         zIndex: 60,
       }}
     >
-      <div
+      <header
         style={{
           display: 'flex',
-          alignItems: 'center',
           justifyContent: 'space-between',
+          gap: 8,
           padding: '11px 14px',
           borderBottom: '1px solid var(--cds-hairline)',
-          background: 'var(--cds-surface-0)',
         }}
       >
-        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-          <AgentBrandIcon kernelId="pi" theme={theme} size={18} />
-          <div>
-            <strong style={{fontSize: 12.8}}>
-              {t(
-                language,
-                'Quick Chat · 主 Super-Agent',
-                'Quick Chat · Master',
-              )}
-            </strong>
-            <div style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
-              {t(language, `上下文：${pageLabel}`, `Context: ${pageLabel}`)}
-              {contextSummary ? ` · ${contextSummary}` : ''}
-            </div>
-          </div>
+        <div>
+          <strong>{label}</strong>
+          <div data-testid="quick-chat-context">{sourceTitle}</div>
         </div>
         <button
           type="button"
           className="cds-quiet-action"
+          aria-label={t(language, '关闭快捷问答', 'Close quick chat')}
           onClick={() => setOpen(false)}
-          aria-label="Close quick chat"
         >
           <CdsIcon name="X" size="xs" />
         </button>
-      </div>
-
-      <div
-        style={{padding: 12, display: 'flex', flexDirection: 'column', gap: 9}}
+      </header>
+      <form
+        style={{padding: 12, display: 'grid', gap: 9}}
+        onSubmit={event => {
+          event.preventDefault();
+          void send(scope);
+        }}
       >
-        <div style={{display: 'flex', flexDirection: 'column', gap: 5}}>
-          {suggestions.map((s, idx) => {
-            const label = language === 'zh-CN' ? s.zh : s.en;
-            return (
-              <button
-                key={idx}
-                type="button"
-                className="suite-card"
-                style={{
-                  padding: '7px 10px',
-                  textAlign: 'left',
-                  fontSize: 11.8,
-                  color: 'var(--cds-ink-secondary)',
-                  cursor: 'pointer',
-                  background: 'var(--cds-surface-0)',
-                }}
-                onClick={() => void handleSubmit(label)}
-              >
-                ↗ {label}
-              </button>
-            );
-          })}
-        </div>
-
         <textarea
+          ref={input}
           rows={3}
           value={draft}
-          onChange={e => setDraft(e.target.value)}
-          onKeyDown={e => {
-            const native = e.nativeEvent as KeyboardEvent;
+          aria-label={t(language, '问题', 'Question')}
+          onChange={event => setDraft(event.currentTarget.value)}
+          onKeyDown={event => {
+            if (event.key === 'Escape') setOpen(false);
             if (
-              e.key === 'Enter' &&
-              !e.shiftKey &&
-              !native.isComposing &&
-              native.keyCode !== 229
+              event.key === 'Enter' &&
+              !event.shiftKey &&
+              !event.nativeEvent.isComposing &&
+              event.nativeEvent.keyCode !== 229
             ) {
-              e.preventDefault();
-              void handleSubmit();
+              event.preventDefault();
+              void send(scope);
             }
           }}
-          placeholder={t(
-            language,
-            '带着当前页面上下文向主 Agent 下达指令…',
-            'Ask Master with current page context…',
-          )}
           className="suite-textarea"
-          style={{width: '100%', resize: 'none'}}
+          style={{width: '100%', resize: 'vertical'}}
         />
+        {error ? (
+          <div role="alert" data-testid="quick-chat-error">
+            {error}
+          </div>
+        ) : null}
+        {busy ? (
+          <div role="status">
+            {t(language, '等待回复…', 'Waiting for reply…')}
+          </div>
+        ) : null}
+        {answer ? (
+          <div
+            data-testid="quick-chat-answer"
+            style={{display: 'grid', gap: 6}}
+          >
+            <div style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>
+              {answer.content}
+            </div>
+            <a
+              href={answer.href}
+              onClick={() => setOpen(false)}
+              data-testid="quick-chat-source"
+            >
+              {answer.title}
+            </a>
+          </div>
+        ) : null}
         <div style={{display: 'flex', justifyContent: 'space-between', gap: 8}}>
           <button
             type="button"
             className="cds-btn is-sm"
             onClick={() => {
               setOpen(false);
-              onJumpToMaster();
+              onOpenBot();
             }}
           >
-            {t(language, '切回完整主对话', 'Open full Master Chat')}
+            {t(language, '打开工程 Bot', 'Open workspace bot')}
           </button>
           <button
-            type="button"
+            type="submit"
             className="cds-btn is-sm is-primary"
             disabled={busy || !draft.trim()}
-            onClick={() => void handleSubmit()}
           >
-            {t(language, '发送指令', 'Send')}
+            {error ? t(language, '重试', 'Retry') : t(language, '发送', 'Send')}
           </button>
         </div>
-      </div>
-    </div>
+      </form>
+    </section>
   );
 }

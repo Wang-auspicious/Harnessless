@@ -12,6 +12,7 @@
 import {createHash, randomUUID} from 'node:crypto';
 import {
   realpathSync,
+  lstatSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -432,6 +433,10 @@ function buildDefaultBoardAndSpec(
 
 export class MasterAgentEngine {
   private readonly store: ForgeStore;
+  private readonly startingProjects = new Map<
+    string,
+    Promise<V4SessionDetail>
+  >();
   private readonly worktrees: IGitWorktreeManager;
   private readonly runner: ISandboxProcessRunner;
   private readonly taskGit: TaskGitCandidate;
@@ -855,13 +860,101 @@ export class MasterAgentEngine {
     return this.store.v4.listCollabMessages(sessionId, readerPrincipal, limit);
   }
 
-  async onboardFolder(input: {
-    readonly folderPath: string;
-    readonly title?: string;
-    readonly mode?: MasterSessionMode;
-    readonly executionMode?: MasterExecutionMode;
-    readonly language?: 'en' | 'zh-CN';
+  async startNewProject(input: {
+    readonly requestId: string;
+    readonly title: string;
+    readonly mode: MasterSessionMode;
+    readonly language: 'en' | 'zh-CN';
   }): Promise<V4SessionDetail> {
+    if (
+      !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(input.requestId)
+    ) {
+      throw new ForgeError('VALIDATION_ERROR', '新工程请求编号无效。', 400);
+    }
+    const key = input.requestId.toLowerCase();
+    const sessionId = `v4s-${key}`;
+    if (this.store.v4.getSession(sessionId))
+      return this.getSessionDetail(sessionId);
+    const inProgress = this.startingProjects.get(key);
+    if (inProgress) return inProgress;
+    const open = async (): Promise<V4SessionDetail> => {
+      const title =
+        input.title.trim().slice(0, 120) ||
+        (input.language === 'en' ? 'New project' : '新工程');
+      const label = title
+        .normalize('NFKC')
+        .replace(/[^\p{L}\p{N}]+/gu, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 24);
+      const folderName = `project-${label || 'workspace'}-${key}`;
+      this.store.db
+        .prepare(
+          'INSERT OR IGNORE INTO v4_new_project_requests (request_id,title,folder_name,mode,language) VALUES (?,?,?,?,?)',
+        )
+        .run(key, title, folderName, input.mode, input.language);
+      const saved = this.store.db
+        .prepare(
+          'SELECT title,folder_name,mode,language FROM v4_new_project_requests WHERE request_id = ?',
+        )
+        .get(key)!;
+      const library = join(this.dataDir, 'projects');
+      mkdirSync(library, {recursive: true});
+      const root = realpathSync(library);
+      const folder = resolve(root, String(saved.folder_name));
+      if (
+        dirname(folder) !== root ||
+        lstatSync(folder, {throwIfNoEntry: false})?.isSymbolicLink()
+      ) {
+        throw new ForgeError('CONFLICT', '新工程目录与登记位置不一致。', 409);
+      }
+      mkdirSync(folder, {recursive: true});
+      if (!existsSync(join(folder, '.git'))) {
+        // An application data directory can itself be under a Git checkout.
+        await this.taskGit.git(folder, ['init', '-b', 'main']);
+      }
+      if (
+        relative(folder, await this.taskGit.root(folder)) ||
+        relative(
+          join(folder, '.git'),
+          await this.taskGit.commonDirectory(folder),
+        )
+      ) {
+        throw new ForgeError(
+          'CONFLICT',
+          '新工程需要自己的 Git 根与对象库。',
+          409,
+        );
+      }
+      return this.onboardFolder(
+        {
+          folderPath: folder,
+          title: String(saved.title),
+          mode: saved.mode === 'team' ? 'team' : 'solo',
+          executionMode: 'auto',
+          language: saved.language === 'en' ? 'en' : 'zh-CN',
+        },
+        sessionId,
+      );
+    };
+    const pending = open();
+    this.startingProjects.set(key, pending);
+    try {
+      return await pending;
+    } finally {
+      this.startingProjects.delete(key);
+    }
+  }
+
+  async onboardFolder(
+    input: {
+      readonly folderPath: string;
+      readonly title?: string;
+      readonly mode?: MasterSessionMode;
+      readonly executionMode?: MasterExecutionMode;
+      readonly language?: 'en' | 'zh-CN';
+    },
+    managedSessionId?: string,
+  ): Promise<V4SessionDetail> {
     let absPath = resolve(input.folderPath.trim());
     if (!existsSync(absPath)) {
       throw new ForgeError(
@@ -938,7 +1031,7 @@ export class MasterAgentEngine {
       });
       const repo = this.store.registerRepository({
         hubId: hub.id,
-        name: folderName,
+        name: managedSessionId ? input.title?.trim() || folderName : folderName,
         tier: 'service',
         localPath: absPath,
         defaultBranch: 'main',
@@ -959,6 +1052,7 @@ export class MasterAgentEngine {
     );
 
     const session = this.store.v4.createSession({
+      id: managedSessionId,
       title: input.title?.trim() || folderName,
       mode: input.mode ?? 'solo',
       executionMode: input.executionMode ?? 'auto',

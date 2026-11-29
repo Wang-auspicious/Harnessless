@@ -26,6 +26,9 @@ import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface EngineeringTasksViewProps {
+  readonly onQuickChatRecordChange?: (
+    record: {readonly id: string; readonly title: string} | null,
+  ) => void;
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onBackToChat: () => void;
@@ -88,12 +91,18 @@ export function EngineeringTasksView({
   onBackToChat,
   taskId,
   onOpenMeeting,
+  onQuickChatRecordChange,
 }: EngineeringTasksViewProps): ReactElement {
   const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
   const [projects, setProjects] = useState<EngineeringTaskProject[]>([]);
   const [showAll, setShowAll] = useState(false);
   const [tableTaskId, setTableTaskId] = useState<string | null>(null);
   const selectedTaskId = tableTaskId ?? (showAll ? undefined : taskId);
+  const quickChatTask = tasks.find(task => task.id === selectedTaskId);
+  useEffect(() => {
+    onQuickChatRecordChange?.(quickChatTask ?? null);
+    return () => onQuickChatRecordChange?.(null);
+  }, [onQuickChatRecordChange, quickChatTask]);
   const [viewMode, setViewMode] = useState<'kanban' | 'table' | 'list'>(
     'kanban',
   );

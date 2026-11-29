@@ -31,6 +31,7 @@ export interface EngineeringWhiteboardsViewProps {
   readonly twinGraph: TwinWorkflowGraph | null;
   readonly boardId?: string;
   readonly onQuickChatRecordChange?: (board: WhiteboardRecord | null) => void;
+  readonly onQuickChatHostChange?: (node: HTMLSpanElement | null) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -103,6 +104,7 @@ export function EngineeringWhiteboardsView({
   twinGraph,
   boardId,
   onQuickChatRecordChange,
+  onQuickChatHostChange,
   onBackToChat,
 }: EngineeringWhiteboardsViewProps): ReactElement {
   const [boards, setBoards] = useState<WhiteboardRecord[]>([]);
@@ -339,6 +341,9 @@ export function EngineeringWhiteboardsView({
             {activeBoard?.title ??
               t(language, '工程白板库', 'Engineering Whiteboards')}
           </h1>
+          {onQuickChatHostChange && (
+            <span ref={onQuickChatHostChange} className="wb-quick-ask-slot" />
+          )}
         </div>
         {activeBoard && (
           <div className="wb-heading-actions">
