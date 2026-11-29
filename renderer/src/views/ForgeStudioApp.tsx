@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useRef,
@@ -45,37 +47,74 @@ import type {
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
 } from '../../../src/shared/twin-checkpoint-types.ts';
-import {AttentionInboxView} from '../components/v4/AttentionInboxView.tsx';
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
-import {
-  FeedbackTriageView,
-  type TriageTopic,
-} from '../components/v4/FeedbackTriageView.tsx';
-import {LibraryViews} from '../components/v4/LibraryViews.tsx';
+import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
 import {MasterChatPane} from '../components/v4/MasterChatPane.tsx';
-import {MemoryRulesView} from '../components/v4/MemoryRulesView.tsx';
 import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
-import {RightWorkspacePane} from '../components/v4/RightWorkspacePane.tsx';
 import {
   DEFAULT_PREFERENCES,
   SettingsModal,
   type SettingsPageId,
   type StudioPreferences,
 } from '../components/v4/SettingsModal.tsx';
-import {NativePtyTerminalView} from '../components/v4/NativePtyTerminalView.tsx';
 import {
   StudioSidebar,
   type SidebarNavView,
   type StudioInfoDialogKind,
 } from '../components/v4/StudioSidebar.tsx';
-import {SuperAgentOverviewView} from '../components/v4/SuperAgentOverviewView.tsx';
-import {TerminalsAppsView} from '../components/v4/TerminalsAppsView.tsx';
 import {TitleBar, type CenterWorkspaceTab} from '../components/v4/TitleBar.tsx';
-import {TwinGraphView} from '../components/v4/TwinGraphView.tsx';
 import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
 import {CHANGELOG_DOCS} from '../i18n.ts';
 import '../styles/mp/index.ts';
+
+// Lazy-load heavy views (Excalidraw, Tiptap/Yjs, ReactFlow, xterm.js, secondary
+// dashboards) so initial Electron/browser boot parses only the lean chat shell.
+const AttentionInboxView = lazy(() =>
+  import('../components/v4/AttentionInboxView.tsx').then(m => ({
+    default: m.AttentionInboxView,
+  })),
+);
+const FeedbackTriageView = lazy(() =>
+  import('../components/v4/FeedbackTriageView.tsx').then(m => ({
+    default: m.FeedbackTriageView,
+  })),
+);
+const LibraryViews = lazy(() =>
+  import('../components/v4/LibraryViews.tsx').then(m => ({
+    default: m.LibraryViews,
+  })),
+);
+const MemoryRulesView = lazy(() =>
+  import('../components/v4/MemoryRulesView.tsx').then(m => ({
+    default: m.MemoryRulesView,
+  })),
+);
+const NativePtyTerminalView = lazy(() =>
+  import('../components/v4/NativePtyTerminalView.tsx').then(m => ({
+    default: m.NativePtyTerminalView,
+  })),
+);
+const RightWorkspacePane = lazy(() =>
+  import('../components/v4/RightWorkspacePane.tsx').then(m => ({
+    default: m.RightWorkspacePane,
+  })),
+);
+const SuperAgentOverviewView = lazy(() =>
+  import('../components/v4/SuperAgentOverviewView.tsx').then(m => ({
+    default: m.SuperAgentOverviewView,
+  })),
+);
+const TerminalsAppsView = lazy(() =>
+  import('../components/v4/TerminalsAppsView.tsx').then(m => ({
+    default: m.TerminalsAppsView,
+  })),
+);
+const TwinGraphView = lazy(() =>
+  import('../components/v4/TwinGraphView.tsx').then(m => ({
+    default: m.TwinGraphView,
+  })),
+);
 
 export interface ForgeStudioAppProps {
   readonly onSwitchToLegacy: () => void;
@@ -2087,260 +2126,262 @@ export function ForgeStudioApp({
       />
 
       <main className="mpw-center-col">
-        {activeNav === 'chat' && activeTerminalTab ? (
-          <NativePtyTerminalView
-            terminal={activeTerminalTab}
-            language={language}
-            onCloseTerminal={handleCloseCenterTab}
-            onRestartTerminal={handleRestartTerminal}
-          />
-        ) : activeNav === 'chat' ? (
-          <MasterChatPane
-            session={detail?.session ?? null}
-            specRevision={detail?.specIR.revision ?? 0}
-            messages={detail?.messages ?? []}
-            posts={detail?.posts ?? []}
-            channels={detail?.channels ?? []}
-            agents={gateway?.agents ?? []}
-            collabDoc={detail?.collabDoc}
-            collabFeed={detail?.collabFeed ?? []}
-            pins={detail?.pins ?? []}
-            diffs={detail?.diffs ?? []}
-            kernels={kernels}
-            detectedClis={detectedClis}
-            gateway={gateway}
-            recentSessions={sessions}
-            unreadQueue={detail?.unreadQueue ?? []}
-            pendingCommandApprovals={pendingCommandApprovals}
-            onResolveCommandApproval={handleResolveCommandApproval}
-            swarmSnapshot={swarmSnapshot}
-            onLaunchThreadTerminal={handleLaunchThreadTerminal}
-            onResumeSwarmThread={handleResumeSwarmThread}
-            onDispatchSwarmThread={handleDispatchSwarmThread}
-            sessionCount={sessions.length}
-            taskCount={tasks.length}
-            completedTaskCount={completedTasks}
-            pendingApprovalsCount={pendingApprovalsCount}
-            inspectorOpen={inspectorOpen}
-            activeTab={activeTab}
-            activeChannel={activeChannel}
-            theme={theme}
-            language={language}
-            prefillMention={prefillMention}
-            busy={busy}
-            errorText={errorText}
-            onDismissError={() => setErrorText(null)}
-            onDemoRun={handleDemoRun}
-            onOpenFolderPrompt={handleOpenFolderPrompt}
-            onSelectWorkspaceFolder={handleOnboardFolder}
-            onClearWorkspaceFolder={handleNewSession}
-            onSelectCoordinatorModel={async patch => {
-              if (!coordinatorAgent) return;
-              await handleUpdateAgentBinding(coordinatorAgent.id, patch);
-            }}
-            onSelectChannel={handleSelectChannel}
-            onToggleTab={toggleInspectorTab}
-            onOpenTab={openInspectorTab}
-            onOpenSettings={openSettings}
-            onSendTurn={handleSendTurn}
-            onPostMessage={handlePostMessage}
-            onReactPost={handleReactPost}
-            onToggleResolveThread={handleToggleResolveThread}
-            onSelectPollOption={handleSelectPollOption}
-            onSaveMockupHtml={handleSaveMockupHtml}
-            onSubmitGrilling={handleSubmitGrilling}
-            onRerunQuantize={handleRunQuantize}
-            onToggleExecutionMode={handleToggleExecutionMode}
-            onDrainUnreadQueue={() => handleDrainUnread()}
-            onApplyQueuedComments={handleApplyQueuedComments}
-            onToggleCommentQueue={(blockId, commentId) =>
-              handleUpdateDocComment(blockId, commentId, 'toggle_queue')
-            }
-            twinGraph={twinGraph}
-            superagentOverview={superagentOverview}
-            onOpenTwinPage={() => handleSelectNav('twin')}
-            onOpenAttentionPage={() => handleSelectNav('attention')}
-            onAdvanceTwin={handleAdvanceTwin}
-            onSelectSessionId={sid => {
-              setActiveCenterTabId(`sess-${sid}`);
-              void handleSelectSession(sid);
-            }}
-          />
-        ) : activeNav === 'dashboard' ? (
-          <SuperAgentOverviewView
-            overview={superagentOverview}
-            language={language}
-            busy={busy}
-            onRefresh={() => loadBootstrap()}
-            onSeedParallel={handleSeedParallelWorkflows}
-            onFocusWorkflow={sid => {
-              setActiveNav('chat');
-              setActiveCenterTabId(`sess-${sid}`);
-              void handleSelectSession(sid);
-            }}
-            onOpenTwinForWorkflow={sid => {
-              setActiveSessionId(sid);
-              void loadSessionDetail(sid);
-              setActiveNav('twin');
-            }}
-            onResolveAttention={handleResolveAttention}
-            onOpenPage={page => handleSelectNav(page)}
-            onBackToChat={() => setActiveNav('chat')}
-          />
-        ) : activeNav === 'twin' ? (
-          <TwinGraphView
-            graph={twinGraph}
-            language={language}
-            busy={busy}
-            onAdvance={handleAdvanceTwin}
-            onRollback={handleRollbackTwin}
-            onTogglePhase={handleToggleTwinPhase}
-            onBackToChat={() => setActiveNav('chat')}
-          />
-        ) : activeNav === 'attention' ? (
-          <AttentionInboxView
-            items={superagentOverview?.needsYou ?? []}
-            language={language}
-            busy={busy}
-            onResolve={handleResolveAttention}
-            onFocusInChat={sid => {
-              setActiveNav('chat');
-              setActiveCenterTabId(`sess-${sid}`);
-              void handleSelectSession(sid);
-            }}
-            onBackToChat={() => setActiveNav('chat')}
-          />
-        ) : activeNav === 'memory' ? (
-          <MemoryRulesView
-            rules={superagentOverview?.proactiveRules ?? []}
-            memoryItems={superagentOverview?.memoryItems ?? []}
-            language={language}
-            busy={busy}
-            onUpdateTrustMode={handleUpdateRuleTrust}
-            onFocusWorkflow={sid => {
-              setActiveNav('chat');
-              setActiveCenterTabId(`sess-${sid}`);
-              void handleSelectSession(sid);
-            }}
-            onBackToChat={() => setActiveNav('chat')}
-          />
-        ) : activeNav === 'apps' ? (
-          <TerminalsAppsView
-            detectedClis={detectedClis}
-            language={language}
-            onLaunchCliTerminal={(cliId, opts) => {
-              void handleLaunchCliTerminal(cliId, opts);
-            }}
-            onOpenSettings={openSettings}
-            onBackToChat={() => setActiveNav('chat')}
-          />
-        ) : activeNav === 'triage' ? (
-          <FeedbackTriageView
-            theme={theme}
-            language={language}
-            customTopics={localizeTriageTopics(triageTopics, language)}
-            onCreateTopic={input => {
-              const created: TriageTopic = {
-                id: `triage-${Date.now()}`,
-                title: input.title,
-                category: input.category,
-                status: 'open',
-                severity: input.severity,
-                author: 'human',
-                participants: ['human', 'master'],
-                votes: 1,
-                tags: input.tags,
-                body: input.body,
-                createdAt: new Date().toISOString(),
-                replies: [],
-              };
-              persistTopics([created, ...triageTopics]);
-            }}
-            onVoteTopic={id => {
-              persistTopics(
-                triageTopics.map(t =>
-                  t.id === id ? {...t, votes: t.votes + 1} : t,
-                ),
-              );
-            }}
-            onToggleResolved={id => {
-              persistTopics(
-                triageTopics.map(t =>
-                  t.id === id
-                    ? {
-                        ...t,
-                        status: t.status === 'resolved' ? 'open' : 'resolved',
-                      }
-                    : t,
-                ),
-              );
-            }}
-            onReplyTopic={(id, body) => {
-              persistTopics(
-                triageTopics.map(t =>
-                  t.id === id
-                    ? {
-                        ...t,
-                        replies: [
-                          ...t.replies,
-                          {
-                            id: `rep-${Date.now()}`,
-                            author: 'human',
-                            body,
-                            createdAt: new Date().toISOString(),
-                          },
-                        ],
-                      }
-                    : t,
-                ),
-              );
-            }}
-            onDispatchToMaster={topic => {
-              setActiveNav('chat');
-              void handleSendTurn(
-                t(
-                  language,
-                  `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
-                  `Investigate triage topic "${topic.title}":\n${topic.body}`,
-                ),
-                {targetKernel: 'master', action: 'chat'},
-              );
-            }}
-            pins={detail?.pins ?? []}
-            findings={detail?.latestShip?.findings ?? []}
-            collabFeed={detail?.collabFeed ?? []}
-          />
-        ) : (
-          <LibraryViews
-            view={activeNav}
-            detail={detail}
-            sessions={sessions}
-            kernels={kernels}
-            roleRouting={roleRouting}
-            hostedApps={hostedApps}
-            theme={theme}
-            language={language}
-            busy={busy}
-            onBackToChat={tab => {
-              setActiveNav('chat');
-              if (tab) {
-                setActiveTab(tab);
-                setInspectorOpen(true);
+        <Suspense fallback={null}>
+          {activeNav === 'chat' && activeTerminalTab ? (
+            <NativePtyTerminalView
+              terminal={activeTerminalTab}
+              language={language}
+              onCloseTerminal={handleCloseCenterTab}
+              onRestartTerminal={handleRestartTerminal}
+            />
+          ) : activeNav === 'chat' ? (
+            <MasterChatPane
+              session={detail?.session ?? null}
+              specRevision={detail?.specIR.revision ?? 0}
+              messages={detail?.messages ?? []}
+              posts={detail?.posts ?? []}
+              channels={detail?.channels ?? []}
+              agents={gateway?.agents ?? []}
+              collabDoc={detail?.collabDoc}
+              collabFeed={detail?.collabFeed ?? []}
+              pins={detail?.pins ?? []}
+              diffs={detail?.diffs ?? []}
+              kernels={kernels}
+              detectedClis={detectedClis}
+              gateway={gateway}
+              recentSessions={sessions}
+              unreadQueue={detail?.unreadQueue ?? []}
+              pendingCommandApprovals={pendingCommandApprovals}
+              onResolveCommandApproval={handleResolveCommandApproval}
+              swarmSnapshot={swarmSnapshot}
+              onLaunchThreadTerminal={handleLaunchThreadTerminal}
+              onResumeSwarmThread={handleResumeSwarmThread}
+              onDispatchSwarmThread={handleDispatchSwarmThread}
+              sessionCount={sessions.length}
+              taskCount={tasks.length}
+              completedTaskCount={completedTasks}
+              pendingApprovalsCount={pendingApprovalsCount}
+              inspectorOpen={inspectorOpen}
+              activeTab={activeTab}
+              activeChannel={activeChannel}
+              theme={theme}
+              language={language}
+              prefillMention={prefillMention}
+              busy={busy}
+              errorText={errorText}
+              onDismissError={() => setErrorText(null)}
+              onDemoRun={handleDemoRun}
+              onOpenFolderPrompt={handleOpenFolderPrompt}
+              onSelectWorkspaceFolder={handleOnboardFolder}
+              onClearWorkspaceFolder={handleNewSession}
+              onSelectCoordinatorModel={async patch => {
+                if (!coordinatorAgent) return;
+                await handleUpdateAgentBinding(coordinatorAgent.id, patch);
+              }}
+              onSelectChannel={handleSelectChannel}
+              onToggleTab={toggleInspectorTab}
+              onOpenTab={openInspectorTab}
+              onOpenSettings={openSettings}
+              onSendTurn={handleSendTurn}
+              onPostMessage={handlePostMessage}
+              onReactPost={handleReactPost}
+              onToggleResolveThread={handleToggleResolveThread}
+              onSelectPollOption={handleSelectPollOption}
+              onSaveMockupHtml={handleSaveMockupHtml}
+              onSubmitGrilling={handleSubmitGrilling}
+              onRerunQuantize={handleRunQuantize}
+              onToggleExecutionMode={handleToggleExecutionMode}
+              onDrainUnreadQueue={() => handleDrainUnread()}
+              onApplyQueuedComments={handleApplyQueuedComments}
+              onToggleCommentQueue={(blockId, commentId) =>
+                handleUpdateDocComment(blockId, commentId, 'toggle_queue')
               }
-            }}
-            onSelectSession={handleSelectSession}
-            onOnboardFolder={handleOnboardFolder}
-            onDemoRun={handleDemoRun}
-            onProbeKernels={handleProbeKernels}
-            onUpdateRouting={handleUpdateRouting}
-            onPostCollab={handlePostCollab}
-            onControlApp={handleControlApp}
-            onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
-            onOpenSettings={openSettings}
-            onSwitchToLegacy={onSwitchToLegacy}
-            onReportFinding={handleSendFindingToTriage}
-          />
-        )}
+              twinGraph={twinGraph}
+              superagentOverview={superagentOverview}
+              onOpenTwinPage={() => handleSelectNav('twin')}
+              onOpenAttentionPage={() => handleSelectNav('attention')}
+              onAdvanceTwin={handleAdvanceTwin}
+              onSelectSessionId={sid => {
+                setActiveCenterTabId(`sess-${sid}`);
+                void handleSelectSession(sid);
+              }}
+            />
+          ) : activeNav === 'dashboard' ? (
+            <SuperAgentOverviewView
+              overview={superagentOverview}
+              language={language}
+              busy={busy}
+              onRefresh={() => loadBootstrap()}
+              onSeedParallel={handleSeedParallelWorkflows}
+              onFocusWorkflow={sid => {
+                setActiveNav('chat');
+                setActiveCenterTabId(`sess-${sid}`);
+                void handleSelectSession(sid);
+              }}
+              onOpenTwinForWorkflow={sid => {
+                setActiveSessionId(sid);
+                void loadSessionDetail(sid);
+                setActiveNav('twin');
+              }}
+              onResolveAttention={handleResolveAttention}
+              onOpenPage={page => handleSelectNav(page)}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'twin' ? (
+            <TwinGraphView
+              graph={twinGraph}
+              language={language}
+              busy={busy}
+              onAdvance={handleAdvanceTwin}
+              onRollback={handleRollbackTwin}
+              onTogglePhase={handleToggleTwinPhase}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'attention' ? (
+            <AttentionInboxView
+              items={superagentOverview?.needsYou ?? []}
+              language={language}
+              busy={busy}
+              onResolve={handleResolveAttention}
+              onFocusInChat={sid => {
+                setActiveNav('chat');
+                setActiveCenterTabId(`sess-${sid}`);
+                void handleSelectSession(sid);
+              }}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'memory' ? (
+            <MemoryRulesView
+              rules={superagentOverview?.proactiveRules ?? []}
+              memoryItems={superagentOverview?.memoryItems ?? []}
+              language={language}
+              busy={busy}
+              onUpdateTrustMode={handleUpdateRuleTrust}
+              onFocusWorkflow={sid => {
+                setActiveNav('chat');
+                setActiveCenterTabId(`sess-${sid}`);
+                void handleSelectSession(sid);
+              }}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'apps' ? (
+            <TerminalsAppsView
+              detectedClis={detectedClis}
+              language={language}
+              onLaunchCliTerminal={(cliId, opts) => {
+                void handleLaunchCliTerminal(cliId, opts);
+              }}
+              onOpenSettings={openSettings}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'triage' ? (
+            <FeedbackTriageView
+              theme={theme}
+              language={language}
+              customTopics={localizeTriageTopics(triageTopics, language)}
+              onCreateTopic={input => {
+                const created: TriageTopic = {
+                  id: `triage-${Date.now()}`,
+                  title: input.title,
+                  category: input.category,
+                  status: 'open',
+                  severity: input.severity,
+                  author: 'human',
+                  participants: ['human', 'master'],
+                  votes: 1,
+                  tags: input.tags,
+                  body: input.body,
+                  createdAt: new Date().toISOString(),
+                  replies: [],
+                };
+                persistTopics([created, ...triageTopics]);
+              }}
+              onVoteTopic={id => {
+                persistTopics(
+                  triageTopics.map(t =>
+                    t.id === id ? {...t, votes: t.votes + 1} : t,
+                  ),
+                );
+              }}
+              onToggleResolved={id => {
+                persistTopics(
+                  triageTopics.map(t =>
+                    t.id === id
+                      ? {
+                          ...t,
+                          status: t.status === 'resolved' ? 'open' : 'resolved',
+                        }
+                      : t,
+                  ),
+                );
+              }}
+              onReplyTopic={(id, body) => {
+                persistTopics(
+                  triageTopics.map(t =>
+                    t.id === id
+                      ? {
+                          ...t,
+                          replies: [
+                            ...t.replies,
+                            {
+                              id: `rep-${Date.now()}`,
+                              author: 'human',
+                              body,
+                              createdAt: new Date().toISOString(),
+                            },
+                          ],
+                        }
+                      : t,
+                  ),
+                );
+              }}
+              onDispatchToMaster={topic => {
+                setActiveNav('chat');
+                void handleSendTurn(
+                  t(
+                    language,
+                    `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
+                    `Investigate triage topic "${topic.title}":\n${topic.body}`,
+                  ),
+                  {targetKernel: 'master', action: 'chat'},
+                );
+              }}
+              pins={detail?.pins ?? []}
+              findings={detail?.latestShip?.findings ?? []}
+              collabFeed={detail?.collabFeed ?? []}
+            />
+          ) : (
+            <LibraryViews
+              view={activeNav}
+              detail={detail}
+              sessions={sessions}
+              kernels={kernels}
+              roleRouting={roleRouting}
+              hostedApps={hostedApps}
+              theme={theme}
+              language={language}
+              busy={busy}
+              onBackToChat={tab => {
+                setActiveNav('chat');
+                if (tab) {
+                  setActiveTab(tab);
+                  setInspectorOpen(true);
+                }
+              }}
+              onSelectSession={handleSelectSession}
+              onOnboardFolder={handleOnboardFolder}
+              onDemoRun={handleDemoRun}
+              onProbeKernels={handleProbeKernels}
+              onUpdateRouting={handleUpdateRouting}
+              onPostCollab={handlePostCollab}
+              onControlApp={handleControlApp}
+              onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
+              onOpenSettings={openSettings}
+              onSwitchToLegacy={onSwitchToLegacy}
+              onReportFinding={handleSendFindingToTriage}
+            />
+          )}
+        </Suspense>
       </main>
 
       {activeNav !== 'chat' ? (
@@ -2358,56 +2399,60 @@ export function ForgeStudioApp({
         />
       ) : null}
 
-      <RightWorkspacePane
-        isOpen={inspectorOpen}
-        widthPx={rightWidthPx}
-        isDragging={isDraggingSplitter}
-        onStartResize={handleSplitterMouseDown}
-        onClose={() => setInspectorOpen(false)}
-        activeTab={activeTab}
-        activeChannel={activeChannel}
-        activeProfileMemberId={activeProfileMemberId}
-        onSelectTab={openInspectorTab}
-        onMentionMember={handleMentionHandle}
-        onClonePersona={handleClonePersona}
-        onDeleteMember={handleDeleteMember}
-        onOpenSettings={() => openSettings('models')}
-        detail={detail}
-        agents={gateway?.agents ?? []}
-        activeThreadRootId={activeThreadRootId}
-        focusedDocBlockId={focusedDocBlockId}
-        kernels={kernels}
-        roleRouting={roleRouting}
-        theme={theme}
-        language={language}
-        selfApprovalBlockedMsg={selfApprovalBlockedMsg}
-        busy={busy}
-        onSaveDocBlock={handleSaveDocBlock}
-        onAddDocComment={handleAddDocComment}
-        onUpdateDocComment={handleUpdateDocComment}
-        onApplyQueuedComments={handleApplyQueuedComments}
-        onRunNestedCouncil={handleRunNestedCouncil}
-        onCompilePrdToSpec={handleCompilePrdToSpec}
-        onReplyThread={handleReplyThread}
-        onToggleResolveThread={handleToggleResolveThread}
-        onReactPost={handleReactPost}
-        onSaveMockupHtml={handleSaveMockupHtml}
-        onSelectPollOption={handleSelectPollOption}
-        onDecompose={handleDecompose}
-        onMutateTasks={handleMutateTasks}
-        onExecuteTasks={handleExecuteTasks}
-        onSaveBoard={handleSaveBoard}
-        onCreatePin={handleCreatePin}
-        onResolvePin={handleResolvePin}
-        onRunQuantize={handleRunQuantize}
-        onRunShip={handleRunShip}
-        onApproveAndDeliver={handleApproveAndDeliver}
-        onRejectAndPin={handleRejectAndPin}
-        onSendFindingToTriage={handleSendFindingToTriage}
-        onProbeKernels={handleProbeKernels}
-        onUpdateRouting={handleUpdateRouting}
-        onPostCollab={handlePostCollab}
-      />
+      {inspectorOpen ? (
+        <Suspense fallback={null}>
+          <RightWorkspacePane
+            isOpen={inspectorOpen}
+            widthPx={rightWidthPx}
+            isDragging={isDraggingSplitter}
+            onStartResize={handleSplitterMouseDown}
+            onClose={() => setInspectorOpen(false)}
+            activeTab={activeTab}
+            activeChannel={activeChannel}
+            activeProfileMemberId={activeProfileMemberId}
+            onSelectTab={openInspectorTab}
+            onMentionMember={handleMentionHandle}
+            onClonePersona={handleClonePersona}
+            onDeleteMember={handleDeleteMember}
+            onOpenSettings={() => openSettings('models')}
+            detail={detail}
+            agents={gateway?.agents ?? []}
+            activeThreadRootId={activeThreadRootId}
+            focusedDocBlockId={focusedDocBlockId}
+            kernels={kernels}
+            roleRouting={roleRouting}
+            theme={theme}
+            language={language}
+            selfApprovalBlockedMsg={selfApprovalBlockedMsg}
+            busy={busy}
+            onSaveDocBlock={handleSaveDocBlock}
+            onAddDocComment={handleAddDocComment}
+            onUpdateDocComment={handleUpdateDocComment}
+            onApplyQueuedComments={handleApplyQueuedComments}
+            onRunNestedCouncil={handleRunNestedCouncil}
+            onCompilePrdToSpec={handleCompilePrdToSpec}
+            onReplyThread={handleReplyThread}
+            onToggleResolveThread={handleToggleResolveThread}
+            onReactPost={handleReactPost}
+            onSaveMockupHtml={handleSaveMockupHtml}
+            onSelectPollOption={handleSelectPollOption}
+            onDecompose={handleDecompose}
+            onMutateTasks={handleMutateTasks}
+            onExecuteTasks={handleExecuteTasks}
+            onSaveBoard={handleSaveBoard}
+            onCreatePin={handleCreatePin}
+            onResolvePin={handleResolvePin}
+            onRunQuantize={handleRunQuantize}
+            onRunShip={handleRunShip}
+            onApproveAndDeliver={handleApproveAndDeliver}
+            onRejectAndPin={handleRejectAndPin}
+            onSendFindingToTriage={handleSendFindingToTriage}
+            onProbeKernels={handleProbeKernels}
+            onUpdateRouting={handleUpdateRouting}
+            onPostCollab={handlePostCollab}
+          />
+        </Suspense>
+      ) : null}
 
       <footer className="hrd-statusbar" data-testid="hrd-statusbar">
         <div className="hrd-statusbar-left">

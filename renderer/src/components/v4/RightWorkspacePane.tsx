@@ -1,7 +1,9 @@
-import type {
-  CSSProperties,
-  MouseEvent as ReactMouseEvent,
-  ReactElement,
+import {
+  lazy,
+  Suspense,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
 } from 'react';
 import type {
   AgentPersonaRecord,
@@ -15,10 +17,8 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
-import {BoardSpecTab} from './BoardSpecTab.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {CodeDiffTab} from './CodeDiffTab.tsx';
-import {CollabDocPane} from './CollabDocPane.tsx';
 import {DagCheckpointTab} from './DagCheckpointTab.tsx';
 import {MediaPreviewTab} from './MediaPreviewTab.tsx';
 import {MemberProfileTab} from './MemberProfileTab.tsx';
@@ -27,6 +27,13 @@ import {TasksPlanTab} from './TasksPlanTab.tsx';
 import {ThreadDrawerTab} from './ThreadDrawerTab.tsx';
 import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+
+const BoardSpecTab = lazy(() =>
+  import('./BoardSpecTab.tsx').then(m => ({default: m.BoardSpecTab})),
+);
+const CollabDocPane = lazy(() =>
+  import('./CollabDocPane.tsx').then(m => ({default: m.CollabDocPane})),
+);
 
 export interface RightWorkspacePaneProps {
   readonly isOpen: boolean;
@@ -350,197 +357,199 @@ export function RightWorkspacePane({
       </header>
 
       <section className="mp-inspector-panel">
-        {activeTab === 'doc' ? (
-          detail ? (
-            <CollabDocPane
-              doc={detail.collabDoc}
-              specIR={detail.specIR}
+        <Suspense fallback={null}>
+          {activeTab === 'doc' ? (
+            detail ? (
+              <CollabDocPane
+                doc={detail.collabDoc}
+                specIR={detail.specIR}
+                agents={agents}
+                focusedBlockId={focusedDocBlockId}
+                language={language}
+                busy={busy}
+                onSaveBlock={onSaveDocBlock}
+                onAddComment={onAddDocComment}
+                onUpdateComment={onUpdateDocComment}
+                onApplyQueuedComments={onApplyQueuedComments}
+                onRunNestedCouncil={onRunNestedCouncil}
+                onCompileSpec={onCompilePrdToSpec}
+                onOpenBoard={() => onSelectTab('board')}
+                onOpenTasks={() => onSelectTab('tasks')}
+              />
+            ) : (
+              <p className="mp-inspector-empty">
+                {t(
+                  language,
+                  '新建或打开会话后，可在此进行实时多人 / 多智能体 PRD 共编并生成结构化 Spec。',
+                  'Start or select a session to co-edit PRD and compile Spec IR.',
+                )}
+              </p>
+            )
+          ) : null}
+
+          {activeTab === 'thread' ? (
+            <ThreadDrawerTab
+              rootPost={rootPost}
+              replies={threadReplies}
               agents={agents}
-              focusedBlockId={focusedDocBlockId}
-              language={language}
-              busy={busy}
-              onSaveBlock={onSaveDocBlock}
-              onAddComment={onAddDocComment}
-              onUpdateComment={onUpdateDocComment}
-              onApplyQueuedComments={onApplyQueuedComments}
-              onRunNestedCouncil={onRunNestedCouncil}
-              onCompileSpec={onCompilePrdToSpec}
-              onOpenBoard={() => onSelectTab('board')}
-              onOpenTasks={() => onSelectTab('tasks')}
-            />
-          ) : (
-            <p className="mp-inspector-empty">
-              {t(
-                language,
-                '新建或打开会话后，可在此进行实时多人 / 多智能体 PRD 共编并生成结构化 Spec。',
-                'Start or select a session to co-edit PRD and compile Spec IR.',
-              )}
-            </p>
-          )
-        ) : null}
-
-        {activeTab === 'thread' ? (
-          <ThreadDrawerTab
-            rootPost={rootPost}
-            replies={threadReplies}
-            agents={agents}
-            channelTitle={
-              activeChannelObj
-                ? language === 'en'
-                  ? activeChannelObj.slug
-                  : activeChannelObj.title
-                : undefined
-            }
-            theme={theme}
-            language={language}
-            busy={busy}
-            onReplyThread={onReplyThread}
-            onToggleResolve={onToggleResolveThread}
-            onReact={onReactPost}
-            onOpenTab={onSelectTab}
-          />
-        ) : null}
-
-        {activeTab === 'board' ? (
-          detail ? (
-            <BoardSpecTab
-              sessionId={detail.session.id}
-              board={detail.board ?? EMPTY_BOARD}
-              specIR={detail.specIR}
-              quantization={detail.quantization}
-              pins={detail.pins}
+              channelTitle={
+                activeChannelObj
+                  ? language === 'en'
+                    ? activeChannelObj.slug
+                    : activeChannelObj.title
+                  : undefined
+              }
               theme={theme}
               language={language}
               busy={busy}
-              onSaveBoard={onSaveBoard}
-              onCreatePin={input => onCreatePin(input)}
-              onResolvePin={onResolvePin}
-              onRunQuantize={onRunQuantize}
+              onReplyThread={onReplyThread}
+              onToggleResolve={onToggleResolveThread}
+              onReact={onReactPost}
+              onOpenTab={onSelectTab}
             />
-          ) : (
-            <p className="mp-inspector-empty">
-              {t(
-                language,
-                '打开项目后可在此编辑架构拓扑白板并与 Spec 契约联动。',
-                'Open a project to collaborate on the architecture canvas.',
-              )}
-            </p>
-          )
-        ) : null}
+          ) : null}
 
-        {activeTab === 'preview' ? (
-          <MediaPreviewTab
-            posts={posts}
-            busy={busy}
-            language={language}
-            onOpenTab={onSelectTab}
-            onSaveMockupHtml={onSaveMockupHtml}
-            onSelectPollOption={onSelectPollOption}
-          />
-        ) : null}
+          {activeTab === 'board' ? (
+            detail ? (
+              <BoardSpecTab
+                sessionId={detail.session.id}
+                board={detail.board ?? EMPTY_BOARD}
+                specIR={detail.specIR}
+                quantization={detail.quantization}
+                pins={detail.pins}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onSaveBoard={onSaveBoard}
+                onCreatePin={input => onCreatePin(input)}
+                onResolvePin={onResolvePin}
+                onRunQuantize={onRunQuantize}
+              />
+            ) : (
+              <p className="mp-inspector-empty">
+                {t(
+                  language,
+                  '打开项目后可在此编辑架构拓扑白板并与 Spec 契约联动。',
+                  'Open a project to collaborate on the architecture canvas.',
+                )}
+              </p>
+            )
+          ) : null}
 
-        {activeTab === 'code' ? (
-          <CodeDiffTab
-            sessionId={detail?.session.id ?? null}
-            diffs={detail?.diffs ?? []}
-            pins={detail?.pins ?? []}
-            language={language}
-            busy={busy}
-            onCreateCodePin={input =>
-              onCreatePin({
-                surfaceType: 'code_diff',
-                anchorJson: JSON.stringify({
-                  filePath: input.filePath,
-                  line: input.line,
-                }),
-                promptText: input.promptText,
-              })
-            }
-          />
-        ) : null}
+          {activeTab === 'preview' ? (
+            <MediaPreviewTab
+              posts={posts}
+              busy={busy}
+              language={language}
+              onOpenTab={onSelectTab}
+              onSaveMockupHtml={onSaveMockupHtml}
+              onSelectPollOption={onSelectPollOption}
+            />
+          ) : null}
 
-        {activeTab === 'tasks' ? (
-          <TasksPlanTab
-            plan={detail?.activePlan ?? null}
-            theme={theme}
-            language={language}
-            busy={busy}
-            onDecompose={onDecompose}
-            onMutate={onMutateTasks}
-            onExecute={onExecuteTasks}
-          />
-        ) : null}
-
-        {activeTab === 'verify' ? (
-          <VerifyHtmlTab
-            latestShip={detail?.latestShip ?? null}
-            coderKernel={primaryCoderKernel}
-            theme={theme}
-            language={language}
-            selfApprovalBlockedMsg={selfApprovalBlockedMsg}
-            busy={busy}
-            onRunShip={onRunShip}
-            onApproveAndDeliver={onApproveAndDeliver}
-            onRejectAndPin={onRejectAndPin}
-            onSendFindingToTriage={onSendFindingToTriage}
-          />
-        ) : null}
-
-        {activeTab === 'kernels' ? (
-          <MountedKernelsTab
-            sessionId={detail?.session.id ?? null}
-            kernels={kernels}
-            roleRouting={roleRouting}
-            collabFeed={detail?.collabFeed ?? []}
-            theme={theme}
-            language={language}
-            busy={busy}
-            onProbeKernels={onProbeKernels}
-            onUpdateRouting={onUpdateRouting}
-            onPostCollab={onPostCollab}
-          />
-        ) : null}
-
-        {activeTab === 'dag' ? (
-          <DagCheckpointTab
-            plan={detail?.activePlan ?? null}
-            language={language}
-            busy={busy}
-            onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
-          />
-        ) : null}
-
-        {activeTab === 'profile' ? (
-          <MemberProfileTab
-            member={activeMember}
-            fallbackAuthor={
-              fallbackAuthorPost
-                ? {
-                    id: fallbackAuthorPost.authorId,
-                    name: fallbackAuthorPost.authorName,
-                    kind: fallbackAuthorPost.authorKind,
-                    avatar: fallbackAuthorPost.authorAvatar,
-                    modelLabel: fallbackAuthorPost.modelLabel,
-                  }
-                : null
-            }
-            posts={posts}
-            channels={detail?.channels ?? []}
-            collabDoc={detail?.collabDoc}
-            theme={theme}
-            language={language}
-            busy={busy}
-            onMention={h => onMentionMember?.(h)}
-            onClonePersona={onClonePersona}
-            onDeleteMember={onDeleteMember}
-            onOpenSettings={() => onOpenSettings?.()}
-            onJumpToPost={(_chId, threadId) => {
-              if (threadId) {
-                onSelectTab('thread', {threadId});
+          {activeTab === 'code' ? (
+            <CodeDiffTab
+              sessionId={detail?.session.id ?? null}
+              diffs={detail?.diffs ?? []}
+              pins={detail?.pins ?? []}
+              language={language}
+              busy={busy}
+              onCreateCodePin={input =>
+                onCreatePin({
+                  surfaceType: 'code_diff',
+                  anchorJson: JSON.stringify({
+                    filePath: input.filePath,
+                    line: input.line,
+                  }),
+                  promptText: input.promptText,
+                })
               }
-            }}
-          />
-        ) : null}
+            />
+          ) : null}
+
+          {activeTab === 'tasks' ? (
+            <TasksPlanTab
+              plan={detail?.activePlan ?? null}
+              theme={theme}
+              language={language}
+              busy={busy}
+              onDecompose={onDecompose}
+              onMutate={onMutateTasks}
+              onExecute={onExecuteTasks}
+            />
+          ) : null}
+
+          {activeTab === 'verify' ? (
+            <VerifyHtmlTab
+              latestShip={detail?.latestShip ?? null}
+              coderKernel={primaryCoderKernel}
+              theme={theme}
+              language={language}
+              selfApprovalBlockedMsg={selfApprovalBlockedMsg}
+              busy={busy}
+              onRunShip={onRunShip}
+              onApproveAndDeliver={onApproveAndDeliver}
+              onRejectAndPin={onRejectAndPin}
+              onSendFindingToTriage={onSendFindingToTriage}
+            />
+          ) : null}
+
+          {activeTab === 'kernels' ? (
+            <MountedKernelsTab
+              sessionId={detail?.session.id ?? null}
+              kernels={kernels}
+              roleRouting={roleRouting}
+              collabFeed={detail?.collabFeed ?? []}
+              theme={theme}
+              language={language}
+              busy={busy}
+              onProbeKernels={onProbeKernels}
+              onUpdateRouting={onUpdateRouting}
+              onPostCollab={onPostCollab}
+            />
+          ) : null}
+
+          {activeTab === 'dag' ? (
+            <DagCheckpointTab
+              plan={detail?.activePlan ?? null}
+              language={language}
+              busy={busy}
+              onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
+            />
+          ) : null}
+
+          {activeTab === 'profile' ? (
+            <MemberProfileTab
+              member={activeMember}
+              fallbackAuthor={
+                fallbackAuthorPost
+                  ? {
+                      id: fallbackAuthorPost.authorId,
+                      name: fallbackAuthorPost.authorName,
+                      kind: fallbackAuthorPost.authorKind,
+                      avatar: fallbackAuthorPost.authorAvatar,
+                      modelLabel: fallbackAuthorPost.modelLabel,
+                    }
+                  : null
+              }
+              posts={posts}
+              channels={detail?.channels ?? []}
+              collabDoc={detail?.collabDoc}
+              theme={theme}
+              language={language}
+              busy={busy}
+              onMention={h => onMentionMember?.(h)}
+              onClonePersona={onClonePersona}
+              onDeleteMember={onDeleteMember}
+              onOpenSettings={() => onOpenSettings?.()}
+              onJumpToPost={(_chId, threadId) => {
+                if (threadId) {
+                  onSelectTab('thread', {threadId});
+                }
+              }}
+            />
+          ) : null}
+        </Suspense>
       </section>
     </aside>
   );

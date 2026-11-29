@@ -21,6 +21,7 @@ import {
   shell,
   type WebFrameMain,
 } from 'electron';
+import {discoverLocalClisAsync} from '../engines/local-cli-discovery.ts';
 import {ForgeRuntime} from '../server/runtime.ts';
 import {registerElectronSafeStorage} from '../server/secret-vault.ts';
 
@@ -210,11 +211,8 @@ async function bootstrapDesktop(): Promise<void> {
   });
 
   registerElectronSafeStorage(safeStorage);
-  runtime = new ForgeRuntime({dataDir});
+  runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
   await runtime.start();
-
-  // Kick off non-blocking Environment Doctor probe in background.
-  void runtime.steward.runEnvironmentDoctor().catch(() => undefined);
 
   const devUrl = process.env['FORGEOPS_RENDERER_DEV_URL'];
   const htmlPath = resolve(__dirname, '../renderer/index.html');
@@ -419,6 +417,15 @@ async function bootstrapDesktop(): Promise<void> {
       htmlPath,
       smokeHash ? {hash: smokeHash} : undefined,
     );
+  }
+
+  // Defer background CLI catalog & environment probes until after first paint
+  // (Orca startup pattern: never compete with initial BrowserWindow render).
+  if (!isSmoke) {
+    setTimeout(() => {
+      void discoverLocalClisAsync(true).catch(() => undefined);
+      void runtime?.steward.runEnvironmentDoctor().catch(() => undefined);
+    }, 600);
   }
 
   if (isSmoke) {

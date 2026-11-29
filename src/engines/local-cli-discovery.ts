@@ -8,7 +8,7 @@
  * hardcoded model names.
  */
 
-import {execFile, spawn, spawnSync} from 'node:child_process';
+import {execFile, spawn} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
@@ -163,6 +163,7 @@ const CLI_DEFINITIONS: readonly CliDefinition[] = [
     authNote:
       'Reads ~/.claude.json & ~/.claude/settings.json (official Claude login)',
     extraWindowsPaths: () => [
+      join(homedir(), '.local', 'bin', 'claude.exe'),
       join(process.env['APPDATA'] ?? '', 'npm', 'claude.cmd'),
     ],
     npmEntryRelative: [
@@ -331,31 +332,77 @@ function getCachedLoopbackReachable(host: string, port: number): boolean {
   return false;
 }
 
+/**
+ * Orca-style Windows `.cmd` shim unwrapping: resolves native `.exe` targets
+ * directly (e.g. `claude.cmd` -> `node_modules/@anthropic-ai/claude-code/bin/claude.exe`)
+ * so spawning never invokes `cmd.exe` or flashes a console window.
+ */
+function unwrapWindowsDirectExeShim(candidate: string): string {
+  if (
+    process.platform !== 'win32' ||
+    !candidate.toLowerCase().endsWith('.cmd') ||
+    !existsSync(candidate)
+  ) {
+    return candidate;
+  }
+  try {
+    const shim = readFileSync(candidate, 'utf8');
+    const m = /"(?:%~dp0|%dp0%)\\?([^"\r\n]+\.(?:exe|com))"/i.exec(shim);
+    if (m?.[1]) {
+      const dir = candidate.replace(/[\\/][^\\/]+$/, '');
+      const target = join(dir, ...m[1].split(/[\\/]+/));
+      if (existsSync(target)) {
+        return target;
+      }
+    }
+  } catch {
+    // Keep original path on unreadable shim.
+  }
+  return candidate;
+}
+
 function resolveOnPath(
   command: string,
   extraWindowsPaths: readonly string[],
 ): string | null {
   const isWin = process.platform === 'win32';
+  let firstCmdFallback: string | null = null;
+  // Check known fast paths first on Windows (avoids scanning 40+ PATH dirs).
+  if (isWin) {
+    for (const candidate of extraWindowsPaths) {
+      if (candidate && existsSync(candidate)) {
+        const unwrapped = unwrapWindowsDirectExeShim(candidate);
+        if (unwrapped.toLowerCase().endsWith('.exe')) {
+          return unwrapped;
+        }
+        if (!firstCmdFallback) {
+          firstCmdFallback = unwrapped;
+        }
+      }
+    }
+    if (firstCmdFallback) {
+      return firstCmdFallback;
+    }
+  }
   const pathEnv = process.env['PATH'] ?? '';
-  const exts = isWin ? ['.exe', '.cmd', '.bat', ''] : [''];
+  // Prefer native `.exe` over `.cmd` across PATH so Windows never needs cmd.exe
+  const exts = isWin ? ['.exe', '.cmd', '.bat'] : [''];
   for (const dir of pathEnv.split(isWin ? ';' : ':')) {
     const cleanDir = dir.trim().replace(/^"|"$/g, '');
     if (!cleanDir) continue;
     for (const ext of exts) {
       const candidate = join(cleanDir, `${command}${ext}`);
-      if (existsSync(candidate)) {
-        return candidate;
+      if (!existsSync(candidate)) continue;
+      const unwrapped = unwrapWindowsDirectExeShim(candidate);
+      if (!isWin || unwrapped.toLowerCase().endsWith('.exe')) {
+        return unwrapped;
+      }
+      if (!firstCmdFallback) {
+        firstCmdFallback = unwrapped;
       }
     }
   }
-  if (isWin) {
-    for (const candidate of extraWindowsPaths) {
-      if (candidate && existsSync(candidate)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
+  return firstCmdFallback;
 }
 
 function resolveDirectNodeEntry(
@@ -608,39 +655,18 @@ function mergeAndSortPiModels(
   return merged.slice(0, 120);
 }
 
-function runPiListModelsSync(
-  exePath: string,
-  nodeEntry: string | null,
-): string {
-  try {
-    const res = nodeEntry
-      ? spawnSync(
-          process.execPath,
-          [nodeEntry, '--no-extensions', '--list-models'],
-          {
-            encoding: 'utf8',
-            timeout: 7_000,
-            windowsHide: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        )
-      : spawnSync(exePath, ['--no-extensions', '--list-models'], {
-          encoding: 'utf8',
-          timeout: 7_000,
-          windowsHide: true,
-          shell: process.platform === 'win32' && exePath.endsWith('.cmd'),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-    return `${res.stdout ?? ''}`;
-  } catch {
-    return '';
-  }
-}
-
 function runPiListModelsAsync(
   exePath: string,
   nodeEntry: string | null,
 ): Promise<string> {
+  if (
+    !nodeEntry &&
+    process.platform === 'win32' &&
+    /\.(cmd|bat)$/i.test(exePath)
+  ) {
+    // Never launch cmd.exe on Windows (prevents flashing console window).
+    return Promise.resolve('');
+  }
   return new Promise(resolvePromise => {
     const cmd = nodeEntry ? process.execPath : exePath;
     const args = nodeEntry
@@ -653,10 +679,6 @@ function runPiListModelsAsync(
         encoding: 'utf8',
         timeout: 8_000,
         windowsHide: true,
-        shell:
-          !nodeEntry &&
-          process.platform === 'win32' &&
-          exePath.endsWith('.cmd'),
       },
       (_err, stdout) => {
         resolvePromise(`${stdout ?? ''}`);
@@ -685,23 +707,12 @@ function parseAgyModelsOutput(out: string): DiscoveredCliModel[] {
   return models;
 }
 
-function discoverAgyModelsSync(exePath: string): DiscoveredCliModel[] {
-  try {
-    const res = spawnSync(exePath, ['models'], {
-      encoding: 'utf8',
-      timeout: 8_000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    return parseAgyModelsOutput(`${res.stdout ?? ''}`);
-  } catch {
-    return [];
-  }
-}
-
 function discoverAgyModelsAsync(
   exePath: string,
 ): Promise<DiscoveredCliModel[]> {
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(exePath)) {
+    return Promise.resolve([]);
+  }
   return new Promise(resolvePromise => {
     execFile(
       exePath,
@@ -1034,37 +1045,41 @@ function discoverGeminiModels(): {
   };
 }
 
-function probeVersionFast(
+function probeVersionAsync(
   exePath: string,
   nodeEntry: string | null,
   cliId: LocalCliId,
-): string | null {
+): Promise<string | null> {
   if (cliId === 'agy') {
-    return 'official-cli';
+    return Promise.resolve('official-cli');
   }
-  try {
-    const res = nodeEntry
-      ? spawnSync(process.execPath, [nodeEntry, '--version'], {
-          encoding: 'utf8',
-          timeout: 2_500,
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      : spawnSync(exePath, ['--version'], {
-          encoding: 'utf8',
-          timeout: 2_500,
-          windowsHide: true,
-          shell: process.platform === 'win32' && exePath.endsWith('.cmd'),
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-    const line = `${res.stdout ?? ''}\n${res.stderr ?? ''}`
-      .split(/\r?\n/)
-      .map(s => s.trim())
-      .find(s => /\d+\.\d+/.test(s));
-    return line ? line.slice(0, 64) : null;
-  } catch {
-    return null;
+  if (
+    !nodeEntry &&
+    process.platform === 'win32' &&
+    /\.(cmd|bat)$/i.test(exePath)
+  ) {
+    return Promise.resolve(null);
   }
+  return new Promise(resolvePromise => {
+    const cmd = nodeEntry ? process.execPath : exePath;
+    const args = nodeEntry ? [nodeEntry, '--version'] : ['--version'];
+    execFile(
+      cmd,
+      args,
+      {
+        encoding: 'utf8',
+        timeout: 2_500,
+        windowsHide: true,
+      },
+      (_err, stdout, stderr) => {
+        const line = `${stdout ?? ''}\n${stderr ?? ''}`
+          .split(/\r?\n/)
+          .map(s => s.trim())
+          .find(s => /\d+\.\d+/.test(s));
+        resolvePromise(line ? line.slice(0, 64) : null);
+      },
+    );
+  });
 }
 
 function pickRecommendedFromClis(clis: readonly DiscoveredLocalCli[]): {
@@ -1102,13 +1117,15 @@ function pickRecommendedFromClis(clis: readonly DiscoveredLocalCli[]): {
 
 let cachedSnapshot: LocalCliRegistrySnapshot | null = null;
 let cachedAtMs = 0;
+let cachedHasAsyncProbes = false;
+let inFlightAsyncDiscovery: Promise<LocalCliRegistrySnapshot> | null = null;
 const CACHE_TTL_MS = 60_000;
 
 function buildSnapshotFromProbes(
   piListStdout: string,
   agyModels: readonly DiscoveredCliModel[],
   piLoopbackStatus: ReadonlyMap<string, boolean>,
-  skipVersionProbe: boolean,
+  versionsByCli?: ReadonlyMap<LocalCliId, string | null>,
 ): LocalCliRegistrySnapshot {
   const now = Date.now();
   const piMeta = readPiLocalMetadata(piLoopbackStatus);
@@ -1197,9 +1214,7 @@ function buildSnapshotFromProbes(
       fastModel = res.fastModel;
     }
 
-    const version = skipVersionProbe
-      ? null
-      : probeVersionFast(resolvedPath, directNodeEntry, def.id);
+    const version = versionsByCli?.get(def.id) ?? null;
 
     return {
       id: def.id,
@@ -1230,66 +1245,109 @@ function buildSnapshotFromProbes(
 
 /**
  * Asynchronous Magpie-grade local CLI & model discovery.
- * Probes local proxy loopback ports (magpie, cliproxy, etc.) and queries live
- * CLI catalogs (`pi --list-models`, `agy models`) in parallel without blocking
- * the Node event loop.
+ * Probes local proxy loopback ports (magpie, cliproxy, etc.), queries live
+ * CLI catalogs (`pi --list-models`, `agy models`), and checks CLI versions in
+ * parallel without ever blocking the Node event loop or spawning cmd.exe.
  */
 export async function discoverLocalClisAsync(
   forceRefresh = false,
 ): Promise<LocalCliRegistrySnapshot> {
   const now = Date.now();
-  if (!forceRefresh && cachedSnapshot && now - cachedAtMs < CACHE_TTL_MS) {
+  if (
+    !forceRefresh &&
+    cachedSnapshot &&
+    cachedHasAsyncProbes &&
+    now - cachedAtMs < CACHE_TTL_MS
+  ) {
     return cachedSnapshot;
   }
 
-  const skipSubprobes = process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1';
-  const piMeta = readPiLocalMetadata();
-
-  // Probe all loopback providers declared in ~/.pi/agent/models.json in parallel
-  const loopbackStatus = new Map<string, boolean>();
-  const lbProbes: Promise<void>[] = [];
-  for (const [provId, baseUrl] of piMeta.providerBaseUrls.entries()) {
-    const lb = isLoopbackUrl(baseUrl);
-    if (lb.isLoopback && lb.host && lb.port) {
-      lbProbes.push(
-        probeLoopbackPortAsync(lb.host, lb.port).then(ok => {
-          loopbackStatus.set(provId, ok);
-        }),
-      );
-    }
+  if (inFlightAsyncDiscovery && !forceRefresh) {
+    return inFlightAsyncDiscovery;
   }
 
-  const piDef = CLI_DEFINITIONS.find(d => d.id === 'pi')!;
-  const piExe = resolveOnPath(piDef.command, piDef.extraWindowsPaths());
-  const piNode = piExe ? resolveDirectNodeEntry(piDef, piExe) : null;
+  const run = (async (): Promise<LocalCliRegistrySnapshot> => {
+    const skipSubprobes =
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']);
+    const piMeta = readPiLocalMetadata();
 
-  const agyDef = CLI_DEFINITIONS.find(d => d.id === 'agy')!;
-  const agyExe = resolveOnPath(agyDef.command, agyDef.extraWindowsPaths());
+    const loopbackStatus = new Map<string, boolean>();
+    const lbProbes: Promise<void>[] = [];
+    for (const [provId, baseUrl] of piMeta.providerBaseUrls.entries()) {
+      const lb = isLoopbackUrl(baseUrl);
+      if (lb.isLoopback && lb.host && lb.port) {
+        lbProbes.push(
+          probeLoopbackPortAsync(lb.host, lb.port).then(ok => {
+            loopbackStatus.set(provId, ok);
+          }),
+        );
+      }
+    }
 
-  const [piOut, agyList] = await Promise.all([
-    !skipSubprobes && piExe
-      ? runPiListModelsAsync(piExe, piNode)
-      : Promise.resolve(''),
-    !skipSubprobes && agyExe
-      ? discoverAgyModelsAsync(agyExe)
-      : Promise.resolve([] as DiscoveredCliModel[]),
-    ...lbProbes,
-  ]);
+    const resolvedEntries = CLI_DEFINITIONS.map(def => {
+      const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
+      const directNodeEntry = resolvedPath
+        ? resolveDirectNodeEntry(def, resolvedPath)
+        : null;
+      return {def, resolvedPath, directNodeEntry};
+    });
 
-  cachedSnapshot = buildSnapshotFromProbes(
-    piOut,
-    agyList,
-    loopbackStatus,
-    skipSubprobes,
-  );
-  cachedAtMs = Date.now();
-  return cachedSnapshot;
+    const piEntry = resolvedEntries.find(e => e.def.id === 'pi');
+    const agyEntry = resolvedEntries.find(e => e.def.id === 'agy');
+
+    const versionsByCli = new Map<LocalCliId, string | null>();
+    const versionProbes = skipSubprobes
+      ? []
+      : resolvedEntries
+          .filter(e => Boolean(e.resolvedPath))
+          .map(e =>
+            probeVersionAsync(
+              e.resolvedPath!,
+              e.directNodeEntry,
+              e.def.id,
+            ).then(ver => {
+              versionsByCli.set(e.def.id, ver);
+            }),
+          );
+
+    const [piOut, agyList] = await Promise.all([
+      !skipSubprobes && piEntry?.resolvedPath
+        ? runPiListModelsAsync(piEntry.resolvedPath, piEntry.directNodeEntry)
+        : Promise.resolve(''),
+      !skipSubprobes && agyEntry?.resolvedPath
+        ? discoverAgyModelsAsync(agyEntry.resolvedPath)
+        : Promise.resolve([] as DiscoveredCliModel[]),
+      ...lbProbes,
+      ...versionProbes,
+    ]);
+
+    cachedSnapshot = buildSnapshotFromProbes(
+      piOut,
+      agyList,
+      loopbackStatus,
+      versionsByCli,
+    );
+    cachedAtMs = Date.now();
+    cachedHasAsyncProbes = !skipSubprobes;
+    return cachedSnapshot;
+  })();
+
+  inFlightAsyncDiscovery = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightAsyncDiscovery === run) {
+      inFlightAsyncDiscovery = null;
+    }
+  }
 }
 
 /**
- * Synchronous local CLI discovery. Uses warm cache when available; otherwise
- * reads local config/cache metadata immediately (never returning stale fake models)
- * and warms live CLI subprobes when not in deterministic test mode.
+ * Instant synchronous local CLI discovery (< 5 ms).
+ * Reads only local config/cache metadata from disk (zero child process spawns,
+ * zero cmd.exe flashes) and schedules a non-blocking background refresh via
+ * `discoverLocalClisAsync()` to hydrate live CLI catalogs & versions.
  */
 export function discoverLocalClis(
   forceRefresh = false,
@@ -1311,23 +1369,19 @@ export function discoverLocalClis(
     }
   }
 
-  const piDef = CLI_DEFINITIONS.find(d => d.id === 'pi')!;
-  const piExe = resolveOnPath(piDef.command, piDef.extraWindowsPaths());
-  const piNode = piExe ? resolveDirectNodeEntry(piDef, piExe) : null;
-  const piOut =
-    !skipSubprobes && piExe ? runPiListModelsSync(piExe, piNode) : '';
+  // Pure filesystem metadata scan: 0ms blocking, immediately yields real models
+  // (e.g. pi opencode-go/deepseek-v4.1-flash, codex, claude, opencode, gemini).
+  cachedSnapshot = buildSnapshotFromProbes('', [], loopbackStatus);
+  cachedAtMs = now;
 
-  const agyDef = CLI_DEFINITIONS.find(d => d.id === 'agy')!;
-  const agyExe = resolveOnPath(agyDef.command, agyDef.extraWindowsPaths());
-  const agyList = !skipSubprobes && agyExe ? discoverAgyModelsSync(agyExe) : [];
+  if (!skipSubprobes && !inFlightAsyncDiscovery) {
+    // Hydrate live CLI catalogs (`pi --list-models`, `agy models`, versions,
+    // loopback port probes) in the background without stalling startup.
+    queueMicrotask(() => {
+      void discoverLocalClisAsync(true).catch(() => undefined);
+    });
+  }
 
-  cachedSnapshot = buildSnapshotFromProbes(
-    piOut,
-    agyList,
-    loopbackStatus,
-    skipSubprobes,
-  );
-  cachedAtMs = Date.now();
   return cachedSnapshot;
 }
 

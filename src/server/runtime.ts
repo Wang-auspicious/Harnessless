@@ -319,8 +319,7 @@ export class ForgeRuntime {
   }
 
   async start(): Promise<void> {
-    await this.mcpStation.start();
-    await this.httpServer.start();
+    await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
     this.continuity.recoverInterruptedState();
     this.outboxWorker.start();
 

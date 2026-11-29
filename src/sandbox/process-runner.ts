@@ -103,24 +103,9 @@ function unwrapWindowsNpmCmdTarget(
 }
 
 function getWindowsPathExts(): string[] {
-  const raw = process.env['PATHEXT'] ?? '.EXE;.COM;.CMD;.BAT';
-  const fromEnv = raw
-    .split(';')
-    .map(e => e.trim().toLowerCase())
-    .filter(e => e.startsWith('.') && e !== '.ps1');
-  const preferred = ['.exe', '.com', '.cmd', '.bat'];
-  const ordered: string[] = [];
-  for (const ext of preferred) {
-    if (!ordered.includes(ext)) {
-      ordered.push(ext);
-    }
-  }
-  for (const ext of fromEnv) {
-    if (!ordered.includes(ext)) {
-      ordered.push(ext);
-    }
-  }
-  return ordered;
+  // Only check real executable/shim extensions (skipping .vbs/.wsf/.msc avoids
+  // hundreds of redundant NTFS statSync calls per command on Windows).
+  return ['.exe', '.com', '.cmd', '.bat'];
 }
 
 export function buildScrubbedEnvironment(
@@ -325,7 +310,14 @@ export interface InteractiveProcessRunOptions extends ProcessRunOptions {
   ) => void;
 }
 
+const EXEC_CACHE_TTL_MS = 60_000;
+
 export class SandboxProcessRunner implements ISandboxProcessRunner {
+  private readonly execCache = new Map<
+    string,
+    {readonly value: string | null; readonly at: number}
+  >();
+
   resolveExecutable(command: string): string | null {
     const trimmed = command.trim();
     if (!trimmed || /[\0\r\n]/.test(trimmed)) {
@@ -333,6 +325,15 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     }
 
     const isWin = process.platform === 'win32';
+    const pathEnv =
+      process.env['PATH'] ?? process.env['Path'] ?? process.env['path'] ?? '';
+    const cacheKey = `${pathEnv}\0${trimmed}`;
+    const now = Date.now();
+    const cached = this.execCache.get(cacheKey);
+    if (cached && now - cached.at < EXEC_CACHE_TTL_MS) {
+      return cached.value;
+    }
+
     const winExts = isWin ? getWindowsPathExts() : [];
     const hasPathSep =
       isAbsolute(trimmed) ||
@@ -364,11 +365,11 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     };
 
     if (hasPathSep) {
-      return probeCandidate(resolve(trimmed));
+      const hit = probeCandidate(resolve(trimmed));
+      this.execCache.set(cacheKey, {value: hit, at: now});
+      return hit;
     }
 
-    const pathEnv =
-      process.env['PATH'] ?? process.env['Path'] ?? process.env['path'] ?? '';
     const dirs = pathEnv
       .split(delimiter)
       .map(d => d.trim())
@@ -378,10 +379,12 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       const candidate = join(dir, trimmed);
       const hit = probeCandidate(candidate);
       if (hit) {
+        this.execCache.set(cacheKey, {value: hit, at: now});
         return hit;
       }
     }
 
+    this.execCache.set(cacheKey, {value: null, at: now});
     return null;
   }
 

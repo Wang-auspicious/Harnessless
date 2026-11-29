@@ -81,7 +81,11 @@ import type {
   WorkspaceFileEntry,
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
-import {invokeLocalCli, type LocalCliId} from './local-cli-discovery.ts';
+import {
+  discoverLocalClis,
+  invokeLocalCli,
+  type LocalCliId,
+} from './local-cli-discovery.ts';
 import {ModelGatewayEngine} from './model-gateway.ts';
 import {RequirementsCollabEngine} from './requirements-collab.ts';
 import {SwarmRuntime} from './swarm-runtime.ts';
@@ -463,6 +467,8 @@ export class MasterAgentEngine {
 
   private getFastInitialKernels(): readonly NativeKernelCard[] {
     const checkedAt = nowIso();
+    const discovered = discoverLocalClis();
+    const byCommand = new Map(discovered.clis.map(c => [c.command, c]));
     return BUILTIN_KERNEL_SPECS.map(spec => {
       if (spec.builtin) {
         return {
@@ -477,13 +483,16 @@ export class MasterAgentEngine {
           lastCheckedAt: checkedAt,
         };
       }
-      const resolved = this.runner.resolveExecutable(spec.command);
+      const cachedCli = byCommand.get(spec.command);
+      const resolved = cachedCli
+        ? cachedCli.resolvedPath
+        : this.runner.resolveExecutable(spec.command);
       return {
         kernelId: spec.kernelId,
         displayName: spec.displayName,
         command: spec.command,
         installed: Boolean(resolved),
-        version: null,
+        version: cachedCli?.version ?? null,
         binaryPath: resolved,
         defaultRoles: spec.defaultRoles,
         status: resolved ? ('ready' as const) : ('missing' as const),
@@ -492,6 +501,8 @@ export class MasterAgentEngine {
     });
   }
 
+  private kernelProbeScheduled = false;
+
   async getBootstrap(): Promise<V4BootstrapPayload> {
     const sessions = this.store.v4.listSessions();
     let kernels: readonly NativeKernelCard[];
@@ -499,7 +510,13 @@ export class MasterAgentEngine {
       kernels = this.cachedKernels;
     } else {
       kernels = this.getFastInitialKernels();
-      void this.probeKernels().catch(() => undefined);
+      if (!this.kernelProbeScheduled) {
+        this.kernelProbeScheduled = true;
+        const timer = setTimeout(() => {
+          void this.probeKernels().catch(() => undefined);
+        }, 1200);
+        timer.unref();
+      }
     }
     const hostedApps = this.store.v4.listHostedApps();
     let pendingApprovalsCount = 0;

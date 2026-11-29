@@ -36,6 +36,8 @@ interface NodePtyModule {
       rows?: number;
       cwd?: string;
       env?: Record<string, string | undefined>;
+      useConpty?: boolean;
+      useConptyDll?: boolean;
     },
   ): NodePtyProcess;
 }
@@ -59,10 +61,45 @@ interface InternalPtySession {
   record: PtyTerminalRecord;
   pty: NodePtyProcess;
   scrollback: string;
+  pendingOut: string;
+  flushTimer: ReturnType<typeof setTimeout> | null;
   readonly clients: Set<WebSocket>;
 }
 
 const MAX_SCROLLBACK_CHARS = 128_000;
+const OUTPUT_COALESCE_MS = 8;
+
+function spawnNativePty(
+  ptyMod: NodePtyModule,
+  file: string,
+  args: string[],
+  baseOpts: {
+    name: string;
+    cols: number;
+    rows: number;
+    cwd: string;
+    env: Record<string, string | undefined>;
+  },
+): NodePtyProcess {
+  if (process.platform !== 'win32') {
+    return ptyMod.spawn(file, args, baseOpts);
+  }
+  // Orca native-pty-spawn pattern: prefer bundled ConPTY DLL for smooth Windows
+  // rendering without WinPTY console flashes, falling back to system ConPTY.
+  try {
+    return ptyMod.spawn(file, args, {
+      ...baseOpts,
+      useConpty: true,
+      useConptyDll: true,
+    });
+  } catch {
+    return ptyMod.spawn(file, args, {
+      ...baseOpts,
+      useConpty: true,
+      useConptyDll: false,
+    });
+  }
+}
 
 let cachedPtyMod: NodePtyModule | null | undefined;
 async function loadNodePty(): Promise<NodePtyModule | null> {
@@ -129,7 +166,7 @@ export class PtyTerminalHub {
       COLORTERM: 'truecolor',
     };
 
-    const proc = ptyMod.spawn(spec.file, [...spec.args], {
+    const proc = spawnNativePty(ptyMod, spec.file, [...spec.args], {
       name: 'xterm-256color',
       cols,
       rows,
@@ -156,24 +193,41 @@ export class PtyTerminalHub {
       record,
       pty: proc,
       scrollback: '',
+      pendingOut: '',
+      flushTimer: null,
       clients: new Set(),
     };
     this.sessions.set(id, entry);
+
+    const flushPending = (): void => {
+      entry.flushTimer = null;
+      if (!entry.pendingOut) return;
+      const batch = entry.pendingOut;
+      entry.pendingOut = '';
+      const payload = JSON.stringify({type: 'data', data: batch});
+      for (const ws of entry.clients) {
+        if (ws.readyState === ws.OPEN) {
+          ws.send(payload);
+        }
+      }
+    };
 
     proc.onData(chunk => {
       entry.scrollback += chunk;
       if (entry.scrollback.length > MAX_SCROLLBACK_CHARS) {
         entry.scrollback = entry.scrollback.slice(-MAX_SCROLLBACK_CHARS);
       }
-      const payload = JSON.stringify({type: 'data', data: chunk});
-      for (const ws of entry.clients) {
-        if (ws.readyState === ws.OPEN) {
-          ws.send(payload);
-        }
+      entry.pendingOut += chunk;
+      if (!entry.flushTimer) {
+        entry.flushTimer = setTimeout(flushPending, OUTPUT_COALESCE_MS);
       }
     });
 
     proc.onExit(({exitCode}) => {
+      if (entry.flushTimer) {
+        clearTimeout(entry.flushTimer);
+        flushPending();
+      }
       entry.record = {
         ...entry.record,
         status: 'exited',
@@ -193,6 +247,11 @@ export class PtyTerminalHub {
   killTerminal(id: string): boolean {
     const entry = this.sessions.get(id);
     if (!entry) return false;
+    if (entry.flushTimer) {
+      clearTimeout(entry.flushTimer);
+      entry.flushTimer = null;
+    }
+    entry.pendingOut = '';
     try {
       entry.pty.kill();
     } catch {
