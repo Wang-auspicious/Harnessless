@@ -167,12 +167,17 @@ export class SuperAgentHub {
     }
 
     const detail = this.master.getSessionDetail(sessionId);
+    const coordinator = this.master.gateway
+      .listAgents()
+      .find(a => a.id === 'agent-coordinator');
     const graph = buildSingleExecutorTwinGraph({
       sessionId,
       title: detail.session.title,
       specIR: detail.specIR,
       plan: detail.activePlan,
-      executorKernel: 'claude-code',
+      executorKernel: coordinator?.harnessId ?? 'pi',
+      executorModelLabel:
+        coordinator?.resolvedModelLabel || 'Single Persistent Worker',
       language,
     });
     this.saveTwinGraph(graph);
@@ -341,7 +346,7 @@ export class SuperAgentHub {
       await this.master.swarm.dispatchParallelThreads(
         detail.session.id,
         seed.threads,
-        {isEn},
+        {isEn, allowCli: false},
       );
       this.getOrBuildTwinGraph(detail.session.id, language);
       needed -= 1;

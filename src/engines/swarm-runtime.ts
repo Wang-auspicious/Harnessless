@@ -687,10 +687,15 @@ export class SwarmRuntime {
   async dispatchParallelThreads(
     sessionId: string,
     specs: readonly DispatchSwarmThreadInput[],
-    options?: {readonly isEn?: boolean; readonly channelId?: string},
+    options?: {
+      readonly isEn?: boolean;
+      readonly channelId?: string;
+      readonly allowCli?: boolean;
+    },
   ): Promise<SwarmThreadRecord[]> {
     if (specs.length === 0) return [];
     const isEn = options?.isEn ?? false;
+    const allowCli = options?.allowCli;
     const channelId = options?.channelId ?? this.getPrimaryChannelId(sessionId);
     const existingCount = this.listThreads(sessionId).length;
 
@@ -819,7 +824,7 @@ export class SwarmRuntime {
     // 3. Execute all Thread Swarms concurrently via Promise.all
     const results = await Promise.all(
       created.map(({thread, spec}) =>
-        this.executeThreadSwarm(thread, spec, channelId, isEn),
+        this.executeThreadSwarm(thread, spec, channelId, isEn, allowCli),
       ),
     );
 
@@ -833,6 +838,7 @@ export class SwarmRuntime {
     spec: DispatchSwarmThreadInput,
     channelId: string,
     isEn: boolean,
+    allowCli?: boolean,
   ): Promise<SwarmThreadRecord> {
     const sharedCtx = this.buildGroundContextPrompt(
       thread.sessionId,
@@ -844,6 +850,7 @@ export class SwarmRuntime {
     // Step 1: Scout / Architect grounds inside Thread replies (NEVER pollutes main feed)
     const scoutInv = await this.gateway.invokeAgentModel({
       agentId: scoutId,
+      allowCli,
       userPrompt: isEn
         ? `Thread "${thread.title}" goal: ${spec.goal}\nFileScope: ${thread.fileScope.join(', ') || 'read-only'}\n${sharedCtx}\nProvide 2 concise architectural grounding bullets.`
         : `线程「${thread.title}」目标：${spec.goal}\n独占目录：${thread.fileScope.join(', ') || '只读'}\n${sharedCtx}\n请用 2 句给出边界与接口落点。`,
@@ -960,7 +967,12 @@ export class SwarmRuntime {
       return paused;
     }
 
-    return this.finishBuilderAndReviewerSteps(thread, channelId, isEn);
+    return this.finishBuilderAndReviewerSteps(
+      thread,
+      channelId,
+      isEn,
+      allowCli,
+    );
   }
 
   /**
@@ -1062,6 +1074,7 @@ export class SwarmRuntime {
     thread: SwarmThreadRecord,
     channelId: string,
     isEn: boolean,
+    allowCli?: boolean,
   ): Promise<SwarmThreadRecord> {
     const builderId = thread.subagents[1] ?? 'agent-engineer';
     const rawReviewerId = thread.subagents[2] ?? 'agent-reviewer';
@@ -1085,6 +1098,7 @@ export class SwarmRuntime {
     // Step 2: Builder implements inside isolated worktree / scope
     const builderInv = await this.gateway.invokeAgentModel({
       agentId: builderId,
+      allowCli,
       userPrompt: isEn
         ? `Implement slice "${thread.title}" inside ${thread.fileScope.join(', ') || 'module scope'}.\n${sharedCtx}\nSummarize changes and unit tests in 2 crisp sentences.`
         : `在独占范围 ${thread.fileScope.join(', ') || '模块目录'} 内完成「${thread.title}」。\n${sharedCtx}\n请用 2 句总结改动与单测结果。`,
@@ -1153,6 +1167,7 @@ export class SwarmRuntime {
     // Step 3: Independent Reviewer verifies in fresh context
     const revInv = await this.gateway.invokeAgentModel({
       agentId: reviewerId,
+      allowCli,
       userPrompt: isEn
         ? `Independently audit "${thread.title}" against locked decisions and contracts.\n${sharedCtx}\nGive a 1-2 sentence audit verdict.`
         : `请以独立审校身份核查「${thread.title}」是否违背硬决议账本与接口契约。\n${sharedCtx}\n用 1 到 2 句给出审校结论。`,
@@ -1281,7 +1296,7 @@ export class SwarmRuntime {
           fileScope: ['verify/risk-gateway/**'],
         },
       ],
-      {isEn},
+      {isEn, allowCli: false},
     );
   }
 }

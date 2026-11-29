@@ -403,14 +403,16 @@ export function buildSingleExecutorTwinGraph(
 ): TwinWorkflowGraph {
   const isEn = input.language === 'en';
   const nowIso = input.nowIso ?? new Date().toISOString();
-  const executorKernel: KernelId = input.executorKernel ?? 'claude-code';
+  const executorKernel: KernelId = input.executorKernel ?? 'pi';
   const executorModelLabel =
     input.executorModelLabel ??
-    (executorKernel === 'claude-code'
-      ? 'Claude Code · Sonnet 4.5'
-      : executorKernel === 'codex'
-        ? 'Codex CLI · GPT-5'
-        : 'Master Worker');
+    (executorKernel === 'pi'
+      ? 'Pi Coding Agent'
+      : executorKernel === 'claude-code'
+        ? 'Claude Code'
+        : executorKernel === 'codex'
+          ? 'Codex CLI'
+          : 'Single Persistent Worker');
 
   const phaseSeeds =
     input.plan && input.plan.tasks.length > 0

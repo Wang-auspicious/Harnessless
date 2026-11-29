@@ -1322,3 +1322,49 @@ body[data-ds-dark-theme] .mpw-card {
   background: var(--cds-accent);
   color: var(--cds-accent-fg);
 }
+
+/* Crisp readable model picker rows (full model ID on top, provider subtitle below) */
+.mpw-model-menu {
+  min-width: 316px !important;
+  max-width: 360px !important;
+  border-radius: 10px !important;
+}
+
+.mpw-model-row,
+.mpw-model-pin-row {
+  height: auto !important;
+  min-height: 36px !important;
+  padding: 6px 10px !important;
+  line-height: 1.3 !important;
+}
+
+.mpw-model-row .mpw-model-name,
+.mpw-model-pin-row .mpw-model-name {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: 2px !important;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.mpw-model-row .mpw-model-label,
+.mpw-model-pin-row .mpw-model-label {
+  font-size: 12.5px;
+  font-weight: 530;
+  color: var(--cds-ink);
+  max-width: 248px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mpw-model-row .mpw-model-source,
+.mpw-model-pin-row .mpw-model-source {
+  font-size: 10.8px;
+  color: var(--cds-ink-muted);
+  max-width: 248px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
