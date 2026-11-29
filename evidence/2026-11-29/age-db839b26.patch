@@ -1,0 +1,169 @@
+diff --git a/armor/stream_chunks_test.go b/armor/stream_chunks_test.go
+new file mode 100644
+index 0000000..51a8ba9
+--- /dev/null
++++ b/armor/stream_chunks_test.go
+@@ -0,0 +1,163 @@
++package armor_test
++
++import (
++	"bytes"
++	"encoding/base64"
++	"io"
++	"strings"
++	"testing"
++
++	"filippo.io/age/armor"
++)
++
++// columns is the maximum number of base64 characters per line in the age
++// armor format. We hardcode it here so the test checks the public format
++// independently of the implementation.
++const columns = 64
++
++func deterministicBytes(n int) []byte {
++	b := make([]byte, n)
++	for i := range b {
++		b[i] = byte((i*31 + 7) & 0xff)
++	}
++	return b
++}
++
++type chunkPattern struct {
++	name  string
++	sizes []int // nil means a single Write with the entire input
++}
++
++func armorWithChunks(t *testing.T, data []byte, sizes []int) []byte {
++	t.Helper()
++	var buf bytes.Buffer
++	w := armor.NewWriter(&buf)
++	if sizes == nil {
++		n, err := w.Write(data)
++		if err != nil {
++			t.Fatalf("Write: %v", err)
++		}
++		if n != len(data) {
++			t.Fatalf("Write returned %d, want %d", n, len(data))
++		}
++	} else {
++		offset := 0
++		for i := 0; offset < len(data); i++ {
++			n := sizes[i%len(sizes)]
++			if n <= 0 {
++				n = 1
++			}
++			if n > len(data)-offset {
++				n = len(data) - offset
++			}
++			wrote, err := w.Write(data[offset : offset+n])
++			if err != nil {
++				t.Fatalf("Write at offset %d (chunk size %d): %v", offset, n, err)
++			}
++			if wrote != n {
++				t.Fatalf("Write at offset %d returned %d, want %d", offset, wrote, n)
++			}
++			offset += n
++		}
++	}
++	if err := w.Close(); err != nil {
++		t.Fatalf("Close: %v", err)
++	}
++	return buf.Bytes()
++}
++
++func checkArmor(t *testing.T, armored, want []byte) {
++	t.Helper()
++	text := string(armored)
++	if !strings.HasSuffix(text, "\n") {
++		t.Fatalf("armor output does not end with a newline: %q", text)
++	}
++	lines := strings.Split(text, "\n")
++	lines = lines[:len(lines)-1]
++	if len(lines) < 2 {
++		t.Fatalf("armor output has fewer than 2 lines: %q", text)
++	}
++	dataLines := lines[1 : len(lines)-1]
++
++	var b64 strings.Builder
++	for i, line := range dataLines {
++		if line == "" {
++			t.Errorf("data line %d is empty", i)
++			continue
++		}
++		if len(line) > columns {
++			t.Errorf("data line %d has %d characters, want at most %d", i, len(line), columns)
++		}
++		if i != len(dataLines)-1 && len(line) != columns {
++			t.Errorf("non-final data line %d has %d characters, want exactly %d", i, len(line), columns)
++		}
++		b64.WriteString(line)
++	}
++
++	wantB64 := base64.StdEncoding.EncodeToString(want)
++	if got := b64.String(); got != wantB64 {
++		t.Errorf("base64 payload mismatch: got %q, want %q", got, wantB64)
++	}
++
++	decoded, err := base64.StdEncoding.DecodeString(b64.String())
++	if err != nil {
++		t.Fatalf("standard base64 decode failed: %v", err)
++	}
++	if !bytes.Equal(decoded, want) {
++		t.Errorf("decoded payload has %d bytes, want %d", len(decoded), len(want))
++	}
++}
++
++func roundTrip(t *testing.T, armored, want []byte) {
++	t.Helper()
++	got, err := io.ReadAll(armor.NewReader(bytes.NewReader(armored)))
++	if err != nil {
++		t.Fatalf("reading armored stream: %v", err)
++	}
++	if !bytes.Equal(got, want) {
++		t.Errorf("round-trip data has %d bytes, want %d", len(got), len(want))
++	}
++}
++
++func TestStreamChunks(t *testing.T) {
++	cases := []struct {
++		name string
++		data []byte
++	}{
++		{"empty", nil},
++		{"single byte", []byte{0x00}},
++		{"short", []byte("age armor")},
++		{"exactly one base64 line (48 bytes)", bytes.Repeat([]byte{0xA5}, 48)},
++		{"one byte past a base64 line (49 bytes)", bytes.Repeat([]byte{0x5A}, 49)},
++		{"exactly two base64 lines (96 bytes)", bytes.Repeat([]byte{0x3C}, 96)},
++		{"one byte past two base64 lines (97 bytes)", bytes.Repeat([]byte{0xC3}, 97)},
++		{"1 KiB deterministic", deterministicBytes(1024)},
++		{"1 KiB plus one deterministic", deterministicBytes(1025)},
++	}
++
++	patterns := []chunkPattern{
++		{"single Write", nil},
++		{"one byte at a time", []int{1}},
++		{"48-byte chunks", []int{48}},
++		{"49-byte chunks", []int{49}},
++		{"varied 1,2,3,5,8,13,21", []int{1, 2, 3, 5, 8, 13, 21}},
++		{"varied 64,1,7", []int{64, 1, 7}},
++		{"large then small 1000,7,3", []int{1000, 7, 3}},
++	}
++
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			var reference []byte
++			for _, p := range patterns {
++				armored := armorWithChunks(t, tc.data, p.sizes)
++				checkArmor(t, armored, tc.data)
++				roundTrip(t, armored, tc.data)
++				if reference == nil {
++					reference = armored
++				} else if !bytes.Equal(armored, reference) {
++					t.Errorf("armor output for chunk pattern %q differs from single-Write output", p.name)
++				}
++			}
++		})
++	}
++}

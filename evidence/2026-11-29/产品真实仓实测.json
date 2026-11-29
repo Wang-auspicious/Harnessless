@@ -88,6 +88,47 @@
     {
       "项目": "age",
       "候选运行": "run-HiCfwq",
+      "开始UTC": "2026-11-29T16:28:13.062Z",
+      "结束UTC": "2026-11-29T16:31:44.243Z",
+      "原始提交": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "产品结果": "passed",
+      "会话": "v4s-59eb13e0-2d7",
+      "派工": "sw-b1d3b1f5",
+      "调用证据": [
+        {
+          "route": "local-cli",
+          "requestedModel": "opencode-go/deepseek-v4.1-flash",
+          "actualModels": [
+            "opencode-go/deepseek-v4.1-flash"
+          ],
+          "outcome": "ok",
+          "durationMs": 180793
+        }
+      ],
+      "产物提交": "db839b26977e8723b733435f9f8e01df5b036d7d",
+      "涉及文件": [
+        "armor/stream_chunks_test.go"
+      ],
+      "补丁": "age-db839b26.patch",
+      "补丁SHA256": "0af8558cfffb853ef7f8a64fed87fc0c367664ac3c5fc9ea6ab102ae6c9c4cc8",
+      "外部复核": {
+        "用时秒": 100.41,
+        "开始时间UTC": "2026-11-29T16:34:38.6458921Z",
+        "退出码": 0,
+        "命令": [
+          "go",
+          "test",
+          "-short",
+          "-count=1",
+          "./..."
+        ],
+        "步骤": "产品-age-独立Go短测试",
+        "提交": "db839b26977e8723b733435f9f8e01df5b036d7d"
+      }
+    },
+    {
+      "项目": "age",
+      "候选运行": "run-HiCfwq",
       "开始UTC": "2026-11-29T15:57:31.390Z",
       "结束UTC": "2026-11-29T15:58:59.107Z",
       "原始提交": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
