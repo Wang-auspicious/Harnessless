@@ -1035,6 +1035,7 @@ export class MasterAgentEngine {
         : '/mockup 订单风控工作台与交互对比方案',
       allowCli: false,
     });
+    this.store.suite.loadDemoWorkspace();
     this.collab.seedDemoMultiChannel(detail.session.id, isEn);
     await this.swarm.seedParallelDemoSwarms(detail.session.id, isEn);
 

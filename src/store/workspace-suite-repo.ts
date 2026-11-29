@@ -335,29 +335,55 @@ export class WorkspaceSuiteRepository {
 
   ensureSeeded(): void {
     if (this.seeded) return;
-    this.seeded = true;
     const now = this.nowIso();
-
-    const layoutCount = num(
-      this.ctx.db
-        .prepare('SELECT COUNT(*) AS c FROM v4_dashboard_layouts')
-        .get() as Row,
-      'c',
-    );
-    if (layoutCount === 0) {
-      const defaults = buildDefaultDashboardLayouts(now);
-      for (const layout of Object.values(defaults)) {
-        this.saveDashboardLayout(layout);
+    this.ctx.atomic(() => {
+      const layoutCount = num(
+        this.ctx.db
+          .prepare('SELECT COUNT(*) AS c FROM v4_dashboard_layouts')
+          .get() as Row,
+        'c',
+      );
+      if (layoutCount === 0) {
+        const defaults = buildDefaultDashboardLayouts(now);
+        for (const layout of Object.values(defaults)) {
+          this.saveDashboardLayout(layout);
+        }
       }
-    }
 
-    const meetingCount = num(
-      this.ctx.db.prepare('SELECT COUNT(*) AS c FROM v4_meetings').get() as Row,
-      'c',
-    );
-    if (meetingCount === 0) {
+      // Previous versions installed the integration catalog as the last step
+      // of loading all samples. Preserve that fact even if the user has since
+      // deleted or edited individual demo records.
+      this.ctx.db
+        .prepare(
+          `
+        INSERT OR IGNORE INTO v4_settings_kv (key, value_json, updated_at)
+        SELECT 'workspace_suite_demo_loaded',
+          CASE WHEN EXISTS (SELECT 1 FROM v4_app_integrations WHERE id = 'app-github')
+            THEN 'true' ELSE 'false' END, ?`,
+        )
+        .run(now);
+      this.seedAppCatalog(now);
+    });
+    this.seeded = true;
+  }
+
+  loadDemoWorkspace(): void {
+    this.ensureSeeded();
+    const now = this.nowIso();
+    this.ctx.atomic(() => {
+      const loaded = this.ctx.db
+        .prepare(
+          "SELECT 1 FROM v4_settings_kv WHERE key = 'workspace_suite_demo_loaded' AND value_json = 'true'",
+        )
+        .get();
+      if (loaded) return;
       this.seedInitialWorkspaceData(now);
-    }
+      this.ctx.db
+        .prepare(
+          "UPDATE v4_settings_kv SET value_json = 'true', updated_at = ? WHERE key = 'workspace_suite_demo_loaded'",
+        )
+        .run(now);
+    });
   }
 
   private seedInitialWorkspaceData(now: string): void {
@@ -1096,9 +1122,13 @@ export class WorkspaceSuiteRepository {
         'Always launch detached daemons with Node stdio: ignore + unref() so background tasks receive EOF cleanly.',
       pinned: false,
     });
+  }
 
-    // 9. Seed App Library & MCP Connectors
-    const defaultApps: Omit<AppIntegrationRecord, 'updatedAt'>[] = [
+  private seedAppCatalog(now: string): void {
+    const defaultApps: Pick<
+      AppIntegrationRecord,
+      'id' | 'name' | 'category' | 'iconKey' | 'description' | 'essential'
+    >[] = [
       {
         id: 'app-github',
         name: 'GitHub',
@@ -1106,10 +1136,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'github',
         description:
           'Sync PR diffs, branch protection checks, commit statuses, and review threads.',
-        connected: true,
         essential: true,
-        configSummary: 'Repo: Wang-auspicious/Harnessless (main)',
-        statusText: 'Connected · Webhooks active',
       },
       {
         id: 'app-linear',
@@ -1118,10 +1145,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'linear',
         description:
           'Bi-directional sync between Engineering Tasks, cycles, and Linear issue states.',
-        connected: true,
         essential: true,
-        configSummary: 'Team: ENG · Auto-sync enabled',
-        statusText: 'Connected · Synced 2m ago',
       },
       {
         id: 'app-slack',
@@ -1130,10 +1154,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'slack',
         description:
           'Route Escalation Inbox alerts, meeting digests, and CI verdicts to engineering channels.',
-        connected: true,
         essential: false,
-        configSummary: 'Channels: #eng-releases, #ci-alerts',
-        statusText: 'Connected · Bot ready',
       },
       {
         id: 'app-figma',
@@ -1142,10 +1163,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'figma',
         description:
           'Embed design frames directly onto Engineering Whiteboards and link UI specs.',
-        connected: false,
         essential: false,
-        configSummary: 'OAuth not configured',
-        statusText: 'Available to connect',
       },
       {
         id: 'app-vscode',
@@ -1154,10 +1172,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'vscode',
         description:
           'Open isolated Git worktrees and jump straight to checkpoint diff lines.',
-        connected: true,
         essential: true,
-        configSummary: 'CLI binary `code` detected',
-        statusText: 'Connected · Local IDE',
       },
       {
         id: 'app-cursor',
@@ -1166,10 +1181,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'cursor',
         description:
           'Launch worktrees in Cursor IDE or delegate composer sessions via local CLI.',
-        connected: true,
         essential: false,
-        configSummary: 'Local workspace bridge ready',
-        statusText: 'Connected · Local IDE',
       },
       {
         id: 'app-antigravity',
@@ -1178,10 +1190,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'antigravity',
         description:
           'Native multi-agent orchestration bridge and browser verification runtime.',
-        connected: true,
         essential: true,
-        configSummary: 'Local MCP & agy CLI ready',
-        statusText: 'Connected · Active',
       },
       {
         id: 'app-mcp-sqlite',
@@ -1190,10 +1199,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'pi',
         description:
           'Read-only schema introspection and query explain plans for architecture reviews.',
-        connected: true,
         essential: false,
-        configSummary: 'stdio MCP · WAL mode',
-        statusText: 'Connected · 6 tools',
       },
       {
         id: 'app-mcp-playwright',
@@ -1202,10 +1208,7 @@ export class WorkspaceSuiteRepository {
         iconKey: 'gemini',
         description:
           'Automated headless Chromium screenshot diffs and console error audits.',
-        connected: true,
         essential: false,
-        configSummary: 'Headless Chromium ready',
-        statusText: 'Connected · 9 tools',
       },
     ];
 
@@ -1222,10 +1225,10 @@ export class WorkspaceSuiteRepository {
           app.category,
           app.iconKey,
           app.description,
-          app.connected ? 1 : 0,
+          0,
           app.essential ? 1 : 0,
-          app.configSummary,
-          app.statusText,
+          '',
+          'Not configured',
           now,
         );
     }

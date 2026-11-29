@@ -32,6 +32,16 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     assert.ok(metrics.vendorFleet.length >= 4);
     assert.ok(metrics.throughput7d.length === 7);
 
+    assert.equal(store1.suite.listMeetings().length, 0);
+    assert.equal(store1.suite.listWhiteboards().length, 0);
+    assert.equal(store1.suite.listInbox().length, 0);
+    assert.equal(store1.suite.listTasks().length, 0);
+    store1.suite.loadDemoWorkspace();
+    const demoMeetings = store1.suite.listMeetings();
+    assert.ok(demoMeetings.length > 0);
+    store1.suite.loadDemoWorkspace();
+    assert.deepEqual(store1.suite.listMeetings(), demoMeetings);
+
     // 2. Multi-Agent Meeting + Round + Distill -> Minutes + ADR + Tasks
     const mtg = store1.suite.createMeeting({
       title: 'Verify Spec IR Persistence',
