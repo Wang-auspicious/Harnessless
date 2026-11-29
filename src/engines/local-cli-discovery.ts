@@ -405,6 +405,12 @@ function resolveOnPath(
   return firstCmdFallback;
 }
 
+// In the desktop main process execPath is Electron. Starting an npm CLI with
+// that executable opens another application and can keep an answered turn alive.
+function nodeExecutable(): string {
+  return process.versions.electron ? 'node' : process.execPath;
+}
+
 function resolveDirectNodeEntry(
   def: CliDefinition,
   resolvedPath: string | null,
@@ -668,7 +674,7 @@ function runPiListModelsAsync(
     return Promise.resolve('');
   }
   return new Promise(resolvePromise => {
-    const cmd = nodeEntry ? process.execPath : exePath;
+    const cmd = nodeEntry ? nodeExecutable() : exePath;
     const args = nodeEntry
       ? [nodeEntry, '--no-extensions', '--list-models']
       : ['--no-extensions', '--list-models'];
@@ -1061,7 +1067,7 @@ function probeVersionAsync(
     return Promise.resolve(null);
   }
   return new Promise(resolvePromise => {
-    const cmd = nodeEntry ? process.execPath : exePath;
+    const cmd = nodeEntry ? nodeExecutable() : exePath;
     const args = nodeEntry ? [nodeEntry, '--version'] : ['--version'];
     execFile(
       cmd,
@@ -1546,7 +1552,7 @@ export function buildInteractivePtySpec(
 
   if (cliId === 'codex') {
     const useNode = Boolean(cli?.directNodeEntry);
-    const file = useNode ? process.execPath : cli?.resolvedPath || 'codex';
+    const file = useNode ? nodeExecutable() : cli?.resolvedPath || 'codex';
     const args: string[] = useNode ? [cli!.directNodeEntry!] : [];
     if (model) args.push('-m', model);
     args.push('-c', 'model_reasoning_effort="low"');
@@ -1560,7 +1566,7 @@ export function buildInteractivePtySpec(
 
   if (cliId === 'pi') {
     const useNode = Boolean(cli?.directNodeEntry);
-    const file = useNode ? process.execPath : cli?.resolvedPath || 'pi';
+    const file = useNode ? nodeExecutable() : cli?.resolvedPath || 'pi';
     const args: string[] = useNode ? [cli!.directNodeEntry!] : [];
     args.push('--no-extensions');
     if (model) {
@@ -1581,7 +1587,7 @@ export function buildInteractivePtySpec(
 
   if (cliId === 'claude') {
     const useNode = Boolean(cli?.directNodeEntry);
-    const file = useNode ? process.execPath : cli?.resolvedPath || 'claude';
+    const file = useNode ? nodeExecutable() : cli?.resolvedPath || 'claude';
     const args: string[] = useNode ? [cli!.directNodeEntry!] : [];
     if (model) args.push('--model', model);
     if (prompt) args.push(prompt);
@@ -1606,7 +1612,7 @@ export function buildInteractivePtySpec(
 
   if (cliId === 'gemini') {
     const useNode = Boolean(cli?.directNodeEntry);
-    const file = useNode ? process.execPath : cli?.resolvedPath || 'gemini';
+    const file = useNode ? nodeExecutable() : cli?.resolvedPath || 'gemini';
     const args: string[] = useNode ? [cli!.directNodeEntry!] : [];
     if (model) args.push('--model', model);
     if (prompt) args.push('-i', prompt);
@@ -1654,7 +1660,7 @@ export async function invokeLocalCli(
   const timeoutMs = req.timeoutMs ?? (req.enableTools ? 120_000 : 75_000);
   const cwd = req.cwd || process.cwd();
 
-  let exe = cli.directNodeEntry ? process.execPath : cli.resolvedPath;
+  let exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath;
   let args: string[] = [];
   let stdinText: string | null = null;
   let tempDir: string | null = null;
@@ -1748,9 +1754,8 @@ export async function invokeLocalCli(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (codexPoll) clearInterval(codexPoll);
 
-      let finalText = stdout.trim();
+      let finalText = outputFile ? '' : stdout.trim();
       let thinking: string | undefined;
       let toolTraces: readonly CliToolTraceItem[] | undefined;
 
@@ -1778,8 +1783,7 @@ export async function invokeLocalCli(
       }
 
       resolvePromise({
-        ok:
-          Boolean(finalText) && (!timedOut || Boolean(outputFile && finalText)),
+        ok: code === 0 && !timedOut && Boolean(finalText),
         cliId: req.cliId,
         model,
         text: finalText,
@@ -1792,27 +1796,6 @@ export async function invokeLocalCli(
       });
     };
 
-    let lastFileLen = 0;
-    const codexPoll = outputFile
-      ? setInterval(() => {
-          if (!outputFile || !existsSync(outputFile)) return;
-          try {
-            const content = readFileSync(outputFile, 'utf8').trim();
-            if (content.length > 0 && content.length === lastFileLen) {
-              try {
-                child.kill('SIGTERM');
-              } catch {
-                // Ignore.
-              }
-              finish(0, false);
-            }
-            lastFileLen = content.length;
-          } catch {
-            // Ignore.
-          }
-        }, 400)
-      : null;
-
     const timer = setTimeout(() => {
       try {
         child.kill('SIGKILL');
@@ -1822,6 +1805,11 @@ export async function invokeLocalCli(
       finish(null, true);
     }, timeoutMs);
 
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdin.on('error', err => {
+      stderr += `\n${err.message}`;
+    });
     child.stdout.on('data', chunk => {
       stdout += String(chunk);
     });

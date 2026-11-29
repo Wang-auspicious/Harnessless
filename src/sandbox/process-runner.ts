@@ -119,6 +119,11 @@ export function buildScrubbedEnvironment(
     if (typeof value !== 'string') {
       continue;
     }
+    // Git treats indexed configuration as one unit. A value may contain a
+    // credential even though its variable name never mentions keys or tokens.
+    if (/^GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_\d+)$/i.test(key)) {
+      continue;
+    }
     if (SENSITIVE_ENV_PATTERN.test(key) && !allowSet.has(key.toUpperCase())) {
       continue;
     }
