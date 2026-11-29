@@ -362,30 +362,21 @@ function anchorAboveRect(
   alignRight = false,
 ): AnchoredPopupPos {
   if (!triggerEl) {
-    return {left: 16, bottom: 96};
+    return {left: 16, bottom: 48};
   }
   const rect = triggerEl.getBoundingClientRect();
-  const composerEl = (triggerEl
-    .closest('#composer-form')
-    ?.querySelector('.mpw-scroll') ??
-    triggerEl.closest('#composer-form')) as HTMLElement | null;
-  const composerRect = composerEl?.getBoundingClientRect();
-  const anchorTop =
-    composerRect && composerRect.height > 0 && composerRect.top > 0
-      ? Math.min(rect.top, composerRect.top)
-      : rect.top;
   const margin = 10;
   const rawLeft = alignRight ? rect.right - estWidth : rect.left;
   const left = Math.max(
     margin,
     Math.min(rawLeft, window.innerWidth - estWidth - margin),
   );
-  // Anchor bottom-edge strictly 8px above the composer input box so
-  // variable-height menus NEVER overlap the input textarea or send button.
-  if (anchorTop >= Math.min(180, estHeight + 48)) {
+  // Anchor bottom-edge directly 6px above the clicked trigger button (exact
+  // Magic Pointer behavior: grows straight up from the bottom control row).
+  if (rect.top >= Math.min(180, estHeight + 48)) {
     return {
       left: Math.round(left),
-      bottom: Math.max(12, Math.round(window.innerHeight - anchorTop + 8)),
+      bottom: Math.max(8, Math.round(window.innerHeight - rect.top + 6)),
     };
   }
   return {
@@ -3421,6 +3412,25 @@ export function MasterChatPane({
                           <div className="cds-assistant-meta">
                             <span
                               className="cds-assistant-spark"
+                              data-role={
+                                /architect|架构/i.test(
+                                  `${post.authorId} ${post.authorName}`,
+                                )
+                                  ? 'architect'
+                                  : /pm|product|产品/i.test(
+                                        `${post.authorId} ${post.authorName}`,
+                                      )
+                                    ? 'pm'
+                                    : /coder|builder|dev|实现/i.test(
+                                          `${post.authorId} ${post.authorName}`,
+                                        )
+                                      ? 'coder'
+                                      : /review|qa|test|审校/i.test(
+                                            `${post.authorId} ${post.authorName}`,
+                                          )
+                                        ? 'reviewer'
+                                        : 'master'
+                              }
                               aria-hidden="true"
                             >
                               <CdsIcon name="Sparkle" size="xs" />

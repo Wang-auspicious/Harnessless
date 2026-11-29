@@ -1552,3 +1552,350 @@ body[data-ds-dark-theme] .cds-empty-card {
 .cds-header-pill:hover {
   border-color: rgba(79, 70, 229, 0.24);
 }
+
+/* ============================================================================
+ * Accordee-Inspired Luminous Craft Layer (ZERO Terracotta Clay Orange)
+ * Elevates: Sidebar workflows & nav icons, top-right header pills, parallel
+ * workflow switcher strip, user bubble, role-tinted agent avatars & poll cards.
+ * ============================================================================ */
+
+/* Brand spark: iridescent cool-jewel emblem (indigo -> sky -> emerald) */
+.cds-brand-spark {
+  background: linear-gradient(
+    135deg,
+    #4f46e5 0%,
+    #0284c7 58%,
+    #10b981 100%
+  ) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.28);
+}
+
+/* Red Box A: Sidebar workflows — elevated white active card + crisp fraction pills */
+.cds-wf-row {
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 5px 8px;
+  transition:
+    background 130ms ease,
+    border-color 130ms ease,
+    box-shadow 130ms ease,
+    color 130ms ease;
+}
+
+.cds-wf-row:hover {
+  background: rgba(99, 102, 241, 0.05);
+  color: var(--cds-ink);
+}
+
+.cds-wf-row.is-active {
+  background: #ffffff;
+  border-color: rgba(99, 102, 241, 0.22);
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.06),
+    0 2px 8px rgba(79, 70, 229, 0.06);
+  color: #1e1b4b;
+  font-weight: 560;
+}
+
+:root[data-theme='dark'] .cds-wf-row.is-active,
+body[data-ds-dark-theme] .cds-wf-row.is-active {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(129, 140, 248, 0.28);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  color: #f3f4f6;
+}
+
+.cds-wf-meta {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.045);
+  font-size: 10.5px;
+  line-height: 15px;
+}
+
+.cds-wf-row.is-active .cds-wf-meta {
+  background: rgba(99, 102, 241, 0.1);
+  color: #4338ca;
+  font-weight: 550;
+}
+
+:root[data-theme='dark'] .cds-wf-row.is-active .cds-wf-meta,
+body[data-ds-dark-theme] .cds-wf-row.is-active .cds-wf-meta {
+  background: rgba(129, 140, 248, 0.2);
+  color: #c7d2fe;
+}
+
+/* Red Box A2: Sidebar "独立视图" jewel-tinted icons (Accordee style) */
+.cds-side-btn {
+  border-radius: 8px;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
+}
+
+.cds-side-btn:hover {
+  background: rgba(99, 102, 241, 0.055);
+}
+
+.cds-side-btn.is-active {
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 0 0 1px rgba(99, 102, 241, 0.2);
+  color: #1e1b4b;
+}
+
+:root[data-theme='dark'] .cds-side-btn.is-active,
+body[data-ds-dark-theme] .cds-side-btn.is-active {
+  background: rgba(99, 102, 241, 0.15);
+  box-shadow: inset 0 0 0 1px rgba(129, 140, 248, 0.28);
+  color: #f3f4f6;
+}
+
+[data-testid='sidebar-nav-dashboard'] .cds-icon {
+  color: #4f46e5;
+}
+[data-testid='sidebar-nav-twin'] .cds-icon {
+  color: #0284c7;
+}
+[data-testid='sidebar-nav-attention'] .cds-icon {
+  color: #9333ea;
+}
+[data-testid='sidebar-nav-memory'] .cds-icon {
+  color: #059669;
+}
+[data-testid='sidebar-nav-apps'] .cds-icon {
+  color: #2563eb;
+}
+
+.cds-side-btn-badge {
+  background: rgba(147, 51, 234, 0.1) !important;
+  color: #7e22ce !important;
+  border: 1px solid rgba(147, 51, 234, 0.18);
+  font-weight: 600;
+}
+
+:root[data-theme='dark'] .cds-side-btn-badge,
+body[data-ds-dark-theme] .cds-side-btn-badge {
+  background: rgba(192, 132, 252, 0.16) !important;
+  color: #e9d5ff !important;
+  border-color: rgba(192, 132, 252, 0.28);
+}
+
+/* Red Box B & C: Top-right header pills & Parallel Workflow Strip (NO harsh black blocks) */
+.cds-header-pill {
+  border-radius: 8px !important;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  background: #ffffff;
+  color: #334155;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.035);
+}
+
+.cds-header-pill:hover {
+  background: #f5f7ff;
+  border-color: rgba(79, 70, 229, 0.28);
+  color: #312e81;
+}
+
+.cds-header-pill.is-active {
+  background: #ffffff !important;
+  border-color: rgba(79, 70, 229, 0.34) !important;
+  color: #312e81 !important;
+  font-weight: 580;
+  box-shadow:
+    0 1px 3px rgba(79, 70, 229, 0.14),
+    0 0 0 2px rgba(99, 102, 241, 0.07);
+}
+
+.cds-header-pill.is-attention {
+  background: linear-gradient(
+    135deg,
+    rgba(99, 102, 241, 0.09) 0%,
+    rgba(147, 51, 234, 0.07) 100%
+  );
+  border-color: rgba(99, 102, 241, 0.25);
+  color: #4338ca;
+}
+
+.cds-attention-dot {
+  background: #6366f1 !important;
+  box-shadow: 0 0 0 2.5px rgba(99, 102, 241, 0.22) !important;
+}
+
+:root[data-theme='dark'] .cds-header-pill,
+body[data-ds-dark-theme] .cds-header-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #cbd5e1;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .cds-header-pill.is-active,
+body[data-ds-dark-theme] .cds-header-pill.is-active {
+  background: rgba(99, 102, 241, 0.2) !important;
+  border-color: rgba(129, 140, 248, 0.42) !important;
+  color: #eef2ff !important;
+  box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.2);
+}
+
+:root[data-theme='dark'] .cds-header-pill.is-attention,
+body[data-ds-dark-theme] .cds-header-pill.is-attention {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.32);
+  color: #c7d2fe;
+}
+
+/* Red Box D: Center Chat Stream — Accordee jewel role avatars, soft indigo user bubble & rich cards */
+.cds-user-bubble {
+  background: linear-gradient(135deg, #f3f5ff 0%, #f5f3ff 100%);
+  border: 1px solid rgba(99, 102, 241, 0.14);
+  box-shadow: 0 1px 2px rgba(79, 70, 229, 0.04);
+}
+
+:root[data-theme='dark'] .cds-user-bubble,
+body[data-ds-dark-theme] .cds-user-bubble {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(129, 140, 248, 0.24);
+}
+
+.cds-assistant-spark {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  background: linear-gradient(
+    135deg,
+    rgba(79, 70, 229, 0.14) 0%,
+    rgba(14, 165, 233, 0.14) 55%,
+    rgba(16, 185, 129, 0.14) 100%
+  );
+  border: 1px solid rgba(79, 70, 229, 0.22);
+  color: #4f46e5;
+}
+
+.cds-assistant-spark[data-role='pm'] {
+  background: #eef2ff;
+  border-color: rgba(79, 70, 229, 0.25);
+  color: #4f46e5;
+}
+
+.cds-assistant-spark[data-role='architect'] {
+  background: #ecfeff;
+  border-color: rgba(2, 132, 199, 0.26);
+  color: #0284c7;
+}
+
+.cds-assistant-spark[data-role='coder'] {
+  background: #ecfdf5;
+  border-color: rgba(5, 150, 105, 0.26);
+  color: #059669;
+}
+
+.cds-assistant-spark[data-role='reviewer'] {
+  background: #faf5ff;
+  border-color: rgba(147, 51, 234, 0.26);
+  color: #9333ea;
+}
+
+:root[data-theme='dark'] .cds-assistant-spark[data-role='pm'],
+body[data-ds-dark-theme] .cds-assistant-spark[data-role='pm'] {
+  background: rgba(99, 102, 241, 0.2);
+  color: #a5b4fc;
+}
+
+:root[data-theme='dark'] .cds-assistant-spark[data-role='architect'],
+body[data-ds-dark-theme] .cds-assistant-spark[data-role='architect'] {
+  background: rgba(14, 165, 233, 0.2);
+  color: #7dd3fc;
+}
+
+:root[data-theme='dark'] .cds-assistant-spark[data-role='coder'],
+body[data-ds-dark-theme] .cds-assistant-spark[data-role='coder'] {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+}
+
+:root[data-theme='dark'] .cds-assistant-spark[data-role='reviewer'],
+body[data-ds-dark-theme] .cds-assistant-spark[data-role='reviewer'] {
+  background: rgba(168, 85, 247, 0.2);
+  color: #d8b4fe;
+}
+
+/* Poll, Decision & Twin cards: refined Accordee elevation + subtle indigo tint */
+.cds-decision-card,
+.sd-poll-card {
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  border-radius: 12px !important;
+  box-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 4px 14px rgba(79, 70, 229, 0.04) !important;
+  overflow: hidden;
+}
+
+.cds-decision-head,
+.sd-poll-head {
+  background: linear-gradient(
+    90deg,
+    rgba(99, 102, 241, 0.055) 0%,
+    rgba(14, 165, 233, 0.03) 100%
+  ) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.07) !important;
+}
+
+.cds-decision-badge {
+  background: rgba(99, 102, 241, 0.09);
+  border-color: rgba(99, 102, 241, 0.22);
+  color: #4338ca;
+}
+
+.sd-poll-option.is-selected,
+.sd-poll-option[aria-pressed='true'] {
+  border-color: rgba(79, 70, 229, 0.34) !important;
+  background: linear-gradient(
+    90deg,
+    rgba(99, 102, 241, 0.08) 0%,
+    rgba(14, 165, 233, 0.04) 100%
+  ) !important;
+}
+
+.cds-btn.is-primary {
+  background: linear-gradient(180deg, #4f46e5 0%, #4338ca 100%) !important;
+  border-color: #4338ca !important;
+  color: #ffffff !important;
+  box-shadow: 0 1px 3px rgba(79, 70, 229, 0.3);
+}
+
+.cds-btn.is-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #4338ca 0%, #3730a3 100%) !important;
+}
+
+.cds-progress-fill {
+  background: linear-gradient(90deg, #4f46e5 0%, #0ea5e9 100%);
+}
+
+:root[data-theme='dark'] .cds-decision-card,
+:root[data-theme='dark'] .sd-poll-card,
+body[data-ds-dark-theme] .cds-decision-card,
+body[data-ds-dark-theme] .sd-poll-card {
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32) !important;
+}
+
+:root[data-theme='dark'] .cds-decision-head,
+:root[data-theme='dark'] .sd-poll-head,
+body[data-ds-dark-theme] .cds-decision-head,
+body[data-ds-dark-theme] .sd-poll-head {
+  background: linear-gradient(
+    90deg,
+    rgba(99, 102, 241, 0.12) 0%,
+    rgba(14, 165, 233, 0.06) 100%
+  ) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+:root[data-theme='dark'] .cds-decision-badge,
+body[data-ds-dark-theme] .cds-decision-badge {
+  background: rgba(129, 140, 248, 0.16);
+  border-color: rgba(129, 140, 248, 0.3);
+  color: #c7d2fe;
+}
