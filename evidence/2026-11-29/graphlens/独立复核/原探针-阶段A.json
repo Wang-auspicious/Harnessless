@@ -1,0 +1,98 @@
+{
+  "phase": "A",
+  "commit": "e4dcd4f2d3cff4edef3d784d197c7953a098bc3c",
+  "passed": 22,
+  "total": 22,
+  "runtimeErrors": 0,
+  "externalRequests": 0,
+  "checks": [
+    {
+      "name": "公开浏览器烟测",
+      "status": "pass"
+    },
+    {
+      "name": "JSON 更新与当前节点详情",
+      "status": "pass"
+    },
+    {
+      "name": "画布缩放与固定工具",
+      "status": "pass"
+    },
+    {
+      "name": "SVG 文件包含当前图",
+      "status": "pass"
+    },
+    {
+      "name": "PNG 文件能够解码且有图形内容",
+      "status": "pass"
+    },
+    {
+      "name": "YAML 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "CSV 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "XML 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "清空源文本回到可编辑空态",
+      "status": "pass"
+    },
+    {
+      "name": "画布拖动保持工具位置",
+      "status": "pass"
+    },
+    {
+      "name": "同名字段选择可在两个真实路径间切换",
+      "status": "pass"
+    },
+    {
+      "name": "公开检索锚点可定位",
+      "status": "pass"
+    },
+    {
+      "name": "按叶值检索并明确报告无结果",
+      "status": "pass"
+    },
+    {
+      "name": "四个布局方向改变父子位置并保留节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "分支折叠只影响该分支，重新展开可恢复",
+      "status": "pass"
+    },
+    {
+      "name": "手机宽度保持编辑和画布可达",
+      "status": "pass"
+    },
+    {
+      "name": "导出弹层由键盘打开，取消后焦点与选择保留",
+      "status": "pass"
+    },
+    {
+      "name": "透明导出真实保留 PNG Alpha 通道",
+      "status": "pass"
+    },
+    {
+      "name": "浅色与深色 SVG 确实改变导出背景明暗",
+      "status": "pass"
+    },
+    {
+      "name": "长列表的图规模有可见边界反馈",
+      "status": "pass"
+    },
+    {
+      "name": "私有源文本刷新后不写回本地会话",
+      "status": "pass"
+    },
+    {
+      "name": "窄屏仍可使用画布",
+      "status": "pass"
+    }
+  ]
+}

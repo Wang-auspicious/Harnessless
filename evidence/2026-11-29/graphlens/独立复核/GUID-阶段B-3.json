@@ -1,0 +1,141 @@
+{
+  "phase": "B",
+  "commit": "9537ddcc0ab9167d4c2b6adff6141f276295e626",
+  "passed": 27,
+  "total": 27,
+  "runtimeErrors": 0,
+  "externalRequests": 0,
+  "checks": [
+    {
+      "name": "公开浏览器烟测",
+      "status": "pass"
+    },
+    {
+      "name": "JSON 更新与当前节点详情",
+      "status": "pass"
+    },
+    {
+      "name": "画布缩放与固定工具",
+      "status": "pass"
+    },
+    {
+      "name": "SVG 文件包含当前图",
+      "status": "pass"
+    },
+    {
+      "name": "PNG 文件能够解码且有图形内容",
+      "status": "pass"
+    },
+    {
+      "name": "YAML 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "CSV 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "XML 输入产生对应节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "清空源文本回到可编辑空态",
+      "status": "pass"
+    },
+    {
+      "name": "画布拖动保持工具位置",
+      "status": "pass"
+    },
+    {
+      "name": "同名字段选择可在两个真实路径间切换",
+      "status": "pass"
+    },
+    {
+      "name": "公开检索锚点可定位",
+      "status": "pass"
+    },
+    {
+      "name": "按叶值检索并明确报告无结果",
+      "status": "pass"
+    },
+    {
+      "name": "四个布局方向改变父子位置并保留节点与边",
+      "status": "pass"
+    },
+    {
+      "name": "分支折叠只影响该分支，重新展开可恢复",
+      "status": "pass"
+    },
+    {
+      "name": "手机宽度保持编辑和画布可达",
+      "status": "pass"
+    },
+    {
+      "name": "导出弹层由键盘打开，取消后焦点与选择保留",
+      "status": "pass"
+    },
+    {
+      "name": "透明导出真实保留 PNG Alpha 通道",
+      "status": "pass"
+    },
+    {
+      "name": "浅色与深色 SVG 确实改变导出背景明暗",
+      "status": "pass"
+    },
+    {
+      "name": "长列表的图规模有可见边界反馈",
+      "status": "pass"
+    },
+    {
+      "name": "私有源文本刷新后不写回本地会话",
+      "status": "pass"
+    },
+    {
+      "name": "双 JSON 变化实际标记新增、删除和修改",
+      "status": "pass"
+    },
+    {
+      "name": "可见节点、边、折叠计数随折叠和编辑同步",
+      "status": "pass"
+    },
+    {
+      "name": "真实剪贴板复制完整路径并在搜索中回到节点",
+      "status": "pass"
+    },
+    {
+      "name": "布局方向和图主题刷新保留且实际生效",
+      "status": "pass"
+    },
+    {
+      "name": "下载 SVG 有完整 viewBox、唯一真实节点身份和有限坐标",
+      "status": "pass"
+    },
+    {
+      "name": "窄屏仍可使用画布",
+      "status": "pass"
+    }
+  ],
+  "focusWaitMs": 97,
+  "completedDownloads": [
+    {
+      "guid": "2e77b8e9-6f5b-498f-95f2-025f5f767502",
+      "suggestedFilename": "graphlens-light.svg",
+      "cornerRGBA": [
+        255,
+        255,
+        255,
+        255
+      ]
+    },
+    {
+      "guid": "9c2bf43d-b17b-4885-b694-afa9054b1ac8",
+      "suggestedFilename": "graphlens-dark.svg",
+      "cornerRGBA": [
+        15,
+        23,
+        42,
+        255
+      ]
+    }
+  ]
+}

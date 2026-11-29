@@ -1,0 +1,131 @@
+[
+  {
+    "运行": "result-8152bd04-d6b6-48e9-b0d9-9a83dd773dab",
+    "起始时间UTC": "2026-11-29T17:12:33.839Z",
+    "结束时间UTC": "2026-11-29T17:13:57.995Z",
+    "方式": "只读分析",
+    "项目": "slash",
+    "基线": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+    "结果": "passed",
+    "派工来源": "post-93d55e72-c",
+    "回复": "post-0e9f799a-d",
+    "工作角色": [
+      {
+        "threadId": "sw-52e62498",
+        "role": "agent-engineer",
+        "status": "done",
+        "replyId": "post-39fd043c-0"
+      },
+      {
+        "threadId": "sw-111203b4",
+        "role": "agent-architect",
+        "status": "done",
+        "replyId": "post-0e6aa469-7"
+      },
+      {
+        "threadId": "sw-be087d61",
+        "role": "agent-reviewer",
+        "status": "done",
+        "replyId": "post-75a28ee3-a"
+      }
+    ],
+    "调用": [
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 31777,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 32819,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 46638,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 47003,
+        "状态": "ok"
+      }
+    ]
+  },
+  {
+    "运行": "result-4997d9be-7be0-4319-ab3c-2c21e01b2fab",
+    "起始时间UTC": "2026-11-29T17:18:03.567Z",
+    "结束时间UTC": "2026-11-29T17:19:27.745Z",
+    "方式": "只读分析",
+    "项目": "slash",
+    "基线": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+    "结果": "passed",
+    "派工来源": "post-bc426ecf-7",
+    "回复": "post-2a13014f-c",
+    "工作角色": [
+      {
+        "threadId": "sw-d5a9a1fa",
+        "role": "agent-engineer",
+        "status": "done",
+        "replyId": "post-d6026865-f"
+      },
+      {
+        "threadId": "sw-e1c26110",
+        "role": "agent-architect",
+        "status": "done",
+        "replyId": "post-a901b0a4-c"
+      },
+      {
+        "threadId": "sw-859d51e7",
+        "role": "agent-reviewer",
+        "status": "done",
+        "replyId": "post-d124774c-b"
+      }
+    ],
+    "调用": [
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 14518,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 31609,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 34248,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 40267,
+        "状态": "ok"
+      },
+      {
+        "实际模型": [
+          "opencode-go/deepseek-v4.1-flash"
+        ],
+        "耗时毫秒": 28682,
+        "状态": "ok"
+      }
+    ]
+  }
+]
