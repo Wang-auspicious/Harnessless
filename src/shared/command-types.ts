@@ -64,6 +64,12 @@ export interface DecisionLedgerItem {
   readonly chosenOptionId?: string;
   readonly rationale?: string;
   readonly docAnchor?: string;
+  readonly source?: {
+    readonly postId: string;
+    readonly choiceKey: string;
+    readonly channelId?: string;
+    readonly parentPostId?: string;
+  };
   readonly decidedBy?: string;
   readonly revision: number;
   readonly createdAt: string;

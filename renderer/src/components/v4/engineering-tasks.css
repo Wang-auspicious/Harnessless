@@ -1,0 +1,102 @@
+.engineering-task-body {
+  container: engineering-tasks / inline-size;
+}
+
+.engineering-task-board,
+.engineering-task-list {
+  display: grid;
+  gap: 14px;
+  align-items: start;
+}
+
+.engineering-task-board {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.engineering-task-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+}
+
+.engineering-task-card,
+.engineering-task-card :is(.suite-input, .suite-select) {
+  min-width: 0;
+}
+
+.engineering-task-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 12.8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.engineering-task-actions,
+.engineering-task-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.engineering-task-actions {
+  margin-top: 2px;
+}
+
+.task-status-select {
+  min-height: 32px;
+  min-width: 104px;
+  padding-inline: 8px;
+}
+
+.engineering-task-actions .task-status-select {
+  flex: 1 0 104px;
+}
+
+.task-status-select:focus-visible {
+  outline: 2px solid var(--cds-accent);
+  outline-offset: 2px;
+}
+
+.engineering-task-table {
+  overflow-x: auto;
+}
+
+.task-priority {
+  flex-shrink: 0;
+}
+
+.task-priority[data-priority='medium'] {
+  color: var(--task-priority-medium, #1d4ed8);
+  background: rgb(37 99 235 / 9%);
+  border-color: rgb(37 99 235 / 25%);
+}
+
+.task-priority[data-priority='high'] {
+  color: var(--task-priority-high, #92400e);
+  background: rgb(217 119 6 / 9%);
+  border-color: rgb(217 119 6 / 25%);
+}
+
+.task-priority[data-priority='urgent'] {
+  color: var(--task-priority-urgent, #991b1b);
+  background: rgb(220 38 38 / 9%);
+  border-color: rgb(220 38 38 / 25%);
+}
+
+:root[data-theme='dark'] .engineering-task-body {
+  --task-priority-medium: #a6c5ff;
+  --task-priority-high: #f5c17a;
+  --task-priority-urgent: #ffaaa5;
+}
+
+@container engineering-tasks (width < 760px) {
+  .engineering-task-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container engineering-tasks (width < 420px) {
+  .engineering-task-board {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

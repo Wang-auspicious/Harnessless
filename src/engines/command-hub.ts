@@ -152,6 +152,11 @@ export class UpstreamCommandHub {
   }
 
   private mapDecisionRow(row: SqlRow): DecisionLedgerItem {
+    const postId = optStr(row, 'source_post_id');
+    const choiceKey = optStr(row, 'choice_key');
+    const post = postId
+      ? this.findDecisionSource(str(row, 'session_id'), postId)
+      : undefined;
     return {
       id: str(row, 'id'),
       sessionId: str(row, 'session_id'),
@@ -164,11 +169,31 @@ export class UpstreamCommandHub {
       chosenOptionId: optStr(row, 'chosen_option_id'),
       rationale: optStr(row, 'rationale'),
       docAnchor: optStr(row, 'doc_anchor'),
+      source:
+        postId && choiceKey
+          ? {
+              postId,
+              choiceKey,
+              channelId: optStr(post ?? {}, 'channel_id'),
+              parentPostId: optStr(post ?? {}, 'parent_post_id'),
+            }
+          : undefined,
       decidedBy: optStr(row, 'decided_by'),
       revision: num(row, 'revision', 1),
       createdAt: str(row, 'created_at'),
       updatedAt: str(row, 'updated_at'),
     };
+  }
+
+  private findDecisionSource(
+    sessionId: string,
+    postId: string,
+  ): SqlRow | undefined {
+    return this.db
+      .prepare(
+        'SELECT channel_id, parent_post_id FROM v4_collab_posts WHERE session_id = ? AND id = ?',
+      )
+      .get(sessionId, postId);
   }
 
   listPackets(sessionId: string): readonly ChangePacketRecord[] {
@@ -687,12 +712,63 @@ export class UpstreamCommandHub {
             description: 'Optional Design Doc section anchor.',
             maxLength: 120,
           },
+          sourcePostId: {
+            type: 'string',
+            description: 'Original project post ID.',
+            maxLength: 120,
+          },
+          sourceChannelId: {
+            type: 'string',
+            description: 'Channel of the original post.',
+            maxLength: 120,
+          },
+          choiceKey: {
+            type: 'string',
+            description: 'Stable key for this choice on the original post.',
+            maxLength: 100,
+          },
         },
       },
       resolveTargetLockKey: (sessionId, args) =>
-        `decision:${typeof args['decisionId'] === 'string' ? args['decisionId'] : sessionId}`,
+        typeof args['sourcePostId'] === 'string' &&
+        typeof args['choiceKey'] === 'string'
+          ? `decision-source:${JSON.stringify([sessionId, args['sourcePostId'].trim(), args['choiceKey'].trim()])}`
+          : `decision:${typeof args['decisionId'] === 'string' ? args['decisionId'] : sessionId}`,
       execute: (args, ctx) => {
-        this.getPacketOrThrow(ctx.sessionId, String(args['packetId']));
+        const packet = this.getPacketOrThrow(
+          ctx.sessionId,
+          String(args['packetId']),
+        );
+        const sourcePostId =
+          typeof args['sourcePostId'] === 'string'
+            ? args['sourcePostId'].trim()
+            : '';
+        const choiceKey =
+          typeof args['choiceKey'] === 'string' ? args['choiceKey'].trim() : '';
+        if (
+          Boolean(sourcePostId) !== Boolean(choiceKey) ||
+          (args['sourceChannelId'] && !sourcePostId)
+        ) {
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            'A sourced decision requires a post and choice key.',
+            400,
+          );
+        }
+        if (sourcePostId) {
+          const source = this.findDecisionSource(ctx.sessionId, sourcePostId);
+          if (
+            !source ||
+            (args['sourceChannelId'] &&
+              source['channel_id'] !== args['sourceChannelId'])
+          ) {
+            throw new ForgeError(
+              'NOT_FOUND',
+              'The source post is unavailable in this session and channel.',
+              404,
+            );
+          }
+        }
         const rawOptions = args['options'] as unknown[];
         const options: DecisionOption[] = [];
         for (const item of rawOptions) {
@@ -711,10 +787,14 @@ export class UpstreamCommandHub {
             }
           }
         }
-        if (options.length < 2) {
+        if (
+          options.length < 2 ||
+          options.length > 4 ||
+          new Set(options.map(option => option.id)).size !== options.length
+        ) {
           throw new ForgeError(
             'VALIDATION_ERROR',
-            'Decision must include at least 2 valid options',
+            'Decision must include 2–4 distinct valid options',
             400,
           );
         }
@@ -726,6 +806,37 @@ export class UpstreamCommandHub {
             400,
           );
         }
+        if (sourcePostId) {
+          const existing = this.db
+            .prepare(
+              'SELECT * FROM v4_decision_items WHERE session_id = ? AND source_post_id = ? AND choice_key = ?',
+            )
+            .get(ctx.sessionId, sourcePostId, choiceKey);
+          if (existing) {
+            const item = this.mapDecisionRow(existing);
+            if (
+              item.packetId !== packet.id ||
+              item.question !== String(args['question']).trim() ||
+              item.reversibility !== args['reversibility'] ||
+              item.recommendedOptionId !== recId ||
+              JSON.stringify(item.options) !== JSON.stringify(options)
+            ) {
+              throw new ForgeError(
+                'VALIDATION_ERROR',
+                'This source choice already belongs to another decision.',
+                409,
+              );
+            }
+            return {output: item, newRevision: item.revision};
+          }
+          if (packet.stage === 'spec_frozen' || packet.stage === 'handoff') {
+            throw new ForgeError(
+              'GATE_FAILED',
+              'This change packet has already passed spec freeze.',
+              400,
+            );
+          }
+        }
         const decisionId =
           typeof args['decisionId'] === 'string' && args['decisionId'].trim()
             ? args['decisionId'].trim()
@@ -735,8 +846,8 @@ export class UpstreamCommandHub {
           .prepare(
             `INSERT INTO v4_decision_items
              (id, session_id, packet_id, question, options_json, recommended_option_id,
-              reversibility, status, doc_anchor, revision, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, 1, ?, ?)`,
+              reversibility, status, doc_anchor, source_post_id, choice_key, revision, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, 1, ?, ?)`,
           )
           .run(
             decisionId,
@@ -747,6 +858,8 @@ export class UpstreamCommandHub {
             recId,
             String(args['reversibility']),
             typeof args['docAnchor'] === 'string' ? args['docAnchor'] : null,
+            sourcePostId || null,
+            choiceKey || null,
             now,
             now,
           );
@@ -825,6 +938,21 @@ export class UpstreamCommandHub {
           );
         }
         if (nextStatus === 'decided') {
+          if (item.source && item.status !== 'open') {
+            throw new ForgeError(
+              'GATE_FAILED',
+              'This decision already has a result.',
+              409,
+              {commandErrorCode: 'CONFLICT_STALE_REVISION'},
+            );
+          }
+          if (item.source && typeof args['chosenOptionId'] !== 'string') {
+            throw new ForgeError(
+              'VALIDATION_ERROR',
+              'Choose a recorded option explicitly.',
+              400,
+            );
+          }
           const chosen =
             typeof args['chosenOptionId'] === 'string'
               ? args['chosenOptionId']

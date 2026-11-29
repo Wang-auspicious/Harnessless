@@ -10,6 +10,7 @@ import type {ForgePreloadBridge} from '../shared/api.ts';
 interface BridgeConfigPayload {
   readonly apiBaseUrl?: string;
   readonly sessionToken?: string;
+  readonly chatDraftScope?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
 }
 
@@ -20,6 +21,7 @@ const config = ipcRenderer.sendSync(
 const bridge: ForgePreloadBridge = {
   apiBaseUrl: config?.apiBaseUrl ?? '',
   sessionToken: config?.sessionToken ?? '',
+  chatDraftScope: config?.chatDraftScope,
   hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
   pickDirectory: () => ipcRenderer.invoke('forgeops:pick-directory'),
   openExternal: (url: string) =>

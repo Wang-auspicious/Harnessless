@@ -9,6 +9,7 @@ import type {
 import type {MissionStage} from '../shared/v3-types.ts';
 import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
 import type {ForgeStore} from '../store/database.ts';
+import {listOpenFormalDecisions} from './formal-decisions.ts';
 
 export const DEMO_WORKSPACES_DIR = 'demo-workspaces';
 const DEMO_FEDERATION_DIR = 'federation-hub';
@@ -249,20 +250,33 @@ export function workspaceProjectSummary(
         WHERE status = 'awaiting_human' AND session_id IN active AND NOT EXISTS (
           SELECT 1 FROM v4_command_approvals a WHERE a.approval_id = t.pending_approval_id AND a.status = 'pending')
       )
-      SELECT s.title AS project, i.summary, COUNT(*) OVER() AS total FROM items i
+      SELECT s.title AS project, i.summary, i.updated, COUNT(*) OVER() AS total FROM items i
       JOIN v4_master_sessions s ON s.id = i.session_id ORDER BY i.updated DESC LIMIT 12
     `,
       )
       .all(JSON.stringify(activeSessions));
-    const total = Number(rows[0]?.total ?? 0);
+    const decisions = listOpenFormalDecisions(store.db, activeSessions);
+    const total = Number(rows[0]?.total ?? 0) + decisions.length;
     text.push(
       '',
       isEn
         ? `Pending decisions: ${total}. Most recent first.`
         : `待确认事项共 ${total} 项，以下按最近更新时间排列。`,
     );
-    for (const row of rows)
-      text.push(`- ${row.project} · ${String(row.summary).slice(0, 360)}`);
+    const entries = [
+      ...rows.map(row => ({
+        project: String(row.project),
+        summary: String(row.summary),
+        updated: String(row.updated),
+      })),
+      ...decisions.map(item => ({
+        project: store.v4.getSessionOrThrow(item.sessionId).title,
+        summary: item.question,
+        updated: item.updatedAt,
+      })),
+    ].sort((left, right) => right.updated.localeCompare(left.updated));
+    for (const row of entries.slice(0, 12))
+      text.push(`- ${row.project} · ${row.summary.slice(0, 360)}`);
   }
   return {
     text: text.join('\n'),

@@ -17,6 +17,7 @@ import type {
 import type {
   BlackboardEntry,
   BlackboardScope,
+  BotCandidateReviewPage,
   DispatchSwarmThreadInput,
   SwarmSnapshot,
   SwarmThreadRecord,
@@ -718,6 +719,14 @@ export const v4Api = {
   }> => v4Fetch('/api/v4/privacy-masking', {method: 'PUT', body}),
 
   // Vercel-Board Channels, Threads, Reactions, Queues, Schedules & Co-Edited PRD
+  getChannelPostReceipt: (
+    sessionId: string,
+    requestId: string,
+  ): Promise<{readonly received: boolean}> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/post-receipts/${encodeURIComponent(requestId)}`,
+    ),
+
   postChannelMessage: (
     sessionId: string,
     body: {
@@ -1052,6 +1061,24 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/dispatch`,
       {method: 'POST', body},
     ),
+
+  getScopedCandidateReview: (
+    sessionId: string,
+    threadId: string,
+    page?: {
+      readonly commit?: string;
+      readonly file?: string;
+      readonly offset?: number;
+    },
+  ): Promise<BotCandidateReviewPage> => {
+    const params = new URLSearchParams();
+    if (page?.commit) params.set('commit', page.commit);
+    if (page?.file) params.set('file', page.file);
+    if (page?.offset !== undefined) params.set('offset', String(page.offset));
+    return v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/threads/${encodeURIComponent(threadId)}/candidate?${params}`,
+    );
+  },
 
   resumeSwarmThread: (
     sessionId: string,

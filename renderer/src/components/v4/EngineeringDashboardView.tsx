@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import type {
   DashboardMetricsSnapshot,
@@ -1003,6 +1004,7 @@ export function EngineeringDashboardView({
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <QuickChatToolbarSlot />
           <button
             type="button"
             className="cds-btn is-sm"

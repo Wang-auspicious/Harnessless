@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import type {
   MeetingDetailPayload,
@@ -378,7 +379,10 @@ export function EngineeringMeetingsView({
     minute: '2-digit',
   });
   return (
-    <section className="suite-page" data-testid="engineering-meetings-view">
+    <section
+      className="suite-page meeting-page"
+      data-testid="engineering-meetings-view"
+    >
       {/* Header */}
       <header className="suite-header">
         <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
@@ -400,6 +404,7 @@ export function EngineeringMeetingsView({
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <QuickChatToolbarSlot />
           <div style={{display: 'flex', gap: 4}}>
             <button
               type="button"
@@ -648,6 +653,9 @@ export function EngineeringMeetingsView({
                 <section
                   key={date.toDateString()}
                   className="meeting-calendar-day"
+                  aria-label={new Intl.DateTimeFormat(language, {
+                    dateStyle: 'full',
+                  }).format(date)}
                   data-today={date.toDateString() === new Date().toDateString()}
                 >
                   <span className="meeting-calendar-date">
@@ -656,21 +664,25 @@ export function EngineeringMeetingsView({
                       day: 'numeric',
                     }).format(date)}
                   </span>
-                  {items.map(meeting => (
-                    <button
-                      key={meeting.id}
-                      type="button"
-                      className="meeting-calendar-event"
-                      data-status={meeting.status}
-                      onClick={() => handleSelectMeeting(meeting.id)}
-                    >
-                      <strong>{meeting.title}</strong>
-                      <span>
-                        {timeLabel.format(new Date(meeting.scheduledStart))} –{' '}
-                        {timeLabel.format(new Date(meeting.scheduledEnd))}
-                      </span>
-                    </button>
-                  ))}
+                  {items.length ? (
+                    <div className="meeting-calendar-day-events">
+                      {items.map(meeting => (
+                        <button
+                          key={meeting.id}
+                          type="button"
+                          className="meeting-calendar-event"
+                          data-status={meeting.status}
+                          onClick={() => handleSelectMeeting(meeting.id)}
+                        >
+                          <strong>{meeting.title}</strong>
+                          <span>
+                            {timeLabel.format(new Date(meeting.scheduledStart))}{' '}
+                            – {timeLabel.format(new Date(meeting.scheduledEnd))}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
                 </section>
               ))}
             </div>
@@ -704,18 +716,11 @@ export function EngineeringMeetingsView({
           </div>
         </div>
       ) : (
-        <div
-          style={{
-            flex: 1,
-            minHeight: 0,
-            display: 'grid',
-            gridTemplateColumns: '264px minmax(0, 1fr) 290px',
-          }}
-        >
+        <div className="meeting-room-layout">
           {/* Left Meeting List */}
           <aside
+            className="meeting-room-list"
             style={{
-              borderRight: '1px solid var(--cds-hairline)',
               background: 'var(--cds-surface-0)',
               overflowY: 'auto',
               padding: 12,
@@ -738,78 +743,83 @@ export function EngineeringMeetingsView({
                 `All Engineering Meetings (${meetings.length})`,
               )}
             </div>
-            {meetings.map(m => {
-              const active = m.id === activeId;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => void handleSelectMeeting(m.id)}
-                  className="suite-card"
-                  style={{
-                    padding: '10px 11px',
-                    textAlign: 'left',
-                    cursor: 'pointer',
-                    borderColor: active
-                      ? 'var(--cds-accent)'
-                      : 'var(--cds-hairline)',
-                    background: active ? 'var(--cds-surface-1)' : 'transparent',
-                  }}
-                >
-                  <div
+            <div className="meeting-room-list-items">
+              {meetings.map(m => {
+                const active = m.id === activeId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => void handleSelectMeeting(m.id)}
+                    className="suite-card"
                     style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 6,
+                      padding: '10px 11px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      borderColor: active
+                        ? 'var(--cds-accent)'
+                        : 'var(--cds-hairline)',
+                      background: active
+                        ? 'var(--cds-surface-1)'
+                        : 'transparent',
                     }}
                   >
-                    <span
-                      className={`suite-pill ${m.status === 'live' ? 'is-ok' : ''}`}
-                      style={{fontSize: 10}}
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 6,
+                      }}
                     >
-                      {m.status === 'live' ? '● Live' : m.status}
-                    </span>
-                    <span
-                      style={{fontSize: 10.5, color: 'var(--cds-ink-muted)'}}
+                      <span
+                        className={`suite-pill ${m.status === 'live' ? 'is-ok' : ''}`}
+                        style={{fontSize: 10}}
+                      >
+                        {m.status === 'live' ? '● Live' : m.status}
+                      </span>
+                      <span
+                        style={{fontSize: 10.5, color: 'var(--cds-ink-muted)'}}
+                      >
+                        {kindLabel(m.kind, language)}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: 600,
+                        marginTop: 5,
+                        lineHeight: 1.35,
+                      }}
                     >
-                      {kindLabel(m.kind, language)}
-                    </span>
-                  </div>
-                  <div
-                    style={{
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      marginTop: 5,
-                      lineHeight: 1.35,
-                    }}
-                  >
-                    {m.title}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      marginTop: 7,
-                    }}
-                  >
-                    {m.participants.map(p => (
-                      <AgentBrandIcon
-                        key={p.id}
-                        kernelId={normalizeVendorBrand(p.vendorBrand)}
-                        theme={theme}
-                        size={14}
-                      />
-                    ))}
-                  </div>
-                </button>
-              );
-            })}
+                      {m.title}
+                    </div>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 5,
+                        marginTop: 7,
+                      }}
+                    >
+                      {m.participants.map(p => (
+                        <AgentBrandIcon
+                          key={p.id}
+                          kernelId={normalizeVendorBrand(p.vendorBrand)}
+                          theme={theme}
+                          size={14}
+                        />
+                      ))}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </aside>
 
           {/* Center Live Transcript & Controls */}
           <div
+            className="meeting-room-main"
             style={{
               display: 'flex',
               flexDirection: 'column',
@@ -1167,8 +1177,8 @@ export function EngineeringMeetingsView({
 
           {/* Right Roster & Agenda Sidebar */}
           <aside
+            className="meeting-room-roster"
             style={{
-              borderLeft: '1px solid var(--cds-hairline)',
               background: 'var(--cds-surface-0)',
               overflowY: 'auto',
               padding: 14,

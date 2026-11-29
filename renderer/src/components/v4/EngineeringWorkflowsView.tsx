@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useState, type ReactElement} from 'react';
 import type {
   AutomationRunRecord,
@@ -124,14 +125,17 @@ export function EngineeringWorkflowsView({
           </strong>
         </div>
 
-        <button
-          type="button"
-          className="cds-btn is-sm is-primary"
-          data-testid="workflows-new-btn"
-          onClick={() => setShowCreate(v => !v)}
-        >
-          + {t(language, '新建规则', 'New Workflow')}
-        </button>
+        <div className="suite-quick-actions">
+          <QuickChatToolbarSlot />
+          <button
+            type="button"
+            className="cds-btn is-sm is-primary"
+            data-testid="workflows-new-btn"
+            onClick={() => setShowCreate(v => !v)}
+          >
+            + {t(language, '新建规则', 'New Workflow')}
+          </button>
+        </div>
       </header>
 
       <div className="suite-subbar">

@@ -33,6 +33,7 @@ import type {
   V4SseEvent,
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
+import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
 
@@ -42,6 +43,7 @@ export interface BotThreadResult {
   readonly status: 'done' | 'failed';
   readonly content: string;
   readonly modelLabel: string;
+  readonly artifact?: VerifiedEngineeringEdit;
 }
 
 interface BotThreadExecution {
@@ -507,13 +509,16 @@ export class SwarmRuntime {
   private mapThreadRow(r: SqlRow): SwarmThreadRecord {
     const threadId = str(r, 'thread_id');
     const status = str(r, 'status') as SwarmThreadStatus;
+    const sourcePostId = nullableStr(r, 'source_post_id');
     const receipt =
-      status === 'failed' ? this.store.v4.getScopedEditReceipt(threadId) : null;
+      status === 'failed' || (status === 'done' && sourcePostId)
+        ? this.store.v4.getScopedEditReceipt(threadId)
+        : null;
     return {
       threadId,
       sessionId: str(r, 'session_id'),
       rootPostId: str(r, 'root_post_id'),
-      sourcePostId: nullableStr(r, 'source_post_id'),
+      sourcePostId,
       title: str(r, 'title'),
       phaseId: str(r, 'phase_id') as TaskPhaseId,
       colorToken: str(r, 'color_token') as MorandiTint,
@@ -521,7 +526,9 @@ export class SwarmRuntime {
       activeAgentId: str(r, 'active_agent_id'),
       subagents: parseJson<string[]>(str(r, 'subagents_json'), []),
       fileScope: parseJson<string[]>(str(r, 'file_scope_json'), []),
-      resumePaths: receipt?.edits.map(edit => edit.path),
+      resumePaths:
+        status === 'failed' ? receipt?.edits.map(edit => edit.path) : undefined,
+      scopedCandidateAvailable: status === 'done' && !!receipt,
       blackboardRev: num(r, 'blackboard_rev', 0),
       pendingApprovalId: nullableStr(r, 'pending_approval_id'),
       humanGatePrompt: nullableStr(r, 'human_gate_prompt'),
@@ -980,30 +987,40 @@ export class SwarmRuntime {
       this.releaseThreadLeases(thread.threadId);
     }
     const {status, modelLabel, content} = result;
+    const summary = content.slice(0, 400);
+    const finalThread = this.store.atomic(() => {
+      if (status === 'done' && execution.kind === 'write' && result.artifact) {
+        this.store.v4.completeScopedEditReceipt(
+          thread.threadId,
+          result.artifact,
+        );
+      }
+      this.updateThreadRecord(thread.threadId, {status, summary});
+      this.updateRootPost(thread.rootPostId, null, [
+        {
+          id: `att-sw-${thread.threadId}`,
+          kind: 'swarm_thread',
+          title: thread.title,
+          subtitle: summary,
+          swarmThreadId: thread.threadId,
+          swarmColor: thread.colorToken,
+          swarmPhase: thread.phaseId,
+          swarmStatus: status,
+          swarmFileScope: thread.fileScope,
+          swarmCandidateAvailable:
+            status === 'done' &&
+            execution.kind === 'write' &&
+            !!result.artifact,
+        },
+      ]);
+      return this.getThread(thread.threadId)!;
+    });
     this.collab.postAgentNotice(thread.sessionId, {
       ...child,
       modelLabel,
       content,
     });
-    const summary = content.slice(0, 400);
-    const finished = this.updateThreadRecord(thread.threadId, {
-      status,
-      summary,
-    });
-    this.updateRootPost(thread.rootPostId, null, [
-      {
-        id: `att-sw-${thread.threadId}`,
-        kind: 'swarm_thread',
-        title: thread.title,
-        subtitle: summary,
-        swarmThreadId: thread.threadId,
-        swarmColor: thread.colorToken,
-        swarmPhase: thread.phaseId,
-        swarmStatus: status,
-        swarmFileScope: thread.fileScope,
-      },
-    ]);
-    return finished;
+    return finalThread;
   }
 
   private async executeThreadSwarm(

@@ -7,6 +7,7 @@
  */
 
 import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import process from 'node:process';
@@ -221,6 +222,7 @@ async function bootstrapDesktop(): Promise<void> {
   const allowedFileUrl = pathToFileURL(htmlPath).href;
   const allowedDevOrigin = devUrl ? new URL(devUrl).origin : null;
   const useWinOverlay = process.platform === 'win32' && !isSmoke;
+  const chatDraftScopes = new WeakMap<Electron.WebContents, string>();
 
   ipcMain.on('forgeops:get-bridge-config', ev => {
     if (
@@ -230,9 +232,12 @@ async function bootstrapDesktop(): Promise<void> {
       ev.returnValue = null;
       return;
     }
+    const chatDraftScope = chatDraftScopes.get(ev.sender) ?? randomUUID();
+    chatDraftScopes.set(ev.sender, chatDraftScope);
     ev.returnValue = {
       apiBaseUrl: runtime.httpServer.apiBaseUrl,
       sessionToken: runtime.httpServer.sessionToken,
+      chatDraftScope,
       hasNativeTitlebarOverlay: useWinOverlay,
     };
   });
@@ -396,16 +401,9 @@ async function bootstrapDesktop(): Promise<void> {
     }
   });
 
-  // Block accidental browser reload shortcuts in production DirectUI mode.
   if (!devUrl) {
     mainWindow.webContents.on('before-input-event', (ev, input) => {
-      const key = input.key.toLowerCase();
-      if (
-        input.key === 'F5' ||
-        ((input.control || input.meta) && key === 'r')
-      ) {
-        ev.preventDefault();
-      }
+      if (input.key === 'F5') ev.preventDefault();
     });
   }
 

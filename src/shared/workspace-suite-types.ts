@@ -291,6 +291,7 @@ export type EngineeringTaskDispatchStatus =
 export interface VerifiedEngineeringEdit {
   readonly branch: string;
   readonly commitSha: string;
+  readonly treeSha?: string;
   readonly changedFiles: readonly string[];
   readonly verification: {
     readonly command: string;

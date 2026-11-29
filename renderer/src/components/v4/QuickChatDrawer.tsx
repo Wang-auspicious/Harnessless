@@ -4,6 +4,8 @@ import type {
   QuickChatAnswer,
   QuickChatScope,
 } from '../../../../src/shared/quick-chat.ts';
+import {MpMarkdown} from './MpMarkdown.tsx';
+import './quick-chat-drawer.css';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
@@ -31,7 +33,11 @@ export function QuickChatDrawer({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [answer, setAnswer] = useState<QuickChatAnswer | null>(null);
+  const [answer, setAnswer] = useState<{
+    question: string;
+    reply: QuickChatAnswer;
+  } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const submitting = useRef(false);
   const visible = open && scope !== null;
@@ -42,7 +48,10 @@ export function QuickChatDrawer({
 
   if (!scope) return null;
   const label = t(language, '快捷问答', 'Quick Chat');
-  const bottom = 24;
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
 
   async function send(source: QuickChatScope): Promise<void> {
     if (!draft.trim() || submitting.current) return;
@@ -52,7 +61,7 @@ export function QuickChatDrawer({
     setError('');
     try {
       const reply = await onAsk(source, submitted.trim());
-      setAnswer(reply);
+      setAnswer({question: submitted.trim(), reply});
       setDraft(current => (current === submitted ? '' : current));
     } catch (reason) {
       setError(
@@ -66,149 +75,143 @@ export function QuickChatDrawer({
     }
   }
 
-  if (!open) {
-    const trigger = (
+  const trigger =
+    triggerHost &&
+    createPortal(
       <button
-        className={triggerHost ? 'cds-btn is-sm' : 'cds-btn is-primary'}
+        ref={triggerRef}
+        className="cds-btn is-sm quick-chat-toolbar-button"
         data-testid="quick-chat-trigger"
-        style={
-          triggerHost
-            ? undefined
-            : {
-                position: 'fixed',
-                right: scope.page === 'twin' ? 'clamp(20px, 28vw, 386px)' : 20,
-                bottom,
-                borderRadius: 999,
-                zIndex: 55,
-              }
-        }
         type="button"
-        onClick={() => setOpen(true)}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? 'suite-quick-chat' : undefined}
+        onClick={() => (open ? close() : setOpen(true))}
       >
+        <CdsIcon name="Chat" size="xs" />
         {label}
-      </button>
+      </button>,
+      triggerHost,
     );
-    return triggerHost ? createPortal(trigger, triggerHost) : trigger;
-  }
 
   return (
-    <section
-      role="dialog"
-      aria-label={label}
-      data-testid="quick-chat-drawer"
-      className="cds-quick-chat-drawer"
-      style={{
-        position: 'fixed',
-        right: 20,
-        bottom,
-        width: 380,
-        maxWidth: 'calc(100vw - 32px)',
-        maxHeight: `calc(100vh - ${bottom + 24}px)`,
-        borderRadius: 14,
-        background: 'var(--cds-surface-1)',
-        border: '1px solid var(--cds-hairline)',
-        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.18)',
-        overflow: 'auto',
-        zIndex: 60,
-      }}
-    >
-      <header
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          gap: 8,
-          padding: '11px 14px',
-          borderBottom: '1px solid var(--cds-hairline)',
-        }}
-      >
-        <div>
-          <strong>{label}</strong>
-          <div data-testid="quick-chat-context">{sourceTitle}</div>
-        </div>
-        <button
-          type="button"
-          className="cds-quiet-action"
-          aria-label={t(language, '关闭快捷问答', 'Close quick chat')}
-          onClick={() => setOpen(false)}
-        >
-          <CdsIcon name="X" size="xs" />
-        </button>
-      </header>
-      <form
-        style={{padding: 12, display: 'grid', gap: 9}}
-        onSubmit={event => {
-          event.preventDefault();
-          void send(scope);
-        }}
-      >
-        <textarea
-          ref={input}
-          rows={3}
-          value={draft}
-          aria-label={t(language, '问题', 'Question')}
-          onChange={event => setDraft(event.currentTarget.value)}
+    <>
+      {trigger}
+      {open && (
+        <section
+          id="suite-quick-chat"
+          role="dialog"
+          aria-label={label}
+          data-testid="quick-chat-drawer"
+          className="cds-quick-chat-drawer"
           onKeyDown={event => {
-            if (event.key === 'Escape') setOpen(false);
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing &&
-              event.nativeEvent.keyCode !== 229
-            ) {
+            if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
               event.preventDefault();
-              void send(scope);
+              event.stopPropagation();
+              close();
             }
           }}
-          className="suite-textarea"
-          style={{width: '100%', resize: 'vertical'}}
-        />
-        {error ? (
-          <div role="alert" data-testid="quick-chat-error">
-            {error}
-          </div>
-        ) : null}
-        {busy ? (
-          <div role="status">
-            {t(language, '等待回复…', 'Waiting for reply…')}
-          </div>
-        ) : null}
-        {answer ? (
-          <div
-            data-testid="quick-chat-answer"
-            style={{display: 'grid', gap: 6}}
-          >
-            <div style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>
-              {answer.content}
-            </div>
-            <a
-              href={answer.href}
-              onClick={() => setOpen(false)}
-              data-testid="quick-chat-source"
+        >
+          <header className="quick-chat-heading">
+            <strong>{label}</strong>
+            <button
+              type="button"
+              className="cds-quiet-action"
+              aria-label={t(language, '关闭快捷问答', 'Close quick chat')}
+              onClick={close}
             >
-              {answer.title}
-            </a>
+              <CdsIcon name="X" size="xs" />
+            </button>
+          </header>
+          <div className="quick-chat-body">
+            {answer && (
+              <div
+                data-testid="quick-chat-answer"
+                className="quick-chat-exchange"
+              >
+                <p className="quick-chat-question">{answer.question}</p>
+                <MpMarkdown text={answer.reply.content} />
+                <a
+                  href={answer.reply.href}
+                  onClick={() => setOpen(false)}
+                  data-testid="quick-chat-source"
+                >
+                  {answer.reply.title}
+                </a>
+              </div>
+            )}
+            {busy && (
+              <div role="status">
+                {t(language, '等待回复…', 'Waiting for reply…')}
+              </div>
+            )}
           </div>
-        ) : null}
-        <div style={{display: 'flex', justifyContent: 'space-between', gap: 8}}>
-          <button
-            type="button"
-            className="cds-btn is-sm"
-            onClick={() => {
-              setOpen(false);
-              onOpenBot();
+          <form
+            className="quick-chat-compose"
+            onSubmit={event => {
+              event.preventDefault();
+              void send(scope);
             }}
           >
-            {t(language, '打开工程 Bot', 'Open workspace bot')}
-          </button>
-          <button
-            type="submit"
-            className="cds-btn is-sm is-primary"
-            disabled={busy || !draft.trim()}
-          >
-            {error ? t(language, '重试', 'Retry') : t(language, '发送', 'Send')}
-          </button>
-        </div>
-      </form>
-    </section>
+            <div
+              className="quick-chat-context"
+              data-testid="quick-chat-context"
+            >
+              {sourceTitle}
+            </div>
+            <textarea
+              ref={input}
+              rows={3}
+              value={draft}
+              aria-label={t(language, '问题', 'Question')}
+              placeholder={t(
+                language,
+                '问一个关于当前页面的问题…',
+                'Ask about this page…',
+              )}
+              onChange={event => setDraft(event.currentTarget.value)}
+              onKeyDown={event => {
+                if (
+                  event.key === 'Enter' &&
+                  !event.shiftKey &&
+                  !event.nativeEvent.isComposing &&
+                  event.nativeEvent.keyCode !== 229
+                ) {
+                  event.preventDefault();
+                  void send(scope);
+                }
+              }}
+              className="suite-textarea"
+            />
+            {error && (
+              <div role="alert" data-testid="quick-chat-error">
+                {error}
+              </div>
+            )}
+            <div className="quick-chat-controls">
+              <button
+                type="button"
+                className="cds-btn is-sm"
+                onClick={() => {
+                  setOpen(false);
+                  onOpenBot();
+                }}
+              >
+                {t(language, '打开工程 Bot', 'Open workspace bot')}
+              </button>
+              <button
+                type="submit"
+                className="cds-btn is-sm is-primary"
+                disabled={busy || !draft.trim()}
+              >
+                {error
+                  ? t(language, '重试', 'Retry')
+                  : t(language, '发送', 'Send')}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
+    </>
   );
 }

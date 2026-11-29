@@ -4153,6 +4153,12 @@ export class MasterAgentEngine {
     return this.store.v4.listHostedApps();
   }
 
+  getScopedCandidateReview(
+    ...args: Parameters<CoordinatorBot['getScopedCandidateReview']>
+  ) {
+    return this.bot.getScopedCandidateReview(...args);
+  }
+
   async controlHostedApp(
     appId: string,
     action: 'start' | 'stop' | 'restart' | 'fork_v2',

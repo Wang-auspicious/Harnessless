@@ -32,6 +32,7 @@ import type {MasterSession} from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {DEMO_WORKSPACES_DIR} from './workspace-project-summary.ts';
+import {listOpenFormalDecisions} from './formal-decisions.ts';
 
 function basenameShort(p: string): string {
   const parts = p.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -448,6 +449,10 @@ export class SuperAgentHub {
     let totalSubThreads = 0;
     let totalPassedCheckpoints = 0;
     let totalRollbacks = 0;
+    const formalDecisions = listOpenFormalDecisions(
+      this.db,
+      sessions.map(session => session.id),
+    );
 
     for (const session of sessions) {
       const twin = this.getTwinGraph(session.id, language);
@@ -462,6 +467,34 @@ export class SuperAgentHub {
       );
 
       let sessionNeeds = 0;
+      for (const fact of formalDecisions.filter(
+        item => item.sessionId === session.id,
+      )) {
+        const decision = this.master.commands.getDecision(session.id, fact.id);
+        if (!decision) continue;
+        const packet = this.master.commands.getPacket(
+          session.id,
+          decision.packetId,
+        );
+        sessionNeeds += 1;
+        needsYou.push({
+          id: `att:decision:${decision.id}`,
+          sessionId: session.id,
+          workflowTitle,
+          decision,
+          stage: 'person_answer',
+          impact: decision.reversibility,
+          title: packet?.title ?? (isEn ? 'Formal decision' : '正式待决事项'),
+          question: decision.question,
+          options: decision.options.map(option => ({
+            id: option.id,
+            label: option.label,
+          })),
+          recommendedOptionId: decision.recommendedOptionId,
+          sourceLabel: isEn ? 'Spec freeze decision' : '规格冻结待决定',
+          createdAt: decision.updatedAt,
+        });
+      }
 
       for (const th of swarm.threads) {
         if (th.status === 'awaiting_human') {

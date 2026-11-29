@@ -389,6 +389,8 @@ export function initV4Schema(db: DatabaseSync): void {
       chosen_option_id TEXT,
       rationale TEXT,
       doc_anchor TEXT,
+      source_post_id TEXT,
+      choice_key TEXT,
       decided_by TEXT,
       revision INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL,
@@ -532,6 +534,7 @@ export function initV4Schema(db: DatabaseSync): void {
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
       recipe_version INTEGER NOT NULL,
       receipt_json TEXT NOT NULL,
+      artifact_json TEXT,
       created_at TEXT NOT NULL
     );
   `);
@@ -555,5 +558,25 @@ export function initV4Schema(db: DatabaseSync): void {
       'ALTER TABLE v4_ship_reviews ADD COLUMN candidate_fingerprint TEXT',
     );
   }
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_scoped_edit_receipts)')
+      .all()
+      .some(column => column.name === 'artifact_json')
+  ) {
+    db.exec(
+      'ALTER TABLE v4_scoped_edit_receipts ADD COLUMN artifact_json TEXT',
+    );
+  }
+  const decisionColumns = db
+    .prepare('PRAGMA table_info(v4_decision_items)')
+    .all();
+  if (!decisionColumns.some(column => column.name === 'source_post_id'))
+    db.exec('ALTER TABLE v4_decision_items ADD COLUMN source_post_id TEXT');
+  if (!decisionColumns.some(column => column.name === 'choice_key'))
+    db.exec('ALTER TABLE v4_decision_items ADD COLUMN choice_key TEXT');
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_v4_decision_items_source_choice
+    ON v4_decision_items(session_id, source_post_id, choice_key)
+    WHERE source_post_id IS NOT NULL AND choice_key IS NOT NULL`);
   initWorkspaceSuiteSchema(db);
 }

@@ -55,12 +55,30 @@ export interface SwarmThreadRecord {
   readonly subagents: readonly string[];
   readonly fileScope: readonly string[];
   readonly resumePaths?: readonly string[];
+  readonly scopedCandidateAvailable?: boolean;
   readonly blackboardRev: number;
   readonly pendingApprovalId: string | null;
   readonly humanGatePrompt: string | null;
   readonly summary: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface BotCandidateReviewPage {
+  readonly threadId: string;
+  readonly sourcePostId: string;
+  readonly commitSha: string;
+  readonly parentSha: string;
+  readonly branch: string;
+  readonly verificationCommand: string;
+  readonly verificationCurrent: boolean;
+  readonly worktreeState: 'at_base' | 'contains_candidate' | 'different_head';
+  readonly changedFiles: readonly string[];
+  readonly file: string;
+  readonly offset: number;
+  readonly nextOffset: number | null;
+  readonly totalLength: number;
+  readonly patch: string;
 }
 
 export interface SwarmHandoffRecord {

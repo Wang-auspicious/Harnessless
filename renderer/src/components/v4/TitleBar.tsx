@@ -21,6 +21,7 @@ export type CenterWorkspaceTab =
     };
 
 export interface TitleBarProps {
+  readonly quickChatHost?: (element: HTMLSpanElement | null) => void;
   readonly sidebarCollapsed: boolean;
   readonly onToggleSidebar: () => void;
   readonly onOpenSearch: () => void;
@@ -51,6 +52,7 @@ export interface TitleBarProps {
 }
 
 export function TitleBar({
+  quickChatHost,
   sidebarCollapsed,
   onToggleSidebar,
   onOpenSearch,
@@ -450,6 +452,7 @@ export function TitleBar({
       </nav>
 
       <div className="hrd-titlebar-trailing">
+        <span ref={quickChatHost} className="suite-quick-chat-slot" />
         <button
           type="button"
           className="mp-toolbar-button"

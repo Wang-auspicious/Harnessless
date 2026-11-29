@@ -582,8 +582,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         });
       };
 
-      child.stdout?.on('data', (chunk: Buffer) => {
-        const text = chunk.toString('utf8');
+      child.stdout?.setEncoding('utf8').on('data', (text: string) => {
         stdout += text;
         if (options.onStdoutLine || options.onInteractiveStdoutLine) {
           stdoutRemainder += text;
@@ -595,8 +594,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         }
       });
 
-      child.stderr?.on('data', (chunk: Buffer) => {
-        const text = chunk.toString('utf8');
+      child.stderr?.setEncoding('utf8').on('data', (text: string) => {
         stderr += text;
         if (options.onStderrLine) {
           stderrRemainder += text;

@@ -51,7 +51,15 @@ import {
   isWorkspaceProjectQuery,
   parseBotDelegation,
 } from '../../../src/shared/bot-chat.ts';
-import type {PendingApprovalRecord} from '../../../src/shared/command-types.ts';
+import type {
+  DecisionLedgerItem,
+  PendingApprovalRecord,
+} from '../../../src/shared/command-types.ts';
+import {
+  FormalDecisionAnswer,
+  FormalDecisionCreate,
+  FormalDecisionList,
+} from '../components/v4/FormalDecision.tsx';
 import type {
   SwarmSnapshot,
   SwarmThreadRecord,
@@ -69,6 +77,7 @@ import {
   ChatDrafts,
   type ChannelSendIntent,
 } from '../components/v4/chat-drafts.ts';
+import {WorkspaceMain} from '../components/v4/QuickChatToolbarSlot.tsx';
 import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
 import {
   DEFAULT_PREFERENCES,
@@ -350,8 +359,12 @@ export function ForgeStudioApp({
     () => readSuiteRecordLink()?.page ?? readQuickChatPageLink() ?? 'chat',
   );
   const [suiteRecord, setSuiteRecord] = useState(readSuiteRecordLink);
-  const [whiteboardQuickHost, setWhiteboardQuickHost] =
-    useState<HTMLSpanElement | null>(null);
+  const [titleQuickHost, setTitleQuickHost] = useState<HTMLSpanElement | null>(
+    null,
+  );
+  const [pageQuickHost, setPageQuickHost] = useState<HTMLSpanElement | null>(
+    null,
+  );
   const [quickRecords, setQuickRecords] = useState<
     Partial<Record<QuickChatPage, QuickChatRecordSelection | null>>
   >({});
@@ -439,7 +452,43 @@ export function ForgeStudioApp({
   const selectionVersion = useRef(0);
   const detailRequest = useRef(0);
   const bootstrapRequest = useRef(0);
-  const [chatDrafts] = useState(() => new ChatDrafts());
+  const [chatDrafts] = useState(() => {
+    const scope = window.forgeops?.chatDraftScope;
+    if (scope) {
+      try {
+        return new ChatDrafts({
+          data: window.sessionStorage,
+          key: `forgeops.chat-drafts.${scope}`,
+        });
+      } catch {
+        // Continue editing if Chromium has disabled the window's storage.
+      }
+    }
+    return new ChatDrafts();
+  });
+  useEffect(() => {
+    window.addEventListener('pagehide', chatDrafts.flush);
+    const reload = (event: KeyboardEvent): void => {
+      if (
+        !window.forgeops?.chatDraftScope ||
+        event.isComposing ||
+        event.repeat ||
+        event.altKey ||
+        event.shiftKey ||
+        (!event.ctrlKey && !event.metaKey) ||
+        event.key.toLowerCase() !== 'r'
+      )
+        return;
+      event.preventDefault();
+      chatDrafts.flush();
+      window.location.reload();
+    };
+    window.addEventListener('keydown', reload, true);
+    return () => {
+      window.removeEventListener('pagehide', chatDrafts.flush);
+      window.removeEventListener('keydown', reload, true);
+    };
+  }, [chatDrafts]);
   const chatPending = useSyncExternalStore(chatDrafts.subscribeToPending, () =>
     chatDrafts.isPending(activeSessionId),
   );
@@ -463,6 +512,9 @@ export function ForgeStudioApp({
   );
   const [superagentOverview, setSuperagentOverview] =
     useState<SuperAgentOverviewPayload | null>(null);
+  const [focusedDecision, setFocusedDecision] =
+    useState<DecisionLedgerItem | null>(null);
+  const lastDecisionReplyFocus = useRef<string | null>(null);
   const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
@@ -721,14 +773,26 @@ export function ForgeStudioApp({
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       if (ov) setSuperagentOverview(ov);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
-        setActiveSessionId(
-          boot.activeSessionId ?? boot.sessions[0]?.id ?? null,
-        );
+        const lastChat = chatDrafts.getLocation();
+        if (
+          lastChat &&
+          (lastChat.sessionId === null ||
+            lastChat.sessionId === BOT_INBOX_SESSION_ID ||
+            boot.sessions.some(session => session.id === lastChat.sessionId))
+        ) {
+          setActiveSessionId(lastChat.sessionId);
+          setActiveChannel(lastChat.channel);
+          if (!window.location.hash) setActiveNav('chat');
+        } else {
+          setActiveSessionId(
+            boot.activeSessionId ?? boot.sessions[0]?.id ?? null,
+          );
+        }
       }
     } catch (err) {
       setErrorText(err instanceof Error ? err.message : String(err));
     }
-  }, [setActiveSessionId]);
+  }, [chatDrafts, setActiveSessionId]);
 
   const handleSeedParallelWorkflows = useCallback(async () => {
     setBusy(true);
@@ -1252,6 +1316,46 @@ export function ForgeStudioApp({
         c => c.id === activeChannel || c.slug === activeChannel,
       ) ?? detail?.channels?.[0]
     )?.slug ?? activeChannel;
+  const currentDraftBuffer = chatDrafts.forChannel(
+    activeSessionId,
+    draftChannel,
+  );
+
+  useEffect(() => {
+    if (!selectionVersion.current) return;
+    if (activeNav !== 'chat') {
+      chatDrafts.selectLocation(undefined);
+    } else if (
+      activeSessionId === null ||
+      detail?.session.id === activeSessionId
+    ) {
+      chatDrafts.selectLocation({
+        sessionId: activeSessionId,
+        channel: draftChannel,
+      });
+    }
+  }, [
+    draftChannel,
+    activeNav,
+    activeSessionId,
+    chatDrafts,
+    detail?.session.id,
+  ]);
+
+  useEffect(() => {
+    if (activeNav !== 'chat' || detail?.session.id !== activeSessionId) return;
+    for (const [requestId, sessionId] of currentDraftBuffer.restoredRequests) {
+      void v4Api
+        .getChannelPostReceipt(sessionId, requestId)
+        .then(({received}) => {
+          if (received) currentDraftBuffer.clearReceived(requestId);
+          else currentDraftBuffer.restoredRequests.delete(requestId);
+        })
+        .catch(() => {
+          // Leave the exact request available for the user's manual retry.
+        });
+    }
+  }, [activeNav, activeSessionId, currentDraftBuffer, detail?.session.id]);
 
   const enterCreatedConversation = (
     next: V4SessionDetail,
@@ -1714,13 +1818,19 @@ export function ForgeStudioApp({
         sessionId: sid,
         channelId: resolvedChannelId,
       };
+      chatDrafts.flush();
       const res = await v4Api.postChannelMessage(sid, {
         channelId: resolvedChannelId,
         requestId: input.intent.id,
         content: input.content,
         attachments: input.attachments,
       });
-      applySessionDetail(res.detail);
+      if (
+        applySessionDetail(res.detail) &&
+        res.triggeredCommand === 'delegate-edit'
+      ) {
+        await loadSessionDetail(sid);
+      }
       if (res.deliveryState === 'unconfirmed') {
         owner.update(draft => ({
           ...draft,
@@ -2173,6 +2283,48 @@ export function ForgeStudioApp({
     );
   };
 
+  const handleOpenFormalDecision = (item: SuperAgentAttentionItem): void => {
+    const decision = item.decision;
+    if (!decision) return;
+    lastDecisionReplyFocus.current = null;
+    setFocusedDecision(decision);
+    setActiveCenterTabId(`sess-${decision.sessionId}`);
+    setActiveNav('chat');
+    setActiveSessionId(decision.sessionId);
+    const {source} = decision;
+    if (source?.channelId) {
+      setActiveChannel(source.channelId);
+      if (source.parentPostId)
+        openInspectorTab('thread', {threadId: source.parentPostId});
+    }
+    pushHistory({
+      nav: 'chat',
+      sessionId: decision.sessionId,
+      chatAnchor: source?.channelId
+        ? {
+            postId: source.parentPostId ?? source.postId,
+            channelId: source.channelId,
+          }
+        : undefined,
+    });
+  };
+
+  useEffect(() => {
+    const source = focusedDecision?.source;
+    if (
+      focusedDecision?.sessionId !== detail?.session.id ||
+      !source?.parentPostId ||
+      lastDecisionReplyFocus.current === source.postId
+    )
+      return;
+    const post = document.querySelector<HTMLElement>(
+      `[data-testid="${CSS.escape(`collab-post-${source.postId}`)}"]`,
+    );
+    if (!post) return;
+    lastDecisionReplyFocus.current = source.postId;
+    post.scrollIntoView({block: 'nearest'});
+  }, [detail, focusedDecision, inspectorOpen]);
+
   const handleNewSession = (): void => {
     setActiveNav('chat');
     setActiveSessionId(null);
@@ -2455,6 +2607,7 @@ export function ForgeStudioApp({
       data-testid="sdlc-studio-v4-root"
     >
       <TitleBar
+        quickChatHost={setTitleQuickHost}
         sidebarCollapsed={sidebarCollapsed}
         onToggleSidebar={() => setSidebarCollapsed(prev => !prev)}
         onOpenSearch={() => setSearchOpen(prev => !prev)}
@@ -2553,7 +2706,46 @@ export function ForgeStudioApp({
         onSeedParallel={handleSeedParallelWorkflows}
       />
 
-      <main className="mpw-center-col">
+      <WorkspaceMain setQuickChatHost={setPageQuickHost}>
+        {activeNav === 'chat' &&
+        detail &&
+        detail.session.id !== BOT_INBOX_SESSION_ID &&
+        activeSessionId !== focusedDecision?.sessionId ? (
+          <FormalDecisionCreate
+            key={detail.session.id}
+            sessionId={detail.session.id}
+            posts={detail.posts ?? []}
+            language={language}
+            onChange={loadBootstrap}
+          />
+        ) : null}
+        {activeNav === 'chat' && activeSessionId ? (
+          focusedDecision?.sessionId === activeSessionId ? (
+            <FormalDecisionAnswer
+              key={focusedDecision.id}
+              initial={focusedDecision}
+              language={language}
+              onClose={() => setFocusedDecision(null)}
+              onChange={async updated => {
+                setFocusedDecision(current =>
+                  current?.id === updated.id ? updated : current,
+                );
+                await loadBootstrap();
+              }}
+            />
+          ) : (
+            <FormalDecisionList
+              language={language}
+              onOpen={handleOpenFormalDecision}
+              items={(superagentOverview?.needsYou ?? []).filter(
+                item =>
+                  item.decision &&
+                  (activeSessionId === BOT_INBOX_SESSION_ID ||
+                    item.sessionId === activeSessionId),
+              )}
+            />
+          )
+        ) : null}
         <Suspense fallback={null}>
           {openTabs.map(tab =>
             tab.kind === 'terminal' ? (
@@ -2575,7 +2767,7 @@ export function ForgeStudioApp({
           {activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
             'chat' ? (
             <MasterChatPane
-              draftBuffer={chatDrafts.forChannel(activeSessionId, draftChannel)}
+              draftBuffer={currentDraftBuffer}
               session={detail?.session ?? null}
               specRevision={detail?.specIR.revision ?? 0}
               messages={detail?.messages ?? []}
@@ -2703,6 +2895,7 @@ export function ForgeStudioApp({
                   optId === 'reject' ? 'reject' : 'approve',
                 )
               }
+              onOpenFormalDecision={handleOpenFormalDecision}
               onFocusInChat={sid => {
                 setActiveNav('chat');
                 setActiveCenterTabId(`sess-${sid}`);
@@ -2778,7 +2971,6 @@ export function ForgeStudioApp({
                 suiteRecord?.page === 'whiteboards' ? suiteRecord.id : undefined
               }
               onQuickChatRecordChange={quickSelection.whiteboards}
-              onQuickChatHostChange={setWhiteboardQuickHost}
               onOpenEntity={(boardId, page, id) =>
                 openSuiteRecord(page, id, {
                   nav: 'whiteboards',
@@ -2922,10 +3114,10 @@ export function ForgeStudioApp({
             />
           )}
         </Suspense>
-      </main>
+      </WorkspaceMain>
 
       <QuickChatDrawer
-        triggerHost={activeNav === 'whiteboards' ? whiteboardQuickHost : null}
+        triggerHost={pageQuickHost ?? titleQuickHost}
         scope={
           isQuickChatPage(activeNav)
             ? {page: activeNav, recordId: quickRecords[activeNav]?.id}

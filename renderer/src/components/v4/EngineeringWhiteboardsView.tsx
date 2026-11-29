@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {TwinWorkflowGraph} from '../../../../src/shared/twin-checkpoint-types.ts';
 import type {
@@ -33,7 +34,6 @@ export interface EngineeringWhiteboardsViewProps {
   readonly twinGraph: TwinWorkflowGraph | null;
   readonly boardId?: string;
   readonly onQuickChatRecordChange?: (board: WhiteboardRecord | null) => void;
-  readonly onQuickChatHostChange?: (node: HTMLSpanElement | null) => void;
   readonly onOpenEntity?: (
     boardId: string,
     page: WhiteboardSourcePage,
@@ -126,7 +126,6 @@ export function EngineeringWhiteboardsView({
   twinGraph,
   boardId,
   onQuickChatRecordChange,
-  onQuickChatHostChange,
   onOpenEntity,
   onBackToChat,
 }: EngineeringWhiteboardsViewProps): ReactElement {
@@ -424,9 +423,7 @@ export function EngineeringWhiteboardsView({
             {activeBoard?.title ??
               t(language, '工程白板库', 'Engineering Whiteboards')}
           </h1>
-          {onQuickChatHostChange && (
-            <span ref={onQuickChatHostChange} className="wb-quick-ask-slot" />
-          )}
+          <QuickChatToolbarSlot className="wb-quick-ask-slot" />
         </div>
         {activeBoard && (
           <div className="wb-heading-actions">

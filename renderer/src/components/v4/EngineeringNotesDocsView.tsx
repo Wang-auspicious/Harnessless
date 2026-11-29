@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import type {
   NoteKind,
@@ -167,6 +168,7 @@ export function EngineeringNotesDocsView({
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <QuickChatToolbarSlot />
           <input
             type="search"
             className="suite-input"

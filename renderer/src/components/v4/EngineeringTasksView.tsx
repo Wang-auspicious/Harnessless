@@ -1,6 +1,8 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -25,6 +27,7 @@ import {
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './engineering-tasks.css';
 
 export interface EngineeringTasksViewProps {
   readonly onQuickChatRecordChange?: (
@@ -42,10 +45,10 @@ const STATUS_COLS: readonly {
   readonly zh: string;
   readonly en: string;
 }[] = [
-  {id: 'open', zh: '待办 Open', en: 'Open'},
-  {id: 'blocked', zh: '阻塞 Blocked', en: 'Blocked'},
-  {id: 'in_review', zh: '评审中 In Review', en: 'In Review'},
-  {id: 'done', zh: '已完成 Done', en: 'Done'},
+  {id: 'open', zh: '待办', en: 'Open'},
+  {id: 'blocked', zh: '阻塞', en: 'Blocked'},
+  {id: 'in_review', zh: '评审中', en: 'In Review'},
+  {id: 'done', zh: '已完成', en: 'Done'},
 ];
 
 const VENDOR_ASSIGNEES: readonly {
@@ -60,12 +63,13 @@ const VENDOR_ASSIGNEES: readonly {
   {vendor: 'opencode', name: 'OpenCode Steward'},
 ];
 
-function priorityPill(p: EngineeringTaskPriority): string {
-  if (p === 'urgent') return 'suite-pill is-danger';
-  if (p === 'high') return 'suite-pill is-warn';
-  if (p === 'medium') return 'suite-pill is-info';
-  return 'suite-pill';
-}
+const PRIORITY_LABELS = {
+  urgent: ['紧急', 'Urgent'],
+  high: ['高', 'High'],
+  medium: ['中', 'Medium'],
+  low: ['低', 'Low'],
+} satisfies Record<EngineeringTaskPriority, readonly [string, string]>;
+const PRIORITIES = Object.keys(PRIORITY_LABELS) as EngineeringTaskPriority[];
 
 const DISPATCH_LABELS = {
   idle: ['', ''],
@@ -117,6 +121,18 @@ export function EngineeringTasksView({
     useState<EngineeringTaskPriority>('high');
   const [newVendor, setNewVendor] = useState<VendorBrandId>('codex');
   const activeRequests = useRef(new Set<string>());
+  const statusFocus = useRef<HTMLSelectElement | null>(null);
+  useLayoutEffect(() => {
+    const previous = statusFocus.current;
+    statusFocus.current = null;
+    if (
+      previous &&
+      !previous.isConnected &&
+      document.activeElement === document.body
+    ) {
+      document.getElementById(previous.id)?.focus();
+    }
+  }, [tasks]);
   const [drafts, setDrafts] = useState<
     Record<string, {sessionId: string; paths: string}>
   >({});
@@ -187,8 +203,12 @@ export function EngineeringTasksView({
   const handleStatusChange = async (
     taskId: string,
     status: EngineeringTaskStatus,
+    control: HTMLSelectElement,
   ): Promise<void> => {
     const res = await updateTask(taskId, {status});
+    if (document.activeElement === control) {
+      statusFocus.current = control;
+    }
     setTasks(prev => prev.map(tk => (tk.id === taskId ? res.task : tk)));
   };
 
@@ -297,6 +317,39 @@ export function EngineeringTasksView({
       task.linkedEntityLabel || task.repoLabel
     );
 
+  const renderStatus = (task: EngineeringTaskRecord): ReactElement => (
+    <select
+      id={`engineering-task-status-${task.id}`}
+      className="suite-select task-status-select"
+      aria-label={t(
+        language,
+        `更改「${task.title}」的状态`,
+        `Change status for ${task.title}`,
+      )}
+      data-testid={`task-status-${task.id}`}
+      value={task.status}
+      onChange={event =>
+        void handleStatusChange(
+          task.id,
+          event.target.value as EngineeringTaskStatus,
+          event.currentTarget,
+        )
+      }
+    >
+      {STATUS_COLS.map(({id, zh, en}) => (
+        <option key={id} value={id}>
+          {t(language, zh, en)}
+        </option>
+      ))}
+    </select>
+  );
+
+  const renderPriority = (priority: EngineeringTaskPriority): ReactElement => (
+    <span className="suite-pill task-priority" data-priority={priority}>
+      {t(language, ...PRIORITY_LABELS[priority])}
+    </span>
+  );
+
   const renderTaskCard = (tk: EngineeringTaskRecord): ReactElement => {
     const draft = getDraft(tk);
     const project = projects.find(
@@ -307,7 +360,7 @@ export function EngineeringTasksView({
     return (
       <div
         key={tk.id}
-        className="suite-card"
+        className="suite-card engineering-task-card"
         data-testid={`task-card-${tk.id}`}
         style={{
           padding: '12px 13px',
@@ -324,10 +377,8 @@ export function EngineeringTasksView({
             gap: 8,
           }}
         >
-          <div style={{fontSize: 12.8, fontWeight: 600, lineHeight: 1.35}}>
-            {tk.title}
-          </div>
-          <span className={priorityPill(tk.priority)}>{tk.priority}</span>
+          <div className="engineering-task-title">{tk.title}</div>
+          {renderPriority(tk.priority)}
         </div>
 
         {tk.description ? (
@@ -500,34 +551,9 @@ export function EngineeringTasksView({
           </div>
         )}
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6,
-            marginTop: 2,
-          }}
-        >
-          <select
-            className="suite-select"
-            value={tk.status}
-            onChange={e =>
-              void handleStatusChange(
-                tk.id,
-                e.target.value as EngineeringTaskStatus,
-              )
-            }
-            style={{height: 26, padding: '0 6px', fontSize: 11}}
-          >
-            {STATUS_COLS.map(c => (
-              <option key={c.id} value={c.id}>
-                {language === 'zh-CN' ? c.zh : c.en}
-              </option>
-            ))}
-          </select>
-
-          <div style={{display: 'flex', gap: 5}}>
+        <div className="engineering-task-actions">
+          {renderStatus(tk)}
+          <div className="engineering-task-buttons">
             {!verified && (
               <button
                 type="button"
@@ -545,6 +571,11 @@ export function EngineeringTasksView({
             <button
               type="button"
               className="cds-btn is-sm"
+              aria-label={t(
+                language,
+                `删除「${tk.title}」`,
+                `Delete ${tk.title}`,
+              )}
               style={{height: 26, padding: '0 7px', fontSize: 11}}
               disabled={active}
               onClick={() => void handleDelete(tk.id)}
@@ -575,6 +606,7 @@ export function EngineeringTasksView({
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <QuickChatToolbarSlot />
           <div style={{display: 'flex', gap: 3}}>
             {(
               [
@@ -673,18 +705,21 @@ export function EngineeringTasksView({
           />
           <select
             className="suite-select"
+            aria-label={t(language, '优先级', 'Priority')}
             value={newPriority}
             onChange={e =>
               setNewPriority(e.target.value as EngineeringTaskPriority)
             }
           >
-            <option value="urgent">Urgent</option>
-            <option value="high">High</option>
-            <option value="medium">Medium</option>
-            <option value="low">Low</option>
+            {PRIORITIES.map(priority => (
+              <option key={priority} value={priority}>
+                {t(language, ...PRIORITY_LABELS[priority])}
+              </option>
+            ))}
           </select>
           <select
             className="suite-select"
+            aria-label={t(language, '负责模型', 'Assigned agent')}
             value={newVendor}
             onChange={e => setNewVendor(e.target.value as VendorBrandId)}
           >
@@ -713,7 +748,7 @@ export function EngineeringTasksView({
         </form>
       ) : null}
 
-      <div className="suite-body">
+      <div className="suite-body engineering-task-body">
         {selectedTaskId ? (
           <div style={{display: 'grid', gap: 12, maxWidth: 560}}>
             <button
@@ -732,14 +767,7 @@ export function EngineeringTasksView({
               .map(renderTaskCard)}
           </div>
         ) : viewMode === 'kanban' ? (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-              gap: 14,
-              alignItems: 'start',
-            }}
-          >
+          <div className="engineering-task-board">
             {STATUS_COLS.map(col => {
               const colTasks = filtered.filter(tk => tk.status === col.id);
               return (
@@ -766,7 +794,7 @@ export function EngineeringTasksView({
             })}
           </div>
         ) : viewMode === 'table' ? (
-          <div className="suite-card" style={{overflow: 'hidden'}}>
+          <div className="suite-card engineering-task-table">
             <table className="suite-table">
               <thead>
                 <tr>
@@ -800,30 +828,8 @@ export function EngineeringTasksView({
                         </div>
                       ) : null}
                     </td>
-                    <td>
-                      <select
-                        className="suite-select"
-                        value={tk.status}
-                        onChange={e =>
-                          void handleStatusChange(
-                            tk.id,
-                            e.target.value as EngineeringTaskStatus,
-                          )
-                        }
-                        style={{height: 26, fontSize: 11.5}}
-                      >
-                        {STATUS_COLS.map(c => (
-                          <option key={c.id} value={c.id}>
-                            {language === 'zh-CN' ? c.zh : c.en}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <span className={priorityPill(tk.priority)}>
-                        {tk.priority}
-                      </span>
-                    </td>
+                    <td>{renderStatus(tk)}</td>
+                    <td>{renderPriority(tk.priority)}</td>
                     <td>
                       <span
                         style={{
@@ -858,13 +864,7 @@ export function EngineeringTasksView({
             </table>
           </div>
         ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-              gap: 12,
-            }}
-          >
+          <div className="engineering-task-list">
             {filtered.map(renderTaskCard)}
           </div>
         )}

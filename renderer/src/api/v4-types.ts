@@ -764,6 +764,7 @@ export interface PostAttachment {
     'queued' | 'running' | 'awaiting_human' | 'done' | 'failed';
   readonly swarmFileScope?: readonly string[];
   readonly swarmGatePrompt?: string;
+  readonly swarmCandidateAvailable?: boolean;
   readonly workspaceProject?: WorkspaceProjectReference;
 }
 

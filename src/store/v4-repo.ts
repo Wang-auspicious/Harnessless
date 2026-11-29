@@ -7,6 +7,7 @@
 import {randomUUID} from 'node:crypto';
 import {ForgeError} from '../shared/errors.ts';
 import type {ScopedEditReceipt} from '../shared/scoped-edit-receipt.ts';
+import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
 import type {
   ArtifactPin,
   ArtifactPinStatus,
@@ -227,6 +228,53 @@ function mapHostedApp(row: SqlRow): HostedAppCard {
 }
 
 export class V4Repository {
+  completeScopedEditReceipt(
+    threadId: string,
+    artifact: VerifiedEngineeringEdit,
+  ): void {
+    const result = this.ctx.db
+      .prepare(
+        'UPDATE v4_scoped_edit_receipts SET artifact_json = ? WHERE thread_id = ? AND artifact_json IS NULL',
+      )
+      .run(JSON.stringify(artifact), threadId);
+    if (result.changes !== 1) {
+      throw new ForgeError(
+        'INTERNAL_ERROR',
+        'Cannot record verified artifact without an open proposal receipt',
+        500,
+      );
+    }
+  }
+
+  getScopedEditArtifact(threadId: string): VerifiedEngineeringEdit | undefined {
+    const row = this.ctx.db
+      .prepare(
+        'SELECT artifact_json FROM v4_scoped_edit_receipts WHERE thread_id = ?',
+      )
+      .get(threadId);
+    if (typeof row?.artifact_json !== 'string') return undefined;
+    const artifact = parseJson<VerifiedEngineeringEdit | null>(
+      row.artifact_json,
+      null,
+    );
+    if (
+      !artifact ||
+      typeof artifact.branch !== 'string' ||
+      typeof artifact.commitSha !== 'string' ||
+      typeof artifact.treeSha !== 'string' ||
+      !Array.isArray(artifact.changedFiles) ||
+      !artifact.changedFiles.every(path => typeof path === 'string') ||
+      artifact.verification?.exitCode !== 0 ||
+      typeof artifact.verification.command !== 'string'
+    )
+      throw new ForgeError(
+        'NOT_FOUND',
+        'The verified artifact receipt is invalid',
+        404,
+      );
+    return artifact;
+  }
+
   recordScopedEditReceipt(receipt: ScopedEditReceipt): void {
     this.ctx.db
       .prepare(

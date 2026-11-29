@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {
   useEffect,
   useLayoutEffect,
@@ -54,6 +55,7 @@ export interface EngineeringInboxViewProps {
     optionId: string,
   ) => Promise<void>;
   readonly onFocusInChat: (sessionId: string) => void;
+  readonly onOpenFormalDecision?: (item: SuperAgentAttentionItem) => void;
   readonly onOpenRecord: (
     page: InboxPage,
     id: string,
@@ -132,6 +134,7 @@ export function EngineeringInboxView({
   busy,
   onResolveSuperagent,
   onFocusInChat,
+  onOpenFormalDecision,
   onOpenRecord,
   onBackToChat,
   inboxItemId,
@@ -297,6 +300,7 @@ export function EngineeringInboxView({
           {t(language, '主对话', 'Agents')}
         </button>
         <h1>{t(language, '研发收件箱', 'Engineering Inbox')}</h1>
+        <QuickChatToolbarSlot />
       </header>
       <div className="suite-subbar eng-inbox-toolbar">
         <div
@@ -428,31 +432,46 @@ export function EngineeringInboxView({
                     <button
                       type="button"
                       className="cds-btn is-sm"
-                      onClick={() => onFocusInChat(item.sessionId)}
+                      data-testid={
+                        item.decision
+                          ? `formal-decision-open-${item.decision.id}`
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (item.decision && onOpenFormalDecision)
+                          onOpenFormalDecision(item);
+                        else onFocusInChat(item.sessionId);
+                      }}
                     >
                       {item.workflowTitle}{' '}
                       <CdsIcon name="ArrowRight" size="xs" />
                     </button>
-                    {item.options.map(option => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        disabled={busy || pending}
-                        className={
-                          'cds-btn is-sm' +
-                          (option.id === item.recommendedOptionId
-                            ? ' is-primary'
-                            : '')
-                        }
-                        onClick={() =>
-                          void runAction(() =>
-                            onResolveSuperagent(item, option.id),
-                          )
-                        }
-                      >
-                        {option.label}
-                      </button>
-                    ))}
+                    {item.decision ? (
+                      <span>
+                        {item.options.map(option => option.label).join(' / ')}
+                      </span>
+                    ) : (
+                      item.options.map(option => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={busy || pending}
+                          className={
+                            'cds-btn is-sm' +
+                            (option.id === item.recommendedOptionId
+                              ? ' is-primary'
+                              : '')
+                          }
+                          onClick={() =>
+                            void runAction(() =>
+                              onResolveSuperagent(item, option.id),
+                            )
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))
+                    )}
                   </div>
                 </li>
               ))}

@@ -1,0 +1,105 @@
+.suite-quick-chat-slot:empty {
+  display: none;
+}
+.suite-quick-chat-slot {
+  display: inline-flex;
+  flex: none;
+  -webkit-app-region: no-drag;
+}
+.suite-quick-actions,
+.quick-chat-controls,
+.quick-chat-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.eng-inbox-header .suite-quick-chat-slot {
+  margin-inline-start: auto;
+}
+.suite-header:has(.suite-quick-chat-slot) {
+  flex-wrap: wrap;
+}
+.suite-header > div:has(> .suite-quick-chat-slot) {
+  flex-wrap: wrap;
+}
+.quick-chat-toolbar-button {
+  white-space: nowrap;
+}
+.cds-quick-chat-drawer {
+  grid-area: 2 / 3;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  width: clamp(310px, 28vw, 430px);
+  min-height: 0;
+  overflow: hidden;
+  margin: 0 8px 8px 0;
+  border: 1px solid var(--cds-hairline);
+  border-radius: 10px;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink);
+}
+.quick-chat-heading,
+.quick-chat-controls {
+  justify-content: space-between;
+}
+.quick-chat-heading {
+  min-height: 44px;
+  padding: 4px 14px;
+  border-bottom: 1px solid var(--cds-hairline);
+}
+.quick-chat-heading button {
+  width: 30px;
+  height: 30px;
+}
+.quick-chat-body {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.quick-chat-exchange {
+  display: grid;
+  gap: 12px;
+}
+.quick-chat-question {
+  justify-self: end;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--mp-selected);
+  white-space: pre-wrap;
+}
+.quick-chat-compose {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--cds-hairline);
+}
+.quick-chat-context {
+  color: var(--mp-text-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.quick-chat-compose .suite-textarea {
+  width: 100%;
+  resize: vertical;
+  max-height: 28vh;
+}
+.quick-chat-compose [role='alert'] {
+  max-height: 16vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1080px) {
+  .cds-quick-chat-drawer {
+    grid-area: auto;
+    position: absolute;
+    inset: var(--mp-window-bar) 8px 32px auto;
+    z-index: 60;
+    width: min(360px, calc(100vw - 24px));
+    margin: 0;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  }
+}

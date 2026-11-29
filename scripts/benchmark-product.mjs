@@ -37,6 +37,7 @@ const {values} = parseArgs({
     'verify-timeout-seconds': {type: 'string'},
     'npm-offline': {type: 'boolean'},
     'export-reply': {type: 'boolean'},
+    'natural-input': {type: 'boolean'},
   },
 });
 
@@ -50,6 +51,7 @@ if (values.help) {
   --output-dir 输出目录     新一轮数据保存在该目录的独立子目录下。
   --resume 已有运行目录      复用该轮的工作区、数据库与会话，再发送一条消息。
   --scope 文件A,文件B        edit 所允许的相对文件路径，最多 4 个。
+  --natural-input            在 edit 模式原样发送普通需求，--scope 仅用来独立核对产物范围。
   --verify-command 命令      新建 edit 空仓时必填，也可覆盖已有仓的自动探测。
   --npm-offline              缺少 npm 依赖时从本机缓存准备依赖，并重试原验证命令一次。
   --base-commit SHA         仅用于续跑。将隔离仓切至已产生的候选提交。
@@ -113,6 +115,14 @@ async function run() {
     throw new RunError('--npm-offline 仅用于限定文件的修改。');
   }
   if (
+    values['natural-input'] &&
+    (values.mode !== 'edit' || values['npm-offline'] || values['resume-failed'])
+  ) {
+    throw new RunError(
+      '原样派工只用于普通 edit 需求，不能通过参数添加离线准备或失败续修指令。',
+    );
+  }
+  if (
     values['resume-failed'] &&
     (values.mode !== 'edit' ||
       !values.resume ||
@@ -146,7 +156,7 @@ async function run() {
   }
   const input = (await readFile(resolve(values.input), 'utf8')).trim();
   let content = input;
-  if (values.mode === 'edit') {
+  if (values.mode === 'edit' && !values['natural-input']) {
     const offline = values['npm-offline'] ? '--npm-offline ' : '';
     const continuation = values['resume-failed']
       ? `--resume-failed ${values['resume-failed']} `
@@ -161,7 +171,8 @@ async function run() {
   if (
     !input ||
     content.length > 8000 ||
-    (values.mode === 'chat' && /^\s*(?:@coordinator\s+)?\//i.test(input))
+    ((values.mode === 'chat' || values['natural-input']) &&
+      /^\s*(?:@coordinator\s+)?\//i.test(input))
   ) {
     throw new RunError(
       '需求文件须为非空文本，发送内容不得超过 8000 字符。对话模式只接受普通消息。',
@@ -218,6 +229,7 @@ async function run() {
     ...(values.mode === 'edit'
       ? {
           fileScope: scope,
+          ...(values['natural-input'] ? {inputRoute: '原始自然语言'} : {}),
           retryWithOfflineNpm: values['npm-offline'] === true,
           previousThreadId: values['resume-failed'] ?? null,
         }
@@ -362,16 +374,25 @@ async function run() {
         commit,
         files: (
           await git(repo, [
+            '-c',
+            'core.quotepath=false',
             'diff-tree',
             '--no-commit-id',
             '--name-only',
             '-r',
+            '-z',
             commit,
           ])
         )
-          .split(/\r?\n/)
+          .split('\0')
           .filter(Boolean),
       };
+      if (
+        !report.artifact.files.length ||
+        report.artifact.files.some(file => !scope.includes(file))
+      ) {
+        throw new RunError('实际 Git 改动与要求核验的文件范围不符。');
+      }
     }
     const calls = readBenchmarkModelEvidence();
     let expectedCalls = 1;

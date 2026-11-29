@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
-import {realpathSync} from 'node:fs';
-import {join, relative} from 'node:path';
+import {lstatSync, realpathSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
+import {basename, join, relative, toNamespacedPath} from 'node:path';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 
@@ -11,7 +12,12 @@ export class TaskGitCandidate {
     this.runner = runner;
   }
 
-  async git(cwd: string, args: readonly string[], stdinText?: string) {
+  async git(
+    cwd: string,
+    args: readonly string[],
+    stdinText?: string,
+    timeoutMs = 30_000,
+  ) {
     const result = await this.runner.run({
       executable: 'git',
       args: [
@@ -24,7 +30,7 @@ export class TaskGitCandidate {
       cwd,
       stdinText,
       extraEnv: {LC_ALL: 'C'},
-      timeoutMs: 30_000,
+      timeoutMs,
     });
     if (result.exitCode !== 0 || result.timedOut) {
       throw new ForgeError(
@@ -65,8 +71,10 @@ export class TaskGitCandidate {
     tree: string,
     run: (checkout: string) => Promise<T>,
   ): Promise<{result: T; inputsChanged: boolean}> {
-    const checkout = join(worktreesRoot, `verify-${randomUUID()}`);
+    const storage = realpathSync(worktreesRoot);
+    const checkout = join(storage, `verify-${randomUUID()}`);
     await this.checkout(repo, checkout, base);
+    const identity = lstatSync(checkout, {bigint: true});
     try {
       await this.git(checkout, ['read-tree', '--reset', '-u', tree]);
       const result = await run(checkout);
@@ -76,8 +84,67 @@ export class TaskGitCandidate {
         (await this.git(checkout, ['diff', '--name-only', '-z'])).length > 0;
       return {result, inputsChanged};
     } finally {
-      // Only this invocation creates and owns this detached build directory.
-      await this.git(repo, ['worktree', 'remove', '--force', checkout]);
+      await this.removeVerificationCheckout(repo, storage, checkout, identity);
+    }
+  }
+
+  private async removeVerificationCheckout(
+    repo: string,
+    storage: string,
+    checkout: string,
+    identity: {readonly dev: bigint; readonly ino: bigint},
+  ): Promise<void> {
+    try {
+      if (process.platform === 'win32') {
+        const entry = lstatSync(checkout, {
+          bigint: true,
+          throwIfNoEntry: false,
+        });
+        if (entry) {
+          if (
+            !entry.isDirectory() ||
+            entry.dev !== identity.dev ||
+            entry.ino !== identity.ino ||
+            relative(storage, realpathSync(checkout)) !== basename(checkout)
+          ) {
+            throw new Error('临时目录身份已变更');
+          }
+          // pnpm junction forests can outgrow Git for Windows' recursive removal.
+          // Node unlinks junctions and uses extended paths for the owned directory.
+          await rm(toNamespacedPath(checkout), {
+            recursive: true,
+            maxRetries: 5,
+            retryDelay: 200,
+          });
+        }
+      }
+      await this.git(
+        repo,
+        [
+          '-c',
+          'core.longpaths=true',
+          'worktree',
+          'remove',
+          '--force',
+          checkout,
+        ],
+        undefined,
+        300_000,
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      const category = /filename too long|ENAMETOOLONG/i.test(detail)
+        ? '文件路径过长'
+        : /permission denied|access is denied|in use|EBUSY|EPERM/i.test(detail)
+          ? '文件被占用或访问受限'
+          : detail.includes('临时目录身份已变更')
+            ? '临时目录身份已变更'
+            : '文件或 Git 登记尚未清理';
+      throw new ForgeError(
+        'GATE_FAILED',
+        `隔离验证目录清理失败（${category}）。`,
+        422,
+      );
     }
   }
 

@@ -1307,6 +1307,19 @@ export async function handleV4Route(
   // =========================================================================
   // Vercel-Board Channels, Threads, Unread Queue, Schedules & Live Co-Edited PRD
   // =========================================================================
+  const collabReceiptMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/post-receipts\/([a-z0-9][a-z0-9_-]{7,79})$/i.exec(
+      path,
+    );
+  if (method === 'GET' && collabReceiptMatch) {
+    helpers.sendJson(res, 200, {
+      received: master.collab.hasChannelPostReceipt(
+        decodeURIComponent(collabReceiptMatch[1]!),
+        collabReceiptMatch[2]!,
+      ),
+    });
+    return true;
+  }
   const collabPostsMatch = /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts$/.exec(
     path,
   );
@@ -1960,6 +1973,33 @@ export async function handleV4Route(
       threads,
       snapshot: master.swarm.getSnapshot(sessionId),
     });
+    return true;
+  }
+
+  const scopedCandidateMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/candidate$/.exec(
+      path,
+    );
+  if (method === 'GET' && scopedCandidateMatch) {
+    const sessionId = decodeURIComponent(scopedCandidateMatch[1]!);
+    const threadId = decodeURIComponent(scopedCandidateMatch[2]!);
+    const rawOffset = url.searchParams.get('offset') ?? '0';
+    if (!/^\d{1,7}$/.test(rawOffset)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid candidate diff offset',
+        400,
+      );
+    }
+    helpers.sendJson(
+      res,
+      200,
+      await master.getScopedCandidateReview(sessionId, threadId, {
+        requestedCommit: url.searchParams.get('commit') ?? undefined,
+        requestedFile: url.searchParams.get('file') ?? undefined,
+        offset: Number(rawOffset),
+      }),
+    );
     return true;
   }
 

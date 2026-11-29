@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useState, type ReactElement} from 'react';
 import type {
   MemoryKind,
@@ -116,6 +117,7 @@ export function EngineeringMemoryView({
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <QuickChatToolbarSlot />
           <input
             type="search"
             className="suite-input"

@@ -3,8 +3,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -12,6 +14,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {withOfflineNpmPreparation} from '../src/engines/scoped-npm-preparation.ts';
 import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
+import {observeScopedFiles} from '../src/engines/scoped-file-observer.ts';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
 
 test('隔离验收从指定子目录准备依赖，构建产物不进入候选提交', async () => {
@@ -24,6 +27,7 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
     mkdirSync(repo);
     mkdirSync(checkouts);
     await git.git(repo, ['init', '-b', 'main']);
+    await git.git(repo, ['config', 'core.longpaths', 'false']);
     const command =
       'npm --prefix "web ui" run build && npm --prefix=docs run build';
     for (const project of ['web ui', 'docs']) {
@@ -58,6 +62,9 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
     writeFileSync(join(repo, 'source.txt'), '实际候选');
     await git.git(repo, ['add', 'source.txt']);
     const tree = (await git.git(repo, ['write-tree'])).trim();
+    const sharedCache = join(root, 'shared-cache');
+    mkdirSync(sharedCache);
+    writeFileSync(join(sharedCache, 'preserve.txt'), '保留外部依赖缓存');
     const logs: string[] = [];
     const check = await git.verifyTree(repo, checkouts, base, tree, checkout =>
       withOfflineNpmPreparation({
@@ -69,6 +76,19 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
         verify: async () => {
           const result = await runner.runCommandString(command, checkout);
           assert.equal(result.exitCode, 0, result.stderr);
+          const assets = join(
+            checkout,
+            'web ui',
+            'dist',
+            ...Array(8).fill('ordinary-generated-component-assets'),
+          );
+          mkdirSync(assets, {recursive: true});
+          writeFileSync(join(assets, 'metadata.json'), '{}');
+          symlinkSync(
+            sharedCache,
+            join(assets, 'shared'),
+            process.platform === 'win32' ? 'junction' : 'dir',
+          );
           for (const folder of ['web ui', 'docs']) {
             assert.equal(
               readFileSync(join(checkout, folder, 'dist/index.txt'), 'utf8'),
@@ -97,6 +117,11 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
     );
     assert.equal(changed.inputsChanged, true);
     assert.equal(readFileSync(join(repo, 'source.txt'), 'utf8'), '实际候选');
+    assert.deepEqual(readdirSync(checkouts), []);
+    assert.equal(
+      readFileSync(join(sharedCache, 'preserve.txt'), 'utf8'),
+      '保留外部依赖缓存',
+    );
     assert.equal((await git.git(repo, ['write-tree'])).trim(), tree);
     assert.equal(
       (await git.git(repo, ['worktree', 'list', '--porcelain'])).match(
@@ -104,6 +129,32 @@ test('隔离验收从指定子目录准备依赖，构建产物不进入候选�
       )?.length,
       1,
     );
+  } finally {
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('包内构建输出可改变目录时间戳，授权源码写回仍会被识别', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-source-observer-'));
+  const pkg = join(root, 'packages', 'ui');
+  const source = join(pkg, 'src', 'component.ts');
+  const paths = ['packages/ui/src/component.ts'];
+  try {
+    mkdirSync(join(pkg, 'src'), {recursive: true});
+    writeFileSync(source, '初始值');
+    const build = await observeScopedFiles(root, paths, async () => {
+      mkdirSync(join(pkg, 'node_modules', 'renderer'), {recursive: true});
+      writeFileSync(
+        join(pkg, 'node_modules', 'renderer', 'index.js'),
+        'module.exports = {};',
+      );
+    });
+    assert.equal(build.touched, false);
+    const rewrite = await observeScopedFiles(root, paths, async () => {
+      writeFileSync(source, '临时更改');
+      writeFileSync(source, '初始值');
+    });
+    assert.equal(rewrite.touched, true);
   } finally {
     rmSync(root, {recursive: true, force: true});
   }

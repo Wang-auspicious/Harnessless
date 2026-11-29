@@ -132,6 +132,7 @@ export interface SuperAgentAttentionItem {
   readonly threadId?: string;
   readonly approvalId?: string;
   readonly nodeId?: string;
+  readonly decision?: import('./command-types.ts').DecisionLedgerItem;
   readonly stage: AttentionStage;
   readonly impact: AttentionImpact;
   readonly title: string;

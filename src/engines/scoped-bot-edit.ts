@@ -4,12 +4,9 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  watch,
   writeFileSync,
-  type FSWatcher,
 } from 'node:fs';
-import {dirname, join, resolve} from 'node:path';
-import {setImmediate as flushEvents} from 'node:timers/promises';
+import {dirname, resolve} from 'node:path';
 import type {
   IGitWorktreeManager,
   ProcessRunResult,
@@ -25,6 +22,7 @@ import {
   benchmarkTimeoutMs,
 } from './benchmark-model-lock.ts';
 import {withOfflineNpmPreparation} from './scoped-npm-preparation.ts';
+import {observeScopedFiles} from './scoped-file-observer.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 
 export type ScopedBotEditResult =
@@ -509,50 +507,11 @@ export async function executeScopedBotEdit(input: {
     if (!verificationStillCurrent()) {
       throw new Error('The registered verification command changed');
     }
-    const directories = new Map<string, Set<string>>();
-    for (const authorized of paths) {
-      let directory = checkout;
-      for (const part of authorized.split('/')) {
-        const names = directories.get(directory) ?? new Set<string>();
-        names.add(process.platform === 'win32' ? part.toLowerCase() : part);
-        directories.set(directory, names);
-        directory = join(directory, part);
-        if (!lstatSync(directory, {throwIfNoEntry: false})?.isDirectory())
-          break;
-      }
-    }
-    const monitors: FSWatcher[] = [];
-    try {
-      for (const [directory, names] of directories) {
-        const monitor = watch(
-          directory,
-          {persistent: false},
-          (_event, name) => {
-            if (
-              !name ||
-              names.has(
-                process.platform === 'win32' ? name.toLowerCase() : name,
-              )
-            ) {
-              verifyTouchedFiles = true;
-            }
-          },
-        );
-        monitor.on('error', () => {
-          verifyTouchedFiles = true;
-        });
-        monitors.push(monitor);
-      }
-      const result = await runner.runCommandString(
-        verifyCommand,
-        checkout,
-        timeoutMs,
-      );
-      await flushEvents();
-      return result;
-    } finally {
-      for (const monitor of monitors) monitor.close();
-    }
+    const observed = await observeScopedFiles(checkout, paths, () =>
+      runner.runCommandString(verifyCommand, checkout, timeoutMs),
+    );
+    verifyTouchedFiles ||= observed.touched;
+    return observed.result;
   };
   const verify = async (prepareDependencies: boolean) => {
     const checked = await git.verifyTree(
@@ -561,7 +520,15 @@ export async function executeScopedBotEdit(input: {
       baseCommit,
       verifiedTree,
       async checkout => {
-        if (!prepareDependencies) return runCommand(checkout);
+        if (!prepareDependencies) {
+          const result = await runCommand(checkout);
+          const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
+          record(
+            `Repository command finished (${outcome}).`,
+            `仓库命令已结束（${outcome}）。`,
+          );
+          return result;
+        }
         return withOfflineNpmPreparation({
           worktree: checkout,
           verifyCommand,
@@ -597,7 +564,17 @@ export async function executeScopedBotEdit(input: {
     );
   };
   if (!verificationStillCurrent()) return staleVerification();
-  let verification = await verify(false);
+  let verification: ProcessRunResult;
+  try {
+    verification = await verify(false);
+  } catch (error) {
+    if (!verificationStillCurrent()) return staleVerification();
+    const detail = error instanceof Error ? error.message : String(error);
+    return failure(
+      `Isolated candidate verification did not finish: ${detail.slice(0, 600)}`,
+      `隔离候选验证未能完成：${detail.slice(0, 600)} 原提案可从本线程续修。`,
+    );
+  }
   if (verifyTouchedFiles || !(await verifiedCandidateIntact())) {
     return failure(
       `Verification changed the candidate on ${worktree.branchName}; no checkpoint was created.`,
@@ -661,6 +638,7 @@ export async function executeScopedBotEdit(input: {
     artifact: {
       branch: worktree.branchName,
       commitSha,
+      treeSha: verifiedTree,
       changedFiles: staged,
       verification: {
         command: verifyCommand,

@@ -1,3 +1,4 @@
+import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useState, type ReactElement} from 'react';
 import type {
   MessageThreadDetail,
@@ -136,13 +137,16 @@ export function EngineeringMessagesView({
           </strong>
         </div>
 
-        <button
-          type="button"
-          className="cds-btn is-sm is-primary"
-          onClick={() => setShowNew(v => !v)}
-        >
-          + {t(language, '新建讨论线程', 'New Thread')}
-        </button>
+        <div className="suite-quick-actions">
+          <QuickChatToolbarSlot />
+          <button
+            type="button"
+            className="cds-btn is-sm is-primary"
+            onClick={() => setShowNew(v => !v)}
+          >
+            + {t(language, '新建讨论线程', 'New Thread')}
+          </button>
+        </div>
       </header>
 
       {showNew ? (

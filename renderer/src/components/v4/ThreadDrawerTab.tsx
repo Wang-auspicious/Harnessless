@@ -5,6 +5,7 @@ import type {
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
+import {BotCandidateReview} from './BotCandidateReview.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
@@ -295,6 +296,16 @@ export function ThreadDrawerTab({
         }}
         data-testid="v4-thread-replay-list"
       >
+        {rootPost.authorKind === 'agent' &&
+          swarmAtt?.swarmCandidateAvailable &&
+          swarmAtt.swarmThreadId && (
+            <BotCandidateReview
+              key={swarmAtt.swarmThreadId}
+              sessionId={rootPost.sessionId}
+              threadId={swarmAtt.swarmThreadId}
+              language={language}
+            />
+          )}
         {meetingAtt ? (
           <div className="sd-meeting-replay-banner">
             <div className="sd-meeting-replay-head">

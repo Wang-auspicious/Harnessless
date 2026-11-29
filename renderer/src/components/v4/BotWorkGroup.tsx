@@ -2,6 +2,7 @@ import type {ReactElement} from 'react';
 import type {SwarmThreadRecord} from '../../../../src/shared/swarm-types.ts';
 import type {CollabPostRecord, PostAttachment} from '../../api/v4-types.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {BotCandidateReview} from './BotCandidateReview.tsx';
 import {
   BotProjectReferences,
   type OpenProjectReference,
@@ -151,6 +152,13 @@ export function BotWorkGroup({
                 onLaunchNativeTerminal={onLaunchNativeTerminal}
                 onResumeThread={onResumeThread}
               />
+              {thread.scopedCandidateAvailable && (
+                <BotCandidateReview
+                  sessionId={thread.sessionId}
+                  threadId={thread.threadId}
+                  language={language}
+                />
+              )}
               {thread.status === 'failed' && !!thread.resumePaths?.length && (
                 <button
                   type="button"

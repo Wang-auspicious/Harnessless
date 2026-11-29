@@ -559,7 +559,7 @@ export function MasterChatPane({
           typeof update === 'function' ? update(current.text) : update;
         return text === current.text
           ? current
-          : {...current, text, intent: undefined};
+          : {...current, text, intent: undefined, recoveryLimited: undefined};
       });
     },
     [setComposerDraft],
@@ -572,7 +572,12 @@ export function MasterChatPane({
         typeof update === 'function' ? update(current.attachments) : update;
       return attachments === current.attachments
         ? current
-        : {...current, attachments, intent: undefined};
+        : {
+            ...current,
+            attachments,
+            intent: undefined,
+            recoveryLimited: undefined,
+          };
     });
   };
   const submittingDrafts = useRef(
@@ -1358,6 +1363,13 @@ export function MasterChatPane({
         ? undefined
         : (intent ?? {id: crypto.randomUUID()}),
     };
+    const slashUsesTurn = SLASH_COMMANDS.some(
+      command =>
+        command.route === 'turn' &&
+        command.turnAction &&
+        (trimmed.toLowerCase() === command.cmd ||
+          trimmed.toLowerCase().startsWith(`${command.cmd} `)),
+    );
     submittingDrafts.current.add(draftBuffer);
     inputRef.current?.focus({preventScroll: true});
     setComposerDraft(current => ({
@@ -1365,6 +1377,7 @@ export function MasterChatPane({
       text: '',
       attachments: submitComments ? current.attachments : [],
       intent: undefined,
+      sending: submitComments || slashUsesTurn ? undefined : submitted,
     }));
     setActivePopup(null);
     let sent = false;
@@ -1386,16 +1399,19 @@ export function MasterChatPane({
       }
     } finally {
       submittingDrafts.current.delete(draftBuffer);
-      if (!sent) {
+      if (sent) {
+        setComposerDraft(current => ({...current, sending: undefined}));
+      } else {
         sentDrafts.current.delete(draftBuffer);
         setComposerDraft(current => {
+          const rest = {...current, sending: undefined};
           if (!submitted.text && submitted.attachments.length === 0)
-            return current;
+            return rest;
           if (!current.text && current.attachments.length === 0) {
-            return {...current, ...submitted};
+            return {...rest, ...submitted};
           }
           return {
-            ...current,
+            ...rest,
             previousDrafts: [...current.previousDrafts, submitted],
           };
         });
@@ -1586,6 +1602,15 @@ export function MasterChatPane({
       onDrop={handleDrop}
     >
       <div className="mpw-composer-stack">
+        {composerDraft.recoveryLimited ? (
+          <div className="mp-pending-comments-bar" role="status">
+            {t(
+              language,
+              '刷新恢复空间不足或不可用。每个窗口最多保存 1 MiB 草稿。部分内容和附件仅保留在当前页面。',
+              'Reload recovery storage is full or unavailable. Each window can save up to 1 MiB of drafts. Some content and attachments are kept only on this page.',
+            )}
+          </div>
+        ) : null}
         {previousDrafts.length > 0 ? (
           <div className="mp-pending-comments-bar">
             <button
@@ -1598,6 +1623,7 @@ export function MasterChatPane({
                   if (!previous) return current;
                   const {text, attachments, intent} = current;
                   return {
+                    ...current,
                     ...previous,
                     previousDrafts:
                       text || attachments.length > 0

@@ -114,6 +114,14 @@ function sanitizeRefSegment(raw: string): string {
   );
 }
 
+export function worktreeBranchName(
+  changeCode: string,
+  changeId?: string,
+): string {
+  const suffix = changeId ? `-${sanitizeRefSegment(changeId).slice(-6)}` : '';
+  return `forgeops/${sanitizeRefSegment(changeCode)}${suffix}`;
+}
+
 function countFileLinesStreamed(filePath: string): {
   readonly isBinary: boolean;
   readonly lineCount: number;
@@ -432,7 +440,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         : '';
       const dirName = `${cleanRepo}-${cleanChange}${idSuffix}`;
       const worktreePath = this.resolveInside(input.worktreesRoot, dirName);
-      const branchName = `forgeops/${cleanChange}${idSuffix}`;
+      const branchName = worktreeBranchName(input.changeCode, input.changeId);
 
       await this.runGit(input.repoPath, ['worktree', 'prune']);
 

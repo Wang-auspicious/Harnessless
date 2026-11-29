@@ -28,6 +28,7 @@ import {
   workspaceProjectSummary,
 } from './workspace-project-summary.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
+import {readScopedBotCandidate} from './scoped-bot-candidate.ts';
 import {
   executeScopedBotEdit,
   validFileScope,
@@ -215,6 +216,7 @@ export class CoordinatorBot {
         ...artifact.changedFiles,
       ],
       cwd: repo.localPath,
+      extraEnv: {GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1'},
       timeoutMs: 10_000,
     });
     if (result.exitCode !== 0 || result.timedOut) {
@@ -225,6 +227,25 @@ export class CoordinatorBot {
       );
     }
     return result.stdout;
+  }
+
+  getScopedCandidateReview(
+    sessionId: string,
+    threadId: string,
+    page: {
+      readonly requestedCommit?: string;
+      readonly requestedFile?: string;
+      readonly offset: number;
+    },
+  ) {
+    return readScopedBotCandidate({
+      ...page,
+      sessionId,
+      thread: this.options.swarm.getThread(threadId),
+      store: this.options.store,
+      runner: this.options.runner,
+      readPatch: (repo, artifact) => this.readTaskPatch(repo, artifact),
+    });
   }
 
   async delegate(input: {
