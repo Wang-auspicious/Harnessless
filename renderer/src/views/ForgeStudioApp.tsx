@@ -2111,6 +2111,7 @@ export function ForgeStudioApp({
             pins={detail?.pins ?? []}
             diffs={detail?.diffs ?? []}
             kernels={kernels}
+            detectedClis={detectedClis}
             gateway={gateway}
             recentSessions={sessions}
             unreadQueue={detail?.unreadQueue ?? []}

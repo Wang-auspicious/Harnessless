@@ -1,13 +1,16 @@
 /**
- * Official Local CLI Auto-Discovery & Direct Native Invocation Engine.
+ * Magpie-Inspired Zero-Config Local CLI & Model Discovery + Direct Native Invocation.
  *
- * Strictly invokes user-installed official CLI binaries (`agy`, `codex`, `pi`,
- * `claude`, `gemini`, `cursor`, `opencode`, `kimi`, `hermes`) using each CLI's
- * own local login session. Zero reverse-proxying, zero OAuth token extraction.
+ * Strictly inspects local CLI config/cache metadata (read-only, zero credential
+ * extraction or logging) and invokes user-installed official CLI binaries (`pi`,
+ * `codex`, `agy`, `claude`, `opencode`, `gemini`, `cursor`, `kimi`, `hermes`)
+ * using each CLI's own local login session. Zero reverse-proxying, zero stale
+ * hardcoded model names.
  */
 
-import {spawn, spawnSync} from 'node:child_process';
+import {execFile, spawn, spawnSync} from 'node:child_process';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
+import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -26,6 +29,14 @@ export interface DiscoveredCliModel {
   readonly id: string;
   readonly label: string;
   readonly provider?: string;
+  readonly source?: string;
+  readonly contextK?: number;
+  readonly maxOutK?: number;
+  readonly reasoning?: boolean;
+  readonly images?: boolean;
+  readonly reachable?: boolean;
+  readonly authReady?: boolean;
+  readonly isUserDefault?: boolean;
 }
 
 export interface DiscoveredLocalCli {
@@ -33,6 +44,7 @@ export interface DiscoveredLocalCli {
   readonly label: string;
   readonly command: string;
   readonly available: boolean;
+  readonly authReady: boolean;
   readonly resolvedPath: string | null;
   readonly directNodeEntry: string | null;
   readonly version: string | null;
@@ -47,6 +59,14 @@ export interface DiscoveredLocalCli {
 export interface LocalCliRegistrySnapshot {
   readonly scannedAt: string;
   readonly clis: readonly DiscoveredLocalCli[];
+  readonly recommendedCliId: LocalCliId | null;
+  readonly recommendedModel: string | null;
+}
+
+export interface CliToolTraceItem {
+  readonly toolName: string;
+  readonly summary: string;
+  readonly ok: boolean;
 }
 
 export interface LocalCliInvokeRequest {
@@ -56,6 +76,8 @@ export interface LocalCliInvokeRequest {
   readonly userPrompt: string;
   readonly cwd?: string;
   readonly timeoutMs?: number;
+  readonly enableTools?: boolean;
+  readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
 }
 
 export interface LocalCliInvokeResult {
@@ -63,6 +85,8 @@ export interface LocalCliInvokeResult {
   readonly cliId: LocalCliId;
   readonly model: string;
   readonly text: string;
+  readonly thinking?: string;
+  readonly toolTraces?: readonly CliToolTraceItem[];
   readonly stderr: string;
   readonly durationMs: number;
   readonly exitCode: number | null;
@@ -79,8 +103,6 @@ interface CliDefinition {
   readonly id: LocalCliId;
   readonly label: string;
   readonly command: string;
-  readonly defaultModel: string;
-  readonly fastModel: string;
   readonly supportsInteractivePty: boolean;
   readonly supportsHeadlessPrint: boolean;
   readonly authNote: string;
@@ -90,61 +112,84 @@ interface CliDefinition {
 
 const CLI_DEFINITIONS: readonly CliDefinition[] = [
   {
-    id: 'agy',
-    label: 'Antigravity (agy)',
-    command: 'agy',
-    defaultModel: 'gemini-4-hydrogen-medium',
-    fastModel: 'gemini-4-hydrogen-low',
-    supportsInteractivePty: true,
-    supportsHeadlessPrint: true,
-    authNote: 'Uses native Antigravity CLI login (official binary, no proxy)',
-    extraWindowsPaths: () => [
-      join(process.env['LOCALAPPDATA'] ?? '', 'agy', 'bin', 'agy.exe'),
-    ],
-  },
-  {
-    id: 'codex',
-    label: 'Codex CLI',
-    command: 'codex',
-    defaultModel: 'gpt-5.6-terra',
-    fastModel: 'gpt-5.6-terra',
-    supportsInteractivePty: true,
-    supportsHeadlessPrint: true,
-    authNote: 'Uses official local Codex CLI login',
-    extraWindowsPaths: () => [
-      join(process.env['APPDATA'] ?? '', 'npm', 'codex.cmd'),
-    ],
-    npmEntryRelative: ['node_modules', '@openai', 'codex', 'bin', 'codex.js'],
-  },
-  {
     id: 'pi',
     label: 'Pi Coding Agent',
     command: 'pi',
-    defaultModel: 'magpie/auto/deepseek-v4.1-flash',
-    fastModel: 'magpie/auto/deepseek-v4.1-flash',
     supportsInteractivePty: true,
     supportsHeadlessPrint: true,
-    authNote: 'Uses official local Pi CLI & configured provider',
+    authNote:
+      'Reads ~/.pi/agent/{settings,models,auth}.json & `pi --list-models`',
     extraWindowsPaths: () => [
       join(process.env['APPDATA'] ?? '', 'npm', 'pi.cmd'),
     ],
     npmEntryRelative: [
       'node_modules',
-      '@earendil-works',
+      '@mariozechner',
       'pi-coding-agent',
       'dist',
       'cli.js',
     ],
   },
   {
+    id: 'codex',
+    label: 'Codex CLI',
+    command: 'codex',
+    supportsInteractivePty: true,
+    supportsHeadlessPrint: true,
+    authNote:
+      'Reads ~/.codex/{config.toml,models_cache.json} (official Codex login)',
+    extraWindowsPaths: () => [
+      join(process.env['APPDATA'] ?? '', 'npm', 'codex.cmd'),
+    ],
+    npmEntryRelative: ['node_modules', '@openai', 'codex', 'bin', 'codex.js'],
+  },
+  {
+    id: 'agy',
+    label: 'Antigravity (agy)',
+    command: 'agy',
+    supportsInteractivePty: true,
+    supportsHeadlessPrint: true,
+    authNote: 'Uses native Antigravity CLI login & `agy models`',
+    extraWindowsPaths: () => [
+      join(process.env['LOCALAPPDATA'] ?? '', 'agy', 'bin', 'agy.exe'),
+    ],
+  },
+  {
+    id: 'claude',
+    label: 'Claude Code',
+    command: 'claude',
+    supportsInteractivePty: true,
+    supportsHeadlessPrint: true,
+    authNote:
+      'Reads ~/.claude.json & ~/.claude/settings.json (official Claude login)',
+    extraWindowsPaths: () => [
+      join(process.env['APPDATA'] ?? '', 'npm', 'claude.cmd'),
+    ],
+    npmEntryRelative: [
+      'node_modules',
+      '@anthropic-ai',
+      'claude-code',
+      'cli.js',
+    ],
+  },
+  {
+    id: 'opencode',
+    label: 'OpenCode CLI',
+    command: 'opencode',
+    supportsInteractivePty: true,
+    supportsHeadlessPrint: true,
+    authNote: 'Reads ~/.config/opencode & ~/.local/share/opencode/auth.json',
+    extraWindowsPaths: () => [
+      join(process.env['APPDATA'] ?? '', 'npm', 'opencode.cmd'),
+    ],
+  },
+  {
     id: 'gemini',
     label: 'Gemini CLI',
     command: 'gemini',
-    defaultModel: 'gemini-2.5-flash',
-    fastModel: 'gemini-2.5-flash',
     supportsInteractivePty: true,
     supportsHeadlessPrint: true,
-    authNote: 'Uses official local Gemini CLI login',
+    authNote: 'Reads ~/.gemini/settings.json (official Gemini CLI login)',
     extraWindowsPaths: () => [
       join(process.env['APPDATA'] ?? '', 'npm', 'gemini.cmd'),
     ],
@@ -157,30 +202,9 @@ const CLI_DEFINITIONS: readonly CliDefinition[] = [
     ],
   },
   {
-    id: 'claude',
-    label: 'Claude Code',
-    command: 'claude',
-    defaultModel: 'claude-sonnet-4-5',
-    fastModel: 'claude-haiku-4-5',
-    supportsInteractivePty: true,
-    supportsHeadlessPrint: true,
-    authNote: 'Uses official local Claude Code CLI login',
-    extraWindowsPaths: () => [
-      join(process.env['APPDATA'] ?? '', 'npm', 'claude.cmd'),
-    ],
-    npmEntryRelative: [
-      'node_modules',
-      '@anthropic-ai',
-      'claude-code',
-      'cli.js',
-    ],
-  },
-  {
     id: 'cursor',
     label: 'Cursor CLI',
     command: 'cursor',
-    defaultModel: 'auto',
-    fastModel: 'auto',
     supportsInteractivePty: false,
     supportsHeadlessPrint: false,
     authNote: 'Detected official local Cursor IDE CLI',
@@ -197,24 +221,9 @@ const CLI_DEFINITIONS: readonly CliDefinition[] = [
     ],
   },
   {
-    id: 'opencode',
-    label: 'OpenCode CLI',
-    command: 'opencode',
-    defaultModel: 'deepseek-chat',
-    fastModel: 'deepseek-chat',
-    supportsInteractivePty: true,
-    supportsHeadlessPrint: true,
-    authNote: 'Uses official local OpenCode CLI login',
-    extraWindowsPaths: () => [
-      join(process.env['APPDATA'] ?? '', 'npm', 'opencode.cmd'),
-    ],
-  },
-  {
     id: 'kimi',
     label: 'Kimi CLI',
     command: 'kimi',
-    defaultModel: 'kimi-k2',
-    fastModel: 'kimi-k2',
     supportsInteractivePty: true,
     supportsHeadlessPrint: true,
     authNote: 'Uses official local Kimi CLI login',
@@ -224,14 +233,103 @@ const CLI_DEFINITIONS: readonly CliDefinition[] = [
     id: 'hermes',
     label: 'Hermes CLI',
     command: 'hermes',
-    defaultModel: 'hermes-default',
-    fastModel: 'hermes-default',
     supportsInteractivePty: true,
     supportsHeadlessPrint: true,
     authNote: 'Uses official local Hermes CLI login',
     extraWindowsPaths: () => [],
   },
 ];
+
+function safeReadJsonFile<T>(filePath: string): T | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const raw = readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
+    return JSON.parse(raw) as T;
+  } catch {
+    return null;
+  }
+}
+
+function parseCompactK(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const s = raw.trim().toUpperCase();
+  const m = /^(\d+(?:\.\d+)?)([KM])?$/.exec(s);
+  if (!m) return undefined;
+  const val = Number.parseFloat(m[1]!);
+  if (!Number.isFinite(val)) return undefined;
+  if (m[2] === 'M') return Math.round(val * 1000);
+  if (m[2] === 'K') return Math.round(val);
+  return val >= 1000 ? Math.round(val / 1000) : Math.round(val);
+}
+
+function isLoopbackUrl(rawUrl: string | undefined): {
+  readonly isLoopback: boolean;
+  readonly host?: string;
+  readonly port?: number;
+} {
+  if (!rawUrl) return {isLoopback: false};
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (host === '127.0.0.1' || host === 'localhost' || host === '::1') {
+      const port =
+        Number.parseInt(u.port, 10) || (u.protocol === 'https:' ? 443 : 80);
+      return {
+        isLoopback: true,
+        host: host === 'localhost' ? '127.0.0.1' : host,
+        port,
+      };
+    }
+  } catch {
+    // Ignore invalid URL.
+  }
+  return {isLoopback: false};
+}
+
+const loopbackReachabilityCache = new Map<
+  string,
+  {readonly reachable: boolean; readonly atMs: number}
+>();
+const LOOPBACK_TTL_MS = 20_000;
+
+async function probeLoopbackPortAsync(
+  host: string,
+  port: number,
+  timeoutMs = 220,
+): Promise<boolean> {
+  const key = `${host}:${port}`;
+  const cached = loopbackReachabilityCache.get(key);
+  if (cached && Date.now() - cached.atMs < LOOPBACK_TTL_MS) {
+    return cached.reachable;
+  }
+  const reachable = await new Promise<boolean>(resolvePromise => {
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (done) return;
+      done = true;
+      socket.destroy();
+      resolvePromise(ok);
+    };
+    const socket = createConnection({host, port});
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+  loopbackReachabilityCache.set(key, {reachable, atMs: Date.now()});
+  return reachable;
+}
+
+function getCachedLoopbackReachable(host: string, port: number): boolean {
+  const key = `${host}:${port}`;
+  const cached = loopbackReachabilityCache.get(key);
+  if (cached && Date.now() - cached.atMs < LOOPBACK_TTL_MS * 3) {
+    return cached.reachable;
+  }
+  // Fire background probe so subsequent calls get the real status without blocking sync reads.
+  void probeLoopbackPortAsync(host, port);
+  return false;
+}
 
 function resolveOnPath(
   command: string,
@@ -260,99 +358,260 @@ function resolveOnPath(
   return null;
 }
 
-function resolveDirectNodeEntry(def: CliDefinition): string | null {
+function resolveDirectNodeEntry(
+  def: CliDefinition,
+  resolvedPath: string | null,
+): string | null {
+  // Dynamically resolve npm `.cmd` shim target on Windows (e.g. `%dp0%\node_modules\...\cli.js`)
+  if (
+    process.platform === 'win32' &&
+    resolvedPath &&
+    resolvedPath.toLowerCase().endsWith('.cmd') &&
+    existsSync(resolvedPath)
+  ) {
+    try {
+      const shim = readFileSync(resolvedPath, 'utf8');
+      const m = /"%dp0%\\([^"]+\.(?:js|cjs|mjs))"/i.exec(shim);
+      if (m?.[1]) {
+        const dir = resolvedPath.replace(/[\\/][^\\/]+$/, '');
+        const candidate = join(dir, ...m[1].split(/[\\/]+/));
+        if (existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    } catch {
+      // Fall through to static hints.
+    }
+  }
   if (!def.npmEntryRelative) return null;
   const npmRoot =
     process.platform === 'win32'
       ? join(process.env['APPDATA'] ?? '', 'npm')
       : '/usr/local/lib';
   const candidate = join(npmRoot, ...def.npmEntryRelative);
-  return existsSync(candidate) ? candidate : null;
+  if (existsSync(candidate)) return candidate;
+  if (def.id === 'pi') {
+    for (const rel of [
+      [
+        'node_modules',
+        '@earendil-works',
+        'pi-coding-agent',
+        'dist',
+        'bundle',
+        'cli.js',
+      ],
+      ['node_modules', '@earendil-works', 'pi-coding-agent', 'dist', 'cli.js'],
+    ]) {
+      const alt = join(npmRoot, ...rel);
+      if (existsSync(alt)) return alt;
+    }
+  }
+  return null;
 }
 
-function discoverAgyModels(exePath: string): DiscoveredCliModel[] {
-  try {
-    const res = spawnSync(exePath, ['models'], {
-      encoding: 'utf8',
-      timeout: 12_000,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+function parsePiListModelsOutput(
+  stdout: string,
+  loopbackStatusByProvider: ReadonlyMap<string, boolean>,
+  userDefaultRef: string | null,
+): DiscoveredCliModel[] {
+  const models: DiscoveredCliModel[] = [];
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (
+      !trimmed ||
+      trimmed.startsWith('provider') ||
+      trimmed.startsWith('Warning') ||
+      trimmed.startsWith('---')
+    ) {
+      continue;
+    }
+    const cols = trimmed.split(/\s+/);
+    if (cols.length < 2) continue;
+    const provider = cols[0]!;
+    const model = cols[1]!;
+    if (!provider || !model) continue;
+    const fullId = `${provider}/${model}`;
+    const isLoopbackProv = loopbackStatusByProvider.has(provider);
+    const reachable = isLoopbackProv
+      ? Boolean(loopbackStatusByProvider.get(provider))
+      : true;
+    models.push({
+      id: fullId,
+      label: `${model} (${provider})`,
+      provider,
+      source: 'pi-cli',
+      contextK: parseCompactK(cols[2]),
+      maxOutK: parseCompactK(cols[3]),
+      reasoning: cols[4]?.toLowerCase() === 'yes',
+      images: cols[5]?.toLowerCase() === 'yes',
+      reachable,
+      authReady: true,
+      isUserDefault: userDefaultRef === fullId,
     });
-    const out = `${res.stdout ?? ''}`;
-    const models: DiscoveredCliModel[] = [];
-    for (const rawLine of out.split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith('Fetching')) continue;
-      const [id, label] = line.split(/\t+/);
-      if (id && /^[a-z0-9][a-z0-9._-]+$/i.test(id.trim())) {
-        models.push({
-          id: id.trim(),
-          label: (label ?? id).trim(),
-          provider: 'antigravity',
+  }
+  return models;
+}
+
+interface PiLocalMetadata {
+  readonly defaultRef: string | null;
+  readonly authProviders: ReadonlySet<string>;
+  readonly providerBaseUrls: ReadonlyMap<string, string>;
+  readonly configModels: readonly DiscoveredCliModel[];
+}
+
+function readPiLocalMetadata(
+  loopbackStatusOverride?: ReadonlyMap<string, boolean>,
+): PiLocalMetadata {
+  const piDir = join(homedir(), '.pi', 'agent');
+  const settings = safeReadJsonFile<{
+    defaultProvider?: string;
+    defaultModel?: string;
+    defaultThinkingLevel?: string;
+  }>(join(piDir, 'settings.json'));
+  const defaultRef =
+    settings?.defaultProvider && settings?.defaultModel
+      ? `${settings.defaultProvider.trim()}/${settings.defaultModel.trim()}`
+      : null;
+
+  // Read ONLY provider key names from auth.json — never read/store/log secret values.
+  const authObj = safeReadJsonFile<Record<string, unknown>>(
+    join(piDir, 'auth.json'),
+  );
+  const authProviders = new Set<string>(
+    authObj && typeof authObj === 'object' ? Object.keys(authObj) : [],
+  );
+
+  const modelsFile = safeReadJsonFile<{
+    providers?: Record<
+      string,
+      {
+        baseUrl?: string;
+        apiKey?: string;
+        models?: Array<{
+          id?: string;
+          name?: string;
+          reasoning?: boolean;
+          contextWindow?: number;
+          maxTokens?: number;
+          input?: string[];
+        }>;
+      }
+    >;
+  }>(join(piDir, 'models.json'));
+
+  const providerBaseUrls = new Map<string, string>();
+  const configModels: DiscoveredCliModel[] = [];
+
+  if (modelsFile?.providers && typeof modelsFile.providers === 'object') {
+    for (const [provId, prov] of Object.entries(modelsFile.providers)) {
+      if (prov?.baseUrl) {
+        providerBaseUrls.set(provId, prov.baseUrl);
+      }
+      const lb = isLoopbackUrl(prov?.baseUrl);
+      const reachable = lb.isLoopback
+        ? loopbackStatusOverride?.has(provId)
+          ? Boolean(loopbackStatusOverride.get(provId))
+          : getCachedLoopbackReachable(lb.host!, lb.port!)
+        : true;
+      const authReady =
+        lb.isLoopback ||
+        authProviders.has(provId) ||
+        Boolean(prov?.apiKey && String(prov.apiKey).trim().length > 0);
+
+      for (const m of prov?.models ?? []) {
+        const mid = m?.id?.trim();
+        if (!mid) continue;
+        const fullId = `${provId}/${mid}`;
+        configModels.push({
+          id: fullId,
+          label: `${m.name?.trim() || mid} (${provId})`,
+          provider: provId,
+          source: 'pi-models-json',
+          contextK:
+            typeof m.contextWindow === 'number'
+              ? Math.round(m.contextWindow / 1000)
+              : undefined,
+          maxOutK:
+            typeof m.maxTokens === 'number'
+              ? Math.round(m.maxTokens / 1000)
+              : undefined,
+          reasoning: Boolean(m.reasoning),
+          images: Array.isArray(m.input) && m.input.includes('image'),
+          reachable,
+          authReady,
+          isUserDefault: defaultRef === fullId,
         });
       }
     }
-    return models;
-  } catch {
-    return [];
   }
+
+  // Always include user's settings.json defaultRef at highest priority even before CLI list runs
+  if (defaultRef && !configModels.some(m => m.id === defaultRef)) {
+    const slashIdx = defaultRef.indexOf('/');
+    const prov = slashIdx > 0 ? defaultRef.slice(0, slashIdx) : undefined;
+    const mod = slashIdx > 0 ? defaultRef.slice(slashIdx + 1) : defaultRef;
+    const lb = isLoopbackUrl(prov ? providerBaseUrls.get(prov) : undefined);
+    const reachable =
+      lb.isLoopback && prov
+        ? loopbackStatusOverride?.has(prov)
+          ? Boolean(loopbackStatusOverride.get(prov))
+          : getCachedLoopbackReachable(lb.host!, lb.port!)
+        : true;
+    configModels.unshift({
+      id: defaultRef,
+      label: prov ? `${mod} (${prov})` : mod,
+      provider: prov,
+      source: 'pi-settings',
+      reachable,
+      authReady: !prov || authProviders.has(prov) || lb.isLoopback,
+      isUserDefault: true,
+    });
+  }
+
+  return {defaultRef, authProviders, providerBaseUrls, configModels};
 }
 
-function discoverCodexModels(): DiscoveredCliModel[] {
-  const home = homedir();
-  const out: DiscoveredCliModel[] = [];
-  const seen = new Set<string>();
-  const cachePath = join(home, '.codex', 'models_cache.json');
-  if (existsSync(cachePath)) {
-    try {
-      const parsed = JSON.parse(readFileSync(cachePath, 'utf8')) as {
-        models?: Array<{slug?: string; display_name?: string; id?: string}>;
-      };
-      const arr = Array.isArray(parsed)
-        ? parsed
-        : Array.isArray(parsed.models)
-          ? parsed.models
-          : [];
-      for (const item of arr) {
-        const id =
-          typeof item === 'string' ? item : (item?.slug ?? item?.id ?? '');
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        out.push({
-          id,
-          label:
-            typeof item === 'object' && item?.display_name
-              ? item.display_name
-              : id,
-          provider: 'codex',
-        });
-      }
-    } catch {
-      // Ignore unreadable local cache.
+function mergeAndSortPiModels(
+  cliModels: readonly DiscoveredCliModel[],
+  meta: PiLocalMetadata,
+): DiscoveredCliModel[] {
+  const byId = new Map<string, DiscoveredCliModel>();
+  for (const m of cliModels) {
+    byId.set(m.id, m);
+  }
+  for (const m of meta.configModels) {
+    if (!byId.has(m.id)) {
+      byId.set(m.id, m);
+    } else if (m.isUserDefault) {
+      byId.set(m.id, {...byId.get(m.id)!, isUserDefault: true});
     }
   }
-  const configPath = join(home, '.codex', 'config.toml');
-  if (existsSync(configPath)) {
-    try {
-      const toml = readFileSync(configPath, 'utf8');
-      for (const m of toml.matchAll(/(?:review_)?model\s*=\s*"([^"]+)"/g)) {
-        const id = m[1]?.trim();
-        if (id && !seen.has(id)) {
-          seen.add(id);
-          out.unshift({id, label: id, provider: 'codex'});
-        }
-      }
-    } catch {
-      // Ignore unreadable config.
-    }
-  }
-  return out;
+  const merged = Array.from(byId.values());
+  merged.sort((a, b) => {
+    const aDef = a.isUserDefault && a.reachable !== false ? 1 : 0;
+    const bDef = b.isUserDefault && b.reachable !== false ? 1 : 0;
+    if (aDef !== bDef) return bDef - aDef;
+
+    const aLive = a.reachable !== false && a.authReady !== false ? 1 : 0;
+    const bLive = b.reachable !== false && b.authReady !== false ? 1 : 0;
+    if (aLive !== bLive) return bLive - aLive;
+
+    // Prefer direct authenticated providers (opencode-go, openrouter, etc.) over local proxies
+    const aDirect =
+      a.provider && !meta.providerBaseUrls.has(a.provider) ? 1 : 0;
+    const bDirect =
+      b.provider && !meta.providerBaseUrls.has(b.provider) ? 1 : 0;
+    if (aDirect !== bDirect) return bDirect - aDirect;
+
+    return a.id.localeCompare(b.id);
+  });
+  return merged.slice(0, 120);
 }
 
-function discoverPiModels(
+function runPiListModelsSync(
   exePath: string,
   nodeEntry: string | null,
-): DiscoveredCliModel[] {
+): string {
   try {
     const res = nodeEntry
       ? spawnSync(
@@ -360,40 +619,419 @@ function discoverPiModels(
           [nodeEntry, '--no-extensions', '--list-models'],
           {
             encoding: 'utf8',
-            timeout: 6_000,
+            timeout: 7_000,
             windowsHide: true,
             stdio: ['ignore', 'pipe', 'pipe'],
           },
         )
       : spawnSync(exePath, ['--no-extensions', '--list-models'], {
           encoding: 'utf8',
-          timeout: 6_000,
+          timeout: 7_000,
           windowsHide: true,
           shell: process.platform === 'win32' && exePath.endsWith('.cmd'),
           stdio: ['ignore', 'pipe', 'pipe'],
         });
-    const out = `${res.stdout ?? ''}`;
-    const models: DiscoveredCliModel[] = [];
-    for (const rawLine of out.split(/\r?\n/)) {
-      const trimmed = rawLine.trim();
-      if (!trimmed || trimmed.startsWith('provider')) continue;
-      const cols = trimmed.split(/\s+/);
-      if (cols.length >= 2) {
-        const provider = cols[0]!;
-        const model = cols[1]!;
-        if (provider && model && !provider.startsWith('Warning')) {
-          models.push({
-            id: `${provider}/${model}`,
-            label: `${model} (${provider})`,
-            provider,
-          });
-        }
-      }
+    return `${res.stdout ?? ''}`;
+  } catch {
+    return '';
+  }
+}
+
+function runPiListModelsAsync(
+  exePath: string,
+  nodeEntry: string | null,
+): Promise<string> {
+  return new Promise(resolvePromise => {
+    const cmd = nodeEntry ? process.execPath : exePath;
+    const args = nodeEntry
+      ? [nodeEntry, '--no-extensions', '--list-models']
+      : ['--no-extensions', '--list-models'];
+    execFile(
+      cmd,
+      args,
+      {
+        encoding: 'utf8',
+        timeout: 8_000,
+        windowsHide: true,
+        shell:
+          !nodeEntry &&
+          process.platform === 'win32' &&
+          exePath.endsWith('.cmd'),
+      },
+      (_err, stdout) => {
+        resolvePromise(`${stdout ?? ''}`);
+      },
+    );
+  });
+}
+
+function parseAgyModelsOutput(out: string): DiscoveredCliModel[] {
+  const models: DiscoveredCliModel[] = [];
+  for (const rawLine of out.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('Fetching')) continue;
+    const [id, label] = line.split(/\t+/);
+    if (id && /^[a-z0-9][a-z0-9._-]+$/i.test(id.trim())) {
+      models.push({
+        id: id.trim(),
+        label: (label ?? id).trim(),
+        provider: 'antigravity',
+        source: 'agy-cli',
+        reachable: true,
+        authReady: true,
+      });
     }
-    return models.slice(0, 60);
+  }
+  return models;
+}
+
+function discoverAgyModelsSync(exePath: string): DiscoveredCliModel[] {
+  try {
+    const res = spawnSync(exePath, ['models'], {
+      encoding: 'utf8',
+      timeout: 8_000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return parseAgyModelsOutput(`${res.stdout ?? ''}`);
   } catch {
     return [];
   }
+}
+
+function discoverAgyModelsAsync(
+  exePath: string,
+): Promise<DiscoveredCliModel[]> {
+  return new Promise(resolvePromise => {
+    execFile(
+      exePath,
+      ['models'],
+      {encoding: 'utf8', timeout: 8_000, windowsHide: true},
+      (_err, stdout) => {
+        resolvePromise(parseAgyModelsOutput(`${stdout ?? ''}`));
+      },
+    );
+  });
+}
+
+function discoverCodexModels(): {
+  readonly models: DiscoveredCliModel[];
+  readonly authReady: boolean;
+  readonly defaultModel: string;
+  readonly fastModel: string;
+} {
+  const home = homedir();
+  const out: DiscoveredCliModel[] = [];
+  const seen = new Set<string>();
+  const authReady = existsSync(join(home, '.codex', 'auth.json'));
+
+  let configuredModel = '';
+  let reviewModel = '';
+  const configPath = join(home, '.codex', 'config.toml');
+  if (existsSync(configPath)) {
+    try {
+      const toml = readFileSync(configPath, 'utf8');
+      const mMain = /^\s*model\s*=\s*"([^"]+)"/m.exec(toml);
+      if (mMain?.[1]) configuredModel = mMain[1].trim();
+      const mRev = /^\s*review_model\s*=\s*"([^"]+)"/m.exec(toml);
+      if (mRev?.[1]) reviewModel = mRev[1].trim();
+    } catch {
+      // Ignore unreadable config.
+    }
+  }
+
+  const cachePath = join(home, '.codex', 'models_cache.json');
+  const parsed = safeReadJsonFile<{
+    models?: Array<{
+      slug?: string;
+      display_name?: string;
+      id?: string;
+      context_window?: number;
+      visibility?: string;
+    }>;
+  }>(cachePath);
+  const arr = Array.isArray(parsed)
+    ? parsed
+    : Array.isArray(parsed?.models)
+      ? parsed.models
+      : [];
+
+  for (const item of arr) {
+    const id =
+      typeof item === 'string' ? item : (item?.slug ?? item?.id ?? '').trim();
+    if (!id || seen.has(id) || id === 'codex-auto-review') continue;
+    seen.add(id);
+    const contextK =
+      typeof item === 'object' && typeof item?.context_window === 'number'
+        ? Math.round(item.context_window / 1000)
+        : undefined;
+    out.push({
+      id,
+      label:
+        typeof item === 'object' && item?.display_name ? item.display_name : id,
+      provider: 'codex',
+      source: 'codex-cache',
+      contextK,
+      reasoning: true,
+      reachable: true,
+      authReady,
+      isUserDefault: id === configuredModel,
+    });
+  }
+
+  for (const cfgId of [configuredModel, reviewModel]) {
+    if (cfgId && !seen.has(cfgId)) {
+      seen.add(cfgId);
+      out.unshift({
+        id: cfgId,
+        label: cfgId,
+        provider: 'codex',
+        source: 'codex-config',
+        reasoning: true,
+        reachable: true,
+        authReady,
+        isUserDefault: cfgId === configuredModel,
+      });
+    }
+  }
+
+  // Put user's configured model first
+  out.sort((a, b) => {
+    const aDef = a.isUserDefault ? 1 : 0;
+    const bDef = b.isUserDefault ? 1 : 0;
+    return bDef - aDef;
+  });
+
+  const defaultModel = configuredModel || out[0]?.id || '';
+  const fastModel =
+    reviewModel ||
+    out.find(m => /mini|flash|luna|terra/i.test(m.id))?.id ||
+    defaultModel;
+  return {models: out, authReady, defaultModel, fastModel};
+}
+
+/**
+ * Magpie-style Claude Code model discovery: reads ~/.claude.json
+ * (additionalModelOptionsCache & modelAccessCache) and ~/.claude/settings.json
+ * (model, availableModels, ANTHROPIC_DEFAULT_*_MODEL env overrides).
+ * Never reads or returns credential tokens.
+ */
+function discoverClaudeModels(): {
+  readonly models: DiscoveredCliModel[];
+  readonly authReady: boolean;
+  readonly defaultModel: string;
+  readonly fastModel: string;
+} {
+  const home = homedir();
+  const seen = new Set<string>();
+  const out: DiscoveredCliModel[] = [];
+
+  const settings = safeReadJsonFile<{
+    model?: string;
+    availableModels?: string[];
+    env?: Record<string, string>;
+  }>(join(home, '.claude', 'settings.json'));
+
+  const hasAuthEnv = Boolean(
+    settings?.env?.['ANTHROPIC_AUTH_TOKEN'] ||
+    settings?.env?.['ANTHROPIC_API_KEY'] ||
+    process.env['ANTHROPIC_API_KEY'],
+  );
+  const authReady =
+    existsSync(join(home, '.claude', '.credentials.json')) || hasAuthEnv;
+
+  const pushClaudeModel = (
+    rawId: string | undefined,
+    label: string | undefined,
+    source: string,
+    isUserDefault = false,
+  ): void => {
+    if (!rawId) return;
+    let id = rawId.trim();
+    if (!id || id === 'default') return;
+    let contextK: number | undefined;
+    const bracketMatch = /\[(\d+)m\]$/i.exec(id);
+    if (bracketMatch) {
+      contextK = Number.parseInt(bracketMatch[1]!, 10) * 1000;
+      id = id.slice(0, bracketMatch.index);
+    }
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      id,
+      label: label?.trim() || id,
+      provider: 'anthropic',
+      source,
+      contextK,
+      reasoning: true,
+      reachable: true,
+      authReady,
+      isUserDefault,
+    });
+  };
+
+  // 1. ~/.claude.json additionalModelOptionsCache & modelAccessCache (Magpie pattern)
+  const claudeJson = safeReadJsonFile<{
+    additionalModelOptionsCache?: Array<{
+      value?: string | null;
+      label?: string;
+      disabled?: boolean;
+    }>;
+    modelAccessCache?: Array<{apiName?: string; entitled?: boolean}>;
+  }>(join(home, '.claude.json'));
+
+  for (const opt of claudeJson?.additionalModelOptionsCache ?? []) {
+    if (!opt?.value || opt.disabled) continue;
+    pushClaudeModel(opt.value, opt.label, 'claude-json');
+  }
+  for (const acc of claudeJson?.modelAccessCache ?? []) {
+    if (acc?.apiName && acc.entitled) {
+      pushClaudeModel(acc.apiName, acc.apiName, 'claude-json');
+    }
+  }
+
+  // 2. ~/.claude/settings.json explicit model & env overrides (non-secret keys only)
+  const envMap = settings?.env ?? {};
+  const envModelKeys = [
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_SMALL_FAST_MODEL',
+  ] as const;
+  for (const key of envModelKeys) {
+    const val = envMap[key]?.trim();
+    if (val) {
+      pushClaudeModel(
+        val,
+        val,
+        'claude-settings',
+        key === 'ANTHROPIC_DEFAULT_SONNET_MODEL',
+      );
+    }
+  }
+  for (const m of settings?.availableModels ?? []) {
+    pushClaudeModel(m, m, 'claude-settings');
+  }
+  if (settings?.model && !seen.has(settings.model)) {
+    pushClaudeModel(settings.model, settings.model, 'claude-settings', true);
+  }
+
+  const defaultModel =
+    out.find(m => m.isUserDefault)?.id || out[0]?.id || settings?.model || '';
+  const fastModel =
+    envMap['ANTHROPIC_SMALL_FAST_MODEL']?.trim() ||
+    envMap['ANTHROPIC_DEFAULT_HAIKU_MODEL']?.trim() ||
+    out.find(m => /haiku|fast/i.test(m.id))?.id ||
+    defaultModel;
+
+  return {models: out, authReady, defaultModel, fastModel};
+}
+
+function discoverOpenCodeModels(): {
+  readonly models: DiscoveredCliModel[];
+  readonly authReady: boolean;
+  readonly defaultModel: string;
+  readonly fastModel: string;
+} {
+  const home = homedir();
+  const xdgData = process.env['XDG_DATA_HOME'] || join(home, '.local', 'share');
+  const authJson = safeReadJsonFile<Record<string, unknown>>(
+    join(xdgData, 'opencode', 'auth.json'),
+  );
+  const authProviders =
+    authJson && typeof authJson === 'object' ? Object.keys(authJson) : [];
+
+  const cfg = safeReadJsonFile<{
+    model?: string;
+    small_model?: string;
+    provider?: Record<string, {models?: Record<string, {name?: string}>}>;
+  }>(join(home, '.config', 'opencode', 'opencode.json'));
+
+  const out: DiscoveredCliModel[] = [];
+  const seen = new Set<string>();
+  const add = (
+    id: string,
+    label: string,
+    provider?: string,
+    isDef = false,
+  ): void => {
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      id,
+      label,
+      provider,
+      source: 'opencode-config',
+      reachable: true,
+      authReady: authProviders.length > 0,
+      isUserDefault: isDef,
+    });
+  };
+
+  if (cfg?.model) {
+    add(cfg.model, cfg.model, cfg.model.split('/')[0], true);
+  }
+  if (cfg?.small_model) {
+    add(cfg.small_model, cfg.small_model, cfg.small_model.split('/')[0]);
+  }
+  for (const [provId, prov] of Object.entries(cfg?.provider ?? {})) {
+    for (const [modId, mod] of Object.entries(prov?.models ?? {})) {
+      add(`${provId}/${modId}`, mod?.name || `${modId} (${provId})`, provId);
+    }
+  }
+
+  return {
+    models: out,
+    authReady: authProviders.length > 0,
+    defaultModel: cfg?.model || out[0]?.id || '',
+    fastModel: cfg?.small_model || cfg?.model || out[0]?.id || '',
+  };
+}
+
+function discoverGeminiModels(): {
+  readonly models: DiscoveredCliModel[];
+  readonly authReady: boolean;
+  readonly defaultModel: string;
+  readonly fastModel: string;
+} {
+  const home = homedir();
+  const settings = safeReadJsonFile<{
+    model?: string | {name?: string};
+    security?: {auth?: {selectedType?: string}};
+    selectedAuthType?: string;
+  }>(join(home, '.gemini', 'settings.json'));
+
+  const authReady = Boolean(
+    existsSync(join(home, '.gemini', 'oauth_creds.json')) ||
+    process.env['GEMINI_API_KEY'] ||
+    process.env['GOOGLE_API_KEY'],
+  );
+
+  const configuredModel =
+    typeof settings?.model === 'string'
+      ? settings.model.trim()
+      : settings?.model?.name?.trim() || '';
+
+  const models: DiscoveredCliModel[] = configuredModel
+    ? [
+        {
+          id: configuredModel,
+          label: configuredModel,
+          provider: 'google',
+          source: 'gemini-settings',
+          reachable: true,
+          authReady,
+          isUserDefault: true,
+        },
+      ]
+    : [];
+
+  return {
+    models,
+    authReady,
+    defaultModel: configuredModel,
+    fastModel: configuredModel,
+  };
 }
 
 function probeVersionFast(
@@ -408,13 +1046,13 @@ function probeVersionFast(
     const res = nodeEntry
       ? spawnSync(process.execPath, [nodeEntry, '--version'], {
           encoding: 'utf8',
-          timeout: 3_000,
+          timeout: 2_500,
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
         })
       : spawnSync(exePath, ['--version'], {
           encoding: 'utf8',
-          timeout: 3_000,
+          timeout: 2_500,
           windowsHide: true,
           shell: process.platform === 'win32' && exePath.endsWith('.cmd'),
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -429,10 +1067,230 @@ function probeVersionFast(
   }
 }
 
+function pickRecommendedFromClis(clis: readonly DiscoveredLocalCli[]): {
+  readonly cliId: LocalCliId | null;
+  readonly model: string | null;
+} {
+  // Priority order: Pi (user's own default model e.g. opencode-go/deepseek-v4.1-flash),
+  // then Codex, then Agy, then OpenCode, then Claude, then Gemini.
+  const order: readonly LocalCliId[] = [
+    'pi',
+    'codex',
+    'agy',
+    'opencode',
+    'claude',
+    'gemini',
+  ];
+  for (const id of order) {
+    const cli = clis.find(
+      c => c.id === id && c.available && c.supportsHeadlessPrint,
+    );
+    if (!cli) continue;
+    const liveModel =
+      cli.models.find(
+        m => m.isUserDefault && m.reachable !== false && m.authReady !== false,
+      ) ?? cli.models.find(m => m.reachable !== false && m.authReady !== false);
+    if (liveModel) {
+      return {cliId: cli.id, model: liveModel.id};
+    }
+    if (cli.authReady && cli.defaultModel) {
+      return {cliId: cli.id, model: cli.defaultModel};
+    }
+  }
+  return {cliId: null, model: null};
+}
+
 let cachedSnapshot: LocalCliRegistrySnapshot | null = null;
 let cachedAtMs = 0;
 const CACHE_TTL_MS = 60_000;
 
+function buildSnapshotFromProbes(
+  piListStdout: string,
+  agyModels: readonly DiscoveredCliModel[],
+  piLoopbackStatus: ReadonlyMap<string, boolean>,
+  skipVersionProbe: boolean,
+): LocalCliRegistrySnapshot {
+  const now = Date.now();
+  const piMeta = readPiLocalMetadata(piLoopbackStatus);
+
+  const clis: DiscoveredLocalCli[] = CLI_DEFINITIONS.map(def => {
+    const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
+    const directNodeEntry = resolvedPath
+      ? resolveDirectNodeEntry(def, resolvedPath)
+      : null;
+
+    if (!resolvedPath) {
+      return {
+        id: def.id,
+        label: def.label,
+        command: def.command,
+        available: false,
+        authReady: false,
+        resolvedPath: null,
+        directNodeEntry: null,
+        version: null,
+        defaultModel: '',
+        fastModel: '',
+        models: [],
+        supportsInteractivePty: def.supportsInteractivePty,
+        supportsHeadlessPrint: def.supportsHeadlessPrint,
+        authNote: def.authNote,
+      };
+    }
+
+    let models: DiscoveredCliModel[] = [];
+    let authReady = false;
+    let defaultModel = '';
+    let fastModel = '';
+
+    if (def.id === 'pi') {
+      const cliModels = piListStdout
+        ? parsePiListModelsOutput(
+            piListStdout,
+            piLoopbackStatus,
+            piMeta.defaultRef,
+          )
+        : [];
+      models = mergeAndSortPiModels(cliModels, piMeta);
+      const liveModels = models.filter(
+        m => m.reachable !== false && m.authReady !== false,
+      );
+      authReady = liveModels.length > 0 || piMeta.authProviders.size > 0;
+      defaultModel =
+        liveModels.find(m => m.isUserDefault)?.id ??
+        liveModels[0]?.id ??
+        piMeta.defaultRef ??
+        '';
+      fastModel =
+        liveModels.find(m => m.isUserDefault)?.id ??
+        liveModels.find(m => /flash|mini|fast|haiku/i.test(m.id))?.id ??
+        defaultModel;
+    } else if (def.id === 'codex') {
+      const res = discoverCodexModels();
+      models = res.models;
+      authReady = res.authReady;
+      defaultModel = res.defaultModel;
+      fastModel = res.fastModel;
+    } else if (def.id === 'agy') {
+      models = [...agyModels];
+      authReady = models.length > 0;
+      defaultModel = models[0]?.id ?? '';
+      fastModel =
+        models.find(m => /low|flash|fast/i.test(m.id))?.id ?? defaultModel;
+    } else if (def.id === 'claude') {
+      const res = discoverClaudeModels();
+      models = res.models;
+      authReady = res.authReady;
+      defaultModel = res.defaultModel;
+      fastModel = res.fastModel;
+    } else if (def.id === 'opencode') {
+      const res = discoverOpenCodeModels();
+      models = res.models;
+      authReady = res.authReady;
+      defaultModel = res.defaultModel;
+      fastModel = res.fastModel;
+    } else if (def.id === 'gemini') {
+      const res = discoverGeminiModels();
+      models = res.models;
+      authReady = res.authReady;
+      defaultModel = res.defaultModel;
+      fastModel = res.fastModel;
+    }
+
+    const version = skipVersionProbe
+      ? null
+      : probeVersionFast(resolvedPath, directNodeEntry, def.id);
+
+    return {
+      id: def.id,
+      label: def.label,
+      command: def.command,
+      available: true,
+      authReady,
+      resolvedPath,
+      directNodeEntry,
+      version,
+      defaultModel,
+      fastModel,
+      models,
+      supportsInteractivePty: def.supportsInteractivePty,
+      supportsHeadlessPrint: def.supportsHeadlessPrint,
+      authNote: def.authNote,
+    };
+  });
+
+  const rec = pickRecommendedFromClis(clis);
+  return {
+    scannedAt: new Date(now).toISOString(),
+    clis,
+    recommendedCliId: rec.cliId,
+    recommendedModel: rec.model,
+  };
+}
+
+/**
+ * Asynchronous Magpie-grade local CLI & model discovery.
+ * Probes local proxy loopback ports (magpie, cliproxy, etc.) and queries live
+ * CLI catalogs (`pi --list-models`, `agy models`) in parallel without blocking
+ * the Node event loop.
+ */
+export async function discoverLocalClisAsync(
+  forceRefresh = false,
+): Promise<LocalCliRegistrySnapshot> {
+  const now = Date.now();
+  if (!forceRefresh && cachedSnapshot && now - cachedAtMs < CACHE_TTL_MS) {
+    return cachedSnapshot;
+  }
+
+  const skipSubprobes = process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1';
+  const piMeta = readPiLocalMetadata();
+
+  // Probe all loopback providers declared in ~/.pi/agent/models.json in parallel
+  const loopbackStatus = new Map<string, boolean>();
+  const lbProbes: Promise<void>[] = [];
+  for (const [provId, baseUrl] of piMeta.providerBaseUrls.entries()) {
+    const lb = isLoopbackUrl(baseUrl);
+    if (lb.isLoopback && lb.host && lb.port) {
+      lbProbes.push(
+        probeLoopbackPortAsync(lb.host, lb.port).then(ok => {
+          loopbackStatus.set(provId, ok);
+        }),
+      );
+    }
+  }
+
+  const piDef = CLI_DEFINITIONS.find(d => d.id === 'pi')!;
+  const piExe = resolveOnPath(piDef.command, piDef.extraWindowsPaths());
+  const piNode = piExe ? resolveDirectNodeEntry(piDef, piExe) : null;
+
+  const agyDef = CLI_DEFINITIONS.find(d => d.id === 'agy')!;
+  const agyExe = resolveOnPath(agyDef.command, agyDef.extraWindowsPaths());
+
+  const [piOut, agyList] = await Promise.all([
+    !skipSubprobes && piExe
+      ? runPiListModelsAsync(piExe, piNode)
+      : Promise.resolve(''),
+    !skipSubprobes && agyExe
+      ? discoverAgyModelsAsync(agyExe)
+      : Promise.resolve([] as DiscoveredCliModel[]),
+    ...lbProbes,
+  ]);
+
+  cachedSnapshot = buildSnapshotFromProbes(
+    piOut,
+    agyList,
+    loopbackStatus,
+    skipSubprobes,
+  );
+  cachedAtMs = Date.now();
+  return cachedSnapshot;
+}
+
+/**
+ * Synchronous local CLI discovery. Uses warm cache when available; otherwise
+ * reads local config/cache metadata immediately (never returning stale fake models)
+ * and warms live CLI subprobes when not in deterministic test mode.
+ */
 export function discoverLocalClis(
   forceRefresh = false,
 ): LocalCliRegistrySnapshot {
@@ -441,64 +1299,35 @@ export function discoverLocalClis(
     return cachedSnapshot;
   }
 
-  const clis: DiscoveredLocalCli[] = CLI_DEFINITIONS.map(def => {
-    const resolvedPath = resolveOnPath(def.command, def.extraWindowsPaths());
-    const directNodeEntry = resolvedPath ? resolveDirectNodeEntry(def) : null;
-    if (!resolvedPath) {
-      return {
-        id: def.id,
-        label: def.label,
-        command: def.command,
-        available: false,
-        resolvedPath: null,
-        directNodeEntry: null,
-        version: null,
-        defaultModel: def.defaultModel,
-        fastModel: def.fastModel,
-        models: [{id: def.defaultModel, label: def.defaultModel}],
-        supportsInteractivePty: def.supportsInteractivePty,
-        supportsHeadlessPrint: def.supportsHeadlessPrint,
-        authNote: def.authNote,
-      };
+  const skipSubprobes =
+    process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+    Boolean(process.env['NODE_TEST_CONTEXT']);
+  const piMeta = readPiLocalMetadata();
+  const loopbackStatus = new Map<string, boolean>();
+  for (const [provId, baseUrl] of piMeta.providerBaseUrls.entries()) {
+    const lb = isLoopbackUrl(baseUrl);
+    if (lb.isLoopback && lb.host && lb.port) {
+      loopbackStatus.set(provId, getCachedLoopbackReachable(lb.host, lb.port));
     }
+  }
 
-    let models: DiscoveredCliModel[] = [];
-    const skipSlowSubprobes =
-      process.env.FORGEOPS_OFFLINE_DETERMINISTIC === '1';
-    if (def.id === 'agy' && !skipSlowSubprobes) {
-      models = discoverAgyModels(resolvedPath);
-    } else if (def.id === 'codex') {
-      models = discoverCodexModels();
-    } else if (def.id === 'pi' && !skipSlowSubprobes) {
-      models = discoverPiModels(resolvedPath, directNodeEntry);
-    }
-    if (models.length === 0) {
-      models = [{id: def.defaultModel, label: def.defaultModel}];
-    }
+  const piDef = CLI_DEFINITIONS.find(d => d.id === 'pi')!;
+  const piExe = resolveOnPath(piDef.command, piDef.extraWindowsPaths());
+  const piNode = piExe ? resolveDirectNodeEntry(piDef, piExe) : null;
+  const piOut =
+    !skipSubprobes && piExe ? runPiListModelsSync(piExe, piNode) : '';
 
-    const version = probeVersionFast(resolvedPath, directNodeEntry, def.id);
-    return {
-      id: def.id,
-      label: def.label,
-      command: def.command,
-      available: true,
-      resolvedPath,
-      directNodeEntry,
-      version,
-      defaultModel: def.defaultModel,
-      fastModel: def.fastModel,
-      models,
-      supportsInteractivePty: def.supportsInteractivePty,
-      supportsHeadlessPrint: def.supportsHeadlessPrint,
-      authNote: def.authNote,
-    };
-  });
+  const agyDef = CLI_DEFINITIONS.find(d => d.id === 'agy')!;
+  const agyExe = resolveOnPath(agyDef.command, agyDef.extraWindowsPaths());
+  const agyList = !skipSubprobes && agyExe ? discoverAgyModelsSync(agyExe) : [];
 
-  cachedSnapshot = {
-    scannedAt: new Date(now).toISOString(),
-    clis,
-  };
-  cachedAtMs = now;
+  cachedSnapshot = buildSnapshotFromProbes(
+    piOut,
+    agyList,
+    loopbackStatus,
+    skipSubprobes,
+  );
+  cachedAtMs = Date.now();
   return cachedSnapshot;
 }
 
@@ -506,6 +1335,122 @@ export function getDiscoveredCli(
   cliId: LocalCliId,
 ): DiscoveredLocalCli | undefined {
   return discoverLocalClis().clis.find(c => c.id === cliId);
+}
+
+export function pickBestCallableCliModel(): {
+  readonly cliId: LocalCliId;
+  readonly model: string;
+} | null {
+  const snap = discoverLocalClis();
+  if (snap.recommendedCliId && snap.recommendedModel) {
+    return {cliId: snap.recommendedCliId, model: snap.recommendedModel};
+  }
+  return null;
+}
+
+function splitProviderAndModel(model: string): {
+  readonly provider: string | null;
+  readonly modelId: string;
+} {
+  const trimmed = model.trim();
+  const slashIdx = trimmed.indexOf('/');
+  if (slashIdx > 0 && !trimmed.startsWith('auto/')) {
+    return {
+      provider: trimmed.slice(0, slashIdx),
+      modelId: trimmed.slice(slashIdx + 1),
+    };
+  }
+  return {provider: null, modelId: trimmed};
+}
+
+/**
+ * Strips raw DSML tool-call tags if a model leaks them into plain text output.
+ */
+function sanitizeAssistantText(raw: string): string {
+  return raw.replace(/<[｜|]DSML[｜|][\s\S]*$/g, '').trim();
+}
+
+/**
+ * Parses `pi --mode json` JSONL event stream into clean assistant text,
+ * optional thinking trace, and structured tool execution traces.
+ */
+export function parsePiJsonlOutput(stdout: string): {
+  readonly text: string;
+  readonly thinking: string;
+  readonly toolTraces: readonly CliToolTraceItem[];
+} {
+  let streamedText = '';
+  let streamedThinking = '';
+  let lastFinalAssistantText = '';
+  const traces: CliToolTraceItem[] = [];
+
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith('{')) continue;
+    let evt: Record<string, unknown>;
+    try {
+      evt = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+
+    const evtType = typeof evt['type'] === 'string' ? evt['type'] : '';
+
+    if (evtType === 'message_update') {
+      const ame = evt['assistantMessageEvent'] as
+        Record<string, unknown> | undefined;
+      if (!ame) continue;
+      const ameType = typeof ame['type'] === 'string' ? ame['type'] : '';
+      if (ameType === 'text_delta' && typeof ame['delta'] === 'string') {
+        streamedText += ame['delta'];
+      } else if (
+        ameType === 'thinking_delta' &&
+        typeof ame['delta'] === 'string'
+      ) {
+        streamedThinking += ame['delta'];
+      }
+    } else if (evtType === 'message_end' || evtType === 'turn_end') {
+      const msg = evt['message'] as Record<string, unknown> | undefined;
+      if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
+        const parts: string[] = [];
+        for (const block of msg['content'] as Array<Record<string, unknown>>) {
+          if (block['type'] === 'text' && typeof block['text'] === 'string') {
+            parts.push(block['text']);
+          }
+        }
+        const joined = parts.join('\n').trim();
+        if (joined) {
+          lastFinalAssistantText = joined;
+        }
+      }
+    } else if (evtType === 'tool_execution_end') {
+      const toolName =
+        typeof evt['toolName'] === 'string' ? evt['toolName'] : 'tool';
+      const isError = Boolean(evt['isError']);
+      let summary = '';
+      const result = evt['result'] as Record<string, unknown> | undefined;
+      if (result && Array.isArray(result['content'])) {
+        const firstText = (
+          result['content'] as Array<Record<string, unknown>>
+        ).find(b => b['type'] === 'text' && typeof b['text'] === 'string');
+        if (firstText && typeof firstText['text'] === 'string') {
+          summary = firstText['text'].replace(/\s+/g, ' ').trim().slice(0, 140);
+        }
+      }
+      traces.push({
+        toolName,
+        summary: summary || (isError ? 'tool error' : 'completed'),
+        ok: !isError,
+      });
+    }
+  }
+
+  const finalRaw = lastFinalAssistantText || streamedText;
+  return {
+    text: sanitizeAssistantText(finalRaw),
+    thinking: streamedThinking.trim(),
+    toolTraces: traces,
+  };
 }
 
 /**
@@ -530,7 +1475,7 @@ export function buildInteractivePtySpec(
 
   const cli = getDiscoveredCli(cliId);
   const model =
-    opts?.model?.trim() || cli?.fastModel || cli?.defaultModel || '';
+    opts?.model?.trim() || cli?.defaultModel || cli?.fastModel || '';
   const prompt = opts?.initialPrompt?.trim() || '';
 
   if (cliId === 'agy') {
@@ -565,13 +1510,11 @@ export function buildInteractivePtySpec(
     const args: string[] = useNode ? [cli!.directNodeEntry!] : [];
     args.push('--no-extensions');
     if (model) {
-      const slashIdx = model.indexOf('/');
-      if (slashIdx > 0 && !model.startsWith('auto/')) {
-        const provider = model.slice(0, slashIdx);
-        const modelPart = model.slice(slashIdx + 1);
-        args.push('--provider', provider, '--model', modelPart);
+      const {provider, modelId} = splitProviderAndModel(model);
+      if (provider) {
+        args.push('--provider', provider, '--model', modelId);
       } else {
-        args.push('--model', model);
+        args.push('--model', modelId);
       }
     }
     if (prompt) args.push(prompt);
@@ -592,6 +1535,18 @@ export function buildInteractivePtySpec(
       file,
       args,
       displayCommand: `claude ${model ? `--model ${model}` : ''}`.trim(),
+    };
+  }
+
+  if (cliId === 'opencode') {
+    const file = cli?.resolvedPath || 'opencode';
+    const args: string[] = [];
+    if (model) args.push('--model', model);
+    if (prompt) args.push(prompt);
+    return {
+      file,
+      args,
+      displayCommand: `opencode ${model ? `--model ${model}` : ''}`.trim(),
     };
   }
 
@@ -616,15 +1571,16 @@ export function buildInteractivePtySpec(
 }
 
 /**
- * Executes a single non-interactive turn through the user's installed official CLI
- * (zero reverse proxy, zero token harvesting).
+ * Executes a single non-interactive turn through the user's installed official CLI.
+ * For `pi`, uses `--mode json` with full JSONL parsing and optional real agent
+ * tools (`read,bash,edit,write`) inside `req.cwd`.
  */
 export async function invokeLocalCli(
   req: LocalCliInvokeRequest,
 ): Promise<LocalCliInvokeResult> {
   const t0 = Date.now();
   const cli = getDiscoveredCli(req.cliId);
-  const model = req.model?.trim() || cli?.fastModel || cli?.defaultModel || '';
+  const model = req.model?.trim() || cli?.defaultModel || cli?.fastModel || '';
   if (!cli || !cli.available || !cli.resolvedPath) {
     return {
       ok: false,
@@ -641,7 +1597,7 @@ export async function invokeLocalCli(
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${req.userPrompt.trim()}`
     : req.userPrompt.trim();
-  const timeoutMs = req.timeoutMs ?? 60_000;
+  const timeoutMs = req.timeoutMs ?? (req.enableTools ? 120_000 : 75_000);
   const cwd = req.cwd || process.cwd();
 
   let exe = cli.directNodeEntry ? process.execPath : cli.resolvedPath;
@@ -650,25 +1606,46 @@ export async function invokeLocalCli(
   let tempDir: string | null = null;
   let outputFile: string | null = null;
 
-  if (req.cliId === 'agy') {
+  if (req.cliId === 'pi') {
+    args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
+    args.push('--no-extensions', '--no-session', '--mode', 'json');
+    if (req.enableTools) {
+      args.push('--tools', 'read,bash,edit,write');
+      args.push('--thinking', req.thinkingLevel ?? 'low');
+    } else {
+      args.push('--no-context-files', '--no-tools');
+      args.push('--thinking', req.thinkingLevel ?? 'off');
+    }
+    if (model) {
+      const {provider, modelId} = splitProviderAndModel(model);
+      if (provider) {
+        args.push('--provider', provider, '--model', modelId);
+      } else {
+        args.push('--model', modelId);
+      }
+    }
+    if (req.systemPrompt?.trim()) {
+      args.push('--append-system-prompt', req.systemPrompt.trim());
+    }
+    args.push('-p', req.userPrompt.trim());
+  } else if (req.cliId === 'agy') {
     exe = cli.resolvedPath;
-    args = [
-      '--model',
-      model || 'gemini-4-hydrogen-low',
+    args = [];
+    if (model) args.push('--model', model);
+    args.push(
       '--disable-slash-commands',
       '--output-format',
       'text',
       '-p',
       combinedPrompt,
-    ];
+    );
   } else if (req.cliId === 'codex') {
     tempDir = mkdtempSync(join(tmpdir(), 'forge-codex-'));
     outputFile = join(tempDir, 'last-msg.txt');
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
+    args.push('exec');
+    if (model) args.push('-m', model);
     args.push(
-      'exec',
-      '-m',
-      model || 'gpt-5.6-terra',
       '-c',
       'model_reasoning_effort="low"',
       '-c',
@@ -682,29 +1659,9 @@ export async function invokeLocalCli(
       '-',
     );
     stdinText = combinedPrompt;
-  } else if (req.cliId === 'pi') {
-    args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    args.push(
-      '-p',
-      '--no-session',
-      '--no-tools',
-      '--no-extensions',
-      '--thinking',
-      'off',
-    );
-    if (model) {
-      const slashIdx = model.indexOf('/');
-      if (slashIdx > 0 && !model.startsWith('auto/')) {
-        args.push(
-          '--provider',
-          model.slice(0, slashIdx),
-          '--model',
-          model.slice(slashIdx + 1),
-        );
-      } else {
-        args.push('--model', model);
-      }
-    }
+  } else if (req.cliId === 'opencode') {
+    args = ['run'];
+    if (model) args.push('--model', model);
     args.push(combinedPrompt);
   } else if (req.cliId === 'gemini') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
@@ -740,7 +1697,16 @@ export async function invokeLocalCli(
       if (codexPoll) clearInterval(codexPoll);
 
       let finalText = stdout.trim();
-      if (outputFile && existsSync(outputFile)) {
+      let thinking: string | undefined;
+      let toolTraces: readonly CliToolTraceItem[] | undefined;
+
+      if (req.cliId === 'pi' && stdout.includes('"type"')) {
+        const parsed = parsePiJsonlOutput(stdout);
+        finalText = parsed.text;
+        thinking = parsed.thinking || undefined;
+        toolTraces =
+          parsed.toolTraces.length > 0 ? parsed.toolTraces : undefined;
+      } else if (outputFile && existsSync(outputFile)) {
         try {
           const fromFile = readFileSync(outputFile, 'utf8').trim();
           if (fromFile) finalText = fromFile;
@@ -748,6 +1714,7 @@ export async function invokeLocalCli(
           // Ignore file read errors.
         }
       }
+
       if (tempDir) {
         try {
           rmSync(tempDir, {recursive: true, force: true});
@@ -762,6 +1729,8 @@ export async function invokeLocalCli(
         cliId: req.cliId,
         model,
         text: finalText,
+        thinking,
+        toolTraces,
         stderr: stderr.trim(),
         durationMs: Date.now() - t0,
         exitCode: code,
@@ -769,8 +1738,6 @@ export async function invokeLocalCli(
       });
     };
 
-    // Codex CLI may keep a background hook process alive after writing `-o outputFile`.
-    // As soon as `outputFile` is non-empty and stable for 400ms, collect it and terminate cleanly.
     let lastFileLen = 0;
     const codexPoll = outputFile
       ? setInterval(() => {

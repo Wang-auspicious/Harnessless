@@ -1607,7 +1607,7 @@ export const BUILTIN_ADAPTER_MANIFESTS: readonly AgentAdapterManifest[] = [
       strict: [],
     },
     envAllowlist: ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL'],
-    defaultModel: 'claude-sonnet-4-5',
+    defaultModel: 'sonnet',
     supportedRoles: [
       'lead',
       'worker',
@@ -1857,8 +1857,8 @@ export const DEFAULT_MODEL_PROVIDERS: readonly Omit<
         contextWindowTokens: 200_000,
       },
       {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet (Balanced Lead & Dev)',
+        id: 'claude-sonnet-4-6',
+        label: 'Claude Sonnet 4.6 (Balanced Lead & Dev)',
         tier: 'strong',
         inputUsdPerMillion: 3,
         cachedInputUsdPerMillion: 0.3,

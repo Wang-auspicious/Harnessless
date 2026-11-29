@@ -8,7 +8,7 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {resolve as resolvePath} from 'node:path';
 import {promisify} from 'node:util';
 import {
-  discoverLocalClis,
+  discoverLocalClisAsync,
   type LocalCliId,
 } from '../engines/local-cli-discovery.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
@@ -161,7 +161,7 @@ export async function handleV4Route(
   // Official Local CLI Auto-Discovery (zero reverse-proxy, zero manual key config)
   if (req.method === 'GET' && path === '/api/v4/cli/detected') {
     const refresh = url.searchParams.get('refresh') === '1';
-    helpers.sendJson(res, 200, discoverLocalClis(refresh));
+    helpers.sendJson(res, 200, await discoverLocalClisAsync(refresh));
     return true;
   }
 

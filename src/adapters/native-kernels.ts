@@ -50,7 +50,7 @@ export const GEMINI_CLI_MANIFEST: AgentAdapterManifest = {
     strict: ['--approval-mode', 'plan'],
   },
   envAllowlist: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
-  defaultModel: 'gemini-2.5-pro',
+  defaultModel: 'auto',
   supportedRoles: ['lead', 'worker', 'evaluator', 'specialist'],
   maxConcurrentSlots: 3,
   builtIn: true,

@@ -31,6 +31,10 @@ import type {
   WorkspaceGitInfo,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
+import type {
+  DiscoveredLocalCli,
+  LocalCliId,
+} from '../../../../src/engines/local-cli-discovery.ts';
 import type {PendingApprovalRecord} from '../../../../src/shared/command-types.ts';
 import type {
   SuperAgentOverviewPayload,
@@ -78,9 +82,18 @@ const EFFORT_LEVELS: readonly {
   {value: 'max', label: 'Extra', description: 'Maximum verification budget'},
 ];
 
-const MODEL_PIN_LIMIT = 5;
-const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v1';
+const MODEL_PIN_LIMIT = 6;
+const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v2';
 const EFFORT_STORAGE_KEY = 'mp:composer:effort:v1';
+
+function mapLocalCliToKernelId(cliId: LocalCliId): KernelId {
+  if (cliId === 'claude') return 'claude-code';
+  if (cliId === 'gemini') return 'gemini-cli';
+  if (cliId === 'codex') return 'codex';
+  if (cliId === 'pi') return 'pi';
+  if (cliId === 'opencode') return 'opencode';
+  return 'master';
+}
 
 interface ModelCatalogEntry {
   readonly key: string;
@@ -106,6 +119,7 @@ export interface MasterChatPaneProps {
   readonly pins: readonly ArtifactPin[];
   readonly diffs: readonly TurnDiffSnapshot[];
   readonly kernels: readonly NativeKernelCard[];
+  readonly detectedClis?: readonly DiscoveredLocalCli[];
   readonly gateway?: GatewaySnapshot | null;
   readonly recentSessions?: readonly MasterSession[];
   readonly unreadQueue: readonly UnreadQueueItem[];
@@ -415,6 +429,7 @@ export function MasterChatPane({
   agents,
   collabDoc,
   kernels,
+  detectedClis,
   gateway,
   recentSessions = [],
   unreadQueue,
@@ -792,13 +807,53 @@ export function MasterChatPane({
   const coordinator =
     agents.find(a => a.roleKey === 'coordinator') ?? agents[0];
 
-  // Build full model catalog from real Gateway providers + CLI harnesses
+  // Build full model catalog from real Magpie-grade local CLI discovery first, then configured HTTP providers
   const modelCatalog = useMemo<readonly ModelCatalogEntry[]>(() => {
     const list: ModelCatalogEntry[] = [];
-    for (const p of gateway?.providers ?? []) {
-      for (const m of p.models) {
+    const seenKeys = new Set<string>();
+    const cliOrder: readonly LocalCliId[] = [
+      'pi',
+      'codex',
+      'agy',
+      'claude',
+      'opencode',
+      'gemini',
+    ];
+    for (const cliId of cliOrder) {
+      const cli = (detectedClis ?? []).find(
+        c => c.id === cliId && c.available && c.supportsHeadlessPrint,
+      );
+      if (!cli) continue;
+      const harnessId = mapLocalCliToKernelId(cli.id);
+      const liveModels = cli.models.filter(
+        m => m.reachable !== false && m.authReady !== false,
+      );
+      for (const m of liveModels.slice(0, 20)) {
+        const key = `cli::${cli.id}::${m.id}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
         list.push({
-          key: `${p.id}::${m.id}`,
+          key,
+          id: m.id,
+          label: m.label || m.id,
+          provider: `${cli.label}${m.isUserDefault ? ' · Default' : ''}`,
+          bindingKind: 'cli_harness',
+          harnessId,
+          modelId: m.id,
+          contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
+        });
+      }
+    }
+    for (const p of gateway?.providers ?? []) {
+      const hasConfiguredKey =
+        p.kind === 'ollama' || p.apiKeys.some(k => k.enabled);
+      if (!hasConfiguredKey) continue;
+      for (const m of p.models) {
+        const key = `${p.id}::${m.id}`;
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        list.push({
+          key,
           id: m.id,
           label: m.label || m.id,
           provider: p.name,
@@ -809,20 +864,22 @@ export function MasterChatPane({
         });
       }
     }
-    for (const k of kernels) {
-      if (k.kernelId === 'master') continue;
-      list.push({
-        key: `cli::${k.kernelId}`,
-        id: k.kernelId,
-        label: k.displayName,
-        provider: k.status === 'ready' ? 'CLI Ready' : 'CLI',
-        bindingKind: 'cli_harness',
-        harnessId: k.kernelId,
-        contextWindow: 200_000,
-      });
+    if (list.length === 0) {
+      for (const k of kernels) {
+        if (k.kernelId === 'master') continue;
+        list.push({
+          key: `cli::${k.kernelId}`,
+          id: k.kernelId,
+          label: k.displayName,
+          provider: k.status === 'ready' ? 'CLI Ready' : 'CLI',
+          bindingKind: 'cli_harness',
+          harnessId: k.kernelId,
+          contextWindow: 200_000,
+        });
+      }
     }
     return list;
-  }, [gateway, kernels]);
+  }, [detectedClis, gateway, kernels]);
 
   const effectivePinnedEntries = useMemo<readonly ModelCatalogEntry[]>(() => {
     const byKey = new Map(modelCatalog.map(m => [m.key, m]));
@@ -2318,7 +2375,9 @@ export function MasterChatPane({
                           const isCurrent =
                             coordinator?.bindingKind === entry.bindingKind &&
                             (entry.bindingKind === 'cli_harness'
-                              ? coordinator?.harnessId === entry.harnessId
+                              ? coordinator?.harnessId === entry.harnessId &&
+                                (!entry.modelId ||
+                                  coordinator?.modelId === entry.modelId)
                               : coordinator?.providerId === entry.providerId &&
                                 coordinator?.modelId === entry.modelId);
                           return (

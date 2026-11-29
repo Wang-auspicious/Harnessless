@@ -9,6 +9,8 @@ import {ForgeError} from '../shared/errors.ts';
 import {
   discoverLocalClis,
   invokeLocalCli,
+  pickBestCallableCliModel,
+  type CliToolTraceItem,
   type LocalCliId,
 } from './local-cli-discovery.ts';
 import type {
@@ -61,31 +63,53 @@ const SEED_PROVIDERS: readonly {
   readonly models: readonly ProviderModelEntry[];
 }[] = [
   {
+    id: 'prov-deepseek',
+    name: 'DeepSeek',
+    kind: 'deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    priority: 10,
+    models: [
+      {
+        id: 'deepseek-v4.1-flash',
+        label: 'DeepSeek V4.1 Flash',
+        contextK: 1000,
+        supportsTools: true,
+        supportsReasoning: true,
+      },
+      {
+        id: 'deepseek-reasoner',
+        label: 'DeepSeek Reasoner',
+        contextK: 128,
+        supportsReasoning: true,
+      },
+      {
+        id: 'deepseek-chat',
+        label: 'DeepSeek Chat',
+        contextK: 128,
+        supportsTools: true,
+      },
+    ],
+  },
+  {
     id: 'prov-anthropic',
     name: 'Anthropic',
     kind: 'anthropic',
     baseUrl: 'https://api.anthropic.com',
-    priority: 10,
+    priority: 20,
     models: [
       {
-        id: 'claude-sonnet-4-5',
-        label: 'Claude Sonnet 4.5',
+        id: 'claude-sonnet-4-6',
+        label: 'Claude Sonnet 4.6',
         contextK: 200,
         supportsTools: true,
         supportsReasoning: true,
       },
       {
-        id: 'claude-opus-4-5',
-        label: 'Claude Opus 4.5',
+        id: 'claude-opus-4-6',
+        label: 'Claude Opus 4.6',
         contextK: 200,
         supportsTools: true,
         supportsReasoning: true,
-      },
-      {
-        id: 'claude-haiku-4-5',
-        label: 'Claude Haiku 4.5',
-        contextK: 200,
-        supportsTools: true,
       },
     ],
   },
@@ -94,25 +118,20 @@ const SEED_PROVIDERS: readonly {
     name: 'OpenAI',
     kind: 'openai',
     baseUrl: 'https://api.openai.com/v1',
-    priority: 20,
+    priority: 30,
     models: [
       {
-        id: 'gpt-5.2-codex',
-        label: 'GPT-5.2 Codex',
-        contextK: 256,
+        id: 'gpt-6.2-sol',
+        label: 'GPT-6.2 Sol',
+        contextK: 500,
         supportsTools: true,
         supportsReasoning: true,
       },
       {
-        id: 'gpt-5.2',
-        label: 'GPT-5.2',
-        contextK: 256,
+        id: 'gpt-6.2-astra',
+        label: 'GPT-6.2 Astra',
+        contextK: 500,
         supportsTools: true,
-      },
-      {
-        id: 'o3-mini',
-        label: 'o3-mini',
-        contextK: 200,
         supportsReasoning: true,
       },
     ],
@@ -122,40 +141,19 @@ const SEED_PROVIDERS: readonly {
     name: 'Google Gemini',
     kind: 'gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    priority: 30,
-    models: [
-      {
-        id: 'gemini-2.5-pro',
-        label: 'Gemini 2.5 Pro',
-        contextK: 1000,
-        supportsTools: true,
-        supportsReasoning: true,
-      },
-      {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash',
-        contextK: 1000,
-        supportsTools: true,
-      },
-    ],
-  },
-  {
-    id: 'prov-deepseek',
-    name: 'DeepSeek',
-    kind: 'deepseek',
-    baseUrl: 'https://api.deepseek.com/v1',
     priority: 40,
     models: [
       {
-        id: 'deepseek-reasoner',
-        label: 'DeepSeek R1 Reasoner',
-        contextK: 128,
+        id: 'gemini-4-neon-high',
+        label: 'Gemini 4 Neon High',
+        contextK: 1000,
+        supportsTools: true,
         supportsReasoning: true,
       },
       {
-        id: 'deepseek-chat',
-        label: 'DeepSeek V3 Chat',
-        contextK: 128,
+        id: 'gemini-4-argon',
+        label: 'Gemini 4 Argon',
+        contextK: 1000,
         supportsTools: true,
       },
     ],
@@ -204,27 +202,27 @@ const SEED_ROUTING_GROUPS: readonly {
     targets: [
       {
         id: 't-1',
-        providerId: 'prov-anthropic',
-        modelId: 'claude-sonnet-4-5',
-        maxContextK: 200,
+        providerId: 'prov-deepseek',
+        modelId: 'deepseek-v4.1-flash',
+        maxContextK: 1000,
       },
       {
         id: 't-2',
         providerId: 'prov-openai',
-        modelId: 'gpt-5.2-codex',
-        maxContextK: 256,
+        modelId: 'gpt-6.2-sol',
+        maxContextK: 500,
       },
       {
         id: 't-3',
-        providerId: 'prov-gemini',
-        modelId: 'gemini-2.5-pro',
-        maxContextK: 1000,
+        providerId: 'prov-anthropic',
+        modelId: 'claude-sonnet-4-6',
+        maxContextK: 200,
       },
       {
         id: 't-4',
-        providerId: 'prov-deepseek',
-        modelId: 'deepseek-reasoner',
-        maxContextK: 128,
+        providerId: 'prov-gemini',
+        modelId: 'gemini-4-neon-high',
+        maxContextK: 1000,
       },
     ],
   },
@@ -235,15 +233,15 @@ const SEED_ROUTING_GROUPS: readonly {
     targets: [
       {
         id: 't-f1',
-        providerId: 'prov-gemini',
-        modelId: 'gemini-2.5-flash',
+        providerId: 'prov-deepseek',
+        modelId: 'deepseek-v4.1-flash',
         maxContextK: 1000,
       },
       {
         id: 't-f2',
-        providerId: 'prov-anthropic',
-        modelId: 'claude-haiku-4-5',
-        maxContextK: 200,
+        providerId: 'prov-gemini',
+        modelId: 'gemini-4-argon',
+        maxContextK: 1000,
       },
       {
         id: 't-f3',
@@ -267,18 +265,53 @@ const SEED_ROUTING_GROUPS: readonly {
       {
         id: 't-l2',
         providerId: 'prov-anthropic',
-        modelId: 'claude-sonnet-4-5',
+        modelId: 'claude-sonnet-4-6',
         maxContextK: 180,
       },
       {
         id: 't-l3',
-        providerId: 'prov-gemini',
-        modelId: 'gemini-2.5-pro',
+        providerId: 'prov-deepseek',
+        modelId: 'deepseek-v4.1-flash',
         maxContextK: 1000,
       },
     ],
   },
 ];
+
+const STALE_MODEL_IDS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.5-pro',
+  'claude-sonnet-4-5',
+  'claude-haiku-4-5',
+  'claude-opus-4-5',
+  'gpt-5.2-codex',
+  'gpt-5.2',
+  'magpie/auto/deepseek-v4.1-flash',
+]);
+
+function cliIdToKernelId(cliId: LocalCliId): KernelId {
+  if (cliId === 'claude') return 'claude-code';
+  if (cliId === 'gemini') return 'gemini-cli';
+  if (cliId === 'codex') return 'codex';
+  if (cliId === 'pi') return 'pi';
+  if (cliId === 'opencode') return 'opencode';
+  return 'master';
+}
+
+function kernelIdToCliId(harnessId: string | null): LocalCliId | null {
+  if (!harnessId) return null;
+  const map: Partial<Record<string, LocalCliId>> = {
+    agy: 'agy',
+    codex: 'codex',
+    pi: 'pi',
+    'claude-code': 'claude',
+    claude: 'claude',
+    'gemini-cli': 'gemini',
+    gemini: 'gemini',
+    opencode: 'opencode',
+  };
+  return map[harnessId] ?? null;
+}
 
 interface SeedAgentSpec {
   readonly id: string;
@@ -301,28 +334,28 @@ const SEED_AGENTS: readonly SeedAgentSpec[] = [
     displayName: '统筹协调官',
     handle: 'coordinator',
     roleKey: 'coordinator',
-    avatarKey: 'agy',
+    avatarKey: 'pi',
     accentColor: '#141413',
-    bindingKind: 'routing_group',
+    bindingKind: 'cli_harness',
     providerId: null,
     modelId: null,
-    routingGroupId: 'grp-reasoning',
-    harnessId: null,
+    routingGroupId: null,
+    harnessId: 'pi',
     systemPrompt:
-      '你是团队的软件研发统筹协调官，负责推动需求共识收敛、调度各专业角色协同编写 PRD 与 Spec、把控阶段推进与风险。回答务必清晰、可执行，避免空洞术语。',
+      '你是团队的软件研发统筹协调官，负责推动需求共识收敛、调度各专业角色协同编写 PRD 与 Spec、直接执行真实工作区任务并把控阶段推进与风险。回答务必清晰、可执行，避免空洞术语。',
   },
   {
     id: 'agent-pm',
     displayName: '需求分析官',
     handle: 'pm',
     roleKey: 'pm_analyst',
-    avatarKey: 'gemini-cli',
-    accentColor: '#2563EB',
-    bindingKind: 'provider_model',
-    providerId: 'prov-anthropic',
-    modelId: 'claude-sonnet-4-5',
+    avatarKey: 'pi',
+    accentColor: '#141413',
+    bindingKind: 'cli_harness',
+    providerId: null,
+    modelId: null,
     routingGroupId: null,
-    harnessId: null,
+    harnessId: 'pi',
     systemPrompt:
       '你是资深产品需求分析官。负责将自然语言想法拆解为结构化目标、用户故事、范围边界与验收标准，提出关键分叉问题并直接更新协作 PRD 文档。',
   },
@@ -332,12 +365,12 @@ const SEED_AGENTS: readonly SeedAgentSpec[] = [
     handle: 'architect',
     roleKey: 'architect',
     avatarKey: 'claude-code',
-    accentColor: '#0D9488',
-    bindingKind: 'provider_model',
-    providerId: 'prov-gemini',
-    modelId: 'gemini-2.5-pro',
+    accentColor: '#141413',
+    bindingKind: 'cli_harness',
+    providerId: null,
+    modelId: null,
     routingGroupId: null,
-    harnessId: null,
+    harnessId: 'pi',
     systemPrompt:
       '你是系统架构师。负责评估技术可行性、模块边界、数据流与非功能指标（安全/性能/一致性），将 PRD 转为严谨的结构化 Spec 并维护架构白板。',
   },
@@ -347,12 +380,12 @@ const SEED_AGENTS: readonly SeedAgentSpec[] = [
     handle: 'designer',
     roleKey: 'ui_prototyper',
     avatarKey: 'cursor',
-    accentColor: '#7C3AED',
-    bindingKind: 'provider_model',
-    providerId: 'prov-anthropic',
-    modelId: 'claude-sonnet-4-5',
+    accentColor: '#141413',
+    bindingKind: 'cli_harness',
+    providerId: null,
+    modelId: null,
     routingGroupId: null,
-    harnessId: null,
+    harnessId: 'pi',
     systemPrompt:
       '你是资深产品交互原型师。负责产出可对比、可交互的 HTML 页面原型与界面规格，帮助团队在需求阶段直观对齐交互方案。',
   },
@@ -362,12 +395,12 @@ const SEED_AGENTS: readonly SeedAgentSpec[] = [
     handle: 'engineer',
     roleKey: 'engineer',
     avatarKey: 'codex',
-    accentColor: '#16A34A',
+    accentColor: '#141413',
     bindingKind: 'cli_harness',
-    providerId: 'prov-openai',
-    modelId: 'gpt-5.2-codex',
+    providerId: null,
+    modelId: null,
     routingGroupId: null,
-    harnessId: 'codex',
+    harnessId: 'pi',
     systemPrompt:
       '你是高级软件工程师。负责依据冻结后的 Spec 合同，在隔离 Git Worktree 中按波次编写、测试并验证模块化代码实现。',
   },
@@ -377,12 +410,12 @@ const SEED_AGENTS: readonly SeedAgentSpec[] = [
     handle: 'reviewer',
     roleKey: 'reviewer',
     avatarKey: 'opencode',
-    accentColor: '#B45309',
+    accentColor: '#141413',
     bindingKind: 'cli_harness',
-    providerId: 'prov-deepseek',
-    modelId: 'deepseek-reasoner',
+    providerId: null,
+    modelId: null,
     routingGroupId: null,
-    harnessId: 'claude-code',
+    harnessId: 'pi',
     systemPrompt:
       '你是独立审校官，严格遵循实现与审校分离原则。负责挑出需求漏洞、竞态边界、契约遗漏及安全风险，提供可落地的修订建议。',
   },
@@ -513,6 +546,8 @@ export interface ModelInvocationResult {
   readonly modelLabel: string;
   readonly providerName: string | null;
   readonly text: string | null;
+  readonly thinking?: string;
+  readonly toolTraces?: readonly CliToolTraceItem[];
   readonly error?: string;
 }
 
@@ -627,29 +662,27 @@ export class ModelGatewayEngine {
       insertProfile.run(
         'prof-balanced',
         '平衡协同方案',
-        '需求与架构使用主流推理模型，开发与审校分离绑定',
+        '零配置自动绑定本机可用 CLI 与主力模型',
         JSON.stringify({
           coordinator: {
-            bindingKind: 'routing_group',
-            routingGroupId: 'grp-reasoning',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
           pm: {
-            bindingKind: 'provider_model',
-            providerId: 'prov-anthropic',
-            modelId: 'claude-sonnet-4-5',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
           architect: {
-            bindingKind: 'provider_model',
-            providerId: 'prov-gemini',
-            modelId: 'gemini-2.5-pro',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
           engineer: {
             bindingKind: 'cli_harness',
-            harnessId: 'codex',
+            harnessId: 'pi',
           },
           reviewer: {
             bindingKind: 'cli_harness',
-            harnessId: 'claude-code',
+            harnessId: 'pi',
           },
         }),
         1,
@@ -658,21 +691,19 @@ export class ModelGatewayEngine {
       insertProfile.run(
         'prof-fast',
         '极速省流方案',
-        '优先低延迟与高性价比模型完成多轮需求头脑风暴',
+        '优先低延迟本地 CLI 快速模型完成多轮需求与编码',
         JSON.stringify({
           coordinator: {
-            bindingKind: 'routing_group',
-            routingGroupId: 'grp-fast',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
           pm: {
-            bindingKind: 'provider_model',
-            providerId: 'prov-gemini',
-            modelId: 'gemini-2.5-flash',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
           architect: {
-            bindingKind: 'provider_model',
-            providerId: 'prov-deepseek',
-            modelId: 'deepseek-chat',
+            bindingKind: 'cli_harness',
+            harnessId: 'pi',
           },
         }),
         0,
@@ -724,6 +755,69 @@ export class ModelGatewayEngine {
         "UPDATE v4_agent_roster SET avatar_key = 'agy' WHERE id = 'agent-coordinator' AND avatar_key = 'claude-code'",
       )
       .run();
+
+    // Zero-config migration: upgrade stale hardcoded model rows in existing SQLite DBs
+    // so agents without manual API keys automatically use the host's verified live local CLI model.
+    const staleProvRows = this.db
+      .prepare('SELECT id, api_keys_json, models_json FROM v4_model_providers')
+      .all() as SqlRow[];
+    for (const row of staleProvRows) {
+      const id = str(row, 'id');
+      const keys = parseJson<InternalKeyEntry[]>(str(row, 'api_keys_json'), []);
+      const models = parseJson<ProviderModelEntry[]>(
+        str(row, 'models_json'),
+        [],
+      );
+      const hasStale = models.some(m => STALE_MODEL_IDS.has(m.id));
+      if (hasStale && keys.length === 0) {
+        const freshSeed = SEED_PROVIDERS.find(p => p.id === id);
+        if (freshSeed) {
+          this.db
+            .prepare(
+              'UPDATE v4_model_providers SET models_json = ?, updated_at = ? WHERE id = ?',
+            )
+            .run(JSON.stringify(freshSeed.models), now, id);
+        }
+      }
+    }
+
+    const bestCli = pickBestCallableCliModel();
+    if (bestCli) {
+      const kernelId = cliIdToKernelId(bestCli.cliId);
+      const agentRows = this.db
+        .prepare(
+          'SELECT id, binding_kind, provider_id, model_id, routing_group_id, harness_id FROM v4_agent_roster',
+        )
+        .all() as SqlRow[];
+      const providersById = new Map(this.listProviders().map(p => [p.id, p]));
+      for (const ar of agentRows) {
+        const aid = str(ar, 'id');
+        const bKind = str(ar, 'binding_kind');
+        const pid = nullableStr(ar, 'provider_id');
+        const mid = nullableStr(ar, 'model_id');
+        const hid = nullableStr(ar, 'harness_id');
+
+        const isStaleModel = Boolean(mid && STALE_MODEL_IDS.has(mid));
+        const hasLiveHttpKey =
+          pid !== null &&
+          Boolean(providersById.get(pid)?.apiKeys.some(k => k.enabled));
+        const needsAutoBind =
+          isStaleModel ||
+          (bKind === 'provider_model' && !hasLiveHttpKey) ||
+          (bKind === 'routing_group' && !hasLiveHttpKey) ||
+          (bKind === 'cli_harness' && (!hid || !mid));
+
+        if (needsAutoBind) {
+          this.db
+            .prepare(
+              `UPDATE v4_agent_roster
+               SET binding_kind = 'cli_harness', provider_id = NULL, model_id = ?, routing_group_id = NULL, harness_id = ?, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(bestCli.model, kernelId, now, aid);
+        }
+      }
+    }
   }
 
   private readEnvFallbackKey(kind: ProviderPresetKind): string {
@@ -1124,7 +1218,9 @@ export class ModelGatewayEngine {
       if (roleKey === 'human_teammate') {
         resolvedModelLabel = 'Human Teammate';
       } else if (bindingKind === 'cli_harness' && harnessId) {
-        resolvedModelLabel = `CLI: ${harnessId}`;
+        resolvedModelLabel = modelId
+          ? `${harnessId} · ${modelId}`
+          : `CLI · ${harnessId}`;
       } else if (bindingKind === 'routing_group' && routingGroupId) {
         const g = groups.get(routingGroupId);
         const firstTarget = g?.targets[0];
@@ -1221,6 +1317,32 @@ export class ModelGatewayEngine {
         now,
         agentId,
       );
+    // When the user switches the coordinator's active CLI/model in the chat composer,
+    // propagate to other default CLI-bound roster roles so subsequent turns immediately
+    // run on the selected model without requiring per-role manual configuration.
+    if (
+      agentId === 'agent-coordinator' &&
+      (patch.bindingKind === 'cli_harness' || patch.harnessId)
+    ) {
+      const nextHarness =
+        patch.harnessId !== undefined
+          ? patch.harnessId
+          : nullableStr(existing, 'harness_id');
+      const nextModel =
+        patch.modelId !== undefined
+          ? patch.modelId
+          : nullableStr(existing, 'model_id');
+      if (nextHarness) {
+        this.db
+          .prepare(
+            `UPDATE v4_agent_roster
+             SET binding_kind = 'cli_harness', provider_id = NULL, routing_group_id = NULL,
+                 harness_id = ?, model_id = ?, updated_at = ?
+             WHERE id != 'agent-coordinator' AND role_key != 'human_teammate' AND binding_kind = 'cli_harness'`,
+          )
+          .run(nextHarness, nextModel, now);
+      }
+    }
     this.publish({type: 'v4.gateway.updated', scope: 'agents'});
     return this.listAgents().find(a => a.id === agentId)!;
   }
@@ -1471,11 +1593,18 @@ export class ModelGatewayEngine {
     readonly userPrompt: string;
     readonly systemPrompt?: string;
     readonly allowCli?: boolean;
+    readonly cwd?: string;
+    readonly enableTools?: boolean;
+    readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
+    readonly cliOverride?: LocalCliId;
+    readonly modelOverride?: string;
   }): Promise<ModelInvocationResult> {
+    const allAgents = this.listAgents();
     const agent =
-      this.listAgents().find(
+      allAgents.find(
         a => a.id === input.agentId || a.handle === input.agentId,
-      ) ?? this.listAgents()[0];
+      ) ?? allAgents[0];
+    const coordinator = allAgents.find(a => a.id === 'agent-coordinator');
     if (!agent) {
       return {
         mode: 'local-deterministic',
@@ -1497,36 +1626,67 @@ export class ModelGatewayEngine {
       process.argv.includes('--test');
     const allowLiveCli = input.allowCli ?? !isTestRunner;
 
-    // 1. Try explicit local CLI harness binding first
-    if (
-      allowLiveCli &&
-      agent.bindingKind === 'cli_harness' &&
-      agent.harnessId
-    ) {
-      const cliIdMap: Partial<Record<string, LocalCliId>> = {
-        agy: 'agy',
-        codex: 'codex',
-        pi: 'pi',
-        'claude-code': 'claude',
-        'gemini-cli': 'gemini',
-        opencode: 'opencode',
-      };
-      const mappedCli = cliIdMap[agent.harnessId];
+    let lastError: string | undefined;
+
+    // 0. Explicit CLI/model override from caller (e.g. composer override or live test)
+    if (allowLiveCli && input.cliOverride) {
+      const cliRes = await invokeLocalCli({
+        cliId: input.cliOverride,
+        model: input.modelOverride,
+        systemPrompt,
+        userPrompt: maskedText,
+        cwd: input.cwd,
+        enableTools: input.enableTools,
+        thinkingLevel: input.thinkingLevel,
+        timeoutMs: input.enableTools ? 120_000 : 75_000,
+      });
+      if (cliRes.ok && cliRes.text) {
+        return {
+          mode: 'live-cli',
+          modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
+          providerName: cliRes.cliId,
+          text: restorePrivacyMask(cliRes.text, tokenMap),
+          thinking: cliRes.thinking,
+          toolTraces: cliRes.toolTraces,
+        };
+      }
+      if (cliRes.stderr) {
+        lastError = `${input.cliOverride}: ${cliRes.stderr.slice(0, 200)}`;
+      }
+    }
+
+    // 1. Try explicit local CLI harness binding (agent's own or coordinator's selected CLI)
+    const effectiveCliAgent =
+      agent.bindingKind === 'cli_harness' && agent.harnessId
+        ? agent
+        : coordinator?.bindingKind === 'cli_harness' && coordinator.harnessId
+          ? coordinator
+          : null;
+    if (allowLiveCli && effectiveCliAgent?.harnessId) {
+      const mappedCli = kernelIdToCliId(effectiveCliAgent.harnessId);
       if (mappedCli) {
         const cliRes = await invokeLocalCli({
           cliId: mappedCli,
-          model: agent.modelId ?? undefined,
+          model: effectiveCliAgent.modelId ?? undefined,
           systemPrompt,
           userPrompt: maskedText,
-          timeoutMs: 65_000,
+          cwd: input.cwd,
+          enableTools: input.enableTools,
+          thinkingLevel: input.thinkingLevel,
+          timeoutMs: input.enableTools ? 120_000 : 75_000,
         });
         if (cliRes.ok && cliRes.text) {
           return {
             mode: 'live-cli',
-            modelLabel: `${cliRes.cliId} / ${cliRes.model}`,
+            modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
             providerName: cliRes.cliId,
             text: restorePrivacyMask(cliRes.text, tokenMap),
+            thinking: cliRes.thinking,
+            toolTraces: cliRes.toolTraces,
           };
+        }
+        if (cliRes.stderr) {
+          lastError = `${mappedCli}: ${cliRes.stderr.slice(0, 200)}`;
         }
       }
     }
@@ -1543,7 +1703,6 @@ export class ModelGatewayEngine {
       }),
     );
 
-    let lastError: string | undefined;
     for (const target of targets) {
       const pEntry = providerMap.get(target.providerId);
       if (!pEntry) continue;
@@ -1579,52 +1738,51 @@ export class ModelGatewayEngine {
       }
     }
 
-    // 3. Zero-config auto-fallback to detected official local CLIs (Orca standard):
-    // Prefer fast/flash native models: agy (gemini-4-hydrogen-low), codex (gpt-5.6-terra),
-    // pi (magpie/auto/deepseek-v4.1-flash). Never auto-invoke claude unless explicitly bound.
+    // 3. Zero-config auto-fallback strictly using real discovered local CLIs
+    // (never hardcoded stale model names; respects user's real Pi/Codex/Agy/OpenCode defaults).
     if (allowLiveCli) {
       const detected = discoverLocalClis().clis.filter(
-        c => c.available && c.supportsHeadlessPrint && c.id !== 'claude',
+        c =>
+          c.available &&
+          c.supportsHeadlessPrint &&
+          c.authReady &&
+          Boolean(c.defaultModel),
       );
-      const roleOrder: readonly {cli: LocalCliId; model: string}[] =
-        agent.roleKey === 'architect' || agent.roleKey === 'reviewer'
-          ? [
-              {cli: 'codex', model: 'gpt-5.6-terra'},
-              {cli: 'agy', model: 'gemini-4-hydrogen-low'},
-              {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
-            ]
-          : agent.roleKey === 'engineer'
-            ? [
-                {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
-                {cli: 'codex', model: 'gpt-5.6-terra'},
-                {cli: 'agy', model: 'gemini-4-hydrogen-low'},
-              ]
-            : [
-                {cli: 'agy', model: 'gemini-4-hydrogen-low'},
-                {cli: 'codex', model: 'gpt-5.6-terra'},
-                {cli: 'pi', model: 'magpie/auto/deepseek-v4.1-flash'},
-              ];
-
-      for (const pref of roleOrder) {
-        const hit = detected.find(c => c.id === pref.cli);
+      const priorityOrder: readonly LocalCliId[] = [
+        'pi',
+        'codex',
+        'agy',
+        'opencode',
+        'claude',
+        'gemini',
+      ];
+      for (const cliId of priorityOrder) {
+        const hit = detected.find(c => c.id === cliId);
         if (!hit) continue;
+        const chosenModel = hit.defaultModel || hit.fastModel;
+        if (!chosenModel) continue;
         const cliRes = await invokeLocalCli({
-          cliId: pref.cli,
-          model: pref.model,
+          cliId: hit.id,
+          model: chosenModel,
           systemPrompt,
           userPrompt: maskedText,
-          timeoutMs: 65_000,
+          cwd: input.cwd,
+          enableTools: input.enableTools,
+          thinkingLevel: input.thinkingLevel,
+          timeoutMs: input.enableTools ? 120_000 : 75_000,
         });
         if (cliRes.ok && cliRes.text) {
           return {
             mode: 'live-cli',
-            modelLabel: `${cliRes.cliId} / ${cliRes.model}`,
+            modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
             providerName: cliRes.cliId,
             text: restorePrivacyMask(cliRes.text, tokenMap),
+            thinking: cliRes.thinking,
+            toolTraces: cliRes.toolTraces,
           };
         }
         if (cliRes.stderr) {
-          lastError = `${pref.cli}: ${cliRes.stderr.slice(0, 160)}`;
+          lastError = `${hit.id}: ${cliRes.stderr.slice(0, 200)}`;
         }
       }
     }
