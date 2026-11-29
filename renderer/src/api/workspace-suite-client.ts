@@ -73,19 +73,22 @@ async function suiteReq<T>(
 
 /* ------------------------------ Dashboard ------------------------------- */
 
-export const fetchDashboardLayouts = (): Promise<{layouts: DashboardViewLayout[]}> =>
-  suiteReq('/api/v4/dashboard/layout');
+export const fetchDashboardLayouts = (): Promise<{
+  layouts: DashboardViewLayout[];
+}> => suiteReq('/api/v4/dashboard/layout');
 
 export const saveDashboardLayout = (
   layout: DashboardViewLayout,
 ): Promise<{layout: DashboardViewLayout; layouts: DashboardViewLayout[]}> =>
   suiteReq('/api/v4/dashboard/layout', {method: 'PUT', body: layout});
 
-export const resetDashboardLayouts = (): Promise<{layouts: DashboardViewLayout[]}> =>
-  suiteReq('/api/v4/dashboard/layout/reset', {method: 'POST', body: {}});
+export const resetDashboardLayouts = (): Promise<{
+  layouts: DashboardViewLayout[];
+}> => suiteReq('/api/v4/dashboard/layout/reset', {method: 'POST', body: {}});
 
-export const fetchDashboardMetrics = (): Promise<{metrics: DashboardMetricsSnapshot}> =>
-  suiteReq('/api/v4/dashboard/metrics');
+export const fetchDashboardMetrics = (): Promise<{
+  metrics: DashboardMetricsSnapshot;
+}> => suiteReq('/api/v4/dashboard/metrics');
 
 /* ------------------------------- Meetings ------------------------------- */
 
@@ -138,7 +141,10 @@ export const postMeetingTurn = (
 export const runMeetingRound = (
   id: string,
   options?: {prompt?: string; targetSpeakerId?: string; useLiveCli?: boolean},
-): Promise<{detail: MeetingDetailPayload; newTurns: readonly MeetingTurnRecord[]}> =>
+): Promise<{
+  detail: MeetingDetailPayload;
+  newTurns: readonly MeetingTurnRecord[];
+}> =>
   suiteReq(`/api/v4/meetings/${encodeURIComponent(id)}/run-round`, {
     method: 'POST',
     body: options ?? {},
@@ -152,8 +158,9 @@ export const distillMeeting = (id: string): Promise<MeetingDistillResult> =>
 
 /* ------------------------------ Whiteboards ----------------------------- */
 
-export const fetchWhiteboards = (): Promise<{whiteboards: WhiteboardRecord[]}> =>
-  suiteReq('/api/v4/whiteboards');
+export const fetchWhiteboards = (): Promise<{
+  whiteboards: WhiteboardRecord[];
+}> => suiteReq('/api/v4/whiteboards');
 
 export const createWhiteboard = (input: {
   title: string;
@@ -476,7 +483,11 @@ export const fetchApps = (): Promise<{apps: AppIntegrationRecord[]}> =>
 
 export const updateAppIntegration = (
   id: string,
-  patch: Partial<{connected: boolean; configSummary: string; statusText: string}>,
+  patch: Partial<{
+    connected: boolean;
+    configSummary: string;
+    statusText: string;
+  }>,
 ): Promise<{app: AppIntegrationRecord}> =>
   suiteReq(`/api/v4/apps/${encodeURIComponent(id)}`, {
     method: 'PATCH',

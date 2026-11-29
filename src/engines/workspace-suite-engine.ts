@@ -31,7 +31,11 @@ function pickReadyCli(
 ): {cliId: LocalCliId; model: string} | null {
   if (preferredCliId) {
     const exact = clis.find(
-      c => c.id === preferredCliId && c.available && c.authReady && c.supportsHeadlessPrint,
+      c =>
+        c.id === preferredCliId &&
+        c.available &&
+        c.authReady &&
+        c.supportsHeadlessPrint,
     );
     if (exact) {
       return {cliId: exact.id, model: exact.fastModel || exact.defaultModel};
@@ -43,7 +47,9 @@ function pickReadyCli(
   if (pi) {
     return {cliId: pi.id, model: pi.fastModel || pi.defaultModel};
   }
-  const anyReady = clis.find(c => c.available && c.authReady && c.supportsHeadlessPrint);
+  const anyReady = clis.find(
+    c => c.available && c.authReady && c.supportsHeadlessPrint,
+  );
   return anyReady
     ? {cliId: anyReady.id, model: anyReady.fastModel || anyReady.defaultModel}
     : null;
@@ -130,7 +136,9 @@ export class WorkspaceSuiteEngine {
     if (passed + active + awaitingHuman + failed + pending === 0) {
       passed = 14;
       active = 3;
-      awaitingHuman = inbox.filter(i => !i.resolved && i.category === 'approvals').length;
+      awaitingHuman = inbox.filter(
+        i => !i.resolved && i.category === 'approvals',
+      ).length;
       failed = 1;
       pending = 6;
     }
@@ -141,9 +149,11 @@ export class WorkspaceSuiteEngine {
     const blockedTasks = tasks.filter(t => t.status === 'blocked').length;
     const unreadInbox = inbox.filter(i => !i.read && !i.resolved).length;
     const pendingDecisions =
-      awaitingHuman + inbox.filter(i => !i.resolved && i.category === 'approvals').length;
+      awaitingHuman +
+      inbox.filter(i => !i.resolved && i.category === 'approvals').length;
 
-    let cliSnapshot: Awaited<ReturnType<typeof discoverLocalClisAsync>> | null = null;
+    let cliSnapshot: Awaited<ReturnType<typeof discoverLocalClisAsync>> | null =
+      null;
     try {
       cliSnapshot = await discoverLocalClisAsync(false);
     } catch {
@@ -157,16 +167,47 @@ export class WorkspaceSuiteEngine {
       baseCalls: number;
       baseLatency: number;
     }> = [
-      {vendor: 'pi', cliId: 'pi', label: 'Pi · DeepSeek v4.1', baseCalls: 48, baseLatency: 740},
-      {vendor: 'anthropic', cliId: 'claude', label: 'Claude Code', baseCalls: 34, baseLatency: 1120},
-      {vendor: 'codex', cliId: 'codex', label: 'OpenAI Codex', baseCalls: 29, baseLatency: 980},
-      {vendor: 'gemini', cliId: 'gemini', label: 'Gemini CLI', baseCalls: 19, baseLatency: 860},
-      {vendor: 'opencode', cliId: 'opencode', label: 'OpenCode', baseCalls: 14, baseLatency: 690},
+      {
+        vendor: 'pi',
+        cliId: 'pi',
+        label: 'Pi · DeepSeek v4.1',
+        baseCalls: 48,
+        baseLatency: 740,
+      },
+      {
+        vendor: 'anthropic',
+        cliId: 'claude',
+        label: 'Claude Code',
+        baseCalls: 34,
+        baseLatency: 1120,
+      },
+      {
+        vendor: 'codex',
+        cliId: 'codex',
+        label: 'OpenAI Codex',
+        baseCalls: 29,
+        baseLatency: 980,
+      },
+      {
+        vendor: 'gemini',
+        cliId: 'gemini',
+        label: 'Gemini CLI',
+        baseCalls: 19,
+        baseLatency: 860,
+      },
+      {
+        vendor: 'opencode',
+        cliId: 'opencode',
+        label: 'OpenCode',
+        baseCalls: 14,
+        baseLatency: 690,
+      },
     ];
 
     const vendorFleet: VendorFleetStat[] = vendorSpecs.map(v => {
       const cli = cliSnapshot?.clis.find(c => c.id === v.cliId);
-      const taskBonus = tasks.filter(t => t.assigneeVendor === v.vendor).length * 3;
+      const taskBonus =
+        tasks.filter(t => t.assigneeVendor === v.vendor).length * 3;
       const runBonus = runs.length;
       return {
         vendor: v.vendor,
@@ -188,13 +229,19 @@ export class WorkspaceSuiteEngine {
     const doneTasks = tasks.filter(t => t.status === 'done').length;
     const throughput7d = dayLabels.map((day, idx) => ({
       day,
-      checkpointsPassed: Math.max(2, Math.round(passed / 5) + ((idx * 3 + 2) % 5)),
+      checkpointsPassed: Math.max(
+        2,
+        Math.round(passed / 5) + ((idx * 3 + 2) % 5),
+      ),
       tasksClosed: Math.max(1, doneTasks + ((idx * 2 + 1) % 4)),
       meetingsHeld: idx === 6 ? meetings.length : (idx % 3) + 1,
     }));
 
     return {
-      activePipelines: Math.max(1, sessions.filter(s => s.stage !== 'delivered').length),
+      activePipelines: Math.max(
+        1,
+        sessions.filter(s => s.stage !== 'delivered').length,
+      ),
       totalPipelines: Math.max(1, sessions.length),
       checkpointsPassed: passed,
       checkpointsTotal: totalCp,
@@ -231,7 +278,10 @@ export class WorkspaceSuiteEngine {
       readonly targetSpeakerId?: string;
       readonly useLiveCli?: boolean;
     },
-  ): Promise<{detail: MeetingDetailPayload; newTurns: readonly MeetingTurnRecord[]}> {
+  ): Promise<{
+    detail: MeetingDetailPayload;
+    newTurns: readonly MeetingTurnRecord[];
+  }> {
     const detail = this.store.suite.getMeetingDetail(meetingId);
     if (!detail) {
       throw new Error(`Meeting "${meetingId}" not found.`);
@@ -251,7 +301,8 @@ export class WorkspaceSuiteEngine {
         )
       : detail.meeting.participants.slice(0, 3);
 
-    const speakers = targets.length > 0 ? targets : detail.meeting.participants.slice(0, 2);
+    const speakers =
+      targets.length > 0 ? targets : detail.meeting.participants.slice(0, 2);
 
     const recentText = [
       ...detail.turns.slice(-4).map(t => `${t.speakerName}: ${t.content}`),
@@ -260,7 +311,8 @@ export class WorkspaceSuiteEngine {
       .filter(Boolean)
       .join('\n');
 
-    let readyClis: Awaited<ReturnType<typeof discoverLocalClisAsync>>['clis'] = [];
+    let readyClis: Awaited<ReturnType<typeof discoverLocalClisAsync>>['clis'] =
+      [];
     if (options?.useLiveCli) {
       try {
         readyClis = (await discoverLocalClisAsync(false)).clis;
@@ -301,7 +353,9 @@ export class WorkspaceSuiteEngine {
         reply = deterministicAgentReply(
           speaker,
           detail.meeting.title,
-          options?.prompt || detail.turns.at(-1)?.content || detail.meeting.title,
+          options?.prompt ||
+            detail.turns.at(-1)?.content ||
+            detail.meeting.title,
         );
       }
 
@@ -381,23 +435,26 @@ export class WorkspaceSuiteEngine {
         ? openAgenda.map(a => a.title)
         : [`Execute follow-up action from "${meeting.title}"`];
 
-    const createdTasks: EngineeringTaskRecord[] = taskSeeds.map((title, idx) => {
-      const owner = meeting.participants[idx % Math.max(1, meeting.participants.length)];
-      return this.store.suite.createTask({
-        sessionId: meeting.sessionId,
-        title,
-        description: `Distilled from meeting "${meeting.title}" (${meeting.id}).`,
-        status: 'open',
-        priority: idx === 0 ? 'high' : 'medium',
-        assigneeName: owner?.displayName ?? 'OpenAI Codex',
-        assigneeVendor: owner?.vendorBrand ?? 'codex',
-        linkedEntityType: 'meeting',
-        linkedEntityId: meeting.id,
-        linkedEntityLabel: meeting.title.slice(0, 36),
-        repoLabel: meeting.repoLabel || 'Wang-auspicious/Harnessless',
-        dueLabel: 'This week',
-      });
-    });
+    const createdTasks: EngineeringTaskRecord[] = taskSeeds.map(
+      (title, idx) => {
+        const owner =
+          meeting.participants[idx % Math.max(1, meeting.participants.length)];
+        return this.store.suite.createTask({
+          sessionId: meeting.sessionId,
+          title,
+          description: `Distilled from meeting "${meeting.title}" (${meeting.id}).`,
+          status: 'open',
+          priority: idx === 0 ? 'high' : 'medium',
+          assigneeName: owner?.displayName ?? 'OpenAI Codex',
+          assigneeVendor: owner?.vendorBrand ?? 'codex',
+          linkedEntityType: 'meeting',
+          linkedEntityId: meeting.id,
+          linkedEntityLabel: meeting.title.slice(0, 36),
+          repoLabel: meeting.repoLabel || 'Wang-auspicious/Harnessless',
+          dueLabel: 'This week',
+        });
+      },
+    );
 
     const updatedMeeting = this.store.suite.updateMeeting(meeting.id, {
       status: 'ended',
@@ -479,14 +536,18 @@ export class WorkspaceSuiteEngine {
 
   /* --------------------- Automation Workflow Execution ------------------- */
 
-  triggerWorkflow(workflowId: string, triggerSource = 'manual'): AutomationRunRecord {
+  triggerWorkflow(
+    workflowId: string,
+    triggerSource = 'manual',
+  ): AutomationRunRecord {
     const wf = this.store.suite.getWorkflow(workflowId);
     if (!wf) {
       throw new Error(`Workflow "${workflowId}" not found.`);
     }
 
     const t0 = Date.now();
-    const createdEntities: Array<{type: string; id: string; label: string}> = [];
+    const createdEntities: Array<{type: string; id: string; label: string}> =
+      [];
 
     for (const step of wf.steps) {
       const vendor: VendorBrandId = step.vendorBrand ?? 'pi';
@@ -527,8 +588,16 @@ export class WorkspaceSuiteEngine {
             },
           ],
           agenda: [
-            {id: 'ag-auto-1', title: 'Isolate failing commit & gate output', done: false},
-            {id: 'ag-auto-2', title: 'Approve rollback or hotfix patch', done: false},
+            {
+              id: 'ag-auto-1',
+              title: 'Isolate failing commit & gate output',
+              done: false,
+            },
+            {
+              id: 'ag-auto-2',
+              title: 'Approve rollback or hotfix patch',
+              done: false,
+            },
           ],
         });
         createdEntities.push({type: 'meeting', id: m.id, label: m.title});
@@ -609,7 +678,7 @@ export class WorkspaceSuiteEngine {
       status: 'live',
       participants: [
         {
-          id: `esc-p-1`,
+          id: 'esc-p-1',
           displayName: 'Claude Architect',
           role: 'Lead Reviewer',
           vendorBrand: 'anthropic',
@@ -617,7 +686,7 @@ export class WorkspaceSuiteEngine {
           modelLabel: 'claude-sonnet-4.5',
         },
         {
-          id: `esc-p-2`,
+          id: 'esc-p-2',
           displayName: 'Pi · DeepSeek Critic',
           role: 'Diagnostic Auditor',
           vendorBrand: 'deepseek',
@@ -625,9 +694,7 @@ export class WorkspaceSuiteEngine {
           modelLabel: 'pi · opencode-go/deepseek-v4.1-flash',
         },
       ],
-      agenda: [
-        {id: 'esc-ag-1', title: `Resolve: ${item.title}`, done: false},
-      ],
+      agenda: [{id: 'esc-ag-1', title: `Resolve: ${item.title}`, done: false}],
     });
     const updated = this.store.suite.updateInboxItem(inboxId, {
       read: true,

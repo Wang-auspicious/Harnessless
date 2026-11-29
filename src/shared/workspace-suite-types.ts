@@ -23,11 +23,7 @@ export type VendorBrandId =
 /* -------------------------------------------------------------------------- */
 
 export type DashboardPerspectiveId =
-  | 'overview'
-  | 'delivery'
-  | 'quality'
-  | 'pipelines'
-  | 'fleet';
+  'overview' | 'delivery' | 'quality' | 'pipelines' | 'fleet';
 
 export type DashboardWidgetSize = 'sm' | 'md' | 'lg' | 'full';
 
@@ -185,11 +181,7 @@ export interface MeetingDistillResult {
 /* -------------------------------------------------------------------------- */
 
 export type WhiteboardTemplate =
-  | 'architecture'
-  | 'requirements'
-  | 'postmortem'
-  | 'release_warroom'
-  | 'blank';
+  'architecture' | 'requirements' | 'postmortem' | 'release_warroom' | 'blank';
 
 export interface WhiteboardElement {
   readonly id: string;
@@ -245,11 +237,7 @@ export interface WhiteboardRecord {
 /* -------------------------------------------------------------------------- */
 
 export type NoteKind =
-  | 'manual'
-  | 'ai_spec'
-  | 'meeting_minutes'
-  | 'adr'
-  | 'document';
+  'manual' | 'ai_spec' | 'meeting_minutes' | 'adr' | 'document';
 
 export type DocumentFormat = 'markdown' | 'spec' | 'pdf' | 'sheet' | 'diagram';
 
@@ -288,12 +276,7 @@ export interface EngineeringTaskRecord {
   readonly assigneeName: string;
   readonly assigneeVendor: VendorBrandId;
   readonly linkedEntityType:
-    | 'meeting'
-    | 'whiteboard'
-    | 'checkpoint'
-    | 'workflow'
-    | 'repo'
-    | null;
+    'meeting' | 'whiteboard' | 'checkpoint' | 'workflow' | 'repo' | null;
   readonly linkedEntityId: string | null;
   readonly linkedEntityLabel: string;
   readonly repoLabel: string;
@@ -363,11 +346,7 @@ export interface AutomationRunRecord {
 /* -------------------------------------------------------------------------- */
 
 export type InboxCategory =
-  | 'approvals'
-  | 'reviews'
-  | 'ci_tests'
-  | 'meetings'
-  | 'escalations';
+  'approvals' | 'reviews' | 'ci_tests' | 'meetings' | 'escalations';
 
 export type InboxSeverity = 'critical' | 'high' | 'normal';
 
@@ -424,11 +403,7 @@ export interface MessageThreadDetail {
 /* -------------------------------------------------------------------------- */
 
 export type MemoryKind =
-  | 'rule'
-  | 'decision'
-  | 'checkpoint'
-  | 'architecture'
-  | 'incident';
+  'rule' | 'decision' | 'checkpoint' | 'architecture' | 'incident';
 
 export interface WorkspaceMemoryRecord {
   readonly id: string;
@@ -444,7 +419,8 @@ export interface WorkspaceMemoryRecord {
   readonly updatedAt: string;
 }
 
-export type AppCategory = 'vcs' | 'issues' | 'comms' | 'design' | 'ide' | 'cli' | 'mcp';
+export type AppCategory =
+  'vcs' | 'issues' | 'comms' | 'design' | 'ide' | 'cli' | 'mcp';
 
 export interface AppIntegrationRecord {
   readonly id: string;
@@ -461,13 +437,7 @@ export interface AppIntegrationRecord {
 
 export type ThemeAppearance = 'light' | 'dark' | 'system';
 export type ThemeAccent =
-  | 'neutral'
-  | 'blue'
-  | 'indigo'
-  | 'teal'
-  | 'emerald'
-  | 'slate'
-  | 'rose';
+  'neutral' | 'blue' | 'indigo' | 'teal' | 'emerald' | 'slate' | 'rose';
 export type ThemeDensity = 'comfortable' | 'compact';
 
 export interface WorkspaceThemePrefs {

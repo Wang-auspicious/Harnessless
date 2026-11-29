@@ -29,10 +29,16 @@ export type SidebarNavView =
   | 'dashboard'
   | 'twin'
   | 'attention'
+  | 'messages'
+  | 'meetings'
+  | 'tasks'
+  | 'notes'
+  | 'whiteboards'
+  | 'documents'
+  | 'workflows'
   | 'memory'
   | 'apps'
   | 'projects'
-  | 'tasks'
   | 'artifacts'
   | 'triage'
   | 'kernels'
@@ -113,6 +119,7 @@ export interface StudioSidebarProps {
   readonly language: StudioLang;
   readonly onChangeLanguage: (lang: StudioLang) => void;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
+  readonly onOpenThemes?: () => void;
   readonly onOpenInfoDialog: (kind: StudioInfoDialogKind) => void;
   readonly onSwitchToLegacy: () => void;
   readonly busy: boolean;
@@ -148,6 +155,7 @@ export function StudioSidebar({
   language,
   onChangeLanguage,
   onOpenSettings,
+  onOpenThemes,
   onOpenInfoDialog,
   onSwitchToLegacy,
   busy,
@@ -156,6 +164,8 @@ export function StudioSidebar({
   onSeedParallel,
 }: StudioSidebarProps): ReactElement {
   const [viewsExpanded, setViewsExpanded] = useState(true);
+  const [spaceExpanded, setSpaceExpanded] = useState(true);
+  const [engExpanded, setEngExpanded] = useState(true);
   const [expandedWorkflows, setExpandedWorkflows] = useState<
     Record<string, boolean>
   >({});
@@ -264,15 +274,17 @@ export function StudioSidebar({
     ? localizeProfileName(activeProfileName, language)
     : 'Gateway';
 
-  const workspacePages: readonly {
+  type NavEntry = {
     readonly id: SidebarNavView;
     readonly label: string;
     readonly icon: Parameters<typeof CdsIcon>[0]['name'];
     readonly badge?: number;
-  }[] = [
+  };
+
+  const primaryPages: readonly NavEntry[] = [
     {
       id: 'dashboard',
-      label: t(language, '全局总览', 'Overview'),
+      label: t(language, '工程驾驶舱', 'Dashboard'),
       icon: 'Chart',
     },
     {
@@ -282,19 +294,55 @@ export function StudioSidebar({
     },
     {
       id: 'attention',
-      label: t(language, '待我拍板', 'Attention'),
+      label: t(language, '研发收件箱', 'Inbox'),
       icon: 'Mailbox',
       badge: needsYouCount > 0 ? needsYouCount : undefined,
     },
     {
-      id: 'memory',
-      label: t(language, '记忆与规则', 'Memory & Rules'),
-      icon: 'Scroll',
+      id: 'messages',
+      label: t(language, '跨实体消息', 'Messages'),
+      icon: 'Chat',
+    },
+  ];
+
+  const yourSpacePages: readonly NavEntry[] = [
+    {
+      id: 'meetings',
+      label: t(language, '多 Agent 会议', 'Meetings'),
+      icon: 'Users',
     },
     {
-      id: 'apps',
-      label: t(language, '终端与连接', 'Terminals & Apps'),
-      icon: 'CommandLinePrompt',
+      id: 'tasks',
+      label: t(language, '工程任务', 'Tasks'),
+      icon: 'Check',
+    },
+    {
+      id: 'notes',
+      label: t(language, '笔记与 ADR', 'Notes'),
+      icon: 'Document',
+    },
+    {
+      id: 'whiteboards',
+      label: t(language, '工程白板', 'Whiteboards'),
+      icon: 'Edit',
+    },
+  ];
+
+  const engineeringPages: readonly NavEntry[] = [
+    {
+      id: 'documents',
+      label: t(language, '规格文档库', 'Documents'),
+      icon: 'FolderOpen',
+    },
+    {
+      id: 'workflows',
+      label: t(language, '自动化工作流', 'Workflows'),
+      icon: 'Play',
+    },
+    {
+      id: 'memory',
+      label: t(language, '厂商记忆库', 'Memory'),
+      icon: 'Scroll',
     },
   ];
 
@@ -539,7 +587,7 @@ export function StudioSidebar({
             )}
           </div>
 
-          {/* Compact Collapsible Workspace Pages (keeps sidebar calm, never 18 links) */}
+          {/* Accordee-Structured SE Workspace Navigation */}
           <div className="cds-side-section">
             <div className="cds-side-section-head">
               <button
@@ -551,13 +599,12 @@ export function StudioSidebar({
                   name={viewsExpanded ? 'CaretDown' : 'CaretRight'}
                   size="xs"
                 />
-                <span>{t(language, '独立视图', 'Workspace Pages')}</span>
+                <span>{t(language, '核心工作台', 'Workspace')}</span>
               </button>
             </div>
-
             {viewsExpanded ? (
               <div style={{display: 'flex', flexDirection: 'column', gap: 2}}>
-                {workspacePages.map(page => (
+                {primaryPages.map(page => (
                   <button
                     key={page.id}
                     type="button"
@@ -574,6 +621,110 @@ export function StudioSidebar({
                 ))}
               </div>
             ) : null}
+          </div>
+
+          <div className="cds-side-section">
+            <div className="cds-side-section-head">
+              <button
+                type="button"
+                className="cds-side-section-label"
+                onClick={() => setSpaceExpanded(prev => !prev)}
+              >
+                <CdsIcon
+                  name={spaceExpanded ? 'CaretDown' : 'CaretRight'}
+                  size="xs"
+                />
+                <span>{t(language, '协同空间', 'Your Space')}</span>
+              </button>
+            </div>
+            {spaceExpanded ? (
+              <div style={{display: 'flex', flexDirection: 'column', gap: 2}}>
+                {yourSpacePages.map(page => (
+                  <button
+                    key={page.id}
+                    type="button"
+                    className={`cds-side-btn ${activeNav === page.id ? 'is-active' : ''}`}
+                    data-testid={`sidebar-nav-${page.id}`}
+                    onClick={() => onSelectNav(page.id)}
+                  >
+                    <CdsIcon name={page.icon} size="small" />
+                    <span>{page.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="cds-side-section">
+            <div className="cds-side-section-head">
+              <button
+                type="button"
+                className="cds-side-section-label"
+                onClick={() => setEngExpanded(prev => !prev)}
+              >
+                <CdsIcon
+                  name={engExpanded ? 'CaretDown' : 'CaretRight'}
+                  size="xs"
+                />
+                <span>{t(language, '工程资产与规则', 'Engineering')}</span>
+              </button>
+            </div>
+            {engExpanded ? (
+              <div style={{display: 'flex', flexDirection: 'column', gap: 2}}>
+                {engineeringPages.map(page => (
+                  <button
+                    key={page.id}
+                    type="button"
+                    className={`cds-side-btn ${activeNav === page.id ? 'is-active' : ''}`}
+                    data-testid={`sidebar-nav-${page.id}`}
+                    onClick={() => onSelectNav(page.id)}
+                  >
+                    <CdsIcon name={page.icon} size="small" />
+                    <span>{page.label}</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          {/* Bottom Config & Extension Rail (Accordee style: App Library / Themes / Settings) */}
+          <div
+            className="cds-side-section"
+            style={{
+              borderTop: '1px solid var(--cds-hairline)',
+              paddingTop: 8,
+              marginTop: 6,
+            }}
+          >
+            <div style={{display: 'flex', flexDirection: 'column', gap: 2}}>
+              <button
+                type="button"
+                className={`cds-side-btn ${activeNav === 'apps' ? 'is-active' : ''}`}
+                data-testid="sidebar-nav-apps"
+                onClick={() => onSelectNav('apps')}
+              >
+                <CdsIcon name="CommandLinePrompt" size="small" />
+                <span>{t(language, '应用与 MCP 市场', 'App Library')}</span>
+              </button>
+              <button
+                type="button"
+                className="cds-side-btn"
+                data-testid="sidebar-nav-themes"
+                onClick={() => onOpenThemes?.()}
+              >
+                <CdsIcon name="Sparkle" size="small" />
+                <span>{t(language, '主题与密度', 'Themes')}</span>
+              </button>
+              <button
+                type="button"
+                className="cds-side-btn"
+                data-testid="sidebar-nav-settings"
+                onClick={() => onOpenSettings('general')}
+              >
+                <CdsIcon name="Settings" size="small" />
+                <span>{t(language, '系统设置', 'Settings')}</span>
+              </button>
+            </div>
           </div>
         </div>
 

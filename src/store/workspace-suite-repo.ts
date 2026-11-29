@@ -48,7 +48,11 @@ type Row = Record<string, unknown>;
 
 function str(row: Row, k: string): string {
   const v = row[k];
-  return typeof v === 'string' ? v : v == null ? '' : String(v);
+  return typeof v === 'string'
+    ? v
+    : v === null || v === undefined
+      ? ''
+      : String(v);
 }
 
 function optStr(row: Row, k: string): string | null {
@@ -404,9 +408,21 @@ export class WorkspaceSuiteRepository {
         },
       ],
       agenda: [
-        {id: 'ag-1', title: 'Lock single-worker checkpoint isolation boundaries', done: true},
-        {id: 'ag-2', title: 'Confirm Ghost revision retention & restore edge semantics', done: true},
-        {id: 'ag-3', title: 'Agree on deterministic gate commands before release', done: false},
+        {
+          id: 'ag-1',
+          title: 'Lock single-worker checkpoint isolation boundaries',
+          done: true,
+        },
+        {
+          id: 'ag-2',
+          title: 'Confirm Ghost revision retention & restore edge semantics',
+          done: true,
+        },
+        {
+          id: 'ag-3',
+          title: 'Agree on deterministic gate commands before release',
+          done: false,
+        },
       ],
       summaryMarkdown:
         'Aligned on keeping single-executor checkpoint hashes immutable while projecting rolled-back nodes onto a parallel Ghost lane.',
@@ -482,8 +498,16 @@ export class WorkspaceSuiteRepository {
         },
       ],
       agenda: [
-        {id: 'ag-21', title: 'Audit Windows ConPTY cleanup on tab close', done: false},
-        {id: 'ag-22', title: 'Verify ResizeObserver debounce under rapid splits', done: false},
+        {
+          id: 'ag-21',
+          title: 'Audit Windows ConPTY cleanup on tab close',
+          done: false,
+        },
+        {
+          id: 'ag-22',
+          title: 'Verify ResizeObserver debounce under rapid splits',
+          done: false,
+        },
       ],
       summaryMarkdown: '',
     });
@@ -524,7 +548,11 @@ export class WorkspaceSuiteRepository {
       ],
       agenda: [
         {id: 'ag-31', title: 'Verify cold boot latency < 1.0s', done: true},
-        {id: 'ag-32', title: 'Sign off zero console errors in headless Chromium', done: false},
+        {
+          id: 'ag-32',
+          title: 'Sign off zero console errors in headless Chromium',
+          done: false,
+        },
       ],
       summaryMarkdown: '',
     });
@@ -694,8 +722,10 @@ export class WorkspaceSuiteRepository {
       meetingId: m1Id,
       kind: 'adr',
       docFormat: 'spec',
-      title: 'ADR-014: Single-Worker Twin Checkpoints with Lossless Ghost Rollback',
-      contentMarkdown: `# ADR-014: Single-Worker Twin Checkpoints\n\n## Context\nSpawning separate stateless agents per micro-task causes context thrash and inconsistent file edits.\n\n## Decision\n- A single persistent worker traverses atomic checkpoints grouped inside Phase Waves.\n- Rolling back to checkpoint \`CP-k\` preserves superseded nodes on a parallel Ghost lane.\n- Cross-vendor reviewer (\`pi · opencode-go/deepseek-v4.1-flash\`) audits any re-opened phase.\n\n## Verification\n- \`npm run typecheck\`\n- \`node --experimental-strip-types --test verify/twin-checkpoint-engine.verify.ts\``,
+      title:
+        'ADR-014: Single-Worker Twin Checkpoints with Lossless Ghost Rollback',
+      contentMarkdown:
+        '# ADR-014: Single-Worker Twin Checkpoints\n\n## Context\nSpawning separate stateless agents per micro-task causes context thrash and inconsistent file edits.\n\n## Decision\n- A single persistent worker traverses atomic checkpoints grouped inside Phase Waves.\n- Rolling back to checkpoint `CP-k` preserves superseded nodes on a parallel Ghost lane.\n- Cross-vendor reviewer (`pi · opencode-go/deepseek-v4.1-flash`) audits any re-opened phase.\n\n## Verification\n- `npm run typecheck`\n- `node --experimental-strip-types --test verify/twin-checkpoint-engine.verify.ts`',
       authorName: 'Claude Architect',
       vendorBrand: 'anthropic',
       workflowLabel: 'Harnessless Core v4',
@@ -710,7 +740,8 @@ export class WorkspaceSuiteRepository {
       kind: 'meeting_minutes',
       docFormat: 'markdown',
       title: 'Architecture Review · Minutes & Action Items',
-      contentMarkdown: `# Architecture Review Minutes\n\n**Participants:** Claude Architect, Codex Implementer, Pi · DeepSeek Critic, Gemini QA\n\n## Decisions\n1. Horizontal Wave DAG is the default Twin Graph topology.\n2. Every UI surface displays real model vendor logos rather than synthetic gradients.\n\n## Action Items\n- [ ] Wire live SQLite persistence for Dashboard custom layouts\n- [ ] Enforce cross-model review workflow trigger on PR changes`,
+      contentMarkdown:
+        '# Architecture Review Minutes\n\n**Participants:** Claude Architect, Codex Implementer, Pi · DeepSeek Critic, Gemini QA\n\n## Decisions\n1. Horizontal Wave DAG is the default Twin Graph topology.\n2. Every UI surface displays real model vendor logos rather than synthetic gradients.\n\n## Action Items\n- [ ] Wire live SQLite persistence for Dashboard custom layouts\n- [ ] Enforce cross-model review workflow trigger on PR changes',
       authorName: 'Pi · DeepSeek Critic',
       vendorBrand: 'deepseek',
       workflowLabel: 'Harnessless Core v4',
@@ -724,7 +755,8 @@ export class WorkspaceSuiteRepository {
       kind: 'document',
       docFormat: 'pdf',
       title: 'Harnessless SE Workspace Suite — API & Schema Contract v4.3',
-      contentMarkdown: `# API & Schema Contract v4.3\n\nCovers 11 SQLite tables and REST endpoints for Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memory, App Library, and Live Themes.`,
+      contentMarkdown:
+        '# API & Schema Contract v4.3\n\nCovers 11 SQLite tables and REST endpoints for Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memory, App Library, and Live Themes.',
       authorName: 'OpenAI Codex',
       vendorBrand: 'codex',
       workflowLabel: 'Workspace Suite',
@@ -738,7 +770,8 @@ export class WorkspaceSuiteRepository {
       kind: 'document',
       docFormat: 'sheet',
       title: 'Cold-Start & Local CLI Latency Benchmark Matrix (Q4)',
-      contentMarkdown: `# Latency Matrix\n\n| Metric | Before | After (Current) |\n| --- | --- | --- |\n| Cold Boot | 17,400 ms | 620 ms |\n| CLI Discovery | 4,100 ms (blocking) | 42 ms (async cache) |\n| ConPTY Attach | 310 ms | 68 ms |`,
+      contentMarkdown:
+        '# Latency Matrix\n\n| Metric | Before | After (Current) |\n| --- | --- | --- |\n| Cold Boot | 17,400 ms | 620 ms |\n| CLI Discovery | 4,100 ms (blocking) | 42 ms (async cache) |\n| ConPTY Attach | 310 ms | 68 ms |',
       authorName: 'Gemini QA',
       vendorBrand: 'gemini',
       workflowLabel: 'Startup Performance',
@@ -798,7 +831,8 @@ export class WorkspaceSuiteRepository {
 
     this.createTask({
       id: 'task-eng-04',
-      title: 'Run headless Chromium visual regression across all 7 workspace views',
+      title:
+        'Run headless Chromium visual regression across all 7 workspace views',
       description:
         'Capture screenshots of Dashboard Edit Mode, Meetings Room, Whiteboards, Twin Graph, Tasks Kanban, Workflows, and Themes modal with zero console errors.',
       status: 'open',
@@ -838,8 +872,16 @@ export class WorkspaceSuiteRepository {
       triggerExpr: 'github.pull_request.synchronize',
       scheduleLabel: 'When it happens',
       steps: [
-        {kind: 'cross_review', label: 'DeepSeek Independent Audit', vendorBrand: 'deepseek'},
-        {kind: 'notify_inbox', label: 'Post Verdict to Reviews Inbox', vendorBrand: 'pi'},
+        {
+          kind: 'cross_review',
+          label: 'DeepSeek Independent Audit',
+          vendorBrand: 'deepseek',
+        },
+        {
+          kind: 'notify_inbox',
+          label: 'Post Verdict to Reviews Inbox',
+          vendorBrand: 'pi',
+        },
       ],
       enabled: true,
     });
@@ -853,9 +895,21 @@ export class WorkspaceSuiteRepository {
       triggerExpr: 'ci.gate.failed (verify:gates)',
       scheduleLabel: 'When it happens',
       steps: [
-        {kind: 'create_meeting', label: 'Open Incident Triage Room', vendorBrand: 'anthropic'},
-        {kind: 'create_task', label: 'Create Urgent Fix Task', vendorBrand: 'codex'},
-        {kind: 'notify_inbox', label: 'Escalate to CI & Tests Inbox', vendorBrand: 'gemini'},
+        {
+          kind: 'create_meeting',
+          label: 'Open Incident Triage Room',
+          vendorBrand: 'anthropic',
+        },
+        {
+          kind: 'create_task',
+          label: 'Create Urgent Fix Task',
+          vendorBrand: 'codex',
+        },
+        {
+          kind: 'notify_inbox',
+          label: 'Escalate to CI & Tests Inbox',
+          vendorBrand: 'gemini',
+        },
       ],
       enabled: true,
     });
@@ -869,7 +923,11 @@ export class WorkspaceSuiteRepository {
       triggerExpr: 'twin.checkpoint.sealed',
       scheduleLabel: 'When it happens',
       steps: [
-        {kind: 'archive_memory', label: 'Distill into Memory Archive', vendorBrand: 'pi'},
+        {
+          kind: 'archive_memory',
+          label: 'Distill into Memory Archive',
+          vendorBrand: 'pi',
+        },
       ],
       enabled: true,
     });
@@ -883,8 +941,16 @@ export class WorkspaceSuiteRepository {
       triggerExpr: 'cron(30 8 * * *)',
       scheduleLabel: 'Daily 08:30',
       steps: [
-        {kind: 'cross_review', label: 'Claude Spec Drift Audit', vendorBrand: 'anthropic'},
-        {kind: 'notify_inbox', label: 'Report Drift in Inbox', vendorBrand: 'anthropic'},
+        {
+          kind: 'cross_review',
+          label: 'Claude Spec Drift Audit',
+          vendorBrand: 'anthropic',
+        },
+        {
+          kind: 'notify_inbox',
+          label: 'Report Drift in Inbox',
+          vendorBrand: 'anthropic',
+        },
       ],
       enabled: false,
     });
@@ -1038,7 +1104,8 @@ export class WorkspaceSuiteRepository {
         name: 'GitHub',
         category: 'vcs',
         iconKey: 'github',
-        description: 'Sync PR diffs, branch protection checks, commit statuses, and review threads.',
+        description:
+          'Sync PR diffs, branch protection checks, commit statuses, and review threads.',
         connected: true,
         essential: true,
         configSummary: 'Repo: Wang-auspicious/Harnessless (main)',
@@ -1049,7 +1116,8 @@ export class WorkspaceSuiteRepository {
         name: 'Linear',
         category: 'issues',
         iconKey: 'linear',
-        description: 'Bi-directional sync between Engineering Tasks, cycles, and Linear issue states.',
+        description:
+          'Bi-directional sync between Engineering Tasks, cycles, and Linear issue states.',
         connected: true,
         essential: true,
         configSummary: 'Team: ENG · Auto-sync enabled',
@@ -1060,7 +1128,8 @@ export class WorkspaceSuiteRepository {
         name: 'Slack',
         category: 'comms',
         iconKey: 'slack',
-        description: 'Route Escalation Inbox alerts, meeting digests, and CI verdicts to engineering channels.',
+        description:
+          'Route Escalation Inbox alerts, meeting digests, and CI verdicts to engineering channels.',
         connected: true,
         essential: false,
         configSummary: 'Channels: #eng-releases, #ci-alerts',
@@ -1071,7 +1140,8 @@ export class WorkspaceSuiteRepository {
         name: 'Figma',
         category: 'design',
         iconKey: 'figma',
-        description: 'Embed design frames directly onto Engineering Whiteboards and link UI specs.',
+        description:
+          'Embed design frames directly onto Engineering Whiteboards and link UI specs.',
         connected: false,
         essential: false,
         configSummary: 'OAuth not configured',
@@ -1082,7 +1152,8 @@ export class WorkspaceSuiteRepository {
         name: 'VS Code',
         category: 'ide',
         iconKey: 'vscode',
-        description: 'Open isolated Git worktrees and jump straight to checkpoint diff lines.',
+        description:
+          'Open isolated Git worktrees and jump straight to checkpoint diff lines.',
         connected: true,
         essential: true,
         configSummary: 'CLI binary `code` detected',
@@ -1093,7 +1164,8 @@ export class WorkspaceSuiteRepository {
         name: 'Cursor',
         category: 'ide',
         iconKey: 'cursor',
-        description: 'Launch worktrees in Cursor IDE or delegate composer sessions via local CLI.',
+        description:
+          'Launch worktrees in Cursor IDE or delegate composer sessions via local CLI.',
         connected: true,
         essential: false,
         configSummary: 'Local workspace bridge ready',
@@ -1104,7 +1176,8 @@ export class WorkspaceSuiteRepository {
         name: 'Antigravity',
         category: 'cli',
         iconKey: 'antigravity',
-        description: 'Native multi-agent orchestration bridge and browser verification runtime.',
+        description:
+          'Native multi-agent orchestration bridge and browser verification runtime.',
         connected: true,
         essential: true,
         configSummary: 'Local MCP & agy CLI ready',
@@ -1115,7 +1188,8 @@ export class WorkspaceSuiteRepository {
         name: 'SQLite & Schema MCP',
         category: 'mcp',
         iconKey: 'pi',
-        description: 'Read-only schema introspection and query explain plans for architecture reviews.',
+        description:
+          'Read-only schema introspection and query explain plans for architecture reviews.',
         connected: true,
         essential: false,
         configSummary: 'stdio MCP · WAL mode',
@@ -1126,7 +1200,8 @@ export class WorkspaceSuiteRepository {
         name: 'Playwright Visual QA MCP',
         category: 'mcp',
         iconKey: 'gemini',
-        description: 'Automated headless Chromium screenshot diffs and console error audits.',
+        description:
+          'Automated headless Chromium screenshot diffs and console error audits.',
         connected: true,
         essential: false,
         configSummary: 'Headless Chromium ready',
@@ -1219,7 +1294,10 @@ export class WorkspaceSuiteRepository {
       scheduledStart: str(r, 'scheduled_start'),
       scheduledEnd: str(r, 'scheduled_end'),
       repoLabel: str(r, 'repo_label'),
-      participants: parseJson<MeetingParticipant[]>(str(r, 'participants_json'), []),
+      participants: parseJson<MeetingParticipant[]>(
+        str(r, 'participants_json'),
+        [],
+      ),
       agenda: parseJson<MeetingAgendaItem[]>(str(r, 'agenda_json'), []),
       summaryMarkdown: str(r, 'summary_markdown'),
       linkedNoteId: optStr(r, 'linked_note_id'),
@@ -1251,7 +1329,9 @@ export class WorkspaceSuiteRepository {
   listMeetings(): MeetingRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_meetings ORDER BY scheduled_start ASC, updated_at DESC')
+      .prepare(
+        'SELECT * FROM v4_meetings ORDER BY scheduled_start ASC, updated_at DESC',
+      )
       .all() as Row[];
     return rows.map(r => this.mapMeeting(r));
   }
@@ -1264,7 +1344,9 @@ export class WorkspaceSuiteRepository {
     if (!row) return null;
     const turns = (
       this.ctx.db
-        .prepare('SELECT * FROM v4_meeting_turns WHERE meeting_id = ? ORDER BY seq ASC')
+        .prepare(
+          'SELECT * FROM v4_meeting_turns WHERE meeting_id = ? ORDER BY seq ASC',
+        )
         .all(id) as Row[]
     ).map(r => this.mapMeetingTurn(r));
     return {meeting: this.mapMeeting(row), turns};
@@ -1342,7 +1424,9 @@ export class WorkspaceSuiteRepository {
         JSON.stringify(patch.agenda ?? existing.agenda),
         JSON.stringify(patch.participants ?? existing.participants),
         patch.summaryMarkdown ?? existing.summaryMarkdown,
-        patch.linkedNoteId !== undefined ? patch.linkedNoteId : existing.linkedNoteId,
+        patch.linkedNoteId !== undefined
+          ? patch.linkedNoteId
+          : existing.linkedNoteId,
         JSON.stringify(patch.linkedTaskIds ?? existing.linkedTaskIds),
         now,
         id,
@@ -1351,7 +1435,9 @@ export class WorkspaceSuiteRepository {
   }
 
   deleteMeeting(id: string): boolean {
-    const res = this.ctx.db.prepare('DELETE FROM v4_meetings WHERE id = ?').run(id);
+    const res = this.ctx.db
+      .prepare('DELETE FROM v4_meetings WHERE id = ?')
+      .run(id);
     return Number(res.changes) > 0;
   }
 
@@ -1370,7 +1456,9 @@ export class WorkspaceSuiteRepository {
   }): MeetingTurnRecord {
     const now = this.nowIso();
     const maxRow = this.ctx.db
-      .prepare('SELECT COALESCE(MAX(seq), 0) AS m FROM v4_meeting_turns WHERE meeting_id = ?')
+      .prepare(
+        'SELECT COALESCE(MAX(seq), 0) AS m FROM v4_meeting_turns WHERE meeting_id = ?',
+      )
       .get(input.meetingId) as Row;
     const seq = num(maxRow, 'm') + 1;
     const id = `mturn-${randomUUID().slice(0, 8)}`;
@@ -1415,7 +1503,10 @@ export class WorkspaceSuiteRepository {
       title: str(r, 'title'),
       template: str(r, 'template') as WhiteboardTemplate,
       summary: str(r, 'summary'),
-      collaborators: parseJson<VendorBrandId[]>(str(r, 'collaborators_json'), []),
+      collaborators: parseJson<VendorBrandId[]>(
+        str(r, 'collaborators_json'),
+        [],
+      ),
       elements: parseJson<WhiteboardElement[]>(str(r, 'elements_json'), []),
       embeddedEntities: parseJson<WhiteboardEmbeddedEntity[]>(
         str(r, 'embedded_entities_json'),
@@ -1515,7 +1606,9 @@ export class WorkspaceSuiteRepository {
   }
 
   deleteWhiteboard(id: string): boolean {
-    const res = this.ctx.db.prepare('DELETE FROM v4_whiteboards WHERE id = ?').run(id);
+    const res = this.ctx.db
+      .prepare('DELETE FROM v4_whiteboards WHERE id = ?')
+      .run(id);
     return Number(res.changes) > 0;
   }
 
@@ -1580,7 +1673,10 @@ export class WorkspaceSuiteRepository {
     const now = this.nowIso();
     const id = input.id ?? `note-${randomUUID().slice(0, 8)}`;
     const content = input.contentMarkdown ?? '';
-    const kb = Math.max(1, Math.round(Buffer.byteLength(content, 'utf8') / 1024));
+    const kb = Math.max(
+      1,
+      Math.round(Buffer.byteLength(content, 'utf8') / 1024),
+    );
     this.ctx.db
       .prepare(
         `INSERT INTO v4_notes
@@ -1605,7 +1701,9 @@ export class WorkspaceSuiteRepository {
         now,
         now,
       );
-    const row = this.ctx.db.prepare('SELECT * FROM v4_notes WHERE id = ?').get(id) as Row;
+    const row = this.ctx.db
+      .prepare('SELECT * FROM v4_notes WHERE id = ?')
+      .get(id) as Row;
     return this.mapNote(row);
   }
 
@@ -1620,14 +1718,17 @@ export class WorkspaceSuiteRepository {
       workflowLabel: string;
     }>,
   ): WorkspaceNoteRecord | null {
-    const row = this.ctx.db.prepare('SELECT * FROM v4_notes WHERE id = ?').get(id) as
-      | Row
-      | undefined;
+    const row = this.ctx.db
+      .prepare('SELECT * FROM v4_notes WHERE id = ?')
+      .get(id) as Row | undefined;
     if (!row) return null;
     const existing = this.mapNote(row);
     const now = this.nowIso();
     const nextContent = patch.contentMarkdown ?? existing.contentMarkdown;
-    const kb = Math.max(1, Math.round(Buffer.byteLength(nextContent, 'utf8') / 1024));
+    const kb = Math.max(
+      1,
+      Math.round(Buffer.byteLength(nextContent, 'utf8') / 1024),
+    );
     this.ctx.db
       .prepare(
         `UPDATE v4_notes
@@ -1640,18 +1741,28 @@ export class WorkspaceSuiteRepository {
         nextContent,
         patch.kind ?? existing.kind,
         JSON.stringify(patch.tags ?? existing.tags),
-        patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : existing.pinned ? 1 : 0,
+        patch.pinned !== undefined
+          ? patch.pinned
+            ? 1
+            : 0
+          : existing.pinned
+            ? 1
+            : 0,
         patch.workflowLabel ?? existing.workflowLabel,
         `${kb} KB`,
         now,
         id,
       );
-    const updated = this.ctx.db.prepare('SELECT * FROM v4_notes WHERE id = ?').get(id) as Row;
+    const updated = this.ctx.db
+      .prepare('SELECT * FROM v4_notes WHERE id = ?')
+      .get(id) as Row;
     return this.mapNote(updated);
   }
 
   deleteNote(id: string): boolean {
-    const res = this.ctx.db.prepare('DELETE FROM v4_notes WHERE id = ?').run(id);
+    const res = this.ctx.db
+      .prepare('DELETE FROM v4_notes WHERE id = ?')
+      .run(id);
     return Number(res.changes) > 0;
   }
 
@@ -1675,7 +1786,10 @@ export class WorkspaceSuiteRepository {
       linkedEntityLabel: str(r, 'linked_entity_label'),
       repoLabel: str(r, 'repo_label'),
       dueLabel: str(r, 'due_label'),
-      dispatchStatus: str(r, 'dispatch_status') as EngineeringTaskRecord['dispatchStatus'],
+      dispatchStatus: str(
+        r,
+        'dispatch_status',
+      ) as EngineeringTaskRecord['dispatchStatus'],
       dispatchOutput: str(r, 'dispatch_output'),
       createdAt: str(r, 'created_at'),
       updatedAt: str(r, 'updated_at'),
@@ -1804,7 +1918,10 @@ export class WorkspaceSuiteRepository {
       enabled: bool(r, 'enabled'),
       runCount: num(r, 'run_count'),
       lastRunAt: optStr(r, 'last_run_at'),
-      lastStatus: str(r, 'last_status') as AutomationWorkflowRecord['lastStatus'],
+      lastStatus: str(
+        r,
+        'last_status',
+      ) as AutomationWorkflowRecord['lastStatus'],
       createdAt: str(r, 'created_at'),
       updatedAt: str(r, 'updated_at'),
     };
@@ -1813,7 +1930,9 @@ export class WorkspaceSuiteRepository {
   listWorkflows(): AutomationWorkflowRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_automation_workflows ORDER BY enabled DESC, updated_at DESC')
+      .prepare(
+        'SELECT * FROM v4_automation_workflows ORDER BY enabled DESC, updated_at DESC',
+      )
       .all() as Row[];
     return rows.map(r => this.mapWorkflow(r));
   }
@@ -1890,7 +2009,13 @@ export class WorkspaceSuiteRepository {
         patch.triggerExpr ?? existing.triggerExpr,
         patch.scheduleLabel ?? existing.scheduleLabel,
         JSON.stringify(patch.steps ?? existing.steps),
-        patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled ? 1 : 0,
+        patch.enabled !== undefined
+          ? patch.enabled
+            ? 1
+            : 0
+          : existing.enabled
+            ? 1
+            : 0,
         patch.runCount ?? existing.runCount,
         patch.lastRunAt !== undefined ? patch.lastRunAt : existing.lastRunAt,
         patch.lastStatus ?? existing.lastStatus,
@@ -1966,7 +2091,9 @@ export class WorkspaceSuiteRepository {
             )
             .all(workflowId)
         : this.ctx.db
-            .prepare('SELECT * FROM v4_automation_runs ORDER BY created_at DESC LIMIT 40')
+            .prepare(
+              'SELECT * FROM v4_automation_runs ORDER BY created_at DESC LIMIT 40',
+            )
             .all()
     ) as Row[];
     return rows.map(r => ({
@@ -2071,13 +2198,17 @@ export class WorkspaceSuiteRepository {
 
   updateInboxItem(
     id: string,
-    patch: Partial<{read: boolean; resolved: boolean; resolutionNote: string | null}>,
+    patch: Partial<{
+      read: boolean;
+      resolved: boolean;
+      resolutionNote: string | null;
+    }>,
   ): InboxItemRecord | null {
     const existing = this.getInboxItem(id);
     if (!existing) return null;
     this.ctx.db
       .prepare(
-        `UPDATE v4_inbox_items SET read = ?, resolved = ?, resolution_note = ? WHERE id = ?`,
+        'UPDATE v4_inbox_items SET read = ?, resolved = ?, resolution_note = ? WHERE id = ?',
       )
       .run(
         patch.read !== undefined ? (patch.read ? 1 : 0) : existing.read ? 1 : 0,
@@ -2138,7 +2269,9 @@ export class WorkspaceSuiteRepository {
     if (!row) return null;
     const msgs = (
       this.ctx.db
-        .prepare('SELECT * FROM v4_message_items WHERE thread_id = ? ORDER BY created_at ASC')
+        .prepare(
+          'SELECT * FROM v4_message_items WHERE thread_id = ? ORDER BY created_at ASC',
+        )
         .all(id) as Row[]
     ).map(m => ({
       id: str(m, 'id'),
@@ -2226,7 +2359,7 @@ export class WorkspaceSuiteRepository {
       );
     this.ctx.db
       .prepare(
-        `UPDATE v4_message_threads SET last_preview = ?, updated_at = ? WHERE id = ?`,
+        'UPDATE v4_message_threads SET last_preview = ?, updated_at = ? WHERE id = ?',
       )
       .run(input.content.slice(0, 120), now, threadId);
     return {
@@ -2266,7 +2399,9 @@ export class WorkspaceSuiteRepository {
   }): WorkspaceMemoryRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_workspace_memories ORDER BY pinned DESC, updated_at DESC')
+      .prepare(
+        'SELECT * FROM v4_workspace_memories ORDER BY pinned DESC, updated_at DESC',
+      )
       .all() as Row[];
     let items = rows.map(r => this.mapMemory(r));
     if (filter?.vendorBrand && filter.vendorBrand !== 'all') {
@@ -2337,10 +2472,16 @@ export class WorkspaceSuiteRepository {
     const now = this.nowIso();
     this.ctx.db
       .prepare(
-        `UPDATE v4_workspace_memories SET pinned = ?, title = ?, summary = ?, updated_at = ? WHERE id = ?`,
+        'UPDATE v4_workspace_memories SET pinned = ?, title = ?, summary = ?, updated_at = ? WHERE id = ?',
       )
       .run(
-        patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : existing.pinned ? 1 : 0,
+        patch.pinned !== undefined
+          ? patch.pinned
+            ? 1
+            : 0
+          : existing.pinned
+            ? 1
+            : 0,
         patch.title ?? existing.title,
         patch.summary ?? existing.summary,
         now,
@@ -2371,7 +2512,9 @@ export class WorkspaceSuiteRepository {
   listApps(): AppIntegrationRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_app_integrations ORDER BY essential DESC, connected DESC, name ASC')
+      .prepare(
+        'SELECT * FROM v4_app_integrations ORDER BY essential DESC, connected DESC, name ASC',
+      )
       .all() as Row[];
     return rows.map(r => ({
       id: str(r, 'id'),
@@ -2389,7 +2532,11 @@ export class WorkspaceSuiteRepository {
 
   updateApp(
     id: string,
-    patch: Partial<{connected: boolean; configSummary: string; statusText: string}>,
+    patch: Partial<{
+      connected: boolean;
+      configSummary: string;
+      statusText: string;
+    }>,
   ): AppIntegrationRecord | null {
     this.ensureSeeded();
     const row = this.ctx.db
@@ -2404,7 +2551,7 @@ export class WorkspaceSuiteRepository {
       (nextConnected ? 'Connected · Ready' : 'Disconnected');
     this.ctx.db
       .prepare(
-        `UPDATE v4_app_integrations SET connected = ?, config_summary = ?, status_text = ?, updated_at = ? WHERE id = ?`,
+        'UPDATE v4_app_integrations SET connected = ?, config_summary = ?, status_text = ?, updated_at = ? WHERE id = ?',
       )
       .run(
         nextConnected ? 1 : 0,
@@ -2420,12 +2567,17 @@ export class WorkspaceSuiteRepository {
 
   getThemePrefs(): WorkspaceThemePrefs {
     const row = this.ctx.db
-      .prepare(`SELECT value_json, updated_at FROM v4_settings_kv WHERE key = 'workspace_theme_prefs'`)
+      .prepare(
+        "SELECT value_json, updated_at FROM v4_settings_kv WHERE key = 'workspace_theme_prefs'",
+      )
       .get() as Row | undefined;
     if (!row) {
       return {...DEFAULT_THEME_PREFS, updatedAt: this.nowIso()};
     }
-    const parsed = parseJson<Partial<WorkspaceThemePrefs>>(str(row, 'value_json'), {});
+    const parsed = parseJson<Partial<WorkspaceThemePrefs>>(
+      str(row, 'value_json'),
+      {},
+    );
     return {
       appearance: parsed.appearance ?? 'light',
       accent: parsed.accent ?? 'neutral',

@@ -87,7 +87,10 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     assert.equal(wb.embeddedEntities.length, 1);
 
     // 4. Task dispatch
-    const dispatched = await engine1.dispatchTask(distilled.tasks[0]!.id, false);
+    const dispatched = await engine1.dispatchTask(
+      distilled.tasks[0]!.id,
+      false,
+    );
     assert.equal(dispatched.dispatchStatus, 'completed');
     assert.equal(dispatched.status, 'in_review');
 
@@ -157,22 +160,33 @@ test('HTTP /api/v4/* workspace suite endpoints serve full CRUD over live server'
 
     const mRes = await fetch(`${base}/api/v4/dashboard/metrics`, {headers});
     assert.equal(mRes.status, 200);
-    const mData = (await mRes.json()) as {metrics: {checkpointPassRate: number}};
+    const mData = (await mRes.json()) as {
+      metrics: {checkpointPassRate: number};
+    };
     assert.equal(typeof mData.metrics.checkpointPassRate, 'number');
 
     const wbRes = await fetch(`${base}/api/v4/whiteboards`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({title: 'HTTP Test Board', template: 'architecture'}),
+      body: JSON.stringify({
+        title: 'HTTP Test Board',
+        template: 'architecture',
+      }),
     });
     assert.equal(wbRes.status, 201);
-    const wbData = (await wbRes.json()) as {whiteboard: {id: string; title: string}};
+    const wbData = (await wbRes.json()) as {
+      whiteboard: {id: string; title: string};
+    };
     assert.equal(wbData.whiteboard.title, 'HTTP Test Board');
 
     const themeRes = await fetch(`${base}/api/v4/theme`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify({appearance: 'light', accent: 'blue', density: 'compact'}),
+      body: JSON.stringify({
+        appearance: 'light',
+        accent: 'blue',
+        density: 'compact',
+      }),
     });
     assert.equal(themeRes.status, 200);
     const themeData = (await themeRes.json()) as {theme: {accent: string}};

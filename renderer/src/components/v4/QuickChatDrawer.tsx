@@ -1,23 +1,83 @@
 import {useState, type ReactElement} from 'react';
+import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface QuickChatDrawerProps {
   readonly pageLabel: string;
+  readonly contextSummary?: string;
   readonly language: StudioLang;
+  readonly theme?: 'light' | 'dark';
   readonly busy: boolean;
   readonly onSendToMaster: (prompt: string) => Promise<void>;
   readonly onJumpToMaster: () => void;
 }
 
+const CONTEXT_SUGGESTIONS: Record<string, readonly {zh: string; en: string}[]> =
+  {
+    dashboard: [
+      {
+        zh: '总结全部并行流程的交付风险与卡点',
+        en: 'Summarize delivery risks across all parallel pipelines',
+      },
+      {
+        zh: '列出当前待拍板队列并给出推荐选项',
+        en: 'List pending human decisions with recommendations',
+      },
+    ],
+    twin: [
+      {
+        zh: '评估当前 Twin 检查点是否需要回退并保留 Ghost 分支',
+        en: 'Assess whether to rollback current Twin checkpoint',
+      },
+      {
+        zh: '检查当前波次文件边界与门禁覆盖率',
+        en: 'Audit current wave file scopes and gate coverage',
+      },
+    ],
+    meetings: [
+      {
+        zh: '总结当前工程会议的关键分歧与 ADR 草案',
+        en: 'Summarize key disagreements and draft an ADR',
+      },
+      {
+        zh: '把未完成议程拆解为可执行的工程任务',
+        en: 'Convert open agenda items into engineering tasks',
+      },
+    ],
+    whiteboards: [
+      {
+        zh: '把当前白板的架构便签整理为 Spec IR 契约',
+        en: 'Compile whiteboard sticky notes into a Spec IR contract',
+      },
+      {
+        zh: '找出白板中风险卡对应的待办任务',
+        en: 'Identify tasks linked to risk sticky notes',
+      },
+    ],
+    tasks: [
+      {
+        zh: '按优先级重排阻塞任务并建议派发的模型厂商',
+        en: 'Prioritize blocked tasks and suggest vendor models',
+      },
+    ],
+    workflows: [
+      {
+        zh: '建议一条新的 CI 失败自动分流自动化规则',
+        en: 'Propose a new CI-failure triage automation rule',
+      },
+    ],
+  };
+
 /**
- * Accordee-inspired contextual Quick Chat drawer on dedicated pages:
- * lets the user command Master Super-Agent with current page context without
- * losing their visual place.
+ * Accordee-inspired contextual Quick Chat drawer available on every dedicated page:
+ * carries live page & entity context directly into the Master Super-Agent.
  */
 export function QuickChatDrawer({
   pageLabel,
+  contextSummary,
   language,
+  theme = 'light',
   busy,
   onSendToMaster,
   onJumpToMaster,
@@ -25,11 +85,17 @@ export function QuickChatDrawer({
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState('');
 
-  const handleSubmit = async (): Promise<void> => {
-    const clean = draft.trim();
+  const suggestions =
+    CONTEXT_SUGGESTIONS[pageLabel] ?? CONTEXT_SUGGESTIONS.dashboard!;
+
+  const handleSubmit = async (customText?: string): Promise<void> => {
+    const clean = (customText ?? draft).trim();
     if (!clean || busy) return;
     setDraft('');
-    await onSendToMaster(`[Context: ${pageLabel}] ${clean}`);
+    const ctxTag = contextSummary
+      ? `${pageLabel} · ${contextSummary}`
+      : pageLabel;
+    await onSendToMaster(`[Context: ${ctxTag}] ${clean}`);
     setOpen(false);
     onJumpToMaster();
   };
@@ -43,17 +109,24 @@ export function QuickChatDrawer({
         style={{
           position: 'fixed',
           right: 20,
-          bottom: pageLabel === 'twin' ? 92 : 36,
+          bottom: pageLabel === 'twin' ? 92 : 26,
           borderRadius: 999,
           height: 36,
-          padding: '0 15px',
-          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.16)',
+          padding: '0 14px',
+          boxShadow: '0 6px 20px rgba(0, 0, 0, 0.14)',
           zIndex: 55,
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 7,
         }}
         onClick={() => setOpen(true)}
       >
-        <CdsIcon name="Chat" size="xs" />
-        <span>{t(language, '快捷问主 Agent', 'Ask Master')}</span>
+        <AgentBrandIcon
+          kernelId="pi"
+          theme={theme === 'light' ? 'dark' : 'light'}
+          size={15}
+        />
+        <span>{t(language, 'Quick Chat · 问主 Agent', 'Quick Chat')}</span>
       </button>
     );
   }
@@ -64,31 +137,43 @@ export function QuickChatDrawer({
       role="dialog"
       aria-label="Quick Chat with Master Super-Agent"
       data-testid="quick-chat-drawer"
+      style={{
+        position: 'fixed',
+        right: 20,
+        bottom: 24,
+        width: 380,
+        maxWidth: 'calc(100vw - 32px)',
+        borderRadius: 14,
+        background: 'var(--cds-surface-1)',
+        border: '1px solid var(--cds-hairline)',
+        boxShadow: '0 16px 40px rgba(0, 0, 0, 0.18)',
+        overflow: 'hidden',
+        zIndex: 60,
+      }}
     >
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          padding: '10px 14px',
+          padding: '11px 14px',
           borderBottom: '1px solid var(--cds-hairline)',
-          background: 'var(--cds-surface-1)',
+          background: 'var(--cds-surface-0)',
         }}
       >
-        <div style={{display: 'flex', alignItems: 'center', gap: 7}}>
-          <span className="cds-assistant-spark" aria-hidden="true">
-            <CdsIcon name="Sparkle" size="xs" />
-          </span>
+        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <AgentBrandIcon kernelId="pi" theme={theme} size={18} />
           <div>
             <strong style={{fontSize: 12.8}}>
-              {t(language, '主 Super-Agent 快捷指令', 'Quick Chat · Master')}
-            </strong>
-            <div style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
               {t(
                 language,
-                `携带当前视图上下文：${pageLabel}`,
-                `Context: ${pageLabel}`,
+                'Quick Chat · 主 Super-Agent',
+                'Quick Chat · Master',
               )}
+            </strong>
+            <div style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
+              {t(language, `上下文：${pageLabel}`, `Context: ${pageLabel}`)}
+              {contextSummary ? ` · ${contextSummary}` : ''}
             </div>
           </div>
         </div>
@@ -103,8 +188,32 @@ export function QuickChatDrawer({
       </div>
 
       <div
-        style={{padding: 12, display: 'flex', flexDirection: 'column', gap: 8}}
+        style={{padding: 12, display: 'flex', flexDirection: 'column', gap: 9}}
       >
+        <div style={{display: 'flex', flexDirection: 'column', gap: 5}}>
+          {suggestions.map((s, idx) => {
+            const label = language === 'zh-CN' ? s.zh : s.en;
+            return (
+              <button
+                key={idx}
+                type="button"
+                className="suite-card"
+                style={{
+                  padding: '7px 10px',
+                  textAlign: 'left',
+                  fontSize: 11.8,
+                  color: 'var(--cds-ink-secondary)',
+                  cursor: 'pointer',
+                  background: 'var(--cds-surface-0)',
+                }}
+                onClick={() => void handleSubmit(label)}
+              >
+                ↗ {label}
+              </button>
+            );
+          })}
+        </div>
+
         <textarea
           rows={3}
           value={draft}
@@ -123,20 +232,11 @@ export function QuickChatDrawer({
           }}
           placeholder={t(
             language,
-            '例如：汇总全部 3 条并行流程的待拍板事项并给出建议…',
-            'e.g., Summarize pending decisions across all parallel workflows…',
+            '带着当前页面上下文向主 Agent 下达指令…',
+            'Ask Master with current page context…',
           )}
-          style={{
-            width: '100%',
-            resize: 'none',
-            borderRadius: 11,
-            border: '1px solid var(--cds-hairline-strong)',
-            background: 'var(--cds-surface-1)',
-            color: 'var(--cds-ink)',
-            padding: '9px 11px',
-            fontSize: 13,
-            fontFamily: 'inherit',
-          }}
+          className="suite-textarea"
+          style={{width: '100%', resize: 'none'}}
         />
         <div style={{display: 'flex', justifyContent: 'space-between', gap: 8}}>
           <button

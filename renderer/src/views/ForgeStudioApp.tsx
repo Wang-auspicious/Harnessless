@@ -42,7 +42,6 @@ import type {
   TaskPhaseId,
 } from '../../../src/shared/swarm-types.ts';
 import type {
-  ProactiveTrustMode,
   SuperAgentAttentionItem,
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
@@ -63,16 +62,67 @@ import {
   type StudioInfoDialogKind,
 } from '../components/v4/StudioSidebar.tsx';
 import {TitleBar, type CenterWorkspaceTab} from '../components/v4/TitleBar.tsx';
+import {ThemesModal} from '../components/v4/ThemesModal.tsx';
 import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
+import {
+  fetchThemePrefs,
+  saveThemePrefs,
+} from '../api/workspace-suite-client.ts';
+import type {WorkspaceThemePrefs} from '../../../src/shared/workspace-suite-types.ts';
 import {CHANGELOG_DOCS} from '../i18n.ts';
 import '../styles/mp/index.ts';
 
 // Lazy-load heavy views (Excalidraw, Tiptap/Yjs, ReactFlow, xterm.js, secondary
-// dashboards) so initial Electron/browser boot parses only the lean chat shell.
-const AttentionInboxView = lazy(() =>
-  import('../components/v4/AttentionInboxView.tsx').then(m => ({
-    default: m.AttentionInboxView,
+// workspace suite modules) so initial Electron/browser boot parses only the lean chat shell.
+const AppLibraryView = lazy(() =>
+  import('../components/v4/AppLibraryView.tsx').then(m => ({
+    default: m.AppLibraryView,
+  })),
+);
+const EngineeringDashboardView = lazy(() =>
+  import('../components/v4/EngineeringDashboardView.tsx').then(m => ({
+    default: m.EngineeringDashboardView,
+  })),
+);
+const EngineeringInboxView = lazy(() =>
+  import('../components/v4/EngineeringInboxView.tsx').then(m => ({
+    default: m.EngineeringInboxView,
+  })),
+);
+const EngineeringMeetingsView = lazy(() =>
+  import('../components/v4/EngineeringMeetingsView.tsx').then(m => ({
+    default: m.EngineeringMeetingsView,
+  })),
+);
+const EngineeringMemoryView = lazy(() =>
+  import('../components/v4/EngineeringMemoryView.tsx').then(m => ({
+    default: m.EngineeringMemoryView,
+  })),
+);
+const EngineeringMessagesView = lazy(() =>
+  import('../components/v4/EngineeringMessagesView.tsx').then(m => ({
+    default: m.EngineeringMessagesView,
+  })),
+);
+const EngineeringNotesDocsView = lazy(() =>
+  import('../components/v4/EngineeringNotesDocsView.tsx').then(m => ({
+    default: m.EngineeringNotesDocsView,
+  })),
+);
+const EngineeringTasksView = lazy(() =>
+  import('../components/v4/EngineeringTasksView.tsx').then(m => ({
+    default: m.EngineeringTasksView,
+  })),
+);
+const EngineeringWhiteboardsView = lazy(() =>
+  import('../components/v4/EngineeringWhiteboardsView.tsx').then(m => ({
+    default: m.EngineeringWhiteboardsView,
+  })),
+);
+const EngineeringWorkflowsView = lazy(() =>
+  import('../components/v4/EngineeringWorkflowsView.tsx').then(m => ({
+    default: m.EngineeringWorkflowsView,
   })),
 );
 const FeedbackTriageView = lazy(() =>
@@ -85,11 +135,6 @@ const LibraryViews = lazy(() =>
     default: m.LibraryViews,
   })),
 );
-const MemoryRulesView = lazy(() =>
-  import('../components/v4/MemoryRulesView.tsx').then(m => ({
-    default: m.MemoryRulesView,
-  })),
-);
 const NativePtyTerminalView = lazy(() =>
   import('../components/v4/NativePtyTerminalView.tsx').then(m => ({
     default: m.NativePtyTerminalView,
@@ -98,16 +143,6 @@ const NativePtyTerminalView = lazy(() =>
 const RightWorkspacePane = lazy(() =>
   import('../components/v4/RightWorkspacePane.tsx').then(m => ({
     default: m.RightWorkspacePane,
-  })),
-);
-const SuperAgentOverviewView = lazy(() =>
-  import('../components/v4/SuperAgentOverviewView.tsx').then(m => ({
-    default: m.SuperAgentOverviewView,
-  })),
-);
-const TerminalsAppsView = lazy(() =>
-  import('../components/v4/TerminalsAppsView.tsx').then(m => ({
-    default: m.TerminalsAppsView,
   })),
 );
 const TwinGraphView = lazy(() =>
@@ -289,6 +324,13 @@ export function ForgeStudioApp({
   const [searchQuery, setSearchQuery] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsPage, setSettingsPage] = useState<SettingsPageId>('general');
+  const [themesOpen, setThemesOpen] = useState(false);
+  const [themePrefs, setThemePrefs] = useState<WorkspaceThemePrefs>({
+    appearance: 'light',
+    accent: 'neutral',
+    density: 'comfortable',
+    updatedAt: '',
+  });
   const [infoDialog, setInfoDialog] = useState<StudioInfoDialogKind | null>(
     null,
   );
@@ -368,6 +410,55 @@ export function ForgeStudioApp({
     document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
     void window.forgeops?.setWindowTheme?.(theme);
   }, [theme]);
+
+  useEffect(() => {
+    void fetchThemePrefs()
+      .then(res => {
+        setThemePrefs(res.theme);
+        if (res.theme.accent && res.theme.accent !== 'neutral') {
+          document.documentElement.dataset['accent'] = res.theme.accent;
+        } else {
+          delete document.documentElement.dataset['accent'];
+        }
+        document.documentElement.dataset['density'] = res.theme.density;
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const handleUpdateThemePrefs = useCallback(
+    (patch: Partial<WorkspaceThemePrefs>) => {
+      setThemePrefs(prev => {
+        const next: WorkspaceThemePrefs = {
+          ...prev,
+          ...patch,
+          updatedAt: new Date().toISOString(),
+        };
+        if (next.accent && next.accent !== 'neutral') {
+          document.documentElement.dataset['accent'] = next.accent;
+        } else {
+          delete document.documentElement.dataset['accent'];
+        }
+        document.documentElement.dataset['density'] = next.density;
+        if (patch.appearance) {
+          const resolvedMode: 'light' | 'dark' =
+            patch.appearance === 'system'
+              ? window.matchMedia?.('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : patch.appearance;
+          setTheme(resolvedMode);
+          try {
+            window.localStorage.setItem('forgeops.v4.theme', resolvedMode);
+          } catch {
+            // Ignore storage errors.
+          }
+        }
+        void saveThemePrefs(next).catch(() => undefined);
+        return next;
+      });
+    },
+    [],
+  );
 
   useEffect(() => {
     document.documentElement.lang = preferences.language;
@@ -569,23 +660,6 @@ export function ForgeStudioApp({
       }
     },
     [activeSessionId],
-  );
-
-  const handleUpdateRuleTrust = useCallback(
-    async (ruleId: string, mode: ProactiveTrustMode) => {
-      setBusy(true);
-      try {
-        const res = await v4Api.updateProactiveRuleTrust(ruleId, mode);
-        setSuperagentOverview(prev =>
-          prev ? {...prev, proactiveRules: res.rules} : prev,
-        );
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [],
   );
 
   const handleResolveAttention = useCallback(
@@ -2117,6 +2191,7 @@ export function ForgeStudioApp({
         language={language}
         onChangeLanguage={lang => updatePreferences({language: lang})}
         onOpenSettings={openSettings}
+        onOpenThemes={() => setThemesOpen(true)}
         onOpenInfoDialog={kind => setInfoDialog(kind)}
         onSwitchToLegacy={onSwitchToLegacy}
         busy={busy}
@@ -2207,12 +2282,12 @@ export function ForgeStudioApp({
               }}
             />
           ) : activeNav === 'dashboard' ? (
-            <SuperAgentOverviewView
+            <EngineeringDashboardView
               overview={superagentOverview}
               language={language}
+              theme={theme}
               busy={busy}
               onRefresh={() => loadBootstrap()}
-              onSeedParallel={handleSeedParallelWorkflows}
               onFocusWorkflow={sid => {
                 setActiveNav('chat');
                 setActiveCenterTabId(`sess-${sid}`);
@@ -2223,7 +2298,6 @@ export function ForgeStudioApp({
                 void loadSessionDetail(sid);
                 setActiveNav('twin');
               }}
-              onResolveAttention={handleResolveAttention}
               onOpenPage={page => handleSelectNav(page)}
               onBackToChat={() => setActiveNav('chat')}
             />
@@ -2239,36 +2313,83 @@ export function ForgeStudioApp({
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'attention' ? (
-            <AttentionInboxView
-              items={superagentOverview?.needsYou ?? []}
+            <EngineeringInboxView
+              superagentItems={superagentOverview?.needsYou ?? []}
               language={language}
+              theme={theme}
               busy={busy}
-              onResolve={handleResolveAttention}
+              onResolveSuperagent={(item, optId) =>
+                handleResolveAttention(
+                  item,
+                  optId === 'reject' ? 'reject' : 'approve',
+                )
+              }
               onFocusInChat={sid => {
                 setActiveNav('chat');
                 setActiveCenterTabId(`sess-${sid}`);
                 void handleSelectSession(sid);
               }}
+              onOpenPage={page => handleSelectNav(page)}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'messages' ? (
+            <EngineeringMessagesView
+              language={language}
+              theme={theme}
+              onOpenPage={page => handleSelectNav(page)}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'meetings' ? (
+            <EngineeringMeetingsView
+              language={language}
+              theme={theme}
+              onOpenPage={page => handleSelectNav(page)}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'tasks' ? (
+            <EngineeringTasksView
+              language={language}
+              theme={theme}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'notes' ? (
+            <EngineeringNotesDocsView
+              mode="notes"
+              language={language}
+              theme={theme}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'documents' ? (
+            <EngineeringNotesDocsView
+              mode="documents"
+              language={language}
+              theme={theme}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'whiteboards' ? (
+            <EngineeringWhiteboardsView
+              language={language}
+              theme={theme}
+              twinGraph={twinGraph}
+              onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'workflows' ? (
+            <EngineeringWorkflowsView
+              language={language}
+              theme={theme}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'memory' ? (
-            <MemoryRulesView
-              rules={superagentOverview?.proactiveRules ?? []}
-              memoryItems={superagentOverview?.memoryItems ?? []}
+            <EngineeringMemoryView
               language={language}
-              busy={busy}
-              onUpdateTrustMode={handleUpdateRuleTrust}
-              onFocusWorkflow={sid => {
-                setActiveNav('chat');
-                setActiveCenterTabId(`sess-${sid}`);
-                void handleSelectSession(sid);
-              }}
+              theme={theme}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'apps' ? (
-            <TerminalsAppsView
+            <AppLibraryView
               detectedClis={detectedClis}
               language={language}
+              theme={theme}
               onLaunchCliTerminal={(cliId, opts) => {
                 void handleLaunchCliTerminal(cliId, opts);
               }}
@@ -2388,7 +2509,9 @@ export function ForgeStudioApp({
       {activeNav !== 'chat' ? (
         <QuickChatDrawer
           pageLabel={activeNav}
+          contextSummary={detail?.session.title ?? undefined}
           language={language}
+          theme={theme}
           busy={busy}
           onSendToMaster={async prompt => {
             await handleSendTurn(prompt, {
@@ -2399,6 +2522,21 @@ export function ForgeStudioApp({
           onJumpToMaster={() => setActiveNav('chat')}
         />
       ) : null}
+
+      <ThemesModal
+        open={themesOpen}
+        prefs={themePrefs}
+        language={language}
+        onChange={handleUpdateThemePrefs}
+        onReset={() =>
+          handleUpdateThemePrefs({
+            appearance: 'light',
+            accent: 'neutral',
+            density: 'comfortable',
+          })
+        }
+        onClose={() => setThemesOpen(false)}
+      />
 
       {inspectorOpen ? (
         <Suspense fallback={null}>

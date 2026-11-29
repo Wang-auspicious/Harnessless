@@ -186,7 +186,9 @@ function TwinPhaseNode({data}: NodeProps): ReactElement {
             {node.title}
           </strong>
         </div>
-        <div style={{display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0}}>
+        <div
+          style={{display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0}}
+        >
           <AgentBrandIcon kernelId={brand} theme={theme} size={14} />
           <button
             type="button"
@@ -208,9 +210,10 @@ function TwinPhaseNode({data}: NodeProps): ReactElement {
           style={{
             width: `${pct}%`,
             height: '100%',
-            background: passedCount === childTasks.length && childTasks.length > 0
-              ? '#16a34a'
-              : 'var(--cds-accent)',
+            background:
+              passedCount === childTasks.length && childTasks.length > 0
+                ? '#16a34a'
+                : 'var(--cds-accent)',
             transition: 'width 200ms ease',
           }}
         />
@@ -286,7 +289,9 @@ function TwinPhaseNode({data}: NodeProps): ReactElement {
 
       <Handle
         type="source"
-        position={orientation === 'horizontal' ? Position.Right : Position.Bottom}
+        position={
+          orientation === 'horizontal' ? Position.Right : Position.Bottom
+        }
         style={{background: 'var(--cds-ink-muted)', width: 7, height: 7}}
       />
       <Handle
@@ -315,7 +320,9 @@ function TwinCheckpointNodeCard({data}: NodeProps): ReactElement {
   return (
     <div
       className={`twg-node-card is-${isRestore ? 'restore' : node.status} ${isSelected ? 'is-selected' : ''}`}
-      data-testid={isGhost ? `twin-ghost-${node.code}` : `twin-node-${node.code}`}
+      data-testid={
+        isGhost ? `twin-ghost-${node.code}` : `twin-node-${node.code}`
+      }
     >
       <Handle
         type="target"
@@ -390,7 +397,9 @@ function TwinCheckpointNodeCard({data}: NodeProps): ReactElement {
           <span>{vendorDisplayName(brand)}</span>
         </span>
         <span style={{fontFamily: 'var(--mp-font-mono)'}}>
-          {node.checkpointHash ? `#${node.checkpointHash.slice(0, 7)}` : `rev ${node.revision}`}
+          {node.checkpointHash
+            ? `#${node.checkpointHash.slice(0, 7)}`
+            : `rev ${node.revision}`}
           {' · '}ctx {node.contextBudgetPct}%
         </span>
       </div>
@@ -451,7 +460,8 @@ export function TwinGraphView({
 }: TwinGraphViewProps): ReactElement {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState('');
-  const [orientation, setOrientation] = useState<LayoutOrientation>('horizontal');
+  const [orientation, setOrientation] =
+    useState<LayoutOrientation>('horizontal');
   const [showGhosts, setShowGhosts] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
@@ -492,7 +502,9 @@ export function TwinGraphView({
       n => n.status !== 'ghost' && n.kind !== 'task' && n.kind !== 'restore',
     );
     const restores = graph.nodes.filter(n => n.kind === 'restore');
-    const ghosts = showGhosts ? graph.nodes.filter(n => n.status === 'ghost') : [];
+    const ghosts = showGhosts
+      ? graph.nodes.filter(n => n.status === 'ghost')
+      : [];
     const spinePos = new Map<string, {x: number; y: number}>();
 
     let cursor = 36;
@@ -557,7 +569,9 @@ export function TwinGraphView({
     let laneCursor = 72;
     const laneOffset = orientation === 'horizontal' ? 372 : 430;
     for (const rn of restores) {
-      const anchor = rn.restoreTargetId ? spinePos.get(rn.restoreTargetId) : null;
+      const anchor = rn.restoreTargetId
+        ? spinePos.get(rn.restoreTargetId)
+        : null;
       const pos =
         orientation === 'horizontal'
           ? {x: anchor ? anchor.x : laneCursor, y: laneOffset}
@@ -646,24 +660,32 @@ export function TwinGraphView({
           type: MarkerType.ArrowClosed,
           width: 14,
           height: 14,
-          color: isRollback
-            ? '#0284c7'
-            : isGate
-              ? '#16a34a'
-              : '#64748b',
+          color: isRollback ? '#0284c7' : isGate ? '#16a34a' : '#64748b',
         },
       });
     }
 
     return {rfNodes: nodesOut, rfEdges: edgesOut};
-  }, [graph, effectiveSelectedId, language, theme, orientation, showGhosts, onTogglePhase]);
+  }, [
+    graph,
+    effectiveSelectedId,
+    language,
+    theme,
+    orientation,
+    showGhosts,
+    onTogglePhase,
+  ]);
 
   if (!graph) {
     return (
       <section className="twg-page" data-testid="twin-graph-view">
         <div className="twg-topbar">
           <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
-            <button type="button" className="cds-btn is-sm" onClick={onBackToChat}>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={onBackToChat}
+            >
               <CdsIcon name="ArrowLeft" size="xs" />
               <span>{t(language, '返回对话', 'Back to Chat')}</span>
             </button>
@@ -682,7 +704,11 @@ export function TwinGraphView({
             fontSize: 13,
           }}
         >
-          {t(language, '正在加载当前流程的双生检查点图…', 'Loading Twin Checkpoint Graph…')}
+          {t(
+            language,
+            '正在加载当前流程的双生检查点图…',
+            'Loading Twin Checkpoint Graph…',
+          )}
         </div>
       </section>
     );
@@ -703,8 +729,14 @@ export function TwinGraphView({
     <section className="twg-page" data-testid="twin-graph-view">
       {/* Top Action Header */}
       <div className="twg-topbar">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10, minWidth: 0}}>
-          <button type="button" className="cds-btn is-sm" onClick={onBackToChat}>
+        <div
+          style={{display: 'flex', alignItems: 'center', gap: 10, minWidth: 0}}
+        >
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={onBackToChat}
+          >
             <CdsIcon name="ArrowLeft" size="xs" />
             <span>{t(language, '返回对话', 'Chat')}</span>
           </button>
@@ -720,9 +752,7 @@ export function TwinGraphView({
               >
                 {graph.title}
               </strong>
-              <span className="suite-pill">
-                rev {graph.revision}
-              </span>
+              <span className="suite-pill">rev {graph.revision}</span>
             </div>
             <div style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
               {t(
@@ -734,12 +764,21 @@ export function TwinGraphView({
           </div>
         </div>
 
-        <div style={{display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap'}}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
           <button
             type="button"
             className="cds-btn is-sm"
             onClick={() =>
-              setOrientation(o => (o === 'horizontal' ? 'vertical' : 'horizontal'))
+              setOrientation(o =>
+                o === 'horizontal' ? 'vertical' : 'horizontal',
+              )
             }
           >
             {orientation === 'horizontal'
@@ -753,8 +792,16 @@ export function TwinGraphView({
             onClick={() => setShowGhosts(g => !g)}
           >
             {showGhosts
-              ? t(language, `隐藏 Ghost (${ghostNodes.length})`, `Hide Ghosts (${ghostNodes.length})`)
-              : t(language, `显示 Ghost (${ghostNodes.length})`, `Show Ghosts (${ghostNodes.length})`)}
+              ? t(
+                  language,
+                  `隐藏 Ghost (${ghostNodes.length})`,
+                  `Hide Ghosts (${ghostNodes.length})`,
+                )
+              : t(
+                  language,
+                  `显示 Ghost (${ghostNodes.length})`,
+                  `Show Ghosts (${ghostNodes.length})`,
+                )}
           </button>
 
           <button
@@ -785,7 +832,9 @@ export function TwinGraphView({
         <div className="twg-metric-pill">
           <AgentBrandIcon kernelId={executorBrand} theme={theme} size={15} />
           <span>{t(language, '执行器', 'Executor')}</span>
-          <strong>{graph.executor.modelLabel || graph.executor.displayName}</strong>
+          <strong>
+            {graph.executor.modelLabel || graph.executor.displayName}
+          </strong>
         </div>
 
         <div className="twg-metric-pill">
@@ -850,7 +899,11 @@ export function TwinGraphView({
             variant={BackgroundVariant.Dots}
             gap={20}
             size={1.2}
-            color={theme === 'dark' ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)'}
+            color={
+              theme === 'dark'
+                ? 'rgba(255,255,255,0.12)'
+                : 'rgba(15,23,42,0.14)'
+            }
           />
           <Controls showInteractive={false} />
           <MiniMap
@@ -977,17 +1030,30 @@ export function TwinGraphView({
                       />
                       <span>{vendorDisplayName(executorBrand)}</span>
                     </span>
-                    <span className="suite-pill" style={{fontFamily: 'var(--mp-font-mono)'}}>
-                      attempt #{selectedNode.attempt} · rev {selectedNode.revision}
+                    <span
+                      className="suite-pill"
+                      style={{fontFamily: 'var(--mp-font-mono)'}}
+                    >
+                      attempt #{selectedNode.attempt} · rev{' '}
+                      {selectedNode.revision}
                     </span>
                     {selectedNode.checkpointHash ? (
-                      <span className="suite-pill" style={{fontFamily: 'var(--mp-font-mono)'}}>
+                      <span
+                        className="suite-pill"
+                        style={{fontFamily: 'var(--mp-font-mono)'}}
+                      >
                         sha:{selectedNode.checkpointHash.slice(0, 8)}
                       </span>
                     ) : null}
                   </div>
 
-                  <p style={{margin: 0, color: 'var(--cds-ink-secondary)', lineHeight: 1.55}}>
+                  <p
+                    style={{
+                      margin: 0,
+                      color: 'var(--cds-ink-secondary)',
+                      lineHeight: 1.55,
+                    }}
+                  >
                     {selectedNode.description}
                   </p>
 
@@ -1005,7 +1071,11 @@ export function TwinGraphView({
                         marginBottom: 6,
                       }}
                     >
-                      {t(language, '认知移交摘要 (Context Digest)', 'Epistemic Context Digest')}
+                      {t(
+                        language,
+                        '认知移交摘要 (Context Digest)',
+                        'Epistemic Context Digest',
+                      )}
                     </div>
                     <div style={{lineHeight: 1.5, color: 'var(--cds-ink)'}}>
                       {selectedNode.contextDigest}
@@ -1026,20 +1096,44 @@ export function TwinGraphView({
                     </div>
                   </div>
 
-                  <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
+                  <div
+                    style={{display: 'flex', flexDirection: 'column', gap: 8}}
+                  >
                     <div>
-                      <div style={{fontSize: 11, fontWeight: 600, color: 'var(--cds-ink-muted)'}}>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: 'var(--cds-ink-muted)',
+                        }}
+                      >
                         {t(language, '输入契约', 'Input Contract')}
                       </div>
-                      <div style={{marginTop: 2, color: 'var(--cds-ink-secondary)'}}>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          color: 'var(--cds-ink-secondary)',
+                        }}
+                      >
                         {selectedNode.inputContract}
                       </div>
                     </div>
                     <div>
-                      <div style={{fontSize: 11, fontWeight: 600, color: 'var(--cds-ink-muted)'}}>
+                      <div
+                        style={{
+                          fontSize: 11,
+                          fontWeight: 600,
+                          color: 'var(--cds-ink-muted)',
+                        }}
+                      >
                         {t(language, '输出契约', 'Output Contract')}
                       </div>
-                      <div style={{marginTop: 2, color: 'var(--cds-ink-secondary)'}}>
+                      <div
+                        style={{
+                          marginTop: 2,
+                          color: 'var(--cds-ink-secondary)',
+                        }}
+                      >
                         {selectedNode.outputContract}
                       </div>
                     </div>
@@ -1048,7 +1142,9 @@ export function TwinGraphView({
               ) : inspectorTab === 'scope' ? (
                 <>
                   <div>
-                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
+                    <div
+                      style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}
+                    >
                       {t(language, '文件隔离边界', 'File Scope Boundaries')} (
                       {selectedNode.fileScope.length})
                     </div>
@@ -1058,25 +1154,36 @@ export function TwinGraphView({
                           <code
                             key={f}
                             className="suite-pill"
-                            style={{fontFamily: 'var(--mp-font-mono)', fontSize: 11}}
+                            style={{
+                              fontFamily: 'var(--mp-font-mono)',
+                              fontSize: 11,
+                            }}
                           >
                             {f}
                           </code>
                         ))
                       ) : (
                         <span style={{color: 'var(--cds-ink-muted)'}}>
-                          {t(language, '全局只读 / 协调节点', 'Workspace coordination node')}
+                          {t(
+                            language,
+                            '全局只读 / 协调节点',
+                            'Workspace coordination node',
+                          )}
                         </span>
                       )}
                     </div>
                   </div>
 
                   <div>
-                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
+                    <div
+                      style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}
+                    >
                       {t(language, '确定性验收门禁', 'Acceptance Checks')} (
                       {selectedNode.acceptanceChecks.length})
                     </div>
-                    <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                    <div
+                      style={{display: 'flex', flexDirection: 'column', gap: 6}}
+                    >
                       {selectedNode.acceptanceChecks.map((chk, idx) => (
                         <div
                           key={idx}
@@ -1108,8 +1215,14 @@ export function TwinGraphView({
               ) : (
                 <>
                   <div className="suite-card" style={{padding: 10}}>
-                    <div style={{fontSize: 11, fontWeight: 600, marginBottom: 5}}>
-                      {t(language, '检查点快照摘要', 'Checkpoint Snapshot Diff')}
+                    <div
+                      style={{fontSize: 11, fontWeight: 600, marginBottom: 5}}
+                    >
+                      {t(
+                        language,
+                        '检查点快照摘要',
+                        'Checkpoint Snapshot Diff',
+                      )}
                     </div>
                     <pre
                       style={{
@@ -1123,19 +1236,30 @@ export function TwinGraphView({
                     >
                       {selectedNode.fileScope.length > 0
                         ? selectedNode.fileScope
-                            .map(f => `M  ${f}  (+verified @ ${selectedNode.checkpointHash?.slice(0, 7) ?? 'head'})`)
+                            .map(
+                              f =>
+                                `M  ${f}  (+verified @ ${selectedNode.checkpointHash?.slice(0, 7) ?? 'head'})`,
+                            )
                             .join('\n')
                         : `checkpoint ${selectedNode.code} · status=${selectedNode.status}\nupdated=${selectedNode.updatedAt}`}
                     </pre>
                   </div>
 
                   <div>
-                    <div style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}>
-                      {t(language, '回退与 Ghost 历史', 'Rollback & Ghost History')} (
-                      {graph.rollbackHistory.length})
+                    <div
+                      style={{fontSize: 11.5, fontWeight: 600, marginBottom: 6}}
+                    >
+                      {t(
+                        language,
+                        '回退与 Ghost 历史',
+                        'Rollback & Ghost History',
+                      )}{' '}
+                      ({graph.rollbackHistory.length})
                     </div>
                     {graph.rollbackHistory.length === 0 ? (
-                      <div style={{color: 'var(--cds-ink-muted)', fontSize: 11.8}}>
+                      <div
+                        style={{color: 'var(--cds-ink-muted)', fontSize: 11.8}}
+                      >
                         {t(
                           language,
                           '尚未发生回退；选中任意已通过检查点可随时安全回退并保留 Ghost 分支。',
@@ -1143,7 +1267,13 @@ export function TwinGraphView({
                         )}
                       </div>
                     ) : (
-                      <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
                         {graph.rollbackHistory.map(rb => (
                           <div
                             key={rb.id}
@@ -1151,9 +1281,15 @@ export function TwinGraphView({
                             style={{padding: '8px 10px', fontSize: 11.5}}
                           >
                             <div style={{fontWeight: 600}}>
-                              → {rb.targetCheckpointId} (rev {rb.restoredRevision})
+                              → {rb.targetCheckpointId} (rev{' '}
+                              {rb.restoredRevision})
                             </div>
-                            <div style={{color: 'var(--cds-ink-secondary)', marginTop: 2}}>
+                            <div
+                              style={{
+                                color: 'var(--cds-ink-secondary)',
+                                marginTop: 2,
+                              }}
+                            >
                               {rb.reason}
                             </div>
                             <div
@@ -1164,7 +1300,11 @@ export function TwinGraphView({
                               }}
                             >
                               {rb.ghostedNodeIds.length}{' '}
-                              {t(language, '个旧节点已归档为 Ghost', 'nodes archived as Ghost')}
+                              {t(
+                                language,
+                                '个旧节点已归档为 Ghost',
+                                'nodes archived as Ghost',
+                              )}
                             </div>
                           </div>
                         ))}
@@ -1218,7 +1358,11 @@ export function TwinGraphView({
                       setRollbackReason('');
                     }}
                   >
-                    {t(language, `回退至 ${selectedNode.code}`, `Rollback ${selectedNode.code}`)}
+                    {t(
+                      language,
+                      `回退至 ${selectedNode.code}`,
+                      `Rollback ${selectedNode.code}`,
+                    )}
                   </button>
                 </div>
               ) : (
@@ -1229,7 +1373,13 @@ export function TwinGraphView({
                   onClick={() => void onAdvance()}
                 >
                   <CdsIcon name="Play" size="xs" />
-                  <span>{t(language, '继续推进当前检查点', 'Continue Current Checkpoint')}</span>
+                  <span>
+                    {t(
+                      language,
+                      '继续推进当前检查点',
+                      'Continue Current Checkpoint',
+                    )}
+                  </span>
                 </button>
               )}
             </div>

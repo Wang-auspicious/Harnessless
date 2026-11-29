@@ -31,7 +31,11 @@ import type {ForgeStore} from '../store/database.ts';
 
 export interface SuiteRouteHelpers {
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
-  readonly sendJson: (res: ServerResponse, status: number, payload: unknown) => void;
+  readonly sendJson: (
+    res: ServerResponse,
+    status: number,
+    payload: unknown,
+  ) => void;
 }
 
 function asObj(v: unknown): Record<string, unknown> {
@@ -69,7 +73,8 @@ export async function handleWorkspaceSuiteRoute(
 
   if (method === 'PUT' && path === '/api/v4/dashboard/layout') {
     const body = asObj(await helpers.readJsonBody(req));
-    const viewId = (strOpt(body, 'viewId') ?? 'overview') as DashboardPerspectiveId;
+    const viewId = (strOpt(body, 'viewId') ??
+      'overview') as DashboardPerspectiveId;
     const title = strOpt(body, 'title') ?? viewId;
     const widgets = Array.isArray(body.widgets)
       ? (body.widgets as DashboardViewLayout['widgets'])
@@ -80,7 +85,10 @@ export async function handleWorkspaceSuiteRoute(
       widgets,
       updatedAt: new Date().toISOString(),
     });
-    helpers.sendJson(res, 200, {layout: saved, layouts: store.suite.listDashboardLayouts()});
+    helpers.sendJson(res, 200, {
+      layout: saved,
+      layouts: store.suite.listDashboardLayouts(),
+    });
     return true;
   }
 
@@ -145,7 +153,9 @@ export async function handleWorkspaceSuiteRoute(
       scheduledEnd: strOpt(body, 'scheduledEnd'),
       repoLabel: strOpt(body, 'repoLabel') ?? 'Wang-auspicious/Harnessless',
       participants,
-      agenda: Array.isArray(body.agenda) ? (body.agenda as MeetingAgendaItem[]) : [],
+      agenda: Array.isArray(body.agenda)
+        ? (body.agenda as MeetingAgendaItem[])
+        : [],
     });
     helpers.sendJson(res, 201, {meeting});
     return true;
@@ -205,7 +215,8 @@ export async function handleWorkspaceSuiteRoute(
       speakerRole: strOpt(body, 'speakerRole') ?? 'Tech Lead',
       vendorBrand: (strOpt(body, 'vendorBrand') ?? 'human') as VendorBrandId,
       modelLabel: strOpt(body, 'modelLabel') ?? 'Human',
-      kind: (strOpt(body, 'kind') ?? 'human') as 'human' | 'agent' | 'decision' | 'system',
+      kind: (strOpt(body, 'kind') ?? 'human') as
+        'human' | 'agent' | 'decision' | 'system',
       content,
       mentionedAgents: Array.isArray(body.mentionedAgents)
         ? (body.mentionedAgents as string[])
@@ -253,7 +264,8 @@ export async function handleWorkspaceSuiteRoute(
     const wb = store.suite.createWhiteboard({
       sessionId: strOpt(body, 'sessionId') ?? null,
       title,
-      template: (strOpt(body, 'template') ?? 'architecture') as WhiteboardTemplate,
+      template: (strOpt(body, 'template') ??
+        'architecture') as WhiteboardTemplate,
       summary: strOpt(body, 'summary') ?? '',
       collaborators: Array.isArray(body.collaborators)
         ? (body.collaborators as VendorBrandId[])
@@ -297,9 +309,7 @@ export async function handleWorkspaceSuiteRoute(
           ? (body.embeddedEntities as WhiteboardEmbeddedEntity[])
           : undefined,
         excalidrawJson:
-          body.excalidrawJson === null
-            ? null
-            : strOpt(body, 'excalidrawJson'),
+          body.excalidrawJson === null ? null : strOpt(body, 'excalidrawJson'),
       });
       if (!updated) {
         helpers.sendJson(res, 404, {error: 'Whiteboard not found'});
@@ -336,11 +346,7 @@ export async function handleWorkspaceSuiteRoute(
       meetingId: strOpt(body, 'meetingId') ?? null,
       kind: (strOpt(body, 'kind') ?? 'manual') as NoteKind,
       docFormat: (strOpt(body, 'docFormat') ?? 'markdown') as
-        | 'markdown'
-        | 'spec'
-        | 'pdf'
-        | 'sheet'
-        | 'diagram',
+        'markdown' | 'spec' | 'pdf' | 'sheet' | 'diagram',
       title,
       contentMarkdown: strOpt(body, 'contentMarkdown') ?? '',
       authorName: strOpt(body, 'authorName') ?? 'Engineer',
@@ -397,16 +403,13 @@ export async function handleWorkspaceSuiteRoute(
       title,
       description: strOpt(body, 'description') ?? '',
       status: (strOpt(body, 'status') ?? 'open') as EngineeringTaskStatus,
-      priority: (strOpt(body, 'priority') ?? 'medium') as EngineeringTaskPriority,
+      priority: (strOpt(body, 'priority') ??
+        'medium') as EngineeringTaskPriority,
       assigneeName: strOpt(body, 'assigneeName') ?? 'OpenAI Codex',
-      assigneeVendor: (strOpt(body, 'assigneeVendor') ?? 'codex') as VendorBrandId,
+      assigneeVendor: (strOpt(body, 'assigneeVendor') ??
+        'codex') as VendorBrandId,
       linkedEntityType: (strOpt(body, 'linkedEntityType') ?? null) as
-        | 'meeting'
-        | 'whiteboard'
-        | 'checkpoint'
-        | 'workflow'
-        | 'repo'
-        | null,
+        'meeting' | 'whiteboard' | 'checkpoint' | 'workflow' | 'repo' | null,
       linkedEntityId: strOpt(body, 'linkedEntityId') ?? null,
       linkedEntityLabel: strOpt(body, 'linkedEntityLabel') ?? '',
       repoLabel: strOpt(body, 'repoLabel') ?? 'Wang-auspicious/Harnessless',
@@ -420,7 +423,10 @@ export async function handleWorkspaceSuiteRoute(
   if (taskDispatchMatch && method === 'POST') {
     const id = decodeURIComponent(taskDispatchMatch[1]!);
     const body = asObj(await helpers.readJsonBody(req));
-    const task = await engine.dispatchTask(id, boolOpt(body, 'useLiveCli') ?? false);
+    const task = await engine.dispatchTask(
+      id,
+      boolOpt(body, 'useLiveCli') ?? false,
+    );
     helpers.sendJson(res, 200, {task});
     return true;
   }
@@ -434,9 +440,11 @@ export async function handleWorkspaceSuiteRoute(
         title: strOpt(body, 'title'),
         description: strOpt(body, 'description'),
         status: strOpt(body, 'status') as EngineeringTaskStatus | undefined,
-        priority: strOpt(body, 'priority') as EngineeringTaskPriority | undefined,
+        priority: strOpt(body, 'priority') as
+          EngineeringTaskPriority | undefined,
         assigneeName: strOpt(body, 'assigneeName'),
-        assigneeVendor: strOpt(body, 'assigneeVendor') as VendorBrandId | undefined,
+        assigneeVendor: strOpt(body, 'assigneeVendor') as
+          VendorBrandId | undefined,
         dueLabel: strOpt(body, 'dueLabel'),
       });
       if (!updated) {
@@ -471,12 +479,19 @@ export async function handleWorkspaceSuiteRoute(
     const wf = store.suite.createWorkflow({
       name,
       description: strOpt(body, 'description') ?? '',
-      triggerType: (strOpt(body, 'triggerType') ?? 'pr_changed') as WorkflowTriggerType,
+      triggerType: (strOpt(body, 'triggerType') ??
+        'pr_changed') as WorkflowTriggerType,
       triggerExpr: strOpt(body, 'triggerExpr') ?? 'github.pull_request.opened',
       scheduleLabel: strOpt(body, 'scheduleLabel') ?? 'When it happens',
       steps: Array.isArray(body.steps)
         ? (body.steps as WorkflowStep[])
-        : [{kind: 'notify_inbox', label: 'Notify Engineering Inbox', vendorBrand: 'pi'}],
+        : [
+            {
+              kind: 'notify_inbox',
+              label: 'Notify Engineering Inbox',
+              vendorBrand: 'pi',
+            },
+          ],
       enabled: boolOpt(body, 'enabled') ?? true,
     });
     helpers.sendJson(res, 201, {workflow: wf});
@@ -487,7 +502,10 @@ export async function handleWorkspaceSuiteRoute(
   if (wfTriggerMatch && method === 'POST') {
     const id = decodeURIComponent(wfTriggerMatch[1]!);
     const body = asObj(await helpers.readJsonBody(req));
-    const run = engine.triggerWorkflow(id, strOpt(body, 'triggerSource') ?? 'manual');
+    const run = engine.triggerWorkflow(
+      id,
+      strOpt(body, 'triggerSource') ?? 'manual',
+    );
     helpers.sendJson(res, 200, {
       run,
       workflow: store.suite.getWorkflow(id),
@@ -531,7 +549,9 @@ export async function handleWorkspaceSuiteRoute(
   /* ------------------------------- 7. Inbox ------------------------------ */
   if (method === 'GET' && path === '/api/v4/inbox') {
     const category = url.searchParams.get('category') as InboxCategory | null;
-    helpers.sendJson(res, 200, {items: store.suite.listInbox(category ?? undefined)});
+    helpers.sendJson(res, 200, {
+      items: store.suite.listInbox(category ?? undefined),
+    });
     return true;
   }
 
@@ -566,7 +586,9 @@ export async function handleWorkspaceSuiteRoute(
     return true;
   }
 
-  const inbMtgMatch = /^\/api\/v4\/inbox\/([^/]+)\/escalate-meeting$/.exec(path);
+  const inbMtgMatch = /^\/api\/v4\/inbox\/([^/]+)\/escalate-meeting$/.exec(
+    path,
+  );
   if (inbMtgMatch && method === 'POST') {
     const id = decodeURIComponent(inbMtgMatch[1]!);
     helpers.sendJson(res, 200, engine.escalateInboxToMeeting(id));
@@ -729,7 +751,8 @@ export async function handleWorkspaceSuiteRoute(
   /* ------------------------------ 9. Memories ---------------------------- */
   if (method === 'GET' && path === '/api/v4/memories') {
     const vendorBrand = url.searchParams.get('vendor') ?? undefined;
-    const kind = (url.searchParams.get('kind') as MemoryKind | null) ?? undefined;
+    const kind =
+      (url.searchParams.get('kind') as MemoryKind | null) ?? undefined;
     const q = url.searchParams.get('q') ?? undefined;
     helpers.sendJson(res, 200, {
       memories: store.suite.listMemories({vendorBrand, kind, q}),
@@ -746,7 +769,8 @@ export async function handleWorkspaceSuiteRoute(
     }
     const memory = store.suite.createMemory({
       agentName: strOpt(body, 'agentName') ?? 'Claude Architect',
-      vendorBrand: (strOpt(body, 'vendorBrand') ?? 'anthropic') as VendorBrandId,
+      vendorBrand: (strOpt(body, 'vendorBrand') ??
+        'anthropic') as VendorBrandId,
       kind: (strOpt(body, 'kind') ?? 'rule') as MemoryKind,
       title,
       summary: strOpt(body, 'summary') ?? '',
@@ -816,9 +840,12 @@ export async function handleWorkspaceSuiteRoute(
   if (method === 'PUT' && path === '/api/v4/theme') {
     const body = asObj(await helpers.readJsonBody(req));
     const saved = store.suite.saveThemePrefs({
-      appearance: strOpt(body, 'appearance') as WorkspaceThemePrefs['appearance'] | undefined,
-      accent: strOpt(body, 'accent') as WorkspaceThemePrefs['accent'] | undefined,
-      density: strOpt(body, 'density') as WorkspaceThemePrefs['density'] | undefined,
+      appearance: strOpt(body, 'appearance') as
+        WorkspaceThemePrefs['appearance'] | undefined,
+      accent: strOpt(body, 'accent') as
+        WorkspaceThemePrefs['accent'] | undefined,
+      density: strOpt(body, 'density') as
+        WorkspaceThemePrefs['density'] | undefined,
     });
     helpers.sendJson(res, 200, {theme: saved});
     return true;

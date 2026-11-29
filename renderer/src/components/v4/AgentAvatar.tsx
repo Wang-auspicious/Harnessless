@@ -253,11 +253,18 @@ export function normalizeVendorBrand(raw?: string | null): AgentBrandId {
   const s = (raw ?? '').trim().toLowerCase();
   if (!s) return 'pi';
   if (s === 'human' || s === 'user' || s === 'you') return 'human';
-  if (s.includes('claude-code') || s.includes('claudecode')) return 'claude-code';
-  if (s.includes('claude') || s.includes('anthropic') || s.includes('opus') || s.includes('sonnet')) {
+  if (s.includes('claude-code') || s.includes('claudecode'))
+    return 'claude-code';
+  if (
+    s.includes('claude') ||
+    s.includes('anthropic') ||
+    s.includes('opus') ||
+    s.includes('sonnet')
+  ) {
     return 'anthropic';
   }
-  if (s.includes('codex') || s.includes('openai') || s.includes('gpt')) return 'codex';
+  if (s.includes('codex') || s.includes('openai') || s.includes('gpt'))
+    return 'codex';
   if (s.includes('deepseek')) return 'deepseek';
   if (s.includes('gemini') || s.includes('google')) return 'gemini';
   if (s.includes('opencode')) return 'opencode';
