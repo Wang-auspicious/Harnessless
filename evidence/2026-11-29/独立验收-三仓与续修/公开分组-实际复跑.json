@@ -1,0 +1,58 @@
+[
+  {
+    "project": "shortmark",
+    "phase": "A",
+    "group": "http",
+    "passed": 10,
+    "total": 10
+  },
+  {
+    "project": "shortmark",
+    "phase": "A",
+    "group": "browser",
+    "passed": 10,
+    "total": 10
+  },
+  {
+    "project": "vaultstream",
+    "phase": "A",
+    "group": "cli",
+    "passed": 23,
+    "total": 23
+  },
+  {
+    "project": "vaultstream",
+    "phase": "A",
+    "group": "layers",
+    "passed": 7,
+    "total": 7
+  },
+  {
+    "project": "shortmark",
+    "phase": "B",
+    "group": "http",
+    "passed": 14,
+    "total": 14
+  },
+  {
+    "project": "shortmark",
+    "phase": "B",
+    "group": "browser",
+    "passed": 14,
+    "total": 14
+  },
+  {
+    "project": "vaultstream",
+    "phase": "B",
+    "group": "cli",
+    "passed": 28,
+    "total": 28
+  },
+  {
+    "project": "vaultstream",
+    "phase": "B",
+    "group": "layers",
+    "passed": 7,
+    "total": 7
+  }
+]

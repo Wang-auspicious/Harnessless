@@ -1,0 +1,100 @@
+{
+  "行为": [
+    {
+      "场景": "关闭再打开保留草稿并选中真实收件箱记录",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "真实服务器对不存在来源返回 404，抽屉与原草稿保留",
+      "结果": "通过",
+      "证据": 404
+    },
+    {
+      "场景": "真实重试正在运行时可编辑并跨页，新草稿未覆盖，回复来自所选记录",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "点回复来源回到真实收件箱并展开该记录",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "同一次真实仪表盘问答列出两个实际登记项目",
+      "结果": "通过",
+      "证据": {
+        "来源": "#dashboard",
+        "实际项目数": 2
+      }
+    },
+    {
+      "场景": "真实记录深链与快捷问答一致 · meetings",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "真实记录深链与快捷问答一致 · tasks",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "真实记录深链与快捷问答一致 · whiteboards",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "工作区 Bot 历史保存可点击的同一来源",
+      "结果": "通过",
+      "证据": true
+    }
+  ],
+  "模型": [
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 6573
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 6618
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "samples": 6,
+  "matchingDestinationAndCount": 6,
+  "results": [
+    {
+      "sample": 0,
+      "target": "/landing/0?ticket=1000",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    },
+    {
+      "sample": 1,
+      "target": "/landing/1?ticket=1001",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    },
+    {
+      "sample": 2,
+      "target": "/landing/2?ticket=1002",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    },
+    {
+      "sample": 3,
+      "target": "/landing/3?ticket=1003",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    },
+    {
+      "sample": 4,
+      "target": "/landing/4?ticket=1004",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    },
+    {
+      "sample": 5,
+      "target": "/landing/5?ticket=1005",
+      "gold": {
+        "firstHttpStatus": 200,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      },
+      "candidate": {
+        "firstHttpStatus": 307,
+        "reachedExactTarget": true,
+        "targetRequests": 1,
+        "recordedViews": 1,
+        "blockedOtherOrigins": 0,
+        "browserError": null
+      }
+    }
+  ]
+}

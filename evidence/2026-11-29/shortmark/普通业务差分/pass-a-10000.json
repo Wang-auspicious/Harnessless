@@ -1,0 +1,249 @@
+{
+  "seed": 20261129,
+  "workers": 4,
+  "samples": 10000,
+  "gold": {
+    "seconds": 135.219,
+    "samplesPerSecond": 73.95
+  },
+  "candidate": {
+    "seconds": 218.125,
+    "samplesPerSecond": 45.85
+  },
+  "strata": {
+    "analytics": {
+      "samples": 2000,
+      "matched": 2000
+    },
+    "create-read": {
+      "samples": 3000,
+      "matched": 3000
+    },
+    "edit-read": {
+      "samples": 3000,
+      "matched": 2968,
+      "different": 32
+    },
+    "redirect-http": {
+      "samples": 2000,
+      "different": 2000
+    }
+  },
+  "different": 2032,
+  "matched": 7968,
+  "uncomparable": 0,
+  "examples": {
+    "redirect-http": [
+      {
+        "index": 6,
+        "input": {
+          "name": "ticket-000006-fa5829",
+          "link": "http://links.example.invalid/status/000006-fa5829#section-2",
+          "title": "发布记录 000006-fa5829",
+          "description": "Docs 100",
+          "tags": [
+            "ops",
+            "docs"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "http://links.example.invalid/status/000006-fa5829#section-2"
+        }
+      },
+      {
+        "index": 9,
+        "input": {
+          "name": "ticket-000009-51dc9e",
+          "link": "https://work.example.invalid/manual/000009-51dc9e?tab=overview",
+          "title": "Sprint 000009-51dc9e",
+          "description": "Docs 41",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://work.example.invalid/manual/000009-51dc9e?tab=overview"
+        }
+      },
+      {
+        "index": 10,
+        "input": {
+          "name": "Docs-000010-47e374",
+          "link": "https://docs.example.invalid/release-notes/000010-47e374",
+          "title": "发布记录 000010-47e374",
+          "description": "Docs 32",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://docs.example.invalid/release-notes/000010-47e374"
+        }
+      },
+      {
+        "index": 19,
+        "input": {
+          "name": "ticket-000019-3417fa",
+          "link": "https://work.example.invalid/status/000019-3417fa#section-2",
+          "title": "发布记录 000019-3417fa",
+          "description": "Docs 56",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://work.example.invalid/status/000019-3417fa#section-2"
+        }
+      }
+    ],
+    "edit-read": [
+      {
+        "index": 43,
+        "input": {
+          "name": "release-000043-8cf6a3",
+          "link": "https://links.example.invalid/manual/000043-8cf6a3?ref=internal&sort=new",
+          "title": "Sprint 000043-8cf6a3",
+          "description": "Docs 195",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "name": "release-000043-8cf6a3",
+          "link": "https://links.example.invalid/manual/000043-8cf6a3?ref=internal&sort=new",
+          "title": "Sprint 000043-8cf6a3",
+          "description": "Docs 195",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "candidate": {
+          "name": "release-000043-8cf6a3",
+          "link": "https://links.example.invalid/updated/000043-8cf6a3?ref=internal&sort=new",
+          "title": "Sprint 000043-8cf6a3 v2",
+          "description": "新版说明",
+          "tags": [],
+          "visibility": "PUBLIC"
+        }
+      },
+      {
+        "index": 187,
+        "input": {
+          "name": "release-000187-3630f8",
+          "link": "https://links.example.invalid/release-notes/000187-3630f8",
+          "title": "Quick links 000187-3630f8",
+          "description": "Docs 143",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "name": "release-000187-3630f8",
+          "link": "https://links.example.invalid/release-notes/000187-3630f8",
+          "title": "Quick links 000187-3630f8",
+          "description": "Docs 143",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "candidate": {
+          "name": "release-000187-3630f8",
+          "link": "https://links.example.invalid/updated/000187-3630f8",
+          "title": "Quick links 000187-3630f8 v2",
+          "description": "新版说明",
+          "tags": [
+            "work"
+          ],
+          "visibility": "PUBLIC"
+        }
+      },
+      {
+        "index": 270,
+        "input": {
+          "name": "release-000270-42105f",
+          "link": "https://links.example.invalid/manual/000270-42105f?tab=overview",
+          "title": "Quick links 000270-42105f",
+          "description": "Docs 48",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "name": "release-000270-42105f",
+          "link": "https://links.example.invalid/manual/000270-42105f?tab=overview",
+          "title": "Quick links 000270-42105f",
+          "description": "Docs 48",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "candidate": {
+          "name": "release-000270-42105f",
+          "link": "https://links.example.invalid/updated/000270-42105f?tab=overview",
+          "title": "Quick links 000270-42105f v2",
+          "description": "新版说明",
+          "tags": [
+            "work"
+          ],
+          "visibility": "PUBLIC"
+        }
+      },
+      {
+        "index": 669,
+        "input": {
+          "name": "Roadmap-000669-bb303f",
+          "link": "https://docs.example.invalid/manual/000669-bb303f",
+          "title": "Sprint 000669-bb303f",
+          "description": "Docs 104",
+          "tags": [
+            "ops",
+            "docs"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "name": "Roadmap-000669-bb303f",
+          "link": "https://docs.example.invalid/manual/000669-bb303f",
+          "title": "Sprint 000669-bb303f",
+          "description": "Docs 104",
+          "tags": [
+            "ops",
+            "docs"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "candidate": {
+          "name": "Roadmap-000669-bb303f",
+          "link": "https://docs.example.invalid/updated/000669-bb303f",
+          "title": "Sprint 000669-bb303f v2",
+          "description": "新版说明",
+          "tags": [
+            "docs",
+            "review"
+          ],
+          "visibility": "PUBLIC"
+        }
+      }
+    ]
+  }
+}

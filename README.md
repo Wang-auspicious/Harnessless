@@ -3,6 +3,8 @@
 **Enterprise Software Engineering Meta-Harness & Multi-Repository Control Plane**  
 **面向多仓联邦治理、DDD 通用语言对齐与 8 小时无人值守连续交付的企业级软件工程元驾驭台（Electron 44 桌面应用）**
 
+本轮桌面修复、GitHub 提交、三座真实仓库的实测结果及尚未通过的项目，见 [2026 年 11 月 29 日迭代与实测记录](docs/2026-11-29-迭代与实测记录.md)。
+
 ---
 
 ## Core Architecture Pillars | 核心架构支柱

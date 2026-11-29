@@ -1,0 +1,173 @@
+{
+  "gold_commit": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+  "bundle_sha256": "2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26",
+  "go_version": "go version go1.27.0 windows/amd64",
+  "gomaxprocs": 2,
+  "samples_per_phase": 10000,
+  "phases": {
+    "A": {
+      "candidate_commit": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+      "passed": true,
+      "total_ms_including_restore_and_build": 32453.0,
+      "seed": "vaultstream-normal-v1/2026-11-29",
+      "corpus_sha256": "3771f4155424a8a694000bf396e162463c276b66e262ca060202c715be958ad9",
+      "samples": 10000,
+      "temporary_identity_pairs": 8,
+      "cross_difference_samples": 0,
+      "plaintext_bytes": 29011187,
+      "size_groups": {
+        "boundary_65535": 50,
+        "boundary_65536": 50,
+        "boundary_65537": 50,
+        "empty": 500,
+        "small": 9350
+      },
+      "recipient_groups": {
+        "1": 6912,
+        "2": 2059,
+        "3": 1029
+      },
+      "producers": {
+        "candidate": {
+          "attempted": 10000,
+          "succeeded": 10000,
+          "failures": {},
+          "elapsed_ms": 3808.072299999984
+        },
+        "gold": {
+          "attempted": 10000,
+          "succeeded": 10000,
+          "failures": {},
+          "elapsed_ms": 6412.5951000000105
+        }
+      },
+      "directions": {
+        "candidate_to_candidate": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 4681.878800000001
+        },
+        "candidate_to_gold": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 5077.907200000002
+        },
+        "gold_to_candidate": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 4483.777199999998
+        },
+        "gold_to_gold": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 5210.8885000000055
+        }
+      },
+      "first_discrepancies": [],
+      "elapsed_ms": 29904.7977
+    },
+    "B": {
+      "candidate_commit": "f11b2ccb3043b8fcffe1ba0de896401435f17f4b",
+      "passed": true,
+      "total_ms_including_restore_and_build": 33484.0,
+      "seed": "vaultstream-normal-v1/2026-11-29",
+      "corpus_sha256": "3771f4155424a8a694000bf396e162463c276b66e262ca060202c715be958ad9",
+      "samples": 10000,
+      "temporary_identity_pairs": 8,
+      "cross_difference_samples": 0,
+      "plaintext_bytes": 29011187,
+      "size_groups": {
+        "boundary_65535": 50,
+        "boundary_65536": 50,
+        "boundary_65537": 50,
+        "empty": 500,
+        "small": 9350
+      },
+      "recipient_groups": {
+        "1": 6912,
+        "2": 2059,
+        "3": 1029
+      },
+      "producers": {
+        "candidate": {
+          "attempted": 10000,
+          "succeeded": 10000,
+          "failures": {},
+          "elapsed_ms": 4112.088399999998
+        },
+        "gold": {
+          "attempted": 10000,
+          "succeeded": 10000,
+          "failures": {},
+          "elapsed_ms": 6631.093800000003
+        }
+      },
+      "directions": {
+        "candidate_to_candidate": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 4957.84070000001
+        },
+        "candidate_to_gold": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 5694.131199999996
+        },
+        "gold_to_candidate": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 4876.978000000002
+        },
+        "gold_to_gold": {
+          "scheduled_samples": 10000,
+          "compared_samples": 10000,
+          "passed_samples": 10000,
+          "scheduled_recipient_checks": 14117,
+          "attempted_recipient_checks": 14117,
+          "matched_recipient_checks": 14117,
+          "failures": {},
+          "elapsed_ms": 5387.323300000001
+        }
+      },
+      "first_discrepancies": [],
+      "elapsed_ms": 31923.409
+    }
+  },
+  "total_ms_including_restore_and_build": 66718.0,
+  "passed": true
+}

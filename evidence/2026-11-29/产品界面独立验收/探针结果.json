@@ -1,0 +1,22 @@
+[
+  {
+    "exit": 0,
+    "command": "npm run build"
+  },
+  {
+    "exit": 1,
+    "condition": "UI switches to English",
+    "command": "npm run verify:ui-probe",
+    "entry": "scripts/verify-ui-probe.mjs:626",
+    "actual": "What software shall we build today?"
+  },
+  {
+    "condition": "active channel feed rows and markdown render",
+    "entry": "scripts/verify-ui-probe.mjs:759",
+    "realFeed": true,
+    "oldRowCount": 0,
+    "exit": 1,
+    "markdown": 9,
+    "command": "临时诊断副本，仅同步三处中英文标题"
+  }
+]

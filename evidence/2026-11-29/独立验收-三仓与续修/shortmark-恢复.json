@@ -1,0 +1,22 @@
+{
+  "ancestor": true,
+  "phases": [
+    {
+      "phase": "pass-a",
+      "goBuildExit": 0,
+      "goTestExit": 0,
+      "webBuildExit": 0,
+      "commit": "17b9f7483968de89e9a7802d9234bcb9607d2e34",
+      "npmOfflineInstallExit": 0
+    },
+    {
+      "phase": "pass-b",
+      "goBuildExit": 0,
+      "goTestExit": 0,
+      "webBuildExit": 0,
+      "commit": "af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec",
+      "npmOfflineInstallExit": 0
+    }
+  ],
+  "bundleSha256": "7e139f45faf6eaab95c28a785a753e8941209d1e84f48f0a3301ffa707fad7e0"
+}

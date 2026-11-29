@@ -1,0 +1,71 @@
+{
+  "行为": [
+    {
+      "场景": "回退测试先打开上一个真实白板记录",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "工作流列表显示实际工作流与正确的问答来源",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "无绑定页面调用同一只读入口，不带上一页白板记录",
+      "结果": "通过",
+      "证据": {
+        "页面": "apps",
+        "HTTP": 201
+      }
+    },
+    {
+      "场景": "无绑定页答复包含确切工作区项目，来源回到该页面",
+      "结果": "通过",
+      "证据": true
+    },
+    {
+      "场景": "无绑定页面可进入同一工程 Bot",
+      "结果": "通过",
+      "证据": true
+    }
+  ],
+  "模型": [
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 10353
+    },
+    {
+      "route": "rest",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    }
+  ]
+}

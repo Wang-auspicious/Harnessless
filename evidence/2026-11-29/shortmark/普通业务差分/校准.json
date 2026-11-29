@@ -1,0 +1,120 @@
+{
+  "seed": 20261129,
+  "workers": 2,
+  "samples": 100,
+  "gold": {
+    "seconds": 0.765,
+    "samplesPerSecond": 130.72
+  },
+  "candidate": {
+    "seconds": 1.5,
+    "samplesPerSecond": 66.67
+  },
+  "strata": {
+    "edit-read": {
+      "samples": 30,
+      "matched": 30
+    },
+    "create-read": {
+      "samples": 30,
+      "matched": 30
+    },
+    "redirect-http": {
+      "samples": 20,
+      "different": 20
+    },
+    "analytics": {
+      "samples": 20,
+      "matched": 20
+    }
+  },
+  "different": 20,
+  "matched": 80,
+  "uncomparable": 0,
+  "examples": {
+    "redirect-http": [
+      {
+        "index": 2,
+        "input": {
+          "name": "Roadmap-000002-acbdc0",
+          "link": "https://docs.example.invalid/release-notes/000002-acbdc0?ref=internal&sort=new",
+          "title": "Sprint 000002-acbdc0",
+          "description": "Docs 192",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://docs.example.invalid/release-notes/000002-acbdc0?ref=internal&sort=new"
+        }
+      },
+      {
+        "index": 4,
+        "input": {
+          "name": "Roadmap-000004-a44f6e",
+          "link": "http://links.example.invalid/design/v2/000004-a44f6e?ref=internal&sort=new",
+          "title": "Sprint 000004-a44f6e",
+          "description": "Docs 79",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "http://links.example.invalid/design/v2/000004-a44f6e?ref=internal&sort=new"
+        }
+      },
+      {
+        "index": 15,
+        "input": {
+          "name": "Docs-000015-98751d",
+          "link": "https://docs.example.invalid/manual/000015-98751d?tab=overview",
+          "title": "发布记录 000015-98751d",
+          "description": "Docs 121",
+          "tags": [],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://docs.example.invalid/manual/000015-98751d?tab=overview"
+        }
+      },
+      {
+        "index": 17,
+        "input": {
+          "name": "Docs-000017-59ce41",
+          "link": "https://docs.example.invalid/status/000017-59ce41",
+          "title": "Sprint 000017-59ce41",
+          "description": "Docs 153",
+          "tags": [
+            "dev"
+          ],
+          "visibility": "PUBLIC"
+        },
+        "gold": {
+          "status": 200,
+          "location": null
+        },
+        "candidate": {
+          "status": 307,
+          "location": "https://docs.example.invalid/status/000017-59ce41"
+        }
+      }
+    ]
+  }
+}

@@ -51,3 +51,5 @@ Pop-Location
 - Pass B 的 [HTTP](pass-b-http.json) 和 [Edge](pass-b-browser.json) 各 14 项。包括旧库迁移、到期 410、名称检查、真实十四日趋势、选中书签的 JSON 和 CSV 回放，以及按主题显示的只读公开目录。
 
 回执使用独立生成的测试数据，省略本机进程 ID。更多运行背景见 [逐轮盲建记录](../shortmark-盲建记录.md)。
+
+Pass A 与固定 Gold 的 10,000 样本普通业务差分，以及真实 Edge 跳转目的地复查，见 [普通业务差分](普通业务差分/README.md)。

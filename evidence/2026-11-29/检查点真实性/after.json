@@ -1,0 +1,19 @@
+{
+  "entry": "new-project",
+  "stage": "intent",
+  "hasPlan": false,
+  "badge": "双生图 待拆解",
+  "sidebar": "全新项目检查点待拆解",
+  "checkpoints": {
+    "passed": 0,
+    "total": 0
+  },
+  "contextBudgetPct": 0,
+  "compactions": 0,
+  "sqliteRows": {
+    "before": 0,
+    "after": 0
+  },
+  "dashboardCheckpointsPassed": 0,
+  "pageErrors": []
+}

@@ -1,0 +1,153 @@
+{
+  "基线": "767e350af352658c30ebc9c5a54f88a242f0f837",
+  "验收时间": "2026-11-29T18:38:16.763Z",
+  "正式命令": "npm run verify:ui-probe",
+  "退出码": 0,
+  "主题尺寸矩阵数": 8,
+  "运行错误": {
+    "pageErrorsCount": 0,
+    "consoleErrorsCount": 0,
+    "httpErrorsCount": 0
+  },
+  "交互": {
+    "语言往返": "ok",
+    "组合器弹层": [
+      "workspace",
+      "model",
+      "effort",
+      "usage-popover",
+      "usage-breakdown"
+    ],
+    "演示线程": {
+      "feed": 9,
+      "md": 9,
+      "postCards": 0
+    },
+    "设计文档": true,
+    "英文页面": [
+      {
+        "view": "studio-home",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "swarm-thread-drawer",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "chat-feed-and-gdoc",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "gdocs-expanded-tabs-share",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "design-doc-locked",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "tab-canvas",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "tab-changes",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "member-profile",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-dashboard",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-inbox",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-messages",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-meetings",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-tasks",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-notes",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-whiteboards",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-documents",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-workflows",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-memory",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "nav-library",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-appearance",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-models",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-routing",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-local",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-external",
+        "cjkOrOverleafLeaks": 0
+      },
+      {
+        "view": "settings-guardrails",
+        "cjkOrOverleafLeaks": 0
+      }
+    ]
+  },
+  "Electron布局": {
+    "视口": [
+      900,
+      650
+    ],
+    "页面": [
+      "Dashboard",
+      "Inbox",
+      "Meetings",
+      "Tasks"
+    ],
+    "改动前": {
+      "availableWidth": 644,
+      "centerWidth": 68,
+      "chatInspectorVisible": true
+    },
+    "改动后": {
+      "availableWidth": 644,
+      "centerWidth": 636,
+      "chatInspectorVisible": false
+    },
+    "返回聊天检查器恢复": true
+  }
+}

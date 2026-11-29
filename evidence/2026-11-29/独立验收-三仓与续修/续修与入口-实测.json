@@ -1,0 +1,35 @@
+{
+  "revision": "4025ae3",
+  "scopedDispatchFixture": "passed",
+  "resumedCommit": "2454a2c48fba4c1a942f1029a86a1d2a0b437b36",
+  "originalBase": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+  "originalStatus": "failed",
+  "resumedStatus": "done",
+  "parentMatchesOriginalBase": true,
+  "originalReceiptHashMatchesCarryover": true,
+  "linkedWithinSameProjectAndSession": true,
+  "changedFiles": [
+    "README.md",
+    "store/test/store.go"
+  ],
+  "verifyCommand": "go test -count=1 ./...",
+  "independentGoTestExit": 0,
+  "offlineElectronEntry": [
+    {
+      "场景": "从侧栏打开跨项目工程 Bot",
+      "通过": true
+    },
+    {
+      "场景": "全局会话没有项目分支和项目文档按钮",
+      "通过": true
+    },
+    {
+      "场景": "工作区入口对应无工程路径的 Bot 收件箱",
+      "通过": true
+    }
+  ],
+  "priorRealDesktopReceipt": {
+    "passed": 9,
+    "attestedProductPiCalls": 5
+  }
+}

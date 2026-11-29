@@ -1,0 +1,93 @@
+{
+  "zh": "今天想推进哪条软件研发流程？",
+  "en": "What software shall we build today?",
+  "model": {
+    "gap": 6,
+    "focus": "composer-model",
+    "closesOnEscape": true
+  },
+  "modelRows": [
+    "deepseek-v4.1-flash\nPi · opencode-go",
+    "DeepSeek V4.1 Flash\nPi · opencode-go\n2",
+    "Ox Alpha (free)\nPi · openrouter\n3"
+  ],
+  "numericSelection": {
+    "before": "pi · opencode-go/deepseek-v4.1-flash",
+    "after": "pi · opencode-go/deepseek-v4.1-flash",
+    "menuStillOpen": true
+  },
+  "modelFocusAfterArrow": "composer-model",
+  "demo": {
+    "title": null,
+    "oldRows": 0,
+    "markdown": 9,
+    "feed": true,
+    "error": null
+  },
+  "meetingCreateFocus": "<button type=\"button\" class=\"cds-btn is-sm is-primary\" data-testid=\"meetings-new-btn\">+ New Meeting</button>",
+  "meetingCreateVisibleAfterEscape": true,
+  "taskEnter": {
+    "form": true,
+    "created": false
+  },
+  "taskCreateVisibleAfterEscape": true,
+  "taskDims": {
+    "width": 66,
+    "scroll": 469,
+    "buttons": [
+      {
+        "name": "Agents",
+        "right": 332
+      },
+      {
+        "name": "Kanban",
+        "right": 510
+      },
+      {
+        "name": "Table",
+        "right": 566
+      },
+      {
+        "name": "List",
+        "right": 613
+      },
+      {
+        "name": "+ New Task",
+        "right": 703
+      }
+    ],
+    "win": 900
+  },
+  "cardFields": [
+    {
+      "tag": "SELECT",
+      "label": "Select an engineering project",
+      "width": 22
+    },
+    {
+      "tag": "INPUT",
+      "label": "Repo-relative files, comma separated",
+      "width": 22
+    },
+    {
+      "tag": "SELECT",
+      "label": "Open",
+      "width": 14
+    },
+    {
+      "tag": "BUTTON",
+      "label": "Dispatch",
+      "width": 67
+    },
+    {
+      "tag": "BUTTON",
+      "label": "×",
+      "width": 23
+    }
+  ],
+  "beforeCloseHit": false,
+  "hasClosePanel": 1,
+  "afterClosePageWidth": 634,
+  "afterCloseHit": true,
+  "testedNumericKey": "3"
+}

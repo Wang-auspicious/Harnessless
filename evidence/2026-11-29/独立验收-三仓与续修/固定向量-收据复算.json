@@ -1,0 +1,29 @@
+{
+  "cctvRevision": "b88c4b206254ac543df240097e0f1fcc6a664821",
+  "verifiedRawBlobs": 147,
+  "phases": {
+    "A": {
+      "commit": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+      "executed": 104,
+      "passed": 64,
+      "failed": 40,
+      "unsupported": 19,
+      "unexecuted": 24,
+      "expectedSuccessPassed": 21
+    },
+    "B": {
+      "commit": "f11b2ccb3043b8fcffe1ba0de896401435f17f4b",
+      "executed": 104,
+      "passed": 68,
+      "failed": 36,
+      "unsupported": 19,
+      "unexecuted": 24,
+      "expectedSuccessPassed": 21
+    }
+  },
+  "reference": {
+    "commit": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+    "executed": 104,
+    "passed": 104
+  }
+}
