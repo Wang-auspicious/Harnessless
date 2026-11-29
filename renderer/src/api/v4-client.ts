@@ -172,6 +172,15 @@ export function buildPtyWsUrl(terminalId: string): string {
 }
 
 export const v4Api = {
+  recoverHistoricalWorkspaceQuery: (
+    sessionId: string,
+    failedId: string,
+    language: 'en' | 'zh-CN',
+  ) =>
+    v4Fetch<{post: CollabPostRecord; detail: V4SessionDetail}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/posts/${encodeURIComponent(failedId)}/requery-workspace`,
+      {method: 'POST', body: {language}},
+    ),
   getBootstrap: (): Promise<V4BootstrapPayload> =>
     v4Fetch<V4BootstrapPayload>('/api/v4/bootstrap'),
 

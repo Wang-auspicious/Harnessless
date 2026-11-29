@@ -502,12 +502,13 @@ export class MasterAgentEngine {
       worktrees: this.worktrees,
       worktreesRoot: this.worktreesRoot,
     });
-    this.superagent = new SuperAgentHub(this.store.db, this);
+    this.superagent = new SuperAgentHub(this.store, this, this.dataDir);
     this.suiteEngine = new WorkspaceSuiteEngine(
       this.store,
       process.cwd(),
       undefined,
       this.bot,
+      this.superagent,
     );
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
@@ -637,7 +638,7 @@ export class MasterAgentEngine {
   }
 
   getCatchup(): CatchupSummaryItem[] {
-    const sessions = this.store.v4.listSessions();
+    const sessions = this.listSessions();
     return sessions.map(session => {
       const pins = this.store.v4.listPins(session.id);
       const pendingPins = pins.filter(p => p.status !== 'resolved').length;

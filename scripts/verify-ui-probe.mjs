@@ -90,6 +90,7 @@ function createStaticAndApiProxyServer(
 ) {
   const target = new URL(apiTargetUrl);
   const openRes = new Set();
+  const tunnels = new Set();
 
   const server = createServer((req, res) => {
     const urlStr = req.url ?? '/';
@@ -174,11 +175,21 @@ function createStaticAndApiProxyServer(
       socket.pipe(upstream);
       upstream.pipe(socket);
     });
+    tunnels.add(socket);
+    tunnels.add(upstream);
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
+    upstream.once('close', () => {
+      tunnels.delete(upstream);
+      socket.destroy();
+    });
+    socket.once('close', () => {
+      tunnels.delete(socket);
+      upstream.destroy();
+    });
   });
 
-  return {server, openRes};
+  return {server, openRes, tunnels};
 }
 
 class CdpClient {
@@ -216,6 +227,7 @@ class CdpClient {
         const waiter = this.pending.get(msg.id);
         if (waiter) {
           this.pending.delete(msg.id);
+          clearTimeout(waiter.timer);
           if (msg.error) {
             waiter.reject(
               new Error(`CDP ${waiter.method}: ${msg.error.message}`),
@@ -233,6 +245,7 @@ class CdpClient {
         }
       }
     });
+    this.ws.addEventListener('close', () => this.rejectPending());
   }
 
   on(method, cb) {
@@ -241,12 +254,30 @@ class CdpClient {
     this.listeners.set(method, list);
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = 15_000) {
+    if (this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error(`CDP disconnected before ${method}`));
+    }
     const id = this.nextId;
     this.nextId += 1;
     return new Promise((resolveSend, rejectSend) => {
-      this.pending.set(id, {resolve: resolveSend, reject: rejectSend, method});
-      this.ws.send(JSON.stringify({id, method, params}));
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        rejectSend(new Error(`CDP command timed out: ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, {
+        resolve: resolveSend,
+        reject: rejectSend,
+        method,
+        timer,
+      });
+      try {
+        this.ws.send(JSON.stringify({id, method, params}));
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        rejectSend(error);
+      }
     });
   }
 
@@ -264,11 +295,16 @@ class CdpClient {
     return res.result?.value;
   }
 
-  close() {
+  rejectPending() {
     for (const waiter of this.pending.values()) {
-      waiter.reject(new Error('CDP connection closed'));
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error(`CDP connection closed during ${waiter.method}`));
     }
     this.pending.clear();
+  }
+
+  close() {
+    this.rejectPending();
     try {
       this.ws.close();
     } catch {
@@ -381,7 +417,7 @@ const GEOMETRY_PROBE_FN = `(() => {
   const dframe = document.querySelector('.dframe') || document.body;
   const rootBg = resolveEffectiveBg(document.body);
   const rootLum = relLum(rootBg);
-  const textSample = document.querySelector('#studio-home-title, .sd-msg-text, .sd-feed-row, #composer-model-label') || document.body;
+  const textSample = document.querySelector('#studio-home-title, [data-testid="v4-chat-stream"] .mp-chat-markdown, #composer-model-label') || document.body;
   const textFg = parseRgba(getComputedStyle(textSample).color) || {r: 0, g: 0, b: 0, a: 1};
   const textBg = resolveEffectiveBg(textSample);
   const primaryContrast = contrastRatio(textFg, textBg);
@@ -464,8 +500,8 @@ const GEOMETRY_PROBE_FN = `(() => {
     composerModel: hitCheck('#composer-model'),
     composerWorkspace: hitCheck('#composer-workspace'),
     postCardCount: document.querySelectorAll('.sd-post-card').length,
-    feedRowCount: document.querySelectorAll('.sd-feed-row').length,
-    markdownCount: document.querySelectorAll('.mp-chat-markdown').length,
+    feedRowCount: document.querySelectorAll('[data-testid="v4-chat-stream"] [data-testid^="collab-post-"]').length,
+    markdownCount: document.querySelectorAll('[data-testid="v4-chat-stream"] .mp-chat-markdown').length,
     svgCount: svgs.length,
     badSvgCount: badSvgs.length,
     badSvgs,
@@ -597,6 +633,64 @@ async function runProbeMatrix(
   return results;
 }
 
+async function checkIndependentPageWidths(cdp) {
+  const measure = () =>
+    cdp.evaluate(`(() => {
+      const shell = document.querySelector('#shell').getBoundingClientRect();
+      const sidebar = document.querySelector('[data-testid="v4-sidebar"]').getBoundingClientRect();
+      const center = document.querySelector('.mpw-center-col').getBoundingClientRect();
+      const inspector = document.getElementById('workspace-inspector');
+      return {
+        available: Math.round(shell.right - sidebar.right),
+        center: Math.round(center.width),
+        inspector: Boolean(inspector && !inspector.hidden && inspector.getBoundingClientRect().width > 0),
+      };
+    })()`);
+  const size = (width, height) =>
+    cdp.send('Emulation.setDeviceMetricsOverride', {
+      width,
+      height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+  await size(900, 650);
+  const chat = await measure();
+  assert.equal(chat.inspector, true, 'Chat starts with Design Doc beside it');
+  const pages = [];
+  for (const [nav, page] of [
+    ['dashboard', 'dashboard'],
+    ['attention', 'inbox'],
+    ['meetings', 'meetings'],
+    ['tasks', 'tasks'],
+  ]) {
+    await cdp.evaluate(
+      `document.querySelector('[data-testid="sidebar-nav-${nav}"]')?.click()`,
+    );
+    await waitForCondition(
+      cdp,
+      `Independent page ${page} mounts`,
+      `Boolean(document.querySelector('[data-testid="engineering-${page}-view"]'))`,
+    );
+    pages.push({page, ...(await measure())});
+  }
+  await cdp.evaluate(
+    'document.querySelector(\'[data-testid^="hrd-tab-session-"]\')?.click()',
+  );
+  await waitForCondition(
+    cdp,
+    'Chat and its previous Design Doc restore',
+    'Boolean(document.querySelector(\'[data-testid="v4-chat-stream"]\') && document.querySelector(\'[data-testid="v4-gdoc-canvas"]\'))',
+  );
+  const restored = await measure();
+  assert.equal(restored.inspector, true);
+  assert.ok(
+    pages.every(page => !page.inspector && page.center >= page.available - 48),
+    `Independent pages must use the space beside the sidebar: ${JSON.stringify({chat, pages, restored})}`,
+  );
+  await size(1440, 900);
+  return {viewport: [900, 650], chat, pages, restored};
+}
+
 async function runInteractiveChecks(cdp) {
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 1440,
@@ -605,6 +699,15 @@ async function runInteractiveChecks(cdp) {
     mobile: false,
   });
   await setThemeViaUi(cdp, 'light');
+  const homeTitle = (studio, inbox) => `(() => {
+    const title = document.querySelector('#studio-home-title');
+    const inboxStarters = title?.closest('[data-testid="v4-home-empty"]')?.querySelector('.cds-bot-starters');
+    return title?.textContent?.trim() === (inboxStarters ? ${JSON.stringify(inbox)} : ${JSON.stringify(studio)});
+  })()`;
+  const englishTitle = homeTitle(
+    'What software shall we build today?',
+    'What needs your attention?',
+  );
 
   // 1. Account menu + Language submenu round-trip
   await cdp.evaluate("document.getElementById('account-footer')?.click()");
@@ -626,11 +729,8 @@ async function runInteractiveChecks(cdp) {
     const enBtn = btns.find(b => b.textContent?.includes('English'));
     enBtn?.click();
   })()`);
-  await waitForCondition(
-    cdp,
-    'UI switches to English',
-    "document.getElementById('studio-home-title')?.textContent?.includes(\"What's up next\")",
-  );
+
+  await waitForCondition(cdp, 'UI switches to English', englishTitle);
   await cdp.evaluate("document.getElementById('account-footer')?.click()");
   await waitForCondition(
     cdp,
@@ -653,7 +753,7 @@ async function runInteractiveChecks(cdp) {
   await waitForCondition(
     cdp,
     'UI switches back to Chinese',
-    "document.getElementById('studio-home-title')?.textContent?.includes('今天团队')",
+    homeTitle('今天想推进哪条软件研发流程？', '哪些项目需要你关注？'),
   );
 
   // 2. Composer workspace / model / effort / context popovers
@@ -715,7 +815,7 @@ async function runInteractiveChecks(cdp) {
   await waitForCondition(
     cdp,
     'UI switches back to English for Demo Run + Zero-CJK audit',
-    "document.getElementById('studio-home-title')?.textContent?.includes(\"What's up next\")",
+    englishTitle,
   );
   // Dismiss popup cleanly before Demo Run
   await cdp.evaluate('document.body.click()');
@@ -763,8 +863,8 @@ async function runInteractiveChecks(cdp) {
     cdp,
     'active channel feed rows and markdown render',
     `(() => {
-      const feed = document.querySelectorAll('.sd-feed-row').length;
-      const md = document.querySelectorAll('.mp-chat-markdown').length;
+      const feed = document.querySelectorAll('[data-testid="v4-chat-stream"] [data-testid^="collab-post-"]').length;
+      const md = document.querySelectorAll('[data-testid="v4-chat-stream"] .mp-chat-markdown').length;
       return feed >= 1 && md >= 1 ? {feed, md, postCards: document.querySelectorAll('.sd-post-card').length} : null;
     })()`,
     20_000,
@@ -778,10 +878,16 @@ async function runInteractiveChecks(cdp) {
   // Open Design Doc explicitly via slim center header button if right inspector is closed
   await cdp.evaluate(`(() => {
     const insp = document.getElementById('workspace-inspector');
-    if (insp && insp.hidden) {
+    if (!insp || insp.hidden) {
       document.querySelector('[data-testid="v4-open-doc-btn"]')?.click();
     }
   })()`);
+  await waitForCondition(
+    cdp,
+    'Design Doc opens before independent page layout check',
+    'Boolean(document.querySelector(\'[data-testid="v4-gdoc-canvas"]\'))',
+  );
+  const independentPageWidths = await checkIndependentPageWidths(cdp);
 
   // Probe A: verify redundant chrome (#mode-switch, .sd-channel-bar, .sd-artifact-gate-bar, v4-grilling-card) was surgically removed & <=3 right tabs
   const chromeAudit = await cdp.evaluate(`(() => {
@@ -841,17 +947,17 @@ async function runInteractiveChecks(cdp) {
     'v4-open-doc-btn must not vertically clip inside header',
   );
 
-  // Probe R3-A: Herdr Island Shell, True Multi-Tab Bar with Close buttons, Zero Left-Accent-Bar Cards, and Real Native xterm.js PTY Terminal
+  // The active workflow row now carries progress in the sidebar.
   await waitForCondition(
     cdp,
-    'Milestone Spine, multi-tab strip, statusbar, and >=3 sidebar Swarm Threads visible',
-    'Boolean(document.querySelector(\'[data-testid="sd-milestone-spine"]\') && document.querySelector(\'[data-testid="hrd-tab-strip"]\') && document.querySelector(\'[data-testid="hrd-statusbar"]\') && document.querySelectorAll(\'[data-testid^="sidebar-swarm-thread-"]\').length >= 3)',
+    'Active workflow progress, multi-tab strip, statusbar, and >=3 sidebar Swarm Threads visible',
+    'Boolean(document.querySelector(".cds-wf-row.is-active .cds-wf-meta")?.textContent?.trim() && document.querySelector(\'[data-testid="hrd-tab-strip"]\') && document.querySelector(\'[data-testid="hrd-statusbar"]\') && document.querySelectorAll(\'[data-testid^="sidebar-swarm-thread-"]\').length >= 3)',
     8_000,
   );
   const swarmSurfaceCheck = await cdp.evaluate(`(() => ({
     mainToolTraces: document.querySelectorAll('#view-chat [data-testid="sd-slack-trace"]').length,
     mainPromptBlocks: document.querySelectorAll('#view-chat [data-testid="sd-slack-prompts"]').length,
-    bannedAccentCards: document.querySelectorAll('.sd-feed-row.is-morandi').length,
+    bannedAccentCards: document.querySelectorAll('[data-testid="v4-chat-stream"] [data-testid^="collab-post-"].is-morandi').length,
     sidebarThreads: document.querySelectorAll('[data-testid^="sidebar-swarm-thread-"]').length,
     initialTabs: document.querySelectorAll('[data-testid^="hrd-tab-session-"]').length,
     tabCloseBtns: document.querySelectorAll('[data-testid^="hrd-tab-close-"]').length,
@@ -869,7 +975,7 @@ async function runInteractiveChecks(cdp) {
   assert.equal(
     swarmSurfaceCheck.bannedAccentCards,
     0,
-    `Banned left-accent-bar callout cards (.sd-feed-row.is-morandi) must be 0, got ${swarmSurfaceCheck.bannedAccentCards}`,
+    `Left-accent callout rows in the main stream must be 0, got ${swarmSurfaceCheck.bannedAccentCards}`,
   );
   assert.ok(
     swarmSurfaceCheck.sidebarThreads >= 3,
@@ -880,15 +986,35 @@ async function runInteractiveChecks(cdp) {
     `Expected >=1 open session tab with visible close button, got tabs=${swarmSurfaceCheck.initialTabs}, closeBtns=${swarmSurfaceCheck.tabCloseBtns}`,
   );
 
-  // Verify Claude-style ThreadDrawerTab still opens when clicking a Swarm Thread
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="sd-swarm-open-btn"]\')?.click()',
+  const beforeThreadScroll = await cdp.evaluate(`(() => {
+    const stream = document.getElementById('stream');
+    const overflow = stream.scrollHeight - stream.clientHeight;
+    stream.scrollTop = Math.min(48, Math.floor(overflow / 3));
+    return {anchor: stream.scrollTop, overflow};
+  })()`);
+  assert.ok(beforeThreadScroll.overflow > 80 && beforeThreadScroll.anchor > 0);
+  const openedThread = await cdp.evaluate(`(() => {
+    const trigger = document.querySelector('[data-testid="sd-swarm-open-btn"]');
+    trigger?.click();
+    return Boolean(trigger);
+  })()`);
+  assert.equal(
+    openedThread,
+    true,
+    'A visible workflow subthread has a trigger',
   );
   await waitForCondition(
     cdp,
     'ThreadDrawerTab opens Swarm execution turns with inner tool_trace',
     'Boolean(document.querySelector(\'[data-testid="v4-thread-replay-list"]\') && document.querySelector(\'[data-testid="v4-thread-tab"] [data-testid="sd-slack-trace"]\'))',
     8_000,
+  );
+  const scrollAfterThread = await cdp.evaluate(
+    "document.getElementById('stream').scrollTop",
+  );
+  assert.ok(
+    Math.abs(scrollAfterThread - beforeThreadScroll.anchor) < 3,
+    `Opening the subthread moved the conversation scroll: ${beforeThreadScroll.anchor} → ${scrollAfterThread}`,
   );
   zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('swarm-thread-drawer'));
 
@@ -923,29 +1049,6 @@ async function runInteractiveChecks(cdp) {
     'Boolean(document.getElementById("stream") && document.querySelectorAll(\'[data-testid^="hrd-tab-terminal-"]\').length === 0)',
     8_000,
   );
-
-  // Probe B: scroll up to top of stream, react with an emoji, and verify viewport does NOT yank back to bottom
-  await cdp.evaluate(`(() => {
-    const stream = document.getElementById('stream');
-    if (stream) stream.scrollTop = 0;
-  })()`);
-  await new Promise(r => setTimeout(r, 80));
-  const reacted = await cdp.evaluate(`(() => {
-    const btn = document.querySelector('[data-testid^="react-"]');
-    if (!btn) return false;
-    btn.click();
-    return true;
-  })()`);
-  if (reacted) {
-    await new Promise(r => setTimeout(r, 380));
-    const scrollAfterReact = await cdp.evaluate(
-      'document.getElementById("stream")?.scrollTop ?? 0',
-    );
-    assert.ok(
-      scrollAfterReact < 80,
-      `Reacting to a post must NOT yank scroll to bottom (scrollTop=${scrollAfterReact})`,
-    );
-  }
 
   zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('chat-feed-and-gdoc'));
 
@@ -1134,12 +1237,18 @@ async function runInteractiveChecks(cdp) {
 
   // Audit simplified Right Workspace tabs in English (Canvas + Changes, verifying Kano/AHP jargon is gone)
   for (const tabLabel of ['Canvas', 'Changes']) {
-    await cdp.evaluate(`(() => {
+    const selectedTab = await cdp.evaluate(`(() => {
       const tabs = Array.from(document.querySelectorAll('#workspace-inspector [role="tab"]'));
       const hit = tabs.find(t => (t.textContent || '').trim().startsWith(${JSON.stringify(tabLabel)}));
       hit?.click();
+      return Boolean(hit);
     })()`);
-    await new Promise(r => setTimeout(r, 120));
+    assert.equal(selectedTab, true, `Workspace tab ${tabLabel} exists`);
+    await waitForCondition(
+      cdp,
+      `Workspace tab ${tabLabel} selected`,
+      `document.querySelector('#workspace-inspector [role="tab"][aria-selected=true]')?.textContent.trim().startsWith(${JSON.stringify(tabLabel)})`,
+    );
     zeroCjkAudit.push(
       await scanVisibleCjkAndOverleaf(`tab-${tabLabel.toLowerCase()}`),
     );
@@ -1153,13 +1262,13 @@ async function runInteractiveChecks(cdp) {
     'Canvas tab must not expose raw Kano Better-Worse matrix jargon',
   );
 
-  // Probe C: X-style Member Profile Drawer + Cloning a second persona sharing the same harness
-  const beforeMemberCount = await cdp.evaluate(`(() => {
-    const first = document.querySelector('[data-testid^="sidebar-member-"] .sd-agent-profile-trigger');
-    const count = document.querySelectorAll('[data-testid^="sidebar-member-"]').length;
-    first?.click();
-    return count;
+  const authorClick = await cdp.evaluate(`(() => {
+    const author = document.querySelector('[data-testid="v4-chat-stream"] button.cds-assistant-name');
+    const name = author?.textContent.trim();
+    author?.click();
+    return name;
   })()`);
+  assert.ok(authorClick, 'An author in the main stream can open their profile');
   await waitForCondition(
     cdp,
     'v4-member-profile opened in right inspector',
@@ -1167,15 +1276,43 @@ async function runInteractiveChecks(cdp) {
     8_000,
   );
   zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('member-profile'));
+  const profileIdentity = `(() => {
+    const profile = document.querySelector('[data-testid="v4-member-profile"]');
+    return profile && {
+      name: profile.querySelector('.sd-profile-name-row h3')?.textContent.trim(),
+      binding: profile.querySelector('.sd-profile-handle')?.textContent.trim(),
+    };
+  })()`;
+  const originalMember = await cdp.evaluate(profileIdentity);
+  assert.equal(originalMember.name, authorClick);
+  await waitForCondition(
+    cdp,
+    'Author has an actionable persona clone',
+    'Boolean(document.querySelector(\'[data-testid="v4-clone-persona-btn"]:not(:disabled)\'))',
+  );
   await cdp.evaluate(
     'document.querySelector(\'[data-testid="v4-clone-persona-btn"]\')?.click()',
   );
   await waitForCondition(
     cdp,
-    'cloning persona adds new sidebar member row',
-    `document.querySelectorAll('[data-testid^="sidebar-member-"]').length > ${beforeMemberCount}`,
+    'Clone opens a distinct persona profile on the same harness',
+    `(() => {
+      const clone = ${profileIdentity};
+      const original = ${JSON.stringify(originalMember)};
+      if (!clone?.name || !clone.binding || clone.name === original.name) return false;
+      const [originalHandle, ...originalHarness] = original.binding.split(' · ');
+      const [cloneHandle, ...cloneHarness] = clone.binding.split(' · ');
+      return cloneHandle.startsWith(originalHandle + '-') &&
+        /^-[0-9]{2}$/.test(cloneHandle.slice(originalHandle.length)) &&
+        cloneHarness.join(' · ') === originalHarness.join(' · ');
+    })()`,
     8_000,
-  );
+  ).catch(async error => {
+    const profile = await cdp.evaluate(profileIdentity);
+    throw new Error(
+      `${error.message}. Before: ${JSON.stringify(originalMember)}. After: ${JSON.stringify(profile)}`,
+    );
+  });
 
   // Return right workspace to Design Doc cleanly for subsequent active-workspace matrix
   await cdp.evaluate(
@@ -1188,31 +1325,29 @@ async function runInteractiveChecks(cdp) {
     8_000,
   );
 
-  // Audit Projects top nav + More overflow views (Orchestrator, Artifacts, Triage, Customize) in English
-  await cdp.evaluate(`(() => {
-    const btns = Array.from(document.querySelectorAll('[data-testid="v4-sidebar"] button'));
-    const hit = btns.find(b => (b.textContent || '').trim().startsWith('Projects'));
-    hit?.click();
-  })()`);
-  await new Promise(r => setTimeout(r, 150));
-  zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('nav-projects'));
-
-  for (const navLabel of ['Orchestrator', 'Artifacts', 'Triage', 'Customize']) {
-    await cdp.evaluate(`(() => {
-      const btns = Array.from(document.querySelectorAll('[data-testid="v4-sidebar"] button'));
-      const moreBtn = btns.find(b => (b.textContent || '').trim().startsWith('More'));
-      moreBtn?.click();
-    })()`);
-    await new Promise(r => setTimeout(r, 80));
-    await cdp.evaluate(`(() => {
-      const items = Array.from(document.querySelectorAll('[data-testid="v4-sidebar"] [role="menuitem"]'));
-      const hit = items.find(b => (b.textContent || '').trim().startsWith(${JSON.stringify(navLabel)}));
-      hit?.click();
-    })()`);
-    await new Promise(r => setTimeout(r, 150));
-    zeroCjkAudit.push(
-      await scanVisibleCjkAndOverleaf(`nav-${navLabel.toLowerCase()}`),
+  // Audit the currently navigable engineering pages in English.
+  for (const [nav, page, prefix] of [
+    ['dashboard', 'dashboard', 'engineering'],
+    ['attention', 'inbox', 'engineering'],
+    ['messages', 'messages', 'engineering'],
+    ['meetings', 'meetings', 'engineering'],
+    ['tasks', 'tasks', 'engineering'],
+    ['notes', 'notes', 'engineering'],
+    ['whiteboards', 'whiteboards', 'engineering'],
+    ['documents', 'documents', 'engineering'],
+    ['workflows', 'workflows', 'engineering'],
+    ['memory', 'memory', 'engineering'],
+    ['apps', 'library', 'app'],
+  ]) {
+    await cdp.evaluate(
+      `document.querySelector('[data-testid="sidebar-nav-${nav}"]')?.click()`,
     );
+    await waitForCondition(
+      cdp,
+      `Independent page ${page} is visible`,
+      `Boolean(document.querySelector('[data-testid="${prefix}-${page}-view"]'))`,
+    );
+    zeroCjkAudit.push(await scanVisibleCjkAndOverleaf(`nav-${page}`));
   }
 
   // Audit Settings Modal pages in English
@@ -1239,12 +1374,18 @@ async function runInteractiveChecks(cdp) {
     'External Connectors',
     'Guardrails & Workspaces',
   ]) {
-    await cdp.evaluate(`(() => {
+    const clicked = await cdp.evaluate(`(() => {
       const navs = Array.from(document.querySelectorAll('.mpw-settings-nav-list button'));
       const hit = navs.find(b => (b.textContent || '').includes(${JSON.stringify(pg)}));
       hit?.click();
+      return Boolean(hit);
     })()`);
-    await new Promise(r => setTimeout(r, 100));
+    assert.equal(clicked, true, `Settings page ${pg} is reachable`);
+    await waitForCondition(
+      cdp,
+      `Settings page ${pg} active`,
+      `document.querySelector('.mpw-settings-nav-list button.is-on')?.textContent.includes(${JSON.stringify(pg)})`,
+    );
     zeroCjkAudit.push(
       await scanVisibleCjkAndOverleaf(
         `settings-${pg.split(' ')[0].toLowerCase()}`,
@@ -1281,6 +1422,7 @@ async function runInteractiveChecks(cdp) {
       'usage-breakdown',
     ],
     demoStream: streamMetrics,
+    independentPageWidths,
     googleDocsVerified: true,
     zeroCjkAudit,
   };
@@ -1307,6 +1449,7 @@ async function main() {
   const pageErrors = [];
   const consoleErrors = [];
   const httpErrors = [];
+  let matrixCells = 0;
 
   try {
     await runtime.start();
@@ -1406,13 +1549,11 @@ async function main() {
       `${JSON.stringify(report, null, 2)}\n`,
       'utf8',
     );
-    console.log(
-      `[verify:ui-probe] PASS: ${report.matrix.length} viewport/theme cells verified, 0 console/page/HTTP>=400 errors, 0 .sd-post-card, evidence written to evidence/ui-probe-evidence.json`,
-    );
+    matrixCells = report.matrix.length;
   } finally {
     if (cdp) {
       try {
-        await cdp.send('Browser.close');
+        await cdp.send('Browser.close', {}, 2_000);
       } catch {
         // ignore if already closing
       }
@@ -1426,6 +1567,7 @@ async function main() {
       ]);
     }
     if (staticBundle) {
+      for (const socket of staticBundle.tunnels) socket.destroy();
       for (const res of staticBundle.openRes) {
         try {
           res.end();
@@ -1452,6 +1594,9 @@ async function main() {
       }
     }
   }
+  console.log(
+    `[verify:ui-probe] PASS: ${matrixCells} viewport/theme cells verified, 0 console/page/HTTP>=400 errors, 0 .sd-post-card, evidence written to evidence/ui-probe-evidence.json`,
+  );
 }
 
 export {

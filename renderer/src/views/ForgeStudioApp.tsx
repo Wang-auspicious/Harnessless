@@ -1730,6 +1730,20 @@ export function ForgeStudioApp({
     }
   };
 
+  const handleRecoverWorkspaceQuery = async (
+    failedId: string,
+  ): Promise<void> => {
+    if (!detail) return;
+    await withBusy(async () => {
+      const res = await v4Api.recoverHistoricalWorkspaceQuery(
+        detail.session.id,
+        failedId,
+        language,
+      );
+      applySessionDetail(res.detail);
+    });
+  };
+
   const handleReactPost = async (
     postId: string,
     emoji: string,
@@ -2348,13 +2362,15 @@ export function ForgeStudioApp({
     {added: 0, removed: 0},
   );
 
+  const inspectorVisible = activeNav === 'chat' && inspectorOpen;
+
   return (
     <div
       className="mpw-frame mp-shell"
       id="shell"
       data-view={activeNav === 'chat' ? 'chat' : 'projects'}
       data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
-      data-inspector={inspectorOpen ? 'open' : 'closed'}
+      data-inspector={inspectorVisible ? 'open' : 'closed'}
       data-pane-dragging={isDraggingSplitter ? 'true' : undefined}
       data-theme={theme}
       data-testid="sdlc-studio-v4-root"
@@ -2370,8 +2386,10 @@ export function ForgeStudioApp({
         onNewSession={handleNewSession}
         onOpenFolderPrompt={handleOpenFolderPrompt}
         onDemoRun={handleDemoRun}
-        inspectorOpen={inspectorOpen}
-        onToggleInspector={() => setInspectorOpen(prev => !prev)}
+        inspectorOpen={inspectorVisible}
+        onToggleInspector={() => {
+          if (activeNav === 'chat') setInspectorOpen(prev => !prev);
+        }}
         theme={theme}
         onToggleTheme={toggleTheme}
         language={language}
@@ -2530,6 +2548,7 @@ export function ForgeStudioApp({
               onOpenSettings={openSettings}
               onSendTurn={handleSendTurn}
               onPostMessage={handlePostMessage}
+              onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
               onReactPost={handleReactPost}
               onToggleResolveThread={handleToggleResolveThread}
               onSelectPollOption={handleSelectPollOption}
@@ -2841,10 +2860,10 @@ export function ForgeStudioApp({
         onClose={() => setThemesOpen(false)}
       />
 
-      {inspectorOpen ? (
+      {inspectorVisible ? (
         <Suspense fallback={null}>
           <RightWorkspacePane
-            isOpen={inspectorOpen}
+            isOpen={inspectorVisible}
             widthPx={rightWidthPx}
             isDragging={isDraggingSplitter}
             onStartResize={handleSplitterMouseDown}
@@ -2877,6 +2896,7 @@ export function ForgeStudioApp({
             onCompilePrdToSpec={handleCompilePrdToSpec}
             onReplyThread={handleReplyThread}
             onToggleResolveThread={handleToggleResolveThread}
+            onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
             onReactPost={handleReactPost}
             onSaveMockupHtml={handleSaveMockupHtml}
             onSelectPollOption={handleSelectPollOption}

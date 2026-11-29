@@ -261,7 +261,10 @@ export function EngineeringWhiteboardsView({
       entityType: 'twin_checkpoint',
       entityId: node.id,
       title: `${node.code} · ${node.title}`,
-      subtitle: `ctx ${node.contextBudgetPct}% · rev ${node.revision}`,
+      subtitle:
+        node.contextBudgetPct > 0
+          ? `ctx ${node.contextBudgetPct}% · rev ${node.revision}`
+          : `rev ${node.revision}`,
       status: node.status,
       vendorBrand: 'pi',
     } satisfies EntitySource,

@@ -8,6 +8,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type SetStateAction,
 } from 'react';
@@ -52,6 +53,7 @@ import type {
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
@@ -195,6 +197,7 @@ export interface MasterChatPaneProps {
     readonly attachments?: readonly PostAttachment[];
   }) => Promise<boolean>;
   readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
+  readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onToggleResolveThread: (
     postId: string,
     nextStatus: 'open' | 'resolved',
@@ -511,6 +514,7 @@ export function MasterChatPane({
   onPostMessage,
   onToggleResolveThread,
   onSelectPollOption,
+  onRecoverWorkspaceQuery,
   onSaveMockupHtml,
   onToggleExecutionMode,
   onDrainUnreadQueue,
@@ -649,6 +653,8 @@ export function MasterChatPane({
   const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
   const permBtnRef = useRef<HTMLButtonElement | null>(null);
   const modelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const modelOpeningFocus = useRef<'current' | 'first' | 'last'>('current');
   const effortBtnRef = useRef<HTMLButtonElement | null>(null);
   const contextBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -896,6 +902,85 @@ export function MasterChatPane({
     if (id !== 'usage') setUsageDetailsOpen(false);
     if (id !== 'model') setModelMoreOpen(false);
   };
+
+  const modelOptions = (): HTMLButtonElement[] =>
+    Array.from(
+      modelMenuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '[role="option"]',
+      ) ?? [],
+    );
+
+  useEffect(() => {
+    if (activePopup !== 'model') return;
+    const options = modelOptions();
+    const target =
+      modelOpeningFocus.current === 'last'
+        ? options.at(-1)
+        : modelOpeningFocus.current === 'first'
+          ? options[0]
+          : (options.find(
+              option => option.getAttribute('aria-selected') === 'true',
+            ) ?? options[0]);
+    (
+      target ?? modelMenuRef.current?.querySelector<HTMLButtonElement>('button')
+    )?.focus();
+    modelOpeningFocus.current = 'current';
+  }, [activePopup]);
+
+  function closeModelMenu(): void {
+    setActivePopup(null);
+    setModelMoreOpen(false);
+    modelBtnRef.current?.focus();
+  }
+
+  function onModelKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (
+      event.nativeEvent.isComposing ||
+      event.nativeEvent.keyCode === 229 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeModelMenu();
+      return;
+    }
+    const options = modelOptions();
+    if (/^[1-9]$/.test(event.key)) {
+      const target = options.find(
+        option => option.getAttribute('aria-keyshortcuts') === event.key,
+      );
+      if (target) {
+        event.preventDefault();
+        target.click();
+      }
+      return;
+    }
+    if (
+      !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
+      !options.length
+    )
+      return;
+    const current = options.findIndex(
+      option => option === document.activeElement,
+    );
+    const index =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? options.length - 1
+          : event.key === 'ArrowDown'
+            ? (current + 1) % options.length
+            : current <= 0
+              ? options.length - 1
+              : current - 1;
+    event.preventDefault();
+    options[index]?.focus();
+  }
 
   const coordinator =
     agents.find(a => a.roleKey === 'coordinator') ?? agents[0];
@@ -2454,7 +2539,34 @@ export function MasterChatPane({
                     className="mpw-perm mpw-model"
                     id="composer-model"
                     aria-haspopup="listbox"
+                    aria-controls={
+                      activePopup === 'model'
+                        ? 'composer-model-menu'
+                        : undefined
+                    }
                     aria-expanded={activePopup === 'model'}
+                    onKeyDown={event => {
+                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
+                        return;
+                      event.preventDefault();
+                      const edge = event.key === 'ArrowDown' ? 'first' : 'last';
+                      if (activePopup === 'model') {
+                        const options = modelOptions();
+                        (edge === 'first'
+                          ? options[0]
+                          : options.at(-1)
+                        )?.focus();
+                        return;
+                      }
+                      modelOpeningFocus.current = edge;
+                      openAnchoredPopup(
+                        'model',
+                        modelBtnRef.current,
+                        304,
+                        260,
+                        true,
+                      );
+                    }}
                     title={t(
                       language,
                       '切换协调模型或查看供应商配置',
@@ -2499,10 +2611,12 @@ export function MasterChatPane({
 
                   {activePopup === 'model' ? (
                     <div
+                      ref={modelMenuRef}
                       className="mpw-model-menu"
                       id="composer-model-menu"
                       role="listbox"
                       aria-label="Model catalog"
+                      onKeyDown={onModelKeyDown}
                       style={{
                         ...popupPosToStyle(popupPos),
                         overflow: 'visible',
@@ -2537,9 +2651,14 @@ export function MasterChatPane({
                               type="button"
                               role="option"
                               aria-selected={isCurrent}
+                              aria-keyshortcuts={
+                                !isCurrent && idx < 9
+                                  ? String(idx + 1)
+                                  : undefined
+                              }
                               className={`mpw-model-row ${isCurrent ? 'is-active' : ''}`}
                               onClick={() => {
-                                setActivePopup(null);
+                                closeModelMenu();
                                 if (onSelectCoordinatorModel) {
                                   void onSelectCoordinatorModel({
                                     bindingKind: entry.bindingKind,
@@ -2573,9 +2692,9 @@ export function MasterChatPane({
                                 <span className="mpw-perm-check">
                                   <CdsIcon name="Check" size="xs" />
                                 </span>
-                              ) : (
+                              ) : idx < 9 ? (
                                 <kbd className="mpw-model-key">{idx + 1}</kbd>
-                              )}
+                              ) : null}
                             </button>
                           );
                         })
@@ -3081,7 +3200,7 @@ export function MasterChatPane({
               </button>
             ) : null}
 
-            {twinGraph && onOpenTwinPage ? (
+            {twinGraph && !workspaceBot && onOpenTwinPage ? (
               <button
                 type="button"
                 className="cds-header-pill"
@@ -3095,7 +3214,9 @@ export function MasterChatPane({
               >
                 <span>
                   {t(language, '双生图', 'Twin Graph')}{' '}
-                  {twinGraph.passedCheckpoints}/{twinGraph.totalCheckpoints}
+                  {twinGraph.totalCheckpoints > 0
+                    ? `${twinGraph.passedCheckpoints}/${twinGraph.totalCheckpoints}`
+                    : t(language, '待拆解', 'No plan')}
                 </span>
               </button>
             ) : null}
@@ -3370,7 +3491,7 @@ export function MasterChatPane({
 
             <div className="cds-chat-column" data-testid="v4-chat-stream">
               {/* Inline Single-Executor Twin Checkpoint Card (solvable directly inside Master Chat) */}
-              {twinGraph ? (
+              {twinGraph && !workspaceBot && twinGraph.totalCheckpoints > 0 ? (
                 <div
                   className="cds-inline-twin-card"
                   data-testid="inline-twin-checkpoint-card"
@@ -3379,18 +3500,14 @@ export function MasterChatPane({
                     <div className="cds-inline-twin-title">
                       <span className="cds-attention-dot" aria-hidden="true" />
                       <span>
-                        {t(
-                          language,
-                          `单一持久 Worker · ${twinGraph.executor.modelLabel}`,
-                          `Single Persistent Worker · ${twinGraph.executor.modelLabel}`,
-                        )}
+                        {twinGraph.source === 'demo'
+                          ? t(language, '检查点演示', 'Checkpoint demo')
+                          : t(language, '工程检查点', 'Project checkpoints')}
                       </span>
                     </div>
                     <span className="cds-inline-twin-sub">
                       {twinGraph.passedCheckpoints}/{twinGraph.totalCheckpoints}{' '}
-                      {t(language, '检查点', 'checkpoints')} ·{' '}
-                      {t(language, '上下文稳定度', 'Stability')}{' '}
-                      {twinGraph.contextStabilityScore}% · rev{' '}
+                      {t(language, '检查点', 'checkpoints')} · rev{' '}
                       {twinGraph.revision}
                     </span>
                   </div>
@@ -3408,12 +3525,15 @@ export function MasterChatPane({
                     >
                       {t(
                         language,
-                        'PM 细粒度拆解用于记录进度、上下文压缩与检查点回退（非逐节点排 Agent）。',
-                        'PM fine-grained checkpoints anchor progress, context compaction & rollback for ONE worker.',
+                        '查看任务计划、执行记录和人工确认。',
+                        'Review the task plan, execution records, and manual confirmations.',
                       )}
                     </span>
                     <div style={{display: 'flex', gap: 6}}>
-                      {onAdvanceTwin ? (
+                      {onAdvanceTwin &&
+                      twinGraph.activeNodeId &&
+                      (twinGraph.source === 'demo' ||
+                        twinGraph.executor.status !== 'working') ? (
                         <button
                           type="button"
                           className="cds-btn is-sm"
@@ -3421,7 +3541,7 @@ export function MasterChatPane({
                           disabled={busy}
                           onClick={() => void onAdvanceTwin()}
                         >
-                          {t(language, '推进下一检查点', 'Advance checkpoint')}
+                          {t(language, '确认当前检查点', 'Confirm checkpoint')}
                         </button>
                       ) : null}
                       {onOpenTwinPage ? (
@@ -3614,6 +3734,12 @@ export function MasterChatPane({
                                 language,
                               )}
                             </button>
+                            <HistoricalQueryAction
+                              post={post}
+                              language={language}
+                              busy={busy}
+                              onRecover={onRecoverWorkspaceQuery}
+                            />
                             {swarmAtt ? (
                               <span className="cds-assistant-lens-pill">
                                 {morandiColor ? (

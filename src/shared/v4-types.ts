@@ -949,6 +949,10 @@ export interface PostReaction {
 }
 
 export interface CollabPostRecord {
+  readonly historicalFailure?: {
+    readonly sourceQueryId?: string;
+    readonly answerId?: string;
+  };
   readonly id: string;
   readonly sessionId: string;
   readonly channelId: string;

@@ -726,7 +726,9 @@ export function EngineeringDashboardView({
         );
 
       case 'list_active_pipelines': {
-        const flows = overview?.workflows ?? [];
+        const flows =
+          overview?.workflows.filter(workflow => workflow.source !== 'demo') ??
+          [];
         return (
           <div style={{display: 'flex', flexDirection: 'column', gap: 8}}>
             {flows.length === 0 ? (
@@ -780,8 +782,9 @@ export function EngineeringDashboardView({
                       <div
                         style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}
                       >
-                        {wf.passedCheckpoints}/{wf.totalCheckpoints} CP ·{' '}
-                        {wf.executorLabel}
+                        {wf.totalCheckpoints > 0
+                          ? `${wf.passedCheckpoints}/${wf.totalCheckpoints} ${t(language, '检查点', 'checkpoints')}`
+                          : t(language, '待拆解', 'No plan')}
                       </div>
                     </div>
                   </div>

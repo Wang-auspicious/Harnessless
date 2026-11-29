@@ -68,6 +68,8 @@ export interface TwinCheckpointNode {
   readonly restoreTargetId: string | null;
   readonly collapsed?: boolean;
   readonly updatedAt: string;
+  readonly taskId?: string;
+  readonly confirmedBy?: 'execution' | 'human';
 }
 
 export interface TwinCheckpointEdge {
@@ -104,6 +106,8 @@ export interface TwinWorkflowGraph {
   readonly edges: readonly TwinCheckpointEdge[];
   readonly rollbackHistory: readonly TwinRollbackRecord[];
   readonly updatedAt: string;
+  readonly source?: 'project' | 'demo';
+  readonly planId?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -161,6 +165,7 @@ export interface ParallelWorkflowSummary {
   readonly needsYouCount: number;
   readonly threads: readonly ParallelSubThreadDigest[];
   readonly updatedAt: string;
+  readonly source?: TwinWorkflowGraph['source'];
 }
 
 export interface WorkspaceMemoryItem {

@@ -56,6 +56,10 @@ import type {
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {CoordinatorBot} from './coordinator-bot.ts';
+import {
+  historicalCoordinatorFailure,
+  locateHistoricalQueries,
+} from './historical-workspace-query.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import {
   describeWorkspaceProjects,
@@ -1045,16 +1049,34 @@ export class RequirementsCollabEngine {
     const rows = channelId
       ? (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC',
+            'SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId, channelId) as SqlRow[])
       : (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? ORDER BY created_at ASC',
+            'SELECT * FROM v4_collab_posts WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId) as SqlRow[]);
 
-    const allPosts = rows.map(r => this.mapPostRow(r));
+    const mapped = rows.map(r => this.mapPostRow(r));
+    const historicalQueries = locateHistoricalQueries(mapped);
+    const existing = historicalQueries.size
+      ? new Set(mapped.map(post => post.id))
+      : null;
+    const allPosts = historicalQueries.size
+      ? mapped.map(post => {
+          const sourceQueryId = historicalQueries.get(post.id);
+          if (!sourceQueryId) return post;
+          const answerId = `workspace-retry-${post.id}`;
+          return {
+            ...post,
+            historicalFailure: {
+              sourceQueryId,
+              answerId: existing?.has(answerId) ? answerId : undefined,
+            },
+          };
+        })
+      : mapped;
     const replyStats = new Map<
       string,
       {
@@ -1090,6 +1112,12 @@ export class RequirementsCollabEngine {
 
   private mapPostRow(r: SqlRow): CollabPostRecord {
     const statusRaw = str(r, 'thread_status');
+    const content = str(r, 'content');
+    const failed = historicalCoordinatorFailure(
+      str(r, 'author_id'),
+      str(r, 'model_label'),
+      content,
+    );
     return {
       id: str(r, 'id'),
       sessionId: str(r, 'session_id'),
@@ -1101,7 +1129,12 @@ export class RequirementsCollabEngine {
       authorAvatar: str(r, 'author_avatar'),
       authorColor: str(r, 'author_color'),
       modelLabel: str(r, 'model_label'),
-      content: str(r, 'content'),
+      content: failed
+        ? content.startsWith('No live')
+          ? 'No model reply was received for this earlier message.'
+          : '这条历史消息当时没有收到模型回复。'
+        : content,
+      ...(failed ? {historicalFailure: {}} : {}),
       attachments: parseJson<PostAttachment[]>(str(r, 'attachments_json'), []),
       mentions: parseJson<string[]>(str(r, 'mentions_json'), []),
       reactions: parseJson<PostReaction[]>(str(r, 'reactions_json'), []),
@@ -1113,6 +1146,7 @@ export class RequirementsCollabEngine {
   }
 
   private insertPost(input: {
+    readonly id?: string;
     readonly sessionId: string;
     readonly channelId: string;
     readonly parentPostId?: string | null;
@@ -1126,7 +1160,7 @@ export class RequirementsCollabEngine {
     readonly attachments?: readonly PostAttachment[];
     readonly mentions?: readonly string[];
   }): CollabPostRecord {
-    const id = `post-${randomUUID().slice(0, 10)}`;
+    const id = input.id ?? `post-${randomUUID().slice(0, 10)}`;
     const now = nowIso();
     const mentions =
       input.mentions ??
@@ -1180,6 +1214,47 @@ export class RequirementsCollabEngine {
    * Post an authoritative Agent timeline message (used by UpstreamCommandHub
    * to surface inline R2/R3 approval prompts directly inside the active thread).
    */
+  recoverHistoricalWorkspaceQuery(
+    sessionId: string,
+    failedPostId: string,
+    language: 'en' | 'zh-CN',
+  ): CollabPostRecord {
+    return this.store.atomic(() => {
+      const posts = this.listPosts(sessionId);
+      const failed = posts.find(post => post.id === failedPostId);
+      const recovery = failed?.historicalFailure;
+      if (!failed || !recovery?.sourceQueryId) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          '未找到可对应到单条原始提问的历史项目查询。',
+          400,
+        );
+      }
+      if (recovery.answerId)
+        return posts.find(post => post.id === recovery.answerId)!;
+      const isEn = language === 'en';
+      const answer = this.insertPost({
+        id: `workspace-retry-${failed.id}`,
+        sessionId,
+        channelId: failed.channelId,
+        parentPostId: failed.parentPostId,
+        authorId: 'agent-coordinator',
+        authorName: isEn ? 'Engineering Bot' : '工程 Bot',
+        authorKind: 'agent',
+        authorAvatar: 'master',
+        authorColor: '#141413',
+        modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+        content: `${isEn ? 'Updated from current workspace records.' : '根据当前工作区记录重新查询。'}\n\n${describeWorkspaceProjects(this.store, this.dataDir, language)}`,
+      });
+      this.db
+        .prepare(
+          "UPDATE v4_collab_unread_queue SET status='done' WHERE session_id=? AND post_id=? AND target_agent_id='agent-coordinator' AND status='queued'",
+        )
+        .run(sessionId, recovery.sourceQueryId);
+      return answer;
+    });
+  }
+
   postAgentNotice(
     sessionId: string,
     input: {
@@ -3171,7 +3246,7 @@ export class RequirementsCollabEngine {
         ? []
         : this.db
             .prepare(
-              `SELECT author_kind, author_name, content FROM v4_collab_posts
+              `SELECT author_kind, author_name, author_id, model_label, content FROM v4_collab_posts
          WHERE session_id = ? AND channel_id = ?
            AND rowid < (SELECT rowid FROM v4_collab_posts WHERE id = ?)
            AND (parent_post_id IS ? OR id = ?)
@@ -3189,6 +3264,14 @@ export class RequirementsCollabEngine {
               item.parentPostId,
               item.parentPostId,
               WORKSPACE_PROJECT_SUMMARY_SOURCE,
+            )
+            .filter(
+              row =>
+                !historicalCoordinatorFailure(
+                  str(row, 'author_id'),
+                  str(row, 'model_label'),
+                  str(row, 'content'),
+                ),
             )
             .reverse()
             .map(row => ({

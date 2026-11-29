@@ -1384,6 +1384,24 @@ export async function handleV4Route(
     return true;
   }
 
+  const historicalQuery =
+    /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts\/([^/]+)\/requery-workspace$/.exec(
+      path,
+    );
+  if (method === 'POST' && historicalQuery) {
+    const sessionId = decodeURIComponent(historicalQuery[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const post = master.collab.recoverHistoricalWorkspaceQuery(
+      sessionId,
+      decodeURIComponent(historicalQuery[2]!),
+      resolveRequestLanguage(req, body) ?? 'zh-CN',
+    );
+    helpers.sendJson(res, 200, {
+      post,
+      detail: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
   const unreadDrainMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/collab\/unread\/drain$/.exec(path);
   if (method === 'POST' && unreadDrainMatch) {
@@ -2023,7 +2041,7 @@ export async function handleV4Route(
   if (method === 'GET' && twinGetMatch) {
     const sessionId = decodeURIComponent(twinGetMatch[1]!);
     const lang = resolveRequestLanguage(req) ?? 'zh-CN';
-    const graph = master.superagent.getOrBuildTwinGraph(sessionId, lang);
+    const graph = master.superagent.getTwinGraph(sessionId, lang);
     helpers.sendJson(res, 200, {graph});
     return true;
   }

@@ -27,6 +27,7 @@ import type {
 import type {ForgeStore} from '../store/database.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import type {CoordinatorBot} from './coordinator-bot.ts';
+import type {SuperAgentHub} from './superagent-hub.ts';
 import {validFileScope, type ScopedBotEditResult} from './scoped-bot-edit.ts';
 import {
   discoverLocalClisAsync,
@@ -56,6 +57,10 @@ export class WorkspaceSuiteEngine {
   private readonly workspaceCwd: string;
   private readonly meetingModels: MeetingModels;
   private readonly taskBot?: CoordinatorBot;
+  private readonly checkpoints?: Pick<
+    SuperAgentHub,
+    'getTwinGraph' | 'listProjectSessions'
+  >;
   private readonly meetingRounds = new Map<string, MeetingRoundState>();
 
   constructor(
@@ -63,11 +68,13 @@ export class WorkspaceSuiteEngine {
     workspaceCwd: string,
     meetingModels = localMeetingModels,
     taskBot?: CoordinatorBot,
+    checkpoints?: Pick<SuperAgentHub, 'getTwinGraph' | 'listProjectSessions'>,
   ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
     this.meetingModels = meetingModels;
     this.taskBot = taskBot;
+    this.checkpoints = checkpoints;
   }
 
   /* ----------------------- Real Aggregated Metrics ----------------------- */
@@ -76,14 +83,16 @@ export class WorkspaceSuiteEngine {
     const repositories = new Map(
       this.store.listRepositories().map(repo => [repo.id, repo]),
     );
-    const sessions = this.store.v4
-      .listSessions()
-      .filter(
-        session =>
-          session.id !== BOT_INBOX_SESSION_ID &&
-          Boolean(session.workspacePath) &&
-          repositories.get(session.repoId)?.hubId === session.hubId,
-      );
+    const sessions =
+      this.checkpoints?.listProjectSessions() ??
+      this.store.v4
+        .listSessions()
+        .filter(
+          session =>
+            session.id !== BOT_INBOX_SESSION_ID &&
+            Boolean(session.workspacePath) &&
+            repositories.get(session.repoId)?.hubId === session.hubId,
+        );
     const meetings = this.store.suite.listMeetings();
     const tasks = this.store.suite.listTasks();
     const workflows = this.store.suite.listWorkflows();
@@ -116,59 +125,36 @@ export class WorkspaceSuiteEngine {
     };
     const attentionNodes = new Set<string>();
 
-    // A Dashboard read must not initialize a graph for a session that has never opened Twin.
-    const graphTable = this.store.db
-      .prepare(
-        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'v4_twin_graphs'",
-      )
-      .get();
-    if (graphTable) {
-      const graphQuery = this.store.db.prepare(
-        'SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?',
-      );
-      for (const session of sessions) {
-        const row = graphQuery.get(session.id) as
-          {graph_json: string} | undefined;
-        if (!row) continue;
-        let nodes: readonly import('../shared/twin-checkpoint-types.ts').TwinCheckpointNode[];
-        try {
-          const graph = JSON.parse(
-            row.graph_json,
-          ) as import('../shared/twin-checkpoint-types.ts').TwinWorkflowGraph;
-          if (!Array.isArray(graph?.nodes)) continue;
-          nodes = graph.nodes;
-        } catch {
+    for (const session of sessions) {
+      const graph = this.checkpoints?.getTwinGraph(session.id);
+      for (const node of graph?.nodes ?? []) {
+        if (
+          node.kind !== 'checkpoint' &&
+          node.kind !== 'gate' &&
+          node.kind !== 'decision'
+        )
           continue;
-        }
-        for (const node of nodes) {
-          if (
-            node.kind !== 'checkpoint' &&
-            node.kind !== 'gate' &&
-            node.kind !== 'decision'
-          )
-            continue;
-          switch (node.status) {
-            case 'passed': {
-              gateBreakdown.passed++;
-              const day = activityDay(node.updatedAt);
-              if (day) day.checkpointsPassed++;
-              break;
-            }
-            case 'active':
-              gateBreakdown.active++;
-              break;
-            case 'awaiting_human':
-              gateBreakdown.awaitingHuman++;
-              attentionNodes.add(node.id);
-              break;
-            case 'failed':
-              gateBreakdown.failed++;
-              break;
-            case 'pending':
-            case 'rolled_back':
-              gateBreakdown.pending++;
-              break;
+        switch (node.status) {
+          case 'passed': {
+            gateBreakdown.passed++;
+            const day = activityDay(node.updatedAt);
+            if (day) day.checkpointsPassed++;
+            break;
           }
+          case 'active':
+            gateBreakdown.active++;
+            break;
+          case 'awaiting_human':
+            gateBreakdown.awaitingHuman++;
+            attentionNodes.add(node.id);
+            break;
+          case 'failed':
+            gateBreakdown.failed++;
+            break;
+          case 'pending':
+          case 'rolled_back':
+            gateBreakdown.pending++;
+            break;
         }
       }
     }

@@ -398,33 +398,35 @@ function TwinCheckpointNodeCard({data}: NodeProps): ReactElement {
           {node.checkpointHash
             ? `#${node.checkpointHash.slice(0, 7)}`
             : `rev ${node.revision}`}
-          {' · '}ctx {node.contextBudgetPct}%
+          {node.contextBudgetPct > 0 ? ` · ctx ${node.contextBudgetPct}%` : ''}
         </span>
       </div>
 
       {/* Subtle context budget bar */}
-      <div
-        style={{
-          marginTop: 6,
-          height: 3,
-          borderRadius: 99,
-          background: 'var(--cds-surface-3)',
-          overflow: 'hidden',
-        }}
-      >
+      {node.contextBudgetPct > 0 ? (
         <div
           style={{
-            width: `${Math.min(100, Math.max(4, node.contextBudgetPct))}%`,
-            height: '100%',
-            background:
-              node.contextBudgetPct > 75
-                ? '#dc2626'
-                : node.contextBudgetPct > 55
-                  ? '#d97706'
-                  : 'var(--cds-accent)',
+            marginTop: 6,
+            height: 3,
+            borderRadius: 99,
+            background: 'var(--cds-surface-3)',
+            overflow: 'hidden',
           }}
-        />
-      </div>
+        >
+          <div
+            style={{
+              width: `${Math.min(100, Math.max(4, node.contextBudgetPct))}%`,
+              height: '100%',
+              background:
+                node.contextBudgetPct > 75
+                  ? '#dc2626'
+                  : node.contextBudgetPct > 55
+                    ? '#d97706'
+                    : 'var(--cds-accent)',
+            }}
+          />
+        </div>
+      ) : null}
 
       <Handle
         type="source"
@@ -691,7 +693,7 @@ export function TwinGraphView({
     onTogglePhase,
   ]);
 
-  if (!graph) {
+  if (!graph || graph.nodes.length === 0) {
     return (
       <section className="twg-page" data-testid="twin-graph-view">
         <div className="twg-topbar">
@@ -719,11 +721,17 @@ export function TwinGraphView({
             fontSize: 13,
           }}
         >
-          {t(
-            language,
-            '正在加载当前流程的双生检查点图…',
-            'Loading Twin Checkpoint Graph…',
-          )}
+          {graph
+            ? t(
+                language,
+                '暂无计划检查点。完成任务拆解后，计划和进度将在这里显示。',
+                'No checkpoints yet. Your task plan and progress will appear here once the tasks are planned.',
+              )
+            : t(
+                language,
+                '正在加载当前流程的双生检查点图…',
+                'Loading Twin Checkpoint Graph…',
+              )}
         </div>
       </section>
     );
@@ -734,10 +742,17 @@ export function TwinGraphView({
       ? Math.round((graph.passedCheckpoints / graph.totalCheckpoints) * 100)
       : 0;
 
+  const demo = graph.source === 'demo';
+  const canAdvance =
+    Boolean(graph.activeNodeId) &&
+    (demo || graph.executor.status !== 'working');
   const canRollbackSelected =
     selectedNode &&
     selectedNode.status !== 'ghost' &&
     selectedNode.kind !== 'restore' &&
+    (demo ||
+      (selectedNode.status === 'passed' &&
+        Boolean(selectedNode.confirmedBy))) &&
     selectedNode.id !== graph.activeNodeId;
 
   return (
@@ -770,11 +785,17 @@ export function TwinGraphView({
               <span className="suite-pill">rev {graph.revision}</span>
             </div>
             <div style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
-              {t(
-                language,
-                'ForgeOps v2.2 波次拓扑 · 单一 Worker 细粒度检查点与 Ghost 回退分支',
-                'Wave DAG Topology · Single-Worker Fine-Grained Checkpoints & Ghost Rollback',
-              )}
+              {demo
+                ? t(
+                    language,
+                    '演示 · 双生检查点与 Ghost 回退分支',
+                    'Demo · Twin checkpoints and ghost rollback',
+                  )
+                : t(
+                    language,
+                    '工程计划与检查点记录',
+                    'Project plan and checkpoint history',
+                  )}
             </div>
           </div>
         </div>
@@ -833,24 +854,26 @@ export function TwinGraphView({
             type="button"
             className="cds-btn is-sm is-primary"
             data-testid="twin-advance-btn"
-            disabled={busy}
+            disabled={busy || !canAdvance}
             onClick={() => void onAdvance()}
           >
             <CdsIcon name="Play" size="xs" />
-            <span>{t(language, '推进下一检查点', 'Advance Checkpoint')}</span>
+            <span>{t(language, '确认当前检查点', 'Confirm Checkpoint')}</span>
           </button>
         </div>
       </div>
 
       {/* Telemetry & Single-Executor Binding Strip */}
       <div className="twg-strip">
-        <div className="twg-metric-pill">
-          <AgentBrandIcon kernelId={executorBrand} theme={theme} size={15} />
-          <span>{t(language, '执行器', 'Executor')}</span>
-          <strong>
-            {graph.executor.modelLabel || graph.executor.displayName}
-          </strong>
-        </div>
+        {demo ? (
+          <div className="twg-metric-pill">
+            <AgentBrandIcon kernelId={executorBrand} theme={theme} size={15} />
+            <span>{t(language, '执行器', 'Executor')}</span>
+            <strong>
+              {graph.executor.modelLabel || graph.executor.displayName}
+            </strong>
+          </div>
+        ) : null}
 
         <div className="twg-metric-pill">
           <span>{t(language, '检查点进度', 'Checkpoints')}</span>
@@ -876,15 +899,19 @@ export function TwinGraphView({
           </div>
         </div>
 
-        <div className="twg-metric-pill">
-          <span>{t(language, '上下文稳定性', 'Context Stability')}</span>
-          <strong>{graph.contextStabilityScore}%</strong>
-        </div>
+        {demo ? (
+          <>
+            <div className="twg-metric-pill">
+              <span>{t(language, '上下文稳定性', 'Context Stability')}</span>
+              <strong>{graph.contextStabilityScore}%</strong>
+            </div>
 
-        <div className="twg-metric-pill">
-          <span>{t(language, '压缩重置', 'Compactions')}</span>
-          <strong>{graph.executor.compactionCount}</strong>
-        </div>
+            <div className="twg-metric-pill">
+              <span>{t(language, '压缩重置', 'Compactions')}</span>
+              <strong>{graph.executor.compactionCount}</strong>
+            </div>
+          </>
+        ) : null}
 
         <div className="twg-metric-pill">
           <span>{t(language, '回退记录', 'Rollbacks')}</span>
@@ -1047,7 +1074,9 @@ export function TwinGraphView({
                         className="suite-pill"
                         style={{fontFamily: 'var(--mp-font-mono)'}}
                       >
-                        sha:{selectedNode.checkpointHash.slice(0, 8)}
+                        {selectedNode.confirmedBy === 'human'
+                          ? t(language, '人工确认', 'Manually confirmed')
+                          : `sha:${selectedNode.checkpointHash.slice(0, 8)}`}
                       </span>
                     ) : null}
                   </div>
@@ -1085,20 +1114,24 @@ export function TwinGraphView({
                     <div style={{lineHeight: 1.5, color: 'var(--cds-ink)'}}>
                       {selectedNode.contextDigest}
                     </div>
-                    <div
-                      style={{
-                        marginTop: 8,
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 11,
-                        color: 'var(--cds-ink-muted)',
-                      }}
-                    >
-                      <span>{t(language, '上下文占用', 'Context Budget')}</span>
-                      <span style={{fontFamily: 'var(--mp-font-mono)'}}>
-                        {selectedNode.contextBudgetPct}%
-                      </span>
-                    </div>
+                    {demo ? (
+                      <div
+                        style={{
+                          marginTop: 8,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          fontSize: 11,
+                          color: 'var(--cds-ink-muted)',
+                        }}
+                      >
+                        <span>
+                          {t(language, '上下文占用', 'Context Budget')}
+                        </span>
+                        <span style={{fontFamily: 'var(--mp-font-mono)'}}>
+                          {selectedNode.contextBudgetPct}%
+                        </span>
+                      </div>
+                    ) : null}
                   </div>
 
                   <div
@@ -1370,7 +1403,7 @@ export function TwinGraphView({
                     )}
                   </button>
                 </div>
-              ) : (
+              ) : canAdvance ? (
                 <button
                   type="button"
                   className="cds-btn is-sm is-primary"
@@ -1381,12 +1414,12 @@ export function TwinGraphView({
                   <span>
                     {t(
                       language,
-                      '继续推进当前检查点',
-                      'Continue Current Checkpoint',
+                      '确认当前检查点',
+                      'Confirm Current Checkpoint',
                     )}
                   </span>
                 </button>
-              )}
+              ) : null}
             </div>
           </aside>
         ) : null}

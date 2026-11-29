@@ -783,6 +783,7 @@ export interface PostReaction {
 }
 
 export interface CollabPostRecord {
+  readonly historicalFailure?: import('../../../src/shared/v4-types.ts').CollabPostRecord['historicalFailure'];
   readonly id: string;
   readonly sessionId: string;
   readonly channelId: string;

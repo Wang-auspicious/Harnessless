@@ -533,8 +533,13 @@ export function StudioSidebar({
                           {localizeSessionTitle(s.title, language)}
                         </span>
                         <span className="cds-wf-meta">
+                          {summary?.source === 'demo'
+                            ? t(language, '演示 · ', 'Demo · ')
+                            : ''}
                           {summary
-                            ? `${summary.passedCheckpoints}/${summary.totalCheckpoints}`
+                            ? summary.totalCheckpoints > 0
+                              ? `${summary.passedCheckpoints}/${summary.totalCheckpoints}`
+                              : t(language, '待拆解', 'No plan')
                             : null}
                         </span>
                       </button>

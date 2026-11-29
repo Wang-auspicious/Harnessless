@@ -17,6 +17,7 @@ import {
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {useInlineCreateForm} from './use-inline-create-form.ts';
 import './engineering-meetings.css';
 
 export interface EngineeringMeetingsViewProps {
@@ -119,7 +120,7 @@ export function EngineeringMeetingsView({
   const [running, setRunning] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showCreate, setShowCreate] = useState(false);
+  const createForm = useInlineCreateForm();
   const [newTitle, setNewTitle] = useState('');
   const [newKind, setNewKind] = useState<MeetingKind>('architecture_review');
   const [selectedPresetIds, setSelectedPresetIds] = useState<string[]>([
@@ -186,34 +187,44 @@ export function EngineeringMeetingsView({
   const handleCreateMeeting = async (): Promise<void> => {
     const clean = newTitle.trim();
     if (!clean || running) return;
-    setRunning(true);
-    setError(null);
-    try {
-      const res = await createMeeting({
-        title: clean,
-        kind: newKind,
-        status: newStart ? 'scheduled' : 'live',
-        scheduledStart: newStart ? new Date(newStart).toISOString() : undefined,
-        scheduledEnd: newEnd ? new Date(newEnd).toISOString() : undefined,
-        participants: AGENT_PRESETS.filter(p =>
-          selectedPresetIds.includes(p.id),
-        ),
-        agenda: newAgendaLine.trim()
-          ? [{id: `ag-${Date.now()}`, title: newAgendaLine.trim(), done: false}]
-          : [],
-      });
-      setMeetings(prev => [...prev, res.meeting]);
-      setNewTitle('');
-      setNewAgendaLine('');
-      setNewStart('');
-      setNewEnd('');
-      setShowCreate(false);
-      handleSelectMeeting(res.meeting.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRunning(false);
-    }
+    await createForm.submit(async () => {
+      setRunning(true);
+      setError(null);
+      try {
+        const res = await createMeeting({
+          title: clean,
+          kind: newKind,
+          status: newStart ? 'scheduled' : 'live',
+          scheduledStart: newStart
+            ? new Date(newStart).toISOString()
+            : undefined,
+          scheduledEnd: newEnd ? new Date(newEnd).toISOString() : undefined,
+          participants: AGENT_PRESETS.filter(p =>
+            selectedPresetIds.includes(p.id),
+          ),
+          agenda: newAgendaLine.trim()
+            ? [
+                {
+                  id: `ag-${Date.now()}`,
+                  title: newAgendaLine.trim(),
+                  done: false,
+                },
+              ]
+            : [],
+        });
+        setMeetings(prev => [
+          ...prev.filter(meeting => meeting.id !== res.meeting.id),
+          res.meeting,
+        ]);
+        setNewTitle('');
+        setNewAgendaLine('');
+        setNewStart('');
+        setNewEnd('');
+        handleSelectMeeting(res.meeting.id);
+      } finally {
+        setRunning(false);
+      }
+    });
   };
 
   const handleRunRound = async (targetSpeakerId?: string): Promise<void> => {
@@ -409,7 +420,10 @@ export function EngineeringMeetingsView({
             type="button"
             className="cds-btn is-sm is-primary"
             data-testid="meetings-new-btn"
-            onClick={() => setShowCreate(v => !v)}
+            ref={createForm.triggerRef}
+            aria-expanded={createForm.open}
+            disabled={createForm.pending}
+            onClick={createForm.toggle}
           >
             + {t(language, '发起会议', 'New Meeting')}
           </button>
@@ -417,8 +431,16 @@ export function EngineeringMeetingsView({
       </header>
 
       {/* Create Meeting Panel */}
-      {showCreate ? (
-        <div
+      {createForm.open ? (
+        <form
+          data-testid="meetings-create-form"
+          onSubmit={event => {
+            event.preventDefault();
+            void handleCreateMeeting();
+          }}
+          onKeyDown={createForm.onKeyDown}
+          onCompositionStart={createForm.onCompositionStart}
+          onCompositionEnd={createForm.onCompositionEnd}
           style={{
             padding: '14px 20px',
             borderBottom: '1px solid var(--cds-hairline)',
@@ -430,6 +452,7 @@ export function EngineeringMeetingsView({
         >
           <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
             <input
+              ref={createForm.titleRef}
               type="text"
               className="suite-input"
               placeholder={t(
@@ -541,21 +564,22 @@ export function EngineeringMeetingsView({
               <button
                 type="button"
                 className="cds-btn is-sm"
-                onClick={() => setShowCreate(false)}
+                disabled={createForm.pending}
+                onClick={createForm.cancel}
               >
                 {t(language, '取消', 'Cancel')}
               </button>
               <button
-                type="button"
+                type="submit"
                 className="cds-btn is-sm is-primary"
-                disabled={!newTitle.trim()}
-                onClick={() => void handleCreateMeeting()}
+                disabled={!newTitle.trim() || running || createForm.pending}
               >
                 {t(language, '创建并进入会议室', 'Create & Enter Room')}
               </button>
             </div>
           </div>
-        </div>
+          {createForm.error ? <div role="alert">{createForm.error}</div> : null}
+        </form>
       ) : null}
 
       {meetingError ? (

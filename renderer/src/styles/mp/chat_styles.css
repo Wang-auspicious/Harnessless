@@ -4655,6 +4655,11 @@ body[data-ds-dark-theme] .mpw-model-more-panel {
   gap: 8px;
 }
 
+.mpw-model-row:focus-visible,
+.mpw-model-pin-row:focus-visible {
+  box-shadow: var(--cds-focus-shadow);
+}
+
 .mpw-model-name {
   display: flex;
   min-width: 0;

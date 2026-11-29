@@ -13,6 +13,7 @@ import type {
   KernelId,
   SpecIRContract,
   TaskDecompositionPlan,
+  TurnDiffSnapshot,
 } from '../shared/v4-types.ts';
 import type {
   TwinCheckpointEdge,
@@ -32,6 +33,9 @@ export interface BuildTwinGraphInput {
   readonly executorModelLabel?: string;
   readonly language?: 'en' | 'zh-CN';
   readonly nowIso?: string;
+  readonly source?: 'project' | 'demo';
+  readonly snapshots?: readonly TurnDiffSnapshot[];
+  readonly verifiedRepositoryRoot?: string;
 }
 
 interface PhaseSeed {
@@ -40,6 +44,7 @@ interface PhaseSeed {
   readonly description: string;
   readonly gateLabel: string;
   readonly tasks: readonly {
+    readonly taskId?: string;
     readonly code: string;
     readonly title: string;
     readonly description: string;
@@ -107,6 +112,7 @@ function buildPhaseSeedsFromPlan(
         ? `Gate P${idx + 1} (Lint / Typecheck / Unit)`
         : `P${idx + 1} 门禁 (Lint / 类型 / 单测)`,
       tasks: waveTasks.map((task, tIdx) => ({
+        taskId: task.id,
         code: `T${idx + 1}.${tIdx + 1}`,
         title: task.title,
         description: task.description,
@@ -398,9 +404,7 @@ function buildDefaultPhaseSeeds(
   ];
 }
 
-export function buildSingleExecutorTwinGraph(
-  input: BuildTwinGraphInput,
-): TwinWorkflowGraph {
+function buildTwinLayout(input: BuildTwinGraphInput): TwinWorkflowGraph {
   const isEn = input.language === 'en';
   const nowIso = input.nowIso ?? new Date().toISOString();
   const executorKernel: KernelId = input.executorKernel ?? 'pi';
@@ -417,7 +421,9 @@ export function buildSingleExecutorTwinGraph(
   const phaseSeeds =
     input.plan && input.plan.tasks.length > 0
       ? buildPhaseSeedsFromPlan(input.plan, isEn)
-      : buildDefaultPhaseSeeds(input.title, input.specIR, isEn);
+      : input.source === 'demo'
+        ? buildDefaultPhaseSeeds(input.title, input.specIR, isEn)
+        : [];
 
   const nodes: TwinCheckpointNode[] = [];
   const edges: TwinCheckpointEdge[] = [];
@@ -570,6 +576,7 @@ export function buildSingleExecutorTwinGraph(
         ghostOfNodeId: null,
         restoreTargetId: null,
         updatedAt: nowIso,
+        taskId: task.taskId,
       });
       if (prevTaskId) {
         edges.push({
@@ -786,20 +793,304 @@ export function buildSingleExecutorTwinGraph(
   };
 }
 
-function isStepExecutable(node: TwinCheckpointNode): boolean {
+function nextProjectNode(nodes: readonly TwinCheckpointNode[]) {
+  const steps = nodes.filter(isStepExecutable);
   return (
-    node.status !== 'ghost' &&
-    (node.kind === 'task' ||
-      node.kind === 'gate' ||
-      node.kind === 'checkpoint' ||
-      node.kind === 'decision' ||
-      node.kind === 'archive')
+    steps.find(node => node.status === 'active') ??
+    steps.find(node => node.status !== 'passed')
   );
+}
+
+export function buildSingleExecutorTwinGraph(
+  input: BuildTwinGraphInput,
+): TwinWorkflowGraph {
+  if (input.source === 'demo') {
+    return {...buildTwinLayout(input), source: 'demo'};
+  }
+  const plan = input.plan;
+  const isEn = input.language === 'en';
+  const nowIso = input.nowIso ?? new Date().toISOString();
+  const layout = buildTwinLayout({...input, specIR: null, nowIso});
+  const tasks = new Map(plan?.tasks.map(task => [task.id, task]));
+  const snapshots = new Map<string, TurnDiffSnapshot>();
+  for (const snapshot of input.snapshots ?? []) {
+    const task = tasks.get(snapshot.taskId);
+    if (
+      snapshot.sessionId === input.sessionId &&
+      task?.status === 'completed' &&
+      task.executionKind === 'live' &&
+      /^[0-9a-f]{40,64}$/.test(task.checkpointId ?? '') &&
+      task.beforeTreeSha === snapshot.beforeTreeSha &&
+      task.afterTreeSha === snapshot.afterTreeSha
+    ) {
+      snapshots.set(task.id, snapshot);
+    }
+  }
+  const verified = plan?.verifiedCandidate;
+  const finalGate =
+    verified?.kind === 'live' &&
+    verified.repositoryRoot === input.verifiedRepositoryRoot &&
+    Boolean(verified.verifyCommand?.trim()) &&
+    /^[0-9a-f]{40,64}$/.test(verified.commit) &&
+    plan?.status === 'completed' &&
+    snapshots.size > 0 &&
+    snapshots.size === tasks.size
+      ? layout.nodes.findLast(node => node.kind === 'gate')
+      : undefined;
+  let nodes: TwinCheckpointNode[] = [];
+  if (tasks.size > 0) {
+    nodes = layout.nodes
+      .filter(node => node.kind !== 'start' && node.code !== 'CP-0')
+      .map(node => {
+        const task = node.taskId ? tasks.get(node.taskId) : undefined;
+        const snapshot = node.taskId ? snapshots.get(node.taskId) : undefined;
+        const gateVerified = node === finalGate;
+        const passed = Boolean(snapshot || gateVerified);
+        const status: TwinCheckpointStatus = passed
+          ? 'passed'
+          : task?.status === 'running' && plan?.status === 'running'
+            ? 'active'
+            : task?.status === 'failed'
+              ? 'failed'
+              : 'pending';
+        const title =
+          node.kind === 'checkpoint'
+            ? (isEn ? 'Checkpoint ' : '检查点 ') + node.code
+            : node.kind === 'gate'
+              ? (isEn ? 'Verification ' : '验证门禁 ') + node.code
+              : node.title;
+        const description =
+          node.kind === 'checkpoint'
+            ? isEn
+              ? 'Record the phase checkpoint after verification.'
+              : '记录阶段验收后的检查点。'
+            : node.kind === 'gate'
+              ? isEn
+                ? 'Confirm the checks for this phase.'
+                : '确认本阶段的验证结果。'
+              : node.kind === 'phase'
+                ? isEn
+                  ? 'Tasks grouped by their recorded execution wave.'
+                  : '按计划记录的波次分组。'
+                : node.description;
+        return {
+          ...node,
+          title,
+          description,
+          status,
+          acceptanceChecks:
+            node.kind === 'gate'
+              ? gateVerified && verified?.verifyCommand
+                ? [verified.verifyCommand]
+                : []
+              : node.kind === 'checkpoint'
+                ? []
+                : node.acceptanceChecks,
+          contextDigest: snapshot
+            ? task?.outputSummary || snapshot.id
+            : gateVerified
+              ? (verified?.verifyCommand ?? '')
+              : (task?.error ?? ''),
+          checkpointHash: snapshot
+            ? (task?.checkpointId ?? null)
+            : gateVerified
+              ? (verified?.commit ?? null)
+              : null,
+          confirmedBy: passed ? 'execution' : undefined,
+          contextBudgetPct: 0,
+          compactionReset: false,
+          updatedAt: snapshot?.createdAt ?? plan?.updatedAt ?? nowIso,
+          attempt: status === 'pending' ? 0 : 1,
+        };
+      });
+    nodes = recomputePhaseStatuses(nodes, plan?.updatedAt ?? nowIso, false);
+  }
+  const ids = new Set(nodes.map(node => node.id));
+  const counts = summarizeCheckpointCounts(nodes);
+  const next = nextProjectNode(nodes);
+  return {
+    ...layout,
+    source: 'project',
+    planId: plan?.id,
+    activeNodeId: next?.id ?? null,
+    totalCheckpoints: counts.total,
+    passedCheckpoints: counts.passed,
+    contextStabilityScore: 0,
+    executor: {
+      ...layout.executor,
+      status: next?.status === 'active' ? 'working' : 'idle',
+      contextBudgetPct: 0,
+      maxContextTokens: 0,
+      compactionCount: 0,
+    },
+    nodes,
+    edges: layout.edges.filter(
+      edge => ids.has(edge.source) && ids.has(edge.target),
+    ),
+  };
+}
+
+/** Preserve actions recorded by the old graph while rebuilding inferred progress. */
+export function restoreTwinActions(
+  graph: TwinWorkflowGraph,
+  saved: TwinWorkflowGraph,
+): TwinWorkflowGraph {
+  if (graph.source === 'demo') return {...saved, source: 'demo'};
+  const legacy = saved.source === undefined;
+  const samePlan = saved.planId === graph.planId;
+  const isManual = (node: TwinCheckpointNode) => {
+    if (node.confirmedBy === 'human') return true;
+    const id = node.ghostOfNodeId ?? node.id;
+    return (
+      legacy &&
+      isProgressNode(node) &&
+      (node.status === 'passed' || node.status === 'ghost') &&
+      Boolean(node.checkpointHash) &&
+      node.checkpointHash !== shortHash(`${id}:rev1`) &&
+      node.checkpointHash !== shortHash(id)
+    );
+  };
+  const known = new Map(saved.nodes.map(node => [node.id, node]));
+  const savedTasks = new Map(
+    saved.nodes.flatMap(node =>
+      node.taskId && node.status !== 'ghost'
+        ? [[node.taskId, node] as const]
+        : [],
+    ),
+  );
+  const nodeFingerprint = (node: TwinCheckpointNode) =>
+    [node.title, ...node.fileScope].join('\0');
+  const samePhase = (node: TwinCheckpointNode) => {
+    const index = node.code.match(/^(?:CP-|G)(\d+)$/)?.[1];
+    if (!index) return true;
+    const phaseId = `${graph.sessionId}:phase-${index}`;
+    const phaseTasks = (nodes: readonly TwinCheckpointNode[]) =>
+      nodes
+        .filter(task => task.parentPhaseId === phaseId)
+        .map(nodeFingerprint)
+        .join('\n');
+    return phaseTasks(saved.nodes) === phaseTasks(graph.nodes);
+  };
+  const matched = new Set<string>();
+  let live = graph.nodes.map(node => {
+    const before =
+      (samePlan && node.taskId ? savedTasks.get(node.taskId) : undefined) ??
+      known.get(node.id);
+    if (!before) return node;
+    if (node.kind === 'phase' && (samePlan || legacy)) {
+      return {...node, collapsed: before.collapsed};
+    }
+    if (
+      (!samePlan && !legacy) ||
+      (legacy && !samePhase(node)) ||
+      (node.kind === 'task' &&
+        (before.taskId
+          ? before.taskId !== node.taskId
+          : nodeFingerprint(before) !== nodeFingerprint(node)))
+    ) {
+      return node;
+    }
+    matched.add(before.id);
+    if (isManual(before)) {
+      return {
+        ...node,
+        status: 'passed' as const,
+        confirmedBy: 'human' as const,
+        checkpointHash: before.checkpointHash,
+        contextDigest: before.contextDigest,
+        attempt: before.attempt,
+        revision: before.revision,
+        updatedAt: before.updatedAt,
+      };
+    }
+    if (
+      before.revision > 1 &&
+      (before.status === 'active' || before.status === 'pending') &&
+      node.updatedAt <= before.updatedAt
+    ) {
+      return {
+        ...node,
+        status: 'pending' as const,
+        confirmedBy: undefined,
+        checkpointHash: null,
+        contextDigest: '',
+        revision: before.revision,
+        updatedAt: before.updatedAt,
+      };
+    }
+    return node;
+  });
+  const history = saved.nodes
+    .filter(
+      node =>
+        node.kind === 'restore' ||
+        (node.status === 'ghost' &&
+          (isManual(node) || node.confirmedBy === 'execution')) ||
+        (!matched.has(node.id) && isManual(node)),
+    )
+    .map(node => ({
+      ...node,
+      ...(graph.planId && isManual(node) && node.status !== 'ghost'
+        ? {
+            id: `${node.id}:manual-history`,
+            status: 'ghost' as const,
+            ghostOfNodeId: node.id,
+          }
+        : {}),
+      parentPhaseId: null,
+      confirmedBy: isManual(node) ? ('human' as const) : node.confirmedBy,
+      contextBudgetPct: 0,
+      compactionReset: false,
+    }));
+  live = recomputePhaseStatuses(live, graph.updatedAt, false);
+  const nodes = [...live, ...history];
+  const ids = new Set(nodes.map(node => node.id));
+  const counts = summarizeCheckpointCounts(nodes);
+  const next = nextProjectNode(live);
+  return {
+    ...graph,
+    activeNodeId: next?.id ?? null,
+    totalCheckpoints: counts.total,
+    passedCheckpoints: counts.passed,
+    executor: {
+      ...graph.executor,
+      status: next?.status === 'active' ? 'working' : 'idle',
+    },
+    revision: saved.revision,
+    nodes,
+    edges: [
+      ...graph.edges,
+      ...saved.edges.filter(
+        edge =>
+          (edge.kind === 'ghost_branch' || edge.kind === 'rollback') &&
+          ids.has(edge.source) &&
+          ids.has(edge.target),
+      ),
+    ],
+    rollbackHistory: saved.rollbackHistory,
+    updatedAt:
+      saved.updatedAt > graph.updatedAt ? saved.updatedAt : graph.updatedAt,
+  };
+}
+
+function isProgressNode(node: TwinCheckpointNode): boolean {
+  return (
+    node.kind === 'task' ||
+    node.kind === 'gate' ||
+    node.kind === 'checkpoint' ||
+    node.kind === 'decision' ||
+    node.kind === 'archive'
+  );
+}
+
+function isStepExecutable(node: TwinCheckpointNode): boolean {
+  return node.status !== 'ghost' && isProgressNode(node);
 }
 
 function recomputePhaseStatuses(
   nodes: TwinCheckpointNode[],
   nowIso: string,
+  withCheckpointHash = true,
 ): TwinCheckpointNode[] {
   return nodes.map(node => {
     if (node.kind !== 'phase' || node.status === 'ghost') {
@@ -824,9 +1115,10 @@ function recomputePhaseStatuses(
     return {
       ...node,
       status: nextStatus,
-      checkpointHash: allPassed
-        ? (node.checkpointHash ?? shortHash(`${node.id}:rev${node.revision}`))
-        : null,
+      checkpointHash:
+        allPassed && withCheckpointHash
+          ? (node.checkpointHash ?? shortHash(`${node.id}:rev${node.revision}`))
+          : null,
       updatedAt: nowIso,
     };
   });
@@ -844,6 +1136,7 @@ export function advanceTwinCheckpoint(
   },
 ): TwinWorkflowGraph {
   const nowIso = opts?.nowIso ?? new Date().toISOString();
+  const demo = graph.source === 'demo';
   const executable = graph.nodes.filter(isStepExecutable);
   const current =
     executable.find(n => n.id === graph.activeNodeId) ??
@@ -852,17 +1145,20 @@ export function advanceTwinCheckpoint(
     ) ??
     executable.find(n => n.status === 'pending');
 
-  if (!current) {
+  if (
+    !current ||
+    (!demo && (current.status === 'active' || current.status === 'passed'))
+  ) {
     return graph;
   }
 
   let nextBudget = graph.executor.contextBudgetPct;
   let nextCompactions = graph.executor.compactionCount;
 
-  if (current.compactionReset) {
+  if (demo && current.compactionReset) {
     nextBudget = 16;
     nextCompactions += 1;
-  } else {
+  } else if (demo) {
     nextBudget = Math.min(74, nextBudget + 8);
   }
 
@@ -880,21 +1176,28 @@ export function advanceTwinCheckpoint(
         ...node,
         status: 'passed',
         attempt: node.attempt + 1,
+        confirmedBy: demo ? undefined : 'human',
         checkpointHash: nextHash,
         contextBudgetPct: nextBudget,
         contextDigest:
           opts?.note?.trim() ||
-          (node.compactionReset
-            ? `Sealed ${node.code} (${nextHash}); compacted single-worker context to ${nextBudget}%.`
-            : `Completed ${node.code} (${nextHash}) by single worker; context ${nextBudget}%.`),
+          (!demo
+            ? 'Manually confirmed'
+            : node.compactionReset
+              ? `Sealed ${node.code} (${nextHash}); compacted single-worker context to ${nextBudget}%.`
+              : `Completed ${node.code} (${nextHash}) by single worker; context ${nextBudget}%.`),
         updatedAt: nowIso,
       };
     }
     if (nextStep && node.id === nextStep.id) {
       return {
         ...node,
-        status: node.kind === 'decision' ? 'awaiting_human' : 'active',
-        attempt: Math.max(1, node.attempt),
+        status: !demo
+          ? node.status
+          : node.kind === 'decision'
+            ? 'awaiting_human'
+            : 'active',
+        attempt: demo ? Math.max(1, node.attempt) : node.attempt,
         contextBudgetPct: nextBudget,
         updatedAt: nowIso,
       };
@@ -902,7 +1205,7 @@ export function advanceTwinCheckpoint(
     return node;
   });
 
-  updatedNodes = recomputePhaseStatuses(updatedNodes, nowIso);
+  updatedNodes = recomputePhaseStatuses(updatedNodes, nowIso, demo);
   const counts = summarizeCheckpointCounts(updatedNodes);
 
   return {
@@ -910,20 +1213,23 @@ export function advanceTwinCheckpoint(
     activeNodeId: nextStep?.id ?? null,
     totalCheckpoints: counts.total,
     passedCheckpoints: counts.passed,
-    contextStabilityScore: computeStabilityScore(
-      updatedNodes,
-      nextBudget,
-      graph.rollbackHistory.length,
-    ),
+    contextStabilityScore: demo
+      ? computeStabilityScore(
+          updatedNodes,
+          nextBudget,
+          graph.rollbackHistory.length,
+        )
+      : 0,
     executor: {
       ...graph.executor,
       contextBudgetPct: nextBudget,
       compactionCount: nextCompactions,
-      status: !nextStep
-        ? 'idle'
-        : nextStep.kind === 'decision'
-          ? 'awaiting_human'
-          : 'working',
+      status:
+        !demo || !nextStep
+          ? 'idle'
+          : nextStep.kind === 'decision'
+            ? 'awaiting_human'
+            : 'working',
     },
     nodes: updatedNodes,
     updatedAt: nowIso,
@@ -955,6 +1261,19 @@ export function rollbackTwinCheckpoint(
     throw new ForgeError(
       'VALIDATION_ERROR',
       `Cannot roll back directly to container/archive node "${target.code}". Choose a checkpoint, task, or gate node.`,
+      400,
+    );
+  }
+  const demo = graph.source === 'demo';
+  if (
+    !demo &&
+    (!target.confirmedBy ||
+      target.status !== 'passed' ||
+      !isProgressNode(target))
+  ) {
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'Choose a completed checkpoint with recorded evidence.',
       400,
     );
   }
@@ -1016,12 +1335,16 @@ export function rollbackTwinCheckpoint(
     fileScope: [],
     acceptanceChecks: [],
     inputContract: `Rollback from ${fromNodeId}`,
-    outputContract: `Clean single-worker state restored to ${target.code}`,
+    outputContract: demo
+      ? `Clean single-worker state restored to ${target.code}`
+      : `Checkpoint graph rewound to ${target.code}`,
     checkpointHash:
       target.checkpointHash ?? shortHash(`${restoreNodeId}:${nowIso}`),
     contextDigest: `Rewound to ${target.code} (rev ${nextRevision}): ${reason.trim() || 'checkpoint restore'}`,
-    contextBudgetPct: Math.min(24, Math.max(12, target.contextBudgetPct)),
-    compactionReset: true,
+    contextBudgetPct: demo
+      ? Math.min(24, Math.max(12, target.contextBudgetPct))
+      : 0,
+    compactionReset: demo,
     attempt: 1,
     revision: nextRevision,
     ghostOfNodeId: null,
@@ -1033,7 +1356,9 @@ export function rollbackTwinCheckpoint(
     .slice(targetIdx + 1)
     .find(n => isStepExecutable(n));
   const nextActiveId = nextExecutableAfterTarget?.id ?? target.id;
-  const restoredBudget = Math.min(24, Math.max(12, target.contextBudgetPct));
+  const restoredBudget = demo
+    ? Math.min(24, Math.max(12, target.contextBudgetPct))
+    : 0;
 
   let rebuiltNodes: TwinCheckpointNode[] = graph.nodes.map(node => {
     if (node.status === 'ghost') return node;
@@ -1049,20 +1374,22 @@ export function rollbackTwinCheckpoint(
       const isNextActive = node.id === nextActiveId;
       return {
         ...node,
-        status: isNextActive ? 'active' : 'pending',
+        status: demo && isNextActive ? 'active' : 'pending',
+        confirmedBy: undefined,
         checkpointHash: null,
         revision: nextRevision,
         contextBudgetPct: restoredBudget,
-        contextDigest: isNextActive
-          ? `Resumed from ${target.code} (rev ${nextRevision}) with clean compacted context.`
-          : `Reset by rollback to ${target.code}.`,
+        contextDigest:
+          demo && isNextActive
+            ? `Resumed from ${target.code} (rev ${nextRevision}) with clean compacted context.`
+            : `Reset by rollback to ${target.code}.`,
         updatedAt: nowIso,
       };
     }
     return node;
   });
 
-  rebuiltNodes = recomputePhaseStatuses(rebuiltNodes, nowIso);
+  rebuiltNodes = recomputePhaseStatuses(rebuiltNodes, nowIso, demo);
   rebuiltNodes = [...rebuiltNodes, restoreNode, ...ghostNodes];
 
   const rollbackEdge: TwinCheckpointEdge = {
@@ -1098,17 +1425,19 @@ export function rollbackTwinCheckpoint(
     activeNodeId: nextActiveId,
     totalCheckpoints: counts.total,
     passedCheckpoints: counts.passed,
-    contextStabilityScore: computeStabilityScore(
-      rebuiltNodes,
-      restoredBudget,
-      rollbackHistory.length,
-    ),
+    contextStabilityScore: demo
+      ? computeStabilityScore(
+          rebuiltNodes,
+          restoredBudget,
+          rollbackHistory.length,
+        )
+      : 0,
     revision: nextRevision,
     executor: {
       ...graph.executor,
       contextBudgetPct: restoredBudget,
-      compactionCount: graph.executor.compactionCount + 1,
-      status: 'working',
+      compactionCount: graph.executor.compactionCount + (demo ? 1 : 0),
+      status: demo ? 'working' : 'idle',
     },
     nodes: rebuiltNodes,
     edges: [...graph.edges, rollbackEdge, restoreTargetEdge, ...ghostEdges],

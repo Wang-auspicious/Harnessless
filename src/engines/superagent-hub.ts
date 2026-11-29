@@ -10,12 +10,15 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {
   advanceTwinCheckpoint,
   buildSingleExecutorTwinGraph,
+  restoreTwinActions,
   rollbackTwinCheckpoint,
   toggleTwinPhaseCollapsed,
 } from '../core/twin-checkpoint-engine.ts';
+import {ForgeError} from '../shared/errors.ts';
 import type {
   ParallelWorkflowSummary,
   ProactiveRuleRecord,
@@ -25,7 +28,10 @@ import type {
   TwinWorkflowGraph,
   WorkspaceMemoryItem,
 } from '../shared/twin-checkpoint-types.ts';
+import type {MasterSession} from '../shared/v4-types.ts';
+import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
+import {DEMO_WORKSPACES_DIR} from './workspace-project-summary.ts';
 
 function basenameShort(p: string): string {
   const parts = p.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -41,7 +47,7 @@ const DEFAULT_RULES_ZH: readonly ProactiveRuleRecord[] = [
     trustMode: 'observe',
     actionSummary: '扫描爆破半径与契约冲突，仅在存在高风险项时提醒人工确认',
     lastTriggeredAt: null,
-    hitCount24h: 3,
+    hitCount24h: 0,
   },
   {
     id: 'rule-ci-triage',
@@ -51,7 +57,7 @@ const DEFAULT_RULES_ZH: readonly ProactiveRuleRecord[] = [
     trustMode: 'auto',
     actionSummary: '自动读取失败日志并回滚至最近健康检查点，静默修复后复跑门禁',
     lastTriggeredAt: null,
-    hitCount24h: 2,
+    hitCount24h: 0,
   },
   {
     id: 'rule-spec-drift',
@@ -61,7 +67,7 @@ const DEFAULT_RULES_ZH: readonly ProactiveRuleRecord[] = [
     trustMode: 'observe',
     actionSummary: '拦截超出文件作用域的静默改动，生成单题决策卡等待拍板',
     lastTriggeredAt: null,
-    hitCount24h: 1,
+    hitCount24h: 0,
   },
   {
     id: 'rule-context-compact',
@@ -72,7 +78,7 @@ const DEFAULT_RULES_ZH: readonly ProactiveRuleRecord[] = [
     actionSummary:
       '在检查点边界自动固化摘要并重置单一 Worker 上下文，防止长程漂移',
     lastTriggeredAt: null,
-    hitCount24h: 5,
+    hitCount24h: 0,
   },
 ];
 
@@ -86,7 +92,7 @@ const DEFAULT_RULES_EN: readonly ProactiveRuleRecord[] = [
     actionSummary:
       'Analyze contract impact and surface a concise decision only when risk is high',
     lastTriggeredAt: null,
-    hitCount24h: 3,
+    hitCount24h: 0,
   },
   {
     id: 'rule-ci-triage',
@@ -97,7 +103,7 @@ const DEFAULT_RULES_EN: readonly ProactiveRuleRecord[] = [
     actionSummary:
       'Inspect logs, rewind single worker to last healthy checkpoint, fix and re-verify',
     lastTriggeredAt: null,
-    hitCount24h: 2,
+    hitCount24h: 0,
   },
   {
     id: 'rule-spec-drift',
@@ -108,7 +114,7 @@ const DEFAULT_RULES_EN: readonly ProactiveRuleRecord[] = [
     actionSummary:
       'Block silent edits outside frozen Spec fileScope and raise one structured question',
     lastTriggeredAt: null,
-    hitCount24h: 1,
+    hitCount24h: 0,
   },
   {
     id: 'rule-context-compact',
@@ -119,17 +125,21 @@ const DEFAULT_RULES_EN: readonly ProactiveRuleRecord[] = [
     actionSummary:
       'Seal checkpoint digest and compact single-worker working memory to prevent drift',
     lastTriggeredAt: null,
-    hitCount24h: 5,
+    hitCount24h: 0,
   },
 ];
 
 export class SuperAgentHub {
   private readonly db: DatabaseSync;
   private readonly master: MasterAgentEngine;
+  private readonly store: ForgeStore;
+  private readonly demoRoot: string;
 
-  constructor(db: DatabaseSync, master: MasterAgentEngine) {
-    this.db = db;
+  constructor(store: ForgeStore, master: MasterAgentEngine, dataDir: string) {
+    this.db = store.db;
+    this.store = store;
     this.master = master;
+    this.demoRoot = resolve(join(dataDir, DEMO_WORKSPACES_DIR));
     this.ensureTables();
   }
 
@@ -151,40 +161,99 @@ export class SuperAgentHub {
     `);
   }
 
-  getOrBuildTwinGraph(
+  private isDemo(session: MasterSession): boolean {
+    return (
+      Boolean(session.workspacePath) &&
+      relative(this.demoRoot, dirname(resolve(session.workspacePath))) === '' &&
+      /^sdlc-v4-demo-[0-9a-f]{6}$/.test(basenameShort(session.workspacePath))
+    );
+  }
+
+  listProjectSessions(includeDemo = false): MasterSession[] {
+    const repositories = new Map(
+      this.store.listRepositories().map(repo => [repo.id, repo]),
+    );
+    return this.master
+      .listSessions()
+      .filter(
+        session =>
+          Boolean(session.workspacePath) &&
+          repositories.get(session.repoId)?.hubId === session.hubId &&
+          (includeDemo || !this.isDemo(session)),
+      );
+  }
+
+  getTwinGraph(
     sessionId: string,
     language: 'en' | 'zh-CN' = 'zh-CN',
   ): TwinWorkflowGraph {
     const row = this.db
       .prepare('SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?')
       .get(sessionId) as {graph_json: string} | undefined;
-    if (row) {
-      try {
-        return JSON.parse(row.graph_json) as TwinWorkflowGraph;
-      } catch {
-        // Fall through to rebuild cleanly.
-      }
-    }
-
-    const detail = this.master.getSessionDetail(sessionId);
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const project =
+      Boolean(session.workspacePath) &&
+      this.store.getRepository(session.repoId)?.hubId === session.hubId;
+    const source = project && this.isDemo(session) ? 'demo' : 'project';
+    const activePlan =
+      project && session.activePlanId
+        ? this.store.v4.getTaskPlan(session.activePlanId)
+        : null;
+    const plan = project
+      ? activePlan?.sessionId === sessionId
+        ? activePlan
+        : this.store.v4.getLatestTaskPlanForSession(sessionId)
+      : null;
+    const candidateRoot = plan?.verifiedCandidate?.repositoryRoot;
+    const fromCandidate =
+      candidateRoot && isAbsolute(candidateRoot)
+        ? relative(candidateRoot, session.workspacePath)
+        : null;
+    const verifiedRepositoryRoot =
+      fromCandidate !== null &&
+      !isAbsolute(fromCandidate) &&
+      fromCandidate !== '..' &&
+      !fromCandidate.startsWith(`..${sep}`)
+        ? candidateRoot
+        : undefined;
     const coordinator = this.master.gateway
       .listAgents()
       .find(a => a.id === 'agent-coordinator');
     const graph = buildSingleExecutorTwinGraph({
       sessionId,
-      title: detail.session.title,
-      specIR: detail.specIR,
-      plan: detail.activePlan,
+      title: session.title,
+      specIR: source === 'demo' ? this.store.v4.getSpecIR(sessionId) : null,
+      plan,
+      source,
+      verifiedRepositoryRoot,
+      snapshots:
+        plan && source === 'project'
+          ? this.store.v4.listTurnDiffSnapshots(sessionId)
+          : [],
+      nowIso: plan?.updatedAt ?? session.updatedAt,
       executorKernel: coordinator?.harnessId ?? 'pi',
       executorModelLabel:
         coordinator?.resolvedModelLabel || 'Single Persistent Worker',
       language,
     });
-    this.saveTwinGraph(graph);
+    if (row && project) {
+      try {
+        const saved = JSON.parse(row.graph_json) as TwinWorkflowGraph;
+        if (
+          Array.isArray(saved.nodes) &&
+          Array.isArray(saved.edges) &&
+          Array.isArray(saved.rollbackHistory)
+        ) {
+          return restoreTwinActions(graph, saved);
+        }
+      } catch {
+        // A damaged cache cannot override persisted execution evidence.
+      }
+    }
     return graph;
   }
 
-  saveTwinGraph(graph: TwinWorkflowGraph): void {
+  private saveTwinGraph(graph: TwinWorkflowGraph): void {
     this.db
       .prepare(
         `INSERT INTO v4_twin_graphs (session_id, graph_json, updated_at)
@@ -200,8 +269,15 @@ export class SuperAgentHub {
     sessionId: string,
     opts?: {readonly note?: string; readonly language?: 'en' | 'zh-CN'},
   ): TwinWorkflowGraph {
-    const current = this.getOrBuildTwinGraph(sessionId, opts?.language);
+    const current = this.getTwinGraph(sessionId, opts?.language);
     const next = advanceTwinCheckpoint(current, {note: opts?.note});
+    if (current === next && current.source === 'project') {
+      throw new ForgeError(
+        'CONFLICT',
+        'No checkpoint is ready for manual confirmation.',
+        409,
+      );
+    }
     this.saveTwinGraph(next);
     return next;
   }
@@ -212,7 +288,7 @@ export class SuperAgentHub {
     reason: string,
     language: 'en' | 'zh-CN' = 'zh-CN',
   ): TwinWorkflowGraph {
-    const current = this.getOrBuildTwinGraph(sessionId, language);
+    const current = this.getTwinGraph(sessionId, language);
     const rewound = rollbackTwinCheckpoint(current, targetNodeId, reason);
     this.saveTwinGraph(rewound);
     return rewound;
@@ -223,7 +299,12 @@ export class SuperAgentHub {
     phaseId: string,
     language: 'en' | 'zh-CN' = 'zh-CN',
   ): TwinWorkflowGraph {
-    const current = this.getOrBuildTwinGraph(sessionId, language);
+    const current = this.getTwinGraph(sessionId, language);
+    if (
+      !current.nodes.some(node => node.id === phaseId && node.kind === 'phase')
+    ) {
+      throw new ForgeError('NOT_FOUND', 'Checkpoint phase not found.', 404);
+    }
     const next = toggleTwinPhaseCollapsed(current, phaseId);
     this.saveTwinGraph(next);
     return next;
@@ -251,7 +332,7 @@ export class SuperAgentHub {
       return {
         ...rule,
         trustMode: ov.trust_mode,
-        hitCount24h: ov.hit_count_24h,
+        hitCount24h: ov.last_triggered_at ? ov.hit_count_24h : 0,
         lastTriggeredAt: ov.last_triggered_at,
       };
     });
@@ -287,7 +368,9 @@ export class SuperAgentHub {
     if (existing.length === 0) {
       await this.master.createDemoRun({mode: 'team', language});
     }
-    const currentCount = this.master.listSessions().length;
+    const currentCount = this.listProjectSessions(true).filter(session =>
+      this.isDemo(session),
+    ).length;
     const seedSpecs = [
       {
         title: isEn
@@ -348,7 +431,7 @@ export class SuperAgentHub {
         seed.threads,
         {isEn, allowCli: false},
       );
-      this.getOrBuildTwinGraph(detail.session.id, language);
+      this.saveTwinGraph(this.getTwinGraph(detail.session.id, language));
       needed -= 1;
     }
 
@@ -357,7 +440,7 @@ export class SuperAgentHub {
 
   getOverview(language: 'en' | 'zh-CN' = 'zh-CN'): SuperAgentOverviewPayload {
     const isEn = language === 'en';
-    const sessions = this.master.listSessions();
+    const sessions = this.listProjectSessions(true);
     const needsYou: SuperAgentAttentionItem[] = [];
     const workflows: ParallelWorkflowSummary[] = [];
     const memoryItems: WorkspaceMemoryItem[] = [];
@@ -367,13 +450,16 @@ export class SuperAgentHub {
     let totalRollbacks = 0;
 
     for (const session of sessions) {
-      const twin = this.getOrBuildTwinGraph(session.id, language);
+      const twin = this.getTwinGraph(session.id, language);
+      const workflowTitle =
+        twin.source === 'demo'
+          ? `${isEn ? 'Demo' : '演示'} · ${session.title}`
+          : session.title;
       const swarm = this.master.swarm.getSnapshot(session.id);
       const approvals = this.master.commands.registry.listApprovals(
         session.id,
         'pending',
       );
-      const detail = this.master.getSessionDetail(session.id);
 
       let sessionNeeds = 0;
 
@@ -383,7 +469,7 @@ export class SuperAgentHub {
           needsYou.push({
             id: `att:thread:${th.threadId}`,
             sessionId: session.id,
-            workflowTitle: session.title,
+            workflowTitle,
             threadId: th.threadId,
             stage: 'person_answer',
             impact: 'one_way_door',
@@ -418,7 +504,7 @@ export class SuperAgentHub {
         needsYou.push({
           id: `att:approval:${appr.approvalId}`,
           sessionId: session.id,
-          workflowTitle: session.title,
+          workflowTitle,
           approvalId: appr.approvalId,
           stage: 'person_answer',
           impact: 'one_way_door',
@@ -446,13 +532,13 @@ export class SuperAgentHub {
         });
       }
 
-      for (const node of twin.nodes) {
+      for (const node of twin.source === 'demo' ? twin.nodes : []) {
         if (node.status === 'awaiting_human' || node.status === 'failed') {
           sessionNeeds += 1;
           needsYou.push({
             id: `att:twin:${session.id}:${node.id}`,
             sessionId: session.id,
-            workflowTitle: session.title,
+            workflowTitle,
             nodeId: node.id,
             stage:
               node.status === 'failed' ? 'person_blocked' : 'person_review',
@@ -486,9 +572,11 @@ export class SuperAgentHub {
         }
       }
 
-      totalSubThreads += swarm.threads.length;
-      totalPassedCheckpoints += twin.passedCheckpoints;
-      totalRollbacks += twin.rollbackHistory.length;
+      if (twin.source === 'project') {
+        totalSubThreads += swarm.threads.length;
+        totalPassedCheckpoints += twin.passedCheckpoints;
+        totalRollbacks += twin.rollbackHistory.length;
+      }
 
       workflows.push({
         sessionId: session.id,
@@ -511,9 +599,11 @@ export class SuperAgentHub {
           summary: th.summary,
         })),
         updatedAt: session.updatedAt,
+        source: twin.source,
       });
 
       // Promote key checkpoints, rollbacks & consensus decisions into Workspace Memory
+      if (twin.source === 'demo') continue;
       for (const rb of twin.rollbackHistory.slice(-2)) {
         memoryItems.push({
           id: `mem:rb:${rb.id}`,
@@ -545,7 +635,9 @@ export class SuperAgentHub {
         });
       }
 
-      for (const entry of detail.consensusLog.slice(-2)) {
+      for (const entry of this.store.v4
+        .listConsensusLog(session.id)
+        .slice(-2)) {
         let summaryText = entry.payloadJson.slice(0, 140);
         try {
           const parsed = JSON.parse(entry.payloadJson) as Record<
@@ -581,6 +673,9 @@ export class SuperAgentHub {
     const sortedMemory = memoryItems
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 24);
+    const projects = workflows.filter(
+      workflow => workflow.source === 'project',
+    );
 
     return {
       needsYou,
@@ -588,12 +683,17 @@ export class SuperAgentHub {
       memoryItems: sortedMemory,
       proactiveRules: this.listProactiveRules(language),
       stats24h: {
-        activeWorkflows: workflows.length,
+        activeWorkflows: projects.filter(
+          workflow => workflow.stage !== 'delivered',
+        ).length,
         activeSubThreads: totalSubThreads,
         checkpointsPassed: totalPassedCheckpoints,
         rollbacks: totalRollbacks,
-        healthyExecutors: workflows.length,
-        totalNeedsYou: needsYou.length,
+        healthyExecutors: 0,
+        totalNeedsYou: projects.reduce(
+          (count, workflow) => count + workflow.needsYouCount,
+          0,
+        ),
       },
       generatedAt: new Date().toISOString(),
     };

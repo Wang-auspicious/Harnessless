@@ -7,6 +7,7 @@ import type {
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import {
   resolveSourceTab,
@@ -29,6 +30,7 @@ export interface ThreadDrawerTabProps {
     nextStatus: 'open' | 'resolved',
   ) => Promise<void>;
   readonly onReact: (postId: string, emoji: string) => Promise<void>;
+  readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onOpenTab: (
     tab: WorkspaceTabId,
     extra?: {readonly blockId?: string},
@@ -46,6 +48,7 @@ export function ThreadDrawerTab({
   onReplyThread,
   onToggleResolve,
   onReact,
+  onRecoverWorkspaceQuery,
   onOpenTab,
 }: ThreadDrawerTabProps): ReactElement {
   const [replyText, setReplyText] = useState('');
@@ -101,6 +104,7 @@ export function ThreadDrawerTab({
     return (
       <div
         key={entry.id}
+        data-testid={`collab-post-${entry.id}`}
         className="sd-feed-row"
         style={{
           paddingInline: 14,
@@ -134,6 +138,12 @@ export function ThreadDrawerTab({
             <span className="sd-msg-time">{timeStr}</span>
           </div>
 
+          <HistoricalQueryAction
+            post={entry}
+            language={language}
+            busy={busy}
+            onRecover={onRecoverWorkspaceQuery}
+          />
           {traceAtts.map(att => (
             <SlackToolTrace
               key={att.id}

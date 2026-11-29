@@ -13,6 +13,7 @@ import type {
   EngineeringTaskStatus,
   VendorBrandId,
 } from '../../../../src/shared/workspace-suite-types.ts';
+import {useInlineCreateForm} from './use-inline-create-form.ts';
 import {
   createTask,
   deleteTask,
@@ -109,7 +110,7 @@ export function EngineeringTasksView({
   const [statusFilter, setStatusFilter] = useState<
     'all' | EngineeringTaskStatus
   >('all');
-  const [showCreate, setShowCreate] = useState(false);
+  const createForm = useInlineCreateForm();
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newPriority, setNewPriority] =
@@ -163,20 +164,24 @@ export function EngineeringTasksView({
   const handleCreate = async (): Promise<void> => {
     const clean = newTitle.trim();
     if (!clean) return;
-    const assignee = VENDOR_ASSIGNEES.find(v => v.vendor === newVendor)!;
-    const res = await createTask({
-      title: clean,
-      description: newDesc.trim(),
-      priority: newPriority,
-      assigneeVendor: assignee.vendor,
-      assigneeName: assignee.name,
-      status: 'open',
-      dueLabel: 'Today',
+    await createForm.submit(async () => {
+      const assignee = VENDOR_ASSIGNEES.find(v => v.vendor === newVendor)!;
+      const res = await createTask({
+        title: clean,
+        description: newDesc.trim(),
+        priority: newPriority,
+        assigneeVendor: assignee.vendor,
+        assigneeName: assignee.name,
+        status: 'open',
+        dueLabel: 'Today',
+      });
+      setTasks(prev => [
+        res.task,
+        ...prev.filter(task => task.id !== res.task.id),
+      ]);
+      setNewTitle('');
+      setNewDesc('');
     });
-    setTasks(prev => [res.task, ...prev]);
-    setNewTitle('');
-    setNewDesc('');
-    setShowCreate(false);
   };
 
   const handleStatusChange = async (
@@ -592,7 +597,10 @@ export function EngineeringTasksView({
             type="button"
             className="cds-btn is-sm is-primary"
             data-testid="tasks-new-btn"
-            onClick={() => setShowCreate(v => !v)}
+            ref={createForm.triggerRef}
+            aria-expanded={createForm.open}
+            disabled={createForm.pending}
+            onClick={createForm.toggle}
           >
             + {t(language, '新建任务', 'New Task')}
           </button>
@@ -622,8 +630,16 @@ export function EngineeringTasksView({
         </div>
       </div>
 
-      {showCreate ? (
-        <div
+      {createForm.open ? (
+        <form
+          data-testid="tasks-create-form"
+          onSubmit={event => {
+            event.preventDefault();
+            void handleCreate();
+          }}
+          onKeyDown={createForm.onKeyDown}
+          onCompositionStart={createForm.onCompositionStart}
+          onCompositionEnd={createForm.onCompositionEnd}
           style={{
             padding: '12px 20px',
             borderBottom: '1px solid var(--cds-hairline)',
@@ -635,6 +651,7 @@ export function EngineeringTasksView({
           }}
         >
           <input
+            ref={createForm.titleRef}
             type="text"
             className="suite-input"
             placeholder={t(language, '任务标题…', 'Task title…')}
@@ -680,19 +697,20 @@ export function EngineeringTasksView({
           <button
             type="button"
             className="cds-btn is-sm"
-            onClick={() => setShowCreate(false)}
+            disabled={createForm.pending}
+            onClick={createForm.cancel}
           >
             {t(language, '取消', 'Cancel')}
           </button>
           <button
-            type="button"
+            type="submit"
             className="cds-btn is-sm is-primary"
-            disabled={!newTitle.trim()}
-            onClick={() => void handleCreate()}
+            disabled={!newTitle.trim() || createForm.pending}
           >
             {t(language, '创建任务', 'Create')}
           </button>
-        </div>
+          {createForm.error ? <div role="alert">{createForm.error}</div> : null}
+        </form>
       ) : null}
 
       <div className="suite-body">

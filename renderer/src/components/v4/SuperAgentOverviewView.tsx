@@ -63,7 +63,8 @@ export function SuperAgentOverviewView({
             </p>
           </div>
           <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-            {workflows.length < 3 ? (
+            {workflows.filter(workflow => workflow.source === 'demo').length <
+            3 ? (
               <button
                 type="button"
                 className="cds-btn is-sm is-primary"
@@ -279,7 +280,13 @@ export function SuperAgentOverviewView({
                             marginTop: 2,
                           }}
                         >
-                          1 Worker · {wf.executorLabel}
+                          {wf.source === 'demo'
+                            ? t(
+                                language,
+                                `演示 · ${wf.executorLabel}`,
+                                `Demo · ${wf.executorLabel}`,
+                              )
+                            : wf.workspaceLabel}
                         </div>
                       </div>
                       {wf.needsYouCount > 0 ? (
@@ -294,7 +301,7 @@ export function SuperAgentOverviewView({
                             fontWeight: 540,
                           }}
                         >
-                          {t(language, '静默健康', 'Healthy')}
+                          {t(language, '暂无待确认事项', 'No open decisions')}
                         </span>
                       )}
                     </div>
@@ -316,13 +323,16 @@ export function SuperAgentOverviewView({
                       }}
                     >
                       <span>
-                        {wf.passedCheckpoints}/{wf.totalCheckpoints}{' '}
-                        {t(language, '检查点', 'checkpoints')}
+                        {wf.totalCheckpoints > 0
+                          ? `${wf.passedCheckpoints}/${wf.totalCheckpoints} ${t(language, '检查点', 'checkpoints')}`
+                          : t(language, '待拆解', 'No plan')}
                       </span>
-                      <span>
-                        {t(language, '稳定度', 'Stability')}{' '}
-                        {wf.contextStabilityScore}%
-                      </span>
+                      {wf.source === 'demo' ? (
+                        <span>
+                          {t(language, '稳定度', 'Stability')}{' '}
+                          {wf.contextStabilityScore}%
+                        </span>
+                      ) : null}
                     </div>
 
                     {wf.threads.length > 0 ? (

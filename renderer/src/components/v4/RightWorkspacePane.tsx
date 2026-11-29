@@ -95,6 +95,7 @@ export interface RightWorkspacePaneProps {
     nextStatus: 'open' | 'resolved',
   ) => Promise<void>;
   readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
+  readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onSaveMockupHtml: (
     postId: string,
     attachmentId: string,
@@ -177,6 +178,7 @@ export function RightWorkspacePane({
   onReplyThread,
   onToggleResolveThread,
   onReactPost,
+  onRecoverWorkspaceQuery,
   onSaveMockupHtml,
   onSelectPollOption,
   onDecompose,
@@ -407,6 +409,7 @@ export function RightWorkspacePane({
               onReplyThread={onReplyThread}
               onToggleResolve={onToggleResolveThread}
               onReact={onReactPost}
+              onRecoverWorkspaceQuery={onRecoverWorkspaceQuery}
               onOpenTab={onSelectTab}
             />
           ) : null}
