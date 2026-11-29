@@ -42,6 +42,12 @@ import type {
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
+import {
+  describeWorkspaceProjects,
+  isWorkspaceProjectsCommand,
+  isWorkspaceProjectQuery,
+  WORKSPACE_PROJECT_SUMMARY_SOURCE,
+} from './workspace-project-summary.ts';
 
 interface SqlRow {
   [key: string]: unknown;
@@ -771,15 +777,18 @@ function extractUiContracts(
 export class RequirementsCollabEngine {
   private readonly store: ForgeStore;
   private readonly gateway: ModelGatewayEngine;
+  private readonly dataDir: string;
   private readonly publish: (event: V4SseEvent) => void;
 
   constructor(options: {
     readonly store: ForgeStore;
     readonly gateway: ModelGatewayEngine;
+    readonly dataDir: string;
     readonly publish: (event: V4SseEvent) => void;
   }) {
     this.store = options.store;
     this.gateway = options.gateway;
+    this.dataDir = options.dataDir;
     this.publish = options.publish;
   }
 
@@ -2396,6 +2405,26 @@ export class RequirementsCollabEngine {
       attachments: input.attachments ?? [],
     });
 
+    if (!input.attachments?.length && isWorkspaceProjectQuery(trimmed)) {
+      const command = isWorkspaceProjectsCommand(trimmed);
+      const language = input.language ??
+        (command ? (isEn ? 'en' : 'zh-CN') : /[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en');
+      this.insertPost({
+        sessionId,
+        channelId,
+        parentPostId: input.parentPostId,
+        authorId: 'agent-coordinator',
+        authorName: language === 'en' ? 'Lead Orchestrator' : '统筹协调官',
+        authorKind: 'agent',
+        authorAvatar: 'master',
+        authorColor: '#141413',
+        modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+        content: describeWorkspaceProjects(this.store, this.dataDir, language),
+        mentions: [],
+      });
+      return {post: humanPost, triggeredCommand: command ? 'projects' : null, spawnedCount: 0};
+    }
+
     const cmdMatch = /^\/([a-zA-Z_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
     if (cmdMatch) {
       const cmd = cmdMatch[1]!.toLowerCase();
@@ -2450,7 +2479,7 @@ export class RequirementsCollabEngine {
       this.enqueueUnread({
         sessionId,
         channelId,
-        postId: input.parentPostId ?? humanPost.id,
+        postId: humanPost.id,
         targetAgentId: target.id,
         targetAgentName: isEn
           ? (AGENT_EN_LABELS[target.id] ?? target.displayName)
@@ -2462,7 +2491,7 @@ export class RequirementsCollabEngine {
 
     const processed = await this.drainUnreadQueue(
       sessionId,
-      trimmed,
+      humanPost.id,
       isEn,
       input.allowCli,
     );
@@ -2837,14 +2866,34 @@ export class RequirementsCollabEngine {
 
   async drainUnreadQueue(
     sessionId: string,
-    contextPrompt?: string,
+    sourcePostId?: string,
     explicitIsEn?: boolean,
     allowCli?: boolean,
   ): Promise<number> {
     const isEn = explicitIsEn ?? this.isSessionEnglish(sessionId);
-    const queued = this.listUnreadQueue(sessionId).filter(
-      q => q.status === 'queued',
-    );
+    const queued = this.db
+      .prepare(
+        `SELECT q.id, q.channel_id, q.post_id, q.target_agent_id, q.summary,
+                p.parent_post_id, p.content
+         FROM v4_collab_unread_queue q
+         LEFT JOIN v4_collab_posts p ON p.id = q.post_id AND p.session_id = q.session_id
+         WHERE q.session_id = ? AND q.status = 'queued' AND (? IS NULL OR q.post_id = ?)
+         ORDER BY q.created_at ASC, q.rowid ASC LIMIT ?`,
+      )
+      .all(
+        sessionId,
+        sourcePostId ?? null,
+        sourcePostId ?? null,
+        sourcePostId ? -1 : 4,
+      )
+      .map(row => ({
+        id: str(row, 'id'),
+        channelId: str(row, 'channel_id'),
+        postId: str(row, 'post_id'),
+        targetAgentId: str(row, 'target_agent_id'),
+        parentPostId: nullableStr(row, 'parent_post_id'),
+        content: str(row, 'content') || str(row, 'summary'),
+      }));
     if (queued.length === 0) return 0;
 
     let count = 0;
@@ -2855,26 +2904,45 @@ export class RequirementsCollabEngine {
         : process.cwd();
     const doc = this.getCollabDoc(sessionId);
 
-    for (const item of queued.slice(0, 4)) {
-      this.db
+    for (const item of queued) {
+      const agent = this.resolveAgent(item.targetAgentId);
+      if (!agent) continue;
+      const claim = this.db
         .prepare(
-          "UPDATE v4_collab_unread_queue SET status = 'processing' WHERE id = ?",
+          "UPDATE v4_collab_unread_queue SET status = 'processing' WHERE id = ? AND status = 'queued'",
         )
         .run(item.id);
-
-      const agent =
-        this.resolveAgent(item.targetAgentId) ?? this.gateway.listAgents()[0];
-      if (!agent) continue;
+      if (!claim.changes) continue;
 
       const agentName = isEn
         ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
         : agent.displayName;
-      const userTopic = contextPrompt || item.summary;
+      const userTopic = item.content;
 
-      // Include recent channel turns so live agents retain conversational context
-      const recentPosts = this.listPosts(sessionId, item.channelId)
-        .filter(p => p.id !== item.postId && !p.parentPostId)
-        .slice(-6);
+      // Anchor history to the triggering post, including on a later retry.
+      const recentPosts = this.db
+        .prepare(
+          `SELECT author_kind, author_name, content FROM v4_collab_posts
+         WHERE session_id = ? AND channel_id = ?
+           AND rowid < (SELECT rowid FROM v4_collab_posts WHERE id = ?)
+           AND (parent_post_id IS ? OR id = ?)
+           AND model_label <> ?
+         ORDER BY rowid DESC LIMIT 6`,
+        )
+        .all(
+          sessionId,
+          item.channelId,
+          item.postId,
+          item.parentPostId,
+          item.parentPostId,
+          WORKSPACE_PROJECT_SUMMARY_SOURCE,
+        )
+        .reverse()
+        .map(row => ({
+          authorKind: str(row, 'author_kind'),
+          authorName: str(row, 'author_name'),
+          content: str(row, 'content'),
+        }));
       const historyBlock =
         recentPosts.length > 0
           ? recentPosts
@@ -2903,251 +2971,286 @@ export class RequirementsCollabEngine {
         ? `You are the Master Software Engineering Agent inside Harnessless. Working directory: ${workspaceCwd}. Execute the user's request directly and accurately. Use your real tools (read, bash, edit, write) whenever the task involves inspecting files, writing or editing code, running tests, or checking git status. Be concise, direct, and honest about what you actually ran and verified.`
         : `你是 Harnessless 的主控软件工程智能体，当前工作目录：${workspaceCwd}。请直接、准确地完成用户的请求。当任务涉及查看文件、修改或新建代码、运行测试或排查问题时，直接调用真实工具（read、bash、edit、write）执行并核验结果，回答简洁务实，绝不编造未执行的内容。`;
 
-      const inv = await this.gateway.invokeAgentModel({
-        agentId: agent.id,
-        systemPrompt: isCoordinatorLive
-          ? coordinatorSystemPrompt
-          : agent.systemPrompt,
-        userPrompt: promptText,
-        cwd: workspaceCwd,
-        enableTools: true,
-        thinkingLevel: 'low',
-        allowCli,
-      });
+      const inv = await this.gateway
+        .invokeAgentModel({
+          agentId: agent.id,
+          systemPrompt: isCoordinatorLive
+            ? coordinatorSystemPrompt
+            : agent.systemPrompt,
+          userPrompt: promptText,
+          cwd: workspaceCwd,
+          enableTools: true,
+          thinkingLevel: 'low',
+          allowCli,
+        })
+        .catch(() => ({
+          mode: 'local-deterministic' as const,
+          modelLabel: agent.resolvedModelLabel,
+          text: null,
+          error: isEn ? 'Model request failed' : '模型调用失败',
+          toolTraces: undefined,
+        }));
 
       const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';
-      let replyContent = inv.text;
-      const attachments: PostAttachment[] = [];
-
-      if (inv.toolTraces && inv.toolTraces.length > 0) {
-        attachments.push({
-          id: `att-trace-${randomUUID().slice(0, 6)}`,
-          kind: 'tool_trace',
-          title: isEn
-            ? `Ran ${inv.toolTraces.length} ${inv.toolTraces.length === 1 ? 'tool' : 'tools'}`
-            : `已执行 ${inv.toolTraces.length} 个工具调用`,
-          traceMode: 'compact',
-          traceStatus: 'done',
-          traceSteps: inv.toolTraces.map((tr, idx) => ({
-            id: `st-live-${idx}-${randomUUID().slice(0, 4)}`,
-            label: `${tr.toolName}${tr.ok ? '' : ' (error)'}`,
-            kind: tr.toolName === 'read' ? 'search' : 'tool',
-            detail: tr.summary,
-          })),
-        });
-      }
-
-      if (isCoordinatorLive) {
-        replyContent =
-          replyContent ||
-          (isEn
-            ? `No live model response (${inv.error ?? 'configure a local CLI such as pi or an API key'}).`
-            : `当前未能收到实时模型响应（${inv.error ?? '请检查本机 pi / codex 等 CLI 或 API 配置'}）。`);
-      } else if (agent.handle === 'pm') {
-        const currentOverview =
-          doc.blocks.find(b => b.sectionKey === 'overview')?.markdown ?? '';
-        const updatedOverview = `${currentOverview.split('\n')[0]}\n- **${isEn ? 'Latest Alignment' : '最新需求共识'}**：${userTopic}`;
-        this.updateDocBlock(sessionId, 'blk-overview', {
-          markdown: updatedOverview,
-          authorId: agent.id,
-          authorName: agentName,
-          authorKind: 'agent',
-          authorColor: agent.accentColor,
-          modelLabel: inv.modelLabel,
-        });
-        replyContent =
-          replyContent ||
-          (isEn
-            ? 'Captured in Section 1 (Context & Problem Statement). @architect please check module boundaries and data consistency — shall we lock the direction below?'
-            : '收到并已记录到 PRD《1. 背景与核心问题》。@architect 请结合此需求评估模块边界与数据一致性；我们是否在首期就确定以下关键分叉？');
-        attachments.push({
-          id: `att-poll-${randomUUID().slice(0, 6)}`,
-          kind: 'decision_poll',
-          title: isEn ? 'Confirm Core Direction' : '需求关键分叉确认',
-          subtitle: isEn
-            ? 'Selected option writes directly into Section 2 (Goals & Non-Goals)'
-            : '选择后将自动写入 PRD《2. 业务目标与非目标》',
-          blockId: 'blk-goals',
-          pollOptions: [
-            {
-              id: 'opt-modular',
-              label: isEn
-                ? 'End-to-end Design Doc + Spec IR + Isolated Review loop (Recommended)'
-                : '优先保证核心闭环与可观测协同（推荐）',
-              description: isEn
-                ? 'Verify co-editing, Spec IR compilation, and independent cross-audit before expanding modules.'
-                : '先跑通 PRD 共编、Spec 转换与独立审校闭环，再按模块扩展。',
-              votes: 1,
-              recommended: true,
-            },
-            {
-              id: 'opt-minimal',
-              label: isEn ? 'Minimal happy-path prototype' : '极简原型验证',
-              description: isEn
-                ? 'Defer multi-role permission gates and schedules to validate the core flow first.'
-                : '暂缓多角色权限与定时触发，只验证主路径。',
-              votes: 0,
-            },
-          ],
-        });
-      } else if (agent.handle === 'architect') {
-        const archMd = isEn
-          ? `### Technical Boundaries (Re: ${userTopic.slice(0, 48)})\n- Dual-store event stream + relational Design Doc revisions for deterministic audit trails.\n- All state-changing endpoints enforce idempotency and isolated Git worktree sandboxes.`
-          : `### 技术边界（回应：${userTopic.slice(0, 48)}）\n- 采用事件流 + 关系型文档版本双存储，确保讨论线程与 PRD 段落修改毫秒级审计。\n- 关键接口遵循幂等提交与工作区沙箱隔离原则。`;
-        this.updateDocBlock(sessionId, 'blk-architecture', {
-          markdown: archMd,
-          authorId: agent.id,
-          authorName: agentName,
-          authorKind: 'agent',
-          authorColor: agent.accentColor,
-          modelLabel: inv.modelLabel,
-        });
-        replyContent =
-          replyContent ||
-          (isEn
-            ? 'Assessed boundaries and updated Section 5 (System Architecture & Alternatives). Recommend separating validation rules from route handlers.'
-            : '已评估技术边界并更新 PRD《5. 系统架构与数据流》。建议把规则校验与服务路由拆分为独立模块，避免单文件耦合。');
-        attachments.push({
-          id: `att-prd-${randomUUID().slice(0, 6)}`,
-          kind: 'prd_card',
-          title: isEn
-            ? 'Updated Design Doc · System Architecture'
-            : '已更新 PRD · 系统架构与数据流',
-          subtitle: isEn
-            ? `${agentName} just edited · Click to inspect revision diff`
-            : `${agent.displayName} 刚刚编辑 · 点击右侧查看差异`,
-          blockId: 'blk-architecture',
-          markdownContent: archMd,
-        });
-      } else if (agent.handle === 'designer') {
-        replyContent =
-          replyContent ||
-          (isEn
-            ? 'Prepared an interactive side-by-side layout prototype with live editable HTML source:'
-            : '已为你生成可交互界面方案对比原型，可直接切换状态体验或编辑源码：');
-        attachments.push({
-          id: `att-mock-${randomUUID().slice(0, 6)}`,
-          kind: 'html_mockup',
-          title: isEn
-            ? `UI Proposal · ${userTopic.slice(0, 24)}`
-            : `交互原型建议 · ${userTopic.slice(0, 24)}`,
-          subtitle: isEn
-            ? 'Generated by UI Prototyper · Editable live'
-            : '交互原型师生成 · 可直接编辑',
-          htmlContent: buildInteractiveComparisonHtml(
-            userTopic.slice(0, 32),
-            isEn,
-          ),
-        });
-      } else {
-        replyContent =
-          replyContent ||
-          (isEn
-            ? 'Reviewed criteria: recommend adding negative-path failure and rollback checks to Section 7 before locking the plan.'
-            : '已完成审视：建议重点补充极端并发与错误回滚的验收用例到 PRD 第 7 节。');
-      }
-
-      // Check if trigger post itself is inside a thread or top-level in the channel
-      const parentRow = this.db
-        .prepare('SELECT parent_post_id FROM v4_collab_posts WHERE id = ?')
-        .get(item.postId) as SqlRow | undefined;
-      const isInsideThread =
-        parentRow !== undefined &&
-        nullableStr(parentRow, 'parent_post_id') !== null;
-
-      // Keep synthetic tool_trace only for deterministic offline thread replies when no live tool traces ran
-      if (isInsideThread && !isLiveResponse && attachments.length === 0) {
-        const touchedBlockId =
-          agent.handle === 'pm'
-            ? 'blk-overview'
-            : agent.handle === 'architect'
-              ? 'blk-architecture'
-              : 'blk-acceptance';
-        attachments.unshift({
-          id: `att-trace-${randomUUID().slice(0, 6)}`,
-          kind: 'tool_trace',
-          title: isEn ? 'Ran 2 tools' : '已调用 2 个工具',
-          traceMode: 'compact',
-          traceStatus: 'done',
-          traceSteps: [
-            {
-              id: `st-ctx-${randomUUID().slice(0, 4)}`,
-              label: isEn
-                ? 'Read thread context & Design Doc'
-                : '读取线程上下文与 Design Doc',
-              kind: 'search',
-              detail: isEn
-                ? `Loaded current Design Doc revision for "${userTopic.slice(0, 48)}".`
-                : `已读取当前协作文档与「${userTopic.slice(0, 48)}」相关上下文。`,
-              sources: [
-                {
-                  label: isEn ? 'Design Doc' : 'Design Doc',
-                  targetTab: 'doc',
-                  blockId: touchedBlockId,
-                },
-              ],
-            },
-            {
-              id: `st-upd-${randomUUID().slice(0, 4)}`,
-              label: isEn
-                ? `Synthesized ${agentName} update`
-                : `生成 ${agentName} 线程执行更新`,
-              kind: 'tool',
-              detail: isEn
-                ? `Processed via ${inv.modelLabel}.`
-                : `执行引擎：${inv.modelLabel}。`,
-            },
-          ],
-        });
-      }
-
-      const createdPost = this.insertPost({
-        sessionId,
-        channelId: item.channelId,
-        parentPostId: isInsideThread ? item.postId : null,
-        authorId: agent.id,
-        authorName: agentName,
-        authorKind: 'agent',
-        authorAvatar: agent.avatarKey,
-        authorColor: agent.accentColor,
-        modelLabel: inv.modelLabel,
-        content: replyContent,
-        attachments,
-      });
-
-      // Only add synthetic reviewer cross-check thread reply in multi-role deterministic mode
-      if (
-        !isInsideThread &&
-        !isLiveResponse &&
-        !isCoordinatorLive &&
-        count === 0
-      ) {
-        const rev = this.resolveAgent('reviewer');
-        if (rev && rev.id !== agent.id) {
+      const liveRequested =
+        allowCli ??
+        !(
+          process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+          process.env['NODE_TEST_CONTEXT'] ||
+          process.argv.includes('--test')
+        );
+      if (liveRequested && (!isLiveResponse || !inv.text?.trim())) {
+        this.store.atomic(() => {
           this.insertPost({
             sessionId,
             channelId: item.channelId,
-            parentPostId: createdPost.id,
-            authorId: rev.id,
-            authorName: isEn
-              ? (AGENT_EN_LABELS[rev.id] ?? rev.displayName)
-              : rev.displayName,
+            parentPostId: item.parentPostId,
+            authorId: agent.id,
+            authorName: agentName,
             authorKind: 'agent',
-            authorAvatar: rev.avatarKey,
-            authorColor: rev.accentColor,
-            modelLabel: rev.resolvedModelLabel,
+            authorAvatar: agent.avatarKey,
+            authorColor: agent.accentColor,
+            modelLabel: isEn ? 'Model request failed' : '模型调用失败',
             content: isEn
-              ? 'Flagged for pre-lock audit: ensure explicit rollback & negative error cases are captured in Sections 7–8 before Spec freeze.'
-              : '已关注此需求主题：请确保在冻结 Spec 前明确异常回滚策略与边界条件（已标注在 PRD 第 7/8 节）。',
+              ? `No reply was received. ${inv.error ?? 'Check the model connection.'} Retry from the queue.`
+              : `未收到模型回复。${inv.error ?? '请检查模型连接。'}可从队列重试。`,
+          });
+          this.db
+            .prepare(
+              "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE id = ?",
+            )
+            .run(item.id);
+        });
+        continue;
+      }
+      this.store.atomic(() => {
+        let replyContent = inv.text;
+        const attachments: PostAttachment[] = [];
+
+        if (inv.toolTraces && inv.toolTraces.length > 0) {
+          attachments.push({
+            id: `att-trace-${randomUUID().slice(0, 6)}`,
+            kind: 'tool_trace',
+            title: isEn
+              ? `Ran ${inv.toolTraces.length} ${inv.toolTraces.length === 1 ? 'tool' : 'tools'}`
+              : `已执行 ${inv.toolTraces.length} 个工具调用`,
+            traceMode: 'compact',
+            traceStatus: 'done',
+            traceSteps: inv.toolTraces.map((tr, idx) => ({
+              id: `st-live-${idx}-${randomUUID().slice(0, 4)}`,
+              label: `${tr.toolName}${tr.ok ? '' : ' (error)'}`,
+              kind: tr.toolName === 'read' ? 'search' : 'tool',
+              detail: tr.summary,
+            })),
           });
         }
-      }
 
-      this.db
-        .prepare(
-          "UPDATE v4_collab_unread_queue SET status = 'done', processed_at = ? WHERE id = ?",
-        )
-        .run(nowIso(), item.id);
+        if (isCoordinatorLive) {
+          replyContent =
+            replyContent ||
+            (isEn
+              ? `No live model response (${inv.error ?? 'configure a local CLI such as pi or an API key'}).`
+              : `当前未能收到实时模型响应（${inv.error ?? '请检查本机 pi / codex 等 CLI 或 API 配置'}）。`);
+        } else if (agent.handle === 'pm') {
+          const currentOverview =
+            doc.blocks.find(b => b.sectionKey === 'overview')?.markdown ?? '';
+          const updatedOverview = `${currentOverview.split('\n')[0]}\n- **${isEn ? 'Latest Alignment' : '最新需求共识'}**：${userTopic}`;
+          this.updateDocBlock(sessionId, 'blk-overview', {
+            markdown: updatedOverview,
+            authorId: agent.id,
+            authorName: agentName,
+            authorKind: 'agent',
+            authorColor: agent.accentColor,
+            modelLabel: inv.modelLabel,
+          });
+          replyContent =
+            replyContent ||
+            (isEn
+              ? 'Captured in Section 1 (Context & Problem Statement). @architect please check module boundaries and data consistency — shall we lock the direction below?'
+              : '收到并已记录到 PRD《1. 背景与核心问题》。@architect 请结合此需求评估模块边界与数据一致性；我们是否在首期就确定以下关键分叉？');
+          attachments.push({
+            id: `att-poll-${randomUUID().slice(0, 6)}`,
+            kind: 'decision_poll',
+            title: isEn ? 'Confirm Core Direction' : '需求关键分叉确认',
+            subtitle: isEn
+              ? 'Selected option writes directly into Section 2 (Goals & Non-Goals)'
+              : '选择后将自动写入 PRD《2. 业务目标与非目标》',
+            blockId: 'blk-goals',
+            pollOptions: [
+              {
+                id: 'opt-modular',
+                label: isEn
+                  ? 'End-to-end Design Doc + Spec IR + Isolated Review loop (Recommended)'
+                  : '优先保证核心闭环与可观测协同（推荐）',
+                description: isEn
+                  ? 'Verify co-editing, Spec IR compilation, and independent cross-audit before expanding modules.'
+                  : '先跑通 PRD 共编、Spec 转换与独立审校闭环，再按模块扩展。',
+                votes: 1,
+                recommended: true,
+              },
+              {
+                id: 'opt-minimal',
+                label: isEn ? 'Minimal happy-path prototype' : '极简原型验证',
+                description: isEn
+                  ? 'Defer multi-role permission gates and schedules to validate the core flow first.'
+                  : '暂缓多角色权限与定时触发，只验证主路径。',
+                votes: 0,
+              },
+            ],
+          });
+        } else if (agent.handle === 'architect') {
+          const archMd = isEn
+            ? `### Technical Boundaries (Re: ${userTopic.slice(0, 48)})\n- Dual-store event stream + relational Design Doc revisions for deterministic audit trails.\n- All state-changing endpoints enforce idempotency and isolated Git worktree sandboxes.`
+            : `### 技术边界（回应：${userTopic.slice(0, 48)}）\n- 采用事件流 + 关系型文档版本双存储，确保讨论线程与 PRD 段落修改毫秒级审计。\n- 关键接口遵循幂等提交与工作区沙箱隔离原则。`;
+          this.updateDocBlock(sessionId, 'blk-architecture', {
+            markdown: archMd,
+            authorId: agent.id,
+            authorName: agentName,
+            authorKind: 'agent',
+            authorColor: agent.accentColor,
+            modelLabel: inv.modelLabel,
+          });
+          replyContent =
+            replyContent ||
+            (isEn
+              ? 'Assessed boundaries and updated Section 5 (System Architecture & Alternatives). Recommend separating validation rules from route handlers.'
+              : '已评估技术边界并更新 PRD《5. 系统架构与数据流》。建议把规则校验与服务路由拆分为独立模块，避免单文件耦合。');
+          attachments.push({
+            id: `att-prd-${randomUUID().slice(0, 6)}`,
+            kind: 'prd_card',
+            title: isEn
+              ? 'Updated Design Doc · System Architecture'
+              : '已更新 PRD · 系统架构与数据流',
+            subtitle: isEn
+              ? `${agentName} just edited · Click to inspect revision diff`
+              : `${agent.displayName} 刚刚编辑 · 点击右侧查看差异`,
+            blockId: 'blk-architecture',
+            markdownContent: archMd,
+          });
+        } else if (agent.handle === 'designer') {
+          replyContent =
+            replyContent ||
+            (isEn
+              ? 'Prepared an interactive side-by-side layout prototype with live editable HTML source:'
+              : '已为你生成可交互界面方案对比原型，可直接切换状态体验或编辑源码：');
+          attachments.push({
+            id: `att-mock-${randomUUID().slice(0, 6)}`,
+            kind: 'html_mockup',
+            title: isEn
+              ? `UI Proposal · ${userTopic.slice(0, 24)}`
+              : `交互原型建议 · ${userTopic.slice(0, 24)}`,
+            subtitle: isEn
+              ? 'Generated by UI Prototyper · Editable live'
+              : '交互原型师生成 · 可直接编辑',
+            htmlContent: buildInteractiveComparisonHtml(
+              userTopic.slice(0, 32),
+              isEn,
+            ),
+          });
+        } else {
+          replyContent =
+            replyContent ||
+            (isEn
+              ? 'Reviewed criteria: recommend adding negative-path failure and rollback checks to Section 7 before locking the plan.'
+              : '已完成审视：建议重点补充极端并发与错误回滚的验收用例到 PRD 第 7 节。');
+        }
+
+        const isInsideThread = item.parentPostId !== null;
+
+        // Keep synthetic tool_trace only for deterministic offline thread replies when no live tool traces ran
+        if (isInsideThread && !isLiveResponse && attachments.length === 0) {
+          const touchedBlockId =
+            agent.handle === 'pm'
+              ? 'blk-overview'
+              : agent.handle === 'architect'
+                ? 'blk-architecture'
+                : 'blk-acceptance';
+          attachments.unshift({
+            id: `att-trace-${randomUUID().slice(0, 6)}`,
+            kind: 'tool_trace',
+            title: isEn ? 'Ran 2 tools' : '已调用 2 个工具',
+            traceMode: 'compact',
+            traceStatus: 'done',
+            traceSteps: [
+              {
+                id: `st-ctx-${randomUUID().slice(0, 4)}`,
+                label: isEn
+                  ? 'Read thread context & Design Doc'
+                  : '读取线程上下文与 Design Doc',
+                kind: 'search',
+                detail: isEn
+                  ? `Loaded current Design Doc revision for "${userTopic.slice(0, 48)}".`
+                  : `已读取当前协作文档与「${userTopic.slice(0, 48)}」相关上下文。`,
+                sources: [
+                  {
+                    label: isEn ? 'Design Doc' : 'Design Doc',
+                    targetTab: 'doc',
+                    blockId: touchedBlockId,
+                  },
+                ],
+              },
+              {
+                id: `st-upd-${randomUUID().slice(0, 4)}`,
+                label: isEn
+                  ? `Synthesized ${agentName} update`
+                  : `生成 ${agentName} 线程执行更新`,
+                kind: 'tool',
+                detail: isEn
+                  ? `Processed via ${inv.modelLabel}.`
+                  : `执行引擎：${inv.modelLabel}。`,
+              },
+            ],
+          });
+        }
+
+        const createdPost = this.insertPost({
+          sessionId,
+          channelId: item.channelId,
+          parentPostId: item.parentPostId,
+          authorId: agent.id,
+          authorName: agentName,
+          authorKind: 'agent',
+          authorAvatar: agent.avatarKey,
+          authorColor: agent.accentColor,
+          modelLabel: inv.modelLabel,
+          content: replyContent,
+          attachments,
+        });
+
+        // Only add synthetic reviewer cross-check thread reply in multi-role deterministic mode
+        if (
+          !isInsideThread &&
+          !isLiveResponse &&
+          !isCoordinatorLive &&
+          count === 0
+        ) {
+          const rev = this.resolveAgent('reviewer');
+          if (rev && rev.id !== agent.id) {
+            this.insertPost({
+              sessionId,
+              channelId: item.channelId,
+              parentPostId: createdPost.id,
+              authorId: rev.id,
+              authorName: isEn
+                ? (AGENT_EN_LABELS[rev.id] ?? rev.displayName)
+                : rev.displayName,
+              authorKind: 'agent',
+              authorAvatar: rev.avatarKey,
+              authorColor: rev.accentColor,
+              modelLabel: rev.resolvedModelLabel,
+              content: isEn
+                ? 'Flagged for pre-lock audit: ensure explicit rollback & negative error cases are captured in Sections 7–8 before Spec freeze.'
+                : '已关注此需求主题：请确保在冻结 Spec 前明确异常回滚策略与边界条件（已标注在 PRD 第 7/8 节）。',
+            });
+          }
+        }
+
+        this.db
+          .prepare(
+            "UPDATE v4_collab_unread_queue SET status = 'done', processed_at = ? WHERE id = ?",
+          )
+          .run(nowIso(), item.id);
+      });
       count += 1;
     }
 

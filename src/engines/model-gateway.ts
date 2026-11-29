@@ -12,6 +12,7 @@ import {
   pickBestCallableCliModel,
   type CliToolTraceItem,
   type LocalCliId,
+  type LocalCliInvokeResult,
 } from './local-cli-discovery.ts';
 import type {
   AgentBindingKind,
@@ -539,6 +540,34 @@ export function restorePrivacyMask(
     out = out.split(placeholder).join(original);
   }
   return out;
+}
+
+// CLI stderr may include the entire prompt, local paths and account metadata.
+// Return a reason the operator can act on without persisting the raw transcript.
+function cliFailure(result: LocalCliInvokeResult): string {
+  const target = [result.cliId, result.model].filter(Boolean).join(' · ');
+  if (result.timedOut) return `${target}: request timed out`;
+  if (
+    /model_not_found|model_not_in_accessible_catalog|unknown model/i.test(
+      result.stderr,
+    )
+  ) {
+    return `${target}: model unavailable for this account`;
+  }
+  if (
+    /unauthorized|not authenticated|not logged in|invalid.api.key|\b401\b/i.test(
+      result.stderr,
+    )
+  ) {
+    return `${target}: sign-in required`;
+  }
+  if (/rate.limit|quota|\b429\b/i.test(result.stderr)) {
+    return `${target}: rate or quota limit reached`;
+  }
+  if (result.exitCode === null) return `${target}: could not start CLI`;
+  return result.exitCode === 0
+    ? `${target}: empty response`
+    : `${target}: CLI exited with code ${result.exitCode}`;
 }
 
 export interface ModelInvocationResult {
@@ -1628,11 +1657,17 @@ export class ModelGatewayEngine {
 
     let lastError: string | undefined;
 
-    // 0. Explicit CLI/model override from caller (e.g. composer override or live test)
-    if (allowLiveCli && input.cliOverride) {
-      const cliRes = await invokeLocalCli({
-        cliId: input.cliOverride,
-        model: input.modelOverride,
+    const attempted = new Set<string>();
+    const tryCli = async (
+      cliId: LocalCliId,
+      model: string | undefined,
+    ): Promise<ModelInvocationResult | null> => {
+      const key = JSON.stringify([cliId, model ?? '']);
+      if (attempted.has(key)) return null;
+      attempted.add(key);
+      const result = await invokeLocalCli({
+        cliId,
+        model,
         systemPrompt,
         userPrompt: maskedText,
         cwd: input.cwd,
@@ -1640,22 +1675,26 @@ export class ModelGatewayEngine {
         thinkingLevel: input.thinkingLevel,
         timeoutMs: input.enableTools ? 120_000 : 75_000,
       });
-      if (cliRes.ok && cliRes.text) {
-        return {
-          mode: 'live-cli',
-          modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
-          providerName: cliRes.cliId,
-          text: restorePrivacyMask(cliRes.text, tokenMap),
-          thinking: cliRes.thinking,
-          toolTraces: cliRes.toolTraces,
-        };
+      attempted.add(JSON.stringify([cliId, result.model]));
+      if (!result.ok || !result.text) {
+        lastError = cliFailure(result);
+        return null;
       }
-      if (cliRes.stderr) {
-        lastError = `${input.cliOverride}: ${cliRes.stderr.slice(0, 200)}`;
-      }
+      return {
+        mode: 'live-cli',
+        modelLabel: `${result.cliId} · ${result.model}`,
+        providerName: result.cliId,
+        text: restorePrivacyMask(result.text, tokenMap),
+        thinking: result.thinking,
+        toolTraces: result.toolTraces,
+      };
+    };
+
+    if (allowLiveCli && input.cliOverride) {
+      const response = await tryCli(input.cliOverride, input.modelOverride);
+      if (response) return response;
     }
 
-    // 1. Try explicit local CLI harness binding (agent's own or coordinator's selected CLI)
     const effectiveCliAgent =
       agent.bindingKind === 'cli_harness' && agent.harnessId
         ? agent
@@ -1663,31 +1702,13 @@ export class ModelGatewayEngine {
           ? coordinator
           : null;
     if (allowLiveCli && effectiveCliAgent?.harnessId) {
-      const mappedCli = kernelIdToCliId(effectiveCliAgent.harnessId);
-      if (mappedCli) {
-        const cliRes = await invokeLocalCli({
-          cliId: mappedCli,
-          model: effectiveCliAgent.modelId ?? undefined,
-          systemPrompt,
-          userPrompt: maskedText,
-          cwd: input.cwd,
-          enableTools: input.enableTools,
-          thinkingLevel: input.thinkingLevel,
-          timeoutMs: input.enableTools ? 120_000 : 75_000,
-        });
-        if (cliRes.ok && cliRes.text) {
-          return {
-            mode: 'live-cli',
-            modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
-            providerName: cliRes.cliId,
-            text: restorePrivacyMask(cliRes.text, tokenMap),
-            thinking: cliRes.thinking,
-            toolTraces: cliRes.toolTraces,
-          };
-        }
-        if (cliRes.stderr) {
-          lastError = `${mappedCli}: ${cliRes.stderr.slice(0, 200)}`;
-        }
+      const cliId = kernelIdToCliId(effectiveCliAgent.harnessId);
+      if (cliId) {
+        const response = await tryCli(
+          cliId,
+          effectiveCliAgent.modelId ?? undefined,
+        );
+        if (response) return response;
       }
     }
 
@@ -1761,35 +1782,16 @@ export class ModelGatewayEngine {
         if (!hit) continue;
         const chosenModel = hit.defaultModel || hit.fastModel;
         if (!chosenModel) continue;
-        const cliRes = await invokeLocalCli({
-          cliId: hit.id,
-          model: chosenModel,
-          systemPrompt,
-          userPrompt: maskedText,
-          cwd: input.cwd,
-          enableTools: input.enableTools,
-          thinkingLevel: input.thinkingLevel,
-          timeoutMs: input.enableTools ? 120_000 : 75_000,
-        });
-        if (cliRes.ok && cliRes.text) {
-          return {
-            mode: 'live-cli',
-            modelLabel: `${cliRes.cliId} · ${cliRes.model}`,
-            providerName: cliRes.cliId,
-            text: restorePrivacyMask(cliRes.text, tokenMap),
-            thinking: cliRes.thinking,
-            toolTraces: cliRes.toolTraces,
-          };
-        }
-        if (cliRes.stderr) {
-          lastError = `${hit.id}: ${cliRes.stderr.slice(0, 200)}`;
-        }
+        const response = await tryCli(hit.id, chosenModel);
+        if (response) return response;
       }
     }
 
     return {
       mode: 'local-deterministic',
-      modelLabel: '本地规则引擎 (未检测到可用 CLI 或密钥)',
+      modelLabel: lastError
+        ? '模型调用失败'
+        : '本地规则引擎 (未检测到可用 CLI 或密钥)',
       providerName: null,
       text: null,
       error: lastError,

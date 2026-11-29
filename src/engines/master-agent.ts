@@ -40,6 +40,11 @@ import {
 import {ForgeError} from '../shared/errors.ts';
 import {SuperAgentHub} from './superagent-hub.ts';
 import {WorkspaceSuiteEngine} from './workspace-suite-engine.ts';
+import {
+  DEMO_WORKSPACES_DIR,
+  describeWorkspaceProjects,
+  isWorkspaceProjectQuery,
+} from './workspace-project-summary.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
   ArtifactPin,
@@ -432,6 +437,7 @@ export class MasterAgentEngine {
     this.collab = new RequirementsCollabEngine({
       store: this.store,
       gateway: this.gateway,
+      dataDir: this.dataDir,
       publish: this.publish,
     });
     this.commands = new UpstreamCommandHub({
@@ -976,7 +982,7 @@ export class MasterAgentEngine {
     const isEn = input?.language === 'en';
     const demoDir = join(
       this.dataDir,
-      'demo-workspaces',
+      DEMO_WORKSPACES_DIR,
       `sdlc-v4-demo-${randomUUID().slice(0, 6)}`,
     );
     mkdirSync(join(demoDir, 'src'), {recursive: true});
@@ -1096,7 +1102,13 @@ export class MasterAgentEngine {
     },
   ): Promise<V4SessionDetail> {
     let session = this.store.v4.getSessionOrThrow(sessionId);
+    const trimmed = text.trim();
+    const isWorkspaceQuery =
+      (!options?.action || options.action === 'chat') &&
+      (!options?.targetKernel || options.targetKernel === 'master') &&
+      isWorkspaceProjectQuery(trimmed);
     if (
+      !isWorkspaceQuery &&
       options?.executionMode &&
       options.executionMode !== session.executionMode
     ) {
@@ -1105,7 +1117,6 @@ export class MasterAgentEngine {
       });
     }
 
-    const trimmed = text.trim();
     if (!trimmed && !options?.action) {
       throw new ForgeError('VALIDATION_ERROR', 'Message text is required', 400);
     }
@@ -1126,6 +1137,22 @@ export class MasterAgentEngine {
         sessionId,
         message: humanMsg,
       });
+    }
+
+    if (isWorkspaceQuery) {
+      const message = this.store.v4.appendMessage({
+        sessionId,
+        role: 'master',
+        agentKernel: 'master',
+        kind: 'text',
+        content: describeWorkspaceProjects(
+          this.store,
+          this.dataDir,
+          options?.language ?? (/[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en'),
+        ),
+      });
+      this.publish({type: 'v4.message.added', sessionId, message});
+      return this.getSessionDetail(sessionId);
     }
 
     if (options?.action === 'freeze_spec') {

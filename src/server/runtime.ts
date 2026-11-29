@@ -320,6 +320,11 @@ export class ForgeRuntime {
 
   async start(): Promise<void> {
     await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
+    // A closed desktop process cannot finish the reply it claimed. Leave
+    // interrupted work available for explicit retry, without rerunning tools.
+    this.store.db.exec(
+      "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE status = 'processing'",
+    );
     this.continuity.recoverInterruptedState();
     this.outboxWorker.start();
 
