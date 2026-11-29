@@ -7,6 +7,9 @@ import {parseArgs, promisify} from 'node:util';
 import {
   BENCHMARK_MODEL_LOCK_ENV,
   BENCHMARK_MODEL_LOCK_VALUE,
+  BENCHMARK_MODEL_SECONDS_ENV,
+  BENCHMARK_VERIFY_SECONDS_ENV,
+  benchmarkTimeoutMs,
   BENCHMARK_PI_MODEL,
   readBenchmarkModelEvidence,
 } from '../src/engines/benchmark-model-lock.ts';
@@ -27,6 +30,8 @@ const {values} = parseArgs({
     scope: {type: 'string'},
     'verify-command': {type: 'string'},
     'base-commit': {type: 'string'},
+    'model-timeout-seconds': {type: 'string'},
+    'verify-timeout-seconds': {type: 'string'},
     'export-reply': {type: 'boolean'},
   },
 });
@@ -34,6 +39,8 @@ const {values} = parseArgs({
 if (values.help) {
   process.stdout
     .write(`用法：node scripts/benchmark-product.mjs --input 需求.md [选项]
+  --model-timeout-seconds 秒  单次模型调用预算，默认 300，可设 1–900。
+  --verify-timeout-seconds 秒 仓库命令预算，默认 120，可设 1–3600。
   --mode chat|edit          默认 chat。edit 通过产品中的限定文件派工执行。
   --repo 本地仓库           复制该 Git 仓库的已提交内容。留空则创建空仓。
   --output-dir 输出目录     新一轮数据保存在该目录的独立子目录下。
@@ -155,11 +162,25 @@ async function run() {
       throw new RunError('指定目录缺少有效的基准运行信息。');
     }
   }
+  if (values['model-timeout-seconds'] !== undefined)
+    process.env[BENCHMARK_MODEL_SECONDS_ENV] = values['model-timeout-seconds'];
+  if (values['verify-timeout-seconds'] !== undefined)
+    process.env[BENCHMARK_VERIFY_SECONDS_ENV] =
+      values['verify-timeout-seconds'];
+  let modelBudget, verifyBudget;
+  try {
+    modelBudget = benchmarkTimeoutMs('model');
+    verifyBudget = benchmarkTimeoutMs('verify');
+  } catch {
+    throw new RunError('模型预算须为 1–900 秒，验证预算须为 1–3600 秒的整数。');
+  }
   const attemptId = randomUUID();
   const reportPath = join(runDir, `result-${attemptId}.json`);
   const evidencePath = join(runDir, `models-${attemptId}.jsonl`);
   const report = {
     mode: values.mode,
+    modelBudgetMs: modelBudget,
+    verifyBudgetMs: verifyBudget,
     language: 'zh-CN',
     modelLock: BENCHMARK_MODEL_LOCK_VALUE,
     startedAt: new Date().toISOString(),
@@ -183,12 +204,6 @@ async function run() {
       await git(repo, ['init', '-b', 'main']);
     }
     await requireOwnedRepo(repo);
-    if (values['base-commit']) {
-      if (await git(repo, ['status', '--porcelain']))
-        throw new RunError('隔离仓中有未提交的改动，无法切换基准。');
-      await git(repo, ['checkout', '--detach', values['base-commit']]);
-    }
-
     process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
@@ -201,7 +216,7 @@ async function run() {
           'X-Forge-Language': 'zh-CN',
         },
         body: body === undefined ? undefined : JSON.stringify(body),
-        signal: AbortSignal.timeout(360000),
+        signal: AbortSignal.timeout(modelBudget + verifyBudget + 75000),
       });
       if (!response.ok) {
         await response.body?.cancel();
@@ -257,6 +272,12 @@ async function run() {
         '调用者指定的验证命令与已登记命令不一致，请创建新的隔离轮次。',
       );
     }
+    if (values['base-commit']) {
+      if (await git(repo, ['status', '--porcelain']))
+        throw new RunError('隔离仓中有未提交的改动，无法切换基准。');
+      await git(repo, ['checkout', '--detach', values['base-commit']]);
+    }
+
     report.verifyCommand = bound.verifyCommand;
     report.baseCommit = await git(repo, ['rev-parse', 'HEAD']);
     report.sessionId = session.sessionId;

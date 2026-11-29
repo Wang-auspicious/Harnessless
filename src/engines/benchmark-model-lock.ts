@@ -5,6 +5,26 @@ export const BENCHMARK_PI_MODEL = 'opencode-go/deepseek-v4.1-flash';
 export const BENCHMARK_MODEL_LOCK_ENV = 'FORGEOPS_BENCHMARK_MODEL_LOCK';
 export const BENCHMARK_MODEL_LOCK_VALUE = `pi@${BENCHMARK_PI_MODEL}`;
 
+export const BENCHMARK_MODEL_SECONDS_ENV = 'FORGEOPS_BENCHMARK_MODEL_SECONDS';
+export const BENCHMARK_VERIFY_SECONDS_ENV = 'FORGEOPS_BENCHMARK_VERIFY_SECONDS';
+
+export function benchmarkTimeoutMs(kind: 'model' | 'verify'): number {
+  const model = kind === 'model';
+  const raw =
+    process.env[
+      model ? BENCHMARK_MODEL_SECONDS_ENV : BENCHMARK_VERIFY_SECONDS_ENV
+    ];
+  const seconds = raw === undefined ? (model ? 300 : 120) : Number(raw);
+  if (
+    !Number.isSafeInteger(seconds) ||
+    seconds < 1 ||
+    seconds > (model ? 900 : 3600)
+  ) {
+    throw new ForgeError('VALIDATION_ERROR', '基准时间预算超出允许范围。', 400);
+  }
+  return seconds * 1000;
+}
+
 type Outcome =
   'ok' | 'failed' | 'timeout' | 'blocked' | 'model-mismatch' | 'unattested';
 type Route =

@@ -9,6 +9,7 @@ import {ForgeError} from '../shared/errors.ts';
 import {
   BENCHMARK_PI_MODEL,
   benchmarkModelLocked,
+  benchmarkTimeoutMs,
   blockBenchmarkModelRoute,
 } from './benchmark-model-lock.ts';
 import {
@@ -1658,15 +1659,21 @@ export class ModelGatewayEngine {
 
     if (locked) {
       if (input.allowCli === false) blockBenchmarkModelRoute('offline-gateway');
+      // A normal desktop coordinator is told to act using tools. In a blind
+      // requirements conversation the only available action is a text reply.
+      const lockedInstructions =
+        input.enableTools && !input.toolFree
+          ? `你是工程工作台中的${agent.displayName}。本轮是文字对话，请直接回应当前用户。需求不清楚时请列出具体问题，供用户确认。`
+          : systemPrompt;
       const result = await invokeLocalCli({
         cliId: 'pi',
         model: BENCHMARK_PI_MODEL,
-        systemPrompt: `${systemPrompt}\n默认使用中文回答。若任务要求固定 JSON 结构，请遵守原字段名和格式。你没有外部工具，只能依据提供的材料作答，不可声称已检查文件、执行命令或应用修改。`,
+        systemPrompt: `${lockedInstructions}\n默认使用中文回答。若任务要求固定 JSON 结构，请遵守原字段名和格式。你没有外部工具，只能依据提供的材料作答，不可声称已检查文件、执行命令或应用修改。`,
         userPrompt: maskedText,
         cwd: input.cwd,
         enableTools: false,
         thinkingLevel: input.thinkingLevel,
-        timeoutMs: 120_000,
+        timeoutMs: benchmarkTimeoutMs('model'),
       });
       if (!result.ok || !result.text) {
         throw new ForgeError(

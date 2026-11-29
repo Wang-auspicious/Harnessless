@@ -166,6 +166,8 @@ const option = name => args[args.indexOf(name) + 1];
 if (!['--no-extensions', '--no-context-files', '--no-tools'].every(flag => args.includes(flag)) ||
     option('--provider') !== 'opencode-go' || option('--model') !== 'deepseek-v4.1-flash') process.exit(10);
 const input = option('-p');
+if (!args.includes('--system-prompt') || args.includes('--append-system-prompt')) process.exit(12);
+if (input.includes('第一条隔离问题') && /直接调用真实工具|Use your real tools/.test(option('--system-prompt'))) process.exit(13);
 if (input.includes('续问检查') && !input.includes('第一条隔离问题')) process.exit(11);
 const drift = input.includes('错误身份探针');
 const text = input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'}]) : '这是隔离夹具的回复。';

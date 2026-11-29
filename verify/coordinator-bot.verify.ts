@@ -93,7 +93,8 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     });
     let running = 0;
     let concurrency = 0;
-    let editCase: 'correct' | 'bad-value' | 'outside-scope' = 'correct';
+    let editCase: 'correct' | 'bad-value' | 'outside-scope' | 'anchored' =
+      'correct';
     const gateway = t.mock.method(
       runtime.master.gateway,
       'invokeAgentModel',
@@ -137,6 +138,23 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
               };
             case 'agent-engineer':
               assert.match(input.userPrompt, /export const result = 0/);
+              if (editCase === 'anchored') {
+                return model(
+                  JSON.stringify([
+                    {
+                      path: 'result.mjs',
+                      replacements: [
+                        {
+                          before: 'result = 0',
+                          after:
+                            'result = 42' +
+                            ' /* preserved-context */'.repeat(230),
+                        },
+                      ],
+                    },
+                  ]),
+                );
+              }
               return model(
                 JSON.stringify([
                   {
@@ -228,6 +246,26 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     });
     assert.equal(disclosedCommit.exitCode, 0);
     assert.equal(disclosedCommit.stdout, replacement);
+    assert.equal(readFileSync(join(repo, 'result.mjs'), 'utf8'), initial);
+
+    editCase = 'anchored';
+    const anchored = await request<ChatOutcome>(`${route}/collab/posts`, {
+      content:
+        '/delegate-edit result.mjs -- Update only the anchored expression',
+      language: 'en',
+    });
+    const anchoredSha = anchored.detail.posts
+      ?.map(p => /Verified commit ([a-f0-9]{40})/.exec(p.content)?.[1])
+      .filter(Boolean)
+      .at(-1);
+    assert.ok(anchoredSha);
+    const larger = await runtime.runner.run({
+      executable: 'git',
+      args: ['show', `${anchoredSha}:result.mjs`],
+      cwd: repo,
+    });
+    assert.ok(larger.stdout.length > 4000);
+    assert.match(larger.stdout, /export const result = 42/);
     assert.equal(readFileSync(join(repo, 'result.mjs'), 'utf8'), initial);
 
     editCase = 'outside-scope';

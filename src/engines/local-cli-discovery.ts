@@ -1771,7 +1771,10 @@ async function invokeLocalCliUnchecked(
       }
     }
     if (req.systemPrompt?.trim()) {
-      args.push('--append-system-prompt', req.systemPrompt.trim());
+      args.push(
+        benchmarkModelLocked() ? '--system-prompt' : '--append-system-prompt',
+        req.systemPrompt.trim(),
+      );
     }
     args.push('-p', req.userPrompt.trim());
   } else if (req.cliId === 'agy') {

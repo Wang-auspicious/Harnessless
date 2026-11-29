@@ -7,7 +7,10 @@ import type {
 import type {RepositoryEntry} from '../shared/types.ts';
 import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
-import {benchmarkModelLocked} from './benchmark-model-lock.ts';
+import {
+  benchmarkModelLocked,
+  benchmarkTimeoutMs,
+} from './benchmark-model-lock.ts';
 
 export type ScopedBotEditResult =
   | {
@@ -273,7 +276,7 @@ export async function executeScopedBotEdit(input: {
   const verification = await runner.runCommandString(
     verifyCommand,
     worktree.worktreePath,
-    120_000,
+    benchmarkModelLocked() ? benchmarkTimeoutMs('verify') : 120_000,
   );
   if (verification.exitCode !== 0 || verification.timedOut) {
     const log = [verification.stdout, verification.stderr]
