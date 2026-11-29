@@ -635,7 +635,7 @@ export const ChatMarkdown = (() => {
     return (
       '<div class="mp-svg-stage">' +
       '<svg class="mp-svg-auto-fit" xmlns="http://www.w3.org/2000/svg" ' +
-      'style="color:var(--accent,#d97757)" fill="currentColor">' +
+      'style="color:var(--mp-text,#121211)" fill="currentColor">' +
       rawCode.trim() +
       '</svg></div>'
     );

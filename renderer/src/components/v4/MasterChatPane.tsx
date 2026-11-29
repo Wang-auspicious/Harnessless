@@ -1773,7 +1773,7 @@ export function MasterChatPane({
         >
           {(
             [
-              {id: 'master', zh: '✦ 总控 Super-Agent', en: '✦ Master'},
+              {id: 'master', zh: '总控 Super-Agent', en: 'Master'},
               {id: 'pm', zh: 'PM 细粒度拆解', en: 'PM Planner'},
               {id: 'architect', zh: '架构契约', en: 'Architect'},
               {id: 'builder', zh: '单一 Worker', en: 'Single Worker'},
@@ -2887,7 +2887,7 @@ export function MasterChatPane({
                 data-testid="header-needs-you-pill"
                 onClick={onOpenAttentionPage}
               >
-                <span className="cds-clay-dot" aria-hidden="true" />
+                <span className="cds-attention-dot" aria-hidden="true" />
                 <span>
                   {t(
                     language,
@@ -3031,7 +3031,7 @@ export function MasterChatPane({
                     onClick={() => onSelectSessionId(wf.sessionId)}
                   >
                     {wf.needsYouCount > 0 && !isCur ? (
-                      <span className="cds-clay-dot" aria-hidden="true" />
+                      <span className="cds-attention-dot" aria-hidden="true" />
                     ) : null}
                     <span
                       style={{
@@ -3186,7 +3186,7 @@ export function MasterChatPane({
                 >
                   <div className="cds-inline-twin-top">
                     <div className="cds-inline-twin-title">
-                      <span className="cds-clay-dot" aria-hidden="true" />
+                      <span className="cds-attention-dot" aria-hidden="true" />
                       <span>
                         {t(
                           language,
@@ -3380,7 +3380,7 @@ export function MasterChatPane({
                               className="cds-assistant-spark"
                               aria-hidden="true"
                             >
-                              ✦
+                              <CdsIcon name="Sparkle" size="xs" />
                             </span>
                             <button
                               type="button"

@@ -241,8 +241,8 @@
   --cds-checkbox-xxs-glyph: calc(.75rem * var(--cds-rem-scale,1));
   --cds-checkbox-xxs-radius: calc(.1875rem * var(--cds-rem-scale,1));
   --cds-chip-in-base-delay: 50ms;
-  --cds-clay: #d97757;
-  --cds-clay-emphasized: #c6613f;
+  --cds-clay: #121211;
+  --cds-clay-emphasized: #2d2d2a;
   --cds-cursor-interactive: pointer;
   --cds-dur-base: .2s;
   --cds-dur-fast: 60ms;
@@ -1462,8 +1462,8 @@
   --cds-checkbox-xxs-glyph: calc(.75rem * var(--cds-rem-scale,1));
   --cds-checkbox-xxs-radius: calc(.1875rem * var(--cds-rem-scale,1));
   --cds-chip-in-base-delay: 50ms;
-  --cds-clay: #d97757;
-  --cds-clay-emphasized: #c6613f;
+  --cds-clay: #121211;
+  --cds-clay-emphasized: #2d2d2a;
   --cds-cursor-interactive: pointer;
   --cds-dur-base: .2s;
   --cds-dur-fast: 60ms;

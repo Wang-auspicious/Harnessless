@@ -111,7 +111,7 @@ body:has(#view-settings:not([hidden]), #plugin-directory:not([hidden])) .mp-wind
   --df-dot-ready: #2a78d6;
   --df-dot-awaiting: #fab219;
   --df-dot-running: #898781;
-  --df-dot-clay: #d97757;
+  --df-dot-clay: #121211;
   --df-dot-error: #d03b3b;
   display: flex;
   flex-direction: column;
@@ -611,7 +611,7 @@ body[data-ds-dark-theme] :is(.mpw-sidebar, .dframe-sidebar) {
 
 .side-item[data-kind="clay"] :is(.side-unread, .status-dot),
 .status-dot[data-kind="clay"] {
-  background: var(--df-dot-clay, #d97757);
+  background: var(--df-dot-clay, #121211);
   animation: df-dot-breathe 3s ease-in-out infinite;
 }
 

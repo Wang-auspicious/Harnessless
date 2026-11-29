@@ -139,7 +139,7 @@ export function MountedKernelsTab({
                 </td>
                 <td>
                   <span
-                    className={`sd-pill ${k.status === 'ready' || k.status === 'builtin' ? 'is-success' : k.status === 'degraded' ? 'is-clay' : ''}`}
+                    className={`sd-pill ${k.status === 'ready' || k.status === 'builtin' ? 'is-success' : k.status === 'degraded' ? 'is-accent' : ''}`}
                   >
                     {k.status}
                   </span>

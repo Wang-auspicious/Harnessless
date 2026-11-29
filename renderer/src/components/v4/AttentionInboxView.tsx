@@ -125,7 +125,7 @@ export function AttentionInboxView({
               >
                 <div className="cds-decision-head">
                   <span className="cds-decision-title">
-                    <span className="cds-clay-dot" aria-hidden="true" />
+                    <span className="cds-attention-dot" aria-hidden="true" />
                     <span>{item.title}</span>
                     <span
                       style={{

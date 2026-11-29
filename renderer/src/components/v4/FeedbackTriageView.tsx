@@ -496,7 +496,7 @@ export function FeedbackTriageView({
                             </span>
                           </span>
                           <span
-                            className={`sd-pill ${topic.severity === 'critical' ? 'is-danger' : topic.severity === 'high' ? 'is-clay' : ''}`}
+                            className={`sd-pill ${topic.severity === 'critical' ? 'is-danger' : topic.severity === 'high' ? 'is-accent' : ''}`}
                           >
                             {topic.severity}
                           </span>

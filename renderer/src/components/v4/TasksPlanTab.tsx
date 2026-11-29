@@ -302,7 +302,7 @@ export function TasksPlanTab({
                     task.status === 'completed'
                       ? 'is-success'
                       : task.status === 'running'
-                        ? 'is-clay'
+                        ? 'is-accent'
                         : task.status === 'failed'
                           ? 'is-danger'
                           : '';

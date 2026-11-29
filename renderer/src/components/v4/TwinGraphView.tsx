@@ -162,7 +162,7 @@ export function TwinGraphView({
                           borderRadius: 8,
                           border:
                             ct.id === effectiveSelectedId
-                              ? '1.5px solid var(--cds-clay)'
+                              ? '1.5px solid var(--cds-accent)'
                               : '1px solid var(--cds-hairline-strong)',
                           background: 'var(--cds-surface-2)',
                           textAlign: 'left',
@@ -177,7 +177,7 @@ export function TwinGraphView({
                             fontFamily: 'var(--mp-font-mono)',
                             color:
                               ct.status === 'active'
-                                ? 'var(--cds-clay)'
+                                ? 'var(--cds-ink)'
                                 : ct.status === 'passed'
                                   ? 'var(--cds-ok)'
                                   : 'var(--cds-ink-muted)',
@@ -223,7 +223,7 @@ export function TwinGraphView({
                 data-testid={`twin-node-${node.code}`}
                 style={
                   isSelected
-                    ? {outline: '2px solid var(--cds-clay)', outlineOffset: 2}
+                    ? {outline: '2px solid var(--cds-accent)', outlineOffset: 2}
                     : undefined
                 }
               >
@@ -288,7 +288,7 @@ export function TwinGraphView({
                 style={{
                   fontSize: 10.5,
                   fontFamily: 'var(--mp-font-mono)',
-                  color: 'var(--cds-clay)',
+                  color: 'var(--cds-ink)',
                 }}
               >
                 {rn.code} · ROLLBACK
@@ -365,7 +365,7 @@ export function TwinGraphView({
         animated: isRollback,
         labelStyle: {
           fontSize: 10,
-          fill: isRollback ? '#d97757' : '#8a877f',
+          fill: isRollback ? '#5e5e59' : '#8a8a83',
           fontWeight: 500,
         },
         labelBgStyle: {
@@ -376,7 +376,7 @@ export function TwinGraphView({
         labelBgBorderRadius: 4,
         style: {
           stroke: isRollback
-            ? 'var(--cds-clay)'
+            ? 'var(--cds-ink)'
             : isGhost
               ? 'var(--cds-ink-muted)'
               : 'var(--cds-hairline-strong)',
@@ -385,7 +385,7 @@ export function TwinGraphView({
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: isRollback ? '#d97757' : '#8a877f',
+          color: isRollback ? '#5e5e59' : '#8a8a83',
         },
       });
     }
@@ -456,7 +456,7 @@ export function TwinGraphView({
               style={{
                 fontFamily: 'var(--mp-font-mono)',
                 fontSize: 12,
-                color: 'var(--cds-clay)',
+                color: 'var(--cds-ink)',
                 fontWeight: 600,
               }}
             >
@@ -572,11 +572,11 @@ export function TwinGraphView({
                           borderRadius: 7,
                           border:
                             task.id === effectiveSelectedId
-                              ? '1px solid var(--cds-clay-border)'
+                              ? '1px solid var(--cds-accent-border)'
                               : '1px solid transparent',
                           background:
                             task.id === effectiveSelectedId
-                              ? 'var(--cds-clay-subtle)'
+                              ? 'var(--cds-selected)'
                               : 'transparent',
                           cursor: 'pointer',
                           fontSize: 11.8,

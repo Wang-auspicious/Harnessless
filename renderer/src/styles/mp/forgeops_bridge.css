@@ -564,7 +564,7 @@ body.studio .mpw-header-actions button.sd-btn svg {
   color: var(--mp-git-removed);
 }
 
-.sd-pill.is-clay {
+.sd-pill.is-accent {
   border: 1px solid var(--mp-rule);
   background: var(--mp-panel-subtle);
   color: var(--mp-text-secondary);

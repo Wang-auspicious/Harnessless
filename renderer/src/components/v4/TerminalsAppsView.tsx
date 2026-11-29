@@ -92,52 +92,69 @@ export function TerminalsAppsView({
           </div>
 
           <div className="cds-wf-grid">
-            {available.map(cli => (
-              <div key={cli.id} className="cds-wf-card">
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 8,
-                  }}
-                >
-                  <strong style={{fontSize: 13.5}}>{cli.label}</strong>
-                  <span
+            {available.map(cli => {
+              const liveCount = cli.models.filter(
+                m => m.reachable !== false && m.authReady !== false,
+              ).length;
+              return (
+                <div key={cli.id} className="cds-wf-card">
+                  <div
                     style={{
-                      fontSize: 11,
-                      color: 'var(--cds-ok)',
-                      fontWeight: 560,
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
                     }}
                   >
-                    {t(language, '已检测就绪', 'Ready')}
-                  </span>
-                </div>
-                <div
-                  style={{
-                    fontSize: 11.8,
-                    fontFamily: 'var(--mp-font-mono)',
-                    color: 'var(--cds-ink-muted)',
-                  }}
-                >
-                  {cli.defaultModel ?? cli.version ?? cli.command}
-                </div>
-                <div style={{display: 'flex', justifyContent: 'flex-end'}}>
-                  <button
-                    type="button"
-                    className="cds-btn is-sm is-primary"
-                    onClick={() =>
-                      onLaunchCliTerminal(cli.id, {
-                        model: cli.defaultModel ?? undefined,
-                        title: cli.label,
-                      })
-                    }
+                    <strong style={{fontSize: 13.5}}>{cli.label}</strong>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: cli.authReady
+                          ? 'var(--cds-ok)'
+                          : 'var(--cds-ink-muted)',
+                        fontWeight: 560,
+                      }}
+                    >
+                      {cli.authReady
+                        ? t(
+                            language,
+                            `已认证 · ${liveCount} 模型`,
+                            `Authenticated · ${liveCount} models`,
+                          )
+                        : t(language, '已安装 · 未登录', 'Installed · Sign in')}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 11.8,
+                      fontFamily: 'var(--mp-font-mono)',
+                      color: 'var(--cds-ink-muted)',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    title={cli.defaultModel || cli.authNote}
                   >
-                    {t(language, '启动原生终端', 'Launch PTY Terminal')}
-                  </button>
+                    {cli.defaultModel || cli.version || cli.command}
+                  </div>
+                  <div style={{display: 'flex', justifyContent: 'flex-end'}}>
+                    <button
+                      type="button"
+                      className="cds-btn is-sm is-primary"
+                      onClick={() =>
+                        onLaunchCliTerminal(cli.id, {
+                          model: cli.defaultModel || undefined,
+                          title: cli.label,
+                        })
+                      }
+                    >
+                      {t(language, '启动原生终端', 'Launch PTY Terminal')}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 

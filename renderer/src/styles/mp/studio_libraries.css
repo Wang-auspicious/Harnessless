@@ -188,7 +188,7 @@ button.mp-library-card:hover { background: var(--mp-hover); }
 @media (prefers-reduced-motion: reduce) { .mp-session-heading button, .mp-scheduled-preview { transition: none; } }
 .mp-original-preview {
   --spacing: .25rem; --color-white: #fff;
-  --cds-clay: #d97757; --cds-blue-500: #256abf; --cds-green-500: #008300;
+  --cds-clay: #121211; --cds-blue-500: #256abf; --cds-green-500: #008300;
   --cds-alpha-2: rgb(0 0 0 / 10%); --cds-alpha-3: rgb(0 0 0 / 20%); --cds-alpha-5: rgb(0 0 0 / 50%);
   --cds-surface-popover: #fff;
   --tw-inset-shadow: 0 0 #0000; --tw-inset-ring-shadow: 0 0 #0000;

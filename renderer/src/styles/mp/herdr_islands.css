@@ -151,7 +151,7 @@ body[data-ds-dark-theme] {
 }
 
 .hrd-tab-dot.is-coordinator {
-  background: #d97757;
+  background: #121211;
 }
 
 .hrd-tab-close {
@@ -765,7 +765,7 @@ body[data-ds-dark-theme] .mp-inspector {
   align-items: center;
   gap: 6px;
   margin-top: 8px;
-  color: #d97757;
+  color: #121211;
   font-size: 12px;
 }
 

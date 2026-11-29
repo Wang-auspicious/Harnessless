@@ -310,7 +310,7 @@ export function StudioSidebar({
         <div className="cds-sidebar-brand" data-testid="sidebar-brand-header">
           <div className="cds-sidebar-brand-left">
             <span className="cds-brand-spark" aria-hidden="true">
-              ✦
+              <CdsIcon name="Sparkle" size="xs" />
             </span>
             <div>
               <div className="cds-brand-title">Harnessless</div>
@@ -362,7 +362,7 @@ export function StudioSidebar({
               data-testid="sidebar-needs-you-btn"
               onClick={() => onSelectNav('attention')}
             >
-              <span className="cds-clay-dot" aria-hidden="true" />
+              <span className="cds-attention-dot" aria-hidden="true" />
               <span>{t(language, '需要你拍板', 'Needs you')}</span>
               <span className="cds-side-btn-badge">{needsYouCount}</span>
             </button>
@@ -465,7 +465,7 @@ export function StudioSidebar({
                       >
                         <span
                           className={
-                            wfNeeds > 0 ? 'cds-clay-dot' : 'status-dot'
+                            wfNeeds > 0 ? 'cds-attention-dot' : 'status-dot'
                           }
                           data-status={status}
                           aria-hidden="true"

@@ -48,7 +48,7 @@ export function SwarmThreadCard({
         <div className="cds-decision-card">
           <div className="cds-decision-head">
             <span className="cds-decision-title">
-              <span className="cds-clay-dot" aria-hidden="true" />
+              <span className="cds-attention-dot" aria-hidden="true" />
               <span>{title}</span>
             </span>
             <span className="cds-decision-badge">

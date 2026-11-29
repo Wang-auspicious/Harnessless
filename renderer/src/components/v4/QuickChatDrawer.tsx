@@ -47,12 +47,12 @@ export function QuickChatDrawer({
           borderRadius: 999,
           height: 36,
           padding: '0 15px',
-          boxShadow: '0 8px 24px rgba(217, 119, 87, 0.28)',
+          boxShadow: '0 8px 22px rgba(0, 0, 0, 0.16)',
           zIndex: 55,
         }}
         onClick={() => setOpen(true)}
       >
-        <span>✦</span>
+        <CdsIcon name="Chat" size="xs" />
         <span>{t(language, '快捷问主 Agent', 'Ask Master')}</span>
       </button>
     );
@@ -77,7 +77,7 @@ export function QuickChatDrawer({
       >
         <div style={{display: 'flex', alignItems: 'center', gap: 7}}>
           <span className="cds-assistant-spark" aria-hidden="true">
-            ✦
+            <CdsIcon name="Sparkle" size="xs" />
           </span>
           <div>
             <strong style={{fontSize: 12.8}}>

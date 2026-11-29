@@ -1871,7 +1871,7 @@ export const ChatHighlight = (() => {
     javascript: {label: 'JavaScript', accent: '#D4A72C'},
     json: {label: 'JSON', accent: '#1E9E3C'},
     css: {label: 'CSS', accent: '#7C3AED'},
-    html: {label: 'HTML', accent: '#D97757'},
+    html: {label: 'HTML', accent: '#5E5E59'},
     rust: {label: 'Rust', accent: '#C85A32'},
     go: {label: 'Go', accent: '#00ADD8'},
     c: {label: 'C / C++', accent: '#64748B'},

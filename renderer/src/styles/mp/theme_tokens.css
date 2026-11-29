@@ -128,8 +128,8 @@
   --mp-hover: rgba(11, 11, 11, .05); /* --cds-fill-ghost-hover light = --cds-alpha-1 */
   --mp-task-card: var(--mp-hover);
   --mp-active: rgba(11, 11, 11, .10); /* --cds-fill-ghost-selected light = --cds-alpha-2 */
-  --mp-clay: #D97757; /* --cds-clay */
-  --mp-clay-strong: #CC5A36;
+  --mp-clay: #121211; /* --cds-clay */
+  --mp-clay-strong: #2d2d2a;
   --mp-activity-blue: #86ACEA;
   --mp-heat-level-1: #86ACEA;
   --mp-heat-level-2: #6394E3;
@@ -172,7 +172,7 @@
   --mp-usage-cache-read: #2E7D4F;
   --mp-usage-cache-write: #8B3A9E;
   --mp-usage-input: #2566D0;
-  --mp-usage-output: #D97757;
+  --mp-usage-output: #121211;
 
   --mp-font-ui: var(--cds-font-sans);
   --mp-font-serif: "Anthropic Serif", "ForgeOps Han Serif", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif SC", "思源宋体", Georgia, "Times New Roman", serif;
@@ -297,7 +297,7 @@ body[data-ds-dark-theme] {
   --mp-text: var(--cds-text-primary);
   --mp-text-secondary: var(--cds-text-secondary);
   --mp-text-muted: var(--cds-text-muted);
-  --mp-clay-strong: #E08264;
+  --mp-clay-strong: #deded9;
   --mp-rule: rgba(255, 255, 255, .10); /* --cds-alpha-2 (neutral-900 flips to gray-0 in dark) */
   --mp-rule-strong: rgba(255, 255, 255, .20); /* --cds-border-strong = --cds-alpha-3 */
   --mp-hover: rgba(255, 255, 255, .075); /* --cds-fill-ghost-hover dark = 7.5% */
@@ -323,7 +323,7 @@ body[data-ds-dark-theme] {
   --mp-usage-cache-read: #74C295;
   --mp-usage-cache-write: #C77BD8;
   --mp-usage-input: #86ACEA;
-  --mp-usage-output: #D97757;
+  --mp-usage-output: #121211;
   --mp-shadow-menu: 0 0 0 .5px rgba(255,255,255,.08), 0 4px 12px rgba(0,0,0,.40), 0 16px 40px rgba(0,0,0,.50);
   --mp-shadow-sheet: 0 0 0 .5px rgba(255,255,255,.07), 0 12px 32px rgba(0,0,0,.42);
 }

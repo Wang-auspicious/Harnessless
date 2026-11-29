@@ -88,7 +88,7 @@ export function DagCheckpointTab({
                       : task.status === 'failed'
                         ? 'is-danger'
                         : task.status === 'running'
-                          ? 'is-clay'
+                          ? 'is-accent'
                           : '';
                   return (
                     <div key={task.id} className="sd-card">

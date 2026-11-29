@@ -992,8 +992,8 @@ body[data-ds-dark-theme] .mp-inspector-filter {
 }
 
 .mp-dispatch-tag[data-tone='running'] .mp-dispatch-tag-dot {
-  background: var(--mp-clay, #d97757);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mp-clay, #d97757) 18%, transparent);
+  background: var(--mp-clay, #121211);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--mp-clay, #121211) 18%, transparent);
 }
 
 .mp-dispatch-tag[data-tone='ok'] .mp-dispatch-tag-dot {
@@ -1156,8 +1156,8 @@ body[data-ds-dark-theme] .mp-inspector-filter {
 }
 
 .mp-rail-task-row.is-selected {
-  background: color-mix(in srgb, var(--mp-clay, #d97757) 9%, transparent);
-  border-color: color-mix(in srgb, var(--mp-clay, #d97757) 26%, transparent);
+  background: color-mix(in srgb, var(--mp-clay, #121211) 9%, transparent);
+  border-color: color-mix(in srgb, var(--mp-clay, #121211) 26%, transparent);
 }
 
 .mp-rail-card {
@@ -1278,8 +1278,8 @@ body[data-ds-dark-theme] .mp-inspector-filter {
 }
 
 .mp-rail-task-badge[data-status='running'] {
-  background: color-mix(in srgb, var(--mp-clay, #d97757) 14%, transparent);
-  color: var(--mp-clay-strong, #c6613f);
+  background: color-mix(in srgb, var(--mp-clay, #121211) 14%, transparent);
+  color: var(--mp-clay-strong, #2d2d2a);
 }
 
 .mp-rail-empty {

@@ -103,7 +103,7 @@ export function SuperAgentOverviewView({
               {t(language, '需要你拍板', 'Needs your decision')}
             </span>
             <span
-              className={`cds-kpi-val ${(stats?.totalNeedsYou ?? 0) > 0 ? 'is-clay' : ''}`}
+              className={`cds-kpi-val ${(stats?.totalNeedsYou ?? 0) > 0 ? 'is-accent' : ''}`}
             >
               {stats?.totalNeedsYou ?? 0}
             </span>
@@ -167,7 +167,7 @@ export function SuperAgentOverviewView({
                 >
                   <div className="cds-decision-head">
                     <span className="cds-decision-title">
-                      <span className="cds-clay-dot" aria-hidden="true" />
+                      <span className="cds-attention-dot" aria-hidden="true" />
                       <span>{item.title}</span>
                       <span
                         style={{
