@@ -691,20 +691,7 @@ export interface CollabChannelRecord {
 }
 
 export type PostAttachmentKind =
-  | 'prd_card'
-  | 'spec_card'
-  | 'whiteboard_card'
-  | 'html_mockup'
-  | 'markdown_doc'
-  | 'image'
-  | 'video'
-  | 'decision_poll'
-  | 'link_preview'
-  | 'meeting_card'
-  | 'swarm_thread'
-  | 'tool_trace'
-  | 'prompt_suggestions'
-  | 'file';
+  import('../../../src/shared/v4-types.ts').PostAttachmentKind;
 
 export interface SlackTraceSourceRef {
   readonly label: string;

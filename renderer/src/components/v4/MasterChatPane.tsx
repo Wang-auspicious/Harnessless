@@ -59,6 +59,7 @@ import {
   SlackToolTrace,
 } from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
+import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
 import {CHANNELS} from './StudioSidebar.tsx';
 import {
   formatRelativeDayLabel,
@@ -244,6 +245,27 @@ const SLASH_COMMANDS: readonly {
   readonly template: string;
   readonly templateEn?: string;
 }[] = [
+  {
+    cmd: '/projects',
+    descZh: '查看工作区里正在推进的项目',
+    descEn: 'List active projects in this workspace',
+    route: 'collab',
+    template: '/projects',
+  },
+  {
+    cmd: '/delegate',
+    descZh: '给 Bot 一个目标，由它分工并汇总结果',
+    descEn: 'Give the bot a goal to split among specialists',
+    route: 'collab',
+    template: '/delegate ',
+  },
+  {
+    cmd: '/delegate-edit',
+    descZh: '让 Bot 修改指定文件并运行项目验证',
+    descEn: 'Have the bot edit specific files and run project checks',
+    route: 'collab',
+    template: '/delegate-edit ',
+  },
   {
     cmd: '/prd',
     descZh: '唤醒产品分析官与协调人补充并修订 Design Doc 共编文档',
@@ -1363,7 +1385,11 @@ export function MasterChatPane({
     EFFORT_LEVELS.find(e => e.value === effort) ?? EFFORT_LEVELS[2]!;
   const effortIndex = EFFORT_LEVELS.findIndex(e => e.value === effort);
 
-  // Group channel top-level posts by calendar date for Slack date dividers
+  const botWork = useMemo(
+    () => groupBotWork(posts, swarmSnapshot?.threads ?? []),
+    [posts, swarmSnapshot],
+  );
+
   const postsWithDates = useMemo(() => {
     const out: {
       readonly key: string;
@@ -1372,6 +1398,7 @@ export function MasterChatPane({
     }[] = [];
     let lastDayKey = '';
     for (const post of channelTopPosts) {
+      if (botWork.groupedRoots.has(post.id)) continue;
       const dayKey = post.createdAt.slice(0, 10);
       const showDate = dayKey !== lastDayKey;
       lastDayKey = dayKey;
@@ -1384,7 +1411,7 @@ export function MasterChatPane({
       });
     }
     return out;
-  }, [channelTopPosts, language]);
+  }, [channelTopPosts, language, botWork]);
 
   const composerSeat = (
     <div
@@ -3385,6 +3412,7 @@ export function MasterChatPane({
                       !(a.kind === 'image' && Boolean(a.url)) &&
                       a.kind !== 'meeting_card' &&
                       a.kind !== 'swarm_thread' &&
+                      a.kind !== 'bot_summary' &&
                       a.kind !== 'tool_trace' &&
                       a.kind !== 'prompt_suggestions',
                   );
@@ -3397,6 +3425,7 @@ export function MasterChatPane({
                     },
                   );
                   const isHuman = post.authorKind === 'human';
+                  const work = botWork.groups.get(post.id);
 
                   return (
                     <div key={key}>
@@ -3655,6 +3684,18 @@ export function MasterChatPane({
                             </button>
                           </div>
                         </article>
+                      )}
+                      {work && (
+                        <BotWorkGroup
+                          work={work}
+                          language={language}
+                          busy={busy}
+                          onOpen={rootId =>
+                            onOpenTab('thread', {threadId: rootId})
+                          }
+                          onLaunchNativeTerminal={onLaunchThreadTerminal}
+                          onResumeThread={onResumeSwarmThread}
+                        />
                       )}
                     </div>
                   );

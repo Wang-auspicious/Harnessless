@@ -15,6 +15,7 @@ import {
 } from '../src/engines/benchmark-model-lock.ts';
 import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
+import {parseBotDelegation} from '../src/shared/bot-chat.ts';
 import {BenchmarkHttpError, requestBenchmarkJson} from './benchmark-http.ts';
 
 const {AbortSignal} = globalThis;
@@ -43,7 +44,7 @@ if (values.help) {
     .write(`用法：node scripts/benchmark-product.mjs --input 需求.md [选项]
   --model-timeout-seconds 秒  单次模型调用预算，默认 300，可设 1–900。
   --verify-timeout-seconds 秒 仓库命令预算，默认 120，可设 1–3600。
-  --mode chat|edit          默认 chat。edit 通过产品中的限定文件派工执行。
+  --mode chat|analysis|edit 默认 chat。analysis 核验 Bot 分工与汇总，edit 核验限定修改。
   --repo 本地仓库           复制该 Git 仓库的已提交内容。留空则创建空仓。
   --output-dir 输出目录     新一轮数据保存在该目录的独立子目录下。
   --resume 已有运行目录      复用该轮的工作区、数据库与会话，再发送一条消息。
@@ -100,7 +101,7 @@ function readSession(detail) {
 }
 
 async function run() {
-  if (!values.input || !['chat', 'edit'].includes(values.mode)) {
+  if (!values.input || !['chat', 'analysis', 'edit'].includes(values.mode)) {
     throw new RunError('请指定 --input 和有效的 --mode。');
   }
   if (values.resume && values.repo) {
@@ -131,10 +132,15 @@ async function run() {
     throw new RunError('空仓限定修改需要 --verify-command。');
   }
   const input = (await readFile(resolve(values.input), 'utf8')).trim();
-  const content =
-    values.mode === 'edit'
-      ? `/delegate-edit ${values['npm-offline'] ? '--npm-offline ' : ''}${scope.join(',')} -- ${input}`
-      : input;
+  let content = input;
+  if (values.mode === 'edit') {
+    content = `/delegate-edit ${values['npm-offline'] ? '--npm-offline ' : ''}${scope.join(',')} -- ${input}`;
+  } else if (
+    values.mode === 'analysis' &&
+    parseBotDelegation(input)?.kind !== 'analysis'
+  ) {
+    content = `/delegate ${input}`;
+  }
   if (
     !input ||
     content.length > 8000 ||
@@ -224,7 +230,9 @@ async function run() {
         token: runtime.httpServer.sessionToken,
         body,
         signal: AbortSignal.timeout(
-          modelBudget + verifyBudget * (values['npm-offline'] ? 3 : 1) + 75_000,
+          modelBudget * (values.mode === 'analysis' ? 3 : 1) +
+            verifyBudget * (values['npm-offline'] ? 3 : 1) +
+            75_000,
         ),
       });
 
@@ -291,7 +299,7 @@ async function run() {
     });
     report.postId = posted.post.id;
     const priorPosts = new Set((detailBefore.posts ?? []).map(post => post.id));
-    const reply = posted.detail.posts?.findLast(
+    let reply = posted.detail.posts?.findLast(
       post =>
         !priorPosts.has(post.id) &&
         post.authorKind === 'agent' &&
@@ -340,9 +348,61 @@ async function run() {
       };
     }
     const calls = readBenchmarkModelEvidence();
-    if (!reply || calls.length !== 1 || calls[0].outcome !== 'ok') {
+    let expectedCalls = 1;
+    if (values.mode === 'analysis') {
+      const swarm = await request(`${sessionPath}/swarm`);
+      const workers = swarm.threads.filter(
+        worker => worker.sourcePostId === posted.post.id,
+      );
+      report.workers = workers.map(worker => ({
+        threadId: worker.threadId,
+        role: worker.activeAgentId,
+        status: worker.status,
+        replyId:
+          posted.detail.posts?.find(
+            post =>
+              post.parentPostId === worker.rootPostId &&
+              post.authorId === worker.activeAgentId &&
+              post.modelLabel === `pi · ${BENCHMARK_PI_MODEL}` &&
+              post.content?.trim(),
+          )?.id ?? null,
+      }));
+      if (
+        workers.length < 2 ||
+        workers.length > 3 ||
+        new Set(workers.map(worker => worker.activeAgentId)).size !==
+          workers.length ||
+        report.workers.some(
+          worker => worker.status !== 'done' || !worker.replyId,
+        )
+      ) {
+        throw new RunError('Bot 未收到全部专业角色的可核验分析。');
+      }
+      if (
+        (await git(repo, ['status', '--porcelain'])) ||
+        (await git(repo, ['rev-parse', 'HEAD'])) !== report.baseCommit
+      ) {
+        throw new RunError('只读派工改变了候选仓库。');
+      }
+      reply = posted.detail.posts?.find(
+        post =>
+          post.parentPostId === posted.post.id &&
+          post.authorId === 'agent-coordinator' &&
+          post.modelLabel === `pi · ${BENCHMARK_PI_MODEL}` &&
+          post.attachments.some(
+            attachment => attachment.kind === 'bot_summary',
+          ) &&
+          post.content?.trim(),
+      );
+      expectedCalls += workers.length + 1;
+    }
+    if (
+      !reply ||
+      calls.length !== expectedCalls ||
+      calls.some(call => call.outcome !== 'ok')
+    ) {
       report.productStatus ??= 'no-attested-reply';
-      throw new RunError('产品未产生一次可验证的锁定模型回复。');
+      throw new RunError('产品回复与可验证的锁定模型调用未能逐项对应。');
     }
     report.replyId = reply.id;
     if (values['export-reply']) {

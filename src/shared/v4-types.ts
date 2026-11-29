@@ -852,6 +852,7 @@ export type PostAttachmentKind =
   | 'link_preview'
   | 'meeting_card'
   | 'swarm_thread'
+  | 'bot_summary'
   | 'tool_trace'
   | 'prompt_suggestions'
   | 'file';

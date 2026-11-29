@@ -106,6 +106,17 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
         assert.equal(input.toolFree, true);
         assert.match(input.userPrompt, /Math Service/);
         if (input.agentId === 'agent-coordinator') {
+          if (input.systemPrompt?.startsWith('Answer the original request')) {
+            assert.match(input.userPrompt, /Assess the result contract/);
+            assert.match(
+              input.userPrompt,
+              /Analysis based on the selected policy evidence/,
+            );
+            assert.match(input.userPrompt, /"status":"failed"/);
+            return model(
+              'Contract and acceptance checked. The independent reviewer did not return a live report.',
+            );
+          }
           return model(
             JSON.stringify([
               {
@@ -182,6 +193,10 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
             default:
               assert.match(
                 input.userPrompt,
+                /Original request: Assess the result contract/,
+              );
+              assert.match(
+                input.userPrompt,
                 /decimal policy|acceptance checks/,
               );
               assert.match(input.userPrompt, /selected policy evidence/);
@@ -240,7 +255,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
         ),
       );
     }
-    assert.equal(gateway.mock.calls.length, 8);
+    assert.equal(gateway.mock.calls.length, 10);
 
     const edit = await request<ChatOutcome>(`${route}/collab/posts`, {
       content: '/delegate-edit result.mjs -- Set the result to 42',

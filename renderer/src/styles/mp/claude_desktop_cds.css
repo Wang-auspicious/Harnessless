@@ -904,6 +904,42 @@ body[data-ds-dark-theme] strong {
 }
 
 /* Quiet sub-thread inline footer */
+.cds-bot-work {
+  margin: 12px 0 18px;
+  color: var(--cds-ink);
+}
+
+.cds-bot-work summary {
+  cursor: pointer;
+  color: var(--cds-ink-muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.cds-bot-work summary span + span {
+  margin-inline-start: 10px;
+}
+
+.cds-bot-work .cds-editorial-body {
+  margin-top: 8px;
+}
+
+.cds-bot-worker {
+  margin: 10px 0 12px 12px;
+}
+
+.cds-bot-worker-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.cds-bot-worker-heading span {
+  color: var(--cds-ink-muted);
+}
+
 .cds-thread-disclosure {
   margin-top: 6px;
   padding-left: 11px;

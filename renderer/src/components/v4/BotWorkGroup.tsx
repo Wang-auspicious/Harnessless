@@ -1,0 +1,154 @@
+import type {ReactElement} from 'react';
+import type {SwarmThreadRecord} from '../../../../src/shared/swarm-types.ts';
+import type {CollabPostRecord, PostAttachment} from '../../api/v4-types.ts';
+import {MpMarkdown} from './MpMarkdown.tsx';
+import {
+  SwarmThreadCard,
+  type SwarmThreadCardProps,
+} from './SwarmThreadCard.tsx';
+import {t, type StudioLang} from './studioLocale.ts';
+
+interface WorkerEntry {
+  readonly thread: SwarmThreadRecord;
+  readonly post: CollabPostRecord;
+  readonly attachment: PostAttachment;
+}
+
+interface BotWork {
+  readonly workers: WorkerEntry[];
+  summary?: string;
+}
+
+const statusText = {
+  queued: ['排队中', 'Queued'],
+  running: ['进行中', 'Running'],
+  done: ['已完成', 'Done'],
+  failed: ['失败', 'Failed'],
+  awaiting_human: ['待确认', 'Needs input'],
+} as const;
+
+export function groupBotWork(
+  posts: readonly CollabPostRecord[],
+  threads: readonly SwarmThreadRecord[],
+) {
+  const byId = new Map(posts.map(post => [post.id, post]));
+  const groups = new Map<string, BotWork>();
+  const groupedRoots = new Set<string>();
+  for (const thread of threads) {
+    const source = thread.sourcePostId && byId.get(thread.sourcePostId);
+    const post = byId.get(thread.rootPostId);
+    if (
+      !source ||
+      source.authorKind !== 'human' ||
+      !post ||
+      post.channelId !== source.channelId
+    )
+      continue;
+    const attachment = post.attachments.find(
+      a => a.kind === 'swarm_thread' && a.swarmThreadId === thread.threadId,
+    );
+    if (!attachment) continue;
+    const group = groups.get(source.id) ?? {workers: []};
+    group.workers.push({thread, post, attachment});
+    groups.set(source.id, group);
+    groupedRoots.add(post.id);
+  }
+  for (const post of posts) {
+    if (
+      post.parentPostId &&
+      post.authorId === 'agent-coordinator' &&
+      (post.modelLabel === 'Bot Dispatch' ||
+        post.attachments.some(item => item.kind === 'bot_summary'))
+    ) {
+      const source = byId.get(post.parentPostId);
+      if (source?.authorKind !== 'human' || source.channelId !== post.channelId)
+        continue;
+      const group = groups.get(source.id) ?? {workers: []};
+      group.summary = post.content;
+      groups.set(source.id, group);
+    }
+  }
+  return {groups, groupedRoots};
+}
+
+export function BotWorkGroup({
+  work,
+  language,
+  busy,
+  onOpen,
+  onLaunchNativeTerminal,
+  onResumeThread,
+}: {
+  readonly work: BotWork;
+  readonly language: StudioLang;
+  readonly onOpen: (rootId: string) => void;
+} & Pick<
+  SwarmThreadCardProps,
+  'busy' | 'onLaunchNativeTerminal' | 'onResumeThread'
+>): ReactElement {
+  const completed = work.workers.filter(
+    ({thread}) => thread.status === 'done',
+  ).length;
+  const failed = work.workers.filter(
+    ({thread}) => thread.status === 'failed',
+  ).length;
+  const waiting = work.workers.filter(
+    ({thread}) => thread.status === 'awaiting_human',
+  ).length;
+  return (
+    <section
+      className="cds-bot-work"
+      aria-label={t(language, 'Bot 分工', 'Bot assignments')}
+    >
+      {work.workers.length > 0 && (
+        <details>
+          <summary>
+            <span>{t(language, 'Bot 分工', 'Bot assignments')}</span>
+            <span>
+              {completed}/{work.workers.length} {t(language, '已完成', 'done')}
+            </span>
+            {failed > 0 && (
+              <span>
+                {failed} {t(language, '项失败', 'failed')}
+              </span>
+            )}
+            {waiting > 0 && (
+              <span>
+                {waiting} {t(language, '项待确认', 'need input')}
+              </span>
+            )}
+          </summary>
+          {work.workers.map(({thread, post, attachment}) => (
+            <div className="cds-bot-worker" key={thread.threadId}>
+              <div className="cds-bot-worker-heading">
+                <strong>{thread.title}</strong>
+                <span>
+                  {t(
+                    language,
+                    statusText[thread.status][0],
+                    statusText[thread.status][1],
+                  )}
+                </span>
+              </div>
+              <SwarmThreadCard
+                attachment={attachment}
+                liveThread={thread}
+                replyCount={post.replyCount ?? 0}
+                language={language}
+                busy={busy}
+                onOpenThread={() => onOpen(post.id)}
+                onLaunchNativeTerminal={onLaunchNativeTerminal}
+                onResumeThread={onResumeThread}
+              />
+            </div>
+          ))}
+        </details>
+      )}
+      {work.summary && (
+        <div className="cds-editorial-body">
+          <MpMarkdown text={work.summary} />
+        </div>
+      )}
+    </section>
+  );
+}

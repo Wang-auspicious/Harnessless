@@ -2393,11 +2393,7 @@ export class RequirementsCollabEngine {
     const trimmed = input.content.trim();
     const benchmarkLocked = benchmarkModelLocked();
     const delegation = !input.parentPostId ? parseBotDelegation(trimmed) : null;
-    if (
-      benchmarkLocked &&
-      (delegation?.kind === 'analysis' ||
-        (trimmed.startsWith('/') && delegation?.kind !== 'write'))
-    ) {
+    if (benchmarkLocked && trimmed.startsWith('/') && !delegation) {
       blockBenchmarkModelRoute('rest');
     }
     if (!trimmed && (!input.attachments || input.attachments.length === 0)) {
