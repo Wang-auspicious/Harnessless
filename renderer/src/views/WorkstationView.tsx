@@ -1,7 +1,5 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import {
-  Background,
-  BackgroundVariant,
   Controls,
   Handle,
   MarkerType,
@@ -2502,12 +2500,6 @@ export function WorkstationView(props: {
                   colorMode="light"
                   proOptions={{hideAttribution: false}}
                 >
-                  <Background
-                    variant={BackgroundVariant.Dots}
-                    gap={20}
-                    size={1}
-                    color="#cbd5e1"
-                  />
                   <Controls showInteractive />
                   <MiniMap
                     pannable

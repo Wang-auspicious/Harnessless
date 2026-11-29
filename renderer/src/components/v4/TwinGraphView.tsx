@@ -1,7 +1,5 @@
 import '@xyflow/react/dist/style.css';
 import {
-  Background,
-  BackgroundVariant,
   Controls,
   Handle,
   MarkerType,
@@ -912,16 +910,6 @@ export function TwinGraphView({
           }}
           proOptions={{hideAttribution: true}}
         >
-          <Background
-            variant={BackgroundVariant.Dots}
-            gap={20}
-            size={1.2}
-            color={
-              theme === 'dark'
-                ? 'rgba(255,255,255,0.12)'
-                : 'rgba(15,23,42,0.14)'
-            }
-          />
           <Controls showInteractive={false} />
           <MiniMap
             pannable
