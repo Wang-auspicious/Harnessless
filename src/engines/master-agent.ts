@@ -81,6 +81,7 @@ import type {
   WorkspaceFileEntry,
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
+import {invokeLocalCli, type LocalCliId} from './local-cli-discovery.ts';
 import {ModelGatewayEngine} from './model-gateway.ts';
 import {RequirementsCollabEngine} from './requirements-collab.ts';
 import {SwarmRuntime} from './swarm-runtime.ts';
@@ -996,11 +997,13 @@ export class MasterAgentEngine {
       content: isEn
         ? 'Design an order risk engine & approval state machine blocking high-risk thresholds, converging via Design Doc comments and independent cross-review. @pm @architect'
         : '构建订单风控校验引擎与审批状态机，支持高危金额拦截、多角色并行协作编写 PRD 并完成独立交叉审校验收。 @pm @architect',
+      allowCli: false,
     });
     await this.collab.postToChannel(detail.session.id, {
       content: isEn
         ? '/mockup Order Risk Workbench UI comparison'
         : '/mockup 订单风控工作台与交互对比方案',
+      allowCli: false,
     });
     this.collab.seedDemoMultiChannel(detail.session.id, isEn);
     await this.swarm.seedParallelDemoSwarms(detail.session.id, isEn);
@@ -1010,7 +1013,7 @@ export class MasterAgentEngine {
       isEn
         ? 'Build an order risk verification engine and approval state-machine API with high-value amount blocking, parallel module worktrees, and independent review gates.'
         : '构建订单风控校验引擎与审批状态机 API，支持高危金额拦截、多角色并行开发与独立交叉审校验收。',
-      {executionMode: 'auto', language: input?.language},
+      {executionMode: 'auto', language: input?.language, skipLiveModel: true},
     );
   }
 
@@ -1065,6 +1068,7 @@ export class MasterAgentEngine {
       readonly language?: 'en' | 'zh-CN';
       readonly action?:
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
+      readonly skipLiveModel?: boolean;
     },
   ): Promise<V4SessionDetail> {
     let session = this.store.v4.getSessionOrThrow(sessionId);
@@ -1168,6 +1172,57 @@ export class MasterAgentEngine {
         sessionId,
         message: collabMsg,
       });
+    }
+
+    // Live Master Agent execution (real tools & real workspace cwd) for ordinary chat turns
+    const isDeterministicMode =
+      Boolean(options?.skipLiveModel) ||
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']) ||
+      process.argv.includes('--test');
+    if (
+      !isDeterministicMode &&
+      trimmed &&
+      (!options?.action || options.action === 'chat')
+    ) {
+      const workspaceCwd =
+        session.workspacePath && session.workspacePath !== '.'
+          ? session.workspacePath
+          : process.cwd();
+      const inv = await this.gateway.invokeAgentModel({
+        agentId: 'agent-coordinator',
+        cwd: workspaceCwd,
+        enableTools: true,
+        thinkingLevel: 'low',
+        userPrompt: `Workspace directory: ${workspaceCwd}\nSession: ${session.title}\nUser request:\n${trimmed}`,
+        systemPrompt: `You are the Master Software Engineering Agent inside Harnessless (working directory: ${workspaceCwd}). Execute the user's request directly using real tools (read, bash, edit, write) whenever inspecting files, editing code, or running tests. Be concise, accurate, and grounded in real tool outputs.`,
+      });
+      if ((inv.mode === 'live-cli' || inv.mode === 'live-api') && inv.text) {
+        const traceItems: TraceSummaryItem[] | undefined =
+          inv.toolTraces && inv.toolTraces.length > 0
+            ? inv.toolTraces.map(tr => ({
+                verb: tr.toolName,
+                object: tr.summary.slice(0, 64),
+                outcome: tr.ok ? 'ok' : 'error',
+                status: tr.ok ? 'ok' : 'failed',
+                detail: tr.summary,
+              }))
+            : undefined;
+        const replyMsg = this.store.v4.appendMessage({
+          sessionId,
+          role: 'master',
+          agentKernel: mentionedKernel ?? 'master',
+          kind: 'text',
+          content: inv.text,
+          traceItems,
+        });
+        this.publish({
+          type: 'v4.message.added',
+          sessionId,
+          message: replyMsg,
+        });
+        return this.getSessionDetail(sessionId);
+      }
     }
 
     // Synthesize updated Board + Spec IR + Kano/AHP + Grilling Card
@@ -2157,8 +2212,55 @@ export class MasterAgentEngine {
     worktreePath: string,
     specIR: SpecIRContract,
   ): Promise<{readonly summary: string; readonly liveInvoked: boolean}> {
-    if (session.executionMode !== 'live') {
+    const isDeterministicMode =
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']) ||
+      process.argv.includes('--test');
+    if (
+      isDeterministicMode ||
+      (session.executionMode !== 'live' && session.executionMode !== 'auto')
+    ) {
       return {summary: '', liveInvoked: false};
+    }
+
+    // Direct zero-config invocation via discovered official local CLI (e.g. pi + opencode-go/deepseek-v4.1-flash)
+    const kernelToCli: Partial<Record<KernelId, LocalCliId>> = {
+      pi: 'pi',
+      codex: 'codex',
+      'claude-code': 'claude',
+      'gemini-cli': 'gemini',
+      opencode: 'opencode',
+    };
+    const coordinator = this.gateway
+      .listAgents()
+      .find(a => a.id === 'agent-coordinator');
+    const coordinatorCli =
+      coordinator?.bindingKind === 'cli_harness' && coordinator.harnessId
+        ? kernelToCli[coordinator.harnessId]
+        : undefined;
+    const directCli = kernelToCli[task.assignedKernel] ?? coordinatorCli;
+    const directModel =
+      coordinatorCli && directCli === coordinatorCli
+        ? (coordinator?.modelId ?? undefined)
+        : undefined;
+
+    if (directCli) {
+      const cliRes = await invokeLocalCli({
+        cliId: directCli,
+        model: directModel,
+        cwd: worktreePath,
+        enableTools: true,
+        thinkingLevel: 'low',
+        systemPrompt: `You are ${task.assignedKernel} acting as ${task.role} inside an isolated git worktree (${worktreePath}). Edit ONLY files inside: ${task.fileScope.join(', ')}. Use your real tools (read, edit, write, bash) to implement and verify the task.`,
+        userPrompt: `Task: ${task.title}\nDescription: ${task.description}\nSpec Goals:\n${specIR.goals.join('\n')}`,
+        timeoutMs: 120_000,
+      });
+      if (cliRes.ok && cliRes.text) {
+        return {
+          summary: cliRes.text.slice(0, 600),
+          liveInvoked: true,
+        };
+      }
     }
 
     const profile = this.store

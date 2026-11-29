@@ -2345,6 +2345,7 @@ export class RequirementsCollabEngine {
       readonly parentPostId?: string | null;
       readonly authorName?: string;
       readonly language?: 'en' | 'zh-CN';
+      readonly allowCli?: boolean;
     },
   ): Promise<{
     readonly post: CollabPostRecord;
@@ -2420,16 +2421,30 @@ export class RequirementsCollabEngine {
       mentionHandles.includes(a.handle.toLowerCase()),
     );
 
+    const isDeterministicMode =
+      input.allowCli === false ||
+      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']) ||
+      process.argv.includes('--test');
+
+    const coordinatorAgent = agents.find(a => a.handle === 'coordinator');
     const targets: AgentPersonaRecord[] =
       matchedAgents.length > 0
         ? matchedAgents
-        : channelId.endsWith('-architecture')
-          ? agents.filter(
-              a => a.handle === 'architect' || a.handle === 'designer',
-            )
-          : channelId.endsWith('-review')
-            ? agents.filter(a => a.handle === 'reviewer')
-            : agents.filter(a => a.handle === 'pm' || a.handle === 'architect');
+        : !isDeterministicMode &&
+            coordinatorAgent &&
+            !channelId.endsWith('-architecture') &&
+            !channelId.endsWith('-review')
+          ? [coordinatorAgent]
+          : channelId.endsWith('-architecture')
+            ? agents.filter(
+                a => a.handle === 'architect' || a.handle === 'designer',
+              )
+            : channelId.endsWith('-review')
+              ? agents.filter(a => a.handle === 'reviewer')
+              : agents.filter(
+                  a => a.handle === 'pm' || a.handle === 'architect',
+                );
 
     for (const target of targets) {
       this.enqueueUnread({
@@ -2445,7 +2460,12 @@ export class RequirementsCollabEngine {
       });
     }
 
-    const processed = await this.drainUnreadQueue(sessionId, trimmed, isEn);
+    const processed = await this.drainUnreadQueue(
+      sessionId,
+      trimmed,
+      isEn,
+      input.allowCli,
+    );
     return {
       post: humanPost,
       triggeredCommand: null,
@@ -2819,6 +2839,7 @@ export class RequirementsCollabEngine {
     sessionId: string,
     contextPrompt?: string,
     explicitIsEn?: boolean,
+    allowCli?: boolean,
   ): Promise<number> {
     const isEn = explicitIsEn ?? this.isSessionEnglish(sessionId);
     const queued = this.listUnreadQueue(sessionId).filter(
@@ -2827,6 +2848,11 @@ export class RequirementsCollabEngine {
     if (queued.length === 0) return 0;
 
     let count = 0;
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const workspaceCwd =
+      session.workspacePath && session.workspacePath !== '.'
+        ? session.workspacePath
+        : process.cwd();
     const doc = this.getCollabDoc(sessionId);
 
     for (const item of queued.slice(0, 4)) {
@@ -2844,17 +2870,80 @@ export class RequirementsCollabEngine {
         ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
         : agent.displayName;
       const userTopic = contextPrompt || item.summary;
+
+      // Include recent channel turns so live agents retain conversational context
+      const recentPosts = this.listPosts(sessionId, item.channelId)
+        .filter(p => p.id !== item.postId && !p.parentPostId)
+        .slice(-6);
+      const historyBlock =
+        recentPosts.length > 0
+          ? recentPosts
+              .map(
+                p =>
+                  `[${p.authorKind === 'human' ? 'User' : p.authorName}]: ${p.content.slice(0, 400)}`,
+              )
+              .join('\n')
+          : '';
+
+      const isCoordinatorLive = agent.handle === 'coordinator';
+      const promptText = isCoordinatorLive
+        ? [
+            historyBlock ? `Recent conversation:\n${historyBlock}\n` : '',
+            `Workspace directory: ${workspaceCwd}`,
+            `Project session: ${session.title}`,
+            `User request:\n${userTopic}`,
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : isEn
+          ? `Workspace: ${workspaceCwd}\nContext: "${userTopic}"\nCurrent Design Doc overview: ${doc.blocks[0]?.markdown ?? ''}\nRespond as ${agentName} with concrete, grounded engineering recommendations and use your tools if file inspection or verification is needed.`
+          : `工作区目录：${workspaceCwd}\n当前讨论上下文：「${userTopic}」\n现有 PRD 概览：${doc.blocks[0]?.markdown ?? ''}\n请以「${agent.displayName}」身份给出具体、基于事实的工程建议；如需查代码、改文件或跑命令，直接调用工具完成。`;
+
+      const coordinatorSystemPrompt = isEn
+        ? `You are the Master Software Engineering Agent inside Harnessless. Working directory: ${workspaceCwd}. Execute the user's request directly and accurately. Use your real tools (read, bash, edit, write) whenever the task involves inspecting files, writing or editing code, running tests, or checking git status. Be concise, direct, and honest about what you actually ran and verified.`
+        : `你是 Harnessless 的主控软件工程智能体，当前工作目录：${workspaceCwd}。请直接、准确地完成用户的请求。当任务涉及查看文件、修改或新建代码、运行测试或排查问题时，直接调用真实工具（read、bash、edit、write）执行并核验结果，回答简洁务实，绝不编造未执行的内容。`;
+
       const inv = await this.gateway.invokeAgentModel({
         agentId: agent.id,
-        userPrompt: isEn
-          ? `Context: "${userTopic}"\nCurrent Design Doc overview: ${doc.blocks[0]?.markdown ?? ''}\nRespond as ${agentName} in 2-4 crisp sentences with concrete engineering recommendations, clarifying questions, and which section you updated.`
-          : `当前讨论上下文：「${userTopic}」\n现有 PRD 概览：${doc.blocks[0]?.markdown ?? ''}\n请以「${agent.displayName}」身份用 2-4 句给出具体建议、要澄清的问题，并指出你会修改 PRD 哪个部分。`,
+        systemPrompt: isCoordinatorLive
+          ? coordinatorSystemPrompt
+          : agent.systemPrompt,
+        userPrompt: promptText,
+        cwd: workspaceCwd,
+        enableTools: true,
+        thinkingLevel: 'low',
+        allowCli,
       });
 
+      const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';
       let replyContent = inv.text;
       const attachments: PostAttachment[] = [];
 
-      if (agent.handle === 'pm') {
+      if (inv.toolTraces && inv.toolTraces.length > 0) {
+        attachments.push({
+          id: `att-trace-${randomUUID().slice(0, 6)}`,
+          kind: 'tool_trace',
+          title: isEn
+            ? `Ran ${inv.toolTraces.length} ${inv.toolTraces.length === 1 ? 'tool' : 'tools'}`
+            : `已执行 ${inv.toolTraces.length} 个工具调用`,
+          traceMode: 'compact',
+          traceStatus: 'done',
+          traceSteps: inv.toolTraces.map((tr, idx) => ({
+            id: `st-live-${idx}-${randomUUID().slice(0, 4)}`,
+            label: `${tr.toolName}${tr.ok ? '' : ' (error)'}`,
+            kind: tr.toolName === 'read' ? 'search' : 'tool',
+            detail: tr.summary,
+          })),
+        });
+      }
+
+      if (isCoordinatorLive) {
+        replyContent =
+          replyContent ||
+          (isEn
+            ? `No live model response (${inv.error ?? 'configure a local CLI such as pi or an API key'}).`
+            : `当前未能收到实时模型响应（${inv.error ?? '请检查本机 pi / codex 等 CLI 或 API 配置'}）。`);
+      } else if (agent.handle === 'pm') {
         const currentOverview =
           doc.blocks.find(b => b.sectionKey === 'overview')?.markdown ?? '';
         const updatedOverview = `${currentOverview.split('\n')[0]}\n- **${isEn ? 'Latest Alignment' : '最新需求共识'}**：${userTopic}`;
@@ -2966,8 +3055,8 @@ export class RequirementsCollabEngine {
         parentRow !== undefined &&
         nullableStr(parentRow, 'parent_post_id') !== null;
 
-      // Keep tool_trace strictly inside Thread replies so the main stream stays clean
-      if (isInsideThread) {
+      // Keep synthetic tool_trace only for deterministic offline thread replies when no live tool traces ran
+      if (isInsideThread && !isLiveResponse && attachments.length === 0) {
         const touchedBlockId =
           agent.handle === 'pm'
             ? 'blk-overview'
@@ -3026,9 +3115,13 @@ export class RequirementsCollabEngine {
         attachments,
       });
 
-      // When a top-level discussion kicks off, add a concise peer cross-check reply
-      // inside that post's thread so human + agents can continue focused threaded review.
-      if (!isInsideThread && count === 0) {
+      // Only add synthetic reviewer cross-check thread reply in multi-role deterministic mode
+      if (
+        !isInsideThread &&
+        !isLiveResponse &&
+        !isCoordinatorLive &&
+        count === 0
+      ) {
         const rev = this.resolveAgent('reviewer');
         if (rev && rev.id !== agent.id) {
           this.insertPost({

@@ -1359,10 +1359,6 @@ export function ForgeStudioApp({
         attachments: input.attachments,
       });
       applySessionDetail(res.detail);
-      if (!inspectorOpen) {
-        setActiveTab('doc');
-        setInspectorOpen(true);
-      }
     });
   };
 
