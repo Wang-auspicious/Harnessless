@@ -1,0 +1,5 @@
+{"text":"甲项目还是乙项目还没决定。请修改 README.md。","result":{"kind":"write","goal":"甲项目还是乙项目还没决定。请修改 README.md。","paths":["README.md"]}}
+{"text":"只想先看看方案。请修改 README.md 是我可能稍后会发的需求。","result":"needs-file-scope"}
+{"text":"请修改 README.md，说明要求见 NOTES.md。","result":"needs-file-scope"}
+{"text":"请修改 README.md。另一个改动是 CHANGELOG.md 也要同步更新。","result":{"kind":"write","goal":"请修改 README.md。另一个改动是 CHANGELOG.md 也要同步更新。","paths":["README.md"]}}
+{"text":"请只读 package.json，告诉我测试命令。","result":null}

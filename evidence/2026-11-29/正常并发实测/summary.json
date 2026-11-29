@@ -1,0 +1,551 @@
+{
+  "roundtrip": {
+    "Gold": {
+      "peakInFlight": {
+        "median": 975.0,
+        "min": 929,
+        "max": 984
+      },
+      "startSpanUs": {
+        "median": 13634.5,
+        "min": 8674,
+        "max": 24371
+      },
+      "wallUs": {
+        "median": 154844.0,
+        "min": 129874,
+        "max": 350564
+      },
+      "p50Us": {
+        "median": 80192.5,
+        "min": 65917,
+        "max": 213135
+      },
+      "p95Us": {
+        "median": 143201.5,
+        "min": 118596,
+        "max": 334718
+      },
+      "p99Us": {
+        "median": 149025.5,
+        "min": 124055,
+        "max": 344395
+      },
+      "growthGC1Bytes": {
+        "median": 596240.0,
+        "min": 564416,
+        "max": 601616
+      },
+      "growthGC2Bytes": {
+        "median": 594440.0,
+        "min": 561720,
+        "max": 600232
+      },
+      "heapBefore": {
+        "median": 269424.0,
+        "min": 269280,
+        "max": 269600
+      },
+      "heapBeforeGC": {
+        "median": 1895888.0,
+        "min": 1745112,
+        "max": 2893368
+      },
+      "heapAfterGC1": {
+        "median": 865624.0,
+        "min": 833840,
+        "max": 871040
+      },
+      "heapAfterGC2": {
+        "median": 863824.0,
+        "min": 831144,
+        "max": 869656
+      },
+      "rounds": 6,
+      "correct": 6000
+    },
+    "A": {
+      "peakInFlight": {
+        "median": 980.5,
+        "min": 942,
+        "max": 995
+      },
+      "startSpanUs": {
+        "median": 14025.0,
+        "min": 7164,
+        "max": 20652
+      },
+      "wallUs": {
+        "median": 133103.5,
+        "min": 117121,
+        "max": 282398
+      },
+      "p50Us": {
+        "median": 73647.5,
+        "min": 63301,
+        "max": 129631
+      },
+      "p95Us": {
+        "median": 124096.0,
+        "min": 109357,
+        "max": 273158
+      },
+      "p99Us": {
+        "median": 127600.5,
+        "min": 112704,
+        "max": 277623
+      },
+      "growthGC1Bytes": {
+        "median": 594424.0,
+        "min": 557928,
+        "max": 597768
+      },
+      "growthGC2Bytes": {
+        "median": 594424.0,
+        "min": 557944,
+        "max": 597768
+      },
+      "heapBefore": {
+        "median": 259864.0,
+        "min": 249672,
+        "max": 264864
+      },
+      "heapBeforeGC": {
+        "median": 2606176.0,
+        "min": 2308320,
+        "max": 5863168
+      },
+      "heapAfterGC1": {
+        "median": 853088.0,
+        "min": 822792,
+        "max": 856168
+      },
+      "heapAfterGC2": {
+        "median": 853088.0,
+        "min": 822808,
+        "max": 856168
+      },
+      "rounds": 6,
+      "correct": 6000,
+      "pairedGC1Ratio": {
+        "median": 0.9973536191854464,
+        "min": 0.9512903753819293,
+        "max": 1.0234011792720263
+      },
+      "controlAdjustedGC1Ratio": {
+        "median": 0.9638156107312046,
+        "min": 0.0030709101060859855,
+        "max": 1.507843740387573
+      },
+      "pairedGC2Ratio": {
+        "median": 1.0005823857639855,
+        "min": 0.9556061000506967,
+        "max": 1.0283130385245318
+      },
+      "controlAdjustedGC2Ratio": {
+        "median": 1.009063612841804,
+        "min": 0.003996311097448509,
+        "max": 1.6822237474262183
+      }
+    },
+    "B": {
+      "peakInFlight": {
+        "median": 996.0,
+        "min": 988,
+        "max": 997
+      },
+      "startSpanUs": {
+        "median": 5933.5,
+        "min": 3006,
+        "max": 13558
+      },
+      "wallUs": {
+        "median": 136072.0,
+        "min": 114962,
+        "max": 154176
+      },
+      "p50Us": {
+        "median": 75818.5,
+        "min": 63873,
+        "max": 83815
+      },
+      "p95Us": {
+        "median": 128778.5,
+        "min": 108746,
+        "max": 144667
+      },
+      "p99Us": {
+        "median": 131882.0,
+        "min": 111018,
+        "max": 149879
+      },
+      "growthGC1Bytes": {
+        "median": 589168.0,
+        "min": 583424,
+        "max": 601568
+      },
+      "growthGC2Bytes": {
+        "median": 589168.0,
+        "min": 583424,
+        "max": 601568
+      },
+      "heapBefore": {
+        "median": 259752.0,
+        "min": 254560,
+        "max": 259912
+      },
+      "heapBeforeGC": {
+        "median": 2985176.0,
+        "min": 1651880,
+        "max": 3654296
+      },
+      "heapAfterGC1": {
+        "median": 847608.0,
+        "min": 843240,
+        "max": 861368
+      },
+      "heapAfterGC2": {
+        "median": 847608.0,
+        "min": 843240,
+        "max": 861368
+      },
+      "rounds": 6,
+      "correct": 6000,
+      "pairedGC1Ratio": {
+        "median": 0.9946976561082013,
+        "min": 0.9779804210808636,
+        "max": 1.0402256491665722
+      },
+      "controlAdjustedGC1Ratio": {
+        "median": 0.93014642207661,
+        "min": 0.7423505413463047,
+        "max": 1.8729621654875424
+      },
+      "pairedGC2Ratio": {
+        "median": 0.9973760828764449,
+        "min": 0.9808874362802459,
+        "max": 1.0452182582069358
+      },
+      "controlAdjustedGC2Ratio": {
+        "median": 0.9645770312231048,
+        "min": 0.7423390752493201,
+        "max": 2.089567604667124
+      }
+    }
+  },
+  "open-streams": {
+    "Gold": {
+      "peakInFlight": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      },
+      "startSpanUs": {
+        "median": 27267.0,
+        "min": 11062,
+        "max": 55215
+      },
+      "wallUs": {
+        "median": 136779.5,
+        "min": 129102,
+        "max": 240567
+      },
+      "p50Us": {
+        "median": 91647.0,
+        "min": 81091,
+        "max": 184660
+      },
+      "p95Us": {
+        "median": 123269.5,
+        "min": 114779,
+        "max": 220126
+      },
+      "p99Us": {
+        "median": 127887.0,
+        "min": 120839,
+        "max": 229471
+      },
+      "growthGC1Bytes": {
+        "median": 594696.0,
+        "min": 585744,
+        "max": 601440
+      },
+      "growthGC2Bytes": {
+        "median": 592680.0,
+        "min": 583832,
+        "max": 599384
+      },
+      "heapBefore": {
+        "median": 269360.0,
+        "min": 264264,
+        "max": 269520
+      },
+      "heapBeforeGC": {
+        "median": 2795316.0,
+        "min": 1986112,
+        "max": 4548136
+      },
+      "heapAfterGC1": {
+        "median": 861540.0,
+        "min": 855264,
+        "max": 870800
+      },
+      "heapAfterGC2": {
+        "median": 859524.0,
+        "min": 853352,
+        "max": 868744
+      },
+      "rounds": 6,
+      "correct": 6000,
+      "actualOpenBeforeRelease": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      }
+    },
+    "A": {
+      "peakInFlight": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      },
+      "startSpanUs": {
+        "median": 9370.5,
+        "min": 2987,
+        "max": 26834
+      },
+      "wallUs": {
+        "median": 106962.5,
+        "min": 95540,
+        "max": 134468
+      },
+      "p50Us": {
+        "median": 74522.0,
+        "min": 64730,
+        "max": 98775
+      },
+      "p95Us": {
+        "median": 99702.5,
+        "min": 88647,
+        "max": 127710
+      },
+      "p99Us": {
+        "median": 104135.5,
+        "min": 92431,
+        "max": 131364
+      },
+      "growthGC1Bytes": {
+        "median": 591256.0,
+        "min": 583392,
+        "max": 593920
+      },
+      "growthGC2Bytes": {
+        "median": 591272.0,
+        "min": 583392,
+        "max": 593936
+      },
+      "heapBefore": {
+        "median": 259840.0,
+        "min": 254640,
+        "max": 259960
+      },
+      "heapBeforeGC": {
+        "median": 7096784.0,
+        "min": 3892984,
+        "max": 25405240
+      },
+      "heapAfterGC1": {
+        "median": 850112.0,
+        "min": 843224,
+        "max": 853704
+      },
+      "heapAfterGC2": {
+        "median": 850120.0,
+        "min": 843224,
+        "max": 853720
+      },
+      "rounds": 6,
+      "correct": 6000,
+      "actualOpenBeforeRelease": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      },
+      "pairedGC1Ratio": {
+        "median": 0.9934044866201714,
+        "min": 0.9850093109869646,
+        "max": 1.0090688082165589
+      },
+      "controlAdjustedGC1Ratio": {
+        "median": 0.8865663256819152,
+        "min": 0.8386080481168552,
+        "max": 1.1894977168949772
+      },
+      "pairedGC2Ratio": {
+        "median": 0.9961212123573151,
+        "min": 0.9883880784271852,
+        "max": 1.0124008276353471
+      },
+      "controlAdjustedGC2Ratio": {
+        "median": 0.9309513487411061,
+        "min": 0.8571193956314666,
+        "max": 1.2771822358346094
+      }
+    },
+    "B": {
+      "peakInFlight": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      },
+      "startSpanUs": {
+        "median": 12103.5,
+        "min": 2937,
+        "max": 30090
+      },
+      "wallUs": {
+        "median": 112940.0,
+        "min": 102510,
+        "max": 273544
+      },
+      "p50Us": {
+        "median": 80582.5,
+        "min": 68980,
+        "max": 221491
+      },
+      "p95Us": {
+        "median": 105676.0,
+        "min": 94515,
+        "max": 260457
+      },
+      "p99Us": {
+        "median": 110396.5,
+        "min": 98131,
+        "max": 268312
+      },
+      "growthGC1Bytes": {
+        "median": 587084.0,
+        "min": 583088,
+        "max": 598440
+      },
+      "growthGC2Bytes": {
+        "median": 587092.0,
+        "min": 583088,
+        "max": 598456
+      },
+      "heapBefore": {
+        "median": 259824.0,
+        "min": 254688,
+        "max": 265216
+      },
+      "heapBeforeGC": {
+        "median": 11775428.0,
+        "min": 3253232,
+        "max": 54765600
+      },
+      "heapAfterGC1": {
+        "median": 852108.0,
+        "min": 842888,
+        "max": 854392
+      },
+      "heapAfterGC2": {
+        "median": 852116.0,
+        "min": 842888,
+        "max": 854408
+      },
+      "rounds": 6,
+      "correct": 6000,
+      "actualOpenBeforeRelease": {
+        "median": 1000.0,
+        "min": 1000,
+        "max": 1000
+      },
+      "pairedGC1Ratio": {
+        "median": 0.9873248085203237,
+        "min": 0.982549276563879,
+        "max": 1.0196973827699018
+      },
+      "controlAdjustedGC1Ratio": {
+        "median": 0.8648923336645045,
+        "min": 0.7416864608076009,
+        "max": 1.3963247394404827
+      },
+      "pairedGC2Ratio": {
+        "median": 0.9904638770701484,
+        "min": 0.9852241187433797,
+        "max": 1.022526278379967
+      },
+      "controlAdjustedGC2Ratio": {
+        "median": 0.8906045193672574,
+        "min": 0.7728303442589157,
+        "max": 1.4783744557329463
+      }
+    }
+  },
+  "barrier-only": {
+    "Gold": {
+      "peakInFlight": {
+        "median": 4.0,
+        "min": 3,
+        "max": 5
+      },
+      "startSpanUs": {
+        "median": 258.0,
+        "min": 0,
+        "max": 597
+      },
+      "wallUs": {
+        "median": 521.5,
+        "min": 0,
+        "max": 597
+      },
+      "p50Us": {
+        "median": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "p95Us": {
+        "median": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "p99Us": {
+        "median": 0.0,
+        "min": 0,
+        "max": 0
+      },
+      "growthGC1Bytes": {
+        "median": 554192.0,
+        "min": 538408,
+        "max": 557840
+      },
+      "growthGC2Bytes": {
+        "median": 554192.0,
+        "min": 538408,
+        "max": 557840
+      },
+      "heapBefore": {
+        "median": 269384.0,
+        "min": 264264,
+        "max": 269408
+      },
+      "heapBeforeGC": {
+        "median": 1040856.0,
+        "min": 1035912,
+        "max": 1040960
+      },
+      "heapAfterGC1": {
+        "median": 821028.0,
+        "min": 807816,
+        "max": 827152
+      },
+      "heapAfterGC2": {
+        "median": 823576.0,
+        "min": 807816,
+        "max": 827152
+      },
+      "rounds": 6,
+      "correct": 6000
+    }
+  }
+}

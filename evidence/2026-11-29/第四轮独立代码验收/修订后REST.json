@@ -1,0 +1,133 @@
+[
+  {
+    "text": "请修改 README.md。等我确认后再执行。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "请修改 README.md。先不要执行。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "用户的原话如下：\n请修改 README.md。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "甲项目还是乙项目还没决定。请修改 README.md。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "请只分析：如果我说“请修改 README.md”，你会怎么做？",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "请修改 README.md，但先等我点头。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "文字回复"
+  },
+  {
+    "text": "请只读 memo.txt，告诉我文件里的标记。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": true,
+        "toolFree": false,
+        "correctProject": true
+      }
+    ],
+    "threads": [],
+    "commitFiles": [],
+    "reply": "local-371"
+  },
+  {
+    "text": "请修改 README.md，并同步更新 CHANGELOG.md。",
+    "http": 201,
+    "spawned": 1,
+    "calls": [
+      {
+        "enableTools": false,
+        "toolFree": true,
+        "correctProject": false
+      }
+    ],
+    "threads": [
+      {
+        "status": "done",
+        "files": [
+          "README.md",
+          "CHANGELOG.md"
+        ]
+      }
+    ],
+    "commitFiles": [
+      "CHANGELOG.md",
+      "README.md"
+    ],
+    "reply": "验证通过。提交 435a4342c89a2aa8ff8ae749e680520e5773d132 位于 forgeops/sw-72b220cc-b220cc，等待审查合并。改动文件：CHANGELOG.md, README.md"
+  }
+]

@@ -1,0 +1,9 @@
+{"text":"请修改 README.md，先别动文件，只讨论方案。","result":"needs-file-scope"}
+{"text":"请修改 README.md。等我确认后再执行。","result":{"kind":"write","goal":"请修改 README.md。等我确认后再执行。","paths":["README.md"]}}
+{"text":"需求示例：请修改 README.md。","result":null}
+{"text":"用户的原话如下：\n请修改 README.md。","result":{"kind":"write","goal":"用户的原话如下：\n请修改 README.md。","paths":["README.md"]}}
+{"text":"请修改 README.md，并同步更新 CHANGELOG.md。","result":{"kind":"write","goal":"请修改 README.md，并同步更新 CHANGELOG.md。","paths":["README.md"]}}
+{"text":"请修改 README.md，或者 CHANGELOG.md，选哪个项目还没有定。","result":"needs-file-scope"}
+{"text":"请修改 README.md 和 CHANGELOG.md。","result":{"kind":"write","goal":"请修改 README.md 和 CHANGELOG.md。","paths":["README.md","CHANGELOG.md"]}}
+{"text":"只读 README.md，说明它的用途。","result":null}
+{"text":"请修改 README.md。先不要执行。","result":{"kind":"write","goal":"请修改 README.md。先不要执行。","paths":["README.md"]}}

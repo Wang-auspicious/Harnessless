@@ -1,0 +1,9 @@
+{
+  "bundleSha256": "168afc08d7a77588e56046007183053f7ab688301804e3be722a5d0107ee008e",
+  "exit": 0,
+  "changedFiles": [
+    "minutes.mjs"
+  ],
+  "verifiedCommand": "npm test",
+  "commit": "5a74bbefdd3b2acea81efc6ddf05a0111ea3fdf3"
+}

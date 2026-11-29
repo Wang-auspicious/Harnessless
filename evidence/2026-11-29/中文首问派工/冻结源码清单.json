@@ -1,0 +1,141 @@
+{
+  "base": "6dfe339f3376bf082237294c6e4ca2d405d1678d",
+  "overlays": [
+    {
+      "sha256": "b77eeb6707be677e2f81b00073ebaf437bf7b709dd58510a0e6c82e74dff3e42",
+      "path": "renderer/src/api/v4-client.ts"
+    },
+    {
+      "sha256": "c58f66ffb7c18f1f18a63705dd6a4d9549ad81ae03f206204cd0768d1daa4919",
+      "path": "renderer/src/api/v4-types.ts"
+    },
+    {
+      "sha256": "a75d2060442f1db71f83da1d6b510dcd6ae4cd133de71e634a5494403bd05f54",
+      "path": "renderer/src/components/v4/BotProjectReferences.tsx"
+    },
+    {
+      "sha256": "8d2c3cdd8cc8383dbb556df9f307ba67e50ff0bfbfa922553e717c139df8d40c",
+      "path": "renderer/src/components/v4/BotWorkGroup.tsx"
+    },
+    {
+      "sha256": "c3c95b6004805f13aa628b5f02377d892daa84dd1d48e2b794c723050eeec22b",
+      "path": "renderer/src/components/v4/EngineeringInboxView.tsx"
+    },
+    {
+      "sha256": "bc866abeff08733b0d3f2a43787d3f6ff657973d4a3ecb1c7f5ecc89bf340afb",
+      "path": "renderer/src/components/v4/MasterChatPane.tsx"
+    },
+    {
+      "sha256": "8afcbe31819e9c56d905978d6bbd7ca4ea29a7fae2e3185383b201a997818d9a",
+      "path": "renderer/src/components/v4/ProjectVerificationEditor.tsx"
+    },
+    {
+      "sha256": "5b1176a1cc921abbd5056e2894069703e2f4a97d77408ea344a53fe47a1d2d05",
+      "path": "renderer/src/components/v4/RightWorkspacePane.tsx"
+    },
+    {
+      "sha256": "5e73e6cb141f400bf0219625914b73f5427e210960159fc479444affd0314c7b",
+      "path": "renderer/src/components/v4/VerifyHtmlTab.tsx"
+    },
+    {
+      "sha256": "5d818b4e8e4ba05509cd2467f85684e8b9360cc0384eb40574b50d0a6b4184e9",
+      "path": "renderer/src/styles/mp/forgeops_bridge.css"
+    },
+    {
+      "sha256": "49ecbf50742241889332ff16f2c83bac28f8e92958d7e0e62c79c05346194cd8",
+      "path": "renderer/src/views/ForgeStudioApp.tsx"
+    },
+    {
+      "sha256": "cd26a1ca7252341db242875321d1535435e0313ea244d8f20580e475bfd47400",
+      "path": "src/electron/main.ts"
+    },
+    {
+      "sha256": "5de21370e958efbb700764c39fbdc969f2d8dc03338778b822bac2e7b94fb434",
+      "path": "src/engines/coordinator-bot.ts"
+    },
+    {
+      "sha256": "c9d1fc3fc047c942e8b55769853078f520c04a8eef751ff15078ab966fa71b62",
+      "path": "src/engines/master-agent.ts"
+    },
+    {
+      "sha256": "6b930ba2a69c7da16c14d8be53c11e1d73f7287148a26abe9e91e2c9b6d6013e",
+      "path": "src/engines/requirements-collab.ts"
+    },
+    {
+      "sha256": "9dfb0ce62c79cc9d7a5121940a7fc181545d0da7950076c92c4c98629c03cd49",
+      "path": "src/engines/scoped-bot-edit.ts"
+    },
+    {
+      "sha256": "cd0ddae834b07c693b5ae9a455fd69ea03198a14b2523365d5561fb60853621a",
+      "path": "src/engines/scoped-npm-preparation.ts"
+    },
+    {
+      "sha256": "f99a68480d90f5fc6d863755b01a5182a9d46aad2de8582868547b6f39605c0f",
+      "path": "src/engines/swarm-runtime.ts"
+    },
+    {
+      "sha256": "6e9041cf4473986474315b8f73a216dcf3dd486895a4ffc0e55fce49e33d90fe",
+      "path": "src/engines/task-git-candidate.ts"
+    },
+    {
+      "sha256": "0ed0a62a5355f57916f884740a1718ff2bd34db1a71e94d420075f675e0601a8",
+      "path": "src/engines/workspace-project-summary.ts"
+    },
+    {
+      "sha256": "ba95d40c43ed58ab35ad9aa112dcc0ae04eb4f8eda7c44e6763cbaf5a69f8342",
+      "path": "src/sandbox/git-worktree.ts"
+    },
+    {
+      "sha256": "9e9efbeea1b3d0a03b64b089fe1bb061f6d54cbb431ee44738e4599ddf4ecf26",
+      "path": "src/sandbox/process-runner.ts"
+    },
+    {
+      "sha256": "706f0e93d7fa2e6ea95a853a34bf63cc94d56f5716ecacdbd928519a2559cff1",
+      "path": "src/sandbox/repo-scanner.ts"
+    },
+    {
+      "sha256": "91d3da613125fc2416ac272f41e52597492e2a0e01774aa7423a078470cc5436",
+      "path": "src/server/v4-routes.ts"
+    },
+    {
+      "sha256": "14ae037410a0fbf80a91d2fc0a14434423bfd2f9223d23a5f059766b6f4514f1",
+      "path": "src/shared/bot-chat.ts"
+    },
+    {
+      "sha256": "12f53313c4e96b4ce4f83cec3da290b12e567e574343797633cd7800eaf5bbf9",
+      "path": "src/shared/repository-verification.ts"
+    },
+    {
+      "sha256": "610a78693431109fcd9bc24f6dbc1533071aca8d68496d4ddb847fb55aa4d9b4",
+      "path": "src/shared/scoped-edit-receipt.ts"
+    },
+    {
+      "sha256": "85fbb2361ea5f6162e69fd0ab82c2c3cf557f907d3069edf15712b2287470216",
+      "path": "src/shared/swarm-types.ts"
+    },
+    {
+      "sha256": "c51b20b7603873c6e37b7b3bbb48ce6a9839049774357a2c4b7e3bedc0295b7c",
+      "path": "src/shared/types.ts"
+    },
+    {
+      "sha256": "75f0b28370eea9ab9ed553abfe95ecdc4afd1c9a3e4e3497790ac839b95d3a2e",
+      "path": "src/shared/v4-types.ts"
+    },
+    {
+      "sha256": "a1878cf6e23194d8b3254f3807ff927cba14d7a7a3e58b0a6b3a396c80dfbd5e",
+      "path": "src/shared/workspace-suite-types.ts"
+    },
+    {
+      "sha256": "e4b0c0654d57dc90fd4f65e8d477bb1c16471249c07b5d9702123bcc584f5d85",
+      "path": "src/store/database.ts"
+    },
+    {
+      "sha256": "4926d09878acfc7f87ef42d52b4b0bb843375a6875d8277501ef5875b940e927",
+      "path": "src/store/v4-repo.ts"
+    },
+    {
+      "sha256": "9f3c4127d1979468fce698a5f4769f2bf9c01bc3b21c41bff0a673883959c0d3",
+      "path": "src/store/v4-schema.ts"
+    }
+  ]
+}

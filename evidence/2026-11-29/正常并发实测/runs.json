@@ -1,0 +1,808 @@
+{
+  "version": "go version go1.27.0 windows/amd64",
+  "platform": "Windows-11-10.0.26200-SP0",
+  "rounds": 6,
+  "timeoutSec": 120,
+  "builds": {
+    "Gold": {
+      "commit": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "binarySha256": "d95e32001682d5454c8c9a2afb4e5de22cb73c3cf46a07d0e2eaf106838e8b50"
+    },
+    "A": {
+      "commit": "3f237c2639c8635e47e8043d8430ed669b7a43ad",
+      "binarySha256": "4902d16588728c1ef95990db4c47075252293e2c7be9e2b96410662f4b73c90a"
+    },
+    "B": {
+      "commit": "f11b2ccb3043b8fcffe1ba0de896401435f17f4b",
+      "binarySha256": "9575509a8aef667fd7cff4ec72db4d32032aa691d8b8a8c0e054d6be2c790e90"
+    }
+  },
+  "templateSha256": "fb49fac39a202956b1859f2ac9b85cfa885ef5be19200ab384f6dd6ce519f825",
+  "runtimeFlags": {
+    "CGO_ENABLED": "0",
+    "GOPROXY": "off",
+    "GOSUMDB": "off",
+    "GOTOOLCHAIN": "local",
+    "GOWORK": "off",
+    "GOMAXPROCS": "8",
+    "GOGC": "100",
+    "GOMEMLIMIT": "off",
+    "GODEBUG": ""
+  },
+  "runs": [
+    {
+      "round": 1,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/01-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 970,
+      "wallUs": 129874,
+      "p50Us": 65917,
+      "p95Us": 118596,
+      "p99Us": 124055,
+      "growthGC1Bytes": 598944,
+      "growthGC2Bytes": 596920,
+      "startSpanUs": 9933
+    },
+    {
+      "round": 1,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/01-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 974,
+      "wallUs": 117121,
+      "p50Us": 65514,
+      "p95Us": 109357,
+      "p99Us": 112704,
+      "growthGC1Bytes": 597768,
+      "growthGC2Bytes": 597768,
+      "startSpanUs": 12587
+    },
+    {
+      "round": 1,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/01-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 997,
+      "wallUs": 114962,
+      "p50Us": 63873,
+      "p95Us": 108746,
+      "p99Us": 111018,
+      "growthGC1Bytes": 590024,
+      "growthGC2Bytes": 590024,
+      "startSpanUs": 3006
+    },
+    {
+      "round": 1,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/01-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 4,
+      "wallUs": 516,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 557712,
+      "growthGC2Bytes": 557712,
+      "startSpanUs": 516
+    },
+    {
+      "round": 1,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/01-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 141610,
+      "p50Us": 95065,
+      "p95Us": 127152,
+      "p99Us": 131515,
+      "growthGC1Bytes": 585744,
+      "growthGC2Bytes": 583832,
+      "startSpanUs": 23028
+    },
+    {
+      "round": 1,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/01-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 105405,
+      "p50Us": 73611,
+      "p95Us": 100048,
+      "p99Us": 103482,
+      "growthGC1Bytes": 591056,
+      "growthGC2Bytes": 591072,
+      "startSpanUs": 9784
+    },
+    {
+      "round": 1,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/01-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 127710,
+      "p50Us": 88958,
+      "p95Us": 119856,
+      "p99Us": 124108,
+      "growthGC1Bytes": 583088,
+      "growthGC2Bytes": 583088,
+      "startSpanUs": 30090
+    },
+    {
+      "round": 2,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/02-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 987,
+      "wallUs": 132527,
+      "p50Us": 73447,
+      "p95Us": 123661,
+      "p99Us": 126442,
+      "growthGC1Bytes": 594912,
+      "growthGC2Bytes": 594912,
+      "startSpanUs": 20475
+    },
+    {
+      "round": 2,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/02-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 995,
+      "wallUs": 128093,
+      "p50Us": 71423,
+      "p95Us": 119789,
+      "p99Us": 122370,
+      "growthGC1Bytes": 601568,
+      "growthGC2Bytes": 601568,
+      "startSpanUs": 5311
+    },
+    {
+      "round": 2,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/02-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 935,
+      "wallUs": 155073,
+      "p50Us": 79293,
+      "p95Us": 143106,
+      "p99Us": 148656,
+      "growthGC1Bytes": 601616,
+      "growthGC2Bytes": 600232,
+      "startSpanUs": 20861
+    },
+    {
+      "round": 2,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/02-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 5,
+      "wallUs": 527,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 557712,
+      "growthGC2Bytes": 557712,
+      "startSpanUs": 0
+    },
+    {
+      "round": 2,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/02-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 107611,
+      "p50Us": 73391,
+      "p95Us": 99357,
+      "p99Us": 103701,
+      "growthGC1Bytes": 583392,
+      "growthGC2Bytes": 583392,
+      "startSpanUs": 6388
+    },
+    {
+      "round": 2,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/02-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 117175,
+      "p50Us": 83172,
+      "p95Us": 110295,
+      "p99Us": 114955,
+      "growthGC1Bytes": 598440,
+      "growthGC2Bytes": 598456,
+      "startSpanUs": 11480
+    },
+    {
+      "round": 2,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/02-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 133897,
+      "p50Us": 88229,
+      "p95Us": 119135,
+      "p99Us": 127087,
+      "growthGC1Bytes": 586880,
+      "growthGC2Bytes": 585272,
+      "startSpanUs": 31506
+    },
+    {
+      "round": 3,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/03-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 988,
+      "wallUs": 154176,
+      "p50Us": 83619,
+      "p95Us": 144667,
+      "p99Us": 149879,
+      "growthGC1Bytes": 587120,
+      "growthGC2Bytes": 587120,
+      "startSpanUs": 13558
+    },
+    {
+      "round": 3,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/03-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 929,
+      "wallUs": 350564,
+      "p50Us": 213135,
+      "p95Us": 334718,
+      "p99Us": 344395,
+      "growthGC1Bytes": 564416,
+      "growthGC2Bytes": 561720,
+      "startSpanUs": 24371
+    },
+    {
+      "round": 3,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/03-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 995,
+      "wallUs": 225292,
+      "p50Us": 129631,
+      "p95Us": 212403,
+      "p99Us": 217393,
+      "growthGC1Bytes": 577624,
+      "growthGC2Bytes": 577624,
+      "startSpanUs": 7164
+    },
+    {
+      "round": 3,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/03-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 4,
+      "wallUs": 597,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 538408,
+      "growthGC2Bytes": 538408,
+      "startSpanUs": 597
+    },
+    {
+      "round": 3,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/03-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 273544,
+      "p50Us": 221491,
+      "p95Us": 260457,
+      "p99Us": 268312,
+      "growthGC1Bytes": 586352,
+      "growthGC2Bytes": 586352,
+      "startSpanUs": 3522
+    },
+    {
+      "round": 3,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/03-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 240567,
+      "p50Us": 184660,
+      "p95Us": 220126,
+      "p99Us": 229471,
+      "growthGC1Bytes": 594656,
+      "growthGC2Bytes": 592936,
+      "startSpanUs": 19336
+    },
+    {
+      "round": 3,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/03-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 134468,
+      "p50Us": 98775,
+      "p95Us": 127710,
+      "p99Us": 131364,
+      "growthGC1Bytes": 591456,
+      "growthGC2Bytes": 591472,
+      "startSpanUs": 2987
+    },
+    {
+      "round": 4,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/04-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 981,
+      "wallUs": 184363,
+      "p50Us": 94484,
+      "p95Us": 168360,
+      "p99Us": 177713,
+      "growthGC1Bytes": 586496,
+      "growthGC2Bytes": 583864,
+      "startSpanUs": 16659
+    },
+    {
+      "round": 4,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/04-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 994,
+      "wallUs": 282398,
+      "p50Us": 110452,
+      "p95Us": 273158,
+      "p99Us": 277623,
+      "growthGC1Bytes": 557928,
+      "growthGC2Bytes": 557944,
+      "startSpanUs": 7673
+    },
+    {
+      "round": 4,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/04-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 997,
+      "wallUs": 152671,
+      "p50Us": 83815,
+      "p95Us": 144066,
+      "p99Us": 148012,
+      "growthGC1Bytes": 588688,
+      "growthGC2Bytes": 588688,
+      "startSpanUs": 6556
+    },
+    {
+      "round": 4,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/04-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 4,
+      "wallUs": 0,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 557840,
+      "growthGC2Bytes": 557840,
+      "startSpanUs": 0
+    },
+    {
+      "round": 4,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/04-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 136717,
+      "p50Us": 88077,
+      "p95Us": 121421,
+      "p99Us": 127960,
+      "growthGC1Bytes": 598256,
+      "growthGC2Bytes": 596648,
+      "startSpanUs": 46629
+    },
+    {
+      "round": 4,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/04-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 106314,
+      "p50Us": 75433,
+      "p95Us": 98983,
+      "p99Us": 104570,
+      "growthGC1Bytes": 593920,
+      "growthGC2Bytes": 593936,
+      "startSpanUs": 26834
+    },
+    {
+      "round": 4,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/04-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 108705,
+      "p50Us": 77993,
+      "p95Us": 101057,
+      "p99Us": 105838,
+      "growthGC1Bytes": 587816,
+      "growthGC2Bytes": 587832,
+      "startSpanUs": 21736
+    },
+    {
+      "round": 5,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/05-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 942,
+      "wallUs": 133680,
+      "p50Us": 73848,
+      "p95Us": 124531,
+      "p99Us": 128759,
+      "growthGC1Bytes": 596304,
+      "growthGC2Bytes": 596304,
+      "startSpanUs": 20652
+    },
+    {
+      "round": 5,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/05-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 997,
+      "wallUs": 135534,
+      "p50Us": 73018,
+      "p95Us": 127819,
+      "p99Us": 130596,
+      "growthGC1Bytes": 583424,
+      "growthGC2Bytes": 583424,
+      "startSpanUs": 4399
+    },
+    {
+      "round": 5,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/05-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 984,
+      "wallUs": 154435,
+      "p50Us": 81092,
+      "p95Us": 142311,
+      "p99Us": 149395,
+      "growthGC1Bytes": 596560,
+      "growthGC2Bytes": 594792,
+      "startSpanUs": 8674
+    },
+    {
+      "round": 5,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/05-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 3,
+      "wallUs": 0,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 545576,
+      "growthGC2Bytes": 550672,
+      "startSpanUs": 0
+    },
+    {
+      "round": 5,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/05-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 95540,
+      "p50Us": 64730,
+      "p95Us": 88647,
+      "p99Us": 92431,
+      "growthGC1Bytes": 592424,
+      "growthGC2Bytes": 592424,
+      "startSpanUs": 15584
+    },
+    {
+      "round": 5,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/05-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 105123,
+      "p50Us": 74604,
+      "p95Us": 99634,
+      "p99Us": 104585,
+      "growthGC1Bytes": 594592,
+      "growthGC2Bytes": 594608,
+      "startSpanUs": 12727
+    },
+    {
+      "round": 5,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/05-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 136842,
+      "p50Us": 97038,
+      "p95Us": 125118,
+      "p99Us": 127814,
+      "growthGC1Bytes": 601440,
+      "growthGC2Bytes": 599384,
+      "startSpanUs": 11062
+    },
+    {
+      "round": 6,
+      "subject": "B",
+      "mode": "roundtrip",
+      "file": "raw/06-roundtrip-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 988,
+      "wallUs": 136610,
+      "p50Us": 78619,
+      "p95Us": 129738,
+      "p99Us": 133168,
+      "growthGC1Bytes": 589648,
+      "growthGC2Bytes": 589648,
+      "startSpanUs": 12124
+    },
+    {
+      "round": 6,
+      "subject": "Gold",
+      "mode": "roundtrip",
+      "file": "raw/06-roundtrip-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 980,
+      "wallUs": 154615,
+      "p50Us": 77598,
+      "p95Us": 143297,
+      "p99Us": 148446,
+      "growthGC1Bytes": 595920,
+      "growthGC2Bytes": 594088,
+      "startSpanUs": 10610
+    },
+    {
+      "round": 6,
+      "subject": "A",
+      "mode": "roundtrip",
+      "file": "raw/06-roundtrip-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 950,
+      "wallUs": 118915,
+      "p50Us": 63301,
+      "p95Us": 111560,
+      "p99Us": 115424,
+      "growthGC1Bytes": 593936,
+      "growthGC2Bytes": 593936,
+      "startSpanUs": 15463
+    },
+    {
+      "round": 6,
+      "subject": "Gold",
+      "mode": "barrier-only",
+      "file": "raw/06-barrier-only-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 4,
+      "wallUs": 537,
+      "p50Us": 0,
+      "p95Us": 0,
+      "p99Us": 0,
+      "growthGC1Bytes": 550672,
+      "growthGC2Bytes": 550672,
+      "startSpanUs": 537
+    },
+    {
+      "round": 6,
+      "subject": "B",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/06-open-streams-B.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 102510,
+      "p50Us": 68980,
+      "p95Us": 94515,
+      "p99Us": 98131,
+      "growthGC1Bytes": 585744,
+      "growthGC2Bytes": 585760,
+      "startSpanUs": 2937
+    },
+    {
+      "round": 6,
+      "subject": "Gold",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/06-open-streams-Gold.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 129102,
+      "p50Us": 81091,
+      "p95Us": 114779,
+      "p99Us": 120839,
+      "growthGC1Bytes": 594736,
+      "growthGC2Bytes": 592424,
+      "startSpanUs": 55215
+    },
+    {
+      "round": 6,
+      "subject": "A",
+      "mode": "open-streams",
+      "actualOpenBeforeRelease": 1000,
+      "file": "raw/06-open-streams-A.json",
+      "exit": 0,
+      "states": {
+        "ok": 1000
+      },
+      "peakInFlight": 1000,
+      "wallUs": 112435,
+      "p50Us": 78459,
+      "p95Us": 104484,
+      "p99Us": 108642,
+      "growthGC1Bytes": 589376,
+      "growthGC2Bytes": 589376,
+      "startSpanUs": 8957
+    }
+  ]
+}

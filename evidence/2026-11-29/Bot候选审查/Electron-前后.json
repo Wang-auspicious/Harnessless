@@ -1,0 +1,21 @@
+{
+  "before": {
+    "verifiedCandidateInGit": true,
+    "visibleTextOnly": true,
+    "reviewInProduct": false,
+    "originalTreeChanged": false,
+    "fixtureModelCalls": 1,
+    "externalModelCalls": 0
+  },
+  "after": {
+    "bothSameNameProjectsVerified": true,
+    "workGroupAndThreadEntry": true,
+    "patchMatchesGitShow": true,
+    "commitAndParentMatch": true,
+    "originalWorkspacesNotApplied": true,
+    "secondProjectNeverShowsFirstPatch": true,
+    "refreshRestoresPinnedCandidate": true,
+    "fixtureModelCalls": 2,
+    "externalModelCalls": 0
+  }
+}

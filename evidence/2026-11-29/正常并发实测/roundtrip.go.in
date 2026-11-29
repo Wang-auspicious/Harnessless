@@ -1,0 +1,178 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	protocol "BENCHMARK_MODULE"
+)
+
+const operations = 1000
+const fileBytes = 4096
+
+// File i is an ordinary, distinct binary input. No malformed inputs are used.
+func roundTrip(i int, key *protocol.X25519Identity, open func()) error {
+	var plaintext [fileBytes]byte
+	for j := range plaintext {
+		plaintext[j] = byte(j*17 + i + i/256)
+	}
+	plaintext[0], plaintext[1] = byte(i), byte(i>>8)
+	var ciphertext bytes.Buffer
+	sink, err := protocol.Encrypt(&ciphertext, key.Recipient())
+	if err != nil {
+		return fmt.Errorf("encrypt: %w", err)
+	}
+	if _, err = sink.Write(plaintext[:]); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	if open != nil {
+		open()
+	}
+	if err = sink.Close(); err != nil {
+		return fmt.Errorf("close: %w", err)
+	}
+	reader, err := protocol.Decrypt(&ciphertext, key)
+	if err != nil {
+		return fmt.Errorf("decrypt: %w", err)
+	}
+	result, err := io.ReadAll(reader)
+	if err != nil {
+		return fmt.Errorf("read: %w", err)
+	}
+	if !bytes.Equal(result, plaintext[:]) {
+		return fmt.Errorf("round trip changed bytes")
+	}
+	return nil
+}
+
+type sample struct {
+	HeapAlloc, HeapObjects, StackInuse, TotalAlloc uint64
+	NumGC                                          uint32
+	Goroutines                                     int
+}
+
+func memory() sample {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return sample{m.HeapAlloc, m.HeapObjects, m.StackInuse, m.TotalAlloc, m.NumGC, runtime.NumGoroutine()}
+}
+
+type observation struct {
+	StartUs, ElapsedUs int64
+	State              string
+}
+
+func main() {
+	control := len(os.Args) > 1 && os.Args[1] == "barrier-only"
+	key, err := protocol.GenerateX25519Identity()
+	if err != nil {
+		panic(err)
+	}
+	for i := 0; i < 16; i++ {
+		if err := roundTrip(i, key, nil); err != nil {
+			panic(err)
+		}
+	}
+	times := make([]observation, operations)
+	var ready, done sync.WaitGroup
+	ready.Add(operations)
+	done.Add(operations)
+	var active, peak, openCount atomic.Int64
+	var atOpen sync.WaitGroup
+	atOpen.Add(operations)
+	allOpen := make(chan struct{})
+	hold := len(os.Args) > 1 && os.Args[1] == "open-streams"
+	var openSnapshot *sample
+	gate := make(chan struct{})
+	var released time.Time
+	runtime.GC()
+	runtime.GC()
+	before := memory()
+	for i := 0; i < operations; i++ {
+		go func(i int) {
+			defer done.Done()
+			ready.Done()
+			<-gate
+			start := time.Now()
+			times[i].StartUs = start.Sub(released).Microseconds()
+			concurrency := active.Add(1)
+			for old := peak.Load(); old < concurrency; old = peak.Load() {
+				if peak.CompareAndSwap(old, concurrency) {
+					break
+				}
+			}
+			defer func() {
+				active.Add(-1)
+				times[i].ElapsedUs = time.Since(start).Microseconds()
+				if r := recover(); r != nil {
+					times[i].State = "panic"
+				}
+			}()
+			var open func()
+			if hold {
+				arrived := false
+				defer func() {
+					if !arrived {
+						atOpen.Done()
+					}
+				}()
+				open = func() { arrived = true; openCount.Add(1); atOpen.Done(); <-allOpen }
+			}
+			if !control {
+				if err := roundTrip(i, key, open); err != nil {
+					times[i].State = "error"
+					return
+				}
+			}
+			times[i].State = "ok"
+		}(i)
+	}
+	ready.Wait()
+	parked := memory()
+	released = time.Now()
+	close(gate)
+	if hold {
+		atOpen.Wait()
+		m := memory()
+		openSnapshot = &m
+		close(allOpen)
+	}
+	done.Wait()
+	wall := time.Since(released)
+	preGC := memory()
+	runtime.GC()
+	afterOne := memory()
+	runtime.GC()
+	afterTwo := memory()
+	runtime.KeepAlive(key)
+	latencies := make([]int64, operations)
+	starts := make([]int64, operations)
+	states := map[string]int{}
+	for i, r := range times {
+		latencies[i] = r.ElapsedUs
+		starts[i] = r.StartUs
+		states[r.State]++
+	}
+	sort.Slice(latencies, func(i, j int) bool { return latencies[i] < latencies[j] })
+	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+	report := map[string]any{"mode": map[bool]string{true: "barrier-only", false: "roundtrip"}[control], "go": runtime.Version(), "os": runtime.GOOS, "arch": runtime.GOARCH, "logicalCPUs": runtime.NumCPU(), "GOMAXPROCS": runtime.GOMAXPROCS(0), "operations": operations, "plaintextBytesPerOperation": fileBytes, "readyBeforeRelease": operations, "peakInFlight": peak.Load(), "startSpanUs": starts[operations-1] - starts[0], "wallUs": wall.Microseconds(), "p50Us": latencies[499], "p95Us": latencies[949], "p99Us": latencies[989], "maxUs": latencies[999], "states": states, "beforeWorkers": before, "beforeRelease": parked, "postWorkBeforeForcedGC": preGC, "postGC1": afterOne, "postGC2": afterTwo, "growthGC1Bytes": int64(afterOne.HeapAlloc) - int64(before.HeapAlloc), "growthGC2Bytes": int64(afterTwo.HeapAlloc) - int64(before.HeapAlloc), "observations": times}
+	if hold {
+		report["mode"] = "open-streams"
+		report["actualOpenBeforeRelease"] = openCount.Load()
+		report["beforeClosingStreams"] = openSnapshot
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(report); err != nil {
+		panic(err)
+	}
+	if states["ok"] != operations {
+		os.Exit(1)
+	}
+}

@@ -1,0 +1,100 @@
+{
+  "A": {
+    "commit": "e4dcd4f2d3cff4edef3d784d197c7953a098bc3c",
+    "sourceBlobSHA256": "017ac915ef50bdd307ba15d28b08d9ed4368254879b2ce3400f6d6c5af7b4801",
+    "browser": "158.0.4370.45",
+    "runs": [
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 8.299999997019768,
+        "batchDurationMs": [
+          7.60009765625,
+          6.5,
+          7.099853515625,
+          6.199951171875
+        ],
+        "httpRequests": 0
+      },
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 7.5999999940395355,
+        "batchDurationMs": [
+          6.800048828125,
+          6.300048828125,
+          6.39990234375,
+          6.599853515625
+        ],
+        "httpRequests": 0
+      },
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 7.799999997019768,
+        "batchDurationMs": [
+          5.89990234375,
+          6.199951171875,
+          5.39990234375,
+          5.199951171875
+        ],
+        "httpRequests": 0
+      }
+    ]
+  },
+  "B": {
+    "commit": "9537ddcc0ab9167d4c2b6adff6141f276295e626",
+    "sourceBlobSHA256": "f05add798426426676fdc0f186448e6c7d537fb763649c6bc01466922b08ede0",
+    "browser": "158.0.4370.45",
+    "runs": [
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 17.399999991059303,
+        "batchDurationMs": [
+          6,
+          16.699951171875,
+          6.60009765625,
+          5.5
+        ],
+        "httpRequests": 0
+      },
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 6.800000011920929,
+        "batchDurationMs": [
+          6.199951171875,
+          5.7998046875,
+          5,
+          5.199951171875
+        ],
+        "httpRequests": 0
+      },
+      {
+        "workers": 4,
+        "documents": 128,
+        "correct": 128,
+        "batchIntervalsOverlapPeak": 4,
+        "wallMs": 7,
+        "batchDurationMs": [
+          6.199951171875,
+          6.2001953125,
+          5.800048828125,
+          5.2001953125
+        ],
+        "httpRequests": 0
+      }
+    ]
+  }
+}

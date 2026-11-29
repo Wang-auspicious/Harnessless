@@ -1,0 +1,41 @@
+{
+  "自然语言原文": "我第一次用这个工具。请帮我做好一个工时小计：我给一组分钟数，返回总分钟数，没记录就是零。请交付 minutes.mjs，导出 totalMinutes；15 和 25 要合成 40。项目已经有 npm test，你安排好怎么做，完成后告诉我去哪里看。",
+  "模型调用": [
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 7851
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 9737
+    }
+  ],
+  "校验": {
+    "重复投递复用原帖和唯一线程": true,
+    "独立非本地克隆恢复并 npm test": true,
+    "纯分析有真实会话回复且零新增派工": true,
+    "歧义询问范围且零新增派工": true,
+    "全局入口提供两个可选项目且零派工": true,
+    "两个原仓工作树和主分支保持干净": true
+  },
+  "工程交付": {
+    "基线": "40d89a03b8a8b68a6a03a8933354ace70ce5155b",
+    "候选": "75248ec5b9fc2cf6f37161acd7ed29f170a79642",
+    "文件": [
+      "minutes.mjs"
+    ],
+    "线程状态": "done",
+    "线程": "sw-97ee7b91"
+  },
+  "退出码": 0
+}
