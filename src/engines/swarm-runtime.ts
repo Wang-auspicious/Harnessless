@@ -923,19 +923,23 @@ export class SwarmRuntime {
     }
 
     // 3. Execute all Thread Swarms concurrently via Promise.all
-    const results = await Promise.all(
-      created.map(({thread, spec}) =>
-        botExecution
-          ? this.executeBotThread({
-              thread,
-              goal: spec.goal,
-              execution: botExecution,
-              channelId,
-              isEn,
-            })
-          : this.executeThreadSwarm(thread, spec, channelId, isEn, allowCli),
-      ),
+    const executions = created.map(({thread, spec}) =>
+      botExecution
+        ? this.executeBotThread({
+            thread,
+            goal: spec.goal,
+            execution: botExecution,
+            channelId,
+            isEn,
+          })
+        : this.executeThreadSwarm(thread, spec, channelId, isEn, allowCli),
     );
+    const results = botExecution
+      ? (await Promise.allSettled(executions)).map(result => {
+          if (result.status === 'rejected') throw result.reason;
+          return result.value;
+        })
+      : await Promise.all(executions);
 
     this.emitRefresh(sessionId);
 

@@ -1,7 +1,9 @@
+import {realpathSync} from 'node:fs';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
+import {WorktreeLockManager} from '../sandbox/worktree-lock.ts';
 import {
   BOT_INBOX_SESSION_ID,
   type BotDelegationRequest,
@@ -17,6 +19,10 @@ import type {
 } from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
+import {
+  CoordinatorWorkQueue,
+  type CoordinatorWriteScope,
+} from './coordinator-work-queue.ts';
 import {describeWorkspaceProjects} from './workspace-project-summary.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
 import {
@@ -89,27 +95,45 @@ interface CoordinatorBotOptions {
 
 export class CoordinatorBot {
   private readonly options: CoordinatorBotOptions;
-  private queuedBatch: Promise<void> = Promise.resolve();
+  private readonly workQueue = new CoordinatorWorkQueue();
+  private readonly repositoryLocks = new WorktreeLockManager();
 
   constructor(options: CoordinatorBotOptions) {
     this.options = options;
   }
 
   private dispatch(
+    scope: Promise<CoordinatorWriteScope> | undefined,
     ...args: Parameters<SwarmRuntime['dispatchParallelThreads']>
   ) {
-    return this.enqueue(() =>
-      this.options.swarm.dispatchParallelThreads(...args),
+    return this.workQueue.run(
+      args[1].length,
+      () => this.options.swarm.dispatchParallelThreads(...args),
+      scope,
     );
   }
 
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const batch = this.queuedBatch.then(operation);
-    this.queuedBatch = batch.then(
-      () => undefined,
-      () => undefined,
+  private invokeCoordinator(
+    request: Parameters<ModelGatewayEngine['invokeAgentModel']>[0],
+  ) {
+    return this.workQueue.run(1, () =>
+      this.options.gateway.invokeAgentModel(request),
     );
-    return batch;
+  }
+
+  private async writeScope(repo: RepositoryEntry, paths: readonly string[]) {
+    const root = await this.repositoryLocks.resolveCommonGitDir(
+      repo.localPath,
+      this.options.runner,
+    );
+    let repository = root;
+    try {
+      repository = realpathSync(root);
+    } catch {
+      // The execution still reports a missing or invalid checkout.
+    }
+    if (process.platform === 'win32') repository = repository.toLowerCase();
+    return {repository, paths};
   }
 
   runTaskEdit(input: {
@@ -119,7 +143,7 @@ export class CoordinatorBot {
     readonly onStart: () => void;
     readonly onProgress: (content: string) => void;
   }): Promise<ScopedBotEditResult> {
-    return this.enqueue(async () => {
+    const execute = async (): Promise<ScopedBotEditResult> => {
       input.onStart();
       const {store, gateway, runner, worktrees, worktreesRoot} = this.options;
       const {run, repo, isEn} = input;
@@ -150,7 +174,12 @@ export class CoordinatorBot {
         isEn,
         record: (en, zh) => input.onProgress(isEn ? en : zh),
       });
-    });
+    };
+    return this.workQueue.run(
+      1,
+      execute,
+      this.writeScope(input.repo, input.run.fileScope),
+    );
   }
 
   async readTaskPatch(
@@ -324,6 +353,7 @@ export class CoordinatorBot {
           : '已受理限定文件的修改，将以已提交的 HEAD 为基准，在隔离工作树中验证。',
       );
       const results = await this.dispatch(
+        this.writeScope(repo, request.paths),
         session.id,
         [
           {
@@ -396,7 +426,7 @@ export class CoordinatorBot {
 
     let tasks: DispatchSwarmThreadInput[] = [];
     try {
-      const plan = await gateway.invokeAgentModel({
+      const plan = await this.invokeCoordinator({
         agentId: coordinator.id,
         allowCli,
         toolFree: true,
@@ -423,7 +453,7 @@ export class CoordinatorBot {
     }
 
     const fullReplies = new Map<string, string>();
-    const outcomes = await this.dispatch(session.id, tasks, {
+    const outcomes = await this.dispatch(undefined, session.id, tasks, {
       isEn,
       channelId: post.channelId,
       botExecution: {
@@ -486,7 +516,7 @@ export class CoordinatorBot {
     let modelLabel = 'Bot Dispatch';
     if (fullReplies.size) {
       try {
-        const outcome = await gateway.invokeAgentModel({
+        const outcome = await this.invokeCoordinator({
           agentId: coordinator.id,
           allowCli,
           toolFree: true,

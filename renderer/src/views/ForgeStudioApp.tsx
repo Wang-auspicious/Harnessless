@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
@@ -437,6 +438,9 @@ export function ForgeStudioApp({
   const detailRequest = useRef(0);
   const bootstrapRequest = useRef(0);
   const [chatDrafts] = useState(() => new ChatDrafts());
+  const chatPending = useSyncExternalStore(chatDrafts.subscribeToPending, () =>
+    chatDrafts.isPending(activeSessionId),
+  );
   const [loadedDetail, setDetail] = useState<V4SessionDetail | null>(null);
   const detail =
     loadedDetail?.session.id === activeSessionId ? loadedDetail : null;
@@ -596,17 +600,22 @@ export function ForgeStudioApp({
   };
 
   const pushHistory = useCallback(
-    (entry: NavHistoryEntry) => {
+    (entry: NavHistoryEntry, origin?: NavHistoryEntry) => {
       setNavHistory(prev => {
         const sliced = prev.slice(0, navCursor + 1);
         const last = sliced[sliced.length - 1];
         if (
+          !origin &&
           last &&
           last.nav === entry.nav &&
           last.sessionId === entry.sessionId &&
           last.recordId === entry.recordId
         ) {
           return prev;
+        }
+        if (origin) {
+          if (last?.nav === origin.nav) sliced[sliced.length - 1] = origin;
+          else sliced.push(origin);
         }
         const next = [...sliced, entry];
         setNavCursor(next.length - 1);
@@ -1261,15 +1270,35 @@ export function ForgeStudioApp({
     if (firstChannel) setActiveChannel(firstChannel.id);
   };
 
-  const withChatBusy = (fn: () => Promise<void>): Promise<boolean> => {
+  const withChatBusy = async (
+    fn: (claim: (sessionId: string) => void) => Promise<void>,
+  ): Promise<boolean> => {
     const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
+    const send = chatDrafts.beginSend(activeSessionId);
+    if (!send) return false;
     owner.update(draft => ({...draft, sendError: undefined}));
-    return withBusy(fn, message =>
+    try {
+      await fn(sessionId => {
+        if (!send.transfer(sessionId)) {
+          throw new Error(
+            t(
+              language,
+              '该会话仍在处理上一条请求。此处草稿已保留，可稍后发送。',
+              'That conversation is still handling its previous request. Your draft is saved here for later.',
+            ),
+          );
+        }
+      });
+      return true;
+    } catch (error) {
       owner.update(draft => ({
         ...draft,
-        sendError: message,
-      })),
-    );
+        sendError: error instanceof Error ? error.message : String(error),
+      }));
+      return false;
+    } finally {
+      send.release();
+    }
   };
 
   const startHomeProject = (text: string) => {
@@ -1291,7 +1320,7 @@ export function ForgeStudioApp({
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
   ): Promise<boolean> => {
-    return withChatBusy(async () => {
+    return withChatBusy(async claim => {
       let sid = selectedSession.current;
       if (!sid) {
         const version = selectionVersion.current;
@@ -1302,8 +1331,11 @@ export function ForgeStudioApp({
         const session = readOnlyQuery
           ? await v4Api.openBotInbox(language)
           : await startHomeProject(text);
-        enterCreatedConversation(session, version);
         sid = session.session.id;
+        claim(sid);
+        enterCreatedConversation(session, version);
+      } else {
+        claim(sid);
       }
       const next = await v4Api.sendTurn(sid, {
         text,
@@ -1655,7 +1687,7 @@ export function ForgeStudioApp({
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
     const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
-    return withChatBusy(async () => {
+    return withChatBusy(async claim => {
       let sid = input.intent.destination?.sessionId ?? selectedSession.current;
       let resolvedChannelId = input.intent.destination
         ? input.intent.destination.channelId
@@ -1669,9 +1701,12 @@ export function ForgeStudioApp({
         const created = startsInBotInbox
           ? await v4Api.openBotInbox(language)
           : await startHomeProject(input.content);
-        enterCreatedConversation(created, version);
         sid = created.session.id;
+        claim(sid);
+        enterCreatedConversation(created, version);
         resolvedChannelId = created.channels?.[0]?.id ?? input.channelId;
+      } else {
+        claim(sid);
       }
       input.intent.destination ??= {
         sessionId: sid,
@@ -1708,8 +1743,7 @@ export function ForgeStudioApp({
         parentPostId,
         content: text,
       });
-      applySessionDetail(res.detail);
-      setActiveThreadRootId(parentPostId);
+      if (applySessionDetail(res.detail)) setActiveThreadRootId(parentPostId);
     });
   };
 
@@ -2084,10 +2118,14 @@ export function ForgeStudioApp({
     window.history.replaceState(null, '', `#${page}/${encodeURIComponent(id)}`);
   };
 
-  const openSuiteRecord = (page: SuiteRecordPage, id: string): void => {
+  const openSuiteRecord = (
+    page: SuiteRecordPage,
+    id: string,
+    origin?: NavHistoryEntry,
+  ): void => {
     setSuiteRecordLocation(page, id);
     setActiveNav(page);
-    pushHistory({nav: page, sessionId: activeSessionId, recordId: id});
+    pushHistory({nav: page, sessionId: activeSessionId, recordId: id}, origin);
   };
 
   const handleSelectSession = (sessionId: string): void => {
@@ -2528,7 +2566,7 @@ export function ForgeStudioApp({
               theme={theme}
               language={language}
               prefillMention={prefillMention}
-              busy={busy}
+              busy={busy || chatPending}
               errorText={errorText ?? sessionLoadError}
               onDismissError={() => {
                 setErrorText(null);
@@ -2684,6 +2722,13 @@ export function ForgeStudioApp({
               }
               onQuickChatRecordChange={quickSelection.whiteboards}
               onQuickChatHostChange={setWhiteboardQuickHost}
+              onOpenEntity={(boardId, page, id) =>
+                openSuiteRecord(page, id, {
+                  nav: 'whiteboards',
+                  sessionId: activeSessionId,
+                  recordId: boardId,
+                })
+              }
               language={language}
               theme={theme}
               twinGraph={twinGraph}

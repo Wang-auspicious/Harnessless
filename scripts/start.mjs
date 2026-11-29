@@ -10,11 +10,15 @@ const electronBin = require('electron');
 const env = {...process.env};
 delete env.ELECTRON_RUN_AS_NODE;
 
-const child = spawn(electronBin, [resolve(root, 'dist/electron/main.cjs')], {
-  cwd: root,
-  stdio: 'inherit',
-  env,
-});
+const child = spawn(
+  electronBin,
+  [resolve(root, 'dist/electron/main.cjs'), ...process.argv.slice(2)],
+  {
+    cwd: root,
+    stdio: 'inherit',
+    env,
+  },
+);
 
 child.on('exit', code => {
   process.exit(code ?? 0);

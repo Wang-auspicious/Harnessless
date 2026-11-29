@@ -361,13 +361,21 @@ async function launchHeadlessChrome(chromePath, userDataDir) {
     });
   });
 
-  const targetsRes = await fetch(`${cdpBaseUrl}/json/list`);
-  const targets = await targetsRes.json();
-  const pageTarget = targets.find(t => t.type === 'page') ?? targets[0];
-  if (!pageTarget?.webSocketDebuggerUrl) {
-    throw new Error(`No inspectable page target in ${cdpBaseUrl}/json/list`);
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline && proc.exitCode === null) {
+    const targets = await fetch(`${cdpBaseUrl}/json/list`, {
+      signal: globalThis.AbortSignal.timeout(1_000),
+    })
+      .then(response => response.json())
+      .catch(() => []);
+    const pageTarget = targets.find(t => t.type === 'page');
+    if (pageTarget?.webSocketDebuggerUrl) {
+      return {proc, wsUrl: pageTarget.webSocketDebuggerUrl};
+    }
+    await new Promise(done => setTimeout(done, 80));
   }
-  return {proc, wsUrl: pageTarget.webSocketDebuggerUrl};
+  proc.kill();
+  throw new Error(`No inspectable page target in ${cdpBaseUrl}/json/list`);
 }
 
 async function waitForCondition(cdp, description, expr, timeoutMs = 15_000) {

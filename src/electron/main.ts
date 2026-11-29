@@ -429,6 +429,21 @@ async function bootstrapDesktop(): Promise<void> {
   }
 
   if (isSmoke) {
+    const surfaces: Record<string, string> = {
+      'smoke-home': 'textarea[aria-label="Message input"]:not(:disabled)',
+      'smoke-settings': '[data-testid="v4-settings-modal"] [role="dialog"]',
+      'smoke-dashboard':
+        '[data-testid="engineering-dashboard-view"] [data-testid^="dashboard-tab-"]',
+      'smoke-triage': '[data-testid="v4-view-triage"]',
+      'smoke-doc': '[data-testid="gdocs-toolbar"]',
+      'smoke-thread': '[data-testid="v4-thread-tab"]',
+      'smoke-verify': '[data-testid="v4-verify-tab"]',
+      'smoke-board': '[data-testid="v4-excalidraw-board"]',
+      'smoke-workspace': '[data-testid="v4-excalidraw-board"]',
+    };
+    const scenario = Object.hasOwn(surfaces, smokeHash)
+      ? smokeHash
+      : 'smoke-home';
     const smokeDelayMs = Math.max(
       500,
       Math.min(
@@ -440,9 +455,16 @@ async function bootstrapDesktop(): Promise<void> {
     setTimeout(() => {
       void (async () => {
         try {
-          const domText = (await mainWindow?.webContents.executeJavaScript(
-            'document.body ? document.body.innerText : ""',
-          )) as string;
+          const lookup = `Boolean(document.getElementById("window-titlebar") && document.querySelector(${JSON.stringify(surfaces[scenario])})?.getClientRects().length)`;
+          let ok = false;
+          const until = Date.now() + 15000;
+          do {
+            if (!mainWindow || mainWindow.isDestroyed()) break;
+            ok = Boolean(
+              await mainWindow.webContents.executeJavaScript(lookup),
+            );
+            if (!ok) await new Promise(resolve => setTimeout(resolve, 150));
+          } while (!ok && Date.now() < until);
           const loadedFonts = (await mainWindow?.webContents.executeJavaScript(
             'Array.from(new Set(Array.from(document.fonts).filter(f => f.status === "loaded").map(f => f.family))).join(",")',
           )) as string;
@@ -452,19 +474,20 @@ async function bootstrapDesktop(): Promise<void> {
             const image = await mainWindow.webContents.capturePage();
             writeFileSync(smokeScreenshotPath, image.toPNG());
           }
-          const ok =
-            domText.includes('SDLC-Studio') ||
-            domText.includes('ForgeOps') ||
-            domText.includes('新建协同会话') ||
-            domText.includes('团队角色');
           process.stdout.write(
-            `FORGEOPS_ELECTRON_SMOKE_OK:${ok}:${domText.slice(0, 120).replace(/\s+/g, ' ')}\n`,
+            `FORGEOPS_ELECTRON_SMOKE_OK:${ok}:${scenario}\n`,
           );
           if (!ok) {
             await stopRuntimeQuietly();
             app.exit(2);
             return;
           }
+        } catch {
+          process.stdout.write(
+            `FORGEOPS_ELECTRON_SMOKE_OK:false:${scenario}\n`,
+          );
+          await stopRuntimeQuietly();
+          app.exit(2);
         } finally {
           app.quit();
         }

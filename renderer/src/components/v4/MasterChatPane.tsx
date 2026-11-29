@@ -567,7 +567,9 @@ export function MasterChatPane({
         : {...current, attachments, intent: undefined};
     });
   };
-  const submittingRef = useRef(false);
+  const submittingDrafts = useRef(
+    new Set<MasterChatPaneProps['draftBuffer']>(),
+  );
   const lastUserScrollAtRef = useRef(0);
   const [activePopup, setActivePopup] = useState<ComposerPopupId>(null);
   const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
@@ -641,7 +643,7 @@ export function MasterChatPane({
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const prevPostCountRef = useRef(0);
-  const justSentRef = useRef(false);
+  const sentDrafts = useRef(new WeakSet<MasterChatPaneProps['draftBuffer']>());
   const composerRef = useRef<HTMLDivElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -791,19 +793,23 @@ export function MasterChatPane({
     if (!hasContent || !grew) return;
     // Claude Desktop 150ms scroll-pinning cooldown: never steal viewport after manual scroll
     if (
-      !justSentRef.current &&
+      !sentDrafts.current.has(draftBuffer) &&
       performance.now() - lastUserScrollAtRef.current <= 150
     ) {
       return;
     }
-    if (initialLoad || isNearBottomRef.current || justSentRef.current) {
-      justSentRef.current = false;
+    if (
+      initialLoad ||
+      isNearBottomRef.current ||
+      sentDrafts.current.has(draftBuffer)
+    ) {
+      sentDrafts.current.delete(draftBuffer);
       streamEndRef.current?.scrollIntoView({
         behavior: 'auto',
         block: 'end',
       });
     }
-  }, [channelTopPosts.length, messages.length, hasContent]);
+  }, [channelTopPosts.length, messages.length, hasContent, draftBuffer]);
 
   useEffect(() => {
     const root = streamViewportRef.current;
@@ -1315,7 +1321,7 @@ export function MasterChatPane({
         : undefined;
     if (
       busy ||
-      submittingRef.current ||
+      submittingDrafts.current.has(draftBuffer) ||
       (!trimmed && pendingAttachments.length === 0 && !submitComments)
     ) {
       return;
@@ -1328,7 +1334,7 @@ export function MasterChatPane({
         ? undefined
         : (intent ?? {id: crypto.randomUUID()}),
     };
-    submittingRef.current = true;
+    submittingDrafts.current.add(draftBuffer);
     inputRef.current?.focus({preventScroll: true});
     setComposerDraft(current => ({
       ...current,
@@ -1345,7 +1351,7 @@ export function MasterChatPane({
           queuedComments.map(q => q.comment.id),
         );
       } else {
-        justSentRef.current = true;
+        sentDrafts.current.add(draftBuffer);
         if (submitted.intent) {
           sent = await sendChatDraft(
             trimmed,
@@ -1355,9 +1361,9 @@ export function MasterChatPane({
         }
       }
     } finally {
-      submittingRef.current = false;
+      submittingDrafts.current.delete(draftBuffer);
       if (!sent) {
-        justSentRef.current = false;
+        sentDrafts.current.delete(draftBuffer);
         setComposerDraft(current => {
           if (!submitted.text && submitted.attachments.length === 0)
             return current;
@@ -3570,7 +3576,7 @@ export function MasterChatPane({
                   language={language}
                   busy={busy}
                   onSelectPrompt={prompt => {
-                    justSentRef.current = true;
+                    sentDrafts.current.add(draftBuffer);
                     void onPostMessage({
                       channelId: currentChannel?.id ?? activeChannel,
                       content: prompt,

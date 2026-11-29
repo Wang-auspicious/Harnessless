@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import process from 'node:process';
 import {setTimeout as delay} from 'node:timers/promises';
+import {URL} from 'node:url';
 import {
   CdpClient,
   createStaticAndApiProxyServer,
@@ -16,6 +17,7 @@ import {
 import {ForgeRuntime} from '../src/server/runtime.ts';
 
 const [, , rendererDir, artifactDir, mode] = process.argv;
+const entityMode = mode === 'entities' || mode === 'entities-before';
 const {fetch} = globalThis;
 assert.ok(rendererDir && artifactDir);
 const artifacts = resolve(artifactDir);
@@ -63,6 +65,35 @@ try {
     Authorization: `Bearer ${token}`,
     'Content-Type': 'application/json',
   };
+  async function request(path, method, body) {
+    const response = await fetch(`${api}/api/v4/${path}`, {
+      method,
+      headers,
+      body: body && JSON.stringify(body),
+    });
+    assert.ok(response.ok, `${method} ${path} returned ${response.status}`);
+    return response.json();
+  }
+  const task = entityMode
+    ? (
+        await request('tasks', 'POST', {
+          title: '真实发布任务',
+          priority: 'high',
+          assigneeName: '演练人员',
+        })
+      ).task
+    : null;
+  const meeting = entityMode
+    ? (
+        await request('meetings', 'POST', {
+          title: '真实发布会议',
+          status: 'scheduled',
+          scheduledStart: '2026-11-29T12:00:00.000Z',
+          scheduledEnd: '2026-11-29T13:00:00.000Z',
+          participants: [],
+        })
+      ).meeting
+    : null;
   const response = await fetch(`${api}/api/v4/whiteboards`, {
     method: 'POST',
     headers,
@@ -80,7 +111,7 @@ try {
       embeddedEntities: [
         {
           id: 'task-card',
-          entityId: 'fixture-task',
+          entityId: task?.id ?? 'fixture-task',
           entityType: 'task',
           x: 3290,
           y: 785,
@@ -89,6 +120,21 @@ try {
           subtitle: '演练任务',
           status: '待验证',
         },
+        ...(meeting
+          ? [
+              {
+                id: 'meeting-card',
+                entityId: meeting.id,
+                entityType: 'meeting_decision',
+                x: 65,
+                y: 380,
+                width: 200,
+                title: '插入时的会议标题',
+                subtitle: '旧参会信息',
+                status: '旧状态',
+              },
+            ]
+          : []),
       ],
     }),
   });
@@ -163,11 +209,11 @@ try {
       clickCount: 1,
     });
   };
-  const screenshot = async name => {
-    const rect = await locate('.wb-page');
+  const screenshot = async (name, selector = '.wb-page', scale = 1) => {
+    const rect = await locate(selector);
     const result = await cdp.send('Page.captureScreenshot', {
       format: 'png',
-      clip: {...rect, scale: 1},
+      clip: {...rect, scale},
     });
     writeFileSync(
       join(artifacts, name + '.png'),
@@ -187,9 +233,195 @@ try {
     await press('.wb-board-open');
     await wait(`Boolean(${script(canvas)} && ${editor})`);
   }
+  let initialTaskRequest;
+  let holdInitialTask = mode === 'entities';
+  if (holdInitialTask) {
+    await wait(
+      "Boolean(document.querySelector('[data-testid=sidebar-nav-whiteboards]'))",
+    );
+    cdp.on('Fetch.requestPaused', ({requestId, request}) => {
+      if (!holdInitialTask) return;
+      if (
+        new URL(request.url).pathname === '/api/v4/tasks' &&
+        request.method === 'GET'
+      ) {
+        initialTaskRequest = requestId;
+      } else {
+        void cdp
+          .send('Fetch.continueRequest', {requestId})
+          .catch(() => undefined);
+      }
+    });
+    await cdp.send('Fetch.enable', {
+      patterns: [{urlPattern: '*'}],
+    });
+  }
   await openBoard();
+  if (holdInitialTask) {
+    await wait(
+      'Boolean(document.querySelector("[data-testid=wb-entity-task-card] [data-source=loading]"))',
+    ).catch(async error => {
+      const status = await cdp.evaluate(
+        'document.querySelector("[data-testid=wb-entity-task-card] .suite-pill")?.outerHTML',
+      );
+      throw new Error(
+        `${error.message}, captured=${Boolean(initialTaskRequest)}, status=${status}`,
+      );
+    });
+    assert.ok(initialTaskRequest);
+    holdInitialTask = false;
+    await cdp.send('Fetch.continueRequest', {requestId: initialTaskRequest});
+    await cdp.send('Fetch.disable');
+  }
   await delay(300);
-  if (mode === 'before') {
+  if (entityMode) {
+    const taskCard = '[data-testid=wb-entity-task-card]';
+    const meetingCard = '[data-testid=wb-entity-meeting-card]';
+    const contains = (selector, text) =>
+      `${script(selector)}?.textContent.includes(${JSON.stringify(text)})`;
+    await wait(contains(taskCard, '真实发布任务'));
+    await wait(contains(meetingCard, '真实发布会议'));
+    if (mode === 'entities') {
+      assert.equal(
+        await cdp.evaluate(
+          `${script(taskCard + ' .wb-item-head > span')}.textContent`,
+        ),
+        '任务',
+      );
+      assert.equal(
+        await cdp.evaluate(
+          `${script(meetingCard + ' .wb-item-head > span')}.textContent`,
+        ),
+        '会议',
+      );
+    }
+    if (mode === 'entities-before') {
+      await screenshot('改动前');
+    }
+    const target = (await cdp.send('Target.getTargetInfo')).targetInfo.targetId;
+    const second = await cdp.send('Target.createTarget', {
+      url: 'about:blank',
+      background: true,
+    });
+    const hide = async () => {
+      await cdp.send('Target.activateTarget', {targetId: second.targetId});
+      await wait('document.hidden', '另一标签在前台');
+    };
+    const reveal = async () => {
+      await cdp.send('Target.activateTarget', {targetId: target});
+      await wait('!document.hidden', '白板回到前台');
+    };
+    await hide();
+    await request(`tasks/${task.id}`, 'PATCH', {
+      title: '已重命名任务',
+      status: 'done',
+    });
+    await request(`meetings/${meeting.id}`, 'PATCH', {
+      title: '已重命名会议',
+      status: 'ended',
+    });
+    await reveal();
+    await wait(contains(taskCard, '已重命名任务'), '回焦读取任务的新标题');
+    await wait(contains(meetingCard, '已重命名会议'), '回焦读取会议的新标题');
+    await wait(contains(taskCard, '已完成'));
+    await wait(contains(meetingCard, '已记录'));
+    await screenshot('已重命名');
+    await screenshot('任务卡更新', taskCard, 3);
+    await screenshot('会议卡更新', meetingCard, 3);
+    const taskTitle = `${taskCard} .wb-entity-link`;
+    const meetingTitle = `${meetingCard} .wb-entity-link`;
+    const checkBoard = () =>
+      wait(
+        `location.hash === ${JSON.stringify('#whiteboards/' + whiteboard.id)} && Boolean(${script(canvas)})`,
+        '返回原白板',
+      );
+    await press(taskTitle);
+    await wait(
+      `location.hash === ${JSON.stringify('#tasks/' + task.id)} && ${contains('[data-testid=engineering-tasks-view]', '已重命名任务')}`,
+      '打开正确任务',
+    );
+    await press('[title=后退]');
+    await checkBoard();
+    await wait(
+      'Boolean(document.querySelector(".wb-quick-ask-slot [data-testid=quick-chat-trigger]"))',
+    );
+    await wait(contains(meetingTitle, '已重命名会议'));
+    await press(meetingTitle);
+    await wait(
+      `location.hash === ${JSON.stringify('#meetings/' + meeting.id)} && ${contains('[data-testid=engineering-meetings-view]', '已重命名会议')}`,
+      '打开正确会议',
+    );
+    await press('[title=后退]');
+    await checkBoard();
+    await wait(contains(taskTitle, '已重命名任务'));
+    const handle = await locate(taskCard + ' .wb-item-head span');
+    await drag(handle.x + 2, handle.y + 2, -28, -14);
+    async function savedBoard() {
+      return (await request(`whiteboards/${whiteboard.id}`, 'GET')).whiteboard;
+    }
+    let moved;
+    for (let attempt = 0; attempt < 35; attempt++) {
+      moved = (await savedBoard()).embeddedEntities.find(
+        item => item.id === 'task-card',
+      );
+      if (moved.x !== 3290) break;
+      await delay(120);
+    }
+    assert.notEqual(moved.x, 3290);
+    await press('.wb-tray-toggle');
+    assert.ok(
+      await cdp.evaluate(`(() => {
+      const card=[...document.querySelectorAll('.wb-tray-card')].find(btn=>btn.textContent.includes('已重命名任务'));
+      card?.click();return Boolean(card);
+    })()`),
+      '可以从实体托盘新增实际任务卡',
+    );
+    await wait(
+      'document.querySelectorAll(".wb-entity[data-entity=task]").length===2',
+    );
+    let blockTasks = true;
+    cdp.on('Fetch.requestPaused', event => {
+      const fail =
+        blockTasks && new URL(event.request.url).pathname === '/api/v4/tasks';
+      void cdp
+        .send(
+          fail ? 'Fetch.failRequest' : 'Fetch.continueRequest',
+          fail
+            ? {requestId: event.requestId, errorReason: 'Failed'}
+            : {requestId: event.requestId},
+        )
+        .catch(() => undefined);
+    });
+    await cdp.send('Fetch.enable', {
+      patterns: [{urlPattern: '*/api/v4/tasks'}],
+    });
+    await hide();
+    await reveal();
+    await wait(contains(taskCard, '暂时无法读取来源'));
+    await wait(contains(meetingTitle, '已重命名会议'));
+    await wait(`!${script(taskTitle)}`);
+    blockTasks = false;
+    await hide();
+    await request(`tasks/${task.id}`, 'DELETE');
+    await request(`meetings/${meeting.id}`, 'DELETE');
+    await reveal();
+    await wait(contains(taskCard, '来源已不存在'));
+    await wait(contains(meetingCard, '来源已不存在'));
+    await wait(`!${script(taskTitle)} && !${script(meetingTitle)}`);
+    await cdp.send('Page.reload');
+    await checkBoard();
+    await wait(contains(taskCard, '来源已不存在'));
+    assert.equal(
+      await cdp.evaluate(`Number.parseFloat(${script(taskCard)}.style.left)`),
+      moved.x,
+    );
+    assert.equal((await savedBoard()).embeddedEntities.length, 3);
+    await screenshot('来源删除后');
+    await cdp.send('Target.closeTarget', {targetId: second.targetId});
+    console.log(
+      '通过：真实来源、回焦更新、双向返回、拖拽保存、新增卡、不可用与删除状态及重载',
+    );
+  } else if (mode === 'before') {
     await screenshot('改动前');
   } else {
     await wait(
@@ -300,9 +532,11 @@ try {
   }
   assert.deepEqual(pageErrors, []);
 } finally {
+  await cdp?.send('Browser.close', {}, 2_000).catch(() => undefined);
   cdp?.close();
   chromium?.proc.kill();
   if (proxy) {
+    for (const socket of proxy.tunnels) socket.destroy();
     for (const res of proxy.openRes) res.end();
     proxy.server.closeAllConnections();
     await new Promise(done => proxy.server.close(done));

@@ -30,18 +30,25 @@ type Drag = {
     | {kind: 'element' | 'entity'; id: string; origin: Point; zoom: number};
 };
 type Position = {id: string; point: Point};
+export type WhiteboardSourcePage = 'tasks' | 'meetings';
+type SourceStatus =
+  | {kind: 'linked'; page: WhiteboardSourcePage}
+  | {kind: 'loading' | 'unavailable' | 'missing'};
+export type WhiteboardRenderedEntity = WhiteboardEmbeddedEntity & {
+  source?: SourceStatus;
+};
 type ViewportSize = Pick<Box, 'width' | 'height'>;
 
 const OVERVIEW_WIDTH = 144;
 const OVERVIEW_HEIGHT = 72;
 
-const ENTITY_LABELS: Record<EmbeddedEntityType, string> = {
-  spec_ir: 'Spec IR',
-  twin_checkpoint: 'Twin',
-  pr_diff: 'PR Diff',
-  meeting_decision: 'Meeting',
-  task: 'Task',
-  agent_badge: 'Agent',
+const ENTITY_LABELS: Record<EmbeddedEntityType, readonly [string, string]> = {
+  spec_ir: ['Spec IR', 'Spec IR'],
+  twin_checkpoint: ['双生检查点', 'Twin'],
+  pr_diff: ['PR 变更', 'PR Diff'],
+  meeting_decision: ['会议', 'Meeting'],
+  task: ['任务', 'Task'],
+  agent_badge: ['智能体', 'Agent'],
 };
 
 function itemHeight(item: Item): number {
@@ -158,7 +165,8 @@ export function WhiteboardPreview({
 
 interface CanvasProps {
   readonly board: WhiteboardRecord;
-  readonly entities: readonly WhiteboardEmbeddedEntity[];
+  readonly entities: readonly WhiteboardRenderedEntity[];
+  readonly onOpenEntity?: (page: WhiteboardSourcePage, id: string) => void;
   readonly groups: readonly EntityGroup[];
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
@@ -172,6 +180,7 @@ interface CanvasProps {
 export function EngineeringWhiteboardCanvas({
   board,
   entities,
+  onOpenEntity,
   groups,
   language,
   theme,
@@ -661,6 +670,16 @@ export function EngineeringWhiteboardCanvas({
           })}
           {entities.map(entity => {
             const point = worldPosition(entity, moving);
+            const source = entity.source;
+            const page = source?.kind === 'linked' ? source.page : undefined;
+            const status =
+              source?.kind === 'loading'
+                ? label('正在读取来源…', 'Loading source…')
+                : source?.kind === 'unavailable'
+                  ? label('暂时无法读取来源', 'Source temporarily unavailable')
+                  : source?.kind === 'missing'
+                    ? label('来源已不存在', 'Source no longer exists')
+                    : entity.status;
             return (
               <article
                 key={entity.id}
@@ -671,7 +690,7 @@ export function EngineeringWhiteboardCanvas({
                 onPointerDown={event => beginDrag(event, entity)}
               >
                 <div className="wb-item-head">
-                  <span>{ENTITY_LABELS[entity.entityType]}</span>
+                  <span>{label(...ENTITY_LABELS[entity.entityType])}</span>
                   <button
                     type="button"
                     className="wb-item-remove"
@@ -700,10 +719,23 @@ export function EngineeringWhiteboardCanvas({
                       size={16}
                     />
                   )}
-                  <strong>{entity.title}</strong>
+                  {page && onOpenEntity ? (
+                    <button
+                      type="button"
+                      className="wb-entity-link"
+                      title={label('打开来源记录', 'Open source record')}
+                      onClick={() => onOpenEntity(page, entity.entityId)}
+                    >
+                      {entity.title}
+                    </button>
+                  ) : (
+                    <strong>{entity.title}</strong>
+                  )}
                 </div>
                 <p>{entity.subtitle}</p>
-                <span className="suite-pill">{entity.status}</span>
+                <span className="suite-pill" data-source={source?.kind}>
+                  {status}
+                </span>
               </article>
             );
           })}

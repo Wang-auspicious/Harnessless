@@ -45,6 +45,45 @@ class DraftBuffer {
 /** Drafts live in this window, including while another page is open. */
 export class ChatDrafts {
   private buffers = new Map<string, DraftBuffer>();
+  private readonly pending = new Map<string | null, symbol>();
+  private readonly listeners = new Set<() => void>();
+
+  isPending(sessionId: string | null): boolean {
+    return this.pending.has(sessionId);
+  }
+
+  subscribeToPending = (notify: () => void): (() => void) => {
+    this.listeners.add(notify);
+    return () => this.listeners.delete(notify);
+  };
+
+  beginSend(sessionId: string | null) {
+    if (this.pending.has(sessionId)) return null;
+    const token = Symbol();
+    let owner = sessionId;
+    const notify = () => {
+      for (const listener of this.listeners) listener();
+    };
+    this.pending.set(owner, token);
+    notify();
+    return {
+      transfer: (target: string) => {
+        if (this.pending.get(owner) !== token) return false;
+        if (target === owner) return true;
+        if (this.pending.has(target)) return false;
+        this.pending.delete(owner);
+        owner = target;
+        this.pending.set(owner, token);
+        notify();
+        return true;
+      },
+      release: () => {
+        if (this.pending.get(owner) !== token) return;
+        this.pending.delete(owner);
+        notify();
+      },
+    };
+  }
 
   forChannel(sessionId: string | null, channel: string): DraftBuffer {
     const key = JSON.stringify([sessionId, channel]);

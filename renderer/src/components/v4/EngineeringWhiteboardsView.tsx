@@ -20,6 +20,8 @@ import {CdsIcon} from './CdsIcon.tsx';
 import {
   EngineeringWhiteboardCanvas,
   WhiteboardPreview,
+  type WhiteboardRenderedEntity,
+  type WhiteboardSourcePage,
 } from './EngineeringWhiteboardCanvas.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import {getWhiteboardSaves, type BoardPatch} from './whiteboard-saves.ts';
@@ -32,6 +34,11 @@ export interface EngineeringWhiteboardsViewProps {
   readonly boardId?: string;
   readonly onQuickChatRecordChange?: (board: WhiteboardRecord | null) => void;
   readonly onQuickChatHostChange?: (node: HTMLSpanElement | null) => void;
+  readonly onOpenEntity?: (
+    boardId: string,
+    page: WhiteboardSourcePage,
+    id: string,
+  ) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -70,6 +77,21 @@ const TEMPLATE_SECTIONS: Record<
 };
 
 type EntitySource = Omit<WhiteboardEmbeddedEntity, 'id' | 'x' | 'y' | 'width'>;
+type SourceCollection<T> =
+  {kind: 'ready'; records: readonly T[]} | {kind: 'loading' | 'unavailable'};
+
+const TASK_STATUS_LABELS = {
+  open: ['待处理', 'Open'],
+  blocked: ['受阻', 'Blocked'],
+  in_review: ['审查中', 'In review'],
+  done: ['已完成', 'Done'],
+} as const;
+const TASK_PRIORITY_LABELS = {
+  low: ['低优先级', 'Low priority'],
+  medium: ['中优先级', 'Medium priority'],
+  high: ['高优先级', 'High priority'],
+  urgent: ['紧急', 'Urgent'],
+} as const;
 
 const QUICK_CARDS: readonly EntitySource[] = [
   {
@@ -105,6 +127,7 @@ export function EngineeringWhiteboardsView({
   boardId,
   onQuickChatRecordChange,
   onQuickChatHostChange,
+  onOpenEntity,
   onBackToChat,
 }: EngineeringWhiteboardsViewProps): ReactElement {
   const [boards, setBoards] = useState<WhiteboardRecord[]>([]);
@@ -113,8 +136,12 @@ export function EngineeringWhiteboardsView({
   const [activeBoardId, setActiveBoardId] = useState<string | null>(
     boardId ?? null,
   );
-  const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
-  const [meetings, setMeetings] = useState<MeetingRecord[]>([]);
+  const [tasks, setTasks] = useState<SourceCollection<EngineeringTaskRecord>>({
+    kind: 'loading',
+  });
+  const [meetings, setMeetings] = useState<SourceCollection<MeetingRecord>>({
+    kind: 'loading',
+  });
   const [query, setQuery] = useState('');
   const [reload, setReload] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -145,22 +172,47 @@ export function EngineeringWhiteboardsView({
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
-    void fetchTasks().then(
-      result => {
-        if (!cancelled) setTasks(result.tasks);
-      },
-      () => undefined,
-    );
-    void fetchMeetings().then(
-      result => {
-        if (!cancelled) setMeetings(result.meetings);
-      },
-      () => undefined,
-    );
     return () => {
       cancelled = true;
     };
   }, [reload, saves]);
+
+  useEffect(() => {
+    if (!activeBoardId) return;
+    let disposed = false;
+    let pending = false;
+    async function refreshSources() {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      await Promise.all([
+        fetchTasks().then(
+          ({tasks}) => {
+            if (!disposed) setTasks({kind: 'ready', records: tasks});
+          },
+          () => {
+            if (!disposed) setTasks({kind: 'unavailable'});
+          },
+        ),
+        fetchMeetings().then(
+          ({meetings}) => {
+            if (!disposed) setMeetings({kind: 'ready', records: meetings});
+          },
+          () => {
+            if (!disposed) setMeetings({kind: 'unavailable'});
+          },
+        ),
+      ]);
+      pending = false;
+    }
+    void refreshSources();
+    window.addEventListener('focus', refreshSources);
+    document.addEventListener('visibilitychange', refreshSources);
+    return () => {
+      disposed = true;
+      window.removeEventListener('focus', refreshSources);
+      document.removeEventListener('visibilitychange', refreshSources);
+    };
+  }, [activeBoardId]);
 
   useEffect(
     () =>
@@ -269,15 +321,27 @@ export function EngineeringWhiteboardsView({
       vendorBrand: 'pi',
     } satisfies EntitySource,
   }));
-  const taskSources = tasks.map((task): EntitySource => ({
-    entityType: 'task',
-    entityId: task.id,
-    title: task.title,
-    subtitle: `${task.assigneeName} · ${task.priority}`,
-    status: task.status,
-    vendorBrand: task.assigneeVendor,
-  }));
-  const meetingSources = meetings.map((meeting): EntitySource => ({
+  const taskSources = (tasks.kind === 'ready' ? tasks.records : []).map(
+    (task): EntitySource => {
+      const priority: readonly [string, string] = TASK_PRIORITY_LABELS[
+        task.priority
+      ] ?? [task.priority, task.priority];
+      const status: readonly [string, string] = TASK_STATUS_LABELS[
+        task.status
+      ] ?? [task.status, task.status];
+      return {
+        entityType: 'task',
+        entityId: task.id,
+        title: task.title,
+        subtitle: `${task.assigneeName || t(language, '未分配', 'Unassigned')} · ${t(language, ...priority)}`,
+        status: t(language, ...status),
+        vendorBrand: task.assigneeVendor,
+      };
+    },
+  );
+  const meetingSources = (
+    meetings.kind === 'ready' ? meetings.records : []
+  ).map((meeting): EntitySource => ({
     entityType: 'meeting_decision',
     entityId: meeting.id,
     title: meeting.title,
@@ -304,20 +368,36 @@ export function EngineeringWhiteboardsView({
     {label: t(language, '会议记录', 'Meeting Records'), cards: meetingSources},
     {label: t(language, '参考卡片', 'Reference Cards'), cards: QUICK_CARDS},
   ];
-  const currentEntities = [...taskSources, ...meetingSources];
+  const taskById = new Map(taskSources.map(card => [card.entityId, card]));
+  const meetingById = new Map(
+    meetingSources.map(card => [card.entityId, card]),
+  );
   const syncedEntities =
-    activeBoard?.embeddedEntities.map(entity => {
+    activeBoard?.embeddedEntities.map((entity): WhiteboardRenderedEntity => {
+      if (
+        entity.entityType === 'task' ||
+        entity.entityType === 'meeting_decision'
+      ) {
+        const isTask = entity.entityType === 'task';
+        const collection = isTask ? tasks : meetings;
+        if (collection.kind !== 'ready')
+          return {...entity, source: {kind: collection.kind}};
+        const linked = (isTask ? taskById : meetingById).get(entity.entityId);
+        return linked
+          ? {
+              ...entity,
+              ...linked,
+              source: {kind: 'linked', page: isTask ? 'tasks' : 'meetings'},
+            }
+          : {...entity, source: {kind: 'missing'}};
+      }
       const linked =
         entity.entityType === 'twin_checkpoint'
           ? checkpoints.find(
               ({node}) =>
                 node.id === entity.entityId || node.code === entity.entityId,
             )?.card
-          : currentEntities.find(
-              source =>
-                source.entityType === entity.entityType &&
-                source.entityId === entity.entityId,
-            );
+          : undefined;
       return linked
         ? {...entity, ...linked, entityId: entity.entityId}
         : entity;
@@ -440,6 +520,10 @@ export function EngineeringWhiteboardsView({
           key={activeBoard.id}
           board={activeBoard}
           entities={syncedEntities}
+          onOpenEntity={
+            onOpenEntity &&
+            ((page, id) => onOpenEntity(activeBoard.id, page, id))
+          }
           groups={groups}
           language={language}
           theme={theme}

@@ -386,6 +386,21 @@
   flex-shrink: 0;
 }
 
+.wb-entity-link {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--cds-ink);
+  background: none;
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
 .wb-entity .suite-pill {
   align-self: flex-start;
   font-size: 10px;
