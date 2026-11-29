@@ -1,4 +1,10 @@
-import {useEffect, useState, type ReactElement} from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import type {
   InboxCategory,
   InboxItemRecord,
@@ -23,13 +29,13 @@ import './engineering-inbox.css';
 
 type InboxPage = 'tasks' | 'meetings' | 'notes' | 'whiteboards' | 'workflows';
 type InboxTab = 'all' | 'unread' | InboxCategory;
-type LinkedRecord = {title: string; page: InboxPage};
+type LinkedRecord = {id: string; title: string; page: InboxPage};
 const PAGE_LINKS: Record<InboxPage, readonly [string, string]> = {
-  tasks: ['前往任务', 'Open tasks'],
-  meetings: ['前往会议', 'Open meetings'],
-  notes: ['前往笔记', 'Open notes'],
-  whiteboards: ['前往白板', 'Open whiteboards'],
-  workflows: ['前往工作流', 'Open workflows'],
+  tasks: ['打开任务', 'Open task'],
+  meetings: ['打开会议', 'Open meeting'],
+  notes: ['打开笔记', 'Open note'],
+  whiteboards: ['打开白板', 'Open whiteboard'],
+  workflows: ['前往工作流列表', 'Open workflow list'],
 };
 type LinkState =
   {kind: 'loading'} | {kind: 'missing'} | {kind: 'ready'; record: LinkedRecord};
@@ -48,7 +54,11 @@ export interface EngineeringInboxViewProps {
     optionId: string,
   ) => Promise<void>;
   readonly onFocusInChat: (sessionId: string) => void;
-  readonly onOpenPage: (page: InboxPage) => void;
+  readonly onOpenRecord: (
+    page: InboxPage,
+    id: string,
+    inboxItemId: string,
+  ) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -92,25 +102,25 @@ async function loadLinkedRecord(
   switch (page) {
     case 'tasks': {
       const item = (await fetchTasks()).tasks.find(task => task.id === id);
-      return item ? {title: item.title, page} : null;
+      return item ? {id, title: item.title, page} : null;
     }
     case 'meetings':
-      return {title: (await fetchMeetingDetail(id)).meeting.title, page};
+      return {id, title: (await fetchMeetingDetail(id)).meeting.title, page};
     case 'notes': {
       const item = (await fetchNotes()).notes.find(note => note.id === id);
-      return item ? {title: item.title, page} : null;
+      return item ? {id, title: item.title, page} : null;
     }
     case 'whiteboards': {
       const item = (await fetchWhiteboards()).whiteboards.find(
         board => board.id === id,
       );
-      return item ? {title: item.title, page} : null;
+      return item ? {id, title: item.title, page} : null;
     }
     case 'workflows': {
       const item = (await fetchWorkflows()).workflows.find(
         workflow => workflow.id === id,
       );
-      return item ? {title: item.name, page} : null;
+      return item ? {id, title: item.name, page} : null;
     }
   }
 }
@@ -122,7 +132,7 @@ export function EngineeringInboxView({
   busy,
   onResolveSuperagent,
   onFocusInChat,
-  onOpenPage,
+  onOpenRecord,
   onBackToChat,
   inboxItemId,
   onQuickChatRecordChange,
@@ -130,8 +140,11 @@ export function EngineeringInboxView({
   const [items, setItems] = useState<InboxItemRecord[]>([]);
   const [activeTab, setActiveTab] = useState<InboxTab>('all');
   const [activeId, setActiveId] = useState<string | null>(null);
+  const linkedRow = useRef<HTMLLIElement>(null);
   const [links, setLinks] = useState<Record<string, LinkState | undefined>>({});
-  const [notice, setNotice] = useState<LinkedRecord | null>(null);
+  const [notice, setNotice] = useState<
+    (LinkedRecord & {inboxItemId: string}) | null
+  >(null);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState(false);
@@ -143,6 +156,11 @@ export function EngineeringInboxView({
       setActiveId(inboxItemId);
     }
   }, [inboxItemId]);
+  useLayoutEffect(() => {
+    if (inboxItemId && activeId === inboxItemId && !loading) {
+      linkedRow.current?.scrollIntoView({block: 'nearest'});
+    }
+  }, [activeId, inboxItemId, loading]);
 
   useEffect(() => {
     let stale = false;
@@ -192,19 +210,32 @@ export function EngineeringInboxView({
         updateItem((await updateInboxItem(item.id, {read: true})).item),
       );
     }
-    const page = entityPage(item.entityType);
-    if (!page || !item.entityId || links[item.id]) return;
-    setLinks(previous => ({...previous, [item.id]: {kind: 'loading'}}));
-    void loadLinkedRecord(page, item.entityId).then(
+  }
+
+  const selectedItem = items.find(item => item.id === activeId);
+  const linkedPage = entityPage(selectedItem?.entityType ?? null);
+  const linkedId = selectedItem?.entityId;
+  useEffect(() => {
+    if (!activeId || !linkedPage || !linkedId) return;
+    let stale = false;
+    setLinks(previous => ({...previous, [activeId]: {kind: 'loading'}}));
+    void loadLinkedRecord(linkedPage, linkedId).then(
       record => {
+        if (stale) return;
         setLinks(previous => ({
           ...previous,
-          [item.id]: record ? {kind: 'ready', record} : {kind: 'missing'},
+          [activeId]: record ? {kind: 'ready', record} : {kind: 'missing'},
         }));
       },
-      () => setLinks(previous => ({...previous, [item.id]: {kind: 'missing'}})),
+      () => {
+        if (!stale)
+          setLinks(previous => ({...previous, [activeId]: {kind: 'missing'}}));
+      },
     );
-  }
+    return () => {
+      stale = true;
+    };
+  }, [activeId, linkedPage, linkedId]);
 
   const unread = items.filter(item => !item.read && !item.resolved);
   const visible = items.filter(
@@ -351,11 +382,11 @@ export function EngineeringInboxView({
             <button
               type="button"
               className="cds-btn is-sm"
-              onClick={() => onOpenPage(notice.page)}
+              onClick={() =>
+                onOpenRecord(notice.page, notice.id, notice.inboxItemId)
+              }
             >
-              {notice.page === 'tasks'
-                ? t(language, '前往任务', 'Open tasks')
-                : t(language, '前往会议', 'Open meetings')}
+              {t(language, ...PAGE_LINKS[notice.page])}
             </button>
             <button
               type="button"
@@ -443,6 +474,7 @@ export function EngineeringInboxView({
                   <li
                     className="eng-inbox-item"
                     key={item.id}
+                    ref={item.id === inboxItemId ? linkedRow : undefined}
                     data-testid={'inbox-item-' + item.id}
                     data-unread={!item.read && !item.resolved}
                     data-resolved={item.resolved}
@@ -532,7 +564,13 @@ export function EngineeringInboxView({
                             <button
                               type="button"
                               className="cds-btn is-sm"
-                              onClick={() => onOpenPage(link.record.page)}
+                              onClick={() =>
+                                onOpenRecord(
+                                  link.record.page,
+                                  link.record.id,
+                                  item.id,
+                                )
+                              }
                             >
                               {t(language, ...PAGE_LINKS[link.record.page])}{' '}
                               <CdsIcon name="ArrowRight" size="xs" />
@@ -565,7 +603,9 @@ export function EngineeringInboxView({
                                     updateItem(result.inboxItem);
                                     setNotice({
                                       page: 'tasks',
+                                      id: result.task.id,
                                       title: result.task.title,
+                                      inboxItemId: item.id,
                                     });
                                   })
                                 }
@@ -584,7 +624,9 @@ export function EngineeringInboxView({
                                     updateItem(result.inboxItem);
                                     setNotice({
                                       page: 'meetings',
+                                      id: result.meeting.id,
                                       title: result.meeting.title,
+                                      inboxItemId: item.id,
                                     });
                                   })
                                 }

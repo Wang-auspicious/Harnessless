@@ -10,8 +10,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
+import {
+  splitChainedCommands,
+  tokenizeCommandArgv,
+} from '../sandbox/process-runner.ts';
 
 function metadata(path: string): Buffer | undefined {
   const info = lstatSync(path, {throwIfNoEntry: false});
@@ -35,22 +39,66 @@ function unlinkDependencies(modules: string, stagedModules: string): void {
   unlinkSync(modules);
 }
 
-export async function withOfflineNpmPreparation<T>(input: {
+interface Preparation<T> {
   readonly worktree: string;
   readonly runner: ISandboxProcessRunner;
   readonly timeoutMs: number;
   readonly record: (en: string, zh: string) => void;
   readonly verify: () => Promise<T>;
-}): Promise<T> {
-  const {worktree, runner, timeoutMs, record, verify} = input;
-  const modules = join(worktree, 'node_modules');
+}
+
+export async function withOfflineNpmPreparation<T>(
+  input: Preparation<T> & {readonly verifyCommand: string},
+): Promise<T> {
+  const root = realpathSync(input.worktree);
+  const directories = new Set<string>();
+  for (const segment of splitChainedCommands(input.verifyCommand)) {
+    const [program, ...args] = tokenizeCommandArgv(segment);
+    if (program?.toLowerCase() !== 'npm') continue;
+    let prefix = '.';
+    for (let index = 0; index < args.length; index++) {
+      const argument = args[index]!;
+      if (argument === '--') break;
+      if (argument === '--prefix') prefix = args[++index] ?? '';
+      if (argument.startsWith('--prefix=')) prefix = argument.slice(9);
+    }
+    if (!prefix || isAbsolute(prefix))
+      throw new Error('npm --prefix 须指向仓库内的相对目录');
+    const directory = resolve(root, prefix);
+    const offset = relative(root, realpathSync(directory));
+    if (
+      offset === '..' ||
+      offset.startsWith(`..${sep}`) ||
+      isAbsolute(offset) ||
+      offset !== relative(root, directory)
+    ) {
+      throw new Error('npm --prefix 须指向仓库内的实际目录');
+    }
+    directories.add(directory);
+  }
+  if (!directories.size) directories.add(root);
+  let run = input.verify;
+  for (const directory of [...directories].reverse()) {
+    const next = run;
+    run = () => preparePackage(input, directory, next);
+  }
+  return run();
+}
+
+async function preparePackage<T>(
+  input: Preparation<T>,
+  directory: string,
+  verify: () => Promise<T>,
+): Promise<T> {
+  const {worktree, runner, timeoutMs, record} = input;
+  const modules = join(directory, 'node_modules');
   if (lstatSync(modules, {throwIfNoEntry: false})) {
     throw new Error('An existing node_modules directory cannot be replaced');
   }
-  const manifest = metadata(join(worktree, 'package.json'));
+  const manifest = metadata(join(directory, 'package.json'));
   if (!manifest) throw new Error('package.json is missing');
-  const shrinkwrap = metadata(join(worktree, 'npm-shrinkwrap.json'));
-  const lock = shrinkwrap ?? metadata(join(worktree, 'package-lock.json'));
+  const shrinkwrap = metadata(join(directory, 'npm-shrinkwrap.json'));
+  const lock = shrinkwrap ?? metadata(join(directory, 'package-lock.json'));
   const lockName = shrinkwrap ? 'npm-shrinkwrap.json' : 'package-lock.json';
   const args = [
     lock ? 'ci' : 'install',
@@ -62,7 +110,10 @@ export async function withOfflineNpmPreparation<T>(input: {
     ...(!lock ? ['--package-lock=false'] : []),
   ];
   const command = `npm ${args.join(' ')}`;
-  const manifests = `package.json SHA-256 ${digest(manifest)}; ${lock ? `${lockName} SHA-256 ${digest(lock)}` : 'no lock file / 无锁文件'}`;
+  const packagePath = relative(worktree, join(directory, 'package.json'))
+    .split(sep)
+    .join('/');
+  const manifests = `${packagePath} SHA-256 ${digest(manifest)}; ${lock ? `${lockName} SHA-256 ${digest(lock)}` : 'no lock file / 无锁文件'}`;
   record(
     `Preparing dependencies from the local npm cache: ${command}. ${manifests}.`,
     `从本机 npm 缓存准备依赖：${command}。 ${manifests}。`,

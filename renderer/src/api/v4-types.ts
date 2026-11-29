@@ -3,6 +3,11 @@
  * Kept 100% aligned with `src/shared/v4-types.ts` and `/api/v4/*` routes.
  */
 
+import type {
+  VerifiedTaskCandidate,
+  WorkspaceProjectReference,
+} from '../../../src/shared/v4-types.ts';
+
 export type KernelId =
   | 'master'
   | 'claude-code'
@@ -332,6 +337,7 @@ export interface TaskDecompositionPlan {
   readonly specRevision: number;
   readonly status: string;
   readonly tasks: readonly DecomposedTaskNode[];
+  readonly verifiedCandidate?: VerifiedTaskCandidate;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -758,6 +764,7 @@ export interface PostAttachment {
     'queued' | 'running' | 'awaiting_human' | 'done' | 'failed';
   readonly swarmFileScope?: readonly string[];
   readonly swarmGatePrompt?: string;
+  readonly workspaceProject?: WorkspaceProjectReference;
 }
 
 export interface WorkspaceGitInfo {

@@ -1,4 +1,10 @@
-import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+} from 'node:fs';
 import {extname, join} from 'node:path';
 import {
   analyzeScannedCodebase,
@@ -8,6 +14,7 @@ import {
 } from '../core/codebase-probe.ts';
 import type {RepositoryEntry} from '../shared/types.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
+import type {ProjectVerificationConfig} from '../shared/v4-types.ts';
 import type {IGitWorktreeManager, ISandboxProcessRunner} from './contracts.ts';
 
 const SKIP_DIRS = new Set([
@@ -67,6 +74,90 @@ const BINARY_OR_ASSET_EXTS = new Set([
 const MAX_FILES_PER_REPO = 250;
 const MAX_BYTES_PER_FILE = 65_536;
 
+function readPackageScripts(path: string): Readonly<Record<string, unknown>> {
+  try {
+    const stat = lstatSync(path);
+    if (!stat.isFile() || stat.size > 128_000) return {};
+    const pkg = JSON.parse(readFileSync(path, 'utf8')) as {
+      scripts?: Record<string, unknown>;
+    };
+    return pkg.scripts ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function npmVerificationScript(
+  scripts: Readonly<Record<string, unknown>>,
+  order: readonly string[],
+): string | undefined {
+  return order.find(name => {
+    const value = scripts[name];
+    return (
+      typeof value === 'string' &&
+      value.trim() !== '' &&
+      (name !== 'test' || !value.includes('no test specified'))
+    );
+  });
+}
+
+const ROOT_NPM_CHECKS = [
+  'verify',
+  'verify:gates',
+  'test',
+  'typecheck',
+  'build',
+];
+
+export function suggestRepositoryVerificationCommands(
+  root: string,
+): ProjectVerificationConfig['suggestions'] {
+  const checks: Array<ProjectVerificationConfig['suggestions'][number]> = [];
+  if (lstatSync(join(root, 'go.mod'), {throwIfNoEntry: false})?.isFile()) {
+    checks.push({command: 'go test ./...', manifests: ['go.mod']});
+  }
+  if (lstatSync(join(root, 'Cargo.toml'), {throwIfNoEntry: false})?.isFile()) {
+    checks.push({command: 'cargo test', manifests: ['Cargo.toml']});
+  }
+  const pytestManifest = ['pytest.ini', 'pyproject.toml'].find(file =>
+    lstatSync(join(root, file), {throwIfNoEntry: false})?.isFile(),
+  );
+  if (pytestManifest)
+    checks.push({command: 'pytest', manifests: [pytestManifest]});
+  const rootScript = npmVerificationScript(
+    readPackageScripts(join(root, 'package.json')),
+    ROOT_NPM_CHECKS,
+  );
+  if (rootScript) {
+    checks.push({
+      command: rootScript === 'test' ? 'npm test' : `npm run ${rootScript}`,
+      manifests: ['package.json'],
+    });
+  }
+  for (const dir of ['web', 'frontend', 'client', 'ui', 'app']) {
+    if (!lstatSync(join(root, dir), {throwIfNoEntry: false})?.isDirectory())
+      continue;
+    const script = npmVerificationScript(
+      readPackageScripts(join(root, dir, 'package.json')),
+      ['build', ...ROOT_NPM_CHECKS],
+    );
+    if (script) {
+      checks.push({
+        command: `npm --prefix ${dir} run ${script}`,
+        manifests: [`${dir}/package.json`],
+      });
+    }
+  }
+  if (checks.length < 2) return checks;
+  return [
+    {
+      command: checks.map(check => check.command).join(' && '),
+      manifests: checks.flatMap(check => check.manifests),
+    },
+    ...checks,
+  ];
+}
+
 export function detectRepoVerifyCommand(
   repoRoot: string,
   configured: string,
@@ -76,28 +167,11 @@ export function detectRepoVerifyCommand(
     return trimmed;
   }
 
-  const pkgPath = join(repoRoot, 'package.json');
-  if (existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
-        scripts?: Record<string, string>;
-      };
-      const scripts = pkg.scripts ?? {};
-      if (typeof scripts['verify'] === 'string') return 'npm run verify';
-      if (typeof scripts['verify:gates'] === 'string')
-        return 'npm run verify:gates';
-      if (
-        typeof scripts['test'] === 'string' &&
-        !scripts['test'].includes('no test specified')
-      ) {
-        return 'npm test';
-      }
-      if (typeof scripts['typecheck'] === 'string') return 'npm run typecheck';
-      if (typeof scripts['build'] === 'string') return 'npm run build';
-    } catch {
-      // Ignore malformed package.json during probe.
-    }
-  }
+  const script = npmVerificationScript(
+    readPackageScripts(join(repoRoot, 'package.json')),
+    ROOT_NPM_CHECKS,
+  );
+  if (script) return script === 'test' ? 'npm test' : `npm run ${script}`;
   if (existsSync(join(repoRoot, 'go.mod'))) return 'go test ./...';
   if (existsSync(join(repoRoot, 'Cargo.toml'))) return 'cargo test';
   if (

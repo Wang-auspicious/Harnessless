@@ -7,6 +7,7 @@ export interface ScopedEditReceipt {
   readonly gitCommonDirectory: string;
   readonly baseCommit: string;
   readonly verifyCommand: string;
+  readonly verifyCommandRevision?: number;
   readonly authorizedPaths: readonly string[];
   readonly previousThreadId: string | null;
   readonly edits: readonly {

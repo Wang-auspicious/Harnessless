@@ -172,6 +172,8 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       | 'needs-deps'
       | 'failed-replay'
       | 'resume-edit'
+      | 'keep-replay'
+      | 'restore-original'
       | 'rewrite' = 'correct';
     const gateway = t.mock.method(
       runtime.master.gateway,
@@ -226,6 +228,11 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
                 text: 'Synthetic audit passed',
               };
             case 'agent-engineer':
+              if (editCase === 'keep-replay') return model('[]');
+              if (editCase === 'restore-original')
+                return model(
+                  JSON.stringify([{path: 'result.mjs', content: initial}]),
+                );
               if (editCase === 'resume-edit') {
                 assert.match(
                   input.userPrompt,
@@ -644,6 +651,28 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     const prefix = scopedEditResumePrefix(
       older.threadId,
       older.resumePaths ?? [],
+    );
+    editCase = 'keep-replay';
+    const keepReplay = await associatedThread(
+      await postEdit(prefix + '保留原提案再验证'),
+    );
+    assert.ok(keepReplay);
+    assert.match(keepReplay.summary, /^Verification failed/);
+    assert.deepEqual(
+      runtime.store.v4.getScopedEditReceipt(keepReplay.threadId)?.edits,
+      saved.edits,
+    );
+    editCase = 'restore-original';
+    const restoreOriginal = await associatedThread(
+      await postEdit(prefix + '恢复一个文件的原文'),
+    );
+    assert.ok(restoreOriginal);
+    assert.match(restoreOriginal.summary, /^Verification failed/);
+    assert.deepEqual(
+      runtime.store.v4
+        .getScopedEditReceipt(restoreOriginal.threadId)
+        ?.edits.map(edit => edit.path),
+      ['carry.txt'],
     );
     editCase = 'resume-edit';
     const resumed = await associatedThread(

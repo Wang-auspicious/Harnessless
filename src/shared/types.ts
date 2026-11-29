@@ -37,6 +37,7 @@ export interface RepositoryEntry {
   readonly localPath: string;
   readonly defaultBranch: string;
   readonly verifyCommand: string;
+  readonly verifyCommandRevision?: number;
   readonly contractSummary: string;
   readonly boundedContext: string;
   readonly lastHumanInteractionAt: string;

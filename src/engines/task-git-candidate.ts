@@ -1,5 +1,6 @@
+import {randomUUID} from 'node:crypto';
 import {realpathSync} from 'node:fs';
-import {relative} from 'node:path';
+import {join, relative} from 'node:path';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 
@@ -10,7 +11,7 @@ export class TaskGitCandidate {
     this.runner = runner;
   }
 
-  async git(cwd: string, args: readonly string[]) {
+  async git(cwd: string, args: readonly string[], stdinText?: string) {
     const result = await this.runner.run({
       executable: 'git',
       args: [
@@ -21,6 +22,7 @@ export class TaskGitCandidate {
         ...args,
       ],
       cwd,
+      stdinText,
       extraEnv: {LC_ALL: 'C'},
       timeoutMs: 30_000,
     });
@@ -54,6 +56,29 @@ export class TaskGitCandidate {
 
   async checkout(repo: string, path: string, commit: string) {
     await this.git(repo, ['worktree', 'add', '--detach', path, commit]);
+  }
+
+  async verifyTree<T>(
+    repo: string,
+    worktreesRoot: string,
+    base: string,
+    tree: string,
+    run: (checkout: string) => Promise<T>,
+  ): Promise<{result: T; inputsChanged: boolean}> {
+    const checkout = join(worktreesRoot, `verify-${randomUUID()}`);
+    await this.checkout(repo, checkout, base);
+    try {
+      await this.git(checkout, ['read-tree', '--reset', '-u', tree]);
+      const result = await run(checkout);
+      const inputsChanged =
+        (await this.git(checkout, ['rev-parse', 'HEAD'])).trim() !== base ||
+        (await this.git(checkout, ['write-tree'])).trim() !== tree ||
+        (await this.git(checkout, ['diff', '--name-only', '-z'])).length > 0;
+      return {result, inputsChanged};
+    } finally {
+      // Only this invocation creates and owns this detached build directory.
+      await this.git(repo, ['worktree', 'remove', '--force', checkout]);
+    }
   }
 
   async commitTask(input: {

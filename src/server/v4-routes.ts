@@ -932,6 +932,44 @@ export async function handleV4Route(
     return true;
   }
 
+  const verificationMatch = /^\/api\/v4\/sessions\/([^/]+)\/verification$/.exec(
+    path,
+  );
+  if (verificationMatch && (method === 'GET' || method === 'PATCH')) {
+    const sessionId = decodeURIComponent(verificationMatch[1]!);
+    if (method === 'GET') {
+      helpers.sendJson(
+        res,
+        200,
+        await master.getProjectVerification(sessionId),
+      );
+    } else {
+      const body = asRecord(await helpers.readJsonBody(req));
+      const expectedRevision = body['expectedRevision'];
+      if (
+        typeof expectedRevision !== 'number' ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 0
+      ) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'expectedRevision must be a non-negative integer',
+          400,
+        );
+      }
+      helpers.sendJson(
+        res,
+        200,
+        await master.saveProjectVerification(sessionId, {
+          repositoryId: reqString(body, 'repositoryId', 120),
+          command: reqString(body, 'command', 512),
+          expectedRevision,
+        }),
+      );
+    }
+    return true;
+  }
+
   const shipVerdictMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/ship\/([^/]+)\/verdict$/.exec(path);
   if (method === 'POST' && shipVerdictMatch) {

@@ -1,6 +1,11 @@
 import {statSync} from 'node:fs';
 import {basename, dirname, isAbsolute, relative, resolve, sep} from 'node:path';
-import type {MasterSession, MasterStage} from '../shared/v4-types.ts';
+import type {
+  MasterSession,
+  MasterStage,
+  PostAttachment,
+  WorkspaceProjectReference,
+} from '../shared/v4-types.ts';
 import type {MissionStage} from '../shared/v3-types.ts';
 import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
 import type {ForgeStore} from '../store/database.ts';
@@ -71,13 +76,21 @@ function isRegisteredDirectory(path: string): boolean {
   }
 }
 
-export function describeWorkspaceProjects(
+interface WorkspaceProjectSummary {
+  readonly text: string;
+  readonly conversations: readonly (Omit<
+    WorkspaceProjectReference,
+    'sourcePostId'
+  > & {readonly title: string})[];
+}
+
+export function workspaceProjectSummary(
   store: ForgeStore,
   dataDir: string,
   language: 'en' | 'zh-CN',
   purpose: 'list' | 'conversation' | 'inventory' = 'list',
   namedIn?: string,
-): string {
+): WorkspaceProjectSummary {
   const activeSessions: string[] = [];
   const repositories = new Map(
     store.listRepositories().map(repo => [repo.id, repo]),
@@ -90,6 +103,7 @@ export function describeWorkspaceProjects(
       readonly registeredNames: Set<string>;
       readonly stages: Map<keyof typeof STAGES, number>;
       readonly missionStages: Map<MissionStage, number>;
+      readonly conversations: WorkspaceProjectSummary['conversations'][number][];
     }
   >();
   const demoRoots = [DEMO_WORKSPACES_DIR, DEMO_FEDERATION_DIR].map(dir =>
@@ -120,6 +134,7 @@ export function describeWorkspaceProjects(
         registeredNames: new Set(),
         stages: new Map(),
         missionStages: new Map(),
+        conversations: [],
       };
       projects.set(key, project);
     }
@@ -135,6 +150,19 @@ export function describeWorkspaceProjects(
     if (!project) continue;
     activeSessions.push(session.id);
     if (repository?.name) project.registeredNames.add(repository.name);
+    if (
+      repository?.hubId === session.hubId &&
+      isRegisteredDirectory(repository.localPath) &&
+      isAbsolute(session.workspacePath) &&
+      !relative(repository.localPath, session.workspacePath)
+    ) {
+      project.conversations.push({
+        sessionId: session.id,
+        repositoryId: repository.id,
+        workspacePath: session.workspacePath,
+        title: session.title,
+      });
+    }
     project.stages.set(
       session.stage,
       (project.stages.get(session.stage) ?? 0) + 1,
@@ -175,14 +203,14 @@ export function describeWorkspaceProjects(
       );
     });
   });
-  if (namedIn && !visibleProjects.length) return '';
+  if (namedIn && !visibleProjects.length) return {text: '', conversations: []};
   const projectCount = visibleProjects.length;
   const heading = isEn
     ? `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} in progress in this workspace.`
     : `这个工作区目前有 ${projectCount} 个项目在推进。`;
-  const lines = (
-    purpose === 'inventory' ? visibleProjects.slice(0, 12) : visibleProjects
-  ).map(project => {
+  const listedProjects =
+    purpose === 'inventory' ? visibleProjects.slice(0, 12) : visibleProjects;
+  const lines = listedProjects.map(project => {
     const sessions = [...project.stages].map(([stage, count]) =>
       isEn
         ? `${STAGES[stage][language]} (${count} ${count === 1 ? 'session' : 'sessions'})`
@@ -236,5 +264,26 @@ export function describeWorkspaceProjects(
     for (const row of rows)
       text.push(`- ${row.project} · ${String(row.summary).slice(0, 360)}`);
   }
-  return text.join('\n');
+  return {
+    text: text.join('\n'),
+    conversations: listedProjects.flatMap(project => project.conversations),
+  };
+}
+
+export function describeWorkspaceProjects(
+  ...input: Parameters<typeof workspaceProjectSummary>
+): string {
+  return workspaceProjectSummary(...input).text;
+}
+
+export function workspaceProjectAttachments(
+  summary: WorkspaceProjectSummary,
+  sourcePostId: string,
+): PostAttachment[] {
+  return summary.conversations.map(({title, ...conversation}) => ({
+    id: `project-${sourcePostId}-${conversation.sessionId}`,
+    kind: 'workspace_project',
+    title,
+    workspaceProject: {...conversation, sourcePostId},
+  }));
 }

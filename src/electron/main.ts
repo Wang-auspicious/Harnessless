@@ -39,6 +39,8 @@ let mainWindow: BrowserWindow | null = null;
 const isSmoke = process.env['FORGEOPS_SMOKE_EXIT'] === '1';
 const smokeScreenshotPath = process.env['FORGEOPS_SMOKE_SCREENSHOT'] ?? '';
 const showOnSmoke = process.env['FORGEOPS_SMOKE_SHOW'] === '1';
+const MIN_WINDOW_WIDTH = 720;
+const MIN_WINDOW_HEIGHT = 600;
 
 function loadWindowBounds(boundsPath: string): PersistedWindowBounds {
   try {
@@ -47,11 +49,11 @@ function loadWindowBounds(boundsPath: string): PersistedWindowBounds {
         readFileSync(boundsPath, 'utf8'),
       ) as Partial<PersistedWindowBounds>;
       const width =
-        typeof parsed.width === 'number' && parsed.width >= 1024
+        typeof parsed.width === 'number' && parsed.width >= MIN_WINDOW_WIDTH
           ? parsed.width
           : 1520;
       const height =
-        typeof parsed.height === 'number' && parsed.height >= 680
+        typeof parsed.height === 'number' && parsed.height >= MIN_WINDOW_HEIGHT
           ? parsed.height
           : 940;
       return {
@@ -328,8 +330,8 @@ async function bootstrapDesktop(): Promise<void> {
     height: savedBounds.height,
     x: savedBounds.x,
     y: savedBounds.y,
-    minWidth: 1180,
-    minHeight: 720,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     show: !isSmoke || showOnSmoke,
     title: 'SDLC-Studio — ForgeOps Collaborative IDE',
     backgroundColor: '#FFFFFF',

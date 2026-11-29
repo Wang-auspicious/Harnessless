@@ -11,6 +11,7 @@ import {t, type StudioLang} from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
 
 export interface CodeDiffTabProps {
+  readonly onOpenVerification?: () => void;
   readonly sessionId: string | null;
   readonly diffs: readonly TurnDiffSnapshot[];
   readonly pins: readonly ArtifactPin[];
@@ -24,6 +25,7 @@ export interface CodeDiffTabProps {
 }
 
 export function CodeDiffTab({
+  onOpenVerification,
   sessionId,
   diffs,
   pins,
@@ -117,6 +119,16 @@ export function CodeDiffTab({
     <div className="sd-pane">
       <div className="sd-pane-head">
         <div className="sd-pane-title-group">
+          {onOpenVerification && (
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              data-testid="open-project-verification"
+              onClick={onOpenVerification}
+            >
+              {t(language, '验证与交付', 'Verify & Deliver')}
+            </button>
+          )}
           <h3>
             {t(
               language,

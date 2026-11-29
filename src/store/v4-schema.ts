@@ -9,6 +9,16 @@ import type {DatabaseSync} from 'node:sqlite';
 import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
 export function initV4Schema(db: DatabaseSync): void {
+  if (
+    !db
+      .prepare('PRAGMA table_info(repositories)')
+      .all()
+      .some(column => column.name === 'verify_command_revision')
+  ) {
+    db.exec(
+      'ALTER TABLE repositories ADD COLUMN verify_command_revision INTEGER NOT NULL DEFAULT 0',
+    );
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS v4_new_project_requests (
       request_id TEXT PRIMARY KEY,

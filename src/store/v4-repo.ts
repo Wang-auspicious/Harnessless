@@ -255,6 +255,9 @@ export class V4Repository {
     if (
       receipt?.version !== 1 ||
       receipt.threadId !== threadId ||
+      (receipt.verifyCommandRevision !== undefined &&
+        (!Number.isSafeInteger(receipt.verifyCommandRevision) ||
+          receipt.verifyCommandRevision < 0)) ||
       ![
         receipt.sessionId,
         receipt.repoId,

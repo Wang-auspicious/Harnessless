@@ -3,6 +3,10 @@ import type {SwarmThreadRecord} from '../../../../src/shared/swarm-types.ts';
 import type {CollabPostRecord, PostAttachment} from '../../api/v4-types.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {
+  BotProjectReferences,
+  type OpenProjectReference,
+} from './BotProjectReferences.tsx';
+import {
   SwarmThreadCard,
   type SwarmThreadCardProps,
 } from './SwarmThreadCard.tsx';
@@ -16,7 +20,7 @@ interface WorkerEntry {
 
 interface BotWork {
   readonly workers: WorkerEntry[];
-  summary?: string;
+  summary?: CollabPostRecord;
 }
 
 const statusText = {
@@ -64,7 +68,7 @@ export function groupBotWork(
       if (source?.authorKind !== 'human' || source.channelId !== post.channelId)
         continue;
       const group = groups.get(source.id) ?? {workers: []};
-      group.summary = post.content;
+      group.summary = post;
       groups.set(source.id, group);
     }
   }
@@ -79,10 +83,12 @@ export function BotWorkGroup({
   onLaunchNativeTerminal,
   onResumeThread,
   onContinueFailedEdit,
+  onOpenProject,
 }: {
   readonly work: BotWork;
   readonly language: StudioLang;
   readonly onOpen: (rootId: string) => void;
+  readonly onOpenProject?: OpenProjectReference;
   readonly onContinueFailedEdit: (
     threadId: string,
     paths: readonly string[],
@@ -167,7 +173,12 @@ export function BotWorkGroup({
       )}
       {work.summary && (
         <div className="cds-editorial-body">
-          <MpMarkdown text={work.summary} />
+          <MpMarkdown text={work.summary.content} />
+          <BotProjectReferences
+            post={work.summary}
+            language={language}
+            onOpenProject={onOpenProject}
+          />
         </div>
       )}
     </section>

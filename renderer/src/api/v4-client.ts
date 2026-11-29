@@ -7,6 +7,7 @@ import type {
   LocalCliRegistrySnapshot,
 } from '../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import type {ProjectVerificationConfig} from '../../../src/shared/v4-types.ts';
 import type {
   ProactiveRuleRecord,
   ProactiveTrustMode,
@@ -503,6 +504,24 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/ship/${encodeURIComponent(reviewId)}/verdict`,
       {method: 'POST', body},
     ),
+
+  getProjectVerification: (
+    sessionId: string,
+  ): Promise<ProjectVerificationConfig> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/verification`),
+
+  saveProjectVerification: (
+    sessionId: string,
+    body: {
+      readonly repositoryId: string;
+      readonly expectedRevision: number;
+      readonly command: string;
+    },
+  ): Promise<ProjectVerificationConfig> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/verification`, {
+      method: 'PATCH',
+      body,
+    }),
 
   deliverSession: (
     sessionId: string,

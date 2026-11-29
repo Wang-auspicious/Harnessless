@@ -581,6 +581,42 @@ export class ForgeStore {
     return row ? this.mapRepository(row) : null;
   }
 
+  updateRepositoryVerification(
+    id: string,
+    expectedRevision: number,
+    command: string,
+  ): RepositoryEntry {
+    return this.atomic(() => {
+      const current = this.getRepository(id);
+      if (!current) {
+        throw new ForgeError(
+          'NOT_FOUND',
+          'Registered repository not found',
+          404,
+        );
+      }
+      if (current.verifyCommandRevision !== expectedRevision) {
+        throw new ForgeError(
+          'CONFLICT',
+          'Another window changed this repository verification command. Reload the current value before saving.',
+          409,
+          {
+            reason: 'VERIFICATION_COMMAND_CHANGED',
+            command: current.verifyCommand,
+            revision: current.verifyCommandRevision,
+          },
+        );
+      }
+      if (current.verifyCommand.trim() === command) return current;
+      this.db
+        .prepare(
+          'UPDATE repositories SET verify_command = ?, verify_command_revision = verify_command_revision + 1 WHERE id = ? AND verify_command_revision = ?',
+        )
+        .run(command, id, expectedRevision);
+      return this.getRepository(id)!;
+    });
+  }
+
   listRepositories(hubId?: string): RepositoryEntry[] {
     const rows = (
       hubId
@@ -607,6 +643,7 @@ export class ForgeStore {
       localPath: str(row, 'local_path'),
       defaultBranch: str(row, 'default_branch'),
       verifyCommand: str(row, 'verify_command'),
+      verifyCommandRevision: num(row, 'verify_command_revision'),
       contractSummary: str(row, 'contract_summary'),
       boundedContext: str(row, 'bounded_context'),
       lastHumanInteractionAt: str(row, 'last_human_interaction_at'),

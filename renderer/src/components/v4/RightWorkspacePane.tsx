@@ -263,7 +263,7 @@ export function RightWorkspacePane({
           : activeTab === 'tasks'
             ? t(language, '任务拆解', 'Tasks')
             : activeTab === 'verify'
-              ? t(language, '独立审校', 'Review')
+              ? t(language, '验证与交付', 'Verify & Deliver')
               : t(language, '运行详情', 'Inspector');
 
   const activeMember =
@@ -303,10 +303,16 @@ export function RightWorkspacePane({
               type="button"
               className="sd-btn"
               style={{height: 24, padding: '0 8px', fontSize: 12}}
-              onClick={() => onSelectTab('doc')}
+              onClick={() =>
+                onSelectTab(activeTab === 'verify' ? 'code' : 'doc')
+              }
             >
               <CdsIcon name="ArrowLeft" size="xs" />
-              <span>{t(language, '返回文档', 'Design Doc')}</span>
+              <span>
+                {activeTab === 'verify'
+                  ? t(language, '返回变更', 'Back to changes')
+                  : t(language, '返回文档', 'Design Doc')}
+              </span>
             </button>
             <strong style={{fontSize: 13}}>{contextualTitle}</strong>
           </div>
@@ -454,6 +460,9 @@ export function RightWorkspacePane({
 
           {activeTab === 'code' ? (
             <CodeDiffTab
+              onOpenVerification={
+                detail?.session.repoId ? () => onSelectTab('verify') : undefined
+              }
               sessionId={detail?.session.id ?? null}
               diffs={detail?.diffs ?? []}
               pins={detail?.pins ?? []}
@@ -487,6 +496,10 @@ export function RightWorkspacePane({
           {activeTab === 'verify' ? (
             <VerifyHtmlTab
               latestShip={detail?.latestShip ?? null}
+              verificationSessionId={
+                detail?.session.repoId ? detail.session.id : undefined
+              }
+              verifiedCandidate={detail?.activePlan?.verifiedCandidate}
               coderKernel={primaryCoderKernel}
               theme={theme}
               language={language}

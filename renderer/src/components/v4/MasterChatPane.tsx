@@ -63,6 +63,10 @@ import {
 } from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
 import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
+import {
+  BotProjectReferences,
+  type OpenProjectReference,
+} from './BotProjectReferences.tsx';
 import {scopedEditResumePrefix} from '../../../../src/shared/bot-chat.ts';
 import {CHANNELS} from './StudioSidebar.tsx';
 import {
@@ -239,6 +243,8 @@ export interface MasterChatPaneProps {
   readonly onOpenAttentionPage?: () => void;
   readonly onAdvanceTwin?: () => Promise<void>;
   readonly onSelectSessionId?: (sessionId: string) => void;
+  readonly onOpenProjectReference?: OpenProjectReference;
+  readonly focusPostId?: string;
 }
 
 const SLASH_COMMANDS: readonly {
@@ -527,6 +533,8 @@ export function MasterChatPane({
   onOpenAttentionPage,
   onAdvanceTwin,
   onSelectSessionId,
+  onOpenProjectReference,
+  focusPostId,
 }: MasterChatPaneProps): ReactElement {
   const composerDraft = useSyncExternalStore(
     draftBuffer.subscribe,
@@ -640,6 +648,7 @@ export function MasterChatPane({
   >([]);
 
   const streamViewportRef = useRef<HTMLDivElement | null>(null);
+  const lastFocusedPost = useRef<string | undefined>(undefined);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
   const prevPostCountRef = useRef(0);
@@ -810,6 +819,21 @@ export function MasterChatPane({
       });
     }
   }, [channelTopPosts.length, messages.length, hasContent, draftBuffer]);
+
+  useEffect(() => {
+    if (!focusPostId) {
+      lastFocusedPost.current = undefined;
+      return;
+    }
+    if (lastFocusedPost.current === focusPostId) return;
+    const article = streamViewportRef.current?.querySelector<HTMLElement>(
+      `[data-testid="${CSS.escape(`collab-post-${focusPostId}`)}"]`,
+    );
+    if (!article) return;
+    lastFocusedPost.current = focusPostId;
+    article.scrollIntoView({block: 'center'});
+    article.focus({preventScroll: true});
+  }, [focusPostId, channelTopPosts]);
 
   useEffect(() => {
     const root = streamViewportRef.current;
@@ -3624,6 +3648,7 @@ export function MasterChatPane({
                       a.kind !== 'meeting_card' &&
                       a.kind !== 'swarm_thread' &&
                       a.kind !== 'bot_summary' &&
+                      a.kind !== 'workspace_project' &&
                       a.kind !== 'tool_trace' &&
                       a.kind !== 'prompt_suggestions',
                   );
@@ -3636,6 +3661,13 @@ export function MasterChatPane({
                     },
                   );
                   const isHuman = post.authorKind === 'human';
+                  const humanAtts = isHuman
+                    ? post.attachments.filter(
+                        att =>
+                          (att.kind === 'image' && Boolean(att.url)) ||
+                          att.kind === 'file',
+                      )
+                    : [];
                   const work = botWork.groups.get(post.id);
 
                   return (
@@ -3650,6 +3682,7 @@ export function MasterChatPane({
                         <article
                           className="cds-turn-user"
                           data-testid={`collab-post-${post.id}`}
+                          tabIndex={focusPostId === post.id ? -1 : undefined}
                         >
                           <div className="cds-user-bubble">
                             <MpMarkdown
@@ -3672,9 +3705,9 @@ export function MasterChatPane({
                               }
                             />
                           </div>
-                          {imageAtts.length > 0 ? (
+                          {humanAtts.length > 0 ? (
                             <div className="sd-feed-attachments">
-                              {imageAtts.map(att => (
+                              {humanAtts.map(att => (
                                 <RichMediaAttachment
                                   key={att.id}
                                   postId={post.id}
@@ -3788,6 +3821,11 @@ export function MasterChatPane({
                               }
                             />
 
+                            <BotProjectReferences
+                              post={post}
+                              language={language}
+                              onOpenProject={onOpenProjectReference}
+                            />
                             {swarmAtt ? (
                               <SwarmThreadCard
                                 attachment={swarmAtt}
@@ -3912,6 +3950,7 @@ export function MasterChatPane({
                           }
                           onLaunchNativeTerminal={onLaunchThreadTerminal}
                           onResumeThread={onResumeSwarmThread}
+                          onOpenProject={onOpenProjectReference}
                           onContinueFailedEdit={(threadId, paths) => {
                             const prefix = scopedEditResumePrefix(
                               threadId,

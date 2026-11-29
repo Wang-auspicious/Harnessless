@@ -4,6 +4,8 @@ import type {
   ShipReviewBundle,
   ShipReviewFinding,
 } from '../../api/v4-types.ts';
+import type {VerifiedTaskCandidate} from '../../../../src/shared/v4-types.ts';
+import {ProjectVerificationEditor} from './ProjectVerificationEditor.tsx';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
@@ -11,6 +13,8 @@ import {ALL_KERNELS, kernelLabel} from './v4-labels.ts';
 
 export interface VerifyHtmlTabProps {
   readonly latestShip: ShipReviewBundle | null;
+  readonly verificationSessionId?: string;
+  readonly verifiedCandidate?: VerifiedTaskCandidate;
   readonly coderKernel?: KernelId;
   readonly theme: 'light' | 'dark';
   readonly language?: StudioLang;
@@ -30,6 +34,8 @@ export interface VerifyHtmlTabProps {
 
 export function VerifyHtmlTab({
   latestShip,
+  verificationSessionId,
+  verifiedCandidate,
   coderKernel = 'codex',
   theme,
   language = 'zh-CN',
@@ -76,6 +82,14 @@ export function VerifyHtmlTab({
         </div>
       </div>
 
+      {verificationSessionId && (
+        <ProjectVerificationEditor
+          key={verificationSessionId}
+          sessionId={verificationSessionId}
+          language={language}
+          candidate={verifiedCandidate}
+        />
+      )}
       {/* Compact Three-Power Separation & Controls Bar */}
       <div className="sd-card">
         <div className="sd-power-strip">

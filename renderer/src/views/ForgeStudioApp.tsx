@@ -45,6 +45,7 @@ import type {
   LocalCliId,
 } from '../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import type {WorkspaceProjectReference} from '../../../src/shared/v4-types.ts';
 import {
   BOT_INBOX_SESSION_ID,
   isWorkspaceProjectQuery,
@@ -318,6 +319,7 @@ interface NavHistoryEntry {
   readonly nav: SidebarNavView;
   readonly sessionId: string | null;
   readonly recordId?: string;
+  readonly chatAnchor?: {readonly postId: string; readonly channelId: string};
 }
 
 type SuiteRecordPage = QuickChatRecordPage;
@@ -2104,7 +2106,10 @@ export function ForgeStudioApp({
     e: ReactMouseEvent<HTMLDivElement>,
   ): void => {
     e.preventDefault();
-    dragStartRef.current = {x: e.clientX, width: rightWidthPx};
+    const width =
+      e.currentTarget.parentElement?.getBoundingClientRect().width ??
+      rightWidthPx;
+    dragStartRef.current = {x: e.clientX, width};
     setIsDraggingSplitter(true);
   };
 
@@ -2134,6 +2139,40 @@ export function ForgeStudioApp({
     pushHistory({nav: 'chat', sessionId});
   };
 
+  const handleOpenProjectReference = (
+    target: WorkspaceProjectReference,
+    sourceChannelId: string,
+  ): void => {
+    const origin = selectedSession.current;
+    const known = sessions.find(
+      session =>
+        session.id === target.sessionId &&
+        session.repoId === target.repositoryId &&
+        session.workspacePath === target.workspacePath,
+    );
+    if (!known) {
+      setErrorText(
+        t(
+          language,
+          '这个登记工程的原会话已不可用。请在工作区重新查找。',
+          'The original conversation for this project is unavailable. Find it again in the workspace.',
+        ),
+      );
+      return;
+    }
+    setActiveCenterTabId(`sess-${known.id}`);
+    setActiveNav('chat');
+    setActiveSessionId(known.id);
+    pushHistory(
+      {nav: 'chat', sessionId: known.id},
+      {
+        nav: 'chat',
+        sessionId: origin,
+        chatAnchor: {postId: target.sourcePostId, channelId: sourceChannelId},
+      },
+    );
+  };
+
   const handleNewSession = (): void => {
     setActiveNav('chat');
     setActiveSessionId(null);
@@ -2152,6 +2191,7 @@ export function ForgeStudioApp({
       if (entry.recordId)
         setSuiteRecordLocation(entry.nav as SuiteRecordPage, entry.recordId);
       setActiveSessionId(entry.sessionId);
+      if (entry.chatAnchor) setActiveChannel(entry.chatAnchor.channelId);
     }
   };
 
@@ -2165,6 +2205,7 @@ export function ForgeStudioApp({
       if (entry.recordId)
         setSuiteRecordLocation(entry.nav as SuiteRecordPage, entry.recordId);
       setActiveSessionId(entry.sessionId);
+      if (entry.chatAnchor) setActiveChannel(entry.chatAnchor.channelId);
     }
   };
 
@@ -2608,6 +2649,12 @@ export function ForgeStudioApp({
                 setActiveCenterTabId(`sess-${sid}`);
                 void handleSelectSession(sid);
               }}
+              onOpenProjectReference={handleOpenProjectReference}
+              focusPostId={
+                navHistory[navCursor]?.sessionId === activeSessionId
+                  ? navHistory[navCursor]?.chatAnchor?.postId
+                  : undefined
+              }
             />
           ) : activeNav === 'dashboard' ? (
             <EngineeringDashboardView
@@ -2661,7 +2708,17 @@ export function ForgeStudioApp({
                 setActiveCenterTabId(`sess-${sid}`);
                 void handleSelectSession(sid);
               }}
-              onOpenPage={page => handleSelectNav(page)}
+              onOpenRecord={(page, id, inboxItemId) => {
+                if (page === 'workflows') {
+                  handleSelectNav(page);
+                  return;
+                }
+                openSuiteRecord(page, id, {
+                  nav: 'attention',
+                  sessionId: activeSessionId,
+                  recordId: inboxItemId,
+                });
+              }}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'messages' ? (

@@ -127,6 +127,7 @@ test('WBS and delivery require real scoped changes and publish the exact reviewe
       title: string,
       mode: MasterExecutionMode,
       secondTask = false,
+      repoId = registered.id,
     ) => {
       const session = store.v4.createSession({
         title,
@@ -134,7 +135,7 @@ test('WBS and delivery require real scoped changes and publish the exact reviewe
         executionMode: mode,
         workspacePath: repo,
         hubId: hub.id,
-        repoId: registered.id,
+        repoId,
       });
       const id = `plan-${session.id}`;
       const task = {
@@ -183,6 +184,25 @@ test('WBS and delivery require real scoped changes and publish the exact reviewe
       master.submitShipVerdict(session, review.id, {verdict: 'passed'});
       return review;
     };
+    const unconfigured = store.registerRepository({
+      ...registered,
+      id: 'repo-unconfigured',
+      name: '新工程',
+      verifyCommand: 'git status --short',
+    });
+    const firstRun = newSession(
+      'unconfigured checkout',
+      'live',
+      false,
+      unconfigured.id,
+    );
+    const callsBefore = liveCalls.length;
+    await assert.rejects(master.executeTaskPlan(firstRun), /验证与交付/);
+    assert.equal(liveCalls.length, callsBefore);
+    assert.equal(
+      master.getSessionDetail(firstRun).activePlan?.status,
+      'approved',
+    );
     for (const [title, mode, reason] of [
       ['no diff', 'auto', /no Git changes/],
       ['partial', 'live', /partial edit/],
@@ -235,6 +255,23 @@ test('WBS and delivery require real scoped changes and publish the exact reviewe
       twoResult.plan.verifiedCandidate?.verifyCommand,
       'node verify.mjs',
     );
+    const historic = newSession('旧版候选', 'auto', false, unconfigured.id);
+    const historicPlan = master.getSessionDetail(historic).activePlan!;
+    store.v4.saveTaskPlan({
+      ...historicPlan,
+      status: 'completed',
+      tasks: twoResult.plan.tasks.map(task => ({
+        ...task,
+        planId: historicPlan.id,
+      })),
+      verifiedCandidate: {
+        ...twoResult.plan.verifiedCandidate!,
+        verifyCommand: 'git   status --short',
+      },
+    });
+    await assert.rejects(master.runShipReview(historic), /验证与交付/);
+    await assert.rejects(master.deliverSession(historic), /验证与交付/);
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), base);
     await Promise.all([approve(one), approve(two)]);
 
     writeFileSync(join(repo, 'tracked.txt'), 'unstaged user edit\n');

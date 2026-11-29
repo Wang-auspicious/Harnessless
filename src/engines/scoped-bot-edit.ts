@@ -16,6 +16,7 @@ import type {
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
 import type {RepositoryEntry} from '../shared/types.ts';
+import {isConfiguredVerifyCommand} from '../shared/repository-verification.ts';
 import type {ScopedEditReceipt} from '../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
@@ -85,7 +86,7 @@ function parseFileEdits(
   } catch {
     return {reason: '回复不是完整 JSON'};
   }
-  if (!Array.isArray(raw) || !raw.length) return {reason: '缺少文件修改列表'};
+  if (!Array.isArray(raw)) return {reason: '缺少文件修改列表'};
   const edits = new Map<string, string>();
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object')
@@ -138,6 +139,7 @@ export async function executeScopedBotEdit(input: {
   readonly runner: ISandboxProcessRunner;
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
+  readonly currentRepository: () => RepositoryEntry | null;
   readonly agentId: string;
   readonly threadId: string;
   readonly goal: string;
@@ -159,6 +161,7 @@ export async function executeScopedBotEdit(input: {
     runner,
     worktreesRoot,
     repo,
+    currentRepository,
     agentId,
     threadId,
     goal,
@@ -191,15 +194,34 @@ export async function executeScopedBotEdit(input: {
       ? a.toLowerCase() === b.toLowerCase()
       : a === b;
   const verifyCommand = repo.verifyCommand.trim();
+  const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
+  const verificationStillCurrent = () => {
+    const current = currentRepository();
+    return (
+      current !== null &&
+      current.verifyCommand.trim() === verifyCommand &&
+      (current.verifyCommandRevision ?? 0) === verifyCommandRevision
+    );
+  };
+  const staleVerification = () =>
+    failure(
+      'The registered verification command changed during this edit. Start a new scoped edit to use the current setting.',
+      '本次限定修改期间登记的验收命令已变更。请发起新的限定修改以使用当前命令。',
+    );
+  if (!verificationStillCurrent()) return staleVerification();
   if (
     repoRoot.exitCode !== 0 ||
-    !samePath(resolve(repoRoot.stdout.trim()), resolve(repo.localPath)) ||
-    !verifyCommand ||
-    verifyCommand === 'git status --short'
+    !samePath(resolve(repoRoot.stdout.trim()), resolve(repo.localPath))
   ) {
     return failure(
-      'The selected repository needs a committed Git checkout and a verification command.',
-      '所选仓库需要已有 Git 提交，并配置验证命令。',
+      'The selected folder must be a Git repository root.',
+      '所选目录必须是 Git 仓库根目录。',
+    );
+  }
+  if (!isConfiguredVerifyCommand(verifyCommand)) {
+    return failure(
+      'Set a test or build command in Verification before dispatching this edit.',
+      '请先在「验证与交付」登记实际的测试或构建命令，然后重新派工。',
     );
   }
   const head = await runner.run({
@@ -227,7 +249,8 @@ export async function executeScopedBotEdit(input: {
       !samePath(previous.repositoryRoot, repositoryRoot) ||
       !samePath(previous.gitCommonDirectory, gitCommonDirectory) ||
       previous.baseCommit !== baseCommit ||
-      previous.verifyCommand !== verifyCommand)
+      previous.verifyCommand !== verifyCommand ||
+      (previous.verifyCommandRevision ?? 0) !== verifyCommandRevision)
   ) {
     return failure(
       'The saved proposal belongs to a different repository, base commit, or verification command. Start a new scoped edit against the current baseline.',
@@ -350,6 +373,7 @@ export async function executeScopedBotEdit(input: {
     );
   }
   if (
+    !previous &&
     ![...parsed.edits].some(
       ([path, content]) => proposedSources.get(path) !== content,
     )
@@ -359,13 +383,25 @@ export async function executeScopedBotEdit(input: {
       '本次提案没有修改授权文件。',
     );
   }
-  const edits = new Map(
-    [...proposedSources, ...parsed.edits].flatMap(([path, content]) =>
-      content !== null && sources.get(path) !== content
-        ? [[path, content] as const]
-        : [],
-    ),
-  );
+  const finalSources = new Map([...proposedSources, ...parsed.edits]);
+  const edits = new Map<string, string>();
+  for (const [file, content] of finalSources) {
+    const original = sources.get(file);
+    if (content === null || original === content) continue;
+    if (
+      typeof original === 'string' &&
+      original.replace(/\r\n/g, '\n') === content.replace(/\r\n/g, '\n')
+    ) {
+      // The checkout's attributes decide whether a line-ending change alters the Git blob.
+      const root = worktree.worktreePath;
+      const [before, after] = await Promise.all([
+        git.git(root, ['rev-parse', `HEAD:${file}`]),
+        git.git(root, ['hash-object', `--path=${file}`, '--stdin'], content),
+      ]);
+      if (before.trim() === after.trim()) continue;
+    }
+    edits.set(file, content);
+  }
   if (edits.size === 0) {
     return failure(
       'The proposal leaves the repository at its original baseline.',
@@ -381,6 +417,7 @@ export async function executeScopedBotEdit(input: {
     gitCommonDirectory,
     baseCommit,
     verifyCommand,
+    verifyCommandRevision,
     authorizedPaths: [...paths],
     previousThreadId: previous?.threadId ?? null,
     edits: [...edits].map(([path, content]) => ({
@@ -468,10 +505,13 @@ export async function executeScopedBotEdit(input: {
     ? benchmarkTimeoutMs('verify')
     : 120_000;
   let verifyTouchedFiles = false;
-  const verify = async () => {
+  const runCommand = async (checkout: string) => {
+    if (!verificationStillCurrent()) {
+      throw new Error('The registered verification command changed');
+    }
     const directories = new Map<string, Set<string>>();
     for (const authorized of paths) {
-      let directory = path;
+      let directory = checkout;
       for (const part of authorized.split('/')) {
         const names = directories.get(directory) ?? new Set<string>();
         names.add(process.platform === 'win32' ? part.toLowerCase() : part);
@@ -505,7 +545,7 @@ export async function executeScopedBotEdit(input: {
       }
       const result = await runner.runCommandString(
         verifyCommand,
-        path,
+        checkout,
         timeoutMs,
       );
       await flushEvents();
@@ -513,6 +553,39 @@ export async function executeScopedBotEdit(input: {
     } finally {
       for (const monitor of monitors) monitor.close();
     }
+  };
+  const verify = async (prepareDependencies: boolean) => {
+    const checked = await git.verifyTree(
+      repositoryRoot,
+      worktreesRoot,
+      baseCommit,
+      verifiedTree,
+      async checkout => {
+        if (!prepareDependencies) return runCommand(checkout);
+        return withOfflineNpmPreparation({
+          worktree: checkout,
+          verifyCommand,
+          runner,
+          timeoutMs,
+          record,
+          verify: async () => {
+            record(
+              `Retrying unchanged verification command: ${verifyCommand}.`,
+              `正在重试原验证命令：${verifyCommand}。`,
+            );
+            const result = await runCommand(checkout);
+            const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
+            record(
+              `Verification retry finished (${outcome}).`,
+              `验证重试结束（${outcome}）。`,
+            );
+            return result;
+          },
+        });
+      },
+    );
+    verifyTouchedFiles ||= checked.inputsChanged;
+    return checked.result;
   };
   const verifyLog = (result: ProcessRunResult) =>
     [result.stdout, result.stderr].filter(Boolean).join('\n').trim();
@@ -523,7 +596,8 @@ export async function executeScopedBotEdit(input: {
       `验证失败。分支 ${worktree.branchName}，命令 ${verifyCommand}，退出码 ${result.exitCode}，超时：${result.timedOut ? '是' : '否'}。\n${log}`.trim(),
     );
   };
-  let verification = await verify();
+  if (!verificationStillCurrent()) return staleVerification();
+  let verification = await verify(false);
   if (verifyTouchedFiles || !(await verifiedCandidateIntact())) {
     return failure(
       `Verification changed the candidate on ${worktree.branchName}; no checkpoint was created.`,
@@ -544,28 +618,7 @@ export async function executeScopedBotEdit(input: {
       `首次验证失败（退出码=${verification.exitCode}，用时毫秒=${verification.durationMs}）：${verifyCommand}\n${failedAttempt}`,
     );
     try {
-      verification = await withOfflineNpmPreparation({
-        worktree: worktree.worktreePath,
-        runner,
-        timeoutMs,
-        record,
-        verify: async () => {
-          if (!(await verifiedCandidateIntact())) {
-            throw new Error('Dependency preparation changed the candidate');
-          }
-          record(
-            `Retrying unchanged verification command: ${verifyCommand}.`,
-            `正在重试原验证命令：${verifyCommand}。`,
-          );
-          const result = await verify();
-          const outcome = `exit=${result.exitCode}, timeout=${result.timedOut}, durationMs=${result.durationMs}`;
-          record(
-            `Verification retry finished (${outcome}).`,
-            `验证重试结束（${outcome}）。`,
-          );
-          return result;
-        },
-      });
+      verification = await verify(true);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       return failure(
@@ -589,6 +642,7 @@ export async function executeScopedBotEdit(input: {
       '重放期间原仓库的 HEAD 已变更。',
     );
   }
+  if (!verificationStillCurrent()) return staleVerification();
   const commitSha = await git.commitTask({
     repositoryRoot,
     tree: verifiedTree,
@@ -599,6 +653,7 @@ export async function executeScopedBotEdit(input: {
       ? 'bot: scoped benchmark edit'
       : `bot: ${goal.replace(/\s+/g, ' ').slice(0, 120)}`,
   });
+  if (!verificationStillCurrent()) return staleVerification();
   const files = staged.join(', ');
   return {
     status: 'done',

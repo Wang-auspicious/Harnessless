@@ -362,6 +362,18 @@ export interface VerifiedTaskCandidate {
   readonly commit: string;
   readonly kind: 'live' | 'demo';
   readonly verifyCommand: string;
+  readonly verifyCommandRevision?: number;
+}
+
+export interface ProjectVerificationConfig {
+  readonly repositoryId: string;
+  readonly repositoryName: string;
+  readonly command: string;
+  readonly revision: number;
+  readonly suggestions: readonly {
+    readonly command: string;
+    readonly manifests: readonly string[];
+  }[];
 }
 
 export interface TaskDecompositionPlan {
@@ -853,6 +865,7 @@ export type PostAttachmentKind =
   | 'meeting_card'
   | 'swarm_thread'
   | 'bot_summary'
+  | 'workspace_project'
   | 'tool_trace'
   | 'prompt_suggestions'
   | 'quick_chat_source'
@@ -924,6 +937,14 @@ export interface PostAttachment {
     'queued' | 'running' | 'awaiting_human' | 'done' | 'failed';
   readonly swarmFileScope?: readonly string[];
   readonly swarmGatePrompt?: string;
+  readonly workspaceProject?: WorkspaceProjectReference;
+}
+
+export interface WorkspaceProjectReference {
+  readonly sessionId: string;
+  readonly repositoryId: string;
+  readonly workspacePath: string;
+  readonly sourcePostId: string;
 }
 
 export interface WorkspaceGitInfo {

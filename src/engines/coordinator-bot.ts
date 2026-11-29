@@ -23,7 +23,10 @@ import {
   CoordinatorWorkQueue,
   type CoordinatorWriteScope,
 } from './coordinator-work-queue.ts';
-import {describeWorkspaceProjects} from './workspace-project-summary.ts';
+import {
+  workspaceProjectAttachments,
+  workspaceProjectSummary,
+} from './workspace-project-summary.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
 import {
   executeScopedBotEdit,
@@ -166,6 +169,7 @@ export class CoordinatorBot {
         worktrees,
         worktreesRoot,
         repo,
+        currentRepository: () => store.getRepository(repo.id),
         agentId: worker.id,
         threadId: run.id,
         goal: run.goal,
@@ -284,14 +288,17 @@ export class CoordinatorBot {
           ? attachment.markdownContent.slice(0, 1_000)
           : undefined,
     }));
-    const projectContext = workspaceReview
-      ? describeWorkspaceProjects(
+    const workspaceSummary = workspaceReview
+      ? workspaceProjectSummary(
           store,
           this.options.dataDir,
           isEn ? 'en' : 'zh-CN',
           'conversation',
         )
-      : `Project: ${session.title}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}`;
+      : null;
+    const projectContext =
+      workspaceSummary?.text ??
+      `Project: ${session.title}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}`;
     const context = `${projectContext}\nSelected artifacts: ${JSON.stringify(selectedArtifacts)}`;
     if (request.kind === 'write' && repo) {
       let previous: ScopedEditReceipt | undefined;
@@ -376,6 +383,7 @@ export class CoordinatorBot {
                 worktrees,
                 worktreesRoot,
                 repo,
+                currentRepository: () => store.getRepository(repo.id),
                 agentId: worker.id,
                 threadId: thread.threadId,
                 receipt: {
@@ -563,6 +571,9 @@ export class CoordinatorBot {
       content: `${heading}\n\n${synthesis}`,
       attachments: [
         {id: `summary-${post.id}`, kind: 'bot_summary', title: heading},
+        ...(workspaceSummary
+          ? workspaceProjectAttachments(workspaceSummary, post.id)
+          : []),
       ],
     });
     return outcomes.length;

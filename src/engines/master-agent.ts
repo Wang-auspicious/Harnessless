@@ -49,8 +49,14 @@ import type {
 import {
   detectRepoVerifyCommand,
   scanRepositoriesForProbe,
+  suggestRepositoryVerificationCommands,
 } from '../sandbox/repo-scanner.ts';
+import {
+  splitChainedCommands,
+  tokenizeCommandArgv,
+} from '../sandbox/process-runner.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {isConfiguredVerifyCommand} from '../shared/repository-verification.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
@@ -84,6 +90,7 @@ import type {
   MasterSessionMode,
   NativeKernelCard,
   NativeRuntimeBridge,
+  ProjectVerificationConfig,
   QuantizationResult,
   ShipReviewBundle,
   ShipReviewDepth,
@@ -143,6 +150,16 @@ const SKIP_WALK_DIRS = new Set([
 ]);
 
 const MAX_READ_BYTES = 128_000;
+
+function requireLiveTaskVerification(command: string): void {
+  if (!isConfiguredVerifyCommand(command)) {
+    throw new ForgeError(
+      'GATE_FAILED',
+      '请先在「验证与交付」登记实际的测试或构建命令，然后重新执行任务计划。',
+      422,
+    );
+  }
+}
 
 interface BuiltinKernelSpec {
   readonly kernelId: KernelId;
@@ -1007,7 +1024,6 @@ export class MasterAgentEngine {
       await this.worktrees.ensureGitRepoInitialized(absPath, 'main');
     }
 
-    const verifyCommand = detectRepoVerifyCommand(absPath, '');
     const normalizedRoot =
       process.platform === 'win32' ? absPath.toLowerCase() : absPath;
     const existingRepo = this.store.listRepositories().find(r => {
@@ -1036,7 +1052,7 @@ export class MasterAgentEngine {
         tier: 'service',
         localPath: absPath,
         defaultBranch: 'main',
-        verifyCommand,
+        verifyCommand: detectRepoVerifyCommand(absPath, ''),
         contractSummary: `Zero-form onboarded repository (${folderName})`,
         boundedContext: slugifySegment(folderName),
       });
@@ -1045,6 +1061,7 @@ export class MasterAgentEngine {
     }
 
     const repoEntry = this.store.getRepository(repoId)!;
+    const verifyCommand = repoEntry.verifyCommand;
     const probeReport = await scanRepositoriesForProbe(
       this.worktrees,
       this.runner,
@@ -2695,7 +2712,7 @@ export class MasterAgentEngine {
       : 'No concrete file paths in scope';
   }
 
-  private async registeredTaskRepository(session: MasterSession) {
+  private async resolveRegisteredCheckout(session: MasterSession) {
     const repository = this.store.getRepository(session.repoId);
     if (!repository || repository.hubId !== session.hubId) {
       throw new ForgeError(
@@ -2712,6 +2729,118 @@ export class MasterAgentEngine {
         409,
       );
     }
+    return {repository, repositoryRoot};
+  }
+
+  private verificationConfig(
+    repositoryId: string,
+    root: string,
+  ): ProjectVerificationConfig {
+    const repository = this.store.getRepository(repositoryId);
+    if (!repository)
+      throw new ForgeError('NOT_FOUND', 'Registered repository not found', 404);
+    return {
+      repositoryId,
+      repositoryName: repository.name,
+      command: repository.verifyCommand.trim(),
+      revision: repository.verifyCommandRevision ?? 0,
+      suggestions: suggestRepositoryVerificationCommands(root),
+    };
+  }
+
+  async getProjectVerification(
+    sessionId: string,
+  ): Promise<ProjectVerificationConfig> {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const {repository, repositoryRoot} =
+      await this.resolveRegisteredCheckout(session);
+    return this.verificationConfig(repository.id, repositoryRoot);
+  }
+
+  async saveProjectVerification(
+    sessionId: string,
+    input: {
+      readonly repositoryId: string;
+      readonly expectedRevision: number;
+      readonly command: string;
+    },
+  ): Promise<ProjectVerificationConfig> {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    const {repository, repositoryRoot} =
+      await this.resolveRegisteredCheckout(session);
+    const command = input.command.trim();
+    if (repository.id !== input.repositoryId) {
+      throw new ForgeError(
+        'CONFLICT',
+        'The project repository has changed. Reload its verification setting.',
+        409,
+      );
+    }
+    if (
+      !Number.isSafeInteger(input.expectedRevision) ||
+      input.expectedRevision < 0 ||
+      !command ||
+      command.length > 512 ||
+      /[\r\n\0]/.test(command) ||
+      /^(?:&&)|(?:&&)$/.test(command)
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Enter one command or a chain joined with &&, up to 512 characters',
+        400,
+      );
+    }
+    if (
+      splitChainedCommands(command).some(
+        segment => !tokenizeCommandArgv(segment)[0],
+      )
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Each verification step needs an executable',
+        400,
+      );
+    }
+    if (this.mergingRepositoryRegistrations.has(repository.id)) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the current repository merge before editing its verification command',
+        409,
+      );
+    }
+    this.store.updateRepositoryVerification(
+      repository.id,
+      input.expectedRevision,
+      command,
+    );
+    return this.verificationConfig(repository.id, repositoryRoot);
+  }
+
+  private requireRegisteredVerification(
+    repoId: string,
+    evidence: {
+      readonly verifyCommand: string;
+      readonly verifyCommandRevision?: number;
+    },
+  ): void {
+    const current = this.store.getRepository(repoId);
+    if (
+      !current ||
+      current.verifyCommand.trim() !== evidence.verifyCommand ||
+      (current.verifyCommandRevision ?? 0) !==
+        (evidence.verifyCommandRevision ?? 0)
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'The repository verification command changed. Verify a new candidate before approving or delivering.',
+        409,
+      );
+    }
+  }
+
+  private async registeredTaskRepository(session: MasterSession) {
+    const {repository, repositoryRoot} =
+      await this.resolveRegisteredCheckout(session);
     const checkoutStorage = existsSync(this.worktreesRoot)
       ? realpathSync(this.worktreesRoot)
       : resolve(this.worktreesRoot);
@@ -2727,7 +2856,11 @@ export class MasterAgentEngine {
         409,
       );
     }
-    return {repositoryRoot, verifyCommand: repository.verifyCommand.trim()};
+    return {
+      repositoryRoot,
+      verifyCommand: repository.verifyCommand.trim(),
+      verifyCommandRevision: repository.verifyCommandRevision ?? 0,
+    };
   }
 
   private readonly activeTaskExecutions = new Set<string>();
@@ -2766,6 +2899,10 @@ export class MasterAgentEngine {
     readonly detail: V4SessionDetail;
   }> {
     let detail = this.getSessionDetail(sessionId);
+    const registered = await this.registeredTaskRepository(detail.session);
+    const {repositoryRoot, verifyCommand, verifyCommandRevision} = registered;
+    const kind = detail.session.executionMode === 'local' ? 'demo' : 'live';
+    if (kind === 'live') requireLiveTaskVerification(verifyCommand);
     if (detail.activePlan?.specRevision !== detail.specIR.revision) {
       const created = await this.decomposeSessionTasks(sessionId, {
         force: true,
@@ -2774,9 +2911,6 @@ export class MasterAgentEngine {
     }
 
     let plan = detail.activePlan!;
-    const registered = await this.registeredTaskRepository(detail.session);
-    const {repositoryRoot, verifyCommand} = registered;
-    const kind = detail.session.executionMode === 'local' ? 'demo' : 'live';
     const existingBase = plan.tasks.find(
       t => t.executionKind === kind && t.checkpointId,
     )?.executionBase;
@@ -3180,15 +3314,13 @@ export class MasterAgentEngine {
       tasks.length > 0 &&
       tasks.every(t => t.status === 'completed')
     ) {
+      // The candidate remains bound to the repository setting captured at execution start.
       try {
+        this.requireRegisteredVerification(session.repoId, {
+          verifyCommand,
+          verifyCommandRevision,
+        });
         if (kind === 'live') {
-          if (!verifyCommand) {
-            throw new ForgeError(
-              'GATE_FAILED',
-              'The repository has no registered verification command',
-              422,
-            );
-          }
           const verifyPath = this.worktrees.resolveInside(
             this.worktreesRoot,
             `v4-verify-${randomUUID()}`,
@@ -3229,6 +3361,10 @@ export class MasterAgentEngine {
               .catch(() => {});
           }
         }
+        this.requireRegisteredVerification(session.repoId, {
+          verifyCommand,
+          verifyCommandRevision,
+        });
         verifiedCandidate = {
           repositoryRoot,
           baseCommit,
@@ -3236,6 +3372,7 @@ export class MasterAgentEngine {
           commit: candidateCommit,
           kind,
           verifyCommand,
+          verifyCommandRevision,
         };
       } catch (error) {
         anyFailed = true;
@@ -3472,6 +3609,8 @@ export class MasterAgentEngine {
     const plan = detail.activePlan;
     const candidate = plan?.verifiedCandidate;
     const kind = detail.session.executionMode === 'local' ? 'demo' : 'live';
+    if (candidate?.kind === 'live')
+      requireLiveTaskVerification(candidate.verifyCommand);
     if (
       !plan ||
       plan.status !== 'completed' ||
@@ -3491,6 +3630,7 @@ export class MasterAgentEngine {
         409,
       );
     }
+    this.requireRegisteredVerification(detail.session.repoId, candidate);
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify({
@@ -3549,6 +3689,7 @@ export class MasterAgentEngine {
         409,
       );
     }
+    this.requireRegisteredVerification(detail.session.repoId, candidate);
     const coderTasks = plan.tasks.filter(t => t.role === 'coder');
     const coderKernels: KernelId[] = Array.from(
       new Set(
@@ -3934,6 +4075,7 @@ export class MasterAgentEngine {
   }
 
   private readonly mergingRepositories = new Set<string>();
+  private readonly mergingRepositoryRegistrations = new Set<string>();
 
   async mergeDeliveredSession(sessionId: string) {
     const detail = this.getSessionDetail(sessionId);
@@ -3977,6 +4119,7 @@ export class MasterAgentEngine {
       );
     }
     this.mergingRepositories.add(commonDirectory);
+    this.mergingRepositoryRegistrations.add(detail.session.repoId);
     try {
       const current = this.requireCurrentShip(this.getSessionDetail(sessionId));
       if (current.ship.id !== ship.id || current.ship.verdict !== 'passed') {
@@ -4002,6 +4145,7 @@ export class MasterAgentEngine {
       };
     } finally {
       this.mergingRepositories.delete(commonDirectory);
+      this.mergingRepositoryRegistrations.delete(detail.session.repoId);
     }
   }
 
