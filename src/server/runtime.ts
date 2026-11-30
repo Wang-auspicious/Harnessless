@@ -412,6 +412,7 @@ export class ForgeRuntime {
           );
         }
       } finally {
+        this.master.closeDemoSuites();
         this.store.close();
         ownership?.close();
         this.ownership = null;

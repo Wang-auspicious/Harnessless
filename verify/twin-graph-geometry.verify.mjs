@@ -44,6 +44,42 @@ function measure() {
       });
     return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
   };
+  const summary = page.querySelector('[data-testid=twin-run-summary]');
+  if (
+    !summary ||
+    !summary.textContent.includes('1 / 9') ||
+    !summary.textContent.includes('前端') ||
+    !summary.textContent.includes('无待处理项')
+  )
+    issues.push('run summary inconsistent with project');
+  const waveTaskTitles = ['T1.1', 'T1.2', 'T1.3'].map(code =>
+    page.querySelector('[data-testid="twin-node-' + code + '"] .twg-dag-title'),
+  );
+  const readableWaveTasks = waveTaskTitles.filter(el => {
+    if (!el) return false;
+    const r = rect(el),
+      n = el.closest('.twg-dag-card'),
+      size =
+        (parseFloat(globalThis.getComputedStyle(el).fontSize) * rect(n).width) /
+        n.offsetWidth;
+    return (
+      r.left >= viewport.left &&
+      r.right <= viewport.right &&
+      r.top >= viewport.top &&
+      r.bottom <= viewport.bottom &&
+      size >= 14
+    );
+  }).length;
+  if (reading && horizontal === false && readableWaveTasks !== 3)
+    issues.push('readable wave tasks ' + readableWaveTasks);
+  const canvasBackground = globalThis.getComputedStyle(
+    canvas.querySelector('.react-flow'),
+  ).backgroundImage;
+  if (
+    canvasBackground !== 'none' ||
+    canvas.querySelector('.react-flow__background pattern')
+  )
+    issues.push('unexpected canvas pattern');
   const controls = [
     ...canvas.querySelectorAll('.react-flow__controls-button'),
   ].map(button => {
@@ -230,10 +266,11 @@ function measure() {
         rect(selected).width) /
       selected.offsetWidth;
   }
-  if (reading && !(selectedTitlePx >= 13))
+  if (reading && !(selectedTitlePx >= 14))
     issues.push('selected title unreadable at ' + selectedTitlePx + 'px');
   return {
     controls,
+    readableWaveTasks,
     mode: reading ? 'reading' : 'overview',
     selectedTitlePx,
     direction: canvas.dataset.direction,
@@ -383,11 +420,6 @@ try {
     'project header',
     "Boolean(document.querySelector('[data-testid=header-twin-graph-pill]'))",
   );
-  await click('[data-testid=header-twin-graph-pill]');
-  await wait(
-    'wave and ghost data',
-    "document.querySelectorAll('[data-track=history]').length>1 && document.querySelectorAll('.react-flow__edge-path').length>4",
-  );
   const cells = [];
   const collect = async name => {
     await delay(520);
@@ -414,16 +446,20 @@ try {
           'document.documentElement.dataset.theme===' + JSON.stringify(theme),
         );
       }
-      const name = width + 'x' + height + '-' + theme;
-      const cell = await collect(name);
-      assert.ok(cell.historyEdges >= 2 && cell.historyNodes >= 2);
-      assert.ok(cell.parallel.every(n => n !== null));
-      assert.equal(
-        cell.nodes,
-        graph.nodes.length,
-        'all persisted nodes rendered',
+      await click('[data-testid=header-twin-graph-pill]');
+      await wait(
+        'wave and ghost data',
+        "document.querySelectorAll('[data-track=history]').length>1 && document.querySelectorAll('.react-flow__edge-path').length>4",
       );
-      cells.push(cell);
+      const opening = await cdp.evaluate(
+        "document.querySelector('[data-testid=twin-reading-toggle]').getAttribute('aria-pressed')",
+      );
+      assert.equal(
+        opening,
+        'true',
+        'workstation opens the current phase at reading size',
+      );
+      const name = width + 'x' + height + '-' + theme;
       const saveScreenshot = async suffix => {
         const {data} = await cdp.send('Page.captureScreenshot', {
           format: 'png',
@@ -433,13 +469,29 @@ try {
           Buffer.from(data, 'base64'),
         );
       };
-      await saveScreenshot('');
-      await click('[data-testid=twin-reading-toggle]');
-      const reading = await collect(name + '-reading');
+      const reading = await collect(name + '-default');
       assert.equal(reading.mode, 'reading');
       cells.push(reading);
-      await saveScreenshot('-reading');
+      await saveScreenshot('-default');
       await click('[data-testid=twin-reading-toggle]');
+      const cell = await collect(name + '-overview');
+      assert.equal(cell.mode, 'overview');
+      assert.ok(cell.historyEdges >= 2 && cell.historyNodes >= 2);
+      assert.ok(cell.parallel.every(n => n !== null));
+      assert.equal(
+        cell.nodes,
+        graph.nodes.length,
+        'all persisted nodes rendered',
+      );
+      cells.push(cell);
+      await saveScreenshot('-overview');
+      if (width !== 1280 || theme !== 'dark') {
+        await click('.twg-back');
+        await wait(
+          'back to project detail',
+          "Boolean(document.querySelector('[data-testid=header-twin-graph-pill]'))",
+        );
+      }
     }
   const toggle = async label => {
     const matched = await cdp.evaluate(
@@ -483,6 +535,12 @@ try {
     join(output, 'U_graph.json'),
     JSON.stringify(
       {
+        defaultMode: 'reading',
+        screenshotModes: {
+          default:
+            'first entry from the project header before canvas interaction',
+          overview: 'explicit full graph',
+        },
         fixture:
           'temporary project, persisted two-wave plan and checkpoint rollback',
         cells,

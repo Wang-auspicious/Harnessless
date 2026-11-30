@@ -15,7 +15,7 @@ import {
   type Node,
   type NodeProps,
 } from '@xyflow/react';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo} from 'react';
 import type {
   TwinCheckpointEdge,
   TwinCheckpointNode,
@@ -34,6 +34,19 @@ import {
   type Orientation,
 } from './twinGraphLayout.ts';
 
+import {CdsIcon} from './CdsIcon.tsx';
+import './twin-workstation.css';
+
+const NODE_SEMANTICS = {
+  start: ['PlayCircle', '起点', 'Start'],
+  phase: ['FolderOpen', '阶段', 'Phase'],
+  task: ['CheckSquare', '任务', 'Task'],
+  gate: ['LockShield', '门禁', 'Gate'],
+  decision: ['Warning', '决策', 'Decision'],
+  checkpoint: ['Flag', '检查点', 'Checkpoint'],
+  restore: ['History', '恢复', 'Restore'],
+  archive: ['Archive', '归档', 'Archive'],
+} as const;
 type Drawing = ReturnType<typeof twinGraphLayout>;
 type Card = Node<
   {
@@ -74,6 +87,9 @@ function CheckpointCard({data}: NodeProps<Card>) {
     ghost: 'Ghost',
     rolled_back: t(language, '已回退', 'Rewound'),
   }[node.status];
+  const [icon, zhKind, enKind] = NODE_SEMANTICS[node.kind];
+  const kind =
+    history && node.status === 'ghost' ? 'Ghost' : t(language, zhKind, enKind);
   return (
     <div
       className={`twg-dag-card is-${node.status} ${phase ? 'is-phase' : ''} ${data.selected ? 'is-selected' : ''}`}
@@ -102,8 +118,10 @@ function CheckpointCard({data}: NodeProps<Card>) {
         position={history ? mirror : side}
       />
       <div className="twg-dag-meta">
-        <span>
-          {node.code} · {phase ? 'WAVE' : node.kind.toUpperCase()}
+        <span className="twg-kind">
+          <CdsIcon name={node.status === 'ghost' ? 'Copy' : icon} size="xs" />
+          {kind}
+          <code>{node.code}</code>
         </span>
         {phase ? (
           <button
@@ -123,17 +141,25 @@ function CheckpointCard({data}: NodeProps<Card>) {
             {passed}/{stages.length} {node.collapsed ? '▸' : '▾'}
           </button>
         ) : (
-          <span>{state}</span>
+          <span className="twg-state">
+            <i />
+            {state}
+          </span>
         )}
       </div>
       <div className="twg-dag-title" title={node.title}>
-        <AgentBrandIcon kernelId={brand} theme={theme} size={15} />
+        {node.kind === 'task' && (
+          <AgentBrandIcon kernelId={brand} theme={theme} size={16} />
+        )}
         <strong>{node.title}</strong>
       </div>
       {phase && (
         <>
           <div className="twg-dag-telemetry">
-            <span>{vendorDisplayName(brand)}</span>
+            <span>
+              <AgentBrandIcon kernelId={brand} theme={theme} size={12} />{' '}
+              {vendorDisplayName(brand)}
+            </span>
             <span
               title={t(
                 language,
@@ -141,8 +167,14 @@ function CheckpointCard({data}: NodeProps<Card>) {
                 'Time between first and last confirmed slice',
               )}
             >
-              {elapsed === null ? '—' : elapsed + 's'} · ctx{' '}
-              {node.contextBudgetPct ? node.contextBudgetPct + '%' : '—'}
+              {[
+                elapsed !== null ? elapsed + 's' : null,
+                node.contextBudgetPct
+                  ? 'ctx ' + node.contextBudgetPct + '%'
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </span>
           </div>
           <progress value={passed} max={Math.max(stages.length, 1)} />
@@ -221,7 +253,11 @@ function CanvasDetails({
   orientation,
   language,
   selectedId,
+  reading,
+  onReadingChange,
 }: {
+  reading: boolean;
+  onReadingChange: (value: boolean) => void;
   selectedId: string | null;
   drawing: Drawing;
   orientation: Orientation;
@@ -229,7 +265,7 @@ function CanvasDetails({
 }) {
   const {fitBounds, getNodesBounds, setCenter, viewportInitialized} =
     useReactFlow();
-  const [reading, setReading] = useState(false);
+
   const focus = reading
     ? drawing.placed.find(item => item.node.id === selectedId)
     : undefined;
@@ -240,10 +276,24 @@ function CanvasDetails({
     if (!viewportInitialized || !width || !height) return;
     const frame = requestAnimationFrame(() => {
       if (focus) {
-        void setCenter(focus.x + focus.width / 2, focus.y + focus.height / 2, {
-          zoom: 1.16,
-          duration: 200,
-        });
+        const group = drawing.phaseBoxes.find(
+          box => box.id === (focus.node.parentPhaseId ?? focus.node.id),
+        );
+        const groupZoom = group
+          ? Math.min((width - 48) / group.width, (height - 110) / group.height)
+          : 1.1;
+        const zoom = Math.max(1, Math.min(1.16, groupZoom));
+        const fitsGroup =
+          group &&
+          group.width * zoom <= width - 32 &&
+          group.height * zoom <= height - 70;
+        const centerX = fitsGroup
+          ? group.x + group.width / 2
+          : focus.x + focus.width / 2;
+        const centerY = fitsGroup
+          ? group.y + Math.max(group.height / 2, (height / 2 - 59) / zoom)
+          : focus.y + focus.height / 2;
+        void setCenter(centerX, centerY, {zoom, duration: 200});
         return;
       }
       void fitBounds(getNodesBounds(drawing.placed.map(item => item.node.id)), {
@@ -285,17 +335,30 @@ function CanvasDetails({
     )
       continue;
     const text =
-      e.label ||
-      (e.kind === 'gate_pass'
-        ? 'Gate'
-        : e.kind === 'ghost_branch'
-          ? 'Ghost'
-          : 'Restore');
-    const key = JSON.stringify([e.target, e.kind, text]);
+      e.kind === 'gate_pass'
+        ? t(language, '验收', 'Verify')
+        : e.label || (e.kind === 'ghost_branch' ? 'Ghost' : 'Restore');
+    const key = JSON.stringify([
+      e.kind === 'ghost_branch' ? e.source : e.target,
+      e.kind,
+      text,
+    ]);
     if (dedup.has(key)) continue;
     const a = positions.get(e.source),
       b = positions.get(e.target);
     if (!a || !b) continue;
+    if (reading && (a.history || b.history)) {
+      const historical = a.history ? a : b;
+      const left = x + historical.x * zoom,
+        top = y + historical.y * zoom;
+      if (
+        left >= width ||
+        top >= height ||
+        left + historical.width * zoom <= 0 ||
+        top + historical.height * zoom <= 0
+      )
+        continue;
+    }
     const historyLink = e.kind !== 'gate_pass';
     const cx =
       x +
@@ -356,11 +419,11 @@ function CanvasDetails({
             !reading && !drawing.placed.some(p => p.node.id === selectedId)
           }
           aria-pressed={reading}
-          onClick={() => setReading(current => !current)}
+          onClick={() => onReadingChange(!reading)}
         >
           {reading
-            ? t(language, '返回全图', 'Show full graph')
-            : t(language, '阅读选中节点', 'Read selected node')}
+            ? t(language, '查看完整拓扑', 'Full graph')
+            : t(language, '聚焦当前阶段', 'Focus phase')}
         </button>
       </Panel>
       <ViewportPortal>
@@ -369,6 +432,11 @@ function CanvasDetails({
             key={b.id}
             aria-hidden
             className="twg-phase-boundary"
+            data-focused={drawing.placed.some(
+              item =>
+                item.node.id === selectedId &&
+                (item.node.parentPhaseId === b.id || item.node.id === b.id),
+            )}
             style={{left: b.x, top: b.y, width: b.width, height: b.height}}
           />
         ))}
@@ -432,6 +500,8 @@ function CanvasDetails({
 
 export function TwinGraphCanvas({
   graph,
+  reading,
+  onReadingChange,
   plan,
   orientation,
   showGhosts,
@@ -442,6 +512,8 @@ export function TwinGraphCanvas({
   onToggle,
 }: {
   graph: TwinWorkflowGraph;
+  reading: boolean;
+  onReadingChange: (value: boolean) => void;
   plan: TaskDecompositionPlan | null;
   orientation: Orientation;
   showGhosts: boolean;
@@ -483,9 +555,10 @@ export function TwinGraphCanvas({
     const history = edge.kind === 'rollback' || edge.kind === 'ghost_branch';
     const color = history
       ? 'var(--cds-ink-muted)'
-      : edge.kind === 'gate_pass'
-        ? 'var(--cds-accent)'
-        : 'var(--cds-hairline-strong)';
+      : edge.kind === 'gate_pass' &&
+          graph.nodes.find(n => n.id === edge.target)?.status === 'passed'
+        ? 'var(--twin-green)'
+        : 'var(--twin-link)';
     return {
       ...edge,
       label: undefined,
@@ -517,13 +590,13 @@ export function TwinGraphCanvas({
         nodesConnectable={false}
         minZoom={0.025}
         maxZoom={2}
-        fitView
-        fitViewOptions={{padding: 0.16}}
         colorMode={theme}
         onNodeClick={(_e, node) => onSelect(node.id)}
         proOptions={{hideAttribution: true}}
       >
         <CanvasDetails
+          reading={reading}
+          onReadingChange={onReadingChange}
           drawing={drawing}
           selectedId={selectedId}
           orientation={orientation}
@@ -531,6 +604,7 @@ export function TwinGraphCanvas({
         />
         <Controls
           showInteractive={false}
+          onFitView={() => onReadingChange(false)}
           fitViewOptions={{padding: 0.16, duration: 200}}
         />
       </ReactFlow>

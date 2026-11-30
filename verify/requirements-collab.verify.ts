@@ -71,7 +71,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
     assert.equal(restored, input);
   });
 
-  it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation', async () => {
+  it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation', async t => {
     const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-data-'));
     const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
@@ -474,6 +474,53 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
       });
       assert.equal(createdSch.status, 201);
 
+      const scheduleId = createdSch.body.schedule.id;
+      const scheduleList = await apiJson<{schedules: ScheduledTriggerRecord[]}>(
+        base,
+        token,
+        'GET',
+        `/api/v4/sessions/${demoSid}/collab/schedules`,
+      );
+      assert.ok(scheduleList.body.schedules.some(s => s.id === scheduleId));
+      assert.ok(
+        !runtime.master.collab.listSchedules().some(s => s.id === scheduleId),
+      );
+      const postsBefore = runtime.master.collab.listPosts(demoSid).length;
+      const invoke = t.mock.method(
+        runtime.master.gateway,
+        'invokeAgentModel',
+        async () => ({
+          mode: 'local-deterministic' as const,
+          modelLabel: 'Offline',
+          providerName: null,
+          text: null,
+        }),
+      );
+      const failed = await apiJson<{code: string}>(
+        base,
+        token,
+        'POST',
+        `/api/v4/collab/schedules/${scheduleId}/run`,
+        {},
+      );
+      assert.equal(failed.status, 503);
+      assert.equal(failed.body.code, 'ADAPTER_UNAVAILABLE');
+      assert.equal(
+        runtime.master.collab.listPosts(demoSid).length,
+        postsBefore,
+      );
+      const unrun = runtime.master.collab
+        .listSchedules(demoSid)
+        .find(s => s.id === scheduleId)!;
+      assert.equal(unrun.runCount, 0);
+      assert.equal(unrun.lastRunAt, null);
+      const reply = 'There are two open questions for PM review.';
+      invoke.mock.mockImplementation(async () => ({
+        mode: 'live-cli' as const,
+        modelLabel: 'test provider',
+        providerName: null,
+        text: reply,
+      }));
       const ranSch = await apiJson<{
         readonly schedule: ScheduledTriggerRecord;
         readonly dashboard: DashboardSummaryPayload;
@@ -486,6 +533,19 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
       );
       assert.equal(ranSch.status, 200);
       assert.equal(ranSch.body.schedule.runCount, 1);
+      invoke.mock.restore();
+      assert.ok(
+        runtime.master.collab
+          .listPosts(demoSid)
+          .some(
+            p =>
+              p.channelId === createdSch.body.schedule.channelId &&
+              p.content === reply,
+          ),
+      );
+      assert.ok(
+        !ranSch.body.dashboard.schedules.some(s => s.id === scheduleId),
+      );
       assert.ok(ranSch.body.dashboard.agents.length >= 6);
       assert.ok(ranSch.body.dashboard.recentEdits.length >= 1);
 

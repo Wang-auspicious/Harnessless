@@ -274,11 +274,16 @@ export class CoordinatorBot {
         content,
       });
     const repo = store.getRepository(session.repoId);
-    const workspaceReview =
-      session.id === BOT_INBOX_SESSION_ID &&
-      request.kind === 'analysis' &&
-      store.listRepositories().length > 0;
-    if (!repo && !workspaceReview) {
+    const workspaceSummary =
+      session.id === BOT_INBOX_SESSION_ID && request.kind === 'analysis'
+        ? workspaceProjectSummary(
+            store,
+            this.options.dataDir,
+            isEn ? 'en' : 'zh-CN',
+            'delegation',
+          )
+        : null;
+    if (!repo && !workspaceSummary?.projectCount) {
       notice(
         isEn
           ? 'Select an engineering project and send `/delegate` followed by a goal for parallel analysis.'
@@ -320,14 +325,6 @@ export class CoordinatorBot {
           ? attachment.markdownContent.slice(0, 1_000)
           : undefined,
     }));
-    const workspaceSummary = workspaceReview
-      ? workspaceProjectSummary(
-          store,
-          this.options.dataDir,
-          isEn ? 'en' : 'zh-CN',
-          'conversation',
-        )
-      : null;
     const projectContext =
       workspaceSummary?.text ??
       `Project: ${session.title}\nSpec IR excerpt: ${JSON.stringify(spec).slice(0, 9_000)}`;

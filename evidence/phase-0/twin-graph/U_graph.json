@@ -1,4 +1,9 @@
 {
+  "defaultMode": "reading",
+  "screenshotModes": {
+    "default": "first entry from the project header before canvas interaction",
+    "overview": "explicit full graph"
+  },
   "fixture": "temporary project, persisted two-wave plan and checkpoint rollback",
   "cells": [
     {
@@ -22,52 +27,11 @@
           "contrast": 18.744371147727787
         }
       ],
-      "mode": "overview",
-      "selectedTitlePx": 6.244068247027101,
-      "direction": "vertical",
-      "viewportHeight": 710,
-      "viewportWidth": 826,
-      "inspectorWidth": 348,
-      "nodes": 17,
-      "labels": 7,
-      "minLabelGap": 19.71875,
-      "forwardEdges": 14,
-      "historyEdges": 5,
-      "historyNodes": 4,
-      "maxSnapError": 1.5610504150390625,
-      "issues": [],
-      "parallel": [
-        269.4813537597656,
-        269.4813537597656,
-        269.4813537597656
-      ],
-      "name": "1440x900-light"
-    },
-    {
-      "controls": [
-        {
-          "label": "Zoom In",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
-        },
-        {
-          "label": "Zoom Out",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
-        },
-        {
-          "label": "Fit View",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
-        }
-      ],
+      "readableWaveTasks": 3,
       "mode": "reading",
-      "selectedTitlePx": 13.91999533324115,
+      "selectedTitlePx": 16.239999407288657,
       "direction": "vertical",
-      "viewportHeight": 710,
+      "viewportHeight": 679.203125,
       "viewportWidth": 826,
       "inspectorWidth": 348,
       "nodes": 17,
@@ -76,56 +40,57 @@
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 3.4801025390625,
+      "maxSnapError": 3.480102539597727,
       "issues": [],
       "parallel": [
-        479.52001953125,
-        479.52001953125,
-        479.52001953125
+        390.6368713378906,
+        390.6368713378906,
+        390.6368713378906
       ],
-      "name": "1440x900-light-reading"
+      "name": "1440x900-light-default"
     },
     {
       "controls": [
         {
           "label": "Zoom In",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         },
         {
           "label": "Zoom Out",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         },
         {
           "label": "Fit View",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
-      "selectedTitlePx": 6.244068247027101,
+      "selectedTitlePx": 7.2341555556809976,
       "direction": "vertical",
-      "viewportHeight": 710,
+      "viewportHeight": 679.203125,
       "viewportWidth": 826,
       "inspectorWidth": 348,
       "nodes": 17,
-      "labels": 7,
-      "minLabelGap": 19.71875,
+      "labels": 5,
+      "minLabelGap": 34.703125,
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 1.56109619140625,
+      "maxSnapError": 1.5502319347952767,
       "issues": [],
       "parallel": [
-        269.4813537597656,
-        269.4813537597656,
-        269.4813537597656
+        291.67010498046875,
+        291.67010498046875,
+        291.67010498046875
       ],
-      "name": "1440x900-dark"
+      "name": "1440x900-light-overview"
     },
     {
       "controls": [
@@ -148,10 +113,11 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 3,
       "mode": "reading",
-      "selectedTitlePx": 13.91999533324115,
+      "selectedTitlePx": 16.239999407288657,
       "direction": "vertical",
-      "viewportHeight": 710,
+      "viewportHeight": 679.203125,
       "viewportWidth": 826,
       "inspectorWidth": 348,
       "nodes": 17,
@@ -160,56 +126,57 @@
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 3.48016357421875,
+      "maxSnapError": 3.4801025391963067,
       "issues": [],
       "parallel": [
-        479.52001953125,
-        479.52001953125,
-        479.52001953125
+        390.6368713378906,
+        390.6368713378906,
+        390.6368713378906
       ],
-      "name": "1440x900-dark-reading"
+      "name": "1440x900-dark-default"
     },
     {
       "controls": [
         {
           "label": "Zoom In",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
         },
         {
           "label": "Zoom Out",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
         },
         {
           "label": "Fit View",
-          "foreground": "rgb(18, 18, 17)",
-          "background": "rgb(255, 255, 255)",
-          "contrast": 18.744371147727787
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
-      "selectedTitlePx": 4.657626261753318,
+      "selectedTitlePx": 7.2341555556809976,
       "direction": "vertical",
-      "viewportHeight": 530,
-      "viewportWidth": 666,
+      "viewportHeight": 679.203125,
+      "viewportWidth": 826,
       "inspectorWidth": 348,
       "nodes": 17,
-      "labels": 6,
-      "minLabelGap": 19.796875,
+      "labels": 5,
+      "minLabelGap": 34.703125,
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 1.1644439701264626,
+      "maxSnapError": 1.5502319347952767,
       "issues": [],
       "parallel": [
-        240.3525390625,
-        240.3525390625,
-        240.3525390625
+        291.67010498046875,
+        291.67010498046875,
+        291.67010498046875
       ],
-      "name": "1280x720-light"
+      "name": "1440x900-dark-overview"
     },
     {
       "controls": [
@@ -232,10 +199,11 @@
           "contrast": 18.744371147727787
         }
       ],
+      "readableWaveTasks": 3,
       "mode": "reading",
-      "selectedTitlePx": 13.919996953643528,
+      "selectedTitlePx": 14.840477033846641,
       "direction": "vertical",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 17,
@@ -244,56 +212,57 @@
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 3.4801635747539676,
+      "maxSnapError": 3.18017578125,
       "issues": [],
       "parallel": [
-        389.52001953125,
-        389.52001953125,
-        389.52001953125
+        378.24114990234375,
+        378.24114990234375,
+        378.24114990234375
       ],
-      "name": "1280x720-light-reading"
+      "name": "1280x720-light-default"
     },
     {
       "controls": [
         {
           "label": "Zoom In",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         },
         {
           "label": "Zoom Out",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         },
         {
           "label": "Fit View",
-          "foreground": "rgb(243, 243, 240)",
-          "background": "rgb(11, 11, 10)",
-          "contrast": 17.711917850931894
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
-      "selectedTitlePx": 4.657626261753318,
+      "selectedTitlePx": 5.311622222723988,
       "direction": "vertical",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 17,
-      "labels": 6,
-      "minLabelGap": 19.796875,
+      "labels": 5,
+      "minLabelGap": 20.703125,
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 1.1644439701264626,
+      "maxSnapError": 1.138366702900298,
       "issues": [],
       "parallel": [
-        240.3525390625,
-        240.3525390625,
-        240.3525390625
+        265.2898254394531,
+        265.2898254394531,
+        265.2898254394531
       ],
-      "name": "1280x720-dark"
+      "name": "1280x720-light-overview"
     },
     {
       "controls": [
@@ -316,10 +285,11 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 3,
       "mode": "reading",
-      "selectedTitlePx": 13.919996953643528,
+      "selectedTitlePx": 14.840477033846641,
       "direction": "vertical",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 17,
@@ -328,14 +298,14 @@
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 3.4801635747539676,
+      "maxSnapError": 3.18017578125,
       "issues": [],
       "parallel": [
-        389.52001953125,
-        389.52001953125,
-        389.52001953125
+        378.24114990234375,
+        378.24114990234375,
+        378.24114990234375
       ],
-      "name": "1280x720-dark-reading"
+      "name": "1280x720-dark-default"
     },
     {
       "controls": [
@@ -358,24 +328,68 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
-      "selectedTitlePx": 4.657626261753318,
+      "selectedTitlePx": 5.311622222723988,
       "direction": "vertical",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 5,
+      "minLabelGap": 20.703125,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.138366702900298,
+      "issues": [],
+      "parallel": [
+        265.2898254394531,
+        265.2898254394531,
+        265.2898254394531
+      ],
+      "name": "1280x720-dark-overview"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "readableWaveTasks": 0,
+      "mode": "overview",
+      "selectedTitlePx": 5.311617283462789,
+      "direction": "vertical",
+      "viewportHeight": 499.203125,
       "viewportWidth": 1014,
       "inspectorWidth": 0,
       "nodes": 17,
-      "labels": 6,
-      "minLabelGap": 19.796875,
+      "labels": 5,
+      "minLabelGap": 20.703125,
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 1.16445922891552,
+      "maxSnapError": 1.1383056677442454,
       "issues": [],
       "parallel": [
-        240.3525390625,
-        240.3525390625,
-        240.3525390625
+        265.2898254394531,
+        265.2898254394531,
+        265.2898254394531
       ],
       "name": "dock closed"
     },
@@ -400,24 +414,25 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
-      "selectedTitlePx": 2.2340001469164825,
+      "selectedTitlePx": 3.074344348356214,
       "direction": "horizontal",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 17,
-      "labels": 7,
-      "minLabelGap": 12.71875,
+      "labels": 5,
+      "minLabelGap": 13.046875,
       "forwardEdges": 14,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 0.5585327156774725,
+      "maxSnapError": 0.658813477269318,
       "issues": [],
       "parallel": [
-        364.92437744140625,
-        364.92437744140625,
-        364.92437744140625
+        365.68280029296875,
+        365.68280029296875,
+        365.68280029296875
       ],
       "name": "horizontal"
     },
@@ -442,19 +457,20 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
       "selectedTitlePx": null,
       "direction": "horizontal",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 14,
-      "labels": 7,
-      "minLabelGap": 15.781528462889773,
+      "labels": 5,
+      "minLabelGap": 22.3125,
       "forwardEdges": 9,
       "historyEdges": 5,
       "historyNodes": 4,
-      "maxSnapError": 0.612823486328125,
+      "maxSnapError": 0.715881347818868,
       "issues": [],
       "parallel": [
         null,
@@ -484,19 +500,20 @@
           "contrast": 17.711917850931894
         }
       ],
+      "readableWaveTasks": 0,
       "mode": "overview",
       "selectedTitlePx": null,
       "direction": "horizontal",
-      "viewportHeight": 530,
+      "viewportHeight": 499.203125,
       "viewportWidth": 666,
       "inspectorWidth": 348,
       "nodes": 11,
       "labels": 4,
-      "minLabelGap": 20.9375,
+      "minLabelGap": 22.3125,
       "forwardEdges": 9,
       "historyEdges": 2,
       "historyNodes": 1,
-      "maxSnapError": 0.612884521484375,
+      "maxSnapError": 0.715881347818868,
       "issues": [],
       "parallel": [
         null,

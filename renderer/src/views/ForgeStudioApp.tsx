@@ -2610,6 +2610,7 @@ export function ForgeStudioApp({
     <div
       className="mpw-frame mp-shell"
       id="shell"
+      data-suite-session={activeSessionId ?? undefined}
       data-view={activeNav === 'chat' ? 'chat' : 'projects'}
       data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
       data-inspector={inspectorVisible ? 'open' : 'closed'}
@@ -2717,7 +2718,14 @@ export function ForgeStudioApp({
         onLoadDemo={handleDemoRun}
       />
 
-      <WorkspaceMain setQuickChatHost={setPageQuickHost}>
+      <WorkspaceMain
+        key={
+          activeNav !== 'chat' && detail?.session.sessionKind === 'demo'
+            ? detail.session.id
+            : 'workspace'
+        }
+        setQuickChatHost={setPageQuickHost}
+      >
         {activeNav === 'chat' &&
         detail &&
         detail.session.id !== BOT_INBOX_SESSION_ID &&
@@ -3148,7 +3156,12 @@ export function ForgeStudioApp({
         }
         language={language}
         onAsk={async (scope, content, requestId) => {
-          const reply = await v4Api.askQuickChat(scope, content, requestId);
+          const reply = await v4Api.askQuickChat(
+            scope,
+            content,
+            requestId,
+            activeSessionId,
+          );
           if (selectedSession.current === BOT_INBOX_SESSION_ID)
             void loadSessionDetail(BOT_INBOX_SESSION_ID);
           return reply;

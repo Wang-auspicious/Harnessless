@@ -46,6 +46,8 @@ import type {
   WorkflowStep,
   WorkflowTriggerType,
 } from '../shared/workspace-suite-types.ts';
+import {ForgeStore} from './database.ts';
+import {markLegacyDemoRecords} from './legacy-suite-samples.ts';
 import type {StoreContext} from './repo-helpers.ts';
 
 type Row = Record<string, unknown>;
@@ -366,6 +368,28 @@ export class WorkspaceSuiteRepository {
             THEN 'true' ELSE 'false' END, ?`,
         )
         .run(now);
+      const scan = this.ctx.db
+        .prepare(
+          `INSERT OR IGNORE INTO v4_settings_kv(key, value_json, updated_at)
+        VALUES ('workspace_suite_samples_isolated_v1', 'true', ?)`,
+        )
+        .run(now);
+      if (
+        scan.changes &&
+        this.ctx.db
+          .prepare(
+            "SELECT 1 FROM v4_settings_kv WHERE key='workspace_suite_demo_loaded' AND value_json='true'",
+          )
+          .get()
+      ) {
+        const reference = new ForgeStore(':memory:');
+        try {
+          reference.suite.loadDemoWorkspace();
+          markLegacyDemoRecords(this.ctx.db, reference.db);
+        } finally {
+          reference.close();
+        }
+      }
       this.seedAppCatalog(now);
     });
     this.seeded = true;
@@ -1354,7 +1378,7 @@ export class WorkspaceSuiteRepository {
     this.ensureSeeded();
     const rows = this.ctx.db
       .prepare(
-        'SELECT * FROM v4_meetings ORDER BY scheduled_start ASC, updated_at DESC',
+        "SELECT * FROM v4_meetings WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_meetings') ORDER BY scheduled_start ASC, updated_at DESC",
       )
       .all() as Row[];
     return rows.map(r => this.mapMeeting(r));
@@ -1586,7 +1610,9 @@ export class WorkspaceSuiteRepository {
   listWhiteboards(): WhiteboardRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_whiteboards ORDER BY updated_at DESC')
+      .prepare(
+        "SELECT * FROM v4_whiteboards WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_whiteboards') ORDER BY updated_at DESC",
+      )
       .all() as Row[];
     return rows.map(r => this.mapWhiteboard(r));
   }
@@ -1704,7 +1730,9 @@ export class WorkspaceSuiteRepository {
   listNotes(filter?: {kind?: NoteKind; q?: string}): WorkspaceNoteRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_notes ORDER BY pinned DESC, updated_at DESC')
+      .prepare(
+        "SELECT * FROM v4_notes WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_notes') ORDER BY pinned DESC, updated_at DESC",
+      )
       .all() as Row[];
     let items = rows.map(r => this.mapNote(r));
     if (filter?.kind) {
@@ -1897,7 +1925,9 @@ export class WorkspaceSuiteRepository {
   listTasks(): EngineeringTaskRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_engineering_tasks ORDER BY updated_at DESC')
+      .prepare(
+        "SELECT * FROM v4_engineering_tasks WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_engineering_tasks') ORDER BY updated_at DESC",
+      )
       .all() as Row[];
     return rows.map(r => this.mapTask(r));
   }
@@ -2117,7 +2147,7 @@ export class WorkspaceSuiteRepository {
     this.ensureSeeded();
     const rows = this.ctx.db
       .prepare(
-        'SELECT * FROM v4_automation_workflows ORDER BY enabled DESC, updated_at DESC',
+        "SELECT * FROM v4_automation_workflows WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_automation_workflows') ORDER BY enabled DESC, updated_at DESC",
       )
       .all() as Row[];
     return rows.map(r => this.mapWorkflow(r));
@@ -2325,12 +2355,12 @@ export class WorkspaceSuiteRepository {
       category
         ? this.ctx.db
             .prepare(
-              'SELECT * FROM v4_inbox_items WHERE category = ? ORDER BY resolved ASC, read ASC, created_at DESC',
+              "SELECT * FROM v4_inbox_items WHERE category = ? AND id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
             )
             .all(category)
         : this.ctx.db
             .prepare(
-              'SELECT * FROM v4_inbox_items ORDER BY resolved ASC, read ASC, created_at DESC',
+              "SELECT * FROM v4_inbox_items WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
             )
             .all()
     ) as Row[];
@@ -2415,7 +2445,9 @@ export class WorkspaceSuiteRepository {
 
   markAllInboxRead(): number {
     const res = this.ctx.db
-      .prepare('UPDATE v4_inbox_items SET read = 1 WHERE read = 0')
+      .prepare(
+        "UPDATE v4_inbox_items SET read = 1 WHERE read = 0 AND id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items')",
+      )
       .run();
     return Number(res.changes);
   }
@@ -2442,7 +2474,9 @@ export class WorkspaceSuiteRepository {
   listMessageThreads(): MessageThreadRecord[] {
     this.ensureSeeded();
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_message_threads ORDER BY updated_at DESC')
+      .prepare(
+        "SELECT * FROM v4_message_threads WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_message_threads') ORDER BY updated_at DESC",
+      )
       .all() as Row[];
     return rows.map(r => this.mapThread(r));
   }
@@ -2586,7 +2620,7 @@ export class WorkspaceSuiteRepository {
     this.ensureSeeded();
     const rows = this.ctx.db
       .prepare(
-        'SELECT * FROM v4_workspace_memories ORDER BY pinned DESC, updated_at DESC',
+        "SELECT * FROM v4_workspace_memories WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_workspace_memories') ORDER BY pinned DESC, updated_at DESC",
       )
       .all() as Row[];
     let items = rows.map(r => this.mapMemory(r));

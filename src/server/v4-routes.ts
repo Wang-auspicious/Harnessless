@@ -162,16 +162,13 @@ export async function handleV4Route(
 
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
   if (
-    await handleWorkspaceSuiteRoute(
-      req,
-      res,
-      url,
-      master.getStore(),
-      master.suiteEngine,
-      {
-        readJsonBody: helpers.readJsonBody,
-        sendJson: helpers.sendJson,
-      },
+    await master.withWorkspaceSuite(
+      url.searchParams.get('suiteSessionId'),
+      (store, engine) =>
+        handleWorkspaceSuiteRoute(req, res, url, store, engine, {
+          readJsonBody: helpers.readJsonBody,
+          sendJson: helpers.sendJson,
+        }),
     )
   ) {
     return true;
@@ -280,16 +277,28 @@ export async function handleV4Route(
     }
     const language = resolveRequestLanguage(req, body);
     const recordId = optString(body, 'recordId', '', 120) || undefined;
-    const {session} = master.openBotInbox(language);
-    const result = await master.collab.postToChannel(session.id, {
-      content,
-      quickChatScope: {page, recordId},
-      requestId:
-        body['requestId'] === undefined
-          ? undefined
-          : reqString(body, 'requestId', 80),
-      language,
-    });
+    const contextId = optString(body, 'sourceSessionId', '', 120);
+    const context = contextId
+      ? master.getStore().v4.getSessionOrThrow(contextId)
+      : null;
+    const session =
+      context?.sessionKind === 'demo'
+        ? context
+        : master.openBotInbox(language).session;
+    const result = await master.withWorkspaceSuite(
+      contextId || null,
+      async sourceStore =>
+        master.collab.postToChannel(session.id, {
+          content,
+          quickChatScope: {page, recordId},
+          quickChatStore: sourceStore,
+          requestId:
+            body['requestId'] === undefined
+              ? undefined
+              : reqString(body, 'requestId', 80),
+          language,
+        }),
+    );
     const source = result.post.attachments.find(
       attachment => attachment.kind === 'quick_chat_source',
     );

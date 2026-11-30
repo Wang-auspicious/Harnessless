@@ -81,6 +81,7 @@ export function TwinGraphView({
   const [rollbackReason, setRollbackReason] = useState('');
   const [orientation, setOrientation] = useState<Orientation>('vertical');
   const [showGhosts, setShowGhosts] = useState(true);
+  const [reading, setReading] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('overview');
 
@@ -104,13 +105,13 @@ export function TwinGraphView({
     [graph],
   );
 
+  const selectedTask =
+    plan?.sessionId === graph?.sessionId
+      ? plan?.tasks.find(task => task.id === selectedNode?.taskId)
+      : undefined;
   const selectedBrand = normalizeVendorBrand(
-    plan?.sessionId === graph?.sessionId && selectedNode?.taskId
-      ? plan?.tasks.find(task => task.id === selectedNode.taskId)
-          ?.assignedKernel || executorBrand
-      : executorBrand,
+    selectedTask?.assignedKernel ?? executorBrand,
   );
-
   const ghostNodes = useMemo(
     () => (graph?.nodes ?? []).filter(n => n.status === 'ghost'),
     [graph],
@@ -178,59 +179,47 @@ export function TwinGraphView({
         Boolean(selectedNode.confirmedBy))) &&
     selectedNode.id !== graph.activeNodeId;
 
+  const active = graph.nodes.find(node => node.id === graph.activeNodeId);
+  const phases = graph.nodes.filter(
+    node => node.kind === 'phase' && node.status !== 'ghost',
+  );
+  const needsAttention = graph.nodes.filter(
+    node =>
+      node.kind !== 'phase' &&
+      (node.status === 'failed' || node.status === 'awaiting_human'),
+  );
+  const recentRollback = graph.rollbackHistory.at(-1);
+  const selectedPhase = phases.find(
+    phase => phase.id === (selectedNode?.parentPhaseId ?? selectedNode?.id),
+  );
+  const goTo = (id: string) => {
+    setSelectedNodeId(id);
+    setInspectorOpen(true);
+    setReading(true);
+  };
   return (
     <section className="twg-page" data-testid="twin-graph-view">
-      {/* Top Action Header */}
       <div className="twg-topbar">
-        <div
-          style={{display: 'flex', alignItems: 'center', gap: 10, minWidth: 0}}
-        >
+        <div className="twg-heading">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="twg-back"
+            aria-label={t(language, '返回对话', 'Back to chat')}
             onClick={onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '返回对话', 'Chat')}</span>
+            <CdsIcon name="ArrowLeft" />
           </button>
-          <div style={{minWidth: 0}}>
-            <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-              <strong
-                style={{
-                  fontSize: 14,
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                {graph.title}
-              </strong>
-              <span className="suite-pill">rev {graph.revision}</span>
-            </div>
-            <div style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
+          <div>
+            <div className="twg-breadcrumb">
+              {t(language, '工程工作台', 'Workstation')} <span>/</span>{' '}
               {demo
-                ? t(
-                    language,
-                    '演示 · 双生检查点与 Ghost 回退分支',
-                    'Demo · Twin checkpoints and ghost rollback',
-                  )
-                : t(
-                    language,
-                    '工程计划与检查点记录',
-                    'Project plan and checkpoint history',
-                  )}
+                ? t(language, '演练 · 双生检查点', 'Demo · Twin graph')
+                : t(language, '双生检查点', 'Twin graph')}
             </div>
+            <h1>{graph.title}</h1>
           </div>
         </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div className="twg-actions">
           <button
             type="button"
             className="cds-btn is-sm"
@@ -286,66 +275,87 @@ export function TwinGraphView({
         </div>
       </div>
 
-      {/* Telemetry & Single-Executor Binding Strip */}
-      <div className="twg-strip">
-        {demo ? (
-          <div className="twg-metric-pill">
-            <AgentBrandIcon kernelId={executorBrand} theme={theme} size={15} />
-            <span>{t(language, '执行器', 'Executor')}</span>
+      <div className="twg-run-summary" data-testid="twin-run-summary">
+        <div className="twg-run-progress">
+          <div className="twg-summary-label">
+            {t(language, '检查点进度', 'Checkpoint progress')}
+          </div>
+          <div className="twg-progress-line">
             <strong>
-              {graph.executor.modelLabel || graph.executor.displayName}
+              {progressPct}
+              <small>%</small>
             </strong>
-          </div>
-        ) : null}
-
-        <div className="twg-metric-pill">
-          <span>{t(language, '检查点进度', 'Checkpoints')}</span>
-          <strong>
-            {graph.passedCheckpoints}/{graph.totalCheckpoints} ({progressPct}%)
-          </strong>
-          <div
-            style={{
-              width: 64,
-              height: 5,
-              borderRadius: 99,
-              background: 'var(--cds-surface-3)',
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                width: `${progressPct}%`,
-                height: '100%',
-                background: '#16a34a',
-              }}
+            <progress
+              max={Math.max(1, graph.totalCheckpoints)}
+              value={graph.passedCheckpoints}
             />
+            <span>
+              {graph.passedCheckpoints} / {graph.totalCheckpoints}
+            </span>
           </div>
         </div>
-
-        {demo ? (
-          <>
-            <div className="twg-metric-pill">
-              <span>{t(language, '上下文稳定性', 'Context Stability')}</span>
-              <strong>{graph.contextStabilityScore}%</strong>
-            </div>
-
-            <div className="twg-metric-pill">
-              <span>{t(language, '压缩重置', 'Compactions')}</span>
-              <strong>{graph.executor.compactionCount}</strong>
-            </div>
-          </>
-        ) : null}
-
-        <div className="twg-metric-pill">
-          <span>{t(language, '回退记录', 'Rollbacks')}</span>
-          <strong>{graph.rollbackHistory.length}</strong>
+        <div className="twg-summary-item">
+          <span className="twg-summary-label">
+            {t(language, '当前检查点', 'Current checkpoint')}
+          </span>
+          {active ? (
+            <button type="button" onClick={() => goTo(active.id)}>
+              <i className="twg-live-dot" />
+              {active.title}
+              <small>{active.code}</small>
+            </button>
+          ) : (
+            <strong>
+              {t(language, '暂无待推进节点', 'No pending checkpoint')}
+            </strong>
+          )}
         </div>
+        <div className="twg-summary-item">
+          <span className="twg-summary-label">
+            {t(language, '需处理', 'Needs attention')}
+          </span>
+          {needsAttention[0] ? (
+            <button
+              className="twg-attention"
+              type="button"
+              onClick={() => goTo(needsAttention[0]!.id)}
+            >
+              <CdsIcon name="WarningShield" size="xs" />
+              {needsAttention.length} · {needsAttention[0].title}
+            </button>
+          ) : (
+            <strong>
+              <CdsIcon name="CheckCircle" size="xs" />
+              {t(language, '无待处理项', 'All clear')}
+            </strong>
+          )}
+        </div>
+        {recentRollback && (
+          <div className="twg-summary-item twg-last-change">
+            <span className="twg-summary-label">
+              {t(language, '最近回退', 'Latest rollback')}
+            </span>
+            <button
+              type="button"
+              title={recentRollback.reason}
+              onClick={() => {
+                goTo(recentRollback.targetCheckpointId);
+                setInspectorTab('history');
+              }}
+            >
+              <CdsIcon name="History" size="xs" />
+              <span>{recentRollback.reason}</span>
+              <small>r{recentRollback.restoredRevision}</small>
+            </button>
+          </div>
+        )}
       </div>
-
       {/* Interactive DAG canvas and docked inspector */}
       <div className="twg-canvas-shell">
         <TwinGraphCanvas
           graph={graph}
+          reading={reading}
+          onReadingChange={setReading}
           plan={plan}
           orientation={orientation}
           showGhosts={showGhosts}
@@ -353,10 +363,7 @@ export function TwinGraphView({
           theme={theme}
           language={language}
           onToggle={onTogglePhase}
-          onSelect={id => {
-            setSelectedNodeId(id);
-            setInspectorOpen(true);
-          }}
+          onSelect={goTo}
         />
 
         {inspectorOpen && selectedNode ? (
@@ -364,6 +371,33 @@ export function TwinGraphView({
             className="twg-inspector-drawer"
             data-testid="twin-node-inspector"
           >
+            <div className="twg-phase-index">
+              <h2>{t(language, '阶段进度', 'Phase progress')}</h2>
+              <div>
+                {phases.map(phase => {
+                  const tasks = graph.nodes.filter(
+                    n => n.parentPhaseId === phase.id && n.status !== 'ghost',
+                  );
+                  const done = tasks.filter(n => n.status === 'passed').length;
+                  return (
+                    <button
+                      type="button"
+                      key={phase.id}
+                      className={
+                        selectedPhase?.id === phase.id ? 'is-current' : ''
+                      }
+                      onClick={() => goTo(phase.id)}
+                    >
+                      <span className="twg-index-code">{phase.code}</span>
+                      <span className="twg-index-title">{phase.title}</span>
+                      <span className="twg-index-count">
+                        {done}/{tasks.length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <div
               style={{
                 display: 'flex',
@@ -467,8 +501,7 @@ export function TwinGraphView({
                       className="suite-pill"
                       style={{fontFamily: 'var(--mp-font-mono)'}}
                     >
-                      attempt #{selectedNode.attempt} · rev{' '}
-                      {selectedNode.revision}
+                      {t(language, '修订', 'Revision')} {selectedNode.revision}
                     </span>
                     {selectedNode.checkpointHash ? (
                       <span
@@ -482,101 +515,137 @@ export function TwinGraphView({
                     ) : null}
                   </div>
 
-                  <p
-                    style={{
-                      margin: 0,
-                      color: 'var(--cds-ink-secondary)',
-                      lineHeight: 1.55,
-                    }}
-                  >
-                    {selectedNode.description}
-                  </p>
+                  {selectedNode.description &&
+                    selectedNode.description !== selectedNode.title && (
+                      <p
+                        style={{
+                          margin: 0,
+                          color: 'var(--cds-ink-secondary)',
+                          lineHeight: 1.55,
+                        }}
+                      >
+                        {selectedNode.description}
+                      </p>
+                    )}
 
-                  <div
-                    className="suite-card"
-                    style={{padding: 10, background: 'var(--cds-surface-0)'}}
-                  >
+                  {(selectedNode.contextDigest || demo) && (
                     <div
-                      style={{
-                        fontSize: 10.5,
-                        fontWeight: 600,
-                        color: 'var(--cds-ink-muted)',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                        marginBottom: 6,
-                      }}
+                      className="suite-card"
+                      style={{padding: 10, background: 'var(--cds-surface-0)'}}
                     >
-                      {t(
-                        language,
-                        '认知移交摘要 (Context Digest)',
-                        'Epistemic Context Digest',
-                      )}
-                    </div>
-                    <div style={{lineHeight: 1.5, color: 'var(--cds-ink)'}}>
-                      {selectedNode.contextDigest}
-                    </div>
-                    {demo ? (
                       <div
                         style={{
-                          marginTop: 8,
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: 11,
+                          fontSize: 10.5,
+                          fontWeight: 600,
                           color: 'var(--cds-ink-muted)',
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.04em',
+                          marginBottom: 6,
                         }}
                       >
-                        <span>
-                          {t(language, '上下文占用', 'Context Budget')}
-                        </span>
-                        <span style={{fontFamily: 'var(--mp-font-mono)'}}>
-                          {selectedNode.contextBudgetPct}%
-                        </span>
+                        {t(
+                          language,
+                          '认知移交摘要 (Context Digest)',
+                          'Epistemic Context Digest',
+                        )}
                       </div>
-                    ) : null}
-                  </div>
+                      <div style={{lineHeight: 1.5, color: 'var(--cds-ink)'}}>
+                        {selectedNode.contextDigest}
+                      </div>
+                      {demo ? (
+                        <div
+                          style={{
+                            marginTop: 8,
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: 11,
+                            color: 'var(--cds-ink-muted)',
+                          }}
+                        >
+                          <span>
+                            {t(language, '上下文占用', 'Context Budget')}
+                          </span>
+                          <span style={{fontFamily: 'var(--mp-font-mono)'}}>
+                            {selectedNode.contextBudgetPct}%
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
 
-                  <div
-                    style={{display: 'flex', flexDirection: 'column', gap: 8}}
-                  >
-                    <div>
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: 'var(--cds-ink-muted)',
-                        }}
-                      >
-                        {t(language, '输入契约', 'Input Contract')}
+                  {selectedTask ? (
+                    <dl className="twg-facts">
+                      <dt>{t(language, '前置任务', 'Dependencies')}</dt>
+                      <dd>
+                        {selectedTask.dependsOn.length
+                          ? selectedTask.dependsOn
+                              .map(
+                                id =>
+                                  plan?.tasks.find(other => other.id === id)
+                                    ?.title ?? id,
+                              )
+                              .join(' · ')
+                          : t(language, '可独立执行', 'Ready independently')}
+                      </dd>
+                      <dt>{t(language, '文件范围', 'File scope')}</dt>
+                      <dd>
+                        {selectedTask.fileScope.length
+                          ? selectedTask.fileScope.join(' · ')
+                          : t(language, '未指定文件', 'No files specified')}
+                      </dd>
+                      {!!selectedTask.acceptanceChecks.length && (
+                        <>
+                          <dt>
+                            {t(language, '验收条件', 'Acceptance criteria')}
+                          </dt>
+                          <dd>{selectedTask.acceptanceChecks.join(' · ')}</dd>
+                        </>
+                      )}
+                    </dl>
+                  ) : (
+                    <div
+                      style={{display: 'flex', flexDirection: 'column', gap: 8}}
+                    >
+                      <div>
+                        <div
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: 'var(--cds-ink-muted)',
+                          }}
+                        >
+                          {t(language, '输入契约', 'Input Contract')}
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 2,
+                            color: 'var(--cds-ink-secondary)',
+                          }}
+                        >
+                          {selectedNode.inputContract}
+                        </div>
                       </div>
-                      <div
-                        style={{
-                          marginTop: 2,
-                          color: 'var(--cds-ink-secondary)',
-                        }}
-                      >
-                        {selectedNode.inputContract}
+                      <div>
+                        <div
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            color: 'var(--cds-ink-muted)',
+                          }}
+                        >
+                          {t(language, '输出契约', 'Output Contract')}
+                        </div>
+                        <div
+                          style={{
+                            marginTop: 2,
+                            color: 'var(--cds-ink-secondary)',
+                          }}
+                        >
+                          {selectedNode.outputContract}
+                        </div>
                       </div>
                     </div>
-                    <div>
-                      <div
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: 'var(--cds-ink-muted)',
-                        }}
-                      >
-                        {t(language, '输出契约', 'Output Contract')}
-                      </div>
-                      <div
-                        style={{
-                          marginTop: 2,
-                          color: 'var(--cds-ink-secondary)',
-                        }}
-                      >
-                        {selectedNode.outputContract}
-                      </div>
-                    </div>
-                  </div>
+                  )}
                 </>
               ) : inspectorTab === 'scope' ? (
                 <>
@@ -750,18 +819,17 @@ export function TwinGraphView({
               )}
             </div>
 
-            {/* Footer Actions: Rollback or Advance */}
-            <div
-              style={{
-                padding: '10px 14px',
-                borderTop: '1px solid var(--cds-hairline)',
-                background: 'var(--cds-surface-0)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              {canRollbackSelected ? (
+            {canRollbackSelected && (
+              <div
+                style={{
+                  padding: '10px 14px',
+                  borderTop: '1px solid var(--cds-hairline)',
+                  background: 'var(--cds-surface-0)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
                 <div style={{display: 'flex', gap: 6}}>
                   <input
                     type="text"
@@ -800,24 +868,8 @@ export function TwinGraphView({
                     )}
                   </button>
                 </div>
-              ) : canAdvance ? (
-                <button
-                  type="button"
-                  className="cds-btn is-sm is-primary"
-                  disabled={busy}
-                  onClick={() => void onAdvance()}
-                >
-                  <CdsIcon name="Play" size="xs" />
-                  <span>
-                    {t(
-                      language,
-                      '确认当前检查点',
-                      'Confirm Current Checkpoint',
-                    )}
-                  </span>
-                </button>
-              ) : null}
-            </div>
+              </div>
+            )}
           </aside>
         ) : null}
       </div>

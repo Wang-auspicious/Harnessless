@@ -35,6 +35,7 @@ interface PersistedWindowBounds {
 }
 
 let runtime: ForgeRuntime | null = null;
+let runtimeStarted: Promise<void> | undefined;
 let mainWindow: BrowserWindow | null = null;
 
 const isSmoke = process.env['FORGEOPS_SMOKE_EXIT'] === '1';
@@ -214,8 +215,6 @@ async function bootstrapDesktop(): Promise<void> {
   });
 
   registerElectronSafeStorage(safeStorage);
-  runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
-  await runtime.start();
 
   const devUrl = process.env['FORGEOPS_RENDERER_DEV_URL'];
   const htmlPath = resolve(__dirname, '../renderer/index.html');
@@ -224,7 +223,13 @@ async function bootstrapDesktop(): Promise<void> {
   const useWinOverlay = process.platform === 'win32' && !isSmoke;
   const chatDraftScopes = new WeakMap<Electron.WebContents, string>();
 
-  ipcMain.on('forgeops:get-bridge-config', ev => {
+  ipcMain.on('forgeops:get-bridge-config', async ev => {
+    try {
+      await runtimeStarted;
+    } catch {
+      ev.returnValue = null;
+      return;
+    }
     if (
       !runtime ||
       !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
@@ -364,7 +369,9 @@ async function bootstrapDesktop(): Promise<void> {
     mainWindow.maximize();
   }
 
+  let windowClosing = false;
   mainWindow.on('close', () => {
+    windowClosing = true;
     if (mainWindow && !isSmoke) {
       saveWindowBounds(boundsPath, mainWindow);
     }
@@ -410,14 +417,23 @@ async function bootstrapDesktop(): Promise<void> {
   const smokeHash = isSmoke
     ? (process.env['FORGEOPS_SMOKE_HASH'] ?? '').trim().replace(/^#/, '')
     : '';
-  if (devUrl) {
-    await mainWindow.loadURL(smokeHash ? `${devUrl}#${smokeHash}` : devUrl);
-  } else {
-    await mainWindow.loadFile(
-      htmlPath,
-      smokeHash ? {hash: smokeHash} : undefined,
-    );
-  }
+  const pageLoaded = devUrl
+    ? mainWindow.loadURL(smokeHash ? `${devUrl}#${smokeHash}` : devUrl)
+    : mainWindow.loadFile(htmlPath, smokeHash ? {hash: smokeHash} : undefined);
+  // Start the loopback runtime while Chromium creates its renderer. The preload
+  // IPC receives the authenticated URL only after the listener is ready.
+  runtimeStarted = (async () => {
+    runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    await runtime.start();
+  })();
+  await Promise.all([
+    pageLoaded.catch(error => {
+      // Closing the native window cancels its initial file navigation.
+      if (!windowClosing) throw error;
+    }),
+    runtimeStarted,
+  ]);
+  if (windowClosing) return;
 
   // Defer background CLI catalog & environment probes until after first paint
   // (Orca startup pattern: never compete with initial BrowserWindow render).
@@ -530,8 +546,11 @@ app.on('before-quit', event => {
     event.preventDefault();
     const toStop = runtime;
     runtime = null;
-    void toStop.stop().finally(() => {
-      app.exit(0);
-    });
+    void Promise.resolve(runtimeStarted)
+      .catch(() => undefined)
+      .then(() => toStop.stop())
+      .finally(() => {
+        app.exit(0);
+      });
   }
 });

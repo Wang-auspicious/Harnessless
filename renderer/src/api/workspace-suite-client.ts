@@ -56,7 +56,10 @@ async function suiteReq<T>(
   if (sessionToken) {
     headers['Authorization'] = `Bearer ${sessionToken}`;
   }
-  const resp = await fetch(`${apiBaseUrl}${path}`, {
+  const url = new URL(apiBaseUrl + path, window.location.href);
+  const sessionId = document.getElementById('shell')?.dataset.suiteSession;
+  if (sessionId) url.searchParams.set('suiteSessionId', sessionId);
+  const resp = await fetch(url, {
     method: init.method ?? 'GET',
     headers,
     body: init.body !== undefined ? JSON.stringify(init.body) : undefined,

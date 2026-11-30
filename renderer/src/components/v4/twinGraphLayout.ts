@@ -121,15 +121,16 @@ export function twinGraphLayout(
   const dag = new Graph<Record<string, string | number>, Box>();
   dag.setGraph({
     rankdir: horizontal ? 'LR' : 'TB',
-    ranksep: 48,
-    nodesep: 38,
+    ranksep: 36,
+    nodesep: 20,
     marginx: 20,
     marginy: 20,
   });
   dag.setDefaultEdgeLabel(() => ({}));
   for (const node of main.filter(node => !owner.has(node.id))) {
-    const width = node.kind === 'phase' ? 290 : 226;
-    const height = node.kind === 'phase' ? 74 : node.kind === 'task' ? 56 : 64;
+    const width =
+      node.kind === 'phase' ? 254 : node.kind === 'task' ? 173 : 206;
+    const height = node.kind === 'phase' ? 76 : node.kind === 'task' ? 68 : 70;
     dag.setNode(node.id, {x: 0, y: 0, width, height});
   }
   for (const edge of edges)
@@ -148,6 +149,22 @@ export function twinGraphLayout(
       height,
       history: false,
     });
+  }
+  // The phase header spans its entire parallel wave; its center remains the fan-out port.
+  if (!horizontal) {
+    for (const p of placed.filter(item => item.node.kind === 'phase')) {
+      const tasks = placed.filter(
+        item => item.node.parentPhaseId === p.node.id,
+      );
+      if (!tasks.length) continue;
+      const center = p.x + p.width / 2;
+      const half = Math.max(
+        p.width / 2,
+        ...tasks.map(t => Math.max(center - t.x, t.x + t.width - center)),
+      );
+      p.x = center - half;
+      p.width = 2 * half;
+    }
   }
   const phaseBoxes = [...children.keys()].flatMap(id => {
     const members = placed.filter(

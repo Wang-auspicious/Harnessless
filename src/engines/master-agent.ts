@@ -114,7 +114,7 @@ import type {
   WorkspaceFileContent,
   WorkspaceFileEntry,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import {ForgeStore} from '../store/database.ts';
 import {
   discoverLocalClis,
   invokeLocalCli,
@@ -473,6 +473,66 @@ export class MasterAgentEngine {
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
   readonly suiteEngine: WorkspaceSuiteEngine;
+  private readonly demoSuites = new Map<
+    string,
+    {store: ForgeStore; engine: WorkspaceSuiteEngine; readers: number}
+  >();
+
+  private demoSuitePath(sessionId: string): string {
+    const key = createHash('sha256').update(sessionId).digest('hex');
+    const directory = join(this.dataDir, 'demo-suites');
+    const file = join(directory, key + '.sqlite');
+    if (
+      [directory, file, file + '-wal', file + '-shm'].some(path =>
+        lstatSync(path, {throwIfNoEntry: false})?.isSymbolicLink(),
+      )
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        '演练数据目录或数据库指向了外部链接。',
+        409,
+      );
+    return file;
+  }
+
+  async withWorkspaceSuite<T>(
+    sessionId: string | null,
+    run: (store: ForgeStore, engine: WorkspaceSuiteEngine) => Promise<T>,
+  ): Promise<T> {
+    if (
+      !sessionId ||
+      this.store.v4.getSessionOrThrow(sessionId).sessionKind !== 'demo'
+    )
+      return run(this.store, this.suiteEngine);
+    let suite = this.demoSuites.get(sessionId);
+    if (!suite) {
+      const store = new ForgeStore(this.demoSuitePath(sessionId));
+      try {
+        store.suite.loadDemoWorkspace();
+        suite = {
+          store,
+          engine: new WorkspaceSuiteEngine(store, this.dataDir),
+          readers: 0,
+        };
+        this.demoSuites.set(sessionId, suite);
+      } catch (error) {
+        store.close();
+        throw error;
+      }
+    }
+    suite.readers++;
+    try {
+      return await run(suite.store, suite.engine);
+    } finally {
+      suite.readers--;
+    }
+  }
+
+  closeDemoSuites(): void {
+    for (const suite of this.demoSuites.values()) suite.store.close();
+    this.demoSuites.clear();
+  }
+
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
@@ -1229,8 +1289,11 @@ export class MasterAgentEngine {
   }
 
   pruneDemos(): {removedSessions: number; removedFolders: number} {
-    if (this.pendingDemo)
-      throw new ForgeError('CONFLICT', '演练工作区正在载入，请稍后清理。', 409);
+    if (
+      this.pendingDemo ||
+      [...this.demoSuites.values()].some(suite => suite.readers > 0)
+    )
+      throw new ForgeError('CONFLICT', '演练工作区正在使用，请稍后清理。', 409);
     const demos = this.store.v4.listSessions('demo');
     const library = resolve(this.dataDir, DEMO_WORKSPACES_DIR);
     const folders = lstatSync(library, {throwIfNoEntry: false})?.isDirectory()
@@ -1238,6 +1301,12 @@ export class MasterAgentEngine {
           .map(name => join(library, name))
           .filter(path => this.isManagedDemoFolder(path))
       : [];
+    this.closeDemoSuites();
+    for (const demo of demos) {
+      const file = this.demoSuitePath(demo.id);
+      for (const suffix of ['', '-shm', '-wal'])
+        rmSync(file + suffix, {force: true});
+    }
     for (const folder of folders)
       rmSync(folder, {recursive: true, force: true});
     this.store.atomic(() => {
@@ -1333,7 +1402,6 @@ export class MasterAgentEngine {
         : '/mockup 订单风控工作台与交互对比方案',
       allowCli: false,
     });
-    this.store.suite.loadDemoWorkspace();
     this.collab.seedDemoMultiChannel(detail.session.id, isEn);
     await this.swarm.seedParallelDemoSwarms(detail.session.id, isEn);
 

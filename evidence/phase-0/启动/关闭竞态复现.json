@@ -1,0 +1,19 @@
+{
+  "postedOnNativeShow": [
+    36896,
+    42728
+  ],
+  "exitCodes": [
+    1,
+    1
+  ],
+  "errors": [
+    [
+      "Fatal bootstrap error: Error: ERR_FAILED (-2) loading 'file:///<工程目录>\\.isolated\\phase-0-startup-ab\\B\\renderer\\index.html'"
+    ],
+    [
+      "Fatal bootstrap error: Error: ERR_FAILED (-2) loading 'file:///<工程目录>\\.isolated\\phase-0-startup-ab\\B\\renderer\\index.html'"
+    ]
+  ],
+  "sameDataDirectoryReopened": true
+}

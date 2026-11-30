@@ -15,6 +15,7 @@ import {
   canonicalWorkspacePath,
   DEMO_WORKSPACES_DIR,
   isDemoWorkspacePath,
+  workspacePathKey,
 } from '../store/workspace-path.ts';
 const DEMO_FEDERATION_DIR = 'federation-hub';
 export const WORKSPACE_PROJECT_SUMMARY_SOURCE = 'Local Workspace Records';
@@ -82,6 +83,7 @@ function isRegisteredDirectory(path: string): boolean {
 }
 
 interface WorkspaceProjectSummary {
+  readonly projectCount: number;
   readonly text: string;
   readonly conversations: readonly (Omit<
     WorkspaceProjectReference,
@@ -93,7 +95,7 @@ export function workspaceProjectSummary(
   store: ForgeStore,
   dataDir: string,
   language: 'en' | 'zh-CN',
-  purpose: 'list' | 'conversation' | 'inventory' = 'list',
+  purpose: 'list' | 'conversation' | 'inventory' | 'delegation' = 'list',
   namedIn?: string,
 ): WorkspaceProjectSummary {
   const activeSessions: string[] = [];
@@ -114,6 +116,18 @@ export function workspaceProjectSummary(
   const demoRoots = [DEMO_WORKSPACES_DIR, DEMO_FEDERATION_DIR].map(dir =>
     resolve(dataDir, dir),
   );
+  const delegation = purpose === 'delegation';
+  const sessions = store.v4.listSessions();
+  const hiddenPaths = new Set<string>();
+  const workspacePaths = new Set<string>();
+  for (const session of sessions) {
+    const path =
+      repositories.get(session.repoId)?.localPath || session.workspacePath;
+    if (path)
+      (session.sessionKind === 'workspace' ? workspacePaths : hiddenPaths).add(
+        workspacePathKey(path),
+      );
+  }
   function projectForPath(knownPath: string) {
     if (!isAbsolute(knownPath) || isDemoWorkspacePath(knownPath)) return;
     const path = canonicalWorkspacePath(knownPath);
@@ -131,6 +145,8 @@ export function workspaceProjectSummary(
       return;
 
     const key = process.platform === 'win32' ? path.toLowerCase() : path;
+    if (hiddenPaths.has(key) && !workspacePaths.has(key)) return;
+    if (delegation && !isRegisteredDirectory(path)) return;
     let project = projects.get(key);
     if (!project) {
       project = {
@@ -145,10 +161,13 @@ export function workspaceProjectSummary(
     }
     return project;
   }
-  for (const session of store.v4.listSessions('workspace')) {
+  for (const session of sessions) {
+    if (session.sessionKind !== 'workspace') continue;
     if (session.stage === 'delivered' || isQueryOnlySession(store, session))
       continue;
     const repository = repositories.get(session.repoId);
+    if (delegation && (!repository || repository.hubId !== session.hubId))
+      continue;
     const project = projectForPath(
       repository?.localPath || session.workspacePath,
     );
@@ -173,8 +192,20 @@ export function workspaceProjectSummary(
       (project.stages.get(session.stage) ?? 0) + 1,
     );
   }
-  for (const mission of store.missions.listMissions()) {
-    if (mission.status === 'delivered' || mission.status === 'aborted')
+  const missionPaths = new Set<string>();
+  for (const mission of store.missions.listMissions(undefined, delegation)) {
+    if (delegation) {
+      for (const id of mission.configOverrides.targetRepoIds ?? []) {
+        const repo = repositories.get(id);
+        if (repo && repo.hubId === mission.hubId)
+          missionPaths.add(workspacePathKey(repo.localPath));
+      }
+    }
+    if (
+      mission.archivedAt ||
+      mission.status === 'delivered' ||
+      mission.status === 'aborted'
+    )
       continue;
     const seen = new Set<string>();
     for (const repoId of mission.configOverrides.targetRepoIds ?? []) {
@@ -192,6 +223,18 @@ export function workspaceProjectSummary(
     }
   }
 
+  if (delegation) {
+    for (const repo of repositories.values()) {
+      const key = workspacePathKey(repo.localPath);
+      if (
+        workspacePaths.has(key) ||
+        hiddenPaths.has(key) ||
+        missionPaths.has(key)
+      )
+        continue;
+      projectForPath(repo.localPath)?.registeredNames.add(repo.name);
+    }
+  }
   const isEn = language === 'en';
   const source = isEn
     ? 'Source: local repository registrations, session stages, and mission stages.'
@@ -208,11 +251,16 @@ export function workspaceProjectSummary(
       );
     });
   });
-  if (namedIn && !visibleProjects.length) return {text: '', conversations: []};
+  if (namedIn && !visibleProjects.length)
+    return {projectCount: 0, text: '', conversations: []};
   const projectCount = visibleProjects.length;
-  const heading = isEn
-    ? `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} in progress in this workspace.`
-    : `这个工作区目前有 ${projectCount} 个项目在推进。`;
+  const heading = delegation
+    ? isEn
+      ? `${projectCount} registered ${projectCount === 1 ? 'project' : 'projects'} available for read-only analysis.`
+      : `有 ${projectCount} 个已登记工程可供只读分析。`
+    : isEn
+      ? `${projectCount} ${projectCount === 1 ? 'project' : 'projects'} in progress in this workspace.`
+      : `这个工作区目前有 ${projectCount} 个项目在推进。`;
   const listedProjects =
     purpose === 'inventory' ? visibleProjects.slice(0, 12) : visibleProjects;
   const lines = listedProjects.map(project => {
@@ -238,10 +286,11 @@ export function workspaceProjectSummary(
         : isEn
           ? `Project directory name: ${project.name}; registered repository name: ${names || 'unrecorded'}`
           : `项目目录名称「${project.name}」，仓库登记全名「${names || '未登记'}」`;
-    return `- ${label} · ${[...sessions, ...missions].join(isEn ? ', ' : '、')}`;
+    const stages = [...sessions, ...missions].join(isEn ? ', ' : '、');
+    return `- ${label} · ${stages || (isEn ? 'Registered, no active thread' : '已登记，尚无活跃线程')}`;
   });
   const text = [heading, ...(lines.length ? ['', ...lines] : []), '', source];
-  if (purpose === 'conversation') {
+  if (purpose === 'conversation' || delegation) {
     const rows = store.db
       .prepare(
         `
@@ -283,6 +332,7 @@ export function workspaceProjectSummary(
       text.push(`- ${row.project} · ${row.summary.slice(0, 360)}`);
   }
   return {
+    projectCount,
     text: text.join('\n'),
     conversations: listedProjects.flatMap(project => project.conversations),
   };

@@ -96,6 +96,10 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_v4_notes_updated
       ON v4_notes(pinned DESC, updated_at DESC);
 
+    CREATE TABLE IF NOT EXISTS v4_suite_legacy_samples (
+      table_name TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(table_name, record_id)
+    );
+
     CREATE TABLE IF NOT EXISTS v4_engineering_tasks (
       id TEXT PRIMARY KEY,
       session_id TEXT,

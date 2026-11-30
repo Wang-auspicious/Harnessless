@@ -1,0 +1,79 @@
+{
+  "entry": "dist\\electron\\main.cjs",
+  "mainSha256": "4df68628b816c6dbcdd3a01e0fd1d1a5ac499ad8f5c1ba2a3e18af04a0ea33a2",
+  "runs": [
+    {
+      "run": 1,
+      "pid": 31532,
+      "processCreationEpochMs": 1796004008814.4011,
+      "launchCallEpochMs": 1796004008545.7173,
+      "nativeShowFromCreationMs": 1286.35,
+      "showCallbackLagMs": 16,
+      "navigationFromCreationMs": 1320.5,
+      "editableFromCreationMs": 2480.4,
+      "acceptedInputFromCreationMs": 2867.8,
+      "globalConsoleShowEvents": [],
+      "observationEndFromCreationMs": 5076.29,
+      "page": {
+        "probe": {
+          "installed": 276.09999999403954,
+          "editable": 1159.8999999910593,
+          "input": 1547.2999999970198,
+          "trusted": true,
+          "value": "x"
+        },
+        "timeOrigin": 1796004010134.9,
+        "domContentLoaded": 338.70000000298023
+      }
+    },
+    {
+      "run": 2,
+      "pid": 31748,
+      "processCreationEpochMs": 1796004024365.5955,
+      "launchCallEpochMs": 1796004024355.5828,
+      "nativeShowFromCreationMs": 999.12,
+      "showCallbackLagMs": 0,
+      "navigationFromCreationMs": 1041.9,
+      "editableFromCreationMs": 2072.5,
+      "acceptedInputFromCreationMs": 2281.4,
+      "globalConsoleShowEvents": [],
+      "observationEndFromCreationMs": 4418.17,
+      "page": {
+        "probe": {
+          "installed": 147.29999999701977,
+          "editable": 1030.6000000089407,
+          "input": 1239.5,
+          "trusted": true,
+          "value": "x"
+        },
+        "timeOrigin": 1796004025407.5,
+        "domContentLoaded": 205.70000000298023
+      }
+    },
+    {
+      "run": 3,
+      "pid": 12956,
+      "processCreationEpochMs": 1796004185309.9912,
+      "launchCallEpochMs": 1796004185293.1956,
+      "diagnosticMainStagesFromCreationMs": null,
+      "nativeShowFromCreationMs": 856.73,
+      "showCallbackLagMs": 16,
+      "navigationFromCreationMs": 890.31,
+      "editableFromCreationMs": 1859.91,
+      "acceptedInputFromCreationMs": 2109.31,
+      "globalConsoleShowEvents": [],
+      "observationEndFromCreationMs": 4274.54,
+      "page": {
+        "probe": {
+          "installed": 230.90000000596046,
+          "editable": 969.5999999940395,
+          "input": 1219,
+          "trusted": true,
+          "value": "x"
+        },
+        "timeOrigin": 1796004186200.3,
+        "domContentLoaded": 250.5
+      }
+    }
+  ]
+}

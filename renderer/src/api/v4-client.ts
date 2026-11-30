@@ -193,12 +193,13 @@ export const v4Api = {
     scope: import('../../../src/shared/quick-chat.ts').QuickChatScope,
     content: string,
     requestId: string,
+    sourceSessionId?: string | null,
   ): Promise<import('../../../src/shared/quick-chat.ts').QuickChatAnswer> => {
     const reply = await v4Fetch<
       import('../../../src/shared/quick-chat.ts').QuickChatAnswer
     >('/api/v4/bot/quick-chat', {
       method: 'POST',
-      body: {...scope, content, requestId},
+      body: {...scope, content, requestId, sourceSessionId},
     });
     if (
       typeof reply?.content !== 'string' ||

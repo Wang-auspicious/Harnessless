@@ -1,0 +1,164 @@
+[
+  {
+    "run": 1,
+    "pid": 34228,
+    "processCreationEpochMs": 1796004437700.9185,
+    "launchCallEpochMs": 1796004437689.039,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 1694.0,
+    "showCallbackLagMs": 16,
+    "navigationFromCreationMs": 1717.88,
+    "editableFromCreationMs": 3176.18,
+    "acceptedInputFromCreationMs": 3512.38,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 5650.22,
+    "page": {
+      "probe": {
+        "installed": 242,
+        "editable": 1458.300000011921,
+        "input": 1794.5,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004439418.8,
+      "domContentLoaded": 528.5
+    },
+    "arm": "A",
+    "mainSha256": "4df68628b816c6dbcdd3a01e0fd1d1a5ac499ad8f5c1ba2a3e18af04a0ea33a2"
+  },
+  {
+    "run": 2,
+    "pid": 42964,
+    "processCreationEpochMs": 1796004449580.9082,
+    "launchCallEpochMs": 1796004449569.1963,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 1271.92,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 1296.89,
+    "editableFromCreationMs": 2900.99,
+    "acceptedInputFromCreationMs": 3110.09,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 5233.92,
+    "page": {
+      "probe": {
+        "installed": 665.8000000119209,
+        "editable": 1604.1000000089407,
+        "input": 1813.2000000029802,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004450877.8,
+      "domContentLoaded": 872.8000000119209
+    },
+    "arm": "B",
+    "mainSha256": "e99f01b3a1320369691a1ebcc6d5c55493db564238b6d08bf63711706a4d2981"
+  },
+  {
+    "run": 3,
+    "pid": 36092,
+    "processCreationEpochMs": 1796004467501.1794,
+    "launchCallEpochMs": 1796004467458.0989,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 485.58,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 505.32,
+    "editableFromCreationMs": 1893.42,
+    "acceptedInputFromCreationMs": 2102.02,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4248.07,
+    "page": {
+      "probe": {
+        "installed": 638.7999999970198,
+        "editable": 1388.0999999940395,
+        "input": 1596.7000000029802,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004468006.5,
+      "domContentLoaded": 656.7999999970198
+    },
+    "arm": "B",
+    "mainSha256": "e99f01b3a1320369691a1ebcc6d5c55493db564238b6d08bf63711706a4d2981"
+  },
+  {
+    "run": 4,
+    "pid": 44532,
+    "processCreationEpochMs": 1796004485178.5317,
+    "launchCallEpochMs": 1796004485166.9897,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 923.87,
+    "showCallbackLagMs": 31,
+    "navigationFromCreationMs": 942.07,
+    "editableFromCreationMs": 2053.77,
+    "acceptedInputFromCreationMs": 2084.87,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4236.75,
+    "page": {
+      "probe": {
+        "installed": 982.8999999910593,
+        "editable": 1111.699999988079,
+        "input": 1142.7999999970198,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004486120.6,
+      "domContentLoaded": 169.29999999701977
+    },
+    "arm": "A",
+    "mainSha256": "4df68628b816c6dbcdd3a01e0fd1d1a5ac499ad8f5c1ba2a3e18af04a0ea33a2"
+  },
+  {
+    "run": 5,
+    "pid": 44792,
+    "processCreationEpochMs": 1796004501938.1052,
+    "launchCallEpochMs": 1796004501926.2473,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 893.49,
+    "showCallbackLagMs": 15,
+    "navigationFromCreationMs": 917.29,
+    "editableFromCreationMs": 1820.89,
+    "acceptedInputFromCreationMs": 2015.79,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4166.76,
+    "page": {
+      "probe": {
+        "installed": 173.09999999403954,
+        "editable": 903.5999999940395,
+        "input": 1098.5,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004502855.4,
+      "domContentLoaded": 172.09999999403954
+    },
+    "arm": "A",
+    "mainSha256": "4df68628b816c6dbcdd3a01e0fd1d1a5ac499ad8f5c1ba2a3e18af04a0ea33a2"
+  },
+  {
+    "run": 6,
+    "pid": 44984,
+    "processCreationEpochMs": 1796004511038.637,
+    "launchCallEpochMs": 1796004511025.362,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 439.49,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 449.46,
+    "editableFromCreationMs": 1811.46,
+    "acceptedInputFromCreationMs": 1998.66,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4121.83,
+    "page": {
+      "probe": {
+        "installed": 603.1999999880791,
+        "editable": 1362,
+        "input": 1549.199999988079,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796004511488.1,
+      "domContentLoaded": 613.0999999940395
+    },
+    "arm": "B",
+    "mainSha256": "e99f01b3a1320369691a1ebcc6d5c55493db564238b6d08bf63711706a4d2981"
+  }
+]

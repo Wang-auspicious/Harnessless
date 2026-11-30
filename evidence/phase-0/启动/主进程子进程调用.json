@@ -1,0 +1,182 @@
+{
+  "run": "child-process-audit",
+  "pid": 44168,
+  "processCreationEpochMs": 1796005017316.5393,
+  "launchCallEpochMs": 1796005017307.1772,
+  "diagnosticMainStagesFromCreationMs": null,
+  "nativeShowFromCreationMs": 316.64,
+  "showCallbackLagMs": 94,
+  "navigationFromCreationMs": 340.86,
+  "editableFromCreationMs": 1734.26,
+  "acceptedInputFromCreationMs": 1937.36,
+  "globalConsoleShowEvents": [],
+  "observationEndFromCreationMs": 4184.34,
+  "page": {
+    "probe": {
+      "installed": 554.7000000029802,
+      "editable": 1393.4000000059605,
+      "input": 1596.5,
+      "trusted": true,
+      "value": "x"
+    },
+    "timeOrigin": 1796005017657.4,
+    "domContentLoaded": 598.1000000089407
+  },
+  "authenticatedBootstrap": {
+    "status": 200,
+    "sessions": 0,
+    "kernels": 7
+  },
+  "focusedInput": {
+    "activeEditor": true,
+    "hasFocus": true,
+    "nativeForegroundIsApp": false,
+    "osAcceptedForegroundRequest": false,
+    "osReportsForegroundWindow": true
+  },
+  "authenticatedKey": {
+    "at": 1835.800000011921,
+    "value": "xy",
+    "trusted": true
+  },
+  "hostAtLaunch": {
+    "cpuPercent": 46.6,
+    "availableMiB": 3838,
+    "activeGateNodePids": [
+      24928
+    ]
+  },
+  "mainProcessChildCalls": [
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005017903
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005017929
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005017951
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005017967
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018003
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018026
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018039
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018065
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018919
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018940
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018961
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018972
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005018993
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005019012
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005019022
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005019043
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005019074
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796005019130
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005019585
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020341
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020403
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020446
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020532
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020616
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020663
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796005020887
+    }
+  ],
+  "uninstrumentedMainSha256": "bc4f1c9c9063b69fad4a01bb817412ebe511efda5c5e3444d4396e30b8da939e"
+}

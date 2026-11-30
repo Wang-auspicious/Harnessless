@@ -172,3 +172,129 @@ test('Bot inventory and its read-only delegation reference exact registered conv
     rmSync(root, {recursive: true, force: true});
   }
 });
+test('Bot inbox read-only dispatch excludes demo and benchmark registrations and accepts a registration without a session', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-inbox-delegation-'));
+  const app = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    await app.start();
+    async function post<T>(path: string, body: object): Promise<T> {
+      const response = await fetch(app.httpServer.apiBaseUrl + path, {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + app.httpServer.sessionToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      assert.ok(response.ok, JSON.stringify(data));
+      return data as T;
+    }
+    const {session} = await post<V4SessionDetail>('/api/v4/bot/inbox', {
+      language: 'zh-CN',
+    });
+    const chat = (content: string) =>
+      post<{spawnedCount: number; detail: V4SessionDetail}>(
+        `/api/v4/sessions/${session.id}/collab/posts`,
+        {language: 'zh-CN', content},
+      );
+    const ask = () => chat('/delegate 请只读盘点当前工程');
+    const model = t.mock.method(
+      app.master.gateway,
+      'invokeAgentModel',
+      async (
+        input: Parameters<typeof app.master.gateway.invokeAgentModel>[0],
+      ) => {
+        assert.ok(input.toolFree);
+        if (input.systemPrompt?.startsWith('Decompose the engineering goal')) {
+          assert.match(input.userPrompt, /真实仓库.*已登记，尚无活跃线程/);
+          assert.doesNotMatch(input.userPrompt, /临时仓库|基准仓库|失效仓库/);
+          return {
+            mode: 'live-api' as const,
+            modelLabel: 'fixture',
+            providerName: 'fixture',
+            text: JSON.stringify([
+              {role: 'agent-pm', title: '范围', goal: '审阅目标'},
+              {role: 'agent-architect', title: '接口', goal: '审阅接口'},
+            ]),
+          };
+        }
+        return {
+          mode: 'live-api' as const,
+          modelLabel: 'fixture',
+          providerName: 'fixture',
+          text: 'fixture',
+        };
+      },
+    );
+    const assertEmpty = async () => {
+      const out = await ask();
+      assert.equal(out.spawnedCount, 0);
+      assert.match(
+        out.detail.posts?.at(-1)?.content ?? '',
+        /请选择一个工程项目/,
+      );
+      assert.equal(model.mock.callCount(), 0);
+    };
+    const demoPath = join(root, 'demo-workspaces', 'sdlc-v4-demo-audit');
+    mkdirSync(demoPath, {recursive: true});
+    const demo = await post<V4SessionDetail>('/api/v4/onboard-folder', {
+      folderPath: demoPath,
+      title: '临时仓库',
+    });
+    assert.equal(demo.session.sessionKind, 'demo');
+    await assertEmpty();
+    await post('/api/v4/sessions/prune-demos', {});
+    async function register(name: string) {
+      const path = join(root, name);
+      mkdirSync(path);
+      const hub = await post<{id: string}>('/api/hubs', {
+        name,
+        rootPath: path,
+        permissionTier: 'supervised',
+      });
+      return post<{id: string; hubId: string; localPath: string}>(
+        '/api/repositories',
+        {
+          hubId: hub.id,
+          localPath: path,
+          name,
+          tier: 'service',
+          boundedContext: name,
+          verifyCommand: 'node --test',
+        },
+      );
+    }
+    const benchmark = await register('基准仓库');
+    app.store.v4.createSession({
+      sessionKind: 'benchmark',
+      title: '基准仓库',
+      repoId: benchmark.id,
+      hubId: benchmark.hubId,
+      workspacePath: benchmark.localPath,
+      mode: 'solo',
+      executionMode: 'local',
+    });
+    await assertEmpty();
+    const missing = await register('失效仓库');
+    rmSync(missing.localPath, {recursive: true, force: true});
+    await assertEmpty();
+    await register('真实仓库');
+    const list = await chat('/projects');
+    assert.match(list.detail.posts?.at(-1)?.content ?? '', /0 个项目在推进/);
+    const result = await ask();
+    assert.equal(result.spawnedCount, 2);
+    assert.equal(model.mock.callCount(), 4);
+    assert.ok(
+      !result.detail.posts
+        ?.at(-1)
+        ?.attachments.some(a => a.kind === 'workspace_project'),
+    );
+  } finally {
+    await app.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

@@ -1,0 +1,37 @@
+{
+  "run": "diagnostic",
+  "pid": 17312,
+  "processCreationEpochMs": 1796004135884.998,
+  "launchCallEpochMs": 1796004135874.937,
+  "diagnosticMainStagesFromCreationMs": {
+    "first-main-js": 231.82,
+    "main-module-evaluated": 253.39,
+    "electron-ready": 320.85,
+    "runtime-constructor-start": 331.76,
+    "database-schema-start": 336.36,
+    "v4-schema-start": 363.93,
+    "runtime-constructor-end": 517.71,
+    "runtime-start-end": 789.92,
+    "before-BrowserWindow": 790.3,
+    "after-BrowserWindow": 857.0,
+    "before-loadFile": 857.04
+  },
+  "nativeShowFromCreationMs": 836.41,
+  "showCallbackLagMs": 0,
+  "navigationFromCreationMs": 857.5,
+  "editableFromCreationMs": 1780.6,
+  "acceptedInputFromCreationMs": 2026.9,
+  "globalConsoleShowEvents": [],
+  "observationEndFromCreationMs": 4192.02,
+  "page": {
+    "probe": {
+      "installed": 169.40000000596046,
+      "editable": 923.1000000089407,
+      "input": 1169.4000000059605,
+      "trusted": true,
+      "value": "x"
+    },
+    "timeOrigin": 1796004136742.5,
+    "domContentLoaded": 157.70000000298023
+  }
+}
