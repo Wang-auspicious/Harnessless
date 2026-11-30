@@ -123,23 +123,25 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       .listRepositories()
       .map(repository => repository.id);
     const workspaceModel = t.mock.method(
-      runtime.master.gateway,
-      'invokeAgentModel',
+      runtime.master.chiefSupervisor,
+      'askModel',
       async (
-        input: Parameters<typeof runtime.master.gateway.invokeAgentModel>[0],
+        input: Parameters<typeof runtime.master.chiefSupervisor.askModel>[0],
       ) => {
-        assert.equal(input.toolFree, true);
+        assert.equal(input.strictToolFree, true);
         assert.equal(input.enableTools, false);
-        assert.equal(input.agentId, 'agent-coordinator');
-        assert.match(input.userPrompt, /Confirm decimal rounding/);
-        assert.match(input.userPrompt, /Pending decisions: 1/);
+        const snapshot = JSON.parse(
+          JSON.parse(input.userPrompt).liveWorldSnapshot,
+        );
+        assert.equal(
+          snapshot.approvals[0]?.summary,
+          'Confirm decimal rounding',
+        );
+        assert.equal(snapshot.approvals[0]?.total, 1);
         assert.doesNotMatch(input.userPrompt, /forgeops-bot-/);
-        return {
-          mode: 'live-api' as const,
-          providerName: 'fixture',
-          modelLabel: 'fixture model',
-          text: 'One decision: confirm decimal rounding.',
-        };
+        return JSON.stringify({
+          final: 'One decision: confirm decimal rounding.',
+        });
       },
     );
     const followup = await request<ChatOutcome>(`${inboxRoute}/collab/posts`, {

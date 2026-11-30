@@ -1,3 +1,4 @@
+import {verifyChiefReceipts} from './benchmark-chief-receipts.mjs';
 import {execFile} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {mkdir, mkdtemp, readFile, realpath, writeFile} from 'node:fs/promises';
@@ -367,6 +368,8 @@ async function run() {
       await git(repo, ['checkout', '--detach', values['base-commit']]);
     }
 
+    if (!revalidate)
+      runtime.master.registerChiefBenchmarkSession(session.sessionId);
     report.verifyCommand = bound.verifyCommand;
     report.baseCommit = await git(repo, ['rev-parse', 'HEAD']);
     report.sessionId = session.sessionId;
@@ -394,6 +397,14 @@ async function run() {
       scope = [...original.authorizedPaths];
       report.fileScope = scope;
     }
+    const previousModelRow =
+      values.mode === 'chat'
+        ? runtime.store.db
+            .prepare(
+              'SELECT COALESCE(MAX(rowid),0) AS seq FROM v4_chief_model_receipts',
+            )
+            .get().seq
+        : 0;
     const posted = await request(`${sessionPath}/collab/posts`, {
       channelId: session.channelId,
       content,
@@ -512,6 +523,25 @@ async function run() {
     }
     const calls = readBenchmarkModelEvidence();
     let expectedCalls = revalidate ? 0 : 1;
+    if (values.mode === 'chat') {
+      let verified;
+      try {
+        verified = verifyChiefReceipts(
+          runtime.store.db,
+          posted,
+          calls,
+          previousModelRow,
+        );
+      } catch {
+        throw new RunError(
+          '总管源帖、工具回执、最终回复与锁定模型调用未能逐项对应。',
+        );
+      }
+      reply = verified.reply;
+      report.chiefReceipts = verified.receipts;
+      report.sourceModelCalls = verified.durableCalls;
+      expectedCalls = verified.expectedCalls;
+    }
     if (values.mode === 'analysis') {
       const swarm = await request(`${sessionPath}/swarm`);
       const workers = swarm.threads.filter(

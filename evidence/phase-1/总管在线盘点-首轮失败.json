@@ -1,0 +1,50 @@
+{
+  "请求": "请去看看我这边登记的工程。直接告诉我每个工程的名字和当前分支，我要核对清单。",
+  "HTTP状态": 201,
+  "耗时毫秒": 22679,
+  "两个登记名称都在回答中": false,
+  "实际回复": [
+    {
+      "content": "总管已停止。Chief tool loop stopped: Unexpected non-whitespace character after JSON at position 437 (line 1 column 438)",
+      "model_label": "总管执行失败"
+    }
+  ],
+  "模型回执": [
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 4053
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 4694
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 5880
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 7882
+    }
+  ]
+}

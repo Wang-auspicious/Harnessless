@@ -1,0 +1,67 @@
+{
+  "cells": [
+    {
+      "name": "1440x900-light",
+      "columns": 3,
+      "widths": [
+        223.046875,
+        657.453125,
+        293.5
+      ],
+      "overlap": false,
+      "scrollOverflow": false,
+      "documentTabs": 6
+    },
+    {
+      "name": "1440x900-dark",
+      "columns": 3,
+      "widths": [
+        223.046875,
+        657.453125,
+        293.5
+      ],
+      "overlap": false,
+      "scrollOverflow": false,
+      "documentTabs": 6
+    },
+    {
+      "name": "1280x720-light",
+      "columns": 3,
+      "widths": [
+        192.65625,
+        567.84375,
+        253.5
+      ],
+      "overlap": false,
+      "scrollOverflow": false,
+      "documentTabs": 6
+    },
+    {
+      "name": "1280x720-dark",
+      "columns": 3,
+      "widths": [
+        192.65625,
+        567.84375,
+        253.5
+      ],
+      "overlap": false,
+      "scrollOverflow": false,
+      "documentTabs": 6
+    }
+  ],
+  "ready": [
+    "pi",
+    "codex",
+    "claude"
+  ],
+  "createdFromWizard": true,
+  "staleWriteHttpStatus": 409,
+  "restoredFromHistory": true,
+  "reopenedStore": true,
+  "realWorktree": true,
+  "threadTwinOpened": true,
+  "reusedLivePty": true,
+  "heartbeatPauseResumeAndTrigger": true,
+  "consoleErrors": [],
+  "pageErrors": []
+}

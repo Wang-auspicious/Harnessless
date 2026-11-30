@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {
+  BENCHMARK_MODEL_LOCK_ENV,
+  BENCHMARK_MODEL_LOCK_VALUE,
+} from '../src/engines/benchmark-model-lock.ts';
+import {join} from 'node:path';
+import {test} from 'node:test';
+import {parsePiJsonlOutput} from '../src/engines/local-cli-discovery.ts';
+import {ForgeRuntime} from '../src/server/runtime.ts';
+import {
+  createChiefThreadHandlers,
+  getChiefThread,
+} from '../src/engines/chief-thread-tools.ts';
+
+test('chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees', async () => {
+  const temp = mkdtempSync(join(tmpdir(), 'chief-thread-v1-'));
+  const root = join(temp, 'repo');
+  mkdirSync(root);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Verifier', '-c', 'user.email=test@localhost', ...args],
+      {cwd, encoding: 'utf8', windowsHide: true},
+    ).trim();
+  git(root, 'init', '-b', 'main');
+  writeFileSync(join(root, 'a.txt'), 'main');
+  writeFileSync(
+    join(root, 'a.test.mjs'),
+    "import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {test} from 'node:test';test('valid content',()=>assert.ok(['main','chief-write'].includes(readFileSync(new URL('./a.txt',import.meta.url),'utf8').trim())));",
+  );
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({scripts: {test: 'node --test'}}),
+  );
+  git(root, 'add', '.');
+  git(root, 'commit', '-m', 'baseline');
+  const original = git(root, 'rev-parse', 'HEAD');
+  const runtime = new ForgeRuntime({
+    dataDir: join(temp, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    await runtime.start();
+    const detail = await runtime.master.onboardFolder({folderPath: root});
+    const user = await runtime.master.collab.postToChannel(detail.session.id, {
+      content: 'Run the isolated thread verification.',
+      channelId: runtime.master.swarm.getPrimaryChannelId(detail.session.id),
+      allowCli: false,
+    });
+    const context = {
+      master: runtime.master,
+      store: runtime.store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+      getPtyHub: () => runtime.httpServer.ptyHub,
+      invocationSource: {
+        sourceSessionId: detail.session.id,
+        sourcePostId: user.post.id,
+        channelId: user.post.channelId,
+        language: 'en' as const,
+        readOnly: false,
+        authorizedRepoIds: [detail.session.repoId],
+      },
+    };
+    const actions = createChiefThreadHandlers(context);
+    const spec = {
+      repoId: detail.session.repoId,
+      title: 'Isolated thread',
+      goal: 'Exercise real gates',
+      mode: 'auto' as const,
+      targetFiles: ['a.txt'],
+    };
+    const proof: Record<string, unknown> = {
+      sourceSessionId: detail.session.id,
+      sourcePostId: user.post.id,
+      originalHead: original,
+    };
+    const denied = createChiefThreadHandlers({
+      ...context,
+      invocationSource: {...context.invocationSource, readOnly: true},
+    });
+    await assert.rejects(denied.thread_spawn(spec));
+    const thread = await actions.thread_spawn(spec);
+    assert.equal(thread.sourcePostId, user.post.id);
+    assert.equal(thread.sessionId, detail.session.id);
+    assert.equal((await actions.thread_spawn(spec)).id, thread.id);
+    assert.notEqual(thread.worktreePath, root);
+    assert.equal(git(thread.worktreePath, 'rev-parse', 'HEAD'), original);
+    assert.equal(
+      runtime.httpServer.ptyHub.getTerminal(thread.terminalId!)?.status,
+      'running',
+    );
+    assert.equal(
+      runtime.master.superagent.getTwinGraph(thread.sessionId).nodes[0]
+        ?.checkpointHash,
+      original,
+    );
+    if (process.env.CHIEF_VERIFY_LIVE_PI === '1') {
+      const response = await actions.thread_fanout_subagents({
+        threadId: thread.id,
+        subtasks: [
+          {
+            role: 'reader',
+            botId: 'agent-engineer',
+            title: 'Inspect tracked text',
+            goal: 'Report the exact value in a.txt.',
+            fileScope: ['a.txt'],
+            readOnly: true,
+          },
+          {
+            role: 'critic',
+            botId: 'agent-architect',
+            title: 'Inspect package scripts',
+            goal: 'Report the test script from package.json.',
+            fileScope: ['package.json'],
+            readOnly: true,
+          },
+        ],
+      });
+      assert.equal(response.workers.length, 2);
+      for (const worker of response.workers)
+        assert.equal(worker.model, 'opencode-go/deepseek-v4.1-flash');
+      assert.ok(response.workers.some(w => w.summary.includes('main')));
+      assert.ok(response.workers.some(w => w.summary.includes('node --test')));
+      proof.readFanout = response;
+      const wrote = await actions.thread_steer({
+        threadId: thread.id,
+        action: 'continue',
+        instruction:
+          'Change the contents of the existing a.txt to exactly chief-write with no other changes.',
+      });
+      assert.equal(
+        readFileSync(join(thread.worktreePath, 'a.txt'), 'utf8').trim(),
+        'chief-write',
+      );
+      assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'main');
+      proof.write = wrote;
+      const candidateGate = await actions.verify_run_gates({
+        threadId: thread.id,
+        gateSuite: 'fast',
+      });
+      assert.ok(candidateGate.passed);
+      proof.gateOnCandidate = candidateGate;
+      await actions.twin_update_checkpoint({
+        threadId: thread.id,
+        nodeId: 'live-pi',
+        action: 'advance',
+        digest: 'Git candidate passed repository tests',
+      });
+      await actions.thread_steer({
+        threadId: thread.id,
+        action: 'rollback',
+        checkpointId: 'base',
+        instruction: 'Restore baseline after live candidate',
+      });
+      assert.equal(git(thread.worktreePath, 'rev-parse', 'HEAD'), original);
+      proof.rollback = runtime.master.superagent.getTwinGraph(
+        thread.sessionId,
+      ).rollbackHistory;
+      assert.ok((proof.rollback as unknown[]).length);
+    }
+    await assert.rejects(
+      actions.twin_update_checkpoint({
+        threadId: thread.id,
+        nodeId: 'unit',
+        action: 'advance',
+        digest: 'passing?',
+      }),
+    );
+    const receipt = await actions.verify_run_gates({
+      threadId: thread.id,
+      gateSuite: 'fast',
+    });
+    assert.equal(receipt.passed, true, receipt.stderr);
+    assert.equal(receipt.commitSha, original);
+    assert.equal(receipt.exitCode, 0);
+    const node = await actions.twin_update_checkpoint({
+      threadId: thread.id,
+      nodeId: 'tested',
+      action: 'advance',
+      digest: 'actual exit 0',
+    });
+    assert.ok('commitSha' in node && node.commitSha === original);
+    writeFileSync(join(thread.worktreePath, 'a.txt'), 'child');
+    git(thread.worktreePath, 'add', 'a.txt');
+    git(thread.worktreePath, 'commit', '-m', 'child');
+    await assert.rejects(
+      actions.twin_update_checkpoint({
+        threadId: thread.id,
+        nodeId: 'invalid',
+        action: 'advance',
+        digest: 'stale gate receipt',
+      }),
+    );
+    const failedGate = await actions.verify_run_gates({
+      threadId: thread.id,
+      gateSuite: 'fast',
+    });
+    assert.equal(failedGate.passed, false, JSON.stringify(failedGate));
+    assert.notEqual(failedGate.exitCode, 0);
+    proof.failedGate = failedGate;
+    await actions.thread_steer({
+      threadId: thread.id,
+      action: 'rollback',
+      checkpointId: 'base',
+      instruction: 'Restore tested baseline',
+    });
+    assert.equal(git(thread.worktreePath, 'rev-parse', 'HEAD'), original);
+    assert.equal(git(root, 'rev-parse', 'HEAD'), original);
+    assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'main');
+    const child = {
+      role: 'writer',
+      botId: 'agent-engineer',
+      title: 'A',
+      goal: 'change file',
+      fileScope: ['a.txt'],
+      readOnly: false,
+    };
+    await assert.rejects(
+      actions.thread_fanout_subagents({
+        threadId: thread.id,
+        subtasks: [child, {...child, title: 'B'}],
+      }),
+      /重叠/,
+    );
+    assert.equal(getChiefThread(runtime.store, thread.id)?.status, 'failed');
+    assert.deepEqual(
+      createChiefThreadHandlers({
+        ...context,
+        invocationSource: {...context.invocationSource, authorizedRepoIds: []},
+      }).thread_list_status({}),
+      [],
+    );
+    if (process.env.CHIEF_VERIFY_EVIDENCE) {
+      proof.mainHeadAfter = git(root, 'rev-parse', 'HEAD');
+      proof.trackedMainChanges = git(root, 'status', '--porcelain');
+      writeFileSync(
+        process.env.CHIEF_VERIFY_EVIDENCE,
+        JSON.stringify(proof, null, 2) + '\n',
+        'utf8',
+      );
+    }
+  } finally {
+    await runtime.stop();
+    await rm(temp, {
+      recursive: true,
+      force: true,
+      maxRetries: 20,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('the locked benchmark host issues a read-only native monitor only for its explicit repo registration', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chief-locked-terminal-'));
+  const path = join(dir, 'repo');
+  mkdirSync(path);
+  const prev = process.env[BENCHMARK_MODEL_LOCK_ENV];
+  const runtime = new ForgeRuntime({
+    dataDir: join(dir, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    await runtime.start();
+    const {session} = await runtime.master.onboardFolder({folderPath: path});
+    const post = await runtime.master.collab.postToChannel(session.id, {
+      content: 'Verify the isolated terminal.',
+      allowCli: false,
+    });
+    runtime.store.db
+      .prepare(
+        "UPDATE v4_master_sessions SET session_kind='benchmark' WHERE id=?",
+      )
+      .run(session.id);
+    process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
+    const actions = createChiefThreadHandlers({
+      master: runtime.master,
+      store: runtime.store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+      getPtyHub: runtime.master.getChiefPtyHub,
+      invocationSource: {
+        sourceSessionId: session.id,
+        sourcePostId: post.post.id,
+        channelId: post.post.channelId,
+        language: 'en',
+        readOnly: false,
+        authorizedRepoIds: [session.repoId],
+      },
+    });
+    const spec = {
+      repoId: session.repoId,
+      title: 'locked',
+      goal: 'verify host authorization',
+      mode: 'auto' as const,
+    };
+    await assert.rejects(actions.thread_spawn(spec), /宿主/);
+    runtime.master.registerChiefBenchmarkSession(session.id);
+    const thread = await actions.thread_spawn(spec);
+    const terminal = runtime.httpServer.ptyHub.getTerminal(thread.terminalId!);
+    assert.equal(terminal?.readOnly, true);
+    assert.equal(terminal.status, 'running');
+    assert.equal(terminal.command, 'Thread event monitor');
+  } finally {
+    if (prev === undefined) delete process.env[BENCHMARK_MODEL_LOCK_ENV];
+    else process.env[BENCHMARK_MODEL_LOCK_ENV] = prev;
+    await runtime.stop();
+    await rm(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 20,
+      retryDelay: 100,
+    });
+  }
+});
+
+test('Pi usage distinguishes missing measurements, sums assistant turns, and drops repeated turn-end events', () => {
+  const first = {
+    role: 'assistant',
+    content: [{type: 'text', text: 'Ok'}],
+    usage: {input: 10, output: 2, cacheRead: 3, cacheWrite: 0, totalTokens: 15},
+    contextWindow: 100,
+  };
+  const last = {
+    ...first,
+    usage: {input: 12, output: 3, cacheRead: 1, cacheWrite: 0, totalTokens: 16},
+  };
+  const log = [
+    {type: 'message_end', message: first},
+    {type: 'turn_end', message: first},
+    {type: 'message_end', message: last},
+  ]
+    .map(e => JSON.stringify(e))
+    .join('\n');
+  assert.deepEqual(parsePiJsonlOutput(log).usage, {
+    input: 22,
+    output: 5,
+    cacheRead: 4,
+    cacheWrite: 0,
+    totalTokens: 31,
+    lastContextTokens: 16,
+    contextWindow: 100,
+  });
+  assert.equal(parsePiJsonlOutput('text').usage, null);
+  const unknown = parsePiJsonlOutput(
+    JSON.stringify({
+      type: 'message_end',
+      message: {role: 'assistant', content: [], usage: {input: 5}},
+    }),
+  ).usage;
+  assert.equal(unknown?.totalTokens, null);
+  assert.equal(unknown?.contextWindow, null);
+});

@@ -1,0 +1,210 @@
+.bot-center {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink);
+}
+.bot-center header,
+.bot-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.bot-center header {
+  justify-content: space-between;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--cds-hairline);
+}
+.bot-center h1,
+.bot-center h2,
+.bot-center p {
+  margin: 0;
+}
+.bot-center h1 {
+  font-size: 21px;
+}
+.bot-center h2 {
+  font-size: 15px;
+  line-height: 22px;
+}
+.bot-center p,
+.bot-center small {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--cds-ink-secondary);
+}
+.bot-layout {
+  display: grid;
+  grid-template-columns: minmax(144px, 19%) minmax(220px, 1fr) minmax(
+      170px,
+      25%
+    );
+  flex: 1;
+  min-height: 0;
+}
+.bot-layout > nav,
+.bot-layout > main,
+.bot-layout > aside {
+  min-width: 0;
+  overflow: auto;
+  padding: 18px;
+}
+.bot-layout > nav {
+  border-right: 1px solid var(--cds-hairline);
+  background: var(--cds-surface-0);
+}
+.bot-layout > aside {
+  border-left: 1px solid var(--cds-hairline);
+}
+.bot-layout > nav h2 {
+  margin: 16px 0 7px;
+  color: var(--cds-ink-secondary);
+  font-size: 12px;
+}
+.bot-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 0;
+  padding: 9px 7px;
+  text-align: left;
+  background: transparent;
+  color: var(--cds-ink);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.bot-row strong,
+.bot-row small {
+  display: block;
+}
+.bot-row.current,
+.bot-files .current {
+  background: var(--cds-accent-subtle);
+  font-weight: 650;
+  color: var(--cds-accent);
+}
+.bot-layout main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.bot-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bot-files button {
+  border: 1px solid var(--cds-hairline);
+  border-radius: 4px;
+  font: 11px var(--mp-font-mono);
+  padding: 4px 6px;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink-secondary);
+  cursor: pointer;
+}
+.bot-center textarea,
+.bot-modal input,
+.bot-modal select,
+.bot-history select {
+  box-sizing: border-box;
+  width: 100%;
+  background: var(--cds-surface-1);
+  border: 1px solid var(--cds-hairline-strong);
+  border-radius: 6px;
+  color: var(--cds-ink);
+  padding: 8px;
+}
+.bot-center textarea {
+  flex: 1;
+  min-height: 125px;
+  resize: vertical;
+  padding: 12px;
+  font: 13px/1.65 var(--mp-font-mono);
+  tab-size: 2;
+}
+.bot-layout article {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--cds-hairline);
+  overflow-wrap: anywhere;
+}
+.bot-layout article .bot-actions {
+  margin-top: 8px;
+}
+.bot-modal-back {
+  position: fixed;
+  inset: 0;
+  z-index: 99;
+  background: #0006;
+  display: grid;
+  place-items: center;
+}
+.bot-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink);
+  width: min(370px, 90vw);
+  padding: 24px;
+  border: 1px solid var(--cds-hairline);
+  border-radius: 10px;
+}
+.bot-modal label,
+.bot-history label {
+  font-size: 12px;
+  display: grid;
+  gap: 4px;
+}
+.bot-history pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 120px;
+  font: 12px/1.5 var(--mp-font-mono);
+}
+.bot-center [role='alert'] {
+  padding: 8px 18px;
+  color: var(--cds-ink);
+  background: var(--cds-surface-0);
+  overflow-wrap: anywhere;
+}
+
+.bot-row small {
+  font-size: 11px;
+  white-space: nowrap;
+}
+.bot-row > span:last-child {
+  min-width: 0;
+}
+.bot-repo,
+.bot-branch {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bot-branch {
+  margin: 4px 0 6px;
+  color: var(--cds-ink-secondary);
+  font: 11px/16px var(--mp-font-mono);
+}
+.bot-thread-badges {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.bot-thread-badges span {
+  border: 1px solid var(--cds-hairline);
+  border-radius: 5px;
+  padding: 2px 5px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--cds-ink-secondary);
+}
+.bot-center aside progress {
+  width: 60px;
+  height: 4px;
+}

@@ -1,3 +1,4 @@
+import {handleBotWorkspaceRoute} from './bot-workspace-routes.ts';
 /**
  * HTTP route handlers for `/api/v4/*` (SDLC-Studio v4 Master Agent Orchestration).
  */
@@ -161,6 +162,8 @@ export async function handleV4Route(
   }
 
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
+  if (path === '/api/v4/bots' || path.startsWith('/api/v4/bots/'))
+    return handleBotWorkspaceRoute(req, res, url, master, helpers);
   if (
     await master.withWorkspaceSuite(
       url.searchParams.get('suiteSessionId'),
@@ -2145,7 +2148,11 @@ export async function handleV4Route(
   if (method === 'GET' && twinGetMatch) {
     const sessionId = decodeURIComponent(twinGetMatch[1]!);
     const lang = resolveRequestLanguage(req) ?? 'zh-CN';
-    const graph = master.superagent.getTwinGraph(sessionId, lang);
+    const graph = master.superagent.getTwinGraph(
+      sessionId,
+      lang,
+      url.searchParams.get('threadId') ?? undefined,
+    );
     helpers.sendJson(res, 200, {graph});
     return true;
   }

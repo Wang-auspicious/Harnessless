@@ -123,6 +123,10 @@ try {
   async function navigate(label) {
     await wait(`Boolean(${navButton(label)})`);
     await cdp.evaluate(`(${navButton(label)}).click()`);
+    if (label === '工程 Bot') {
+      await wait(`Boolean(${q('[data-testid=bot-chief-chat]')})`);
+      await click('[data-testid=bot-chief-chat]');
+    }
   }
   const composer = q('[data-testid=v4-composer-input]');
   const chip = q('#composer-attachments');

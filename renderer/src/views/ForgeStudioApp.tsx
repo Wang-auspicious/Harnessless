@@ -174,6 +174,11 @@ const RightWorkspacePane = lazy(() =>
     default: m.RightWorkspacePane,
   })),
 );
+const BotWorkspaceCenterView = lazy(() =>
+  import('../components/v4/BotWorkspaceCenterView.tsx').then(m => ({
+    default: m.BotWorkspaceCenterView,
+  })),
+);
 const TwinGraphView = lazy(() =>
   import('../components/v4/TwinGraphView.tsx').then(m => ({
     default: m.TwinGraphView,
@@ -2886,6 +2891,44 @@ export function ForgeStudioApp({
               }}
               onOpenPage={page => handleSelectNav(page)}
               onBackToChat={() => setActiveNav('chat')}
+            />
+          ) : activeNav === 'bots' ? (
+            <BotWorkspaceCenterView
+              language={language}
+              theme={theme}
+              onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
+              onTwin={sid => {
+                setActiveSessionId(sid);
+                void loadSessionDetail(sid);
+                setActiveNav('twin');
+              }}
+              onTerminal={async thread => {
+                const {terminals} = await v4Api.listTerminals();
+                const terminal = terminals.find(
+                  t =>
+                    t.status === 'running' &&
+                    (t.id === thread.terminalId || t.threadId === thread.id),
+                );
+                if (terminal) {
+                  setOpenTabs(prev =>
+                    prev.some(t => t.id === terminal.id)
+                      ? prev
+                      : [
+                          ...prev,
+                          {kind: 'terminal', id: terminal.id, terminal},
+                        ],
+                  );
+                  setActiveNav('chat');
+                  setActiveCenterTabId(terminal.id);
+                  return;
+                }
+                await handleLaunchCliTerminal('shell', {
+                  title: thread.title,
+                  sessionId: thread.sessionId,
+                  threadId: thread.id,
+                  cwd: thread.worktreePath,
+                });
+              }}
             />
           ) : activeNav === 'twin' ? (
             <TwinGraphView

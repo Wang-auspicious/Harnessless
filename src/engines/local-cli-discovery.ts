@@ -19,6 +19,7 @@ import {
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {supportsChiefToolCalling} from '../shared/bot-workspace.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
 import {
   assertBenchmarkLocalModel,
@@ -84,6 +85,7 @@ export interface CliToolTraceItem {
 }
 
 export interface LocalCliInvokeRequest {
+  readonly requirePinnedPi?: true;
   readonly cliId: LocalCliId;
   readonly model?: string;
   readonly systemPrompt?: string;
@@ -91,10 +93,23 @@ export interface LocalCliInvokeRequest {
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly enableTools?: boolean;
+  readonly strictToolFree?: boolean;
   readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
 }
 
+export interface PiTokenUsage {
+  readonly input: number | null;
+  readonly output: number | null;
+  readonly cacheRead: number | null;
+  readonly cacheWrite: number | null;
+  readonly totalTokens: number | null;
+  readonly lastContextTokens: number | null;
+  readonly contextWindow: number | null;
+}
+
 export interface LocalCliInvokeResult {
+  readonly attestedModel?: string;
+  readonly usage?: PiTokenUsage | null;
   readonly ok: boolean;
   readonly cliId: LocalCliId;
   readonly model: string;
@@ -1485,10 +1500,15 @@ function sanitizeAssistantText(raw: string): string {
  * optional thinking trace, and structured tool execution traces.
  */
 export function parsePiJsonlOutput(stdout: string): {
+  readonly usage: PiTokenUsage | null;
   readonly text: string;
   readonly thinking: string;
   readonly toolTraces: readonly CliToolTraceItem[];
 } {
+  const messageUsage: PiTokenUsage[] = [];
+  const turnUsage: PiTokenUsage[] = [];
+  const measured = (v: unknown) =>
+    typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null;
   let streamedText = '';
   let streamedThinking = '';
   let lastFinalAssistantText = '';
@@ -1522,6 +1542,42 @@ export function parsePiJsonlOutput(stdout: string): {
     } else if (evtType === 'message_end' || evtType === 'turn_end') {
       const msg = evt['message'] as Record<string, unknown> | undefined;
       if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
+        const raw = msg.usage;
+        if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+          const u = raw as Record<string, unknown>;
+          const input = measured(u.input),
+            output = measured(u.output),
+            cacheRead = measured(u.cacheRead),
+            cacheWrite = measured(u.cacheWrite);
+          const totalTokens =
+            measured(u.totalTokens) ??
+            (input !== null &&
+            output !== null &&
+            cacheRead !== null &&
+            cacheWrite !== null
+              ? input + output + cacheRead + cacheWrite
+              : null);
+          const model =
+            evt.model && typeof evt.model === 'object'
+              ? (evt.model as Record<string, unknown>)
+              : null;
+          const window =
+            measured(msg.contextWindow) ?? measured(model?.contextWindow);
+          if (
+            [input, output, cacheRead, cacheWrite, totalTokens].some(
+              n => n !== null,
+            )
+          )
+            (evtType === 'message_end' ? messageUsage : turnUsage).push({
+              input,
+              output,
+              cacheRead,
+              cacheWrite,
+              totalTokens,
+              lastContextTokens: totalTokens,
+              contextWindow: window && window > 0 ? window : null,
+            });
+        }
         const parts: string[] = [];
         for (const block of msg['content'] as Array<Record<string, unknown>>) {
           if (block['type'] === 'text' && typeof block['text'] === 'string') {
@@ -1555,8 +1611,29 @@ export function parsePiJsonlOutput(stdout: string): {
     }
   }
 
+  // Pi can report the same assistant message at message_end and turn_end.
+  const usageRows = messageUsage.length ? messageUsage : turnUsage;
+  const latest = usageRows.at(-1);
+  const sum = (
+    key: 'input' | 'output' | 'cacheRead' | 'cacheWrite' | 'totalTokens',
+  ) =>
+    usageRows.every(row => row[key] !== null)
+      ? usageRows.reduce((n, row) => n + row[key]!, 0)
+      : null;
+  const usage: PiTokenUsage | null = latest
+    ? {
+        input: sum('input'),
+        output: sum('output'),
+        cacheRead: sum('cacheRead'),
+        cacheWrite: sum('cacheWrite'),
+        totalTokens: sum('totalTokens'),
+        lastContextTokens: latest.lastContextTokens,
+        contextWindow: latest.contextWindow,
+      }
+    : null;
   const finalRaw = lastFinalAssistantText || streamedText;
   return {
+    usage,
     text: sanitizeAssistantText(finalRaw),
     thinking: streamedThinking.trim(),
     toolTraces: traces,
@@ -1689,8 +1766,10 @@ export function buildInteractivePtySpec(
 export async function invokeLocalCli(
   req: LocalCliInvokeRequest,
 ): Promise<LocalCliInvokeResult> {
-  if (!assertBenchmarkLocalModel(req.cliId, req.model))
-    return invokeLocalCliUnchecked(req);
+  const benchmark = assertBenchmarkLocalModel(req.cliId, req.model);
+  if (!benchmark && !req.requirePinnedPi) return invokeLocalCliUnchecked(req);
+  if (req.cliId !== 'pi' || req.model !== BENCHMARK_PI_MODEL)
+    throw new Error('Pinned Pi provider and model required.');
   let stdout = '';
   const start = Date.now();
   const result = await invokeLocalCliUnchecked(
@@ -1708,9 +1787,9 @@ export async function invokeLocalCli(
     exitCode: null,
     timedOut: false,
   }));
-  const outcome = recordBenchmarkPiResult(stdout, result);
+  const outcome = recordBenchmarkPiResult(stdout, result, benchmark);
   return outcome === 'ok'
-    ? {...result, stderr: ''}
+    ? {...result, attestedModel: BENCHMARK_PI_MODEL, stderr: ''}
     : {
         ...result,
         ok: false,
@@ -1741,11 +1820,28 @@ async function invokeLocalCliUnchecked(
     };
   }
 
+  if (
+    req.strictToolFree &&
+    (!supportsChiefToolCalling(req.cliId) ||
+      (process.platform === 'win32' &&
+        !cli.directNodeEntry &&
+        /\.(cmd|bat)$/i.test(cli.resolvedPath)))
+  )
+    return {
+      ok: false,
+      cliId: req.cliId,
+      model,
+      text: '',
+      stderr: `该版本的 ${req.cliId} 适配器尚未提供禁止原生工具的传输。`,
+      durationMs: 0,
+      exitCode: null,
+      timedOut: false,
+    };
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${req.userPrompt.trim()}`
     : req.userPrompt.trim();
   const timeoutMs = req.timeoutMs ?? (req.enableTools ? 120_000 : 75_000);
-  const cwd = req.cwd || process.cwd();
+  let cwd = req.cwd || process.cwd();
 
   let exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath;
   let args: string[] = [];
@@ -1826,11 +1922,41 @@ async function invokeLocalCliUnchecked(
   } else if (req.cliId === 'gemini') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     if (model) args.push('--model', model);
-    args.push('-p', combinedPrompt);
+    if (req.strictToolFree) {
+      tempDir = mkdtempSync(join(tmpdir(), 'forge-gemini-'));
+      cwd = tempDir;
+      const policy = join(tempDir, 'chief-policy.toml');
+      writeFileSync(
+        policy,
+        '[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 999\n',
+        {mode: 0o600},
+      );
+      args.push(
+        '--admin-policy',
+        policy,
+        '--extensions',
+        'none',
+        '--prompt',
+        'Respond to the instructions on standard input.',
+      );
+      stdinText = combinedPrompt;
+    } else args.push('-p', combinedPrompt);
   } else if (req.cliId === 'claude') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     if (model) args.push('--model', model);
-    args.push('-p', combinedPrompt);
+    if (req.strictToolFree) {
+      tempDir = mkdtempSync(join(tmpdir(), 'forge-claude-'));
+      cwd = tempDir;
+      args.push(
+        '--bare',
+        '--strict-mcp-config',
+        '--disable-slash-commands',
+        '--tools',
+        '',
+        '--print',
+      );
+      stdinText = combinedPrompt;
+    } else args.push('-p', combinedPrompt);
   } else {
     args = [combinedPrompt];
   }
@@ -1856,12 +1982,14 @@ async function invokeLocalCliUnchecked(
       clearTimeout(timer);
 
       let finalText = outputFile ? '' : stdout.trim();
+      let usage: PiTokenUsage | null = null;
       let thinking: string | undefined;
       let toolTraces: readonly CliToolTraceItem[] | undefined;
 
       if (req.cliId === 'pi' && stdout.includes('"type"')) {
         const parsed = parsePiJsonlOutput(stdout);
         finalText = parsed.text;
+        usage = parsed.usage;
         thinking = parsed.thinking || undefined;
         toolTraces =
           parsed.toolTraces.length > 0 ? parsed.toolTraces : undefined;
@@ -1880,6 +2008,7 @@ async function invokeLocalCliUnchecked(
         cliId: req.cliId,
         model,
         text: finalText,
+        usage,
         thinking,
         toolTraces,
         stderr: stderr.trim(),

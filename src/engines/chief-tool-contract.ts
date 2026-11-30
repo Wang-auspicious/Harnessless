@@ -1,0 +1,165 @@
+import {
+  dslArray,
+  dslBoolean,
+  dslChoice,
+  dslIdentifier,
+  dslObject,
+  dslOptional,
+  dslString,
+  type Validated,
+} from '../core/schema-dsl.ts';
+
+const title = dslString(240, 1);
+const goal = dslString(6000, 1);
+const paths = dslArray(dslString(512, 1), 0, 48);
+const mode = dslChoice('auto', 'single_worker', 'multi_agent');
+const status = dslChoice('open', 'blocked', 'in_review', 'done');
+const severity = dslChoice('critical', 'high', 'normal');
+const subtask = dslObject({
+  role: title,
+  botId: dslIdentifier,
+  title,
+  goal,
+  fileScope: paths,
+  readOnly: dslBoolean,
+});
+const option = dslObject({id: dslIdentifier, label: title, tradeoff: goal});
+
+export const chiefToolSchemas = {
+  workspace_list_projects: dslObject({}),
+  workspace_probe_repo: dslObject({
+    repoId: dslIdentifier,
+    focusQuery: dslString(1500),
+  }),
+  thread_spawn: dslObject(
+    {repoId: dslIdentifier, title, goal, mode, targetFiles: dslOptional(paths)},
+    ['targetFiles'],
+  ),
+  thread_list_status: dslObject({}),
+  thread_steer: dslObject(
+    {
+      threadId: dslIdentifier,
+      instruction: goal,
+      action: dslChoice('continue', 'pause', 'rollback', 'switch_mode'),
+      checkpointId: dslOptional(dslIdentifier),
+      mode: dslOptional(mode),
+    },
+    ['checkpointId', 'mode'],
+  ),
+  thread_fanout_subagents: dslObject({
+    threadId: dslIdentifier,
+    subtasks: dslArray(subtask, 2, 4),
+  }),
+  task_upsert: dslObject(
+    {
+      id: dslOptional(dslIdentifier),
+      threadId: dslIdentifier,
+      title,
+      description: goal,
+      status,
+      priority: dslChoice('low', 'medium', 'high', 'urgent'),
+      assigneeBotId: dslIdentifier,
+      fileScope: paths,
+    },
+    ['id'],
+  ),
+  twin_update_checkpoint: dslObject(
+    {
+      threadId: dslIdentifier,
+      nodeId: dslString(160, 1),
+      action: dslChoice('advance', 'fail', 'rollback'),
+      digest: goal,
+      commitSha: dslOptional(dslString(64, 40, /^[0-9a-f]{40,64}$/)),
+      reason: dslOptional(goal),
+    },
+    ['commitSha', 'reason'],
+  ),
+  meeting_convene: dslObject({
+    title,
+    kind: dslChoice(
+      'architecture_review',
+      'req_clarification',
+      'pr_triage',
+      'incident_postmortem',
+      'release_go_nogo',
+    ),
+    threadId: dslIdentifier,
+    participantBotIds: dslArray(dslIdentifier, 2, 5),
+    agenda: goal,
+  }),
+  note_or_adr_write: dslObject({
+    kind: dslChoice('adr', 'ai_spec', 'meeting_minutes'),
+    threadId: dslIdentifier,
+    title,
+    markdown: dslString(32000, 1),
+  }),
+  whiteboard_sync_entity: dslObject(
+    {
+      boardId: dslOptional(dslIdentifier),
+      threadId: dslIdentifier,
+      entityType: dslChoice(
+        'task',
+        'checkpoint',
+        'meeting',
+        'note',
+        'pr',
+        'adr',
+        'spec',
+      ),
+      entityId: dslString(180, 1),
+      title,
+      status: dslString(120, 1),
+    },
+    ['boardId'],
+  ),
+  verify_run_gates: dslObject({
+    threadId: dslIdentifier,
+    gateSuite: dslChoice('fast', 'full', 'ui_probe', 'benchmark'),
+  }),
+  memory_record: dslObject({
+    botId: dslIdentifier,
+    kind: dslChoice(
+      'rule',
+      'decision',
+      'checkpoint',
+      'architecture',
+      'incident',
+    ),
+    title,
+    summary: goal,
+    pinned: dslBoolean,
+  }),
+  human_escalate: dslObject({
+    threadId: dslIdentifier,
+    category: dslChoice(
+      'approvals',
+      'reviews',
+      'ci_tests',
+      'meetings',
+      'escalations',
+    ),
+    severity,
+    title,
+    question: goal,
+    options: dslArray(option, 2, 6),
+    recommendedOptionId: dslIdentifier,
+    reversibility: dslChoice('one_way', 'two_way'),
+  }),
+} as const;
+
+export type ChiefToolName = keyof typeof chiefToolSchemas;
+export type ChiefToolInput<K extends ChiefToolName> = Validated<
+  (typeof chiefToolSchemas)[K]
+>;
+
+export interface ChiefToolContext {
+  readonly sourceSessionId: string;
+  readonly sourcePostId: string;
+  readonly channelId: string;
+  readonly language: 'zh-CN' | 'en';
+  readonly readOnly: boolean;
+  readonly authorizedRepoIds: readonly string[];
+  readonly callId?: string;
+  readonly botId?: string;
+  readonly signal?: AbortSignal;
+}

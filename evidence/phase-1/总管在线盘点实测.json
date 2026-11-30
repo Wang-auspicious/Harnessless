@@ -1,0 +1,32 @@
+{
+  "请求": "请去看看我这边登记的工程。直接告诉我每个工程的名字和当前分支，我要核对清单。",
+  "HTTP状态": 201,
+  "耗时毫秒": 8316,
+  "两个登记名称都在回答中": true,
+  "实际回复": [
+    {
+      "content": "我这边登记的工程共 2 个，核对清单如下：\n\n1. 工程名称：仓单88a498　当前分支：main（repoId: repo-d6a4e7cf）\n2. 工程名称：看板88a498　当前分支：main（repoId: repo-72a3680b）\n\n依据：workspace_list_projects 的实际返回结果。两个工程当前都没有活跃线程、没有已记录决策、也没有已验证任务。\n\n如需要我进一步查看某个工程的文件结构或验收命令，请告诉我具体工程名。",
+      "model_label": "pi · opencode-go/deepseek-v4.1-flash"
+    }
+  ],
+  "模型回执": [
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 3425
+    },
+    {
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 4632
+    }
+  ]
+}

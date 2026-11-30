@@ -132,7 +132,7 @@ function parseFileEdits(
 }
 
 export async function executeScopedBotEdit(input: {
-  readonly gateway: ModelGatewayEngine;
+  readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'>;
   readonly worktrees: IGitWorktreeManager;
   readonly runner: ISandboxProcessRunner;
   readonly worktreesRoot: string;

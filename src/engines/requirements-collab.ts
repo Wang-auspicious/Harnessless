@@ -18,7 +18,6 @@ import {
   isWorkspaceProjectsCommand,
   isWorkspaceProjectQuery,
   parseBotDelegation,
-  parseNaturalBotEdit,
   type BotDelegationRequest,
 } from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
@@ -68,7 +67,11 @@ import {
 } from './historical-workspace-query.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import {quickChatAttachment} from './quick-chat-context.ts';
-import {validFileScope} from './scoped-bot-edit.ts';
+import {
+  ChiefTransportUnavailable,
+  ChiefTurnStopped,
+  type ChiefSupervisor,
+} from './chief-supervisor.ts';
 import {
   describeWorkspaceProjects,
   workspaceProjectAttachments,
@@ -869,6 +872,7 @@ export class RequirementsCollabEngine {
   private readonly gateway: ModelGatewayEngine;
   private readonly dataDir: string;
   private readonly delegate: CoordinatorBot['delegate'];
+  private readonly chief: ChiefSupervisor;
   private readonly publish: (event: V4SseEvent) => void;
   private readonly activePosts = new Map<string, Promise<ChannelPostResult>>();
 
@@ -877,12 +881,14 @@ export class RequirementsCollabEngine {
     readonly gateway: ModelGatewayEngine;
     readonly dataDir: string;
     readonly delegate: CoordinatorBot['delegate'];
+    readonly chief: ChiefSupervisor;
     readonly publish: (event: V4SseEvent) => void;
   }) {
     this.store = options.store;
     this.gateway = options.gateway;
     this.dataDir = options.dataDir;
     this.delegate = options.delegate;
+    this.chief = options.chief;
     this.publish = options.publish;
   }
 
@@ -2559,16 +2565,7 @@ export class RequirementsCollabEngine {
         ? input.quickChatScope
         : undefined;
     const canDelegate = !quickChatScope && !input.parentPostId;
-    const explicit = canDelegate ? parseBotDelegation(trimmed) : null;
-    const natural =
-      canDelegate && !explicit ? parseNaturalBotEdit(input.content) : null;
-    const delegation =
-      explicit ??
-      (natural &&
-      natural !== 'needs-file-scope' &&
-      !validFileScope(natural.paths)
-        ? 'needs-file-scope'
-        : natural);
+    const delegation = canDelegate ? parseBotDelegation(trimmed) : null;
     const createPost = () => {
       if (
         !quickChatScope &&
@@ -2732,7 +2729,7 @@ export class RequirementsCollabEngine {
       readonly trimmed: string;
       readonly benchmarkLocked: boolean;
       readonly quickChatScope?: QuickChatScope;
-      readonly delegation: BotDelegationRequest | 'needs-file-scope' | null;
+      readonly delegation: BotDelegationRequest | null;
       readonly humanPost: CollabPostRecord;
     },
   ): Promise<ChannelPostResult> {
@@ -2751,7 +2748,7 @@ export class RequirementsCollabEngine {
       !quickChatScope &&
       !benchmarkLocked &&
       !input.attachments?.length &&
-      isWorkspaceProjectQuery(trimmed)
+      isWorkspaceProjectsCommand(trimmed)
     ) {
       const command = isWorkspaceProjectsCommand(trimmed);
       const language =
@@ -2792,7 +2789,7 @@ export class RequirementsCollabEngine {
     if (
       delegation &&
       sessionId === BOT_INBOX_SESSION_ID &&
-      (delegation === 'needs-file-scope' || delegation.kind === 'write')
+      delegation.kind === 'write'
     ) {
       const summary = workspaceProjectSummary(
         this.store,
@@ -2806,16 +2803,6 @@ export class RequirementsCollabEngine {
           ? 'Choose the engineering project for this change, then send your request with each repository-relative file path.'
           : '请先选择要修改的工程，再发送原请求，并列出每个文件的仓库相对路径。',
         attachments: workspaceProjectAttachments(summary, humanPost.id),
-      });
-      return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
-    }
-    if (delegation === 'needs-file-scope') {
-      this.postAgentNotice(sessionId, {
-        channelId,
-        modelLabel: 'Bot Dispatch',
-        content: isEn
-          ? 'Which repository-relative files should I create or modify? List their exact paths so I can verify the change in isolation.'
-          : '需要创建或修改哪些文件？请列出准确的仓库相对路径，我会在隔离工作树中验证改动。',
       });
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
@@ -2874,6 +2861,33 @@ export class RequirementsCollabEngine {
     const matchedAgents = agents.filter(a =>
       mentionHandles.includes(a.handle.toLowerCase()),
     );
+
+    const addressedToChief =
+      sessionId === BOT_INBOX_SESSION_ID ||
+      ((session.sessionKind === 'workspace' ||
+        (benchmarkLocked && session.sessionKind === 'benchmark')) &&
+        (matchedAgents.some(agent => agent.handle === 'coordinator') ||
+          (!input.parentPostId &&
+            !matchedAgents.length &&
+            channelId.endsWith('-requirements'))));
+    if (addressedToChief && !quickChatScope && !trimmed.startsWith('/')) {
+      this.enqueueUnread({
+        sessionId,
+        channelId,
+        postId: humanPost.id,
+        targetAgentId: 'chief-supervisor',
+        targetAgentName: isEn ? 'Chief Supervisor' : '工程总管',
+        fromAuthor: humanPost.authorName,
+        summary: trimmed.slice(0, 140),
+      });
+      const spawnedCount = await this.drainUnreadQueue(
+        sessionId,
+        humanPost.id,
+        isEn,
+        input.allowCli,
+      );
+      return {post: humanPost, triggeredCommand: null, spawnedCount};
+    }
 
     const isDeterministicMode =
       !benchmarkLocked &&
@@ -3311,6 +3325,105 @@ export class RequirementsCollabEngine {
     });
   }
 
+  private async deliverChiefReply(
+    session: MasterSession,
+    post: CollabPostRecord,
+    queueId: string,
+    isEn: boolean,
+    allowCli?: boolean,
+  ) {
+    const language = isEn ? 'en' : 'zh-CN';
+    const origin = {
+      channelId: post.channelId,
+      parentPostId: post.parentPostId,
+      authorName: isEn ? 'Chief Supervisor' : '工程总管',
+    };
+    try {
+      if (allowCli === false)
+        throw new ChiefTransportUnavailable('当前请求已关闭本地模型调用。');
+      const reply = await this.chief.respond({session, post, language});
+      this.store.atomic(() => {
+        if (!this.chief.journal.replyId(post.id)) {
+          const answer = this.postAgentNotice(session.id, {
+            ...origin,
+            modelLabel: reply.modelLabel,
+            content: reply.content,
+            attachments: reply.tools.length
+              ? [
+                  {
+                    id: 'chief-receipts-' + post.id,
+                    kind: 'tool_trace',
+                    title: isEn ? 'Chief tool receipts' : '总管工具回执',
+                    traceMode: 'compact',
+                    traceStatus: 'done',
+                    traceSteps: reply.tools.map((note, index) => ({
+                      id: note.callId ?? 'chief-rejected-' + index,
+                      kind: 'tool',
+                      label: note.tool,
+                      detail: note.ok
+                        ? (isEn ? 'Completed · ' : '已执行 · ') +
+                          note.callId?.slice(0, 12)
+                        : note.result,
+                    })),
+                  },
+                ]
+              : [],
+          });
+          this.chief.journal.bindReply(post.id, answer.id);
+        }
+        this.db
+          .prepare(
+            "UPDATE v4_collab_unread_queue SET status='done', processed_at=? WHERE id=?",
+          )
+          .run(nowIso(), queueId);
+      });
+      return 1;
+    } catch (error) {
+      this.store.atomic(() => {
+        if (
+          error instanceof ChiefTransportUnavailable &&
+          !benchmarkModelLocked() &&
+          !post.attachments.length &&
+          isWorkspaceProjectQuery(post.content)
+        ) {
+          const summary = workspaceProjectSummary(
+            this.store,
+            this.dataDir,
+            language,
+          );
+          this.postAgentNotice(session.id, {
+            ...origin,
+            modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+            content: summary.text,
+            attachments: workspaceProjectAttachments(summary, post.id),
+          });
+          this.db
+            .prepare('DELETE FROM v4_collab_unread_queue WHERE id=?')
+            .run(queueId);
+        } else {
+          const reason = error instanceof Error ? error.message : String(error);
+          this.postAgentNotice(session.id, {
+            ...origin,
+            modelLabel: isEn ? 'Model request failed' : '模型调用失败',
+            content: isEn
+              ? 'Chief stopped: ' + reason
+              : '总管已停止。' + reason,
+          });
+          this.db
+            .prepare(
+              'UPDATE v4_collab_unread_queue SET status=?,processed_at=? WHERE id=?',
+            )
+            .run(
+              error instanceof ChiefTurnStopped ? 'done' : 'queued',
+              error instanceof ChiefTurnStopped ? nowIso() : null,
+              queueId,
+            );
+        }
+      });
+      return 0;
+    }
+  }
+
   async drainUnreadQueue(
     sessionId: string,
     sourcePostId?: string,
@@ -3364,7 +3477,7 @@ export class RequirementsCollabEngine {
 
     for (const item of queued) {
       const agent = this.resolveAgent(item.targetAgentId);
-      if (!agent) continue;
+      if (!agent && item.targetAgentId !== 'chief-supervisor') continue;
       const claim = this.db
         .prepare(
           "UPDATE v4_collab_unread_queue SET status = 'processing' WHERE id = ? AND status = 'queued'",
@@ -3372,6 +3485,29 @@ export class RequirementsCollabEngine {
         .run(item.id);
       if (!claim.changes) continue;
 
+      if (item.targetAgentId === 'chief-supervisor') {
+        const source = this.db
+          .prepare(
+            'SELECT * FROM v4_collab_posts WHERE id=? AND channel_id=? AND session_id=?',
+          )
+          .get(item.postId, item.channelId, sessionId);
+        if (source)
+          count += await this.deliverChiefReply(
+            session,
+            this.mapPostRow(source),
+            item.id,
+            isEn,
+            allowCli,
+          );
+        else
+          this.db
+            .prepare(
+              "UPDATE v4_collab_unread_queue SET status='done',processed_at=? WHERE id=?",
+            )
+            .run(nowIso(), item.id);
+        continue;
+      }
+      if (!agent) continue;
       const agentName = isEn
         ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
         : agent.displayName;

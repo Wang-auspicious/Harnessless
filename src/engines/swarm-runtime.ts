@@ -47,9 +47,15 @@ export interface BotThreadResult {
 }
 
 interface BotThreadExecution {
+  readonly sourceSessionId?: string;
+  readonly sourceChannelId?: string;
   readonly sourcePostId: string;
   readonly kind: 'analysis' | 'write';
-  run(thread: SwarmThreadRecord, goal: string): Promise<BotThreadResult>;
+  run(
+    thread: SwarmThreadRecord,
+    goal: string,
+    spec: DispatchSwarmThreadInput,
+  ): Promise<BotThreadResult>;
 }
 
 const MORANDI_CYCLE: readonly MorandiTint[] = [
@@ -782,7 +788,11 @@ export class SwarmRuntime {
         .prepare(
           "SELECT id FROM v4_collab_posts WHERE id = ? AND session_id = ? AND channel_id = ? AND author_kind = 'human'",
         )
-        .get(botExecution.sourcePostId, sessionId, channelId)
+        .get(
+          botExecution.sourcePostId,
+          botExecution.sourceSessionId ?? sessionId,
+          botExecution.sourceChannelId ?? channelId,
+        )
     ) {
       throw new ForgeError(
         'NOT_FOUND',
@@ -934,7 +944,7 @@ export class SwarmRuntime {
       botExecution
         ? this.executeBotThread({
             thread,
-            goal: spec.goal,
+            spec,
             execution: botExecution,
             channelId,
             isEn,
@@ -955,12 +965,12 @@ export class SwarmRuntime {
 
   private async executeBotThread(input: {
     readonly thread: SwarmThreadRecord;
-    readonly goal: string;
+    readonly spec: DispatchSwarmThreadInput;
     readonly execution: BotThreadExecution;
     readonly channelId: string;
     readonly isEn: boolean;
   }): Promise<SwarmThreadRecord> {
-    const {thread, goal, execution, channelId, isEn} = input;
+    const {thread, spec, execution, channelId, isEn} = input;
     const agent = this.gateway
       .listAgents()
       .find(agent => agent.id === thread.activeAgentId && agent.enabled);
@@ -974,7 +984,7 @@ export class SwarmRuntime {
     };
     let result: BotThreadResult;
     try {
-      result = await execution.run(thread, goal);
+      result = await execution.run(thread, spec.goal, spec);
     } catch {
       result = {
         status: 'failed',

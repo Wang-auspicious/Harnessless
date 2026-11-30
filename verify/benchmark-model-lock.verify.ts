@@ -198,17 +198,31 @@ if (input.includes('续问检查') && !input.includes('第一条隔离问题')) 
 const drift = input.includes('错误身份探针');
 const appendix = '长正文'.repeat(14000)+'正文尾标';
 if (input.includes('核对长文') && !input.includes(appendix)) process.exit(15);
+const state = (()=>{try{return JSON.parse(input)}catch{return {}}})();
+const chatText = input.includes('第一条隔离问题') && !state.observations?.length
+  ? JSON.stringify({tool:'workspace_list_projects',args:{}})
+  : JSON.stringify({final:'这是隔离夹具的回复。'});
 const text = input.includes('核对长文') ? JSON.stringify([{path:'README.md',replacements:[{before:'正文尾标',after:'核对通过'}]}])
-  : input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'+appendix}]) : '这是隔离夹具的回复。';
+  : input.includes('空仓实现') ? JSON.stringify([{path:'README.md',content:'# 隔离交付\\n'+appendix}]) : chatText;
 process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assistant', provider: 'opencode-go', model: drift ? 'unexpected-fixture-model' : 'deepseek-v4.1-flash', stopReason: 'stop', content: [{type:'text',text}]}}) + '\\n');
 `,
         {mode: 0o700},
       );
-      if (isWindows)
+      if (isWindows) {
+        const dist = join(
+          bin,
+          'node_modules',
+          '@mariozechner',
+          'pi-coding-agent',
+          'dist',
+        );
+        mkdirSync(dist, {recursive: true});
+        writeFileSync(join(dist, 'cli.js'), readFileSync(shim));
         writeFileSync(
           join(bin, 'pi.cmd'),
           '"node" "%dp0%\\fixture.cjs" %*\r\n',
         );
+      }
       const env = {
         ...process.env,
         APPDATA: appData,
@@ -281,9 +295,63 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
       );
       const first = readReports(runDir)[0]!;
       assert.equal(first['status'], 'passed');
+      assert.deepEqual(
+        (first['chiefReceipts'] as {action: string}[]).map(r => r.action),
+        ['tool', 'final'],
+      );
+      const lockedCalls = readFileSync(
+        join(runDir, String(first['modelEvidence'])),
+        'utf8',
+      )
+        .trim()
+        .split('\n')
+        .map(line => JSON.parse(line));
+      assert.equal(lockedCalls.length, 2);
+      assert.ok(
+        lockedCalls.every(
+          call =>
+            call.chiefSource.postId === first['postId'] &&
+            call.chiefSource.phase === 'decision' &&
+            call.outcome === 'ok' &&
+            call.actualModels[0] === BENCHMARK_PI_MODEL,
+        ),
+      );
+
       assert.match(
         readFileSync(join(runDir, String(first['replyFile'])), 'utf8'),
         /夹具的回复/,
+      );
+      // Verify rejection against the real first-run SQLite journal, without invoking a model.
+      await exec(
+        process.execPath,
+        [
+          '--experimental-strip-types',
+          '--input-type=module',
+          '-e',
+          `
+        import assert from 'node:assert/strict';
+        import {DatabaseSync} from 'node:sqlite';
+        import {readFileSync} from 'node:fs';
+        import {verifyChiefReceipts} from './scripts/benchmark-chief-receipts.mjs';
+        const [dbPath,postId,modelFile]=process.argv.slice(1),db=new DatabaseSync(dbPath,{readOnly:true});
+        const get=id=>db.prepare('SELECT id,session_id AS sessionId,channel_id AS channelId,author_kind AS authorKind,author_id AS authorId,content,model_label AS modelLabel FROM v4_collab_posts WHERE id=?').get(id);
+        const answerId=db.prepare('SELECT reply_id FROM v4_chief_turn_progress WHERE post_id=?').get(postId).reply_id;
+        const posted={post:get(postId),detail:{posts:[get(answerId)]}};
+        const receipts=readFileSync(modelFile,'utf8').trim().split('\\n').map(s=>JSON.parse(s));
+        verifyChiefReceipts(db,posted,receipts,0);
+        assert.throws(()=>verifyChiefReceipts(db,posted,receipts.slice(1),0));
+        assert.throws(()=>verifyChiefReceipts(db,posted,[...receipts,receipts[0]],0));
+        assert.throws(()=>verifyChiefReceipts(db,posted,receipts.map(r=>({...r,chiefSource:{...r.chiefSource,postId:'different'}})),0));
+        assert.throws(()=>verifyChiefReceipts(db,posted,receipts.map(r=>({...r,actualModels:['other-model']})),0));
+        posted.detail.posts[0].content+='tampered';
+        assert.throws(()=>verifyChiefReceipts(db,posted,receipts,0));
+        db.close();
+      `,
+          join(runDir, 'data', 'forgeops.sqlite'),
+          String(first['postId']),
+          join(runDir, String(first['modelEvidence'])),
+        ],
+        {cwd: resolve(import.meta.dirname, '..'), windowsHide: true},
       );
       await invoke('续问检查。', ['--resume', runDir]);
       await assert.rejects(invoke('错误身份探针。', ['--resume', runDir]));

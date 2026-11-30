@@ -7,6 +7,7 @@
  */
 
 import {randomUUID} from 'node:crypto';
+import {nodeExecutable} from '../sandbox/node-host.ts';
 import type {IncomingMessage} from 'node:http';
 import type {Duplex} from 'node:stream';
 import {WebSocketServer, type WebSocket} from 'ws';
@@ -54,6 +55,7 @@ export interface PtyTerminalRecord {
   readonly status: 'running' | 'exited';
   readonly exitCode: number | null;
   readonly pid: number;
+  readonly readOnly?: boolean;
   readonly createdAt: string;
 }
 
@@ -91,10 +93,19 @@ function spawnNativePty(
     cwd: string;
     env: Record<string, string | undefined>;
   },
+  dedicatedThread = false,
 ): NodePtyProcess {
   if (process.platform !== 'win32') {
     return ptyMod.spawn(file, args, baseOpts);
   }
+  // Dedicated threads can close silently. System ConPTY releases its output
+  // worker without requiring one more chunk of output after termination.
+  if (dedicatedThread)
+    return ptyMod.spawn(file, args, {
+      ...baseOpts,
+      useConpty: true,
+      useConptyDll: false,
+    });
   // Orca native-pty-spawn pattern: prefer bundled ConPTY DLL for smooth Windows
   // rendering without WinPTY console flashes, falling back to system ConPTY.
   try {
@@ -155,6 +166,34 @@ export class PtyTerminalHub {
     readonly cols?: number;
     readonly rows?: number;
   }): Promise<PtyTerminalRecord> {
+    return this.openTerminal(input);
+  }
+
+  createThreadTerminal(input: {
+    title: string;
+    cwd: string;
+    sessionId: string;
+    threadId: string;
+  }) {
+    return this.openTerminal({...input, cliId: 'shell'}, undefined, true);
+  }
+
+  /** A benchmark monitor has no interpreter or model behind terminal input. */
+  async createThreadMonitor(input: {
+    title: string;
+    cwd: string;
+    sessionId: string;
+    threadId: string;
+    logPath: string;
+  }) {
+    return this.openTerminal({...input, cliId: 'shell'}, input.logPath, true);
+  }
+
+  private async openTerminal(
+    input: Parameters<PtyTerminalHub['createTerminal']>[0],
+    logPath?: string,
+    dedicatedThread = false,
+  ): Promise<PtyTerminalRecord> {
     const ptyMod = await loadNodePty();
     if (!ptyMod) {
       throw new Error(
@@ -163,10 +202,20 @@ export class PtyTerminalHub {
     }
 
     const id = `pty-${randomUUID().slice(0, 8)}`;
-    const spec = buildInteractivePtySpec(input.cliId, {
-      model: input.model,
-      initialPrompt: input.initialPrompt,
-    });
+    const monitor = `const fs=require('node:fs');const fd=fs.openSync(process.argv[1],'r');
+      const block=Buffer.alloc(8192);let offset=0;function show(){let n;
+        while((n=fs.readSync(fd,block,0,block.length,offset))>0){offset+=n;process.stdout.write(block.subarray(0,n));}}
+      show();setInterval(show,250);`;
+    const spec = logPath
+      ? {
+          file: nodeExecutable(),
+          args: ['-e', monitor, logPath],
+          displayCommand: 'Thread event monitor',
+        }
+      : buildInteractivePtySpec(input.cliId, {
+          model: input.model,
+          initialPrompt: input.initialPrompt,
+        });
     const cwd = input.cwd || process.cwd();
     const cols = Math.max(40, Math.min(300, input.cols ?? 110));
     const rows = Math.max(12, Math.min(120, input.rows ?? 32));
@@ -177,13 +226,19 @@ export class PtyTerminalHub {
       COLORTERM: 'truecolor',
     };
 
-    const proc = spawnNativePty(ptyMod, spec.file, [...spec.args], {
-      name: 'xterm-256color',
-      cols,
-      rows,
-      cwd,
-      env,
-    });
+    const proc = spawnNativePty(
+      ptyMod,
+      spec.file,
+      [...spec.args],
+      {
+        name: 'xterm-256color',
+        cols,
+        rows,
+        cwd,
+        env,
+      },
+      dedicatedThread,
+    );
 
     const record: PtyTerminalRecord = {
       id,
@@ -197,6 +252,7 @@ export class PtyTerminalHub {
       status: 'running',
       exitCode: null,
       pid: proc.pid,
+      ...(logPath ? {readOnly: true} : {}),
       createdAt: new Date().toISOString(),
     };
 
@@ -305,7 +361,11 @@ export class PtyTerminalHub {
             cols?: number;
             rows?: number;
           };
-          if (msg.type === 'input' && typeof msg.data === 'string') {
+          if (
+            !entry.record.readOnly &&
+            msg.type === 'input' &&
+            typeof msg.data === 'string'
+          ) {
             if (entry.record.status === 'running') {
               entry.pty.write(msg.data);
             }

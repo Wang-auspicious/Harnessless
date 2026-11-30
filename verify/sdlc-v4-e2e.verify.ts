@@ -551,7 +551,14 @@ describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
         {},
       );
       assert.equal(execRes.status, 200);
-      assert.equal(execRes.body.plan.status, 'completed');
+      assert.equal(
+        execRes.body.plan.status,
+        'completed',
+        execRes.body.plan.tasks
+          .filter(task => task.status === 'failed')
+          .map(task => task.error || task.outputSummary)
+          .join('\n'),
+      );
       for (const task of execRes.body.plan.tasks) {
         assert.equal(
           task.status,

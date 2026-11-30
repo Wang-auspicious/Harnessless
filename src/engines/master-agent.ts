@@ -1,3 +1,7 @@
+import {ChiefSupervisor} from './chief-supervisor.ts';
+import {createChiefTools, type ChiefTools} from './chief-tools.ts';
+import {HeartbeatWatchdog} from './heartbeat-watchdog.ts';
+import {BotWorkspaceStore} from './bot-workspace.ts';
 import {createWorkspaceTask, inferTaskPaths} from './task-context.ts';
 /**
  * SDLC-Studio v4 Master Agent Orchestration Engine:
@@ -32,6 +36,7 @@ import {
   sep,
 } from 'node:path';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {PtyTerminalHub} from '../server/pty-hub.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
   BOT_INBOX_SESSION_ID,
@@ -128,6 +133,7 @@ import {isFileInsideScope} from '../core/glob-scope.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 
 export interface MasterAgentEngineOptions {
+  readonly getPtyHub?: () => PtyTerminalHub;
   readonly store: ForgeStore;
   readonly worktrees: IGitWorktreeManager;
   readonly runner: ISandboxProcessRunner;
@@ -472,6 +478,28 @@ export class MasterAgentEngine {
   readonly commands: UpstreamCommandHub;
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
+  readonly botWorkspaces: BotWorkspaceStore;
+  private readonly authorizedBenchmarkRepos = new Set<string>();
+  get chiefBenchmarkRepoIds(): ReadonlySet<string> {
+    return this.authorizedBenchmarkRepos;
+  }
+  registerChiefBenchmarkSession(sessionId: string): void {
+    const session = this.store.v4.getSession(sessionId);
+    if (
+      !benchmarkModelLocked() ||
+      session?.sessionKind !== 'benchmark' ||
+      !this.store.getRepository(session.repoId)
+    )
+      throw new ForgeError(
+        'POLICY_DENIED',
+        '基准授权仅适用于锁定实例中已登记的隔离工程。',
+        403,
+      );
+    this.authorizedBenchmarkRepos.add(session.repoId);
+  }
+  readonly chiefTools: ChiefTools;
+  readonly chiefSupervisor: ChiefSupervisor;
+  readonly chiefHeartbeat: HeartbeatWatchdog;
   readonly suiteEngine: WorkspaceSuiteEngine;
   private readonly demoSuites = new Map<
     string,
@@ -536,7 +564,10 @@ export class MasterAgentEngine {
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
+  readonly getChiefPtyHub: () => PtyTerminalHub | undefined;
+
   constructor(options: MasterAgentEngineOptions) {
+    this.getChiefPtyHub = options.getPtyHub ?? (() => undefined);
     this.store = options.store;
     this.worktrees = options.worktrees;
     this.runner = options.runner;
@@ -545,6 +576,22 @@ export class MasterAgentEngine {
     this.adapters = options.adapters;
     this.worktreesRoot = options.worktreesRoot;
     this.dataDir = options.dataDir;
+    this.botWorkspaces = new BotWorkspaceStore(this.dataDir);
+    this.chiefTools = createChiefTools({
+      master: this,
+      store: options.store,
+      runner: options.runner,
+      worktrees: options.worktrees,
+      dataDir: this.dataDir,
+    });
+    this.chiefHeartbeat = new HeartbeatWatchdog(options.store, this);
+
+    this.chiefSupervisor = new ChiefSupervisor(
+      this.store,
+      this.botWorkspaces,
+      this.chiefTools,
+      {benchmarkRepos: this.chiefBenchmarkRepoIds},
+    );
     this.publish = options.publish;
     this.collabBridge = options.collabBridge;
     this.gateway = new ModelGatewayEngine({
@@ -557,6 +604,7 @@ export class MasterAgentEngine {
       gateway: this.gateway,
       dataDir: this.dataDir,
       delegate: input => this.bot.delegate(input),
+      chief: this.chiefSupervisor,
       publish: this.publish,
     });
     this.commands = new UpstreamCommandHub({
@@ -2812,6 +2860,7 @@ export class MasterAgentEngine {
     task: DecomposedTaskNode,
     worktreePath: string,
     priorCompletedFiles: readonly string[],
+    implementedPaths: ReadonlySet<string>,
   ): string {
     const touched: string[] = [];
 
@@ -2866,13 +2915,16 @@ export class MasterAgentEngine {
         touched.push(rel);
       } else if (task.role === 'tester') {
         const importableModules = priorCompletedFiles.filter(
-          f => f.endsWith('.mjs') || f.endsWith('.js'),
+          f =>
+            implementedPaths.has(f) &&
+            (f.endsWith('.mjs') || f.endsWith('.js')),
         );
         const testLines: string[] = [
           "import test from 'node:test';",
           "import assert from 'node:assert/strict';",
           "import {existsSync} from 'node:fs';",
           "import {resolve} from 'node:path';",
+          "import {pathToFileURL} from 'node:url';",
           '',
           `test('${session.title.replace(/'/g, '')} — acceptance boundary verification', async () => {`,
           `  const expectedFiles = ${JSON.stringify(priorCompletedFiles)};`,
@@ -2883,7 +2935,7 @@ export class MasterAgentEngine {
         for (let idx = 0; idx < Math.min(importableModules.length, 4); idx++) {
           const modFile = importableModules[idx]!;
           testLines.push(
-            `  const mod_${idx} = await import(new URL('../${modFile}', import.meta.url).href);`,
+            `  const mod_${idx} = await import(pathToFileURL(resolve(process.cwd(), ${JSON.stringify(modFile)})).href);`,
             `  assert.equal(typeof mod_${idx}.runModule, 'function');`,
             `  const res_${idx} = mod_${idx}.runModule({ probe: true });`,
             `  assert.equal(res_${idx}.ok, true);`,
@@ -3351,6 +3403,16 @@ export class MasterAgentEngine {
                   )
                     .split('\0')
                     .filter(Boolean),
+                  new Set(
+                    tasks
+                      .filter(
+                        done =>
+                          done.status === 'completed' &&
+                          done.role !== 'architect' &&
+                          done.role !== 'tester',
+                      )
+                      .flatMap(done => done.fileScope.map(normalizeRelPath)),
+                  ),
                 )
               : await this.runLiveKernel(
                   session,

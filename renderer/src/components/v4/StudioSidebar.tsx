@@ -26,6 +26,7 @@ import {
 import {sessionStatusDot} from './v4-labels.ts';
 
 export type SidebarNavView =
+  | 'bots'
   | 'chat'
   | 'dashboard'
   | 'twin'
@@ -397,8 +398,9 @@ export function StudioSidebar({
 
           <button
             type="button"
-            className={`cds-side-btn ${activeNav === 'chat' && activeSessionId === BOT_INBOX_SESSION_ID ? 'is-active' : ''}`}
-            onClick={() => onSelectSession(BOT_INBOX_SESSION_ID)}
+            className={`cds-side-btn ${activeNav === 'bots' ? 'is-active' : ''}`}
+            data-testid="sidebar-bot-center"
+            onClick={() => onSelectNav('bots')}
           >
             <CdsIcon name="Sparkle" size="small" />
             <span>{t(language, '工程 Bot', 'Engineering Bot')}</span>

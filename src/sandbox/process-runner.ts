@@ -118,6 +118,9 @@ export function buildScrubbedEnvironment(
   const env: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(process.env)) {
+    // A repository's node --test command starts an independent test runner.
+    // Inheriting the host runner's IPC marker makes Node silently skip every file.
+    if (key.toUpperCase() === 'NODE_TEST_CONTEXT') continue;
     if (typeof value !== 'string') {
       continue;
     }

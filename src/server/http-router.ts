@@ -95,7 +95,7 @@ export class ForgeHttpServer {
   private readonly master?: MasterAgentEngine;
   private readonly worktreesRoot: string;
   private readonly yjsHub: YjsCollabHub;
-  private readonly ptyHub: PtyTerminalHub;
+  readonly ptyHub: PtyTerminalHub;
 
   constructor(deps: {
     readonly store: ForgeStore;

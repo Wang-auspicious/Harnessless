@@ -31,6 +31,7 @@ import type {
 import type {MasterSession} from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
+import {projectChiefTwinGraph} from './chief-thread-tools.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
 
 function basenameShort(p: string): string {
@@ -175,7 +176,17 @@ export class SuperAgentHub {
   getTwinGraph(
     sessionId: string,
     language: 'en' | 'zh-CN' = 'zh-CN',
+    threadId?: string,
   ): TwinWorkflowGraph {
+    if (threadId) {
+      const base = buildSingleExecutorTwinGraph({
+        sessionId,
+        title: '',
+        source: 'project',
+        language,
+      });
+      return projectChiefTwinGraph(this.store, sessionId, base, threadId);
+    }
     const row = this.db
       .prepare('SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?')
       .get(sessionId) as {graph_json: string} | undefined;
@@ -226,6 +237,10 @@ export class SuperAgentHub {
         coordinator?.resolvedModelLabel || 'Single Persistent Worker',
       language,
     });
+    if (project && source === 'project' && !plan) {
+      const projected = projectChiefTwinGraph(this.store, sessionId, graph);
+      if (projected !== graph) return projected;
+    }
     if (row && project) {
       try {
         const saved = JSON.parse(row.graph_json) as TwinWorkflowGraph;

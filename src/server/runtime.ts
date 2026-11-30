@@ -293,6 +293,7 @@ export class ForgeRuntime {
     };
 
     this.master = new MasterAgentEngine({
+      getPtyHub: () => this.httpServer.ptyHub,
       store: this.store,
       worktrees: this.worktrees,
       runner: this.runner,
@@ -352,6 +353,7 @@ export class ForgeRuntime {
     );
     this.continuity.recoverInterruptedState();
     await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
+    this.master.chiefHeartbeat.start();
     if (benchmarkModelLocked()) return;
     this.outboxWorker.start();
 
@@ -421,6 +423,7 @@ export class ForgeRuntime {
   }
 
   private async stopOwnedRuntime(): Promise<void> {
+    await this.master.chiefHeartbeat.stop();
     for (const timer of this.daemonTimers) {
       clearInterval(timer);
     }

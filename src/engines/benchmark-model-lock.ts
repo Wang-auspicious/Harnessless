@@ -1,3 +1,6 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {createHash, randomUUID} from 'node:crypto';
+import {sha256Canonical} from '../core/canonical-json.ts';
 import process from 'node:process';
 import {ForgeError} from '../shared/errors.ts';
 
@@ -41,7 +44,57 @@ type Route =
   | 'interactive-terminal'
   | 'rest';
 
+export interface ChiefModelSource {
+  readonly sessionId: string;
+  readonly postId: string;
+  readonly step: number;
+  readonly phase: 'decision' | 'tool';
+  readonly callId?: string;
+}
+const chiefSource = new AsyncLocalStorage<{
+  source: ChiefModelSource;
+  persist?: (receipt: BenchmarkModelEvidence) => void;
+}>();
+export function withChiefModelSource<T>(
+  source: ChiefModelSource,
+  fn: () => T,
+  persist?: (receipt: BenchmarkModelEvidence) => void,
+): T {
+  return chiefSource.run({source, persist}, fn);
+}
+function decodedDecisionHashes(raw: string) {
+  const text = raw.trim();
+  try {
+    const obj = JSON.parse(
+      text.startsWith('```json\n') && text.endsWith('```')
+        ? text.slice(8, -3)
+        : text,
+    );
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+    if (Object.keys(obj).length === 1 && typeof obj.final === 'string')
+      return {
+        finalTextHash: createHash('sha256').update(obj.final).digest('hex'),
+      };
+    if (
+      typeof obj.tool === 'string' &&
+      obj.args &&
+      typeof obj.args === 'object' &&
+      !Array.isArray(obj.args)
+    )
+      return {toolName: obj.tool, argumentsHash: sha256Canonical(obj.args)};
+  } catch {
+    /* Invalid protocol output is attested by its raw hash only. */
+  }
+  return {};
+}
+
 export interface BenchmarkModelEvidence {
+  readonly receiptId?: string;
+  readonly finalTextHash?: string;
+  readonly toolName?: string;
+  readonly argumentsHash?: string;
+  readonly chiefSource?: ChiefModelSource;
+  readonly outputHash?: string;
   readonly route: Route;
   readonly requestedModel: typeof BENCHMARK_PI_MODEL;
   readonly actualModels: readonly string[];
@@ -140,9 +193,11 @@ export function recordBenchmarkPiResult(
     readonly ok: boolean;
     readonly timedOut: boolean;
     readonly durationMs: number;
+    readonly text?: string;
     readonly stderr?: string;
     readonly exitCode?: number | null;
   },
+  recordEvidence = true,
 ): Outcome {
   const actualModels = new Set<string>();
   let missingIdentity = false;
@@ -229,26 +284,48 @@ export function recordBenchmarkPiResult(
   else if (!result.ok) outcome = 'failed';
   else if (missingIdentity || actualModels.size !== 1 || !completed)
     outcome = 'unattested';
-  evidence.push({
-    route: 'local-cli',
-    requestedModel: BENCHMARK_PI_MODEL,
-    actualModels: [...actualModels],
-    outcome,
-    durationMs: result.durationMs,
-    ...(outcome !== 'ok' && {
-      结束状态: [...stopReasons],
-      回复形态: [...contentTypes],
-      失败原因:
-        failureReason ??
-        (result.timedOut
-          ? '本地调用超时'
-          : result.stderr
-            ? providerFailureCategory(result.stderr)
-            : result.exitCode
-              ? `CLI 退出码 ${result.exitCode}`
-              : '没有已完成的可核验回复'),
-    }),
-  });
+  if (recordEvidence) {
+    const context = chiefSource.getStore();
+    const entry: BenchmarkModelEvidence = {
+      ...(context
+        ? {
+            chiefSource: context.source,
+            receiptId: randomUUID(),
+            ...(context.source.phase === 'decision' &&
+            typeof result.text === 'string'
+              ? decodedDecisionHashes(result.text)
+              : {}),
+            ...(typeof result.text === 'string'
+              ? {
+                  outputHash: createHash('sha256')
+                    .update(result.text)
+                    .digest('hex'),
+                }
+              : {}),
+          }
+        : {}),
+      route: 'local-cli',
+      requestedModel: BENCHMARK_PI_MODEL,
+      actualModels: [...actualModels],
+      outcome,
+      durationMs: result.durationMs,
+      ...(outcome !== 'ok' && {
+        结束状态: [...stopReasons],
+        回复形态: [...contentTypes],
+        失败原因:
+          failureReason ??
+          (result.timedOut
+            ? '本地调用超时'
+            : result.stderr
+              ? providerFailureCategory(result.stderr)
+              : result.exitCode
+                ? `CLI 退出码 ${result.exitCode}`
+                : '没有已完成的可核验回复'),
+      }),
+    };
+    evidence.push(entry);
+    context?.persist?.(entry);
+  }
   return outcome;
 }
 

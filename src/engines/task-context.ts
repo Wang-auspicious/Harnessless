@@ -54,12 +54,20 @@ export function inferTaskPaths(repoPath: string, goal: string): string[] {
     .map(hit => hit.path);
 }
 
-export function registeredTaskProject(store: ForgeStore, sessionId: string) {
+export function registeredTaskProject(
+  store: ForgeStore,
+  sessionId: string,
+  benchmarkRepoIds?: ReadonlySet<string>,
+) {
   const session = store.v4.getSession(sessionId);
   const repo = session && store.getRepository(session.repoId);
   if (
     !session ||
-    session.sessionKind !== 'workspace' ||
+    (session.sessionKind !== 'workspace' &&
+      !(
+        session.sessionKind === 'benchmark' &&
+        benchmarkRepoIds?.has(session.repoId)
+      )) ||
     !repo ||
     repo.hubId !== session.hubId ||
     !isAbsolute(repo.localPath) ||
@@ -75,6 +83,7 @@ export function createWorkspaceTask(
   store: ForgeStore,
   input: TaskInput,
   suggestedPaths: readonly string[] = [],
+  benchmarkRepoIds?: ReadonlySet<string>,
 ) {
   let linkedId = input.linkedEntityId;
   let linkedType: string | null | undefined = input.linkedEntityType;
@@ -147,7 +156,9 @@ export function createWorkspaceTask(
       }
     }
   }
-  const project = sessionId ? registeredTaskProject(store, sessionId) : null;
+  const project = sessionId
+    ? registeredTaskProject(store, sessionId, benchmarkRepoIds)
+    : null;
   const repo = project?.repo;
   const proposedPaths = repo
     ? scope.length

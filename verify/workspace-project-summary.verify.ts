@@ -9,7 +9,7 @@ import type {
   V4SessionDetail,
 } from '../src/shared/v4-types.ts';
 
-test('Home answers the first workspace-wide project query from local records', async () => {
+test('Home answers the first workspace-wide project query from local records', async t => {
   const root = mkdtempSync(join(tmpdir(), 'forgeops-project-summary-'));
   const dataDir = join(root, 'data');
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
@@ -246,10 +246,16 @@ test('Home answers the first workspace-wide project query from local records', a
         prompt === '/projects' ? 'projects' : null,
       );
     }
+    const model = t.mock.method(
+      runtime.master.chiefSupervisor,
+      'askModel',
+      async () => JSON.stringify({final: '可以，请说明验收条目所属的工程。'}),
+    );
     const compound = await postChat(
       '我手上有哪些正在做的项目？然后新增一个验收条目。',
     );
     assert.ok(compound.spawnedCount > 0);
+    assert.equal(model.mock.callCount(), 1);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

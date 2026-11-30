@@ -128,7 +128,7 @@ function getCurrentUiLanguage(): 'en' | 'zh-CN' {
   }
 }
 
-async function v4Fetch<T>(
+export async function v4Fetch<T>(
   path: string,
   options?: {
     readonly method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

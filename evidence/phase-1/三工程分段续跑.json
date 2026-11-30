@@ -1,0 +1,84 @@
+{
+  "sourcePostId": "post-ee3b534a-6",
+  "replyId": "post-67382ce9-f",
+  "model": "deterministic fixture",
+  "modelTurns": 14,
+  "segments": [
+    {
+      "throughStep": 12,
+      "completedTools": 12
+    }
+  ],
+  "toolReceipts": [
+    {
+      "name": "workspace_list_projects",
+      "state": "done",
+      "id": "6c3d20b67f2401f5c15c01300b63b9942861b1d4aff489f09779e54e7001fad6"
+    },
+    {
+      "name": "workspace_probe_repo",
+      "state": "done",
+      "id": "b6b69ae5283d06aa0badf1f6b27dfc6e4054f8d1374ff1ad60796efc1ea765b9"
+    },
+    {
+      "name": "thread_spawn",
+      "state": "done",
+      "id": "dd1dea4b6765558982b019b6df66030791ca39abe236e206be28b3a7fc85cb04"
+    },
+    {
+      "name": "task_upsert",
+      "state": "done",
+      "id": "4b3abc39ca538ba28084b768cee9a46e1df1a1254090bacd8dd1571bf84c4a97"
+    },
+    {
+      "name": "note_or_adr_write",
+      "state": "done",
+      "id": "ae567622f24f4fef79ef349fec618ef3f77ab6a7fbcc79923a3f2ce90eb47eb7"
+    },
+    {
+      "name": "workspace_probe_repo",
+      "state": "done",
+      "id": "4ad48b2a3e4f120d1036791fef198814223b3429f7c63977488e86d00de15f48"
+    },
+    {
+      "name": "thread_spawn",
+      "state": "done",
+      "id": "325112e0c06a660b1a00fa59b4983b33a6222ac9144bff41093f287ad68a21a8"
+    },
+    {
+      "name": "task_upsert",
+      "state": "done",
+      "id": "f8fc5e4573aa879d2a77aff1bcb1924a1d052f4b5bc62116887fb4774db79444"
+    },
+    {
+      "name": "note_or_adr_write",
+      "state": "done",
+      "id": "20a75b6cc69d9a127984a042c3036721325a8bc0f94b9c296e5fc8a27096c03c"
+    },
+    {
+      "name": "workspace_probe_repo",
+      "state": "done",
+      "id": "6946112bc3095149219ea8fd26b1c48e5b5dea17aaf6d885bcaf86ec22334a8f"
+    },
+    {
+      "name": "thread_spawn",
+      "state": "done",
+      "id": "b4d43bab97a7e8912394a6df8d9b87c914ed672e2ab6ef359c83e3bdf27f245a"
+    },
+    {
+      "name": "task_upsert",
+      "state": "done",
+      "id": "cea8336c605a11a0c23521bb262696bee28efe1a5f01b86cab6490c2f637f6dc"
+    },
+    {
+      "name": "note_or_adr_write",
+      "state": "done",
+      "id": "ce25d90d1a8944641d305b72e21443bb75af3d1a3a11ed2bed8d210fb0de027a"
+    }
+  ],
+  "threads": 3,
+  "tasks": 3,
+  "adrs": 3,
+  "restarted": false,
+  "originalFilesUnchanged": true
+}

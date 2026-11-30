@@ -1,0 +1,256 @@
+{
+  "scope": "read-only evaluator preflight; no production changes or model inference",
+  "observedUtc": "2026-11-30T03:03:33.850877+00:00",
+  "evaluatorRevision": "cb23bb5d1739b26b1f060860e4736341d4d42027",
+  "targets": {
+    "vaultstream": {
+      "gold": ".isolated/benchmark-vault/gold/age",
+      "manifestSha": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "actualSha": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
+      "publicSha256": {
+        "01_INITIAL_INTENT.md": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5",
+        "03_PUBLIC_SURFACE_CONTRACT.md": "1333b6d5613d0c624c0106f77bb97fd48a1ee1721fdd445f5d56b9ef121be3e9",
+        "04_DEPENDENCY_AND_ENV_MANIFEST.json": "cd3ae9b6512312c9dfe699b2809577c878ce98466a118ca55a82a3792b39abb3",
+        "05_PUBLIC_SMOKE_CHECK.py": "93f7bf00af8befdcbf9b2a6b364407d5c2c91523b6b7da3418ee43aafa37eb29"
+      },
+      "oracleRelativeToVault": "bundles/vaultstream/评价侧/02_STAKEHOLDER_ORACLE.yaml",
+      "oraclePresent": true,
+      "platform": "Windows 11 x64",
+      "toolchain": {
+        "Go": "1.27",
+        "Node": "24",
+        "包管理": "pnpm 10"
+      },
+      "env": {
+        "CGO_ENABLED": "0",
+        "GOPROXY": "off",
+        "外部服务": "无"
+      },
+      "language": "Go",
+      "allowedDependencies": [
+        "Go 标准库",
+        "golang.org/x/crypto",
+        "golang.org/x/sys",
+        "golang.org/x/term",
+        "filippo.io/edwards25519",
+        "filippo.io/hpke",
+        "filippo.io/nistec"
+      ]
+    },
+    "shortmark": {
+      "gold": ".isolated/benchmark-vault/gold/slash",
+      "manifestSha": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "actualSha": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+      "publicSha256": {
+        "01_INITIAL_INTENT.md": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36",
+        "03_PUBLIC_SURFACE_CONTRACT.md": "6512bcda8aeb4d8ba80f8fb8682bf3a9b0a89ad5fd30383c51bcd6f3e6ab9958",
+        "04_DEPENDENCY_AND_ENV_MANIFEST.json": "b249364205291794b372d30f2cc01f9384db929eb1df6329c9844bfe41c6132c",
+        "05_PUBLIC_SMOKE_CHECK.py": "12cc99efba408c2dfcf8901c9a7d72c0f1c71ffd3a2d196135a82a86c237449a"
+      },
+      "oracleRelativeToVault": "bundles/shortmark/评价侧/02_STAKEHOLDER_ORACLE.yaml",
+      "oraclePresent": true,
+      "platform": "Windows 11 x64",
+      "toolchain": {
+        "Go": "1.27",
+        "Node": "24",
+        "包管理": "pnpm 10"
+      },
+      "env": {
+        "CGO_ENABLED": "0",
+        "GOPROXY": "off",
+        "外部服务": "无"
+      },
+      "language": "Go + React + TypeScript",
+      "allowedDependencies": [
+        "Go 标准库",
+        "modernc.org/sqlite",
+        "React",
+        "React DOM",
+        "Vite",
+        "TypeScript",
+        "二维码与图表基础库"
+      ]
+    },
+    "graphlens": {
+      "gold": ".isolated/benchmark-vault/gold/jsoncrack",
+      "manifestSha": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+      "actualSha": "a46d0d0adb098e12e577a083e87ead7f61f90098",
+      "publicSha256": {
+        "01_INITIAL_INTENT.md": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+        "03_PUBLIC_SURFACE_CONTRACT.md": "b6463c4817d26a4e3fa6f5943bcfa84fbb65cbcfee03f48c5cf2f4769b19b3a9",
+        "04_DEPENDENCY_AND_ENV_MANIFEST.json": "75dac4939e59d6a45e2de4eb1a7b24f345b76e04673005c9bcbec29ffd980c31",
+        "05_PUBLIC_SMOKE_CHECK.mjs": "887993045ff01323f847e2a6d1554ba47f0cd98f64b5a907f34f0e6c2fce96b7"
+      },
+      "oracleRelativeToVault": "bundles/graphlens/评价侧/02_STAKEHOLDER_ORACLE.yaml",
+      "oraclePresent": true,
+      "platform": "Windows 11 x64",
+      "toolchain": {
+        "Go": "1.27",
+        "Node": "24",
+        "包管理": "pnpm 10"
+      },
+      "env": {
+        "CGO_ENABLED": "0",
+        "GOPROXY": "off",
+        "外部服务": "无"
+      },
+      "language": "TypeScript + React",
+      "allowedDependencies": [
+        "React",
+        "React DOM",
+        "Vite",
+        "TypeScript",
+        "基础格式解析库",
+        "画布布局和编辑器原语",
+        "基础 SVG/PNG 导出库"
+      ]
+    }
+  },
+  "cctv": {
+    "head": "b88c4b206254ac543df240097e0f1fcc6a664821",
+    "position": ".isolated/benchmark-vault/gold/cctv",
+    "declaredVectors": 147
+  },
+  "host": {
+    "os": "Windows, x64",
+    "go": "go version go1.27.0 windows/amd64",
+    "node": "v24.13.1",
+    "git": "git version 2.45.1.windows.1",
+    "pnpm": "10.31.0",
+    "pi": "1.5.0",
+    "codexSandboxWrapper": "0.153.4 (no model call)",
+    "dockerClient": {
+      "exit": 0,
+      "output": "Docker version 29.8.2, build 7fc2dff"
+    },
+    "dockerDesktopServer": {
+      "exit": 1,
+      "output": "failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified."
+    },
+    "dockerDefaultServer": {
+      "exit": 1,
+      "output": "failed to connect to the docker API at npipe:////./pipe/docker_engine; check if the path is correct and if the daemon is running: open //./pipe/docker_engine: The system cannot find the file specified."
+    },
+    "wslVersion": "WSL 版本: 2.6.3.0",
+    "wslDistributions": {
+      "exit": 0,
+      "output": ""
+    },
+    "wslCanStartSystem": {
+      "exit": 4294967295,
+      "output": "适用于 Linux 的 Windows 子系统没有已安装的分发。\r\n可通过安装包含以下说明的分发来解决此问题：\r\n\r\n使用“wsl.exe --list --online' ”列出可用的分发\r\n和 “wsl.exe --install <Distro>” 进行安装。"
+    }
+  },
+  "controls": {
+    "officialPiReadWithNodePermissions": {
+      "graphlens": {
+        "exit": 0,
+        "piReadToolMatch": true,
+        "publicTextSha256": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+        "vaultOpen": false,
+        "deniedCode": "ERR_ACCESS_DENIED",
+        "sentinelDenied": true,
+        "child": {
+          "allowed": false,
+          "code": "ERR_ACCESS_DENIED"
+        }
+      },
+      "shortmark": {
+        "exit": 0,
+        "piReadToolMatch": true,
+        "publicTextSha256": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36",
+        "vaultOpen": false,
+        "deniedCode": "ERR_ACCESS_DENIED",
+        "sentinelDenied": true,
+        "child": {
+          "allowed": false,
+          "code": "ERR_ACCESS_DENIED"
+        }
+      },
+      "vaultstream": {
+        "exit": 0,
+        "piReadToolMatch": true,
+        "publicTextSha256": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5",
+        "vaultOpen": false,
+        "deniedCode": "ERR_ACCESS_DENIED",
+        "sentinelDenied": true,
+        "child": {
+          "allowed": false,
+          "code": "ERR_ACCESS_DENIED"
+        }
+      }
+    },
+    "nativeUnrestrictedHost": {
+      "exit": 0,
+      "piReadToolMatch": true,
+      "publicTextSha256": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+      "vaultOpen": true,
+      "deniedCode": null,
+      "child": {
+        "allowed": true,
+        "code": null
+      }
+    },
+    "windowsRestrictedToken": {
+      "base": {
+        "public": "allowed",
+        "oracle": "allowed",
+        "gold": "allowed",
+        "write": "EPERM",
+        "childExit": 0,
+        "child": {
+          "public": "allowed",
+          "oracle": "allowed",
+          "gold": "allowed",
+          "write": "EPERM"
+        }
+      },
+      "named": {
+        "public": "allowed",
+        "oracle": "allowed",
+        "gold": "allowed",
+        "write": "allowed",
+        "childExit": 0,
+        "child": {
+          "public": "allowed",
+          "oracle": "allowed",
+          "gold": "allowed",
+          "write": "allowed"
+        }
+      }
+    },
+    "sensitiveTestMethod": "Real Oracle and Gold probes opened and closed file handles without reading bytes. Pi private read used a separate non-secret marker. Credential paths were never inspected."
+  },
+  "fairness": {
+    "A0": "one bare official Pi CLI, zero harness orchestration, no secondary agents",
+    "cli": "pi 1.5.0",
+    "provider": "opencode-go",
+    "model": "deepseek-v4.1-flash",
+    "catalogCheck": true,
+    "disableExtensions": true,
+    "disableMcp": true,
+    "disableSkills": true,
+    "disablePromptTemplates": true,
+    "freshSession": true,
+    "thinking": "low (proposed matched coding setting, not a temperature)",
+    "temperature": "No numeric temperature specified in the blueprint/public manifests or Pi CLI args. Freeze/attest one effective setting across groups before reporting comparative scores.",
+    "publicInputs": "only four hashed public files per target; Stage 1 oracle via identical Q/A rules; B changes only at B boundary",
+    "productTimeoutDefaultsPerInvocationSeconds": {
+      "model": 300,
+      "verify": 120
+    },
+    "wholeRunWallClockCap": "not set by blueprint",
+    "wholeRunTokenCap": "not set by blueprint",
+    "pricing": "future billed price not measured; no inferred provider tariff",
+    "preflightModelCalls": 0,
+    "preflightInferenceTokens": 0,
+    "preflightInferenceCost": 0,
+    "samplingRecommendation": "pre-register total wall-clock and token ceilings, per-call deadline, retry allowance and seed policy equally for A0/A1/A2; record every tool and model receipt separately"
+  },
+  "verdict": {
+    "A0": "NOT_STARTED",
+    "allGroupsComparable": false,
+    "reason": "No tested environment both prevented Oracle/Gold reads by the tool process and its children AND let the agent compile/test. Docker daemon stopped; WSL has no distro. Host permits external reads; Node-only profile blocks child process; Windows restricted token tested here permits evaluator file handles.",
+    "grading": "No G1–G10, ForgeBenchIndex, token efficiency or baseline performance inferred."
+  }
+}
