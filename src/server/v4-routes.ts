@@ -1576,6 +1576,7 @@ export async function handleV4Route(
     const blockId = decodeURIComponent(docBlockMatch[2]!);
     const body = asRecord(await helpers.readJsonBody(req));
     const doc = master.collab.updateDocBlock(sessionId, blockId, {
+      alreadyShared: body.alreadyShared === true,
       markdown: optString(body, 'markdown', '', 40_000),
       title: optString(body, 'title', '', 200) || undefined,
       authorName: optString(body, 'authorName', '', 80) || undefined,

@@ -868,7 +868,11 @@ export const v4Api = {
   updateCollabDocBlock: (
     sessionId: string,
     blockId: string,
-    body: {readonly markdown: string; readonly title?: string},
+    body: {
+      readonly markdown: string;
+      readonly title?: string;
+      readonly alreadyShared?: boolean;
+    },
   ): Promise<{
     readonly doc: CollabDocSnapshot;
     readonly detail: V4SessionDetail;

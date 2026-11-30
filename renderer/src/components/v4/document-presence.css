@@ -1,0 +1,42 @@
+.doc-live-caret {
+  position: relative;
+  display: inline;
+  border-left: 2px solid transparent;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+}
+.doc-live-caret-label {
+  position: absolute;
+  bottom: 100%;
+  left: -2px;
+  padding: 2px 5px;
+  border-radius: 4px 4px 4px 0;
+  color: white;
+  background: var(--participant-color);
+  font: 600 11px/1.4 system-ui;
+  white-space: nowrap;
+  z-index: 1;
+}
+.doc-live-caret::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -2px;
+  width: 2px;
+  background: var(--participant-color);
+  animation: doc-caret-pulse 1.25s ease-in-out infinite;
+}
+@keyframes doc-caret-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .doc-live-caret::after {
+    animation: none;
+  }
+}
+.sd-doc-participant-name {
+  display: grid;
+  gap: 0.35rem;
+}

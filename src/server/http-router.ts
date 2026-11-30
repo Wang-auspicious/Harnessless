@@ -1,10 +1,11 @@
 /**
- * Authenticated Loopback HTTP & Multiplexed SSE Control Server (`127.0.0.1:0`).
+ * Authenticated loopback HTTP and multiplexed SSE server.
  * Protects all endpoints with a CSPRNG Bearer token and never blocks on
  * long-running agent execution.
  */
 
-import {randomBytes, timingSafeEqual} from 'node:crypto';
+import {randomBytes, randomInt, timingSafeEqual} from 'node:crypto';
+import {once} from 'node:events';
 import {
   createServer,
   type IncomingMessage,
@@ -131,7 +132,17 @@ export class ForgeHttpServer {
     this.missions = deps.missions;
     this.master = deps.master;
     this.worktreesRoot = deps.worktreesRoot;
-    this.yjsHub = new YjsCollabHub(deps.store.db);
+    const collab = this.master?.collab;
+    this.yjsHub = new YjsCollabHub(
+      deps.store.db,
+      collab ? id => collab.getCollabDoc(id) : undefined,
+    );
+    if (collab) {
+      collab.reflectDocumentChange = (session, block, markdown) =>
+        this.yjsHub.prepareChange(session, block)(markdown);
+      collab.startDocumentEdit = (...args) =>
+        this.yjsHub.beginAgentEdit(...args);
+    }
     this.ptyHub = new PtyTerminalHub();
   }
 
@@ -177,18 +188,32 @@ export class ForgeHttpServer {
         return;
       }
       const roomKey = decodeURIComponent(yjsMatch![1]!);
-      this.yjsHub.handleUpgrade(req, socket, head, roomKey);
+      try {
+        this.yjsHub.handleUpgrade(req, socket, head, roomKey);
+      } catch {
+        socket.destroy();
+      }
     });
-    await new Promise<void>((resolve, reject) => {
-      this.server!.once('error', reject);
-      this.server!.listen(0, '127.0.0.1', () => {
-        const addr = this.server!.address();
-        if (addr && typeof addr === 'object') {
-          this.port = addr.port;
-        }
-        resolve();
-      });
-    });
+    // A system-assigned port can belong to Fetch's restricted list when a
+    // machine's dynamic port range was customized. The UI uses private ports.
+    for (let attempt = 0; ; attempt++) {
+      const port = randomInt(49152, 65536);
+      try {
+        const listening = once(this.server, 'listening');
+        this.server.listen(port, '127.0.0.1');
+        await listening;
+        this.port = port;
+        break;
+      } catch (error) {
+        if (
+          attempt >= 11 ||
+          !['EADDRINUSE', 'EACCES'].includes(
+            (error as NodeJS.ErrnoException).code || '',
+          )
+        )
+          throw error;
+      }
+    }
 
     this.heartbeatTimer = setInterval(() => {
       for (const client of this.sseClients) {

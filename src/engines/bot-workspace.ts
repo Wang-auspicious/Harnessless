@@ -12,6 +12,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {basename, join} from 'node:path';
+import process from 'node:process';
 import {
   BOT_DOCUMENTS,
   supportsChiefToolCalling,
@@ -169,6 +170,27 @@ function atomic(path: string, content: string) {
     rmSync(temp, {force: true});
   }
 }
+
+function publishBotDirectory(staging: string, destination: string) {
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(staging, destination);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        process.platform !== 'win32' ||
+        attempt >= 3 ||
+        (code !== 'EPERM' && code !== 'EBUSY') ||
+        existsSync(destination)
+      )
+        throw error;
+      // A Windows directory handle without FILE_SHARE_DELETE can briefly delay atomic publication.
+      Atomics.wait(pause, 0, 0, 10 * (attempt + 1));
+    }
+  }
+}
 function revision(content: string) {
   return createHash('sha256').update(content).digest('hex');
 }
@@ -290,9 +312,14 @@ export class BotWorkspaceStore {
         join(temp, 'bot.manifest.json'),
         JSON.stringify(m, null, 2) + '\n',
       );
-      renameSync(temp, target);
+      publishBotDirectory(temp, target);
     } finally {
-      rmSync(temp, {force: true, recursive: true});
+      rmSync(temp, {
+        force: true,
+        recursive: true,
+        maxRetries: 3,
+        retryDelay: 10,
+      });
     }
     return m;
   }

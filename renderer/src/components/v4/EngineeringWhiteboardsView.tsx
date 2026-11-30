@@ -1,3 +1,4 @@
+import {lazy, Suspense} from 'react';
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {TwinWorkflowGraph} from '../../../../src/shared/twin-checkpoint-types.ts';
@@ -120,6 +121,8 @@ const QUICK_CARDS: readonly EntitySource[] = [
   },
 ];
 
+const FrameworkCanvas = lazy(() => import('./FrameworkCanvas.tsx'));
+
 export function EngineeringWhiteboardsView({
   language,
   theme,
@@ -132,6 +135,7 @@ export function EngineeringWhiteboardsView({
   const [boards, setBoards] = useState<WhiteboardRecord[]>([]);
   const boardsRef = useRef<WhiteboardRecord[]>([]);
   const saves = getWhiteboardSaves();
+  const [native, setNative] = useState(true);
   const [activeBoardId, setActiveBoardId] = useState<string | null>(
     boardId ?? null,
   );
@@ -473,6 +477,16 @@ export function EngineeringWhiteboardsView({
                 </button>
               </div>
             )}
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              data-testid="board-view-toggle"
+              onClick={() => setNative(!native)}
+            >
+              {native
+                ? t(language, '查看关联事项', 'Linked records')
+                : t(language, '打开手绘画布', 'Open drawing')}
+            </button>
             <div className="wb-collaborators">
               {activeBoard.collaborators.map((brand, index) => (
                 <AgentBrandIcon
@@ -515,19 +529,39 @@ export function EngineeringWhiteboardsView({
       )}
 
       {activeBoard ? (
-        <EngineeringWhiteboardCanvas
-          key={activeBoard.id}
-          board={activeBoard}
-          entities={syncedEntities}
-          onOpenEntity={
-            onOpenEntity &&
-            ((page, id) => onOpenEntity(activeBoard.id, page, id))
-          }
-          groups={groups}
-          language={language}
-          theme={theme}
-          onChange={change => changeBoard(activeBoard.id, change)}
-        />
+        native ? (
+          <Suspense
+            fallback={
+              <p role="status">
+                {t(language, '正在打开画布…', 'Opening canvas…')}
+              </p>
+            }
+          >
+            <FrameworkCanvas
+              key={activeBoard.id}
+              board={{...activeBoard, embeddedEntities: syncedEntities}}
+              theme={theme}
+              language={language}
+              onSave={json =>
+                changeBoard(activeBoard.id, () => ({excalidrawJson: json}))
+              }
+            />
+          </Suspense>
+        ) : (
+          <EngineeringWhiteboardCanvas
+            key={activeBoard.id}
+            board={activeBoard}
+            entities={syncedEntities}
+            onOpenEntity={
+              onOpenEntity &&
+              ((page, id) => onOpenEntity(activeBoard.id, page, id))
+            }
+            groups={groups}
+            language={language}
+            theme={theme}
+            onChange={change => changeBoard(activeBoard.id, change)}
+          />
+        )
       ) : (
         <>
           <div className="suite-subbar wb-library-bar">

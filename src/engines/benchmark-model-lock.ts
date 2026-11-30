@@ -125,9 +125,13 @@ export interface BenchmarkModelEvidence {
 
 const evidence: BenchmarkModelEvidence[] = [];
 
+const pinnedInvocations = new AsyncLocalStorage<true>();
+export function withPinnedBenchmarkModel<T>(invoke: () => T): T {
+  return pinnedInvocations.run(true, invoke);
+}
 export function benchmarkModelLocked(): boolean {
   const flag = process.env[BENCHMARK_MODEL_LOCK_ENV];
-  if (flag === undefined) return false;
+  if (flag === undefined) return pinnedInvocations.getStore() === true;
   if (flag === BENCHMARK_MODEL_LOCK_VALUE) return true;
   throw new ForgeError(
     'VALIDATION_ERROR',

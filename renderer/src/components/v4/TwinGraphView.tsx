@@ -1,3 +1,4 @@
+import {lazy, Suspense} from 'react';
 import '@xyflow/react/dist/style.css';
 import {TwinGraphCanvas} from './TwinGraphCanvas.tsx';
 import type {Orientation} from './twinGraphLayout.ts';
@@ -66,6 +67,8 @@ function statusPillClass(status: TwinCheckpointNode['status']): string {
   }
 }
 
+const FrameworkCanvas = lazy(() => import('./FrameworkCanvas.tsx'));
+
 export function TwinGraphView({
   graph,
   plan = null,
@@ -79,6 +82,7 @@ export function TwinGraphView({
 }: TwinGraphViewProps): ReactElement {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [rollbackReason, setRollbackReason] = useState('');
+  const [sketch, setSketch] = useState(false);
   const [orientation, setOrientation] = useState<Orientation>('vertical');
   const [showGhosts, setShowGhosts] = useState(true);
   const [reading, setReading] = useState(true);
@@ -223,6 +227,17 @@ export function TwinGraphView({
           <button
             type="button"
             className="cds-btn is-sm"
+            data-testid="twin-framework-toggle"
+            aria-pressed={sketch}
+            onClick={() => setSketch(!sketch)}
+          >
+            {sketch
+              ? t(language, '运行图', 'Live graph')
+              : t(language, '手绘框架图', 'Framework drawing')}
+          </button>
+          <button
+            type="button"
+            className="cds-btn is-sm"
             onClick={() =>
               setOrientation(o =>
                 o === 'horizontal' ? 'vertical' : 'horizontal',
@@ -352,19 +367,39 @@ export function TwinGraphView({
       </div>
       {/* Interactive DAG canvas and docked inspector */}
       <div className="twg-canvas-shell">
-        <TwinGraphCanvas
-          graph={graph}
-          reading={reading}
-          onReadingChange={setReading}
-          plan={plan}
-          orientation={orientation}
-          showGhosts={showGhosts}
-          selectedId={effectiveSelectedId}
-          theme={theme}
-          language={language}
-          onToggle={onTogglePhase}
-          onSelect={goTo}
-        />
+        {sketch ? (
+          <Suspense
+            fallback={
+              <p role="status">
+                {t(language, '正在打开框架图…', 'Opening diagram…')}
+              </p>
+            }
+          >
+            <FrameworkCanvas
+              graph={graph}
+              plan={plan ?? null}
+              orientation={orientation}
+              ghosts={showGhosts}
+              language={language}
+              theme={theme}
+              onSelect={goTo}
+            />
+          </Suspense>
+        ) : (
+          <TwinGraphCanvas
+            graph={graph}
+            reading={reading}
+            onReadingChange={setReading}
+            plan={plan}
+            orientation={orientation}
+            showGhosts={showGhosts}
+            selectedId={effectiveSelectedId}
+            theme={theme}
+            language={language}
+            onToggle={onTogglePhase}
+            onSelect={goTo}
+          />
+        )}
 
         {inspectorOpen && selectedNode ? (
           <aside

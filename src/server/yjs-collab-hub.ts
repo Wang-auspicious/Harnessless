@@ -1,3 +1,6 @@
+import {randomBytes} from 'node:crypto';
+import {locateSection, markdownNodes, seedDocument} from './doc-agent-edit.ts';
+import {ForgeError} from '../shared/errors.ts';
 /**
  * Real-Time Yjs CRDT WebSocket Collaboration Hub (`ws` + `yjs` + SQLite).
  * Enables local multi-pane/multi-user AND external cloud relay synchronization
@@ -10,18 +13,19 @@ import type {DatabaseSync} from 'node:sqlite';
 import {WebSocket, WebSocketServer} from 'ws';
 import * as Y from 'yjs';
 
-export interface YjsPeerPresence {
-  readonly clientId: string;
-  readonly name: string;
-  readonly color: string;
-  readonly section?: string;
-}
+import {
+  parsePeerPresence,
+  type YjsPeerPresence,
+} from '../shared/doc-presence.ts';
+export type {YjsPeerPresence} from '../shared/doc-presence.ts';
 
 interface RoomState {
   readonly roomKey: string;
   readonly ydoc: Y.Doc;
   readonly clients: Set<WebSocket>;
   readonly peers: Map<WebSocket, YjsPeerPresence>;
+  readonly agents: Map<number, YjsPeerPresence>;
+  readonly agentTimers: Map<number, NodeJS.Timeout>;
   persistTimer: NodeJS.Timeout | null;
   dirty: boolean;
 }
@@ -35,12 +39,37 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+function participantColor(room: RoomState, requested: string): string {
+  const inUse = new Set(
+    [...room.peers.values(), ...room.agents.values()].map(p =>
+      p.color.toLowerCase(),
+    ),
+  );
+  return (
+    [
+      requested,
+      '#155bc0',
+      '#a93263',
+      '#08785c',
+      '#935b0c',
+      '#664abb',
+      '#006d77',
+      '#8f4024',
+      '#3f6584',
+    ].find(c => !inUse.has(c.toLowerCase())) ?? requested
+  );
+}
+
 export class YjsCollabHub {
   private readonly db: DatabaseSync;
   private readonly wss: WebSocketServer;
   private readonly rooms = new Map<string, RoomState>();
 
-  constructor(db: DatabaseSync) {
+  constructor(
+    db: DatabaseSync,
+    privateSnapshot?: (room: string) => Parameters<typeof seedDocument>[1],
+  ) {
+    this.snapshot = privateSnapshot;
     this.db = db;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS v4_yjs_docs (
@@ -51,6 +80,10 @@ export class YjsCollabHub {
     `);
     this.wss = new WebSocketServer({noServer: true});
   }
+
+  private readonly snapshot?: (
+    room: string,
+  ) => Parameters<typeof seedDocument>[1];
 
   private getOrCreateRoom(roomKey: string): RoomState {
     const existing = this.rooms.get(roomKey);
@@ -82,9 +115,15 @@ export class YjsCollabHub {
       ydoc,
       clients: new Set<WebSocket>(),
       peers: new Map<WebSocket, YjsPeerPresence>(),
+      agents: new Map(),
+      agentTimers: new Map(),
       persistTimer: null,
       dirty: false,
     };
+    if (this.snapshot && !Y.decodeStateVector(Y.encodeStateVector(ydoc)).size) {
+      seedDocument(ydoc, this.snapshot(roomKey));
+      this.schedulePersist(state);
+    }
     this.rooms.set(roomKey, state);
     return state;
   }
@@ -97,7 +136,6 @@ export class YjsCollabHub {
     if (!room.dirty) {
       return;
     }
-    room.dirty = false;
     try {
       const encoded = Buffer.from(Y.encodeStateAsUpdate(room.ydoc)).toString(
         'base64',
@@ -111,6 +149,7 @@ export class YjsCollabHub {
              updated_at = excluded.updated_at`,
         )
         .run(room.roomKey, encoded, nowIso());
+      room.dirty = false;
     } catch {
       // Non-fatal if DB already closed during shutdown.
     }
@@ -130,13 +169,107 @@ export class YjsCollabHub {
   private broadcastPeers(room: RoomState): void {
     const payload = JSON.stringify({
       type: 'peers',
-      peers: Array.from(room.peers.values()),
+      peers: [...room.peers.values(), ...room.agents.values()],
     });
     for (const client of room.clients) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(payload);
       }
     }
+  }
+
+  beginAgentEdit(
+    sessionId: string,
+    blockId: string,
+    name: string,
+    color: string,
+    quote?: string,
+  ) {
+    const room = this.getOrCreateRoom(sessionId);
+    const section = locateSection(room.ydoc, blockId);
+    const id = randomBytes(4).readUInt32BE();
+    const plainText = (line: Y.XmlText): string =>
+      line
+        .toDelta()
+        .map((op: {insert: unknown}) =>
+          typeof op.insert === 'string' ? op.insert : '\uFFFC',
+        )
+        .join('');
+    const text =
+      section?.lines.find(line => quote && plainText(line).includes(quote)) ??
+      section?.lines[0];
+    if (text) {
+      const match = quote ? plainText(text).indexOf(quote) : -1;
+      const at = Math.max(0, match);
+      const anchor = Y.relativePositionToJSON(
+        Y.createRelativePositionFromTypeIndex(text, at),
+      );
+      const head = Y.relativePositionToJSON(
+        Y.createRelativePositionFromTypeIndex(
+          text,
+          at + (quote && match >= 0 ? quote.length : 0),
+        ),
+      );
+      room.agents.set(id, {
+        clientId: 'agent-' + id,
+        name: name + ' · 处理批注',
+        color: participantColor(
+          room,
+          /^#[\da-f]{6}$/i.test(color) ? color : '#08785c',
+        ),
+        section: blockId,
+        selection: {id, clock: 1, cursor: {anchor, head}},
+      });
+      this.broadcastPeers(room);
+      const refresh = setInterval(() => {
+        const peer = room.agents.get(id);
+        if (!peer?.selection) return;
+        room.agents.set(id, {
+          ...peer,
+          selection: {...peer.selection, clock: peer.selection.clock + 1},
+        });
+        this.broadcastPeers(room);
+      }, 12_000);
+      refresh.unref();
+      room.agentTimers.set(id, refresh);
+    }
+    return {
+      apply: this.prepareChange(sessionId, blockId),
+      finish: () => {
+        clearInterval(room.agentTimers.get(id));
+        room.agentTimers.delete(id);
+        if (room.agents.delete(id)) this.broadcastPeers(room);
+      },
+    };
+  }
+
+  prepareChange(sessionId: string, blockId: string) {
+    const room = this.getOrCreateRoom(sessionId);
+    const section = locateSection(room.ydoc, blockId);
+    return (markdown: string) => {
+      const current = locateSection(room.ydoc, blockId);
+      if (!current && !section) return;
+      if (!current || !section || current.signature !== section.signature)
+        throw new ForgeError(
+          'CONFLICT',
+          '此段在 Agent 处理期间已被编辑，原文已保留。',
+          409,
+        );
+      const vector = Y.encodeStateVector(room.ydoc);
+      const nodes = markdownNodes(markdown);
+      room.ydoc.transact(() => {
+        if (current.count)
+          current.fragment.delete(current.start, current.count);
+        current.fragment.insert(current.start, nodes);
+      });
+      const updateB64 = Buffer.from(
+        Y.encodeStateAsUpdate(room.ydoc, vector),
+      ).toString('base64');
+      for (const client of room.clients)
+        if (client.readyState === WebSocket.OPEN)
+          client.send(JSON.stringify({type: 'yjs-update', updateB64}));
+      this.schedulePersist(room);
+    };
   }
 
   getPeerCount(roomKey: string): number {
@@ -171,8 +304,12 @@ export class YjsCollabHub {
         ws.send(
           JSON.stringify({
             type: 'sync-state',
+            seedOwner: room.clients.values().next().value === ws,
+            vector: Buffer.from(Y.encodeStateVector(room.ydoc)).toString(
+              'base64',
+            ),
             updateB64: stateUpdate,
-            peers: Array.from(room.peers.values()),
+            peers: [...room.peers.values(), ...room.agents.values()],
           }),
         );
       }
@@ -204,13 +341,27 @@ export class YjsCollabHub {
         }
 
         if (msg.type === 'awareness' && msg.peer) {
+          const peer = parsePeerPresence(msg.peer);
+          if (
+            !peer ||
+            [...room.peers.entries()].some(
+              ([socket, p]) =>
+                socket !== ws &&
+                (p.clientId === peer.clientId ||
+                  (p.selection && p.selection.id === peer.selection?.id)),
+            )
+          )
+            return;
+          const old = room.peers.get(ws);
+          if (
+            old?.selection &&
+            (old.selection.id !== peer.selection?.id ||
+              old.selection.clock > (peer.selection?.clock ?? 0))
+          )
+            return;
           room.peers.set(ws, {
-            clientId: String(msg.peer.clientId ?? '').slice(0, 64),
-            name: String(msg.peer.name ?? 'Collaborator').slice(0, 64),
-            color: String(msg.peer.color ?? '#1A73E8').slice(0, 24),
-            ...(msg.peer.section
-              ? {section: String(msg.peer.section).slice(0, 80)}
-              : {}),
+            ...peer,
+            color: old?.color ?? participantColor(room, peer.color),
           });
           this.broadcastPeers(room);
           return;
@@ -271,6 +422,8 @@ export class YjsCollabHub {
       }
       room.clients.clear();
       room.peers.clear();
+      for (const timer of room.agentTimers.values()) clearInterval(timer);
+      room.agentTimers.clear();
       room.ydoc.destroy();
     }
     this.rooms.clear();

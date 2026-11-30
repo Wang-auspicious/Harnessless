@@ -25,7 +25,7 @@
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
     "@lydell/node-pty": "^1.2.0-beta.18",
-    "@tiptap/core": "^3.35.0",
+    "@tiptap/core": "3.35.0",
     "@tiptap/extension-collaboration": "^3.35.0",
     "@tiptap/extension-color": "^3.35.0",
     "@tiptap/extension-font-family": "^3.35.0",
@@ -48,7 +48,11 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "ws": "^8.23.0",
-    "yjs": "^13.6.33"
+    "yjs": "^13.6.33",
+    "lib0": "0.2.120",
+    "@tiptap/y-tiptap": "3.3.1",
+    "y-protocols": "1.0.7",
+    "marked": "16.4.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.4",

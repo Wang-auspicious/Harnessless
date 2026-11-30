@@ -2036,6 +2036,7 @@ export function ForgeStudioApp({
     await withBusy(async () => {
       const res = await v4Api.updateCollabDocBlock(detail.session.id, blockId, {
         markdown,
+        alreadyShared: true,
       });
       applySessionDetail(res.detail);
     });

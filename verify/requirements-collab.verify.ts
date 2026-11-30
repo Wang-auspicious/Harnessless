@@ -418,6 +418,27 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
       assert.equal(latestRev.authorName, '张架构师');
       assert.ok(latestRev.diffHunks.some(h => h.kind === 'add'));
 
+      const commentPath = `/api/v4/sessions/${demoSid}/collab/doc/blocks/${targetBlock.id}/comment`;
+      const unavailable = await apiJson(base, token, 'POST', commentPath, {
+        text: '@architect 请核对本文',
+      });
+      assert.equal(unavailable.status, 503);
+      assert.equal(
+        runtime.master.collab.getCollabDoc(demoSid).revision,
+        editedBlock.body.doc.revision,
+      );
+      const originalCommentGateway = runtime.master.gateway.invokeAgentModel;
+      runtime.master.gateway.invokeAgentModel = async input => {
+        assert.equal(input.agentId, 'agent-architect');
+        return {
+          mode: 'local-deterministic',
+          modelLabel: '协作门禁传输夹具',
+          providerName: null,
+          text:
+            editedBlock.body.doc.blocks.find(b => b.id === targetBlock.id)!
+              .markdown + '\n- 接口契约包含幂等密钥和重试策略。',
+        };
+      };
       const commentedBlock = await apiJson<{
         readonly doc: CollabDocSnapshot;
         readonly detail: V4SessionDetail;
@@ -431,6 +452,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
           channelId: demo.body.channels![0]!.id,
         },
       );
+      runtime.master.gateway.invokeAgentModel = originalCommentGateway;
       assert.equal(commentedBlock.status, 201);
       const updatedBlock = commentedBlock.body.doc.blocks.find(
         b => b.id === targetBlock.id,

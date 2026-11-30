@@ -231,6 +231,10 @@ try {
     await press('[data-testid=sidebar-nav-whiteboards]');
     await wait('Boolean(document.querySelector(".wb-board-open"))');
     await press('.wb-board-open');
+    await wait(
+      "Boolean(document.querySelector('[data-testid=board-view-toggle]'))",
+    );
+    await press('[data-testid=board-view-toggle]');
     await wait(`Boolean(${script(canvas)} && ${editor})`);
   }
   let initialTaskRequest;

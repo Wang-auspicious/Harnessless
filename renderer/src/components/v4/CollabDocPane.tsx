@@ -7,7 +7,7 @@ import {
   type ReactElement,
 } from 'react';
 import {EditorContent, useEditor} from '@tiptap/react';
-import Collaboration from '@tiptap/extension-collaboration';
+import Collaboration, {isChangeOrigin} from '@tiptap/extension-collaboration';
 import Highlight from '@tiptap/extension-highlight';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -24,6 +24,14 @@ import {
 } from '@tiptap/extension-text-style';
 import StarterKit from '@tiptap/starter-kit';
 import * as Y from 'yjs';
+import {Awareness} from 'y-protocols/awareness';
+import type {YjsPeerPresence} from '../../../../src/shared/doc-presence.ts';
+import {
+  participantColors,
+  presenceExtension,
+  syncDocumentPeers,
+} from './documentPresence.ts';
+import './document-presence.css';
 import {getBridgeConfig, v4Api} from '../../api/v4-client.ts';
 import type {
   AgentPersonaRecord,
@@ -78,11 +86,7 @@ interface OutlineHeading {
   readonly blockId?: string | null;
 }
 
-interface RemotePeer {
-  readonly clientId: string;
-  readonly name: string;
-  readonly color: string;
-}
+type RemotePeer = YjsPeerPresence;
 
 interface SelectionPopoverState {
   readonly blockId: string;
@@ -250,7 +254,7 @@ export function CollabDocPane({
   const ydoc = useMemo(() => {
     seededInitialRef.current = false;
     return new Y.Doc();
-  }, [sessionId]);
+  }, [sessionId, activeTabId]);
 
   useEffect(() => {
     return () => {
@@ -258,6 +262,25 @@ export function CollabDocPane({
     };
   }, [ydoc]);
 
+  const awareness = useMemo(() => new Awareness(ydoc), [ydoc]);
+  const [displayName, setDisplayName] = useState(
+    () => window.localStorage.getItem('gdocs:participant') || '',
+  );
+  const localName =
+    displayName.trim() ||
+    t(language, '协作者', 'Collaborator') +
+      ' ' +
+      ydoc.clientID.toString(36).slice(-4);
+  useEffect(() => {
+    awareness.setLocalStateField('user', {
+      name: localName,
+      color: participantColors[ydoc.clientID % participantColors.length],
+    });
+    return () => {
+      awareness.setLocalStateField('cursor', null);
+    };
+  }, [awareness, localName, ydoc]);
+  useEffect(() => () => awareness.destroy(), [awareness]);
   // Sync display title from doc unless edited manually
   useEffect(() => {
     if (doc) {
@@ -350,14 +373,17 @@ export function CollabDocPane({
           getAuthor: () =>
             languageRef.current === 'en' ? 'You (Eng Lead)' : '你 (研发负责人)',
         }),
+        presenceExtension(awareness),
         Collaboration.configure({
           document: ydoc,
           field: 'default',
         }),
       ],
       editable: docMode !== 'viewing',
-      onUpdate: ({editor: ed}) => {
+      onBlur: () => awareness.setLocalStateField('cursor', null),
+      onUpdate: ({editor: ed, transaction}) => {
         setEditorTick(x => x + 1);
+        if (isChangeOrigin(transaction)) return;
         const curDoc = docRef.current;
         if (!curDoc || activeTabRef.current !== 'tab-main') {
           if (activeTabRef.current !== 'tab-main') {
@@ -391,7 +417,6 @@ export function CollabDocPane({
             const nextMd = sectionMap.get(blk.id);
             if (
               typeof nextMd === 'string' &&
-              nextMd.trim().length > 0 &&
               nextMd.trim() !== blk.markdown.trim()
             ) {
               void onSaveBlock(blk.id, nextMd);
@@ -410,16 +435,69 @@ export function CollabDocPane({
   useEffect(() => {
     if (editor) {
       editor.setEditable(docMode !== 'viewing');
+      if (docMode === 'viewing') awareness.setLocalStateField('cursor', null);
     }
-  }, [editor, docMode]);
+  }, [editor, docMode, awareness]);
 
   // Connect live Yjs CRDT WebSocket (Local/LAN room OR custom Cloud WSS endpoint)
   useEffect(() => {
     if (!doc || !editor) return;
+    if (activeTabId !== 'tab-main') {
+      const extra = extraTabs.find(t => t.id === activeTabId);
+      if (extra) editor.commands.setContent(extra.html, {emitUpdate: false});
+      return;
+    }
     let disposed = false;
     let ws: WebSocket | null = null;
-    const clientId = `cli-${Math.random().toString(36).slice(2, 8)}`;
-
+    const clientId = String(ydoc.clientID);
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
+    const publishPresence = () => {
+      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const local = awareness.getLocalState();
+      if (!local?.user) return;
+      ws.send(
+        JSON.stringify({
+          type: 'awareness',
+          peer: {
+            clientId,
+            name: local.user.name,
+            color: local.user.color,
+            selection: {
+              id: awareness.clientID,
+              clock: awareness.meta.get(awareness.clientID)?.clock || 0,
+              cursor:
+                docModeRef.current === 'viewing'
+                  ? null
+                  : (local.cursor ?? null),
+            },
+          },
+        }),
+      );
+    };
+    const onAwareness = ({
+      added,
+      updated,
+      removed,
+    }: {
+      added: number[];
+      updated: number[];
+      removed: number[];
+    }) => {
+      if ([...added, ...updated, ...removed].includes(awareness.clientID))
+        publishPresence();
+    };
+    const clearCursor = () => awareness.setLocalStateField('cursor', null);
+    const visibilityChanged = () => {
+      if (document.hidden) clearCursor();
+    };
+    window.addEventListener('blur', clearCursor);
+    document.addEventListener('visibilitychange', visibilityChanged);
+    awareness.on('update', onAwareness);
+    const peersChanged = (peers: readonly RemotePeer[]) => {
+      setRemotePeers(peers);
+      syncDocumentPeers(awareness, peers);
+    };
     const seedFromSnapshotIfEmpty = (): void => {
       if (seededInitialRef.current || disposed || !editor) return;
       const frag = ydoc.getXmlFragment('default');
@@ -430,8 +508,6 @@ export function CollabDocPane({
         lastRevisionRef.current = doc.revision;
       }
     };
-
-    const fallbackTimer = setTimeout(seedFromSnapshotIfEmpty, 280);
 
     const onLocalYUpdate = (update: Uint8Array, origin: unknown): void => {
       if (origin === 'remote' || !ws || ws.readyState !== WebSocket.OPEN) {
@@ -446,96 +522,115 @@ export function CollabDocPane({
     };
     ydoc.on('update', onLocalYUpdate);
 
-    void v4Api
-      .getCollabDocSyncInfo(doc.sessionId)
-      .then(info => {
-        if (disposed) return;
-        setLocalWsUrl(info.localWsUrl);
-        const cfg = getBridgeConfig();
-        const targetWsBase = cloudWsUrl.trim() || info.localWsUrl;
-        const sep = targetWsBase.includes('?') ? '&' : '?';
-        const fullWsUrl = `${targetWsBase}${sep}token=${encodeURIComponent(cfg.sessionToken)}`;
-        setWsStatus('connecting');
-        ws = new WebSocket(fullWsUrl);
-
-        ws.addEventListener('open', () => {
+    const connect = () =>
+      void v4Api
+        .getCollabDocSyncInfo(doc.sessionId)
+        .then(info => {
           if (disposed) return;
-          setWsStatus('live');
-          ws?.send(
-            JSON.stringify({
-              type: 'awareness',
-              peer: {
-                clientId,
-                name:
-                  languageRef.current === 'en'
-                    ? 'Eng Lead (Local)'
-                    : '研发负责人 (本机)',
-                color: '#1A73E8',
-              },
-            }),
-          );
-        });
+          setLocalWsUrl(info.localWsUrl);
+          const cfg = getBridgeConfig();
+          const targetWsBase = cloudWsUrl.trim() || info.localWsUrl;
+          const sep = targetWsBase.includes('?') ? '&' : '?';
+          const fullWsUrl =
+            targetWsBase === info.localWsUrl
+              ? `${targetWsBase}${sep}token=${encodeURIComponent(cfg.sessionToken)}`
+              : targetWsBase;
+          setWsStatus('connecting');
+          ws = new WebSocket(fullWsUrl);
 
-        ws.addEventListener('message', ev => {
-          if (disposed) return;
-          let msg: {
-            readonly type?: string;
-            readonly updateB64?: string;
-            readonly peers?: readonly RemotePeer[];
-          };
-          try {
-            msg = JSON.parse(String(ev.data)) as typeof msg;
-          } catch {
-            return;
-          }
-          if (msg.type === 'sync-state') {
-            if (msg.updateB64) {
+          ws.addEventListener('open', () => {
+            if (disposed) return;
+            setWsStatus('live');
+            retries = 0;
+            publishPresence();
+          });
+
+          ws.addEventListener('message', ev => {
+            if (disposed) return;
+            let msg: {
+              readonly type?: string;
+              readonly updateB64?: string;
+              readonly peers?: readonly RemotePeer[];
+              readonly seedOwner?: boolean;
+              readonly vector?: string;
+            };
+            try {
+              msg = JSON.parse(String(ev.data)) as typeof msg;
+            } catch {
+              return;
+            }
+            if (msg.type === 'sync-state') {
+              if (msg.updateB64) {
+                try {
+                  Y.applyUpdate(ydoc, base64ToBytes(msg.updateB64), 'remote');
+                } catch {
+                  // ignore malformed snapshot
+                }
+              }
+              if (Array.isArray(msg.peers)) {
+                peersChanged(msg.peers);
+              }
+              if (msg.seedOwner !== false) seedFromSnapshotIfEmpty();
+              if (msg.vector && ws?.readyState === WebSocket.OPEN) {
+                const pending = Y.encodeStateAsUpdate(
+                  ydoc,
+                  base64ToBytes(msg.vector),
+                );
+                if (pending.length > 2)
+                  ws.send(
+                    JSON.stringify({
+                      type: 'yjs-update',
+                      updateB64: bytesToBase64(pending),
+                    }),
+                  );
+              }
+            } else if (msg.type === 'yjs-update' && msg.updateB64) {
               try {
                 Y.applyUpdate(ydoc, base64ToBytes(msg.updateB64), 'remote');
               } catch {
-                // ignore malformed snapshot
+                // ignore incremental error
               }
+            } else if (msg.type === 'peers' && Array.isArray(msg.peers)) {
+              peersChanged(msg.peers);
             }
-            if (Array.isArray(msg.peers)) {
-              setRemotePeers(msg.peers);
-            }
-            clearTimeout(fallbackTimer);
-            seedFromSnapshotIfEmpty();
-          } else if (msg.type === 'yjs-update' && msg.updateB64) {
-            try {
-              Y.applyUpdate(ydoc, base64ToBytes(msg.updateB64), 'remote');
-            } catch {
-              // ignore incremental error
-            }
-          } else if (msg.type === 'peers' && Array.isArray(msg.peers)) {
-            setRemotePeers(msg.peers);
-          }
+          });
+
+          ws.addEventListener('close', () => {
+            if (disposed) return;
+            setWsStatus('offline');
+            peersChanged([]);
+            reconnect = setTimeout(
+              connect,
+              Math.min(8000, 300 * 2 ** Math.min(5, retries++)),
+            );
+          });
+          ws.addEventListener('error', () => {
+            if (!disposed) setWsStatus('offline');
+          });
+        })
+        .catch(() => {
+          if (!disposed) setWsStatus('offline');
+          if (!disposed)
+            reconnect = setTimeout(
+              connect,
+              Math.min(8000, 300 * 2 ** Math.min(5, retries++)),
+            );
         });
 
-        ws.addEventListener('close', () => {
-          if (!disposed) setWsStatus('offline');
-        });
-        ws.addEventListener('error', () => {
-          if (!disposed) setWsStatus('offline');
-          clearTimeout(fallbackTimer);
-          seedFromSnapshotIfEmpty();
-        });
-      })
-      .catch(() => {
-        if (!disposed) setWsStatus('offline');
-        clearTimeout(fallbackTimer);
-        seedFromSnapshotIfEmpty();
-      });
-
+    connect();
     return () => {
       disposed = true;
-      clearTimeout(fallbackTimer);
+      clearTimeout(reconnect);
+      awareness.off('update', onAwareness);
+      window.removeEventListener('blur', clearCursor);
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      peersChanged([]);
       ydoc.off('update', onLocalYUpdate);
       if (ws && ws.readyState < WebSocket.CLOSING) {
         ws.close();
       }
     };
-  }, [doc?.sessionId, editor, ydoc, cloudWsUrl]);
+  }, [doc?.sessionId, editor, ydoc, cloudWsUrl, awareness, activeTabId]);
 
   // Reflect backend-driven Design Doc revisions (e.g. Council/Accept/Apply-Comments) when not typing
   useEffect(() => {
@@ -543,7 +638,8 @@ export function CollabDocPane({
     if (
       seededInitialRef.current &&
       doc.revision > lastRevisionRef.current &&
-      !editor.isFocused
+      !editor.isFocused &&
+      wsStatus !== 'live'
     ) {
       lastRevisionRef.current = doc.revision;
       editor.commands.setContent(collabDocToGoogleDocsHtml(doc, language), {
@@ -552,7 +648,7 @@ export function CollabDocPane({
     } else if (doc.revision > lastRevisionRef.current) {
       lastRevisionRef.current = doc.revision;
     }
-  }, [doc, editor, language, activeTabId]);
+  }, [doc, editor, language, activeTabId, wsStatus]);
 
   // Focus specific block heading on jump
   useEffect(() => {
@@ -606,24 +702,6 @@ export function CollabDocPane({
       chars: trimmed.length,
     };
   }, [editor, editorTick]);
-
-  const contributors = useMemo(() => {
-    const map = new Map<
-      string,
-      {readonly name: string; readonly color: string}
-    >();
-    if (!doc) return [];
-    for (const blk of doc.blocks) {
-      map.set(blk.lastAuthorId, {
-        name: localizeAgentName(
-          {id: blk.lastAuthorId, displayName: blk.lastAuthorName},
-          language,
-        ),
-        color: blk.lastAuthorColor,
-      });
-    }
-    return Array.from(map.entries()).map(([id, v]) => ({id, ...v}));
-  }, [doc, language]);
 
   const totalOpenComments = useMemo(
     () =>
@@ -739,18 +817,7 @@ export function CollabDocPane({
   };
 
   const switchDocTab = (nextId: string): void => {
-    if (!editor || nextId === activeTabId) return;
-    setActiveTabId(nextId);
-    if (nextId === 'tab-main') {
-      editor.commands.setContent(collabDocToGoogleDocsHtml(doc, language), {
-        emitUpdate: false,
-      });
-    } else {
-      const tabObj = extraTabs.find(tb => tb.id === nextId);
-      if (tabObj) {
-        editor.commands.setContent(tabObj.html, {emitUpdate: false});
-      }
-    }
+    if (nextId !== activeTabId) setActiveTabId(nextId);
   };
 
   const createNewDocTab = (): void => {
@@ -761,7 +828,6 @@ export function CollabDocPane({
     const next = [...extraTabs, {id, title, html}];
     persistExtraTabs(next);
     setActiveTabId(id);
-    editor?.commands.setContent(html, {emitUpdate: false});
     setShowLeftRail(true);
   };
 
@@ -932,7 +998,7 @@ export function CollabDocPane({
                   />
                   <span>
                     {wsStatus === 'live'
-                      ? `Yjs Live (${Math.max(1, remotePeers.length)})`
+                      ? `${t(language, '实时协作', 'Live')} (${remotePeers.length})`
                       : `Rev ${doc.revision}`}
                   </span>
                 </span>
@@ -2520,13 +2586,16 @@ export function CollabDocPane({
             </span>
           </div>
           <div className="sd-toolbar-row">
-            {contributors.map(c => (
+            {remotePeers.map(c => (
               <span
-                key={c.id}
+                key={c.clientId}
                 style={{fontSize: 10.5, color: 'var(--gd-ink-muted)'}}
                 title={c.name}
               >
-                ● {c.name}
+                <span aria-hidden="true" style={{color: c.color}}>
+                  ●
+                </span>{' '}
+                {c.name}
               </span>
             ))}
           </div>
@@ -2615,10 +2684,25 @@ export function CollabDocPane({
                 />
               </label>
 
+              <label className="sd-doc-participant-name">
+                {t(language, '我的协作显示名', 'My display name')}
+                <input
+                  maxLength={64}
+                  value={displayName}
+                  placeholder={localName}
+                  onChange={event => {
+                    setDisplayName(event.target.value);
+                    window.localStorage.setItem(
+                      'gdocs:participant',
+                      event.target.value,
+                    );
+                  }}
+                />
+              </label>
               <div className="sd-doc-section-head">
                 <span className="sd-pill">
                   {t(language, '当前连接节点：', 'Connected peers:')}{' '}
-                  {Math.max(1, remotePeers.length)}
+                  {remotePeers.length}
                 </span>
                 <div className="sd-toolbar-row">
                   <button

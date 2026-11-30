@@ -6,7 +6,7 @@ import {
 } from '../../api/workspace-suite-client.ts';
 
 export type BoardPatch = Partial<
-  Pick<WhiteboardRecord, 'elements' | 'embeddedEntities'>
+  Pick<WhiteboardRecord, 'elements' | 'embeddedEntities' | 'excalidrawJson'>
 >;
 type Draft = {
   base: WhiteboardRecord;
@@ -82,18 +82,29 @@ function mergeDraft(
     desired.embeddedEntities,
     server.embeddedEntities,
   );
+  const sceneChanged = desired.excalidrawJson !== base.excalidrawJson;
+  const sceneConflict =
+    sceneChanged &&
+    server.excalidrawJson !== base.excalidrawJson &&
+    desired.excalidrawJson !== server.excalidrawJson;
   const patch: BoardPatch = {
+    ...(sceneChanged && desired.excalidrawJson !== server.excalidrawJson
+      ? {excalidrawJson: desired.excalidrawJson}
+      : {}),
     ...(elements.changed ? {elements: elements.items} : {}),
     ...(entities.changed ? {embeddedEntities: entities.items} : {}),
   };
   return {
     board: {
       ...server,
+      excalidrawJson: sceneChanged
+        ? desired.excalidrawJson
+        : server.excalidrawJson,
       elements: elements.items,
       embeddedEntities: entities.items,
     },
     patch,
-    conflict: elements.conflict || entities.conflict,
+    conflict: elements.conflict || entities.conflict || sceneConflict,
   };
 }
 

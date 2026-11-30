@@ -868,6 +868,19 @@ interface ChannelPostResult {
 }
 
 export class RequirementsCollabEngine {
+  reflectDocumentChange?: (
+    session: string,
+    block: string,
+    markdown: string,
+  ) => void;
+  startDocumentEdit?: (
+    sessionId: string,
+    blockId: string,
+    displayName: string,
+    color: string,
+    quote?: string,
+  ) => {apply(markdown: string): void; finish(): void};
+
   private readonly store: ForgeStore;
   private readonly gateway: ModelGatewayEngine;
   private readonly dataDir: string;
@@ -1421,6 +1434,7 @@ export class RequirementsCollabEngine {
     sessionId: string,
     blockId: string,
     input: {
+      readonly alreadyShared?: boolean;
       readonly markdown: string;
       readonly title?: string;
       readonly authorId?: string;
@@ -1442,6 +1456,8 @@ export class RequirementsCollabEngine {
     const target = doc.blocks[idx]!;
     const beforeMarkdown = target.markdown;
     const afterMarkdown = input.markdown;
+    if (beforeMarkdown !== afterMarkdown && !input.alreadyShared)
+      this.reflectDocumentChange?.(sessionId, blockId, afterMarkdown);
     const {summary} = computeLineDiff(beforeMarkdown, afterMarkdown);
     const now = nowIso();
     const nextDocRev = doc.revision + 1;
@@ -1571,63 +1587,83 @@ export class RequirementsCollabEngine {
         const displayAgent = isEn
           ? (AGENT_EN_LABELS[agent.id] ?? agent.displayName)
           : agent.displayName;
-        const cleanAsk = input.text.replace(/@[a-zA-Z0-9_-]+/g, '').trim();
-        const inv = await this.gateway.invokeAgentModel({
-          agentId: agent.id,
-          userPrompt: isEn
-            ? `Revise Design Doc section "${target.title}" per inline comment. Output ONLY clean Markdown:\nOriginal:\n${target.markdown}\n${anchorQuote ? `\nSelected Quote: "${anchorQuote}"` : ''}\nComment: ${input.text}`
-            : `请根据批注要求修订 PRD 章节《${target.title}》，只输出修订后的纯 Markdown 正文：\n原内容：\n${target.markdown}\n${anchorQuote ? `\n选中引用："${anchorQuote}"` : ''}\n批注要求：${input.text}`,
-        });
-        const nextMd =
-          inv.text?.trim() ||
-          (suggestedReplacement &&
-          anchorQuote &&
-          target.markdown.includes(anchorQuote)
-            ? target.markdown.replace(anchorQuote, suggestedReplacement)
-            : isEn
-              ? `${target.markdown.trim()}\n- **${displayAgent} (per comment)**: ${cleanAsk || 'Refined validation, error boundaries, and module contracts.'}`
-              : `${target.markdown.trim()}\n- **${agent.displayName} 补充（回应批注）**：${cleanAsk || '已细化输入校验、异常处理与模块边界契约。'}`);
-
-        const updatedDoc = this.updateDocBlock(sessionId, blockId, {
-          markdown: nextMd,
-          authorId: agent.id,
-          authorName: displayAgent,
-          authorKind: 'agent',
-          authorColor: agent.accentColor,
-          modelLabel: inv.modelLabel,
-        });
-
-        const channels = this.listChannels(sessionId);
-        const chId =
-          input.channelId || channels[0]?.id || `ch-${sessionId}-requirements`;
-        this.insertPost({
+        const presence = this.startDocumentEdit?.(
           sessionId,
-          channelId: chId,
-          authorId: agent.id,
-          authorName: displayAgent,
-          authorKind: 'agent',
-          authorAvatar: agent.avatarKey,
-          authorColor: agent.accentColor,
-          modelLabel: inv.modelLabel,
-          content: isEn
-            ? `Updated Design Doc section "${target.title}" per comment and recorded line diff.`
-            : `已根据文档批注更新 PRD《${target.title}》并记录修订轨迹。`,
-          attachments: [
-            {
-              id: `att-${randomUUID().slice(0, 6)}`,
-              kind: 'prd_card',
-              title: isEn
-                ? `Updated: ${target.title}`
-                : `已修订：${target.title}`,
-              subtitle: isEn
-                ? `Rev ${updatedDoc.revision} · Open Design Doc to view diff`
-                : `Rev ${updatedDoc.revision} · 点击右侧查看逐行差异`,
-              blockId: target.id,
-              markdownContent: nextMd,
-            },
-          ],
-        });
-        return updatedDoc;
+          blockId,
+          displayAgent,
+          agent.accentColor,
+          anchorQuote,
+        );
+        try {
+          const inv = await this.gateway.invokeAgentModel({
+            agentId: agent.id,
+            userPrompt: isEn
+              ? `Revise Design Doc section "${target.title}" per inline comment. Output ONLY clean Markdown:\nOriginal:\n${target.markdown}\n${anchorQuote ? `\nSelected Quote: "${anchorQuote}"` : ''}\nComment: ${input.text}`
+              : `请根据批注要求修订 PRD 章节《${target.title}》，只输出修订后的纯 Markdown 正文：\n原内容：\n${target.markdown}\n${anchorQuote ? `\n选中引用："${anchorQuote}"` : ''}\n批注要求：${input.text}`,
+          });
+          const nextMd = inv.text?.trim();
+          if (!nextMd)
+            throw new ForgeError(
+              'GATE_FAILED',
+              'Agent 没有返回修订内容。批注已保留。',
+              503,
+            );
+          const latest = this.getCollabDoc(sessionId).blocks.find(
+            b => b.id === blockId,
+          );
+          if (!latest || latest.markdown !== target.markdown)
+            throw new ForgeError(
+              'CONFLICT',
+              '此段已有新修改，请以最新内容继续。',
+              409,
+            );
+          presence?.apply(nextMd);
+          const updatedDoc = this.updateDocBlock(sessionId, blockId, {
+            markdown: nextMd,
+            alreadyShared: Boolean(presence),
+            authorId: agent.id,
+            authorName: displayAgent,
+            authorKind: 'agent',
+            authorColor: agent.accentColor,
+            modelLabel: inv.modelLabel,
+          });
+
+          const channels = this.listChannels(sessionId);
+          const chId =
+            input.channelId ||
+            channels[0]?.id ||
+            `ch-${sessionId}-requirements`;
+          this.insertPost({
+            sessionId,
+            channelId: chId,
+            authorId: agent.id,
+            authorName: displayAgent,
+            authorKind: 'agent',
+            authorAvatar: agent.avatarKey,
+            authorColor: agent.accentColor,
+            modelLabel: inv.modelLabel,
+            content: isEn
+              ? `Updated Design Doc section "${target.title}" per comment and recorded line diff.`
+              : `已根据文档批注更新 PRD《${target.title}》并记录修订轨迹。`,
+            attachments: [
+              {
+                id: `att-${randomUUID().slice(0, 6)}`,
+                kind: 'prd_card',
+                title: isEn
+                  ? `Updated: ${target.title}`
+                  : `已修订：${target.title}`,
+                subtitle: isEn
+                  ? `Rev ${updatedDoc.revision} · Open Design Doc to view diff`
+                  : `Rev ${updatedDoc.revision} · 点击右侧查看逐行差异`,
+                blockId: target.id,
+                markdownContent: nextMd,
+              },
+            ],
+          });
+          return updatedDoc;
+        } finally {
+          presence?.finish();
+        }
       }
     }
 
