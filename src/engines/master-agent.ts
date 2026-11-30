@@ -1,3 +1,4 @@
+import {listLiveDeliveries, readLiveDelivery} from './delivery-history.ts';
 import {certifyScopedCandidate} from './candidate-certification.ts';
 import type {ProductGuestBackend} from './product-guest-backend.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
@@ -463,13 +464,12 @@ function buildDefaultBoardAndSpec(
   return {board, specIR};
 }
 
-import {listLiveDeliveries, readLiveDelivery} from './delivery-history.ts';
 export class MasterAgentEngine {
   listLiveDeliveries() {
     return listLiveDeliveries(this.store);
   }
   readLiveDelivery(source: string) {
-    return readLiveDelivery(this.store, source);
+    return readLiveDelivery(this.store, source, this.dataDir);
   }
   private readonly store: ForgeStore;
   private readonly startingProjects = new Map<

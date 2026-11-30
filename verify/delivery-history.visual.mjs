@@ -40,7 +40,7 @@ try {
       copyFileSync(join(dir, 'history.json'), join(slot, 'history.json'));
       writeFileSync(
         join(slot, 'metadata.json'),
-        JSON.stringify({title: saved.title}),
+        JSON.stringify({title: saved.title, updatedAt: saved.end}),
       );
       extraCases.push({name, dir, saved});
     }
@@ -52,6 +52,10 @@ try {
   );
   mkdirSync(archiveDir, {recursive: true});
   copyFileSync(historyPath, join(archiveDir, 'history.json'));
+  writeFileSync(
+    join(archiveDir, 'metadata.json'),
+    JSON.stringify({title: '三仓协作复跑', updatedAt: history.end}),
+  );
   await runtime.start();
   const api = runtime.httpServer.apiBaseUrl,
     token = runtime.httpServer.sessionToken;
@@ -224,6 +228,30 @@ try {
         ')',
       '冻结候选和实际验收结果',
     );
+    const attempt = saved.projects[0].attempts?.at(-1);
+    if (attempt) {
+      const row =
+        '[...document.querySelectorAll(' +
+        JSON.stringify(pane + ' summary') +
+        ')].find(e=>e.textContent.includes(' +
+        JSON.stringify(attempt.title) +
+        '))';
+      await click(row);
+      await wait(
+        q(pane) +
+          '.innerText.includes(' +
+          JSON.stringify(attempt.candidate) +
+          ')',
+        '续修候选回执',
+      );
+      if (attempt.screenshot)
+        await wait(
+          q(pane + ' details[open] img.delivery-candidate-image') +
+            '?.naturalWidth>0',
+          '已解码独立浏览器截图',
+        );
+      await cdp.evaluate('(' + row + ').scrollIntoView({block:"start"})');
+    }
     const screenshot = await cdp.send('Page.captureScreenshot', {
       format: 'png',
     });

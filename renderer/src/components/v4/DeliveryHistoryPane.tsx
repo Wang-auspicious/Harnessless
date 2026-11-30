@@ -59,6 +59,21 @@ type Project = {
   log: string;
   receipts?: {worker: string; edits: unknown; artifact: unknown}[];
   drawingExchange?: {request: string; reply: string};
+  attempts?: {
+    title: string;
+    at: string;
+    base: string;
+    candidate: string;
+    request: string;
+    messages: Message[];
+    diff: string;
+    workerStatus: string;
+    workerError?: string;
+    compiled: boolean;
+    gateLabel?: string;
+    browser: {passed: boolean; reason?: string; measured?: unknown};
+    screenshot: string;
+  }[];
   extraProof?: {title: string; text: string}[];
   documentExchange?: {request: string; reply: string; model: string};
 };
@@ -267,6 +282,42 @@ function ProjectRecord({
         <p className="delivery-verdict">
           {p.evidence.已验证 ? '独立克隆验收通过' : '尚无通过的独立验收回执'}
         </p>
+        {p.attempts?.map(a => (
+          <details key={a.candidate}>
+            <summary>
+              {a.title} · {a.gateLabel ?? '浏览器'}实测
+              {a.browser.passed ? '通过' : '未通过'}
+            </summary>
+            <time>{fmt(a.at)}</time>
+            <p>
+              起点 <code>{a.base}</code>
+            </p>
+            <p>
+              候选 <code>{a.candidate}</code>
+            </p>
+            <p>{a.request}</p>
+            <p>
+              独立编译{a.compiled ? '通过' : '失败'}。工人结束状态{' '}
+              {a.workerStatus}。{a.workerError}
+            </p>
+            <pre>{JSON.stringify(a.browser, null, 2)}</pre>
+            {a.screenshot.startsWith('data:image/png;base64,') && (
+              <img
+                className="delivery-candidate-image"
+                src={a.screenshot}
+                alt={a.title + '在独立浏览器中实测的画面'}
+              />
+            )}
+            <details>
+              <summary>这次续修的工人对话与工具往返</summary>
+              <Messages items={a.messages} />
+            </details>
+            <details>
+              <summary>这次续修的完整代码差异</summary>
+              <pre>{a.diff}</pre>
+            </details>
+          </details>
+        ))}
         {p.extraProof?.map(x => (
           <details key={x.title}>
             <summary>{x.title}</summary>
@@ -287,6 +338,10 @@ function ProjectRecord({
           <>
             <code>{p.evidence.独立验收.命令}</code>
             <p>退出码 {p.evidence.独立验收.退出码}</p>
+            <details>
+              <summary>验收日志 SHA256</summary>
+              <code>{p.evidence.独立验收.日志SHA256}</code>
+            </details>
           </>
         )}
         {p.evidence.错误 && <p>{p.evidence.错误}</p>}

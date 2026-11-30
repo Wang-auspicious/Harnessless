@@ -17,11 +17,17 @@ export async function listDeliveryArchives(root: string) {
       const stat = await lstat(join(root, entry.name, 'history.json'));
       if (!stat.isFile()) continue;
       let title;
+      let updatedAt = stat.mtime.toISOString();
       const meta = join(root, entry.name, 'metadata.json');
       try {
         const info = await lstat(meta);
         if (info.isFile() && info.size <= 2048) {
           const fields = JSON.parse(await readFile(meta, 'utf8'));
+          if (
+            typeof fields.updatedAt === 'string' &&
+            Number.isFinite(Date.parse(fields.updatedAt))
+          )
+            updatedAt = new Date(fields.updatedAt).toISOString();
           if (typeof fields.title === 'string')
             title = fields.title.slice(0, 120);
         }
@@ -35,7 +41,7 @@ export async function listDeliveryArchives(root: string) {
       archives.push({
         id: entry.name,
         title,
-        updatedAt: stat.mtime.toISOString(),
+        updatedAt,
       });
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;

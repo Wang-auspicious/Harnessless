@@ -262,7 +262,7 @@ export async function handleV4Route(
       archives: [
         ...(await listDeliveryArchives(master.deliveryArchiveRoot)),
         ...master.listLiveDeliveries(),
-      ],
+      ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     });
     return true;
   }
@@ -272,7 +272,7 @@ export async function handleV4Route(
   if (method === 'GET' && archiveMatch) {
     helpers.sendJson(res, 200, {
       record: archiveMatch[1]!.startsWith('live-')
-        ? master.readLiveDelivery(archiveMatch[1]!.slice(5))
+        ? await master.readLiveDelivery(archiveMatch[1]!.slice(5))
         : await readDeliveryArchive(
             master.deliveryArchiveRoot,
             archiveMatch[1]!,

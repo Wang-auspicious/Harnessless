@@ -154,3 +154,10 @@
   width: 100vw;
   height: 100vh;
 }
+
+.delivery-candidate-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
