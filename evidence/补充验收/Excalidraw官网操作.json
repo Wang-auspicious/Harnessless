@@ -1,0 +1,38 @@
+{
+  "站点": "https://excalidraw.com/",
+  "工具": "REA capture_browser_scenario",
+  "隔离环境": "临时 Chromium 配置",
+  "操作": [
+    {
+      "步骤": "scenario_start",
+      "操作": "goto_start",
+      "结果": "completed",
+      "耗时毫秒": 10350
+    },
+    {
+      "步骤": "tool0",
+      "操作": "click",
+      "结果": "completed",
+      "耗时毫秒": 371
+    },
+    {
+      "步骤": "tool1",
+      "操作": "click",
+      "结果": "completed",
+      "耗时毫秒": 116
+    },
+    {
+      "步骤": "tool2",
+      "操作": "click",
+      "结果": "completed",
+      "耗时毫秒": 131
+    },
+    {
+      "步骤": "tool3",
+      "操作": "click",
+      "结果": "completed",
+      "耗时毫秒": 133
+    }
+  ],
+  "说明": "四个工具依次点击矩形、箭头、文字和选择。REA 返回了这些完成回执，提供方未确认在截止时间内清理完浏览器。此记录不将绘制、协作或导出计为已验证。"
+}
