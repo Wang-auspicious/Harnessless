@@ -577,6 +577,7 @@ function cliFailure(result: LocalCliInvokeResult): string {
 }
 
 export interface ModelInvocationResult {
+  readonly attestedModel?: string;
   readonly mode: 'live-api' | 'live-cli' | 'local-deterministic';
   readonly modelLabel: string;
   readonly providerName: string | null;
@@ -1685,6 +1686,7 @@ export class ModelGatewayEngine {
       return {
         mode: 'live-cli',
         modelLabel: `pi · ${BENCHMARK_PI_MODEL}`,
+        attestedModel: result.attestedModel,
         providerName: 'pi',
         text: restorePrivacyMask(result.text, tokenMap),
       };
@@ -1715,6 +1717,9 @@ export class ModelGatewayEngine {
         systemPrompt,
         userPrompt: maskedText,
         cwd: input.cwd,
+        ...(input.toolFree && cliId === 'pi' && model === BENCHMARK_PI_MODEL
+          ? {requirePinnedPi: true}
+          : {}),
         enableTools: input.toolFree ? false : input.enableTools,
         thinkingLevel: input.thinkingLevel,
         timeoutMs: input.enableTools ? 120_000 : 75_000,
@@ -1727,6 +1732,7 @@ export class ModelGatewayEngine {
       return {
         mode: 'live-cli',
         modelLabel: `${result.cliId} · ${result.model}`,
+        attestedModel: result.attestedModel,
         providerName: result.cliId,
         text: restorePrivacyMask(result.text, tokenMap),
         thinking: result.thinking,

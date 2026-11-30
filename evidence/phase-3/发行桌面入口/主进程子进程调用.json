@@ -1,0 +1,194 @@
+{
+  "run": "child-process-audit",
+  "pid": 30176,
+  "processCreationEpochMs": 1796028129782.2517,
+  "launchCallEpochMs": 1796028129773.3447,
+  "diagnosticMainStagesFromCreationMs": null,
+  "nativeShowFromCreationMs": 316.46,
+  "showCallbackLagMs": 47,
+  "navigationFromCreationMs": 335.95,
+  "editableFromCreationMs": 1592.55,
+  "acceptedInputFromCreationMs": 1856.05,
+  "globalConsoleShowEvents": [],
+  "observationEndFromCreationMs": 4081.09,
+  "page": {
+    "probe": {
+      "installed": 559.5999999940395,
+      "editable": 1256.5999999940395,
+      "input": 1520.0999999940395,
+      "trusted": true,
+      "value": "x"
+    },
+    "timeOrigin": 1796028130118.2,
+    "domContentLoaded": 610.7999999821186
+  },
+  "authenticatedBootstrap": {
+    "status": 200,
+    "sessions": 0,
+    "kernels": 7
+  },
+  "focusedInput": {
+    "activeEditor": true,
+    "hasFocus": true,
+    "nativeForegroundIsApp": false,
+    "osAcceptedForegroundRequest": false,
+    "osReportsForegroundWindow": true,
+    "observerAttachedToForegroundQueue": false,
+    "observerAttachedToTargetQueue": true,
+    "foregroundIsAppProcessTree": false
+  },
+  "authenticatedKey": {
+    "at": 1705.4000000059605,
+    "value": "xy",
+    "trusted": true
+  },
+  "hostAtLaunch": {
+    "cpuPercent": 15.8,
+    "availableMiB": 3506,
+    "activeGateNodePids": [
+      7232,
+      23704,
+      24928
+    ],
+    "fullVerifyNpmPids": [],
+    "busyValidationPids": []
+  },
+  "mainProcessChildCalls": [
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130418
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130438
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130456
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130466
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130485
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130504
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130516
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028130538
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131390
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131407
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131425
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131435
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131454
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131474
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131484
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131505
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028131539
+    },
+    {
+      "method": "execFile",
+      "windowsHide": true,
+      "atEpochMs": 1796028131582
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132189
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132515
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132702
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132831
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132851
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132886
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132921
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028132994
+    },
+    {
+      "method": "spawn",
+      "windowsHide": true,
+      "atEpochMs": 1796028133425
+    }
+  ],
+  "uninstrumentedMainSha256": "d0e1c4448c2e57b4d406fefa16fa84d638b3d09fca8d42d4f74b6a1dc53d0cb0"
+}

@@ -2014,6 +2014,30 @@ export async function handleV4Route(
     return true;
   }
 
+  const certifyCandidateMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/candidate\/certify$/.exec(
+      path,
+    );
+  if (method === 'POST' && certifyCandidateMatch) {
+    const body = asRecord(await helpers.readJsonBody(req));
+    if (
+      Object.keys(body).length !== 1 ||
+      typeof body.commit !== 'string' ||
+      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(body.commit)
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        '审核请求只接受候选 Git 提交。厂商与门禁必须来自运行时。',
+        400,
+      );
+    const verdict = await master.certifyCandidate(
+      decodeURIComponent(certifyCandidateMatch[1]!),
+      decodeURIComponent(certifyCandidateMatch[2]!),
+      body.commit,
+    );
+    helpers.sendJson(res, verdict.payload.certified ? 200 : 422, verdict);
+    return true;
+  }
   const scopedCandidateMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/candidate$/.exec(
       path,

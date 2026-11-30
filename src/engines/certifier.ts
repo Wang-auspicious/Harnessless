@@ -1,3 +1,8 @@
+import {
+  findCertifiedCandidate,
+  guardCandidatePatch,
+} from './runtime-watchdog.ts';
+import {TaskGitCandidate} from './task-git-candidate.ts';
 import {randomBytes} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {
@@ -8,15 +13,12 @@ import {
 import {
   classifyFailure,
   detectDestructiveContractChanges,
-  detectTestTamperingInDiff,
   normalizeErrorFingerprint,
 } from '../core/failure-guard.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
 import {
   analyzeTestQualityInDiff,
   detectImportCycles,
-  detectProtectedConfigEdits,
-  detectSuppressionDirectivesInDiff,
 } from '../core/static-gates.ts';
 import {
   dslArray,
@@ -38,6 +40,8 @@ import {parseFailClosedAuditJson} from '../shared/validation.ts';
 import type {ForgeStore} from '../store/database.ts';
 
 export interface CertificationVerdict {
+  readonly certificationMode?: 'live' | 'simulation';
+  readonly candidateReceiptDigest?: string;
   readonly certified: boolean;
   readonly score: number;
   readonly reasonCode: ForgeErrorCode | 'OK';
@@ -209,6 +213,31 @@ export class CompletionCertifier {
     const cmd = (node.gateCommand ?? change.verifyCommand).trim();
     const blocked = this.store.getConstitution().blockedCommands;
 
+    const diff = await this.worktrees.diffSinceCommit(
+      change.worktreePath,
+      baselineSha,
+    );
+    const violations = guardCandidatePatch(
+      diff.patch,
+      diff.changedFiles,
+      node.fileScope.length ? node.fileScope : null,
+      node.assignedRole || 'engineer',
+    );
+    if (violations.length)
+      return {
+        certified: false,
+        score: 0,
+        reasonCode: 'GATE_FAILED',
+        outcome: 'task_failure',
+        failureCategory: 'test_tampering',
+        errorFingerprint: normalizeErrorFingerprint(
+          'Candidate integrity',
+          violations,
+        ),
+        summary: 'Candidate integrity gate rejected the patch.',
+        diagnostics: violations,
+      };
+
     if (cmd.length > 0) {
       const res = await this.runner.runCommandString(
         cmd,
@@ -246,69 +275,6 @@ export class CompletionCertifier {
       change.repoId,
       repo?.boundedContext,
     );
-    const diff = await this.worktrees.diffSinceCommit(
-      change.worktreePath,
-      baselineSha,
-    );
-    const tampering = detectTestTamperingInDiff(diff.patch);
-    if (tampering.tampered) {
-      return {
-        certified: false,
-        score: 0,
-        reasonCode: 'GATE_FAILED',
-        outcome: 'task_failure',
-        failureCategory: 'test_tampering',
-        errorFingerprint: normalizeErrorFingerprint(
-          'Test tampering detected',
-          tampering.findings,
-        ),
-        plainAdvice:
-          '禁止通过跳过用例或删减断言来凑绿灯。请恢复原测试或申请修订测试。',
-        summary:
-          'Blocked: detected silent weakening or deletion of existing tests',
-        diagnostics: tampering.findings,
-      };
-    }
-
-    const cfgGuard = detectProtectedConfigEdits(diff.patch, node.assignedRole);
-    if (cfgGuard.blocked) {
-      return {
-        certified: false,
-        score: 0,
-        reasonCode: 'POLICY_DENIED',
-        outcome: 'task_failure',
-        failureCategory: 'test_tampering',
-        errorFingerprint: normalizeErrorFingerprint(
-          'Protected config modification',
-          cfgGuard.findings,
-        ),
-        plainAdvice:
-          '禁止工程节点擅自放宽 tsconfig / eslint / linter 配置。如需调整，请路由给 Steward 节点审批。',
-        summary:
-          'Blocked: unauthorized modification of protected compiler or linter config',
-        diagnostics: cfgGuard.findings,
-      };
-    }
-
-    const suppressions = detectSuppressionDirectivesInDiff(diff.patch);
-    if (suppressions.blocked) {
-      return {
-        certified: false,
-        score: 0,
-        reasonCode: 'GATE_FAILED',
-        outcome: 'task_failure',
-        failureCategory: 'test_tampering',
-        errorFingerprint: normalizeErrorFingerprint(
-          'Type/lint suppression directive',
-          suppressions.findings,
-        ),
-        plainAdvice:
-          '禁止在新增代码中引入 @ts-ignore、as any、eslint-disable 或 //nolint 抑制检查，请从根因修复类型与静态检查问题。',
-        summary: `Blocked: detected ${suppressions.findings.length} prohibited suppression directive(s) in diff`,
-        diagnostics: suppressions.findings,
-      };
-    }
-
     if (existsSync(change.worktreePath)) {
       const cycleCheck = detectImportCycles(change.worktreePath);
       if (cycleCheck.hasCycles) {
@@ -422,6 +388,46 @@ export class CompletionCertifier {
       baselineSha,
     );
 
+    let independentProof;
+    if (executionMode === 'live') {
+      const git = new TaskGitCandidate(this.runner);
+      try {
+        if (
+          repo &&
+          change.verifyCommand.trim() === repo.verifyCommand.trim() &&
+          !(
+            await git.git(change.worktreePath, ['status', '--porcelain'])
+          ).trim()
+        ) {
+          const sha = (
+              await git.git(change.worktreePath, ['rev-parse', 'HEAD'])
+            ).trim(),
+            tree = (
+              await git.git(change.worktreePath, ['rev-parse', 'HEAD^{tree}'])
+            ).trim();
+          independentProof = findCertifiedCandidate(
+            this.store.db,
+            repo.id,
+            sha,
+            tree,
+            repo.verifyCommand.trim(),
+            repo.verifyCommandRevision ?? 0,
+          );
+        }
+      } catch {
+        // 缺失或不可读取的审校回执不能用于签发候选。
+      }
+      if (!independentProof)
+        return {
+          certified: false,
+          certificationMode: 'live',
+          score: 0,
+          reasonCode: 'GATE_FAILED',
+          outcome: 'task_failure',
+          summary: '当前候选缺少匹配 Git 提交、原仓命令和独立厂商的签名认证。',
+          diagnostics: ['先对同一候选执行独立认证。'],
+        };
+    }
     const testQuality = analyzeTestQualityInDiff(diff.patch);
     if (!testQuality.passed) {
       return {
@@ -661,7 +667,11 @@ export class CompletionCertifier {
           diagnostic: verdict.summary,
         });
 
-        return verdict;
+        return {
+          ...verdict,
+          certificationMode: 'live',
+          candidateReceiptDigest: independentProof?.digest,
+        };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const aborted = Boolean(signal?.aborted);
@@ -748,7 +758,8 @@ export class CompletionCertifier {
       certified: true,
       score,
       reasonCode: 'OK',
-      summary: `${level.toUpperCase()} Structural & DDD Invariant Audit certified (${(score * 100).toFixed(0)}%).`,
+      certificationMode: 'simulation',
+      summary: `[Simulation] ${level.toUpperCase()} Structural & DDD Invariant Audit certified (${(score * 100).toFixed(0)}%).`,
       diagnostics: [],
     };
   }

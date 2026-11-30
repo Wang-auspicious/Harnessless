@@ -1,3 +1,4 @@
+import {needsContextCompression, stalledWorker} from './runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
@@ -142,10 +143,11 @@ export class HeartbeatWatchdog {
       const h = db
         .prepare('SELECT context_ratio FROM chief_heartbeat_threads WHERE id=?')
         .get(e.threadId);
-      if (Number(h?.context_ratio) > 0.7)
+      if (needsContextCompression(Number(h?.context_ratio)))
         this.sealContext(e.threadId, e.checkpointId);
     }
-    if (e.kind !== 'progress' || (e.contextRatio ?? 0) > 0.7) this.schedule();
+    if (e.kind !== 'progress' || needsContextCompression(e.contextRatio))
+      this.schedule();
   }
   private schedule() {
     if (!this.timer || this.stopped || this.queued) return;
@@ -210,7 +212,11 @@ export class HeartbeatWatchdog {
         'UPDATE chief_heartbeat_threads SET acted_on=? WHERE id=?',
       ).run(token, t.id);
       actions++;
-      if (!h.retries && Number(h.consecutive) < 2 && !t.operation) {
+      if (
+        !h.retries &&
+        !stalledWorker(Number(h.consecutive), null, false) &&
+        !t.operation
+      ) {
         db.prepare(
           'UPDATE chief_heartbeat_threads SET retries=1 WHERE id=?',
         ).run(t.id);

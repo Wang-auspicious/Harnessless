@@ -9,7 +9,28 @@ import {test} from 'node:test';
 import {WebSocket} from 'ws';
 import * as Y from 'yjs';
 import {YjsCollabHub} from '../src/server/yjs-collab-hub.ts';
-import {locateSection} from '../src/server/doc-agent-edit.ts';
+import {locateSection, markdownNodes} from '../src/server/doc-agent-edit.ts';
+
+test('协作文档的 Markdown 导入保留链接、勾选状态和正文顺序', () => {
+  const doc = new Y.Doc(),
+    fragment = doc.getXmlFragment('default');
+  fragment.insert(
+    0,
+    markdownNodes(
+      '[接口规范](https://example.com/spec)\n\n- [x] 冻结接口\n- [ ] 发布\n- 只读说明',
+    ),
+  );
+  const [p, tasks, list] = fragment.toArray() as Y.XmlElement[];
+  assert.equal(
+    (p!.get(0) as Y.XmlText).toDelta()[0].attributes.link.href,
+    'https://example.com/spec',
+  );
+  assert.equal(tasks!.nodeName, 'taskList');
+  assert.equal((tasks!.get(0) as Y.XmlElement).getAttribute('checked'), true);
+  assert.equal((tasks!.get(1) as Y.XmlElement).getAttribute('checked'), false);
+  assert.equal(list!.nodeName, 'bulletList');
+  doc.destroy();
+});
 
 test('同段交叉修订保留先写内容，另一段独立落笔；服务重启只恢复正文', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'document-persistence-'));

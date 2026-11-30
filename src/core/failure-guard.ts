@@ -90,7 +90,7 @@ export function detectTestTamperingInDiff(
         `Added skip/only exclusion marker inside test file "${filePath}".`,
       );
     }
-    if (removedAssertions >= 2 && addedAssertions === 0) {
+    if (removedAssertions > addedAssertions) {
       findings.push(
         `Removed ${removedAssertions} assertion lines without replacement in "${filePath}".`,
       );

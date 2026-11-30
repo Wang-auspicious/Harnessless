@@ -54,7 +54,21 @@ function richText(tokens: Token[] | undefined, fallback: string) {
           codespan: 'code',
         } as Record<string, string>
       )[token.type];
-      const next = mark ? {...marks, [mark]: {}} : marks;
+      let next = mark ? {...marks, [mark]: {}} : marks;
+      if (
+        token.type === 'link' &&
+        typeof token.href === 'string' &&
+        /^https?:\/\//i.test(token.href)
+      ) {
+        next = {
+          ...next,
+          link: {
+            href: token.href,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+        };
+      }
       if (
         'tokens' in token &&
         Array.isArray(token.tokens) &&
@@ -82,12 +96,33 @@ export function markdownNodes(markdown: string): Y.XmlElement[] {
   for (const t of lexer(markdown)) {
     if (t.type === 'space') continue;
     if (t.type === 'list') {
-      const items = t.items.map((item: {text: string; tokens: Token[]}) =>
-        element('listItem', [
+      let kind = '',
+        items: Y.XmlElement[] = [];
+      const flush = () => {
+        if (items.length) result.push(element(kind, items));
+        items = [];
+      };
+      for (const item of t.items) {
+        const group = item.task
+          ? 'taskList'
+          : t.ordered
+            ? 'orderedList'
+            : 'bulletList';
+        if (kind !== group) {
+          flush();
+          kind = group;
+        }
+        const node = element(item.task ? 'taskItem' : 'listItem', [
           element('paragraph', [richText(item.tokens, item.text)]),
-        ]),
-      );
-      result.push(element(t.ordered ? 'orderedList' : 'bulletList', items));
+        ]);
+        if (item.task)
+          (node as Y.XmlElement<Record<string, boolean | string>>).setAttribute(
+            'checked',
+            item.checked === true,
+          );
+        items.push(node);
+      }
+      flush();
     } else if (t.type === 'hr') result.push(element('horizontalRule'));
     else {
       const name =

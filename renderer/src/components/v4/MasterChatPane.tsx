@@ -3306,7 +3306,7 @@ export function MasterChatPane({
                 data-testid="v4-open-doc-btn"
                 onClick={() => onOpenTab('doc')}
               >
-                <span>Design Doc</span>
+                <span>{t(language, '协作文档', 'Design Doc')}</span>
               </button>
             ) : null}
 

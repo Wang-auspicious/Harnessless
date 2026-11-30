@@ -1,3 +1,4 @@
+import {independentVendors, stalledWorker} from './runtime-watchdog.ts';
 import type {ForgeStore} from '../store/database.ts';
 import {randomUUID} from 'node:crypto';
 import {scopesOverlap as topologyScopesOverlap} from '../core/glob-scope.ts';
@@ -79,14 +80,10 @@ export {scopesOverlap as topologyScopesOverlap} from '../core/glob-scope.ts';
 
 export function decideTopology(f: TopologyFacts): TopologyDecision {
   const frozen = f.wave0ContractFrozen && f.compileReceiptFresh;
-  // Federated gateway/model names are not vendor attestations.
-  const vendor = (id: string) =>
-    /^[a-z][a-z0-9._-]*$/i.test(id) ? id.toLowerCase() : null;
-  const builders = f.builders.map(vendor).filter((v): v is string => !!v);
-  const reviewers = f.reviewers.map(vendor).filter((v): v is string => !!v);
-  const eligible = [
-    ...new Set(reviewers.filter(v => !builders.includes(v))),
-  ].sort();
+  const {builders, reviewers, eligible} = independentVendors(
+    f.builders,
+    f.reviewers,
+  );
   const conflictScopes = new Set(f.conflictingModules ?? []);
   for (let i = 0; i < f.moduleScopes.length; i++)
     for (const other of f.moduleScopes.slice(i + 1)) {
@@ -100,18 +97,15 @@ export function decideTopology(f: TopologyFacts): TopologyDecision {
   const reasons: string[] = [];
   const rescue =
     f.workerMode === 'single' &&
-    (f.identicalErrorFingerprints >= 2 ||
-      (f.contextRatio !== null &&
-        f.contextRatio > 0.75 &&
-        f.compactedWithoutProgress));
+    stalledWorker(
+      f.identicalErrorFingerprints,
+      f.contextRatio,
+      f.compactedWithoutProgress,
+    );
   if (rescue) {
     topology = 'independent_council';
     effect = 'freeze_and_consult_critic';
-    reasons.push(
-      f.identicalErrorFingerprints >= 2
-        ? 'repeated_error_fingerprint'
-        : 'compacted_stall',
-    );
+    reasons.push(rescue);
   } else if (
     f.workerMode === 'fanout' &&
     (f.mergeConflicts > 0 || f.integrationTypeFailures > 1)

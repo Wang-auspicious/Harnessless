@@ -1,0 +1,393 @@
+{
+  "版本": "ForgeBench v2.1",
+  "模式": "演练",
+  "模型": "opencode-go/deepseek-v4.1-flash",
+  "生成于": "2026-11-30T07:10:22.330Z",
+  "说明": "null 表示未测。系统 CLI 仅适用 G1 至 G6。",
+  "结果": [
+    {
+      "工程": "vaultstream",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "vaultstream",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "vaultstream",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": null,
+      "源树": null,
+      "门禁": {
+        "G1": null,
+        "G2": null,
+        "G3": null,
+        "G4": null,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {},
+      "回执SHA256": null,
+      "运行": [],
+      "结论": "仅演练",
+      "错误": null
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "validation": "public inputs and policy only; zero guest, process-model or target execution",
+  "target": "vaultstream",
+  "identical": true,
+  "arms": [
+    "A1",
+    "A2"
+  ],
+  "contractDigest": "5515d6937a0be473bfbd659badc27526d11a6f10657af00ea0ad31f56f5ce442",
+  "contract": {
+    "protocol": 1,
+    "target": "vaultstream",
+    "budget": {
+      "wallSeconds": 5400,
+      "reportedTokens": 2000000,
+      "outputTokens": 80000,
+      "shellSeconds": 120,
+      "maxToolCalls": null
+    },
+    "submittedIntentSha256": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "thinking": "low",
+    "temperature": null,
+    "temperatureMode": "provider default; not numerically attested",
+    "publicFiles": {
+      "01_INITIAL_INTENT.md": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "1333b6d5613d0c624c0106f77bb97fd48a1ee1721fdd445f5d56b9ef121be3e9",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "cd3ae9b6512312c9dfe699b2809577c878ce98466a118ca55a82a3792b39abb3",
+      "05_PUBLIC_SMOKE_CHECK.py": "93f7bf00af8befdcbf9b2a6b364407d5c2c91523b6b7da3418ee43aafa37eb29"
+    },
+    "gate": {
+      "kind": "python",
+      "argv": [
+        "python3",
+        "/public/05_PUBLIC_SMOKE_CHECK.py"
+      ]
+    }
+  }
+}

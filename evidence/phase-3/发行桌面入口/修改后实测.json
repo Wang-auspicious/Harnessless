@@ -1,0 +1,62 @@
+[
+  {
+    "run": 1,
+    "pid": 43652,
+    "processCreationEpochMs": 1796028117599.773,
+    "launchCallEpochMs": 1796028117588.3376,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 333.44,
+    "showCallbackLagMs": 78,
+    "navigationFromCreationMs": 359.93,
+    "editableFromCreationMs": 1702.13,
+    "acceptedInputFromCreationMs": 1973.83,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4194.95,
+    "page": {
+      "probe": {
+        "installed": 613.5999999940395,
+        "editable": 1342.199999988079,
+        "input": 1613.9000000059605,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796028117959.7,
+      "domContentLoaded": 684.1999999880791
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 1801.4000000059605,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 56.7,
+      "availableMiB": 3474,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "mainSha256": "d0e1c4448c2e57b4d406fefa16fa84d638b3d09fca8d42d4f74b6a1dc53d0cb0",
+    "entry": "dist\\electron\\main.cjs",
+    "waitedForQuietHost": false
+  }
+]

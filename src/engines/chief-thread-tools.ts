@@ -1,3 +1,7 @@
+import {
+  guardCandidatePatch,
+  needsContextCompression,
+} from './runtime-watchdog.ts';
 import {retractCheckpointMemories} from './checkpoint-memory.ts';
 import {
   withPersistentPi,
@@ -669,6 +673,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return checkpoint;
   }
   async function rewind(thread: Thread, nodeId: string, reason: string) {
+    if (master.guestBackend?.accepts(thread.repoId))
+      conflict(
+        'Guest rollback requires guest-side restore; host worktree rewind is disabled.',
+      );
     await checkout(thread);
     const checkpoint = history(thread.id, 'checkpoint').find(
       r => r.data.nodeId === nodeId,
@@ -739,6 +747,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         return {
           mode: 'live-cli',
           modelLabel: BENCHMARK_PI_MODEL,
+          attestedModel: out.attestedModel,
           providerName: 'pi',
           text: out.text,
         };
@@ -1260,6 +1269,106 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     specs: readonly Subtask[],
     routing?: Routing,
   ) {
+    const guest = master.guestBackend;
+    if (guest && guest.accepts(thread.repoId)) {
+      access(thread.repoId);
+      await checkout(thread);
+      if (!benchmarkModelLocked())
+        deny('Guest trials require the pinned model.');
+      if (specs.length !== 1)
+        conflict(
+          'GUEST_SLOTS_UNAVAILABLE: a distinct guest namespace per concurrent worker is required.',
+        );
+      if (specs[0]!.readOnly)
+        deny(
+          'Guest read-only tasks cannot use a write-capable namespace. Use the bounded repository probe.',
+        );
+      guest.bindThread(thread.id);
+      const route = await runtimeRoute(thread, specs, routing);
+      if (
+        route.decision.admitted === 0 ||
+        !['single_architect', 'single_persistent'].includes(
+          route.decision.topology,
+        )
+      )
+        conflict(
+          'Guest admission requires an available independent slot: ' +
+            route.decision.effect,
+        );
+      const before = guest.current(),
+        workerId = thread.id + ':pi';
+      event(thread.id, 'worker-start', {
+        workerId,
+        backend: 'isolated-guest',
+        arm: guest.arm,
+        sourcePostId: source.sourcePostId,
+      });
+      try {
+        const turn = await withPersistentPi(
+          store,
+          thread.id,
+          guest.profile.controllerCwd,
+          ctx.dataDir,
+          source.signal,
+          async worker => {
+            const reply = await worker.ask(
+              'Implement the public engineering request in the guest workspace. Consult /public. Use only registered guest tools; finish only after making the requested changes.',
+              specs[0]!.goal,
+            );
+            return {reply, stats: await worker.stats()};
+          },
+          guest.profile,
+        );
+        const candidate = await guest.exportCandidate(
+          'Worker candidate',
+          thread.worktreePath,
+        );
+        if (candidate.tree === before.tree)
+          conflict('No candidate tree change was exported.');
+        const gate = await guest.verify(thread.id, thread.worktreePath);
+        event(thread.id, 'gate', {
+          ...gate,
+          threadId: thread.id,
+          gateSuite: 'public-smoke',
+          backend: 'isolated-guest',
+        });
+        const receipt = {
+          workerId,
+          backend: 'isolated-guest',
+          arm: guest.arm,
+          model: turn.reply.attestedModel,
+          usage: turn.reply.usage ?? null,
+          summary: turn.reply.text.slice(0, 1500),
+          sessionId: turn.stats.sessionId,
+          workerPid: turn.stats.pid,
+          candidate,
+          gate,
+        };
+        if (!gate.passed)
+          conflict('Guest public gate failed ' + String(gate.exitCode));
+        await serverCheckpoint(
+          thread,
+          'guest-' + gate.commitSha.slice(0, 12),
+          'Public smoke passed in isolated guest',
+          gate.commitSha,
+        );
+        event(thread.id, 'worker-end', receipt);
+        return {
+          threadId: thread.id,
+          decisionId: route.decisionId,
+          decision: route.decision,
+          workers: [receipt],
+          head: gate.commitSha,
+          blocked: false,
+        };
+      } catch (error) {
+        event(thread.id, 'worker-failed', {
+          workerId,
+          error: String(error).slice(0, 300),
+        });
+        throw error;
+      }
+    }
     for (const spec of specs) {
       validatePaths(spec.fileScope);
       if (
@@ -1355,7 +1464,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               let after = before,
                 compacted = false,
                 confirmationUsage = null;
-              if (before.ratio !== null && before.ratio > 0.35) {
+              if (needsContextCompression(before.ratio, true)) {
                 await worker.compact();
                 compacted = true;
                 after = await worker.stats();
@@ -1383,7 +1492,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 detail: 'persistent checkpoint',
                 contextRatio: after.ratio ?? undefined,
               });
-              if (compacted && (after.ratio === null || after.ratio > 0.35))
+              if (
+                compacted &&
+                (after.ratio === null ||
+                  needsContextCompression(after.ratio, true))
+              )
                 conflict('原生上下文压缩后的实测水位仍未达到 35% 目标。');
               return output;
             },
@@ -1464,6 +1577,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           )
           .digest('hex')
           .slice(0, 20);
+      if (master.guestBackend?.accepts(input.repoId))
+        master.guestBackend.bindThread(id);
       const existing = getChiefThread(store, id);
       if (existing && existing.status !== 'queued') {
         if (existing.operation || !existing.worktreePath)
@@ -1659,7 +1774,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 title: thread.title,
                 goal: thread.goal + '\n' + input.instruction,
                 fileScope: thread.targetFiles,
-                readOnly: !thread.targetFiles.length,
+                readOnly: master.guestBackend?.accepts(thread.repoId)
+                  ? source.readOnly
+                  : !thread.targetFiles.length,
               },
             ],
             input.routing,
@@ -1699,9 +1816,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             status(thread.id, 'failed', input.reason ?? input.digest);
             return {threadId: thread.id, nodeId: input.nodeId, state: 'failed'};
           }
-          const head = (
-            await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
-          ).trim();
+          const head = master.guestBackend?.accepts(thread.repoId)
+            ? master.guestBackend.current().commit
+            : (
+                await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
+              ).trim();
           const gate = history(thread.id, 'gate').at(-1)?.data;
           if (
             !gate ||
@@ -1724,6 +1843,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         thread,
         'verify',
         async () => {
+          if (master.guestBackend?.accepts(thread.repoId)) {
+            const receipt = await master.guestBackend.verify(
+              thread.id,
+              thread.worktreePath,
+            );
+            event(thread.id, 'gate', {
+              ...receipt,
+              threadId: thread.id,
+              gateSuite: 'public-smoke',
+              backend: 'isolated-guest',
+            });
+            return receipt;
+          }
           const repo = await checkout(thread);
           if (
             (
@@ -1737,6 +1869,40 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const tree = (
             await git.git(thread.worktreePath, ['rev-parse', 'HEAD^{tree}'])
           ).trim();
+          const base = history(thread.id, 'checkpoint').find(
+            e => e.data.nodeId === 'base',
+          )?.data.commitSha;
+          if (typeof base !== 'string') conflict('候选缺少初始 Git 检查点。');
+          const compared = [
+            '--no-ext-diff',
+            '--no-textconv',
+            '--no-renames',
+            base,
+            sha,
+          ];
+          const names = (
+            await git.git(thread.worktreePath, [
+              'diff',
+              '--name-only',
+              '-z',
+              ...compared,
+            ])
+          )
+            .split('\0')
+            .filter(Boolean);
+          const patch = await git.git(thread.worktreePath, [
+            '-c',
+            'core.quotepath=false',
+            'diff',
+            ...compared,
+          ]);
+          const violations = guardCandidatePatch(
+            patch,
+            names,
+            thread.targetFiles,
+          );
+          if (violations.length)
+            conflict('候选完整性检查拒绝：' + violations.join(' / '));
           let command = repo.verifyCommand;
           if (input.gateSuite !== 'fast') {
             const names = {

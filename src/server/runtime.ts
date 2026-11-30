@@ -1,3 +1,4 @@
+import type {ProductGuestBackend} from '../engines/product-guest-backend.ts';
 import {executionBudget} from '../engines/execution-topology-router.ts';
 import {replayCheckpointRetractions} from '../engines/checkpoint-memory.ts';
 import {
@@ -95,6 +96,7 @@ function toCollabFeedItem(msg: CollabMessage): CollabFeedItem {
 }
 
 export interface ForgeRuntimeOptions {
+  readonly guestBackend?: ProductGuestBackend;
   readonly dataDir: string;
   readonly seedDemoOnEmpty?: boolean;
   readonly sessionToken?: string;
@@ -300,6 +302,7 @@ export class ForgeRuntime {
     };
 
     this.master = new MasterAgentEngine({
+      guestBackend: options.guestBackend,
       hindsight: this.hindsight,
       getPtyHub: () => this.httpServer.ptyHub,
       store: this.store,

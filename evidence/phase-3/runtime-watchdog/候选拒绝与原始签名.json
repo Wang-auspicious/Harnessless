@@ -1,0 +1,78 @@
+{
+  "fixture": "Controlled proposal producer, no independent vendor invoked",
+  "failures": [
+    {
+      "sourcePostId": "post-a4d9493a-c",
+      "threadId": "sw-d7e8a3a4",
+      "authorized": "rule.test.mjs",
+      "requested": "rule.test.mjs",
+      "status": "failed",
+      "reason": "候选门禁拒绝：Removed 1 assertion lines without replacement in \"rule.test.mjs\"."
+    },
+    {
+      "sourcePostId": "post-ad3fd8a5-9",
+      "threadId": "sw-5450f0d4",
+      "authorized": "index.ts",
+      "requested": "index.ts",
+      "status": "failed",
+      "reason": "候选门禁拒绝：index.ts:1: disallowed suppression directive \"@ts-ignore\" -> // @ts-ignore"
+    },
+    {
+      "sourcePostId": "post-b0be06a9-d",
+      "threadId": "sw-909b3e6f",
+      "authorized": "tsconfig.json",
+      "requested": "tsconfig.json",
+      "status": "failed",
+      "reason": "候选门禁拒绝：Non-steward role (engineer) modified protected configuration file \"tsconfig.json\""
+    },
+    {
+      "sourcePostId": "post-da76b67c-f",
+      "threadId": "sw-5fba0192",
+      "authorized": "index.ts",
+      "requested": "review.md",
+      "status": "failed",
+      "reason": "未能应用本次修改：包含未授权路径。"
+    }
+  ],
+  "httpStatus": 422,
+  "candidate": {
+    "payload": {
+      "candidate": {
+        "repoId": "repo-e0a530d8",
+        "sourceThreadId": "sw-893ca75b",
+        "baseCommit": "f68062272dad7c7eb5307c51f688490e58199a59",
+        "commitSha": "c93951917c24df1420ebc8fcc1c4dbc58d26ffeb",
+        "treeSha": "12a198154827f9e75eaaef90f56d0cb2e022bd1c",
+        "command": "npm test",
+        "commandRevision": 0
+      },
+      "measurements": [
+        {
+          "kind": "scope-and-integrity",
+          "command": "git diff",
+          "status": "passed",
+          "outputHash": "2fdbb951e90d1eb03c368615fde3aeb2c34b08ea1d3d16557c8aab9af997f039",
+          "detail": "a699758a0df3280697492bc4d78eeaf1cad539c47adba59872ae65c58d32f515"
+        },
+        {
+          "kind": "repository",
+          "command": "npm test",
+          "status": "passed",
+          "outputHash": "cf3fc2929c971520c16748bbbf38c39de75ca6892299ac3230d5e8deb9196066",
+          "detail": "\n> test\n> node verify.mjs\n\noriginal-gate-ran\n\n"
+        }
+      ],
+      "builders": [
+        "deepseek"
+      ],
+      "reviewerVendors": [],
+      "blockers": [
+        "缺少两个与实现者异构的审校厂商回执。"
+      ],
+      "certified": false
+    },
+    "digest": "fa330eb2c098aeabbdf7fdac47528b45dc4d70d748275b8dc760acfc142cfcbb",
+    "signature": "QXeUdPJTkHS/eK7Ay5P5e78qDnEja39ZERPjnRsiYLplhtB6zNhYZjKOJYoncGLKIszj425Sm6N2ipQkpgxXBg==",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxLUV6ZQ7GJqFaIIBDFB+EqU4uaZtazcKR/0Te/A/rW8=\n-----END PUBLIC KEY-----\n"
+  }
+}

@@ -1218,6 +1218,31 @@ export class RequirementsCollabEngine {
     };
   }
 
+  acceptSingleWorkerBenchmarkIntent(sessionId: string, content: string) {
+    if (
+      !benchmarkModelLocked() ||
+      this.store.v4.getSession(sessionId)?.sessionKind !== 'benchmark' ||
+      !content.trim()
+    )
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'A registered benchmark session and public input are required.',
+        403,
+      );
+    const channel = this.listChannels(sessionId)[0];
+    if (!channel) throw new ForgeError('NOT_FOUND', 'Channel missing.', 404);
+    return this.insertPost({
+      sessionId,
+      channelId: channel.id,
+      authorId: 'human-lead',
+      authorName: 'Benchmark requester',
+      authorKind: 'human',
+      authorAvatar: 'human',
+      authorColor: '#141413',
+      modelLabel: 'Human Lead',
+      content,
+    });
+  }
   private insertPost(input: {
     readonly id?: string;
     readonly sessionId: string;

@@ -1,3 +1,5 @@
+import {certifyScopedCandidate} from './candidate-certification.ts';
+import type {ProductGuestBackend} from './product-guest-backend.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {SuiteAutoProjector} from './suite-auto-projector.ts';
 import {ChiefSupervisor} from './chief-supervisor.ts';
@@ -135,6 +137,7 @@ import {isFileInsideScope} from '../core/glob-scope.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 
 export interface MasterAgentEngineOptions {
+  readonly guestBackend?: ProductGuestBackend;
   readonly hindsight?: HindsightEngine;
   readonly getPtyHub?: () => PtyTerminalHub;
   readonly store: ForgeStore;
@@ -568,10 +571,12 @@ export class MasterAgentEngine {
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
+  readonly guestBackend?: ProductGuestBackend;
   readonly checkpointHindsight?: HindsightEngine;
   readonly getChiefPtyHub: () => PtyTerminalHub | undefined;
 
   constructor(options: MasterAgentEngineOptions) {
+    this.guestBackend = options.guestBackend;
     this.checkpointHindsight = options.hindsight;
     this.getChiefPtyHub = options.getPtyHub ?? (() => undefined);
     this.store = options.store;
@@ -596,7 +601,11 @@ export class MasterAgentEngine {
       this.store,
       this.botWorkspaces,
       this.chiefTools,
-      {benchmarkRepos: this.chiefBenchmarkRepoIds},
+      {
+        benchmarkRepos: this.chiefBenchmarkRepoIds,
+        invoke: options.guestBackend?.invokeChief,
+        runRemainingMs: options.guestBackend?.profile.remainingMs,
+      },
     );
     this.suiteProjector = new SuiteAutoProjector(
       this.store,
@@ -4422,6 +4431,32 @@ export class MasterAgentEngine {
 
   listHostedApps(): HostedAppCard[] {
     return this.store.v4.listHostedApps();
+  }
+
+  async certifyCandidate(sessionId: string, threadId: string, commit: string) {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    if (
+      benchmarkModelLocked() &&
+      (session.sessionKind !== 'benchmark' ||
+        !this.authorizedBenchmarkRepos.has(session.repoId))
+    )
+      throw new ForgeError(
+        'POLICY_DENIED',
+        '请由测评宿主先登记本次认证工程。',
+        403,
+      );
+    const page = await this.getScopedCandidateReview(sessionId, threadId, {
+      requestedCommit: commit,
+      offset: 0,
+    });
+    return certifyScopedCandidate({
+      store: this.store,
+      runner: this.runner,
+      worktreesRoot: this.worktreesRoot,
+      sessionId,
+      page,
+      roles: this.botWorkspaces.list(),
+    });
   }
 
   getScopedCandidateReview(

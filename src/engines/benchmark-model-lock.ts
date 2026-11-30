@@ -354,6 +354,13 @@ export function recordBenchmarkPiResult(
 export function assertBenchmarkRestRoute(method: string, path: string): void {
   if (!benchmarkModelLocked()) return;
   if (
+    method === 'POST' &&
+    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/sw-[a-f0-9]{8}\/candidate\/certify$/.test(
+      path,
+    )
+  )
+    return;
+  if (
     method === 'GET' &&
     /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/sw-[a-f0-9]{8}\/candidate$/.test(
       path,

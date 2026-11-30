@@ -22,6 +22,7 @@ import type {BotWorkspaceStore} from './bot-workspace.ts';
 import {
   benchmarkModelLocked,
   BENCHMARK_PI_MODEL,
+  benchmarkTimeoutMs,
 } from './benchmark-model-lock.ts';
 import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
@@ -170,6 +171,7 @@ interface ChiefOptions {
   readonly invoke?: typeof invokeLocalCli;
   readonly maxSteps?: number;
   readonly maxSlices?: number;
+  readonly runRemainingMs?: () => number;
   readonly timeoutMs?: number;
   readonly benchmarkRepos?: ReadonlySet<string>;
 }
@@ -183,6 +185,7 @@ export class ChiefSupervisor {
   private readonly maxSlices: number;
   readonly journal: ChiefTurnJournal;
   private readonly timeoutMs: number;
+  private readonly runRemainingMs?: () => number;
   private readonly benchmarkRepos: ReadonlySet<string>;
   constructor(
     store: ForgeStore,
@@ -193,11 +196,14 @@ export class ChiefSupervisor {
     this.store = store;
     this.journal = new ChiefTurnJournal(store);
     this.maxSlices = options.maxSlices ?? 4;
+    this.runRemainingMs = options.runRemainingMs;
     this.bots = bots;
     this.tools = tools;
     this.invoke = options.invoke ?? invokeLocalCli;
     this.maxSteps = options.maxSteps ?? 12;
-    this.timeoutMs = options.timeoutMs ?? 180000;
+    this.timeoutMs =
+      options.timeoutMs ??
+      (benchmarkModelLocked() ? benchmarkTimeoutMs('model') : 180000);
     this.benchmarkRepos = options.benchmarkRepos ?? new Set();
   }
 
@@ -369,7 +375,9 @@ export class ChiefSupervisor {
     if (state.stopped) throw new ChiefTurnStopped(state.stopped);
     if (state.answer) return {...state.answer, tools: state.observations};
     const totalSteps = this.maxSteps * this.maxSlices;
-    const totalMs = this.timeoutMs * this.maxSlices;
+    const totalMs = this.runRemainingMs
+      ? state.elapsed + this.runRemainingMs()
+      : this.timeoutMs * this.maxSlices;
     const budgetRemaining = Math.max(1, totalMs - state.elapsed);
     const totalTimer = AbortSignal.timeout(budgetRemaining);
     const signal = turn.signal
@@ -401,7 +409,20 @@ export class ChiefSupervisor {
         authorizedRepoIds: repoIds,
         signal,
       };
-      const systemPrompt = this.instructions(post);
+      const systemPrompt =
+        this.instructions(post) +
+        '\n改变工程状态时，顶层 authorization 可填写下方 authorizationQuotes 中的编号。仅在对应原文明确要求当前操作时使用；同一工程已探明为空仓时，直接依据已返回的工程 ID 继续。';
+      const authorizationQuotes = Object.fromEntries(
+        (post.content.match(/[^。！？!?\n]+[。！？!?]?/gu) ?? [])
+          .map(s => s.trim())
+          .filter(Boolean)
+          .slice(0, 64)
+          .map((text, i) => ['#' + (i + 1), text]),
+      );
+      const resolveQuote = (ref: string | undefined) =>
+        ref && Object.hasOwn(authorizationQuotes, ref)
+          ? authorizationQuotes[ref]
+          : ref;
       const history = this.store.db
         .prepare(
           "SELECT author_kind AS role,content FROM v4_collab_posts WHERE session_id=? AND channel_id=? AND (parent_post_id IS ? OR id=?) AND model_label<>'Local Workspace Records' AND rowid<(SELECT rowid FROM v4_collab_posts WHERE id=?) ORDER BY rowid DESC LIMIT 8",
@@ -566,6 +587,7 @@ export class ChiefSupervisor {
             result: clip(note.result, i >= notes.length - 2 ? 3000 : 200),
           })),
           latestInstruction: post.content,
+          authorizationQuotes,
         };
         const invokeStep = () =>
           untilAbort(signal, () =>
@@ -636,6 +658,16 @@ export class ChiefSupervisor {
             return {...state.answer, tools: notes};
           }
           if ('parallel' in call) {
+            call.parallel = call.parallel.map(item => {
+              if (
+                !item ||
+                typeof item !== 'object' ||
+                !('authorization' in item) ||
+                typeof item.authorization !== 'string'
+              )
+                return item;
+              return {...item, authorization: resolveQuote(item.authorization)};
+            });
             calledTool = 'parallel';
             receipt.action = 'parallel';
             receipt.argumentHash = sha256Canonical(call.parallel);
@@ -657,6 +689,7 @@ export class ChiefSupervisor {
             await runBatch();
             continue;
           }
+          call.authorization = resolveQuote(call.authorization);
           receipt.action = 'tool';
           receipt.tool = call.tool;
           receipt.argumentHash = sha256Canonical(call.args);
@@ -670,7 +703,7 @@ export class ChiefSupervisor {
               !post.content.includes(call.authorization))
           )
             throw Error(
-              '改变工程状态前，必须引用本条人类指令中明确请求该操作的原文。',
+              '改变工程状态前，请在顶层 authorization 字段填写本条指令中明确请求该操作的逐字原文，或 authorizationQuotes 中对应的编号。',
             );
           const callId = sha256Canonical({
             source: post.id,

@@ -94,6 +94,7 @@ export interface LocalCliInvokeRequest {
   readonly timeoutMs?: number;
   readonly enableTools?: boolean;
   readonly strictToolFree?: boolean;
+  readonly requireProviderEvidence?: true;
   readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
 }
 
@@ -1925,6 +1926,7 @@ async function invokeLocalCliUnchecked(
     if (req.strictToolFree) {
       tempDir = mkdtempSync(join(tmpdir(), 'forge-gemini-'));
       cwd = tempDir;
+      if (req.requireProviderEvidence) args.push('--output-format', 'json');
       const policy = join(tempDir, 'chief-policy.toml');
       writeFileSync(
         policy,
@@ -1947,6 +1949,7 @@ async function invokeLocalCliUnchecked(
     if (req.strictToolFree) {
       tempDir = mkdtempSync(join(tmpdir(), 'forge-claude-'));
       cwd = tempDir;
+      if (req.requireProviderEvidence) args.push('--output-format', 'json');
       args.push(
         '--bare',
         '--strict-mcp-config',
@@ -2002,8 +2005,32 @@ async function invokeLocalCliUnchecked(
         }
       }
 
+      let observedModel: string | undefined;
+      if (
+        req.requireProviderEvidence &&
+        (req.cliId === 'claude' || req.cliId === 'gemini')
+      ) {
+        try {
+          const event = JSON.parse(stdout);
+          const usage =
+            req.cliId === 'claude' ? event.modelUsage : event.stats?.models;
+          const names = Object.keys(usage || {}).filter(name =>
+            req.cliId === 'claude'
+              ? Number(usage[name]?.outputTokens) > 0
+              : Number(usage[name]?.tokens?.candidates) > 0,
+          );
+          if (names.length === 1 && !event.error && !event.is_error) {
+            observedModel = names[0];
+            finalText = req.cliId === 'claude' ? event.result : event.response;
+            if (typeof finalText !== 'string') finalText = '';
+          } else finalText = '';
+        } catch {
+          finalText = '';
+        }
+      }
       captureOutput?.(stdout);
       resolvePromise({
+        ...(observedModel ? {attestedModel: observedModel} : {}),
         ok: code === 0 && !timedOut && Boolean(finalText),
         cliId: req.cliId,
         model,

@@ -107,10 +107,12 @@ try {
   });
   const {doc} = await request('sessions/' + session.id + '/collab/doc');
   const first = doc.blocks[0].id,
-    second = doc.blocks[1].id;
+    second = doc.blocks[1].id,
+    third = doc.blocks[2].id;
   for (const [id, markdown] of [
     [first, '接口验收按冻结版本执行。'],
     [second, '另一个段落留给审校者。'],
+    [third, '协同复核验收清单。'],
   ]) {
     await request(
       'sessions/' + session.id + '/collab/doc/blocks/' + id,
@@ -233,17 +235,19 @@ try {
   gateway.invokeAgentModel = async input => {
     if (!live) {
       await pending;
-      return {text: '已复核 **交付日期**。', modelLabel: '自动回归传输夹具'};
+      return {
+        text:
+          input.agentId === 'agent-reviewer'
+            ? '已核对 **验收清单**。'
+            : '已复核 **交付日期**。',
+        modelLabel: '自动回归传输夹具',
+      };
     }
     const lock = await import('../src/engines/benchmark-model-lock.ts');
     const result = await lock.withPinnedBenchmarkModel(() => invoke(input));
     const receipts = lock.readBenchmarkModelEvidence();
     assert.ok(
       receipts.some(r => r.actualModels?.includes(lock.BENCHMARK_PI_MODEL)),
-    );
-    await writeFile(
-      join(output, '真实模型回执.json'),
-      JSON.stringify(receipts, null, 2),
     );
     return result;
   };
@@ -255,20 +259,44 @@ try {
       anchorQuote: '段落',
     },
   );
-  agent.catch(() => {});
+  const reviewer = request(
+    'sessions/' + session.id + '/collab/doc/blocks/' + third + '/comment',
+    'POST',
+    {
+      text: '@reviewer 将本段更新为“已核对 **验收清单**。”，保留加粗，直接输出这句正文。',
+      anchorQuote: '清单',
+    },
+  );
+  const both = Promise.all([agent, reviewer]);
+  both.catch(() => {});
   await wait(
     b,
     'Agent 的真实批注位置',
-    "[...document.querySelectorAll('.doc-live-caret-label')].some(x=>x.textContent.includes('处理批注'))",
+    "[...document.querySelectorAll('.doc-live-caret-label')].filter(x=>x.textContent.includes('处理批注')).length===2",
   );
   await screenshot(b, '同事与处理批注的智能体');
   releaseModel();
-  await agent;
+  await both;
+  if (live) {
+    const {readBenchmarkModelEvidence, BENCHMARK_PI_MODEL} =
+      await import('../src/engines/benchmark-model-lock.ts');
+    const receipts = readBenchmarkModelEvidence();
+    assert.equal(
+      receipts.filter(
+        r => r.outcome === 'ok' && r.actualModels.includes(BENCHMARK_PI_MODEL),
+      ).length,
+      2,
+    );
+    await writeFile(
+      join(output, '真实模型回执.json'),
+      JSON.stringify(receipts, null, 2),
+    );
+  }
   for (const tab of [a, b]) {
     await wait(
       tab,
       '修订已合并且光标已清除',
-      "document.querySelector('.ProseMirror strong')?.textContent==='交付日期' && ![...document.querySelectorAll('.doc-live-caret-label')].some(x=>x.textContent.includes('处理批注'))",
+      "['交付日期','验收清单'].every(text=>[...document.querySelectorAll('.ProseMirror strong')].some(x=>x.textContent===text)) && ![...document.querySelectorAll('.doc-live-caret-label')].some(x=>x.textContent.includes('处理批注'))",
     );
   }
   await a.evaluate("document.querySelector('.gdocs-title-input').focus()");
@@ -335,6 +363,62 @@ try {
   );
   assert.ok(drawn, '普通入口绘制的矩形应写入数据库');
   await screenshot(b, '白板绘制并保存');
+  const waitScene = async (check, label) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const {whiteboard: saved} = await request('whiteboards/' + whiteboard.id);
+      const items = JSON.parse(saved.excalidrawJson).elements;
+      if (check(items)) return items;
+      await delay(80);
+    }
+    assert.fail(label);
+  };
+  await click(b, '[data-testid=button-undo]');
+  await waitScene(
+    items => !items.some(e => e.id === drawn.id && !e.isDeleted),
+    '撤销应移除刚绘制的矩形',
+  );
+  await click(b, '[data-testid=button-redo]');
+  await waitScene(
+    items => items.some(e => e.id === drawn.id && !e.isDeleted),
+    '重做应恢复同一个矩形',
+  );
+  const source = scene.elements.find(e => e.id === 'contract');
+  const scaling = 88 / drawn.width;
+  const screenPoint = (x, y) => ({
+    x: rect.x + (x - drawn.x) * scaling,
+    y: rect.y + (y - drawn.y) * scaling,
+  });
+  const start = screenPoint(
+    source.x + source.width + 2,
+    source.y + source.height / 2,
+  );
+  const end = screenPoint(drawn.x - 2, drawn.y + drawn.height / 2);
+  await click(b, '[data-testid=toolbar-arrow]');
+  for (const [type, p, buttons] of [
+    ['mouseMoved', start, 0],
+    ['mousePressed', start, 1],
+    ['mouseMoved', end, 1],
+    ['mouseReleased', end, 0],
+  ]) {
+    await b.send('Input.dispatchMouseEvent', {
+      type,
+      ...p,
+      buttons,
+      button: 'left',
+      clickCount: 1,
+    });
+  }
+  await waitScene(
+    items =>
+      items.some(
+        e =>
+          e.type === 'arrow' &&
+          !e.isDeleted &&
+          e.startBinding?.elementId === source.id &&
+          e.endBinding?.elementId === drawn.id,
+      ),
+    '绑定箭头应连接两个源图形',
+  );
   await b.send('Page.reload', {ignoreCache: true});
   await wait(
     b,
@@ -352,9 +436,23 @@ try {
   const reopened = JSON.parse(
     (await request('whiteboards/' + whiteboard.id)).whiteboard.excalidrawJson,
   );
+  const restoredShape = reopened.elements.find(e => e.id === drawn.id);
   assert.deepEqual(
-    reopened.elements.find(e => e.id === drawn.id),
-    drawn,
+    [
+      restoredShape.x,
+      restoredShape.y,
+      restoredShape.width,
+      restoredShape.height,
+    ],
+    [drawn.x, drawn.y, drawn.width, drawn.height],
+  );
+  assert.ok(
+    reopened.elements.some(
+      e =>
+        e.type === 'arrow' &&
+        e.startBinding?.elementId === source.id &&
+        e.endBinding?.elementId === drawn.id,
+    ),
   );
   await captureSizes(b, '白板', '.excalidraw canvas');
   await captureSizes(a, '文档', '.ProseMirror');
@@ -421,6 +519,14 @@ try {
         模型响应: live ? 'Pi · DeepSeek 4.1 Flash' : '可控传输夹具',
         刷新后加粗文本: '交付日期',
         保存的矩形: drawn.id,
+        撤销及重做保留同一图形: true,
+        重新打开后的箭头: reopened.elements
+          .filter(e => e.type === 'arrow' && !e.isDeleted)
+          .map(e => ({
+            id: e.id,
+            起点: e.startBinding?.elementId,
+            终点: e.endBinding?.elementId,
+          })),
         原白板ID: 'contract',
         页面错误: errors,
       },

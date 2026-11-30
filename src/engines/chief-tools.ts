@@ -225,6 +225,11 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         ).filter(Boolean);
       },
       workspace_probe_repo: async ({repoId, focusQuery}) => {
+        if (master.guestBackend?.accepts(repoId)) {
+          if (!ctx.authorizedRepoIds.includes(repoId))
+            throw new ForgeError('POLICY_DENIED', 'Unregistered guest.', 403);
+          return master.guestBackend.probe();
+        }
         const repo = store.getRepository(repoId);
         if (
           !repo ||

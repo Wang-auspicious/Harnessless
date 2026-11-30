@@ -1,0 +1,8 @@
+{
+  "跳过": 0,
+  "原始日志SHA256": "3853181c969d24cdd02fd3deb9cc19b1bbbe6d6ccfc6d03f2ff62f5fbf0f5bb2",
+  "通过": 102,
+  "失败": 0,
+  "退出码": 0,
+  "命令": "npm run verify"
+}

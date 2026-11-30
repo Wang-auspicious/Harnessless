@@ -30,6 +30,10 @@ await esbuild({
   platform: 'node',
   target: 'node24',
   format: 'cjs',
+  define: {'import.meta.url': 'forgeBundleUrl'},
+  banner: {
+    js: "const forgeBundleUrl = require('node:url').pathToFileURL(__filename).href;",
+  },
   sourcemap: true,
   external: [
     'electron',

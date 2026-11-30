@@ -1,0 +1,350 @@
+[
+  {
+    "run": 1,
+    "pid": 31200,
+    "processCreationEpochMs": 1796027671235.6543,
+    "launchCallEpochMs": 1796027670983.1099,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 593.37,
+    "showCallbackLagMs": 78,
+    "navigationFromCreationMs": 629.45,
+    "editableFromCreationMs": 2616.25,
+    "acceptedInputFromCreationMs": 3584.55,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 5890.39,
+    "page": {
+      "probe": {
+        "installed": 1039.0999999940395,
+        "editable": 1986.800000011921,
+        "input": 2955.0999999940395,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027671865.1,
+      "domContentLoaded": 1167.9000000059605
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 3213.5999999940395,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 38.5,
+      "availableMiB": 2294,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "A"
+  },
+  {
+    "run": 2,
+    "pid": 41224,
+    "processCreationEpochMs": 1796027681879.1833,
+    "launchCallEpochMs": 1796027681868.665,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 228.9,
+    "showCallbackLagMs": 15,
+    "navigationFromCreationMs": 259.02,
+    "editableFromCreationMs": 1637.52,
+    "acceptedInputFromCreationMs": 1970.02,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4531.03,
+    "page": {
+      "probe": {
+        "installed": 646.0999999940395,
+        "editable": 1378.5,
+        "input": 1711,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027682138.2,
+      "domContentLoaded": 695.5999999940395
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 2163.9000000059605,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 21.6,
+      "availableMiB": 2369,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "B"
+  },
+  {
+    "run": 3,
+    "pid": 46720,
+    "processCreationEpochMs": 1796027691248.9348,
+    "launchCallEpochMs": 1796027691238.7446,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 242.82,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 265.47,
+    "editableFromCreationMs": 1681.67,
+    "acceptedInputFromCreationMs": 2011.67,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4671.07,
+    "page": {
+      "probe": {
+        "installed": 652.6000000238419,
+        "editable": 1416.2000000178814,
+        "input": 1746.2000000178814,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027691514.4,
+      "domContentLoaded": 702.4000000059605
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 2294.100000023842,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 29.4,
+      "availableMiB": 2452,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "B"
+  },
+  {
+    "run": 4,
+    "pid": 27028,
+    "processCreationEpochMs": 1796027700154.9375,
+    "launchCallEpochMs": 1796027700141.9885,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 319.23,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 345.86,
+    "editableFromCreationMs": 1589.36,
+    "acceptedInputFromCreationMs": 1881.46,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4107.99,
+    "page": {
+      "probe": {
+        "installed": 511.80000001192093,
+        "editable": 1243.5,
+        "input": 1535.5999999940395,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027700500.8,
+      "domContentLoaded": 571
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 1725.300000011921,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 16.3,
+      "availableMiB": 2467,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "A"
+  },
+  {
+    "run": 5,
+    "pid": 16028,
+    "processCreationEpochMs": 1796027708455.0352,
+    "launchCallEpochMs": 1796027708444.8704,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 334.99,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 351.06,
+    "editableFromCreationMs": 1592.86,
+    "acceptedInputFromCreationMs": 1835.17,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4073.54,
+    "page": {
+      "probe": {
+        "installed": 513.6999999880791,
+        "editable": 1241.7999999821186,
+        "input": 1484.0999999940395,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027708806.1,
+      "domContentLoaded": 576.9000000059605
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 1683.5,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 9.7,
+      "availableMiB": 2464,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "A"
+  },
+  {
+    "run": 6,
+    "pid": 17176,
+    "processCreationEpochMs": 1796027716317.8933,
+    "launchCallEpochMs": 1796027716307.7852,
+    "diagnosticMainStagesFromCreationMs": null,
+    "nativeShowFromCreationMs": 238.36,
+    "showCallbackLagMs": 0,
+    "navigationFromCreationMs": 265.41,
+    "editableFromCreationMs": 1572.51,
+    "acceptedInputFromCreationMs": 1946.91,
+    "globalConsoleShowEvents": [],
+    "observationEndFromCreationMs": 4439.69,
+    "page": {
+      "probe": {
+        "installed": 643.3000000119209,
+        "editable": 1307.0999999940395,
+        "input": 1681.5,
+        "trusted": true,
+        "value": "x"
+      },
+      "timeOrigin": 1796027716583.3,
+      "domContentLoaded": 688.5999999940395
+    },
+    "authenticatedBootstrap": {
+      "status": 200,
+      "sessions": 0,
+      "kernels": 7
+    },
+    "focusedInput": {
+      "activeEditor": true,
+      "hasFocus": true,
+      "nativeForegroundIsApp": false,
+      "osAcceptedForegroundRequest": false,
+      "osReportsForegroundWindow": true,
+      "observerAttachedToForegroundQueue": false,
+      "observerAttachedToTargetQueue": true,
+      "foregroundIsAppProcessTree": false
+    },
+    "authenticatedKey": {
+      "at": 2095.0999999940395,
+      "value": "xy",
+      "trusted": true
+    },
+    "hostAtLaunch": {
+      "cpuPercent": 17.8,
+      "availableMiB": 2434,
+      "activeGateNodePids": [
+        7232,
+        23704,
+        24928
+      ],
+      "fullVerifyNpmPids": [],
+      "busyValidationPids": []
+    },
+    "mainProcessChildCalls": null,
+    "arm": "B"
+  }
+]

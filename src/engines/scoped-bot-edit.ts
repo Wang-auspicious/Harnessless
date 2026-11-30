@@ -1,3 +1,4 @@
+import {guardCandidatePatch} from './runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
 import {
   lstatSync,
@@ -174,6 +175,7 @@ export async function executeScopedBotEdit(input: {
     record,
   } = input;
   let modelLabel = 'Bot Dispatch';
+  let builderAttestedModel: string | undefined;
   function failure(en: string, zh: string): ScopedBotEditResult {
     return {status: 'failed', modelLabel, content: isEn ? en : zh};
   }
@@ -381,6 +383,7 @@ export async function executeScopedBotEdit(input: {
       userPrompt: `Goal: ${goal}\nProject artifacts: ${context}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized files at committed HEAD'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`,
     });
     modelLabel = proposal.modelLabel;
+    builderAttestedModel = proposal.attestedModel;
     const parsed =
       proposal.mode !== 'local-deterministic' && proposal.text
         ? parseFileEdits(proposal.text, proposedSources)
@@ -514,6 +517,22 @@ export async function executeScopedBotEdit(input: {
     );
   }
   const verifiedTree = (await git.git(path, ['write-tree'])).trim();
+  const patch = await git.git(path, [
+    '-c',
+    'core.quotepath=false',
+    'diff',
+    '--no-ext-diff',
+    '--no-textconv',
+    '--no-renames',
+    baseCommit,
+    verifiedTree,
+  ]);
+  const violations = guardCandidatePatch(patch, staged, paths);
+  if (violations.length)
+    return failure(
+      'Candidate rejected: ' + violations.join(' / '),
+      '候选门禁拒绝：' + violations.join(' / '),
+    );
   const branchRef = `refs/heads/${worktree.branchName}`;
   const verifiedCandidateIntact = async () => {
     try {
@@ -680,6 +699,7 @@ export async function executeScopedBotEdit(input: {
     status: 'done',
     modelLabel,
     artifact: {
+      ...(builderAttestedModel ? {builderAttestedModel} : {}),
       branch: worktree.branchName,
       commitSha,
       treeSha: verifiedTree,
