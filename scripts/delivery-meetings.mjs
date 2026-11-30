@@ -48,7 +48,9 @@ export async function prepareDelivery(runtime, regs, goal) {
         if (error.code !== 'ENOENT') throw error;
       }
     }
-    const topic = def.name + ' · 开工前的实现与验证';
+    const topic =
+      def.name +
+      (def.frozenReview ? ' · 冻结后复核与复工' : ' · 开工前的实现与验证');
     const meeting = runtime.store.suite.createMeeting({
       sessionId: session.id,
       title: topic,
@@ -71,6 +73,9 @@ export async function prepareDelivery(runtime, regs, goal) {
       ...sources,
     ].join('\n\n');
     const instruction =
+      (def.frozenReview
+        ? '这是今天对已冻结的失败候选进行的真实复核。区分原始运行、今天的观测和下一步计划。\n'
+        : '') +
       '请用中文就这份真实工单开会。架构师指出代码中涉及的组件、当前行为和修改边界；验证工程师回应架构师，并说明什么情况下测试会假通过以及怎样用可观察结果排除。当前还没有交付，不要宣称已经测试通过。\n\n' +
       context;
     supervisor(runtime.store, meeting.id, instruction);
@@ -98,7 +103,11 @@ export async function prepareDelivery(runtime, regs, goal) {
       sessionId: session.id,
       kind: 'ai_spec',
       docFormat: 'markdown',
-      title: def.name + ' · 工程实现与验收规格',
+      title:
+        def.name +
+        (def.frozenReview
+          ? ' · 冻结后的复工规格与反例'
+          : ' · 工程实现与验收规格'),
       contentMarkdown: answer.text.trim(),
       authorName: '架构师',
       vendorBrand: 'pi',
@@ -148,7 +157,9 @@ export async function prepareDelivery(runtime, regs, goal) {
       });
     const board = runtime.store.suite.createWhiteboard({
       sessionId: session.id,
-      title: def.name + ' · 从请求到验收',
+      title:
+        def.name +
+        (def.frozenReview ? ' · 冻结证据与复工条件' : ' · 从请求到验收'),
       summary: '开工会现场发言及其工程来源',
       elements,
       embeddedEntities: [

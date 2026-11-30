@@ -5,3 +5,6 @@
 evidence/forgebench-v2.1/** -text
 evidence/phase-4/a0/** -text
 evidence/phase-3/**/集成验证.log -text
+evidence/三仓协作交付/*.log -text
+evidence/协作交付复跑/*.log -text
+evidence/整项目交付记录/**/*.log -text

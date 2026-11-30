@@ -1,0 +1,11 @@
+{
+  "passed": false,
+  "reason": "Page eval exception: Uncaught (in promise) Error: 追加分支没有同步到图 \"Error: 追加分支没有同步到图\\n    at wait (<anonymous>:10:11)\\n    at async verifyGraphPage (<anonymous>:26:3)\"",
+  "measured": null,
+  "pageErrors": [],
+  "outboundBlocked": 0,
+  "viewport": [
+    1440,
+    900
+  ]
+}

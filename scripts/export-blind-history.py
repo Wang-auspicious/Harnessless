@@ -14,7 +14,7 @@ delivery=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(delivery)
 
 def read(p):return json.loads(p.read_text(encoding="utf-8-sig"))
-def git(repo,*args):return subprocess.check_output(["git","-C",str(repo),*args],encoding="utf8")
+def git(repo,*args):return subprocess.check_output(["git","-C",str(repo),"-c","core.quotepath=false",*args],encoding="utf8")
 def stamp(ms):return datetime.datetime.fromtimestamp(ms/1000, datetime.timezone.utc).isoformat()
 def build(run, evidence, target):
     arm=target+"-A2"

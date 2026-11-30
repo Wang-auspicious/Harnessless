@@ -1,0 +1,44 @@
+
+ RUN  v3.2.7 D:/hv-forgebench-20261129/a-XAhI2c/review-JSONCrack-dWjJws/packages/jsoncrack-react
+
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #123 3ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #1234 1ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #123456 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #12345678 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #ABCDEF 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts #abcdef12 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgb(0,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgb(255,255,255) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgb(12, 34, 56) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgba(0,0,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgba(255, 255, 255, 1) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgba(12,34,56,0.5) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > valid color formats > accepts rgba(12, 34, 56, 0.25) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #12345 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #1234567 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #12 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #123456789 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects 123456 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(999,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(256,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(-1,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(0,0,256) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgba(256,0,0,0.5) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgba(0,0,999,0.5) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgba(0,0,0,1.5) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgba(0,0,0,0.5.5) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #123456  0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects  #123456 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects prefix#123456 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects #123456suffix 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(0,0,0)extra 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects prefixrgb(0,0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgba(0,0,0,0.5)  0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(0,0) 0ms
+ ✓ src/__tests__/colorFormat.test.ts > isColorFormat > invalid color formats > rejects rgb(0,0,0,0) 0ms
+
+ Test Files  1 passed (1)
+      Tests  35 passed (35)
+   Start at  02:34:23
+   Duration  1.82s (transform 217ms, setup 0ms, collect 162ms, tests 13ms, environment 0ms, prepare 845ms)
+

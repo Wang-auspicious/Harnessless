@@ -1,0 +1,20 @@
+ok  	filippo.io/age	14.971s
+ok  	filippo.io/age/agessh	1.417s
+ok  	filippo.io/age/armor	0.381s
+ok  	filippo.io/age/cmd/age	11.462s
+?   	filippo.io/age/cmd/age-inspect	[no test files]
+ok  	filippo.io/age/cmd/age-keygen	0.736s
+?   	filippo.io/age/cmd/age-plugin-batchpass	[no test files]
+?   	filippo.io/age/extra/age-plugin-pq	[no test files]
+?   	filippo.io/age/extra/age-plugin-tag	[no test files]
+?   	filippo.io/age/extra/age-plugin-tagpq	[no test files]
+ok  	filippo.io/age/internal/bech32	0.262s
+ok  	filippo.io/age/internal/format	0.326s
+ok  	filippo.io/age/internal/inspect	0.404s
+ok  	filippo.io/age/internal/stream	6.443s
+?   	filippo.io/age/internal/term	[no test files]
+ok  	filippo.io/age/plugin	0.201s
+ok  	filippo.io/age/tag	0.218s
+?   	filippo.io/age/tag/internal/age-plugin-tagtest	[no test files]
+?   	filippo.io/age/tag/internal/tagtest	[no test files]
+

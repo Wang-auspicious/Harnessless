@@ -55,7 +55,9 @@ process.env.FORGEOPS_BENCHMARK_MODEL_SECONDS = '900';
 process.env.GOMAXPROCS ??= '2';
 const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 const report = {
-  来源: '单实例、一个总管收件箱、一条人类请求',
+  来源: values.collaboration
+    ? '单实例，Codex 受托先收件、开工会后正式派工'
+    : '单实例、一个总管收件箱、一条人类请求',
   开始: new Date().toISOString(),
   模型: BENCHMARK_PI_MODEL,
   项目: [],

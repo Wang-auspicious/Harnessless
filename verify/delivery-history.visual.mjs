@@ -30,6 +30,21 @@ const runtime = new ForgeRuntime({
 });
 let proxy, chrome, cdp;
 try {
+  const extraCases = [];
+  if (process.argv.includes('--catalog')) {
+    for (const name of ['graphlens', 'shortmark', 'vaultstream']) {
+      const dir = resolve('evidence/整项目交付记录', name);
+      const saved = JSON.parse(readFileSync(join(dir, 'history.json'), 'utf8'));
+      const slot = join(runtime.dataDir, 'deliveries', saved.source);
+      mkdirSync(slot, {recursive: true});
+      copyFileSync(join(dir, 'history.json'), join(slot, 'history.json'));
+      writeFileSync(
+        join(slot, 'metadata.json'),
+        JSON.stringify({title: saved.title}),
+      );
+      extraCases.push({name, dir, saved});
+    }
+  }
   const archiveDir = join(
     runtime.dataDir,
     'deliveries',
@@ -171,6 +186,52 @@ try {
       }
     }
   }
+  for (const {name, dir, saved} of extraCases) {
+    const choice = q('select[aria-label="选择交付记录"]');
+    await cdp.evaluate(
+      '(()=>{const el=' +
+        choice +
+        ';el.value=' +
+        JSON.stringify(saved.source) +
+        ';el.dispatchEvent(new Event("change",{bubbles:true}));})()',
+    );
+    await wait(
+      q(pane) + '.innerText.includes(' + JSON.stringify(name) + ')',
+      '切换完整项目 ' + name,
+    );
+    await wait(
+      q('#delivery-conversation') +
+        '?.innerText.includes(' +
+        JSON.stringify(saved.messages[0].text.slice(0, 15)) +
+        ')',
+      '核对整项目最初的实际委托',
+    );
+    await click(button(pane, '会议'));
+    await wait(
+      q(pane) + '.innerText.includes("冻结后复核与复工")',
+      '今天真实的复工会',
+    );
+    await click(button(pane, '项目文档'));
+    await wait(
+      q(pane) + '.innerText.includes("冻结后的复工规格")',
+      '项目的新规格',
+    );
+    await click(button(pane, '代码与验收'));
+    await wait(
+      q(pane) +
+        '.innerText.includes(' +
+        JSON.stringify(saved.projects[0].evidence.候选) +
+        ')',
+      '冻结候选和实际验收结果',
+    );
+    const screenshot = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+    });
+    writeFileSync(
+      join(dir, '交付现场.png'),
+      Buffer.from(screenshot.data, 'base64'),
+    );
+  }
   assert.deepEqual(pageErrors, []);
   const actualErrors = consoleErrors.filter(x => !x.includes('favicon'));
   assert.deepEqual(actualErrors, []);
@@ -180,6 +241,7 @@ try {
       {
         档案: history.source,
         访问: visited,
+        整项目切换: extraCases.map(c => c.name),
         页面异常: pageErrors,
         控制台错误: actualErrors,
       },

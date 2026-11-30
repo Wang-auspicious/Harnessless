@@ -1,0 +1,20 @@
+=== RUN   TestStreamChunks
+=== RUN   TestStreamChunks/empty
+=== RUN   TestStreamChunks/one_exact_line_48_bytes
+=== RUN   TestStreamChunks/two_exact_lines_96_bytes
+=== RUN   TestStreamChunks/crosses_one_line_49_bytes
+=== RUN   TestStreamChunks/raw_64_bytes
+=== RUN   TestStreamChunks/split_47_48
+=== RUN   TestStreamChunks/split_48_47
+=== RUN   TestStreamChunks/split_many_sizes
+--- PASS: TestStreamChunks (0.00s)
+    --- PASS: TestStreamChunks/empty (0.00s)
+    --- PASS: TestStreamChunks/one_exact_line_48_bytes (0.00s)
+    --- PASS: TestStreamChunks/two_exact_lines_96_bytes (0.00s)
+    --- PASS: TestStreamChunks/crosses_one_line_49_bytes (0.00s)
+    --- PASS: TestStreamChunks/raw_64_bytes (0.00s)
+    --- PASS: TestStreamChunks/split_47_48 (0.00s)
+    --- PASS: TestStreamChunks/split_48_47 (0.00s)
+    --- PASS: TestStreamChunks/split_many_sizes (0.00s)
+PASS
+ok  	filippo.io/age/armor	0.231s

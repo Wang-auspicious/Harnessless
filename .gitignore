@@ -32,3 +32,6 @@ Thumbs.db
 !evidence/phase-4/a0/**/*.log
 !evidence/phase-3/**/集成验证.log
 __pycache__/
+!evidence/三仓协作交付/*.log
+!evidence/协作交付复跑/*.log
+!evidence/整项目交付记录/**/*.log

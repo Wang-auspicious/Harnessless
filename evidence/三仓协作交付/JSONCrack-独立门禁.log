@@ -1,0 +1,46 @@
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +810
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 810, reused 343, downloaded 0, added 0
+Progress: resolved 810, reused 807, downloaded 0, added 23
+Progress: resolved 810, reused 808, downloaded 0, added 89
+Progress: resolved 810, reused 809, downloaded 0, added 157
+Progress: resolved 810, reused 809, downloaded 0, added 173
+Progress: resolved 810, reused 810, downloaded 0, added 202
+Progress: resolved 810, reused 810, downloaded 0, added 253
+Progress: resolved 810, reused 810, downloaded 0, added 288
+Progress: resolved 810, reused 810, downloaded 0, added 378
+Progress: resolved 810, reused 810, downloaded 0, added 507
+Progress: resolved 810, reused 810, downloaded 0, added 565
+Progress: resolved 810, reused 810, downloaded 0, added 620
+Progress: resolved 810, reused 810, downloaded 0, added 742
+Progress: resolved 810, reused 810, downloaded 0, added 802
+Progress: resolved 810, reused 810, downloaded 0, added 805
+Progress: resolved 810, reused 810, downloaded 0, added 806
+Progress: resolved 810, reused 810, downloaded 0, added 807
+Progress: resolved 810, reused 810, downloaded 0, added 808
+Progress: resolved 810, reused 810, downloaded 0, added 809
+Progress: resolved 810, reused 810, downloaded 0, added 810
+Progress: resolved 810, reused 810, downloaded 0, added 810, done
+
+devDependencies:
++ turbo 2.10.10
+
+Done in 28s using pnpm v10.20.0
+
+
+ RUN  v3.2.7 D:/hv-forgebench-20261129/a-aDOQou/review-JSONCrack-0lNeie/packages/jsoncrack-react
+
+ ✓ src/__tests__/colorFormat.test.ts (58 tests) 8ms
+ ✓ src/__tests__/CollapseContext.test.ts (19 tests) 8ms
+ ✓ src/__tests__/parser.test.ts (10 tests) 15ms
+ ✓ src/__tests__/canvasHelpers.test.ts (23 tests) 18ms
+
+ Test Files  4 passed (4)
+      Tests  110 passed (110)
+   Start at  02:05:19
+   Duration  1.40s (transform 526ms, setup 0ms, collect 1.12s, tests 50ms, environment 1ms, prepare 1.65s)
+
+

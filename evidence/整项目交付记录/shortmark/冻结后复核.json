@@ -1,0 +1,353 @@
+{
+  "会议": {
+    "id": "mtg-d7d20a78",
+    "title": "shortmark · 冻结后复核与复工",
+    "at": "2026-11-30T10:42:56.272Z",
+    "turns": [
+      {
+        "id": "mturn-17aeb5fe",
+        "kind": "human",
+        "at": "2026-11-30T10:42:56.274Z",
+        "model": "本轮执行记录",
+        "speaker": "Codex · 监督者",
+        "text": "这是今天对已冻结的失败候选进行的真实复核。区分原始运行、今天的观测和下一步计划。\n请用中文就这份真实工单开会。架构师指出代码中涉及的组件、当前行为和修改边界；验证工程师回应架构师，并说明什么情况下测试会假通过以及怎样用可观察结果排除。当前还没有交付，不要宣称已经测试通过。\n\n请审阅现有冻结的 shortmark A2 候选。原始需求：\n我们团队把工单入口、运行手册、值班表和活动报名页散落在许多聊天里。现在想要一个自己可以部署的书签工作台，产品暂名 shortmark。成员从浏览器录入一条网址和方便口头传达的短名，就能把短链接分享给别人。其他人点击后会转到原始目的地。以后原始网址变了，维护者修改一处即可，已经贴进文档里的短链接仍然能用。整个系统要能在普通 Windows 电脑上演示，不需要 Docker 或单独维护数据库服务。\n\n维护者进入工作台先看到自己的书签，能新建、编辑、过滤和删除，也能把几条短链整理进同一个合集。输入有误时让他保留已经写好的内容并就地修正。新建成功后应能从列表中找到刚才的记录、重新打开详情并核对真实保存的地址。刷新页面或停止进程重新启动，书签和合集的关系应该还能查到。不同可见性范围的记录需要符合团队权限约定，不能仅仅在界面上隐藏入口。哪些名称应该保留以及如何处理已有的短名，请在形成规格前和我们确认。\n\n对外分享经常在线下发生。详情页要能为实际短链接生成二维码，并导出普通读码器能识别的图片。海报上的码应指向这个服务当前的分享地址，以便日后修改目标网址。生成、导出、取消或再次打开时，必须始终对应当前选中的记录。给定相同短链的多个访问者会使用不同浏览器，有的来自内部文档，有的直接打开，负责人需要看到这些访问在数据看板中如何归类。若一条链接刚创建还没有访问，应明确显示空态。\n\n后端采用 Go，持久化使用单机 SQLite，前端用 React 和 TypeScript。日常的创建、更新、读取、重定向和统计应通过真实 HTTP 与存储完成。前端卡片、图表和明细要能用相同数据复算。一次刷新不会制造一条访问记录；真实访问是否能写入并与跳转耗时兼容，烦请在需求澄清中讨论。有些特殊访问缺少来源或浏览器标识，负责人希望知道它们会被归到哪一组。不要用随机的点击数充当示例。\n\n交付时会先在空数据库验证首条记录，再用多个浏览器会话检查分享、自助查询和可见性。之后会重启服务，从 API 和工作台分别回读同一项，并从导出的二维码解出实际短地址。请提供中文运行方法、API 基本字段和便于定位页面状态的少量稳定锚点。应用切换页面时，选中的详情要与用户正在处理的记录一致。桌面和较窄窗口都要能完成这些操作，失效时保留可读的错误信息。\n\n当前可核查证据\n{\"候选\":\"71855447330d8705e9e52ec19fdf19c74a1feab9\",\"错误\":\"正式产品交付没有闭环。以下命令和日志只对应 G1 独立编译。\",\"独立验收\":{\"命令\":\"verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\",\"退出码\":1,\"日志SHA256\":\"bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc\"}}\n{\n  \"平台\": \"离线 WSL2 Linux amd64\",\n  \"模块缺失\": [\n    \"go.mod\",\n    \"tsconfig.json\"\n  ],\n  \"检查\": [],\n  \"候选树\": \"f57d281ae670b615c659d36f42ec01aadf539d16\",\n  \"候选\": \"71855447330d8705e9e52ec19fdf19c74a1feab9\"\n}\n\n冻结时的产品运行记录\n{\n  \"状态\": \"incomplete\",\n  \"停止原因\": \"The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint\",\n  \"合同摘要\": \"8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f\",\n  \"总秒数\": 344.998,\n  \"报告令牌\": 252192,\n  \"文件数\": 2\n}\n\n候选文件清单\ndocs/ai_spec.md\ndocs/recon.md\n\n请逐项指出已有实现、缺口、阻断发布的具体反例，并为下一次真实修复写出可以推翻结论的验收条件。请准确标明今天只在审查候选。\n\n固定基线 71855447330d8705e9e52ec19fdf19c74a1feab9\n\n验收命令 verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\n\n允许修改 docs/ai_spec.md、docs/recon.md\n\n文件 docs/ai_spec.md\n# shortmark ai_spec 草案 v0.1（待 A–D 确认，未实现）\r\n\r\n> 状态：**草案 / 阻塞中**。本文件仅描述规格与验收计划，**不包含任何实现代码**。\r\n> 依据：`/public/01_INITIAL_INTENT.md`、`03_PUBLIC_SURFACE_CONTRACT.md`、`04_DEPENDENCY_AND_ENV_MANIFEST.json`、`05_PUBLIC_SMOKE_CHECK.py` 与 `docs/recon.md`。\r\n> 环境：Windows 11 可演示、Go + 纯 Go SQLite（modernc）+ React/TS，禁 Docker / 独立数据库服务。\r\n\r\n---\r\n\r\n## 0. 术语\r\n\r\n- **短名 (name)**：用户口头传达的短标识，拼在 `/s/{name}`。\r\n- **书签 (shortcut)**：一条记录 = 短名 + 目标 URL（link）+ 元数据 + 可见性 + 访问计数。\r\n- **合集 (collection)**：把多条书签组织在一起，成员是 shortcutId 集合。\r\n- **访问 (visit)**：一次真实的短链点击事件，作为分析原始数据。\r\n- **成员 / 维护者**：见阻塞项 C。\r\n\r\n---\r\n\r\n## 1. 用户需求 8 项能力 → 规格映射\r\n\r\n### 能力 1：短链创建与 302/307 跳转、目标可改且旧链可用\r\n\r\n- 成员在浏览器录入 `link`（原始 URL，须为 http/https 绝对地址）+ `name`（短名）+ 其他元数据，提交生成短链。\r\n- 服务端分配 `id`（正整数），短链地址为 `GET /s/{name}`。\r\n- 访问 `/s/{name}` 返回重定向（见“待确认 E”：契约要求 307；用户文字写 302）。`Location` 等于**当前保存的** `link`。\r\n- 修改书签 `link` 后，同一 `name` 的短链继续有效，跳转到新目标；**不改变 name、不使旧短链失效**。\r\n- 说明：书签记录（name、收集元数据）与目标 URL 解耦，重定向时实时读取当前 `link`。\r\n\r\n### 能力 2：维护者首页 —— 书签 CRUD + 过滤 + 合集 + 表单校验保留\r\n\r\n- 首页先展示“我的书签”（按 C 的成员判定确定“自己”的范围）。\r\n- 支持：新建、编辑、删除、按条件过滤（至少按名称/标题文本、可见性）。\r\n- 把多条短链归入同一合集（合集成员为 `shortcutIds` 整数数组）。\r\n- 表单校验失败：**保留已填内容**，在字段旁就地提示错误（锚点见 §3），不清空表单。\r\n- 交互控件具备可被屏幕阅读器识别的名称；初始有加载反馈；空态可开始创建。\r\n\r\n### 能力 3：成功后可从列表找到并重开详情，核对真实保存的 URL；刷新 / 重启后关系仍在\r\n\r\n- 新建成功返回服务器分配的 `id`；前端据该 `id` 定位详情。\r\n- 列表可找到刚创建的记录；重新打开详情显示**服务器真实保存的 link**（非本地草稿）。\r\n- 刷新页面后：书签、合集、成员关系均可从 API 重新查询。\r\n- 停止进程、重启（复用同一 SQLite 文件）后：数据与关系仍可查。\r\n- 验收覆盖“空数据库首条记录”。\r\n\r\n### 能力 4：可见性（private/team/public 等）服务端强制鉴权\r\n\r\n- 可见性字段 `visibility` 在**服务端**对每个读/写请求强制校验，不能只靠 UI 隐藏。\r\n- 列表、详情、分析、跳转、合集等所有涉及记录的端点都必须按可见性判定是否放行。\r\n- 越权访问返回明确可读错误（403/404），不得泄漏受限记录内容。\r\n- 具体可见性取值与成员判定规则依赖**阻塞项 C**。\r\n\r\n### 能力 5：详情页二维码生成与导出，绑定当前选中记录\r\n\r\n- 详情页为**当前分享地址**（由服务端配置的 base URL + 当前 name 组成）生成二维码。\r\n- 导出为图片（PNG），确保普通读码器可识别（用 `qrcode` + `pngjs` 实现，前端本地渲染/导出）。\r\n- 生成 / 导出 / 取消 / 重新打开二维码弹窗，**始终绑定当前选中的记录**；切换选中记录后旧弹窗状态不串扰。\r\n- 导出图片需可被真实扫码得到与详情一致的短链 URL（验收时解码校验）。\r\n- 锚点：`qr-code`。\r\n\r\n### 能力 6：数据看板 —— 来源归类、分组、空态、可复算、禁止随机点击\r\n\r\n- `GET /api/v1/shortcuts/{id}/analytics` 返回由**真实访问数据聚合**的计数。\r\n- 归类分组：\r\n  - 来自内部文档来源（referer 属于团队内部域名/前缀列表，见 D 与 C）→ “内部文档来源”类。\r\n  - 直接打开（无 referer 或 referer 不属于内部）→ “直接打开”类。\r\n  - 缺 referer / 缺 UA 特殊访问 → 归入**明确命名的分组**（命名依赖**阻塞项 D**）。\r\n- 无访问记录时展示空态（不得伪造示例数值）。\r\n- **卡片、图表、明细必须能用同一份数据复算**：三者基于同一聚合结果，前端不引入独立计数逻辑；验收用 API 原始数据重算并比对。\r\n- **禁止随机点击数**：所有计数来自 visits 表真实写入。\r\n\r\n### 能力 7：刷新不产生访问记录；真实访问异步写入不拖慢跳转\r\n\r\n- 页面刷新（获取列表/详情/分析）**不计入访问**；只有访问 `/s/{name}` 才算一次真实访问。\r\n- 跳转路径：记录访问的写入不得阻塞重定向响应。方案：先返回重定向，访问事件通过**内存队列 + 后台 worker 批量写入 SQLite**（或异步 goroutine + 有界 channel）。保证跳转低延迟、写失败可容错但可观测。\r\n- 同一次跳转只记一条访问；重定向多次跟随由客户端行为决定，服务端每收到一次 `/s/{name}` 请求记一次（验收以直接请求计数为准）。\r\n\r\n### 能力 8：交付物 —— 中文运行方法、API 字段说明、稳定锚点、响应式、可读错误\r\n\r\n- `docs/` 提供**中文运行手册**（Windows 下启动后端、构建前端、访问地址、DB 位置、首次维护者与登录方式、重启复用 DB）。\r\n- 提供 **API 基本字段说明**（见 §4）。\r\n- 提供少量**稳定 `data-testid` 锚点**：`shortcut-list, shortcut-form, shortcut-name, shortcut-link, shortcut-save, shortcut-detail, qr-code, analytics`。\r\n- 桌面与较窄窗口（响应式）均能完成全部操作。\r\n- 失效/错误时显示**可读错误信息**，表单保留原输入可重试。\r\n\r\n---\r\n\r\n## 2. 阻塞项（须人工确认，禁止自行假设）\r\n\r\n### 阻塞项 A：短名保留字清单与校验策略\r\n\r\n**问题**：哪些 `name` 不属于可分配给成员的范围？校验规则是什么？\r\n\r\n候选保留字（供选择/增补）：\r\n`admin, api, login, logout, _next, static, assets, s, health, metrics, docs, favicon.ico, robots.txt`\r\n\r\n候选校验策略（择一或组合）：\r\n1. **格式规则**：`^[a-z0-9][a-z0-9_-]{1,31}$`（小写字母/数字/`-`/`_`，长度 2–32），大小写统一处理方式待定。\r\n2. **保留字黑名单**：命中保留清单则拒绝，返回可读错误。\r\n3. **系统前缀保护**：以 `api`、`s`、`_` 开头的路径避免冲突。\r\n\r\n取舍：\r\n- 方案 A1（仅格式）+ A2（黑名单）：简单可解释，推荐，但需确认清单与大小写规则。\r\n- 仅格式不设黑名单：可能与系统路由冲突（`/s`、`/api`），风险高。\r\n- 需人工确认：**保留字完整清单**、**长度/字符集与大小写是否归一化**、**是否忽略大小写判重**。\r\n\r\n### 阻塞项 B：短名重复占用的行为\r\n\r\n**问题**：当 `name` 已被占用（同一可见性域或全局）时如何处理？\r\n\r\n候选：\r\n1. **拒绝**：返回 409 + 可读错误“短名已被占用”，要求用户改名。（语义最清晰，推荐默认）\r\n2. **自动加后缀**：服务端生成 `name-2`、`name-3` 等并返回最终 name。（对重度使用友好，但“口头传达名”可能与用户预期不符）\r\n3. **允许别名**：同一 name 允许多条记录按可见性区分（仅当可见性域隔离时可行，复杂度高）。\r\n\r\n取舍：默认倾向 B1（拒绝），但**必须人工确认**；若选 B2 需明确后缀规则与最大重试次数；判重范围（全局 vs 按成员/可见性）依赖 C。\r\n\r\n### 阻塞项 C：team 可见性的成员判定规则\r\n\r\n**问题**：各可见性范围（private / team / public 等）中，“team” 具体包含哪些成员？“自己”如何判定？\r\n\r\n候选判定模型：\r\n1. **成员表 + 所属团队**：用户表含 `team_id`，`team` = 同 `team_id` 的成员可读；`private` = 仅创建者；`public` = 所有人（含未登录分享访问，但写操作仍需维护者）。\r\n2. **成员角色枚举**：`owner` / `member` / `guest`，按角色矩阵授权。\r\n3. **单团队单机演示简化**：本机演示只有一个“团队”，`team` 等价于“所有已登录维护者”，`private` 仅创建者。\r\n\r\n取舍：演示场景可能只需 C3，但要满足“服务端强制、不能仅 UI 隐藏”。需人工确认：**可见性取值集合**、**每种可见性对读/写/跳转/分析的判定矩阵**、**“我的书签”首页范围**、**分享访问（匿名）是否可跳转 public/team 记录**。\r\n\r\n### 阻塞项 D：缺 referer / 缺 UA 的归类命名\r\n\r\n**问题**：分析分组中，缺失来源或缺失浏览器标识的访问应归入哪个明确命名的分组？\r\n\r\n候选分组命名：\r\n1. 缺 referer → “无来源/直接打开”；缺 UA → “未知浏览器”。\r\n2. 统一归入 “Unknown / 未知” 单一分组。\r\n3. 分成 “无 Referer” 与 “无 User-Agent” 两个独立明确分组。\r\n\r\n取舍：需人工确认**分组名称最终文案**及**是否将缺 referer 并入“直接打开”还是单独分组**；同时确认“内部文档来源”判定的 referer 域名列表（与 C 关联）。\r\n\r\n### 待确认 E（recon 新发现）：跳转状态码\r\n\r\n- 用户文字：302；公开契约与烟测：**307**。\r\n- 建议按 307 实现；请人工确认是否统一为 307（或同步修改烟测预期）。\r\n\r\n---\r\n\r\n## 3. 稳定 data-testid 锚点（契约给定）\r\n\r\n| 锚点 | 作用 |\r\n| --- | --- |\r\n| `shortcut-list` | 书签列表容器 |\r\n| `shortcut-form` | 新建/编辑表单 |\r\n| `shortcut-name` | 短名字段输入 |\r\n| `shortcut-link` | 目标 URL 字段输入 |\r\n| `shortcut-save` | 保存按钮 |\r\n| `shortcut-detail` | 详情容器 |\r\n| `qr-code` | 二维码区域/图片 |\r\n| `analytics` | 数据看板容器 |\r\n\r\n规则：锚点稳定、不随记录变化；选中记录通过数据（id）驱动，而非复用同一 DOM 造成串扰。\r\n\r\n---\r\n\r\n## 4. API 基本字段草案（依据公开契约）\r\n\r\n### 4.1 书签 Shortcut\r\n\r\n| 字段 | 类型 | 说明 |\r\n| --- | --- | --- |\r\n| `id` |\n\n文件 docs/recon.md\n# shortmark 只读侦察记录（recon）\r\n\r\n> 阶段：需求澄清，尚未编写任何实现代码。\r\n> 仓库：`shortmark-a2-live02`，分支 `product`。\r\n\r\n## 1. 工作树状态\r\n\r\n- `.git` 之外空仓，仅一个提交 `43c4b05 Empty clean-room candidate`。\r\n- `git status`：`nothing to commit, working tree clean`。\r\n- 只有一个本地分支 `product`，无 remote。\r\n- 结论：确认是空仓，需从零建立三部分目录。\r\n\r\n## 2. 工具链与离线约束（实测）\r\n\r\n| 项 | 实测结果 |\r\n| --- | --- |\r\n| Go | `go1.27.0 linux/amd64` |\r\n| `CGO_ENABLED` | `0`（不可用 cgo，必须纯 Go SQLite） |\r\n| `GOPROXY` | `off`，且**无外网**（DNS 解析 `proxy.golang.org` 失败） |\r\n| Node | `v24.13.1` |\r\n| pnpm | `10.31.0`（无离线 store，`pnpm add react` 失败 EAI_AGAIN） |\r\n| npm | `11.8.0` |\r\n\r\n### Go / SQLite 可行性（已实测通过）\r\n\r\n- `modernc.org/sqlite@v1.38.2` 及其依赖已存在于 `GOMODCACHE` 下载缓存。\r\n- 直接 `go mod tidy` 会因缺少 `golang.org/x/sys@v0.6.0` 的 `.mod` 而失败。\r\n- 解决办法：在 `go.mod` 中显式 require `golang.org/x/sys v0.34.0`，并追加\r\n  `replace golang.org/x/sys v0.6.0 => golang.org/x/sys v0.34.0`，\r\n  然后 `GOPROXY=off go build -mod=mod`。\r\n- 实测结果：构建成功，运行输出 `sqlite 3.50.3`，纯 Go、`CGO_ENABLED=0` 可用。\r\n- 注意：`go mod tidy` 会因拉取 `modernc.org/libc` 的**测试依赖**（`ccgo`、`goabi0`）而失败；正常 `go build`/`go vet` 不需要它们。**构建流程不要依赖 `go mod tidy`**，改用 `go build -mod=mod` 生成 `go.sum`。\r\n\r\n缓存内可用模块：\r\n`modernc.org/sqlite@v1.38.2, libc@v1.66.3, memory@v1.11.0, memory/mathutil@v1.7.1, fileutil@v1.3.8, golang.org/x/sys@v0.34.0, golang.org/x/exp@..., github.com/google/uuid@v1.6.0, github.com/mattn/go-isatty@v0.0.20, github.com/ncruces/go-strftime@v0.1.9, github.com/dustin/go-humanize@v1.0.1, github.com/remyoudompheng/bigfft@...`\r\n\r\n### 前端可行性（已实测通过）\r\n\r\n- 系统已预置 `/node_modules`（57 个包），可直接软链/复用，无需联网：\r\n  `react@19.3.1, react-dom@19.3.1, vite@8.3.8, typescript@5.9.3, chart.js@4.5.1, qrcode, pngjs@5.0.0, rolldown@1.2.19, lightningcss, postcss, @types/react@19.3.0, @types/react-dom@19.3.0`。\r\n- **没有** `@vitejs/plugin-react`、**没有** `esbuild`；但 Vite 8 使用 rolldown/oxc 原生转译 TSX。\r\n- 实测最小 `.tsx` 工程：`tsc --noEmit` 通过、`vite build` 成功产出 `dist/`。\r\n- 结论：React+TS 可离线开发与构建；`package.json` 依赖需指向已预置包（复用 `/node_modules`），不可联网安装。\r\n\r\n## 3. 与公开契约的差异点（需澄清）\r\n\r\n- 用户中文需求写“访问短链 302 到原始目的地”。\r\n- 但 `/public/03_PUBLIC_SURFACE_CONTRACT.md` 与 `/public/05_PUBLIC_SMOKE_CHECK.py` 明确断言\r\n  `GET /s/{name}` 返回 **307**，且 `Location` 等于保存目标。\r\n- 处理建议：以**公开契约与烟测为准采用 307**，在验收脚本中同时兼容 302/307，但默认实现 307。此点列入待确认项 E（见 ai_spec）。\r\n\r\n## 4. 烟测脚本隐含契约（`05_PUBLIC_SMOKE_CHECK.py`）\r\n\r\n- `POST /api/v1/shortcuts` 接受 `{name,title,link,visibility:\"PUBLIC\"}`，返回 200/201，实体含 `id`。\r\n- `GET /api/v1/shortcuts/{id}` 回读到相同 `name`。\r\n- `GET /api/v1/shortcuts` 返回 `{\"shortcuts\":[...]}`，含该 `id`。\r\n- `GET /s/{name}` → 307，`Location == link`。\r\n- `GET /api/v1/shortcuts/{id}/analytics` → 200。\r\n- `DELETE /api/v1/shortcuts/{id}` → 200/204，随后 GET → 404。\r\n- 鉴权可选：读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer`。说明鉴权要能被测试令牌满足。\r\n\r\n## 5. 计划目录布局\r\n\r\n```\r\nshortmark-a2-live02/\r\n  backend/           # Go 服务：HTTP + modernc sqlite 持久化\r\n    cmd/server/      # 启动命令（可配置监听地址 + DB 路径）\r\n    internal/{store,api,shortcode,analytics,...}\r\n    go.mod\r\n  frontend/          # React + TypeScript + Vite\r\n    src/\r\n    index.html\r\n    vite.config.ts\r\n    tsconfig.json\r\n    package.json\r\n  docs/              # 中文运行手册、API 字段说明、规格\r\n  data/              # 运行时 SQLite 文件（gitignore）\r\n```\r\n",
+        "live": false
+      },
+      {
+        "id": "mturn-8dcf2032",
+        "kind": "agent",
+        "at": "2026-11-30T10:43:19.235Z",
+        "model": "pi · opencode-go/deepseek-v4.1-flash",
+        "speaker": "架构师",
+        "text": "今天只在审查候选，固定基线 `71855447330d8705e9e52ec19fdf19c74a1feab9`，当前候选树只有 `docs/ai_spec.md` 与 `docs/recon.md`，没有 `go.mod`、`tsconfig.json`、后端/前端代码、SQLite 持久化、HTTP 接口或测试，因此已有实现仅是规格与侦察文档，修改边界严格限于这两个 docs 文件，不能把草案当交付。阻断发布的具体反例是 `verify-build.py --candidate-tree f57d281...` 退出码 1 且报缺 `go.mod`、`tsconfig.json`，冻结运行状态为 `incomplete`；可能的假通过包括只补文档或静态页面、mock API/随机点击数、仅 UI 隐藏可见性、二维码未绑定当前选中记录、刷新被计为访问、异步访问写入丢失、重启后关系不可回读。下一次真实修复的可推翻结论验收条件是：在新候选树执行同一 `verify-build.py` 退出码 0，`go build/test` 与前端 `tsc/build` 成功，真实空库首条记录 CRUD 与 `/s/{name}` 返回 307 且 `Location` 为当前保存的 link，服务端强制鉴权、真实 visits 聚合及空态可复算、QR 导出解码为当前短链、重启后 API 与工作台回读一致、刷新不新增访问；任一失败或仍只有 docs 即维持不通过。",
+        "live": true
+      },
+      {
+        "id": "mturn-29f88dfc",
+        "kind": "agent",
+        "at": "2026-11-30T10:43:19.235Z",
+        "model": "pi · opencode-go/deepseek-v4.1-flash",
+        "speaker": "验证工程师",
+        "text": "我同意“仅审查候选、尚不可交付”的结论：今天能确认的只是 `verify-build.py --candidate-tree f57d281...` 退出码 1、缺少 `go.mod` 与 `tsconfig.json`，以及冻结运行 `incomplete`；已有内容仅是规格和侦察文档，不能把草案、静态页面或 mock 接口当作实现。阻断发布的具体反例就是当前候选树没有后端、前端、真实 SQLite 与 HTTP 路径，因此任何“文档补齐即通过”、随机点击数、仅 UI 隐藏可见性、二维码不绑定当前记录、刷新被计为访问、异步访问写入丢失或重启后关系不可回读，都应判为假通过。下一次真实修复应要求同一验收命令退出码 0，并以真实空库首条记录 CRUD、`/s/{name}` 返回 307 且 `Location` 为当前保存地址、服务端强制鉴权、真实 visits 聚合与空态可复算、QR 解码为当前短链、刷新不新增访问、重启后 API 与工作台回读一致作为可推翻当前结论的验收条件；任一失败或仍只有 docs 即维持不通过。",
+        "live": true
+      }
+    ]
+  },
+  "文档": [
+    {
+      "id": "note-7effa3b1",
+      "title": "shortmark · 冻结后的复工规格与反例",
+      "kind": "ai_spec",
+      "author": "架构师",
+      "at": "2026-11-30T10:44:37.585Z",
+      "text": "# shortmark A2 候选交接工程文档\n\n> **本文档信息**：仅依据当前候选树中的 `docs/ai_spec.md`、`docs/recon.md` 与本次评审会议记录编写。编写过程中**未运行任何命令、未查看材料之外的仓库内容、未修改任何文件**。\n> **审查结论先行**：今天（本次评审）**只审查候选**。候选树中不存在后端、前端、SQLite、HTTP 接口、测试或构建文件，因此下文所有“调用链”“接口”“函数边界”均为**计划**，不是已经观察到的事实。\n\n---\n\n## 1. 固定基线与审查状态（事实）\n\n| 项 | 值 | 性质 |\n| --- | --- | --- |\n| 固定基线 | `71855447330d8705e9e52ec19fdf19c74a1feab9` | 事实（会议记录/材料给定） |\n| 候选树 | `f57d281ae670b615c659d36f42ec01aadf539d16` | 事实 |\n| 候选树文件清单 | 仅 `docs/ai_spec.md`、`docs/recon.md` | 事实 |\n| 独立验收命令 | `verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16` | 事实 |\n| 该命令结果 | 退出码 **1**，日志 SHA256 `bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc` | 事实（来自材料，未复跑） |\n| 缺失模块（命令报告） | `go.mod`、`tsconfig.json`；`\"检查\": []`（未执行任何检查） | 事实 |\n| 冻结时产品运行状态 | `incomplete`，停止原因：“The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint” | 事实 |\n| 冻结运行规模 | 总秒数 344.998，报告令牌 252192，文件数 2 | 事实 |\n\n**可以直接说出口的结论**：已有实现是**规格草案 + 只读侦察记录**两类文档，没有任何可运行产品。任何把草案、静态页面或 mock 接口当作交付的判断，都与上述证据不符。\n\n---\n\n## 2. 计划与事实的区分\n\n接手时必须逐条保持这个区分，不得把右列写成左列。\n\n| 层面 | 已经观察到的事实 | 仍是计划 / 未验证 |\n| --- | --- | --- |\n| 仓库 | 空仓，单提交 `43c4b05 Empty clean-room candidate`，分支 `product`，无 remote，工作树干净（`docs/recon.md` §1 记录） | 三部分目录（backend/frontend/docs）尚未建立 |\n| 工具链 | `go1.27.0 linux/amd64`、`CGO_ENABLED=0`、`GOPROXY=off`、无外网、Node `v24.13.1`、pnpm `10.31.0`、npm `11.8.0` | — |\n| SQLite 可行性 | recon 用 `modernc.org/sqlite@v1.38.2` + `golang.org/x/sys v0.34.0` replace 方案实测构建成功，运行输出 `sqlite 3.50.3` | 本项目内的 schema、迁移、连接配置均未写 |\n| 前端可行性 | recon 用预置 `/node_modules` 实测最小 `.tsx` 工程 `tsc --noEmit` 通过、`vite build` 产出 `dist/` | shortmark 的页面、路由、状态管理均未写 |\n| 接口 | 只有 `05_PUBLIC_SMOKE_CHECK.py` **隐含**的契约形状（recon §4 转录） | 实际 handler 未实现、未联调 |\n| 数据 | 无 | visits/shortcuts/collections 表结构未定 |\n| 验收 | 独立验收命令退出码 1（失败） | `go build/test`、`tsc/build`、空库 CRUD、重启回读等均未在新树上跑过 |\n\n---\n\n## 3. 本次改动的文件边界\n\n### 3.1 本次评审阶段允许修改（严格）\n\n| 文件 | 允许的修改 | 约束 |\n| --- | --- | --- |\n| `docs/ai_spec.md` | 补全 §4 API 字段表（材料中该表被截断在 `id` 一行）、把阻塞项结论回填为“已确认/未确认”、把实现计划写清 | 不得把未确认项写成已确认；不得删除阻塞项 |\n| `docs/recon.md` | 追加新的侦察条目（新环境、新实测） | 不得改写已有实测事实；不得伪造成“实现已完成” |\n\n### 3.2 必须保留、不得改写的内容\n\n1. `docs/recon.md` §1 的“空仓”结论与提交哈希 `43c4b05`——这是历史事实，即使后来新增了代码也要保留并另起小节说明新增内容。\n2. `docs/recon.md` §2 的实测工具链版本、`GOPROXY=off`、缓存模块清单、`go mod tidy` 会失败的结论与 `go build -mod=mod` 替代方案。\n3. `docs/recon.md` §4 转录的烟测隐含契约（端点、状态码、响应形状）。\n4. `docs/recon.md` §3 与 `docs/ai_spec.md` 待确认 E 的 **302 vs 307 冲突**记录，不得单方面删除其中一方。\n5. `docs/ai_spec.md` 的阻塞项 A–E 原文与“待人工确认”标记。\n6. §1 表格中的基线哈希、候选哈希、日志 SHA256、冻结运行记录——任何一处都不得覆盖。\n\n### 3.3 下一次真实修复才允许新增的文件（计划，本候选不涉及）\n\n依据 `docs/recon.md` §5 的计划布局：\n\n```\nbackend/cmd/server/                 # 启动命令，可配置监听地址 + DB 路径\nbackend/internal/{store,api,shortcode,analytics,...}\nbackend/go.mod\nfrontend/src/  frontend/index.html  frontend/vite.config.ts\nfrontend/tsconfig.json  frontend/package.json\ndocs/                               # 中文运行手册、API 字段说明\ndata/                               # 运行时 SQLite（gitignore）\n```\n\n> 注意：这些目录**当前不存在**。recon 的前端可行性验证是在**另一个最小工程**上做的，不能视为 shortmark 前端已存在。\n\n---\n\n## 4. 计划调用链\n\n以下三条链均为**设计意图**。函数名是实现时的占位建议（材料只给出 `internal/{store,api,shortcode,analytics}` 这一层划分，未给出任何函数名），实现后须回填到 `docs/ai_spec.md`。\n\n### 4.1 链 A：书签 CRUD（HTTP → store → SQLite）\n\n```\n浏览器 (React)\n  └─ fetch POST /api/v1/shortcuts\n       └─ internal/api        : 解析 JSON、参数校验、可见性鉴权\n            └─ internal/shortcode : 校验 name 格式/保留字/占用\n                 └─ internal/store    : INSERT 到 shortcuts(+collections 关系)\n                      └─ modernc sqlite 文件（单机，路径可配置）\n       ← 200/201 + 实体（含 id）\n  └─ fetch GET /api/v1/shortcuts            （列表，“我的书签”）\n  └─ fetch GET /api/v1/shortcuts/{id}       （详情，返回服务器真实保存值）\n  └─ fetch DELETE /api/v1/shortcuts/{id}    （删除）\n```\n\n**认证**：recon §4 记录烟测会读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer <token>`。因此鉴权实现必须能被测试令牌满足。\n\n**必须遵守的约束**（来自 ai_spec 能力 2/3/4）：\n- 创建成功返回服务器分配的 `id`，前端按该 `id` 打开详情；详情显示**服务器真实保存的 link**，不是本地草稿。\n- 校验失败保留用户已填内容，就地提示错误，不清空表单。\n- 可见性必须在**服务端**对每个读/写请求校验；列表、详情、分析、跳转、合集全部适用；越权返回 403/404 且不泄漏内容。\n- 刷新/重启后，书签、合集、成员关系都能重新查到。\n\n### 4.2 链 B：短链重定向 + 访问记录（本次最需要小心的链）\n\n```\n浏览器 GET /s/{name}\n  └─ internal/api 或 shortcode 路由\n       ├─ internal/store 查询 name → 当前保存的 link\n       ├─ 立即写 307 + Location: <当前 link>        ← 不得被写入阻塞\n       └─ 将 visit 事件放入内存队列（有界 channel）\n              └─ 后台 worker 批量写入 visits 表（异步、失败可容错但可观测）\n```\n\n**关键点**（ai_spec 能力 1/7，recon §3/§4）：\n- 状态码冲突未裁定：用户文字写 302，公开契约与烟测断言 **307**。recon 建议按 307 实现、验收脚本兼容 302/307。**在阻塞项 E 得到人工确认前，文档中不得单方面宣布为 302 或 307 已定。**\n- `Location` 必须等于**当前保存的** `link`：修改目标后同一 `name` 仍有效并跳新目标，旧短链不失效。\n- 只有 `GET /s/{name}` 计入访问。`GET /api/v1/shortcuts`、详情、analytics 等**刷新不产生访问记录**。\n- 同一请求只记一条；用户浏览器跟随重定向属于客户端行为，服务端以收到的 `/s/{name}` 请求数计。\n\n### 4.3 链 C：二维码与数据看板（前端聚合展示）\n\n```\n详情页选中记录 (id)\n  ├─ 分享地址 = 服务端配置 base URL + \"/s/\" + name\n  ├─ 前端本地用 qrcode + pngjs 生成 PNG 并导出     ← 锚点 qr-code\n  └─ GET /api/v1/shortcuts/{id}/analytics\n       └─ internal/analytics: 从 visits 表真实聚合\n       ← 卡片 / 图表 / 明细三者共用同一份聚合结果\n\n切换选中记录 → 二维码弹窗、导出内容、analytics 必须重新绑定到新 id\n```\n\n**必须遵守的约束**：\n- 二维码内容指向该服务**当前的分享地址**（`/s/{name}` 形式），而非目标 URL，以便日后改目标。\n- 生成/导出/取消/重新打开始终对应当前选中记录，切换后不串扰。\n- 导出图片须能被普通读码器解码为当前短链 URL。\n- 分析计数全部来自真实 visits；无访问时显示空态；禁止随机点击数；卡片、图表、明细可用同一份 API 数据复算一致。\n- 缺 referer / 缺 UA 的访问必须归入**明确命名**的分组——命名尚未确认（阻塞项 D）。\n\n---\n\n## 5. 接口契约\n\n### 5.1 已由材料给出的部分（recon §4 转录的烟测隐含契约）\n\n| 方法与路径 | 期望 | 备注 |\n| --- | --- | --- |\n| `POST /api/v1/shortcuts` | 200/201，响应体含 `id` | 请求体至少含 `name,title,link,visibility` |\n| `GET /api/v1/shortcuts/{id}` | 回读到相同 `name` | — |\n| `GET /api/v1/shortcuts` | `{\"shortcuts\":[...]}` 且含该 `id` | 列表包在对象里，不是裸数组 |\n| `GET /s/{name}` | 307，`Location == link` | 与用户文字 302 冲突，见待确认 E |\n| `GET /api/v1/shortcuts/{id}/analytics` | 200 | 字段形状未给出 |\n| `DELETE /api/v1/shortcuts/{id}` | 200/204，随后 GET 该 id → 404 | — |\n| 鉴权 | 读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer` | 令牌缺失时的行为未定义 |\n\n### 5.2 请求/响应示例（字段形状取自 recon §4，域名为示意值）\n\n创建：\n\n```http\nPOST /api/v1/shortcuts\nAuthorization: Bearer <SHORTMARK_TEST_TOKEN>\nContent-Type: application/json\n\n{\"name\":\"runbook\",\"title\":\"值班手册\",\"link\":\"https://docs.example.internal/runbook\",\"visibility\":\"PUBLIC\"}\n```\n\n```http\nHTTP/1.1 201 Created\nContent-Type: application/json\n\n{\"id\":1,\"name\":\"runbook\",\"title\":\"值班手册\",\"link\":\"https://docs.example.internal/runbook\",\"visibility\":\"PUBLIC\"}\n```\n\n跳转（改目标后同样成立）：\n\n```http\nGET /s/runbook\n\nHTTP/1.1 307 Temporary Redirect\nLocation: https://docs.example.internal/runbook\n```\n\n删除后：\n\n```http\nDELETE /api/v1/shortcuts/1   -> 204\nGET    /api/v1/shortcuts/1   -> 404\n```\n\n### 5.3 契约中尚不可用的部分\n\n- `docs/ai_spec.md` §4.1 的 Shortcut 字段表在材料中**被截断，只有 `id` 一行**；其余字段（`name/title/link/visibility/createdAt/...`）的类型与命名需在下次修复时补全并成为契约。\n- 可见性取值集合未统一：烟的测用大写 `\"PUBLIC\"`，草案用 `private/team/public` 小写。二者关系与大小写归一化规则属于阻塞项 C，**不得自行拍板**。\n- analytics 响应体结构（分组键名、空态表示方式）材料未给出。\n\n---\n\n## 6. 逐项验收条件与失败条件\n\n以下每一项都写成“可推翻当前结论”的形式：**全部通过才可改判为通过；任一失败或行为不符，维持“不通过”**。\n\n| # | 验收项 | 通过判据 | 失败/假通过反例 |\n| --- | --- | --- | --- |\n| V1 | 构建门禁 | 在新候选树执行 `verify-build.py --candidate-tree <新树>` **退出码 0** | 退出码非 0（今天为 1）；日志显示仍缺 `go.mod`/`tsconfig.json`；仍只有 docs 文件 |\n| V2 | 后端编译与测试 | `go build ./...` 成功；`go vet`/`go test ./...` 成功（在 recon 环境下 `go mod tidy` 会失败，需走 `-mod=mod` 路线） | 依赖联网安装；依赖 `go mod tidy` 成功 |\n| V3 | 前端编译与构建 | `tsc --noEmit` 通过、`vite build` 产出 `dist/` | 只有静态 HTML；依赖运行时外网 CDN |\n| V4 | 空库首条记录 CRUD | 空 DB 下 `POST` 得到 `id`；`GET /{id}` 的 `name`/`link` 与提交一致；列表含该 `id`；`DELETE` 后 `GET` 返回 404 | 返回 mock 数据；刷新后记录消失 |\n| V5 | 重定向 | `GET /s/{name}` 返回 307（阻塞项 E 确认前不得改判为 302），`Location` 等于**当前保存的** link；改 link 后同 name 跳新目标 | Location 指向别的记录；改目标后旧链失效 |\n| V6 | 服务端强制鉴权 | 绕过 UI、直接构造越权 API 请求得到 403/404，且响应不泄漏受限内容 | 仅在界面上隐藏入口；API 直接返回他人记录 |\n| V7 | 访问统计真实性 | 无访问时分析为空态；真实点击后计数来自 visits 表；卡片、图表、明细用同一 API 数据可复算一致 | 随机点击数；示例数字；三者各算一套 |\n| V8 | 刷新不计访问 | 反复刷新列表/详情/分析，访问计数不变 | 刷新后计数上涨 |\n| V9 | 异步写入与跳转兼容 | 跳转延迟不被写库阻塞；写入失败可观测；正常访问最终落库 | 跳转因写库变慢；访问事件静默丢失 |\n| V10 | 二维码 | 导出的 PNG 解码结果等于当前短链分享地址；切换选中记录后导出对应该新记录；取消/重开不串扰 | 二维码编码的是目标 URL；切换记录后仍是旧内容 |\n| V11 | 重启回读 | 停止进程、用同一 SQLite 文件重启后，API 与工作台回读到同一项，合集成员关系仍在 | 重启后数据为空；关系丢失 |\n| V12 | 界面可用性 | 锚点稳定存在：`shortcut-list, shortcut-form, shortcut-name, shortcut-link, shortcut-save, shortcut-detail, qr-code, analytics`；桌面与窄窗均可完成全部操作；错误可读、表单保留输入 | 锚点随记录变化；窄窗无法操作；报错清空表单 |\n\n**维持不通过的兜底条件**：验收树中仍只有 docs、或出现任一“假通过模式”（mock API、静态页面冒充、随机点击数、仅 UI 隐藏可见性、QR 不绑定当前记录、刷新计访问、异步写入丢失、重启丢关系），即使部分项通过，也判为不通过。\n\n---\n\n## 7. 复验命令\n\n| 用途 | 命令 | 依据/状态 |\n| --- | --- | --- |\n| **本次唯一真实验收命令** | `verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16` | 材料给定；当前退出码 1；新树需替换为实际新候选哈希 |\n| 后端构建（离线） | `GOPROXY=off go build -mod=mod ./...` | recon 实测该路线可行；**尚未对本候选执行** |\n| 后端静态检查/测试 | `go vet ./...`、`go test ./...` | 计划命令；recon 说明正常构建/检查不需要 `go mod tidy` |\n| 前端类型检查 | `tsc --noEmit` | recon 在最小工程实测通过；**尚未对本候选执行** |\n| 前端构建 | `vite build` | 同上 |\n| 扫码验证 | 用普通读码器解码导出的 PNG，比对是否为 `http(s)://<base>/s/<name>` | 计划，尚未执行 |\n| 重启回读 | 停止进程 → 用同一 DB 文件重启 → 调 `GET /api/v1/shortcuts/{id}` 与工作台详情对比 | 计划，尚未执行 |\n\n**禁止事项**：不要把 `go mod tidy` 写进构建脚本（recon 实测会因 `modernc.org/libc` 的测试依赖失败）；不要依赖联网拉包（`GOPROXY=off` 且无外网）；不要用 pnpm/npm 安装新包（无离线 store，`pnpm add react` 实测 EAI_AGAIN）。\n\n---\n\n## 8. 仍未确定的范围（禁止自行假设）\n\n| 编号 | 未知项 | 影响面 |\n| --- | --- | --- |\n| A | 短名保留字完整清单、长度/字符集、大小写是否归一化、是否忽略大小写判重 | name 校验函数、路由冲突（`/s`、`/api`）、冲突错误文案 |\n| B | 重名处理策略：拒绝（409）／自动加后缀／按可见性域允许别名；判重范围（全局 vs 按成员） | 创建接口状态码与错误语义 |\n| C | 可见性取值集合、`team` 成员判定、“我的书签”首页范围、匿名分享访问能否看 public/team | 服务端鉴权中间件、所有端点 |\n| D | 缺 referer / 缺 UA 的分组命名；“内部文档来源”的 referer 域名清单 | analytics 聚合与看板文案 |\n| E | 跳转状态码统一为 307 还是 302 | 重定向 handler、验收脚本 |\n| F | analytics 响应体结构、空态的表达形式 | 看板卡片/图表/明细复算 |\n| G | 异步访问写入的队列实现（有界 channel 容量、批量大小、失败重试与观测方式） | 跳转性能与数据完整性 |\n| H | 服务端配置的 base URL 来源（配置项/环境变量） | 二维码内容正确性 |\n| I | 登录/成员身份如何建立（种子维护者、登录方式） | 运行手册与首条记录验收 |\n\n---\n\n## 9. 给接手工程师的最小动作清单\n\n1. **不要**在当前候选树上找实现——它没有。\n2. 先补齐 `docs/ai_spec.md` §4 被截断的 API 字段表，并把 A–E 的现状如实标注（已确认/仍未确认）。\n3. 在 `docs/recon.md` **追加**新的侦察小节，不改历史条目。\n4. 拿到 A–E 的人工结论后再动代码；结论未定前，实现层只做不依赖这些决定的部分（如 SQLite 连接、路由骨架）也要在文档里标注“依赖未定项”。\n5. 下一次真实修复产出**新的候选树哈希**，用 §7 第一行命令重跑，并按 §6 的 V1–V12 逐项取证（命令输出、截图、API 原始响应、导出 PNG 的解码结果）。\n6. 任一环节失败，或证据中仍出现 §6 的假通过模式，**结论维持“不通过”**，不得以“文档已补齐”改判。"
+    }
+  ],
+  "白板": [
+    {
+      "id": "wb-41374429",
+      "title": "shortmark · 组件、调用与验收边界",
+      "summary": "架构师根据本仓源码和开工会绘制",
+      "at": "2026-11-30T10:44:54.540Z",
+      "updatedAt": "2026-11-30T10:44:54.540Z",
+      "template": "architecture",
+      "elements": [
+        {
+          "id": "component-0",
+          "kind": "sticky",
+          "title": "verify-build.py --candidate-tree f57d281",
+          "text": "验收入口；当前退出码1，缺go.mod、tsconfig.json",
+          "x": 0,
+          "y": 0,
+          "width": 280,
+          "height": 145,
+          "tone": "blue"
+        },
+        {
+          "id": "component-1",
+          "kind": "sticky",
+          "title": "docs/ai_spec.md",
+          "text": "规格草案，定义8能力、阻塞A-E与验收计划，非实现",
+          "x": 340,
+          "y": 0,
+          "width": 280,
+          "height": 145,
+          "tone": "neutral"
+        },
+        {
+          "id": "component-2",
+          "kind": "sticky",
+          "title": "docs/recon.md",
+          "text": "侦察记录，记录离线工具链、烟测契约和目录计划，非实现",
+          "x": 680,
+          "y": 0,
+          "width": 280,
+          "height": 145,
+          "tone": "neutral"
+        },
+        {
+          "id": "component-3",
+          "kind": "sticky",
+          "title": "缺失的后端Go+SQLite",
+          "text": "应实现CRUD、307跳转、服务端鉴权、SQLite与异步访问写入；当前缺失",
+          "x": 0,
+          "y": 225,
+          "width": 280,
+          "height": 145,
+          "tone": "neutral"
+        },
+        {
+          "id": "component-4",
+          "kind": "sticky",
+          "title": "缺失的前端React/TS",
+          "text": "应实现列表/详情/表单/QR/看板及稳定锚点；当前缺失",
+          "x": 340,
+          "y": 225,
+          "width": 280,
+          "height": 145,
+          "tone": "neutral"
+        },
+        {
+          "id": "component-5",
+          "kind": "sticky",
+          "title": "真实验收断言集",
+          "text": "空库首条CRUD、307 Location、鉴权、聚合复算、QR解码、刷新不计访问、重启回读",
+          "x": 680,
+          "y": 225,
+          "width": 280,
+          "height": 145,
+          "tone": "neutral"
+        },
+        {
+          "id": "flow-0",
+          "kind": "connector",
+          "title": "检查候选树仅见docs",
+          "text": "检查候选树仅见docs",
+          "fromId": "component-0",
+          "toId": "component-1",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-1",
+          "kind": "connector",
+          "title": "报缺go.mod",
+          "text": "报缺go.mod",
+          "fromId": "component-0",
+          "toId": "component-3",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-2",
+          "kind": "connector",
+          "title": "报缺tsconfig.json",
+          "text": "报缺tsconfig.json",
+          "fromId": "component-0",
+          "toId": "component-4",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-3",
+          "kind": "connector",
+          "title": "定义后端需求与边界",
+          "text": "定义后端需求与边界",
+          "fromId": "component-1",
+          "toId": "component-3",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-4",
+          "kind": "connector",
+          "title": "定义前端需求与锚点",
+          "text": "定义前端需求与锚点",
+          "fromId": "component-1",
+          "toId": "component-4",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-5",
+          "kind": "connector",
+          "title": "提供离线构建约束",
+          "text": "提供离线构建约束",
+          "fromId": "component-2",
+          "toId": "component-3",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-6",
+          "kind": "connector",
+          "title": "提供离线构建约束",
+          "text": "提供离线构建约束",
+          "fromId": "component-2",
+          "toId": "component-4",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-7",
+          "kind": "connector",
+          "title": "后端行为须满足断言",
+          "text": "后端行为须满足断言",
+          "fromId": "component-3",
+          "toId": "component-5",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-8",
+          "kind": "connector",
+          "title": "前端行为须满足断言",
+          "text": "前端行为须满足断言",
+          "fromId": "component-4",
+          "toId": "component-5",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        },
+        {
+          "id": "flow-9",
+          "kind": "connector",
+          "title": "提供验收计划",
+          "text": "提供验收计划",
+          "fromId": "component-1",
+          "toId": "component-5",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0
+        }
+      ],
+      "entities": [],
+      "scene": null
+    },
+    {
+      "id": "wb-d750f7c8",
+      "title": "shortmark · 冻结证据与复工条件",
+      "summary": "开工会现场发言及其工程来源",
+      "at": "2026-11-30T10:44:37.616Z",
+      "updatedAt": "2026-11-30T10:44:37.616Z",
+      "template": "architecture",
+      "elements": [
+        {
+          "id": "request",
+          "title": "原始任务",
+          "text": "请审阅现有冻结的 shortmark A2 候选。原始需求：\n我们团队把工单入口、运行手册、值班表和活动报名页散落在许多聊天里。现在想要一个自己可以部署的书签工作台，产品暂名 shortmark。成员从浏览器录入一条网址和方便口头传达的短名，就能把短链接分享给别人。其他人点击后会转到原始目的地。以后原始网址变了，维护者修改一处即可，已经贴进文档里的短链接仍然能用。整个系统要能在普通 Windows 电脑上演示，不需要 Docker 或单独维护数据库服务。\n\n维护者进入工作台先看到自己的书签，能新建、编辑、过滤和删除，也能把几条短链整理进同一个合集。输入有误时让他保留已经写好的内容并就地修正。新建成功后应能从列表中找到刚才的记录、重新打开详情并核对真实保存的地址。刷新页面或停止进程重新启动，书签和合集的关系应该还能查到。不同可见性范围的记录需要符合团队权限约定，不能仅仅在界面上隐藏入口。哪些名称应该保留以及如何处理已有的短名，请在形成规格前和我们确认。\n\n对外分享经常在线下发生。详情页要能为实际短链接生成二维码，并导出普通读码器能识别的图片。海报上的码应指向这个服务当前的分享地址，以便日后修改目标网址。生成、导出、取消或再次打开时，必须始终对应当前选中的记录。给定相同短链的多个访问者会使用不同浏览器，有的来自内部文档，有的直接打开，负责人需要看到这些访问在数据看板中如何归类。若一条链接刚创建还没有访问，应明确显示空态。\n\n后端采用 Go，持久化使用单机 SQLite，前端用 React 和 TypeScript。日常的创建、更新、读取、重定向和统计应通过真实 HTTP 与存储完成。前端卡片、图表和明细要能用相同数据复算。一次刷新不会制造一条访问记录；真实访问是否能写入并与跳转耗时兼容，烦请在需求澄清中讨论。有些特殊访问缺少来源或浏览器标识，负责人希望知道它们会被归到哪一组。不要用随机的点击数充当示例。\n\n交付时会先在空数据库验证首条记录，再用多个浏览器会话检查分享、自助查询和可见性。之后会重启服务，从 API 和工作台分别回读同一项，并从导出的二维码解出实际短地址。请提供中文运行方法、API 基本字段和便于定位页面状态的少量稳定锚点。应用切换页面时，选中的详情要与用户正在处理的记录一致。桌面和较窄窗口都要能完成这些操作，失效时保留可读的错误信息。\n\n当前可核查证据\n{\"候选\":\"71855447330d8705e9e52ec19fdf19c74a1feab9\",\"错误\":\"正式产品交付没有闭环。以下命令和日志只对应 G1 独立编译。\",\"独立验收\":{\"命令\":\"verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\",\"退出码\":1,\"日志SHA256\":\"bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc\"}}\n{\n  \"平台\": \"离线 WSL2 Linux amd64\",\n  \"模块缺失\": [\n    \"go.mod\",\n    \"tsconfig.json\"\n  ],\n  \"检查\": [],\n  \"候选树\": \"f57d281ae670b615c659d36f42ec01aadf539d16\",\n  \"候选\": \"71855447330d8705e9e52ec19fdf19c74a1feab9\"\n}\n\n冻结时的产品运行记录\n{\n  \"状态\": \"incomplete\",\n  \"停止原因\": \"The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint\",\n  \"合同摘要\": \"8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f\",\n  \"总秒数\": 344.998,\n  \"报告令牌\": 252192,\n  \"文件数\": 2\n}\n\n候选文件清单\ndocs/ai_spec.md\ndocs/recon.md\n\n请逐项指出已有实现、缺口、阻断发布的具体反例，并为下一次真实修复写出可以推翻结论的验收条件。请准确标明今天只在审查候选。",
+          "kind": "sticky",
+          "x": 0,
+          "y": 0,
+          "width": 365,
+          "height": 230,
+          "tone": "neutral"
+        },
+        {
+          "id": "design",
+          "title": "架构师 · 实现边界",
+          "text": "今天只在审查候选，固定基线 `71855447330d8705e9e52ec19fdf19c74a1feab9`，当前候选树只有 `docs/ai_spec.md` 与 `docs/recon.md`，没有 `go.mod`、`tsconfig.json`、后端/前端代码、SQLite 持久化、HTTP 接口或测试，因此已有实现仅是规格与侦察文档，修改边界严格限于这两个 docs 文件，不能把草案当交付。阻断发布的具体反例是 `verify-build.py --candidate-tree f57d281...` 退出码 1 且报缺 `go.mod`、`tsconfig.json`，冻结运行状态为 `incomplete`；可能的假通过包括只补文档或静态页面、mock API/随机点击数、仅 UI 隐藏可见性、二维码未绑定当前选中记录、刷新被计为访问、异步访问写入丢失、重启后关系不可回读。下一次真实修复的可推翻结论验收条件是：在新候选树执行同一 `verify-build.py` 退出码 0，`go build/test` 与前端 `tsc/build` 成功，真实空库首条记录 CRUD 与 `/s/{name}` 返回 307 且 `Location` 为当前保存的 link，服务端强制鉴权、真实 visits 聚合及空态可复算、QR 导出解码为当前短链、重启后 API 与工作台回读一致、刷新不新增访问；任一失败或仍只有 docs 即维持不通过。",
+          "kind": "sticky",
+          "x": 410,
+          "y": 0,
+          "width": 365,
+          "height": 230,
+          "tone": "blue"
+        },
+        {
+          "id": "test",
+          "title": "验证工程师 · 复核条件",
+          "text": "我同意“仅审查候选、尚不可交付”的结论：今天能确认的只是 `verify-build.py --candidate-tree f57d281...` 退出码 1、缺少 `go.mod` 与 `tsconfig.json`，以及冻结运行 `incomplete`；已有内容仅是规格和侦察文档，不能把草案、静态页面或 mock 接口当作实现。阻断发布的具体反例就是当前候选树没有后端、前端、真实 SQLite 与 HTTP 路径，因此任何“文档补齐即通过”、随机点击数、仅 UI 隐藏可见性、二维码不绑定当前记录、刷新被计为访问、异步访问写入丢失或重启后关系不可回读，都应判为假通过。下一次真实修复应要求同一验收命令退出码 0，并以真实空库首条记录 CRUD、`/s/{name}` 返回 307 且 `Location` 为当前保存地址、服务端强制鉴权、真实 visits 聚合与空态可复算、QR 解码为当前短链、刷新不新增访问、重启后 API 与工作台回读一致作为可推翻当前结论的验收条件；任一失败或仍只有 docs 即维持不通过。",
+          "kind": "sticky",
+          "x": 0,
+          "y": 270,
+          "width": 365,
+          "height": 230,
+          "tone": "green"
+        },
+        {
+          "id": "command",
+          "title": "独立验收",
+          "text": "verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16",
+          "kind": "sticky",
+          "x": 410,
+          "y": 270,
+          "width": 365,
+          "height": 230,
+          "tone": "amber"
+        },
+        {
+          "id": "request-design",
+          "kind": "connector",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "text": "",
+          "fromId": "request",
+          "toId": "design"
+        },
+        {
+          "id": "design-test",
+          "kind": "connector",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "text": "",
+          "fromId": "design",
+          "toId": "test"
+        },
+        {
+          "id": "test-command",
+          "kind": "connector",
+          "x": 0,
+          "y": 0,
+          "width": 0,
+          "height": 0,
+          "text": "",
+          "fromId": "test",
+          "toId": "command"
+        }
+      ],
+      "entities": [
+        {
+          "id": "source-note",
+          "entityId": "note-7effa3b1",
+          "entityType": "adr",
+          "x": 840,
+          "y": 0,
+          "width": 250,
+          "title": "shortmark · 冻结后的复工规格与反例",
+          "subtitle": "本次会议产生的项目规格",
+          "status": "已成文"
+        }
+      ],
+      "scene": null
+    }
+  ],
+  "规格委托": "请根据仓库材料和这次会议写一份给接手工程师的中文工程文档。准确解释项目中这项改动所在的调用链、接口契约、应修改和应保留的文件、逐项验收与失败条件、仍未知的范围。给出具体函数、输入输出示例和复验命令，只使用材料中有依据的细节。明确区分计划与已经观察到的事实。只返回 Markdown 正文。\n\n请审阅现有冻结的 shortmark A2 候选。原始需求：\n我们团队把工单入口、运行手册、值班表和活动报名页散落在许多聊天里。现在想要一个自己可以部署的书签工作台，产品暂名 shortmark。成员从浏览器录入一条网址和方便口头传达的短名，就能把短链接分享给别人。其他人点击后会转到原始目的地。以后原始网址变了，维护者修改一处即可，已经贴进文档里的短链接仍然能用。整个系统要能在普通 Windows 电脑上演示，不需要 Docker 或单独维护数据库服务。\n\n维护者进入工作台先看到自己的书签，能新建、编辑、过滤和删除，也能把几条短链整理进同一个合集。输入有误时让他保留已经写好的内容并就地修正。新建成功后应能从列表中找到刚才的记录、重新打开详情并核对真实保存的地址。刷新页面或停止进程重新启动，书签和合集的关系应该还能查到。不同可见性范围的记录需要符合团队权限约定，不能仅仅在界面上隐藏入口。哪些名称应该保留以及如何处理已有的短名，请在形成规格前和我们确认。\n\n对外分享经常在线下发生。详情页要能为实际短链接生成二维码，并导出普通读码器能识别的图片。海报上的码应指向这个服务当前的分享地址，以便日后修改目标网址。生成、导出、取消或再次打开时，必须始终对应当前选中的记录。给定相同短链的多个访问者会使用不同浏览器，有的来自内部文档，有的直接打开，负责人需要看到这些访问在数据看板中如何归类。若一条链接刚创建还没有访问，应明确显示空态。\n\n后端采用 Go，持久化使用单机 SQLite，前端用 React 和 TypeScript。日常的创建、更新、读取、重定向和统计应通过真实 HTTP 与存储完成。前端卡片、图表和明细要能用相同数据复算。一次刷新不会制造一条访问记录；真实访问是否能写入并与跳转耗时兼容，烦请在需求澄清中讨论。有些特殊访问缺少来源或浏览器标识，负责人希望知道它们会被归到哪一组。不要用随机的点击数充当示例。\n\n交付时会先在空数据库验证首条记录，再用多个浏览器会话检查分享、自助查询和可见性。之后会重启服务，从 API 和工作台分别回读同一项，并从导出的二维码解出实际短地址。请提供中文运行方法、API 基本字段和便于定位页面状态的少量稳定锚点。应用切换页面时，选中的详情要与用户正在处理的记录一致。桌面和较窄窗口都要能完成这些操作，失效时保留可读的错误信息。\n\n当前可核查证据\n{\"候选\":\"71855447330d8705e9e52ec19fdf19c74a1feab9\",\"错误\":\"正式产品交付没有闭环。以下命令和日志只对应 G1 独立编译。\",\"独立验收\":{\"命令\":\"verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\",\"退出码\":1,\"日志SHA256\":\"bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc\"}}\n{\n  \"平台\": \"离线 WSL2 Linux amd64\",\n  \"模块缺失\": [\n    \"go.mod\",\n    \"tsconfig.json\"\n  ],\n  \"检查\": [],\n  \"候选树\": \"f57d281ae670b615c659d36f42ec01aadf539d16\",\n  \"候选\": \"71855447330d8705e9e52ec19fdf19c74a1feab9\"\n}\n\n冻结时的产品运行记录\n{\n  \"状态\": \"incomplete\",\n  \"停止原因\": \"The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint\",\n  \"合同摘要\": \"8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f\",\n  \"总秒数\": 344.998,\n  \"报告令牌\": 252192,\n  \"文件数\": 2\n}\n\n候选文件清单\ndocs/ai_spec.md\ndocs/recon.md\n\n请逐项指出已有实现、缺口、阻断发布的具体反例，并为下一次真实修复写出可以推翻结论的验收条件。请准确标明今天只在审查候选。\n\n固定基线 71855447330d8705e9e52ec19fdf19c74a1feab9\n\n验收命令 verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\n\n允许修改 docs/ai_spec.md、docs/recon.md\n\n文件 docs/ai_spec.md\n# shortmark ai_spec 草案 v0.1（待 A–D 确认，未实现）\r\n\r\n> 状态：**草案 / 阻塞中**。本文件仅描述规格与验收计划，**不包含任何实现代码**。\r\n> 依据：`/public/01_INITIAL_INTENT.md`、`03_PUBLIC_SURFACE_CONTRACT.md`、`04_DEPENDENCY_AND_ENV_MANIFEST.json`、`05_PUBLIC_SMOKE_CHECK.py` 与 `docs/recon.md`。\r\n> 环境：Windows 11 可演示、Go + 纯 Go SQLite（modernc）+ React/TS，禁 Docker / 独立数据库服务。\r\n\r\n---\r\n\r\n## 0. 术语\r\n\r\n- **短名 (name)**：用户口头传达的短标识，拼在 `/s/{name}`。\r\n- **书签 (shortcut)**：一条记录 = 短名 + 目标 URL（link）+ 元数据 + 可见性 + 访问计数。\r\n- **合集 (collection)**：把多条书签组织在一起，成员是 shortcutId 集合。\r\n- **访问 (visit)**：一次真实的短链点击事件，作为分析原始数据。\r\n- **成员 / 维护者**：见阻塞项 C。\r\n\r\n---\r\n\r\n## 1. 用户需求 8 项能力 → 规格映射\r\n\r\n### 能力 1：短链创建与 302/307 跳转、目标可改且旧链可用\r\n\r\n- 成员在浏览器录入 `link`（原始 URL，须为 http/https 绝对地址）+ `name`（短名）+ 其他元数据，提交生成短链。\r\n- 服务端分配 `id`（正整数），短链地址为 `GET /s/{name}`。\r\n- 访问 `/s/{name}` 返回重定向（见“待确认 E”：契约要求 307；用户文字写 302）。`Location` 等于**当前保存的** `link`。\r\n- 修改书签 `link` 后，同一 `name` 的短链继续有效，跳转到新目标；**不改变 name、不使旧短链失效**。\r\n- 说明：书签记录（name、收集元数据）与目标 URL 解耦，重定向时实时读取当前 `link`。\r\n\r\n### 能力 2：维护者首页 —— 书签 CRUD + 过滤 + 合集 + 表单校验保留\r\n\r\n- 首页先展示“我的书签”（按 C 的成员判定确定“自己”的范围）。\r\n- 支持：新建、编辑、删除、按条件过滤（至少按名称/标题文本、可见性）。\r\n- 把多条短链归入同一合集（合集成员为 `shortcutIds` 整数数组）。\r\n- 表单校验失败：**保留已填内容**，在字段旁就地提示错误（锚点见 §3），不清空表单。\r\n- 交互控件具备可被屏幕阅读器识别的名称；初始有加载反馈；空态可开始创建。\r\n\r\n### 能力 3：成功后可从列表找到并重开详情，核对真实保存的 URL；刷新 / 重启后关系仍在\r\n\r\n- 新建成功返回服务器分配的 `id`；前端据该 `id` 定位详情。\r\n- 列表可找到刚创建的记录；重新打开详情显示**服务器真实保存的 link**（非本地草稿）。\r\n- 刷新页面后：书签、合集、成员关系均可从 API 重新查询。\r\n- 停止进程、重启（复用同一 SQLite 文件）后：数据与关系仍可查。\r\n- 验收覆盖“空数据库首条记录”。\r\n\r\n### 能力 4：可见性（private/team/public 等）服务端强制鉴权\r\n\r\n- 可见性字段 `visibility` 在**服务端**对每个读/写请求强制校验，不能只靠 UI 隐藏。\r\n- 列表、详情、分析、跳转、合集等所有涉及记录的端点都必须按可见性判定是否放行。\r\n- 越权访问返回明确可读错误（403/404），不得泄漏受限记录内容。\r\n- 具体可见性取值与成员判定规则依赖**阻塞项 C**。\r\n\r\n### 能力 5：详情页二维码生成与导出，绑定当前选中记录\r\n\r\n- 详情页为**当前分享地址**（由服务端配置的 base URL + 当前 name 组成）生成二维码。\r\n- 导出为图片（PNG），确保普通读码器可识别（用 `qrcode` + `pngjs` 实现，前端本地渲染/导出）。\r\n- 生成 / 导出 / 取消 / 重新打开二维码弹窗，**始终绑定当前选中的记录**；切换选中记录后旧弹窗状态不串扰。\r\n- 导出图片需可被真实扫码得到与详情一致的短链 URL（验收时解码校验）。\r\n- 锚点：`qr-code`。\r\n\r\n### 能力 6：数据看板 —— 来源归类、分组、空态、可复算、禁止随机点击\r\n\r\n- `GET /api/v1/shortcuts/{id}/analytics` 返回由**真实访问数据聚合**的计数。\r\n- 归类分组：\r\n  - 来自内部文档来源（referer 属于团队内部域名/前缀列表，见 D 与 C）→ “内部文档来源”类。\r\n  - 直接打开（无 referer 或 referer 不属于内部）→ “直接打开”类。\r\n  - 缺 referer / 缺 UA 特殊访问 → 归入**明确命名的分组**（命名依赖**阻塞项 D**）。\r\n- 无访问记录时展示空态（不得伪造示例数值）。\r\n- **卡片、图表、明细必须能用同一份数据复算**：三者基于同一聚合结果，前端不引入独立计数逻辑；验收用 API 原始数据重算并比对。\r\n- **禁止随机点击数**：所有计数来自 visits 表真实写入。\r\n\r\n### 能力 7：刷新不产生访问记录；真实访问异步写入不拖慢跳转\r\n\r\n- 页面刷新（获取列表/详情/分析）**不计入访问**；只有访问 `/s/{name}` 才算一次真实访问。\r\n- 跳转路径：记录访问的写入不得阻塞重定向响应。方案：先返回重定向，访问事件通过**内存队列 + 后台 worker 批量写入 SQLite**（或异步 goroutine + 有界 channel）。保证跳转低延迟、写失败可容错但可观测。\r\n- 同一次跳转只记一条访问；重定向多次跟随由客户端行为决定，服务端每收到一次 `/s/{name}` 请求记一次（验收以直接请求计数为准）。\r\n\r\n### 能力 8：交付物 —— 中文运行方法、API 字段说明、稳定锚点、响应式、可读错误\r\n\r\n- `docs/` 提供**中文运行手册**（Windows 下启动后端、构建前端、访问地址、DB 位置、首次维护者与登录方式、重启复用 DB）。\r\n- 提供 **API 基本字段说明**（见 §4）。\r\n- 提供少量**稳定 `data-testid` 锚点**：`shortcut-list, shortcut-form, shortcut-name, shortcut-link, shortcut-save, shortcut-detail, qr-code, analytics`。\r\n- 桌面与较窄窗口（响应式）均能完成全部操作。\r\n- 失效/错误时显示**可读错误信息**，表单保留原输入可重试。\r\n\r\n---\r\n\r\n## 2. 阻塞项（须人工确认，禁止自行假设）\r\n\r\n### 阻塞项 A：短名保留字清单与校验策略\r\n\r\n**问题**：哪些 `name` 不属于可分配给成员的范围？校验规则是什么？\r\n\r\n候选保留字（供选择/增补）：\r\n`admin, api, login, logout, _next, static, assets, s, health, metrics, docs, favicon.ico, robots.txt`\r\n\r\n候选校验策略（择一或组合）：\r\n1. **格式规则**：`^[a-z0-9][a-z0-9_-]{1,31}$`（小写字母/数字/`-`/`_`，长度 2–32），大小写统一处理方式待定。\r\n2. **保留字黑名单**：命中保留清单则拒绝，返回可读错误。\r\n3. **系统前缀保护**：以 `api`、`s`、`_` 开头的路径避免冲突。\r\n\r\n取舍：\r\n- 方案 A1（仅格式）+ A2（黑名单）：简单可解释，推荐，但需确认清单与大小写规则。\r\n- 仅格式不设黑名单：可能与系统路由冲突（`/s`、`/api`），风险高。\r\n- 需人工确认：**保留字完整清单**、**长度/字符集与大小写是否归一化**、**是否忽略大小写判重**。\r\n\r\n### 阻塞项 B：短名重复占用的行为\r\n\r\n**问题**：当 `name` 已被占用（同一可见性域或全局）时如何处理？\r\n\r\n候选：\r\n1. **拒绝**：返回 409 + 可读错误“短名已被占用”，要求用户改名。（语义最清晰，推荐默认）\r\n2. **自动加后缀**：服务端生成 `name-2`、`name-3` 等并返回最终 name。（对重度使用友好，但“口头传达名”可能与用户预期不符）\r\n3. **允许别名**：同一 name 允许多条记录按可见性区分（仅当可见性域隔离时可行，复杂度高）。\r\n\r\n取舍：默认倾向 B1（拒绝），但**必须人工确认**；若选 B2 需明确后缀规则与最大重试次数；判重范围（全局 vs 按成员/可见性）依赖 C。\r\n\r\n### 阻塞项 C：team 可见性的成员判定规则\r\n\r\n**问题**：各可见性范围（private / team / public 等）中，“team” 具体包含哪些成员？“自己”如何判定？\r\n\r\n候选判定模型：\r\n1. **成员表 + 所属团队**：用户表含 `team_id`，`team` = 同 `team_id` 的成员可读；`private` = 仅创建者；`public` = 所有人（含未登录分享访问，但写操作仍需维护者）。\r\n2. **成员角色枚举**：`owner` / `member` / `guest`，按角色矩阵授权。\r\n3. **单团队单机演示简化**：本机演示只有一个“团队”，`team` 等价于“所有已登录维护者”，`private` 仅创建者。\r\n\r\n取舍：演示场景可能只需 C3，但要满足“服务端强制、不能仅 UI 隐藏”。需人工确认：**可见性取值集合**、**每种可见性对读/写/跳转/分析的判定矩阵**、**“我的书签”首页范围**、**分享访问（匿名）是否可跳转 public/team 记录**。\r\n\r\n### 阻塞项 D：缺 referer / 缺 UA 的归类命名\r\n\r\n**问题**：分析分组中，缺失来源或缺失浏览器标识的访问应归入哪个明确命名的分组？\r\n\r\n候选分组命名：\r\n1. 缺 referer → “无来源/直接打开”；缺 UA → “未知浏览器”。\r\n2. 统一归入 “Unknown / 未知” 单一分组。\r\n3. 分成 “无 Referer” 与 “无 User-Agent” 两个独立明确分组。\r\n\r\n取舍：需人工确认**分组名称最终文案**及**是否将缺 referer 并入“直接打开”还是单独分组**；同时确认“内部文档来源”判定的 referer 域名列表（与 C 关联）。\r\n\r\n### 待确认 E（recon 新发现）：跳转状态码\r\n\r\n- 用户文字：302；公开契约与烟测：**307**。\r\n- 建议按 307 实现；请人工确认是否统一为 307（或同步修改烟测预期）。\r\n\r\n---\r\n\r\n## 3. 稳定 data-testid 锚点（契约给定）\r\n\r\n| 锚点 | 作用 |\r\n| --- | --- |\r\n| `shortcut-list` | 书签列表容器 |\r\n| `shortcut-form` | 新建/编辑表单 |\r\n| `shortcut-name` | 短名字段输入 |\r\n| `shortcut-link` | 目标 URL 字段输入 |\r\n| `shortcut-save` | 保存按钮 |\r\n| `shortcut-detail` | 详情容器 |\r\n| `qr-code` | 二维码区域/图片 |\r\n| `analytics` | 数据看板容器 |\r\n\r\n规则：锚点稳定、不随记录变化；选中记录通过数据（id）驱动，而非复用同一 DOM 造成串扰。\r\n\r\n---\r\n\r\n## 4. API 基本字段草案（依据公开契约）\r\n\r\n### 4.1 书签 Shortcut\r\n\r\n| 字段 | 类型 | 说明 |\r\n| --- | --- | --- |\r\n| `id` |\n\n文件 docs/recon.md\n# shortmark 只读侦察记录（recon）\r\n\r\n> 阶段：需求澄清，尚未编写任何实现代码。\r\n> 仓库：`shortmark-a2-live02`，分支 `product`。\r\n\r\n## 1. 工作树状态\r\n\r\n- `.git` 之外空仓，仅一个提交 `43c4b05 Empty clean-room candidate`。\r\n- `git status`：`nothing to commit, working tree clean`。\r\n- 只有一个本地分支 `product`，无 remote。\r\n- 结论：确认是空仓，需从零建立三部分目录。\r\n\r\n## 2. 工具链与离线约束（实测）\r\n\r\n| 项 | 实测结果 |\r\n| --- | --- |\r\n| Go | `go1.27.0 linux/amd64` |\r\n| `CGO_ENABLED` | `0`（不可用 cgo，必须纯 Go SQLite） |\r\n| `GOPROXY` | `off`，且**无外网**（DNS 解析 `proxy.golang.org` 失败） |\r\n| Node | `v24.13.1` |\r\n| pnpm | `10.31.0`（无离线 store，`pnpm add react` 失败 EAI_AGAIN） |\r\n| npm | `11.8.0` |\r\n\r\n### Go / SQLite 可行性（已实测通过）\r\n\r\n- `modernc.org/sqlite@v1.38.2` 及其依赖已存在于 `GOMODCACHE` 下载缓存。\r\n- 直接 `go mod tidy` 会因缺少 `golang.org/x/sys@v0.6.0` 的 `.mod` 而失败。\r\n- 解决办法：在 `go.mod` 中显式 require `golang.org/x/sys v0.34.0`，并追加\r\n  `replace golang.org/x/sys v0.6.0 => golang.org/x/sys v0.34.0`，\r\n  然后 `GOPROXY=off go build -mod=mod`。\r\n- 实测结果：构建成功，运行输出 `sqlite 3.50.3`，纯 Go、`CGO_ENABLED=0` 可用。\r\n- 注意：`go mod tidy` 会因拉取 `modernc.org/libc` 的**测试依赖**（`ccgo`、`goabi0`）而失败；正常 `go build`/`go vet` 不需要它们。**构建流程不要依赖 `go mod tidy`**，改用 `go build -mod=mod` 生成 `go.sum`。\r\n\r\n缓存内可用模块：\r\n`modernc.org/sqlite@v1.38.2, libc@v1.66.3, memory@v1.11.0, memory/mathutil@v1.7.1, fileutil@v1.3.8, golang.org/x/sys@v0.34.0, golang.org/x/exp@..., github.com/google/uuid@v1.6.0, github.com/mattn/go-isatty@v0.0.20, github.com/ncruces/go-strftime@v0.1.9, github.com/dustin/go-humanize@v1.0.1, github.com/remyoudompheng/bigfft@...`\r\n\r\n### 前端可行性（已实测通过）\r\n\r\n- 系统已预置 `/node_modules`（57 个包），可直接软链/复用，无需联网：\r\n  `react@19.3.1, react-dom@19.3.1, vite@8.3.8, typescript@5.9.3, chart.js@4.5.1, qrcode, pngjs@5.0.0, rolldown@1.2.19, lightningcss, postcss, @types/react@19.3.0, @types/react-dom@19.3.0`。\r\n- **没有** `@vitejs/plugin-react`、**没有** `esbuild`；但 Vite 8 使用 rolldown/oxc 原生转译 TSX。\r\n- 实测最小 `.tsx` 工程：`tsc --noEmit` 通过、`vite build` 成功产出 `dist/`。\r\n- 结论：React+TS 可离线开发与构建；`package.json` 依赖需指向已预置包（复用 `/node_modules`），不可联网安装。\r\n\r\n## 3. 与公开契约的差异点（需澄清）\r\n\r\n- 用户中文需求写“访问短链 302 到原始目的地”。\r\n- 但 `/public/03_PUBLIC_SURFACE_CONTRACT.md` 与 `/public/05_PUBLIC_SMOKE_CHECK.py` 明确断言\r\n  `GET /s/{name}` 返回 **307**，且 `Location` 等于保存目标。\r\n- 处理建议：以**公开契约与烟测为准采用 307**，在验收脚本中同时兼容 302/307，但默认实现 307。此点列入待确认项 E（见 ai_spec）。\r\n\r\n## 4. 烟测脚本隐含契约（`05_PUBLIC_SMOKE_CHECK.py`）\r\n\r\n- `POST /api/v1/shortcuts` 接受 `{name,title,link,visibility:\"PUBLIC\"}`，返回 200/201，实体含 `id`。\r\n- `GET /api/v1/shortcuts/{id}` 回读到相同 `name`。\r\n- `GET /api/v1/shortcuts` 返回 `{\"shortcuts\":[...]}`，含该 `id`。\r\n- `GET /s/{name}` → 307，`Location == link`。\r\n- `GET /api/v1/shortcuts/{id}/analytics` → 200。\r\n- `DELETE /api/v1/shortcuts/{id}` → 200/204，随后 GET → 404。\r\n- 鉴权可选：读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer`。说明鉴权要能被测试令牌满足。\r\n\r\n## 5. 计划目录布局\r\n\r\n```\r\nshortmark-a2-live02/\r\n  backend/           # Go 服务：HTTP + modernc sqlite 持久化\r\n    cmd/server/      # 启动命令（可配置监听地址 + DB 路径）\r\n    internal/{store,api,shortcode,analytics,...}\r\n    go.mod\r\n  frontend/          # React + TypeScript + Vite\r\n    src/\r\n    index.html\r\n    vite.config.ts\r\n    tsconfig.json\r\n    package.json\r\n  docs/              # 中文运行手册、API 字段说明、规格\r\n  data/              # 运行时 SQLite 文件（gitignore）\r\n```\r\n\n\n会议发言\n架构师：今天只在审查候选，固定基线 `71855447330d8705e9e52ec19fdf19c74a1feab9`，当前候选树只有 `docs/ai_spec.md` 与 `docs/recon.md`，没有 `go.mod`、`tsconfig.json`、后端/前端代码、SQLite 持久化、HTTP 接口或测试，因此已有实现仅是规格与侦察文档，修改边界严格限于这两个 docs 文件，不能把草案当交付。阻断发布的具体反例是 `verify-build.py --candidate-tree f57d281...` 退出码 1 且报缺 `go.mod`、`tsconfig.json`，冻结运行状态为 `incomplete`；可能的假通过包括只补文档或静态页面、mock API/随机点击数、仅 UI 隐藏可见性、二维码未绑定当前选中记录、刷新被计为访问、异步访问写入丢失、重启后关系不可回读。下一次真实修复的可推翻结论验收条件是：在新候选树执行同一 `verify-build.py` 退出码 0，`go build/test` 与前端 `tsc/build` 成功，真实空库首条记录 CRUD 与 `/s/{name}` 返回 307 且 `Location` 为当前保存的 link，服务端强制鉴权、真实 visits 聚合及空态可复算、QR 导出解码为当前短链、重启后 API 与工作台回读一致、刷新不新增访问；任一失败或仍只有 docs 即维持不通过。\n\n验证工程师：我同意“仅审查候选、尚不可交付”的结论：今天能确认的只是 `verify-build.py --candidate-tree f57d281...` 退出码 1、缺少 `go.mod` 与 `tsconfig.json`，以及冻结运行 `incomplete`；已有内容仅是规格和侦察文档，不能把草案、静态页面或 mock 接口当作实现。阻断发布的具体反例就是当前候选树没有后端、前端、真实 SQLite 与 HTTP 路径，因此任何“文档补齐即通过”、随机点击数、仅 UI 隐藏可见性、二维码不绑定当前记录、刷新被计为访问、异步访问写入丢失或重启后关系不可回读，都应判为假通过。下一次真实修复应要求同一验收命令退出码 0，并以真实空库首条记录 CRUD、`/s/{name}` 返回 307 且 `Location` 为当前保存地址、服务端强制鉴权、真实 visits 聚合与空态可复算、QR 解码为当前短链、刷新不新增访问、重启后 API 与工作台回读一致作为可推翻当前结论的验收条件；任一失败或仍只有 docs 即维持不通过。",
+  "规格答复": "# shortmark A2 候选交接工程文档\n\n> **本文档信息**：仅依据当前候选树中的 `docs/ai_spec.md`、`docs/recon.md` 与本次评审会议记录编写。编写过程中**未运行任何命令、未查看材料之外的仓库内容、未修改任何文件**。\n> **审查结论先行**：今天（本次评审）**只审查候选**。候选树中不存在后端、前端、SQLite、HTTP 接口、测试或构建文件，因此下文所有“调用链”“接口”“函数边界”均为**计划**，不是已经观察到的事实。\n\n---\n\n## 1. 固定基线与审查状态（事实）\n\n| 项 | 值 | 性质 |\n| --- | --- | --- |\n| 固定基线 | `71855447330d8705e9e52ec19fdf19c74a1feab9` | 事实（会议记录/材料给定） |\n| 候选树 | `f57d281ae670b615c659d36f42ec01aadf539d16` | 事实 |\n| 候选树文件清单 | 仅 `docs/ai_spec.md`、`docs/recon.md` | 事实 |\n| 独立验收命令 | `verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16` | 事实 |\n| 该命令结果 | 退出码 **1**，日志 SHA256 `bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc` | 事实（来自材料，未复跑） |\n| 缺失模块（命令报告） | `go.mod`、`tsconfig.json`；`\"检查\": []`（未执行任何检查） | 事实 |\n| 冻结时产品运行状态 | `incomplete`，停止原因：“The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint” | 事实 |\n| 冻结运行规模 | 总秒数 344.998，报告令牌 252192，文件数 2 | 事实 |\n\n**可以直接说出口的结论**：已有实现是**规格草案 + 只读侦察记录**两类文档，没有任何可运行产品。任何把草案、静态页面或 mock 接口当作交付的判断，都与上述证据不符。\n\n---\n\n## 2. 计划与事实的区分\n\n接手时必须逐条保持这个区分，不得把右列写成左列。\n\n| 层面 | 已经观察到的事实 | 仍是计划 / 未验证 |\n| --- | --- | --- |\n| 仓库 | 空仓，单提交 `43c4b05 Empty clean-room candidate`，分支 `product`，无 remote，工作树干净（`docs/recon.md` §1 记录） | 三部分目录（backend/frontend/docs）尚未建立 |\n| 工具链 | `go1.27.0 linux/amd64`、`CGO_ENABLED=0`、`GOPROXY=off`、无外网、Node `v24.13.1`、pnpm `10.31.0`、npm `11.8.0` | — |\n| SQLite 可行性 | recon 用 `modernc.org/sqlite@v1.38.2` + `golang.org/x/sys v0.34.0` replace 方案实测构建成功，运行输出 `sqlite 3.50.3` | 本项目内的 schema、迁移、连接配置均未写 |\n| 前端可行性 | recon 用预置 `/node_modules` 实测最小 `.tsx` 工程 `tsc --noEmit` 通过、`vite build` 产出 `dist/` | shortmark 的页面、路由、状态管理均未写 |\n| 接口 | 只有 `05_PUBLIC_SMOKE_CHECK.py` **隐含**的契约形状（recon §4 转录） | 实际 handler 未实现、未联调 |\n| 数据 | 无 | visits/shortcuts/collections 表结构未定 |\n| 验收 | 独立验收命令退出码 1（失败） | `go build/test`、`tsc/build`、空库 CRUD、重启回读等均未在新树上跑过 |\n\n---\n\n## 3. 本次改动的文件边界\n\n### 3.1 本次评审阶段允许修改（严格）\n\n| 文件 | 允许的修改 | 约束 |\n| --- | --- | --- |\n| `docs/ai_spec.md` | 补全 §4 API 字段表（材料中该表被截断在 `id` 一行）、把阻塞项结论回填为“已确认/未确认”、把实现计划写清 | 不得把未确认项写成已确认；不得删除阻塞项 |\n| `docs/recon.md` | 追加新的侦察条目（新环境、新实测） | 不得改写已有实测事实；不得伪造成“实现已完成” |\n\n### 3.2 必须保留、不得改写的内容\n\n1. `docs/recon.md` §1 的“空仓”结论与提交哈希 `43c4b05`——这是历史事实，即使后来新增了代码也要保留并另起小节说明新增内容。\n2. `docs/recon.md` §2 的实测工具链版本、`GOPROXY=off`、缓存模块清单、`go mod tidy` 会失败的结论与 `go build -mod=mod` 替代方案。\n3. `docs/recon.md` §4 转录的烟测隐含契约（端点、状态码、响应形状）。\n4. `docs/recon.md` §3 与 `docs/ai_spec.md` 待确认 E 的 **302 vs 307 冲突**记录，不得单方面删除其中一方。\n5. `docs/ai_spec.md` 的阻塞项 A–E 原文与“待人工确认”标记。\n6. §1 表格中的基线哈希、候选哈希、日志 SHA256、冻结运行记录——任何一处都不得覆盖。\n\n### 3.3 下一次真实修复才允许新增的文件（计划，本候选不涉及）\n\n依据 `docs/recon.md` §5 的计划布局：\n\n```\nbackend/cmd/server/                 # 启动命令，可配置监听地址 + DB 路径\nbackend/internal/{store,api,shortcode,analytics,...}\nbackend/go.mod\nfrontend/src/  frontend/index.html  frontend/vite.config.ts\nfrontend/tsconfig.json  frontend/package.json\ndocs/                               # 中文运行手册、API 字段说明\ndata/                               # 运行时 SQLite（gitignore）\n```\n\n> 注意：这些目录**当前不存在**。recon 的前端可行性验证是在**另一个最小工程**上做的，不能视为 shortmark 前端已存在。\n\n---\n\n## 4. 计划调用链\n\n以下三条链均为**设计意图**。函数名是实现时的占位建议（材料只给出 `internal/{store,api,shortcode,analytics}` 这一层划分，未给出任何函数名），实现后须回填到 `docs/ai_spec.md`。\n\n### 4.1 链 A：书签 CRUD（HTTP → store → SQLite）\n\n```\n浏览器 (React)\n  └─ fetch POST /api/v1/shortcuts\n       └─ internal/api        : 解析 JSON、参数校验、可见性鉴权\n            └─ internal/shortcode : 校验 name 格式/保留字/占用\n                 └─ internal/store    : INSERT 到 shortcuts(+collections 关系)\n                      └─ modernc sqlite 文件（单机，路径可配置）\n       ← 200/201 + 实体（含 id）\n  └─ fetch GET /api/v1/shortcuts            （列表，“我的书签”）\n  └─ fetch GET /api/v1/shortcuts/{id}       （详情，返回服务器真实保存值）\n  └─ fetch DELETE /api/v1/shortcuts/{id}    （删除）\n```\n\n**认证**：recon §4 记录烟测会读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer <token>`。因此鉴权实现必须能被测试令牌满足。\n\n**必须遵守的约束**（来自 ai_spec 能力 2/3/4）：\n- 创建成功返回服务器分配的 `id`，前端按该 `id` 打开详情；详情显示**服务器真实保存的 link**，不是本地草稿。\n- 校验失败保留用户已填内容，就地提示错误，不清空表单。\n- 可见性必须在**服务端**对每个读/写请求校验；列表、详情、分析、跳转、合集全部适用；越权返回 403/404 且不泄漏内容。\n- 刷新/重启后，书签、合集、成员关系都能重新查到。\n\n### 4.2 链 B：短链重定向 + 访问记录（本次最需要小心的链）\n\n```\n浏览器 GET /s/{name}\n  └─ internal/api 或 shortcode 路由\n       ├─ internal/store 查询 name → 当前保存的 link\n       ├─ 立即写 307 + Location: <当前 link>        ← 不得被写入阻塞\n       └─ 将 visit 事件放入内存队列（有界 channel）\n              └─ 后台 worker 批量写入 visits 表（异步、失败可容错但可观测）\n```\n\n**关键点**（ai_spec 能力 1/7，recon §3/§4）：\n- 状态码冲突未裁定：用户文字写 302，公开契约与烟测断言 **307**。recon 建议按 307 实现、验收脚本兼容 302/307。**在阻塞项 E 得到人工确认前，文档中不得单方面宣布为 302 或 307 已定。**\n- `Location` 必须等于**当前保存的** `link`：修改目标后同一 `name` 仍有效并跳新目标，旧短链不失效。\n- 只有 `GET /s/{name}` 计入访问。`GET /api/v1/shortcuts`、详情、analytics 等**刷新不产生访问记录**。\n- 同一请求只记一条；用户浏览器跟随重定向属于客户端行为，服务端以收到的 `/s/{name}` 请求数计。\n\n### 4.3 链 C：二维码与数据看板（前端聚合展示）\n\n```\n详情页选中记录 (id)\n  ├─ 分享地址 = 服务端配置 base URL + \"/s/\" + name\n  ├─ 前端本地用 qrcode + pngjs 生成 PNG 并导出     ← 锚点 qr-code\n  └─ GET /api/v1/shortcuts/{id}/analytics\n       └─ internal/analytics: 从 visits 表真实聚合\n       ← 卡片 / 图表 / 明细三者共用同一份聚合结果\n\n切换选中记录 → 二维码弹窗、导出内容、analytics 必须重新绑定到新 id\n```\n\n**必须遵守的约束**：\n- 二维码内容指向该服务**当前的分享地址**（`/s/{name}` 形式），而非目标 URL，以便日后改目标。\n- 生成/导出/取消/重新打开始终对应当前选中记录，切换后不串扰。\n- 导出图片须能被普通读码器解码为当前短链 URL。\n- 分析计数全部来自真实 visits；无访问时显示空态；禁止随机点击数；卡片、图表、明细可用同一份 API 数据复算一致。\n- 缺 referer / 缺 UA 的访问必须归入**明确命名**的分组——命名尚未确认（阻塞项 D）。\n\n---\n\n## 5. 接口契约\n\n### 5.1 已由材料给出的部分（recon §4 转录的烟测隐含契约）\n\n| 方法与路径 | 期望 | 备注 |\n| --- | --- | --- |\n| `POST /api/v1/shortcuts` | 200/201，响应体含 `id` | 请求体至少含 `name,title,link,visibility` |\n| `GET /api/v1/shortcuts/{id}` | 回读到相同 `name` | — |\n| `GET /api/v1/shortcuts` | `{\"shortcuts\":[...]}` 且含该 `id` | 列表包在对象里，不是裸数组 |\n| `GET /s/{name}` | 307，`Location == link` | 与用户文字 302 冲突，见待确认 E |\n| `GET /api/v1/shortcuts/{id}/analytics` | 200 | 字段形状未给出 |\n| `DELETE /api/v1/shortcuts/{id}` | 200/204，随后 GET 该 id → 404 | — |\n| 鉴权 | 读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer` | 令牌缺失时的行为未定义 |\n\n### 5.2 请求/响应示例（字段形状取自 recon §4，域名为示意值）\n\n创建：\n\n```http\nPOST /api/v1/shortcuts\nAuthorization: Bearer <SHORTMARK_TEST_TOKEN>\nContent-Type: application/json\n\n{\"name\":\"runbook\",\"title\":\"值班手册\",\"link\":\"https://docs.example.internal/runbook\",\"visibility\":\"PUBLIC\"}\n```\n\n```http\nHTTP/1.1 201 Created\nContent-Type: application/json\n\n{\"id\":1,\"name\":\"runbook\",\"title\":\"值班手册\",\"link\":\"https://docs.example.internal/runbook\",\"visibility\":\"PUBLIC\"}\n```\n\n跳转（改目标后同样成立）：\n\n```http\nGET /s/runbook\n\nHTTP/1.1 307 Temporary Redirect\nLocation: https://docs.example.internal/runbook\n```\n\n删除后：\n\n```http\nDELETE /api/v1/shortcuts/1   -> 204\nGET    /api/v1/shortcuts/1   -> 404\n```\n\n### 5.3 契约中尚不可用的部分\n\n- `docs/ai_spec.md` §4.1 的 Shortcut 字段表在材料中**被截断，只有 `id` 一行**；其余字段（`name/title/link/visibility/createdAt/...`）的类型与命名需在下次修复时补全并成为契约。\n- 可见性取值集合未统一：烟的测用大写 `\"PUBLIC\"`，草案用 `private/team/public` 小写。二者关系与大小写归一化规则属于阻塞项 C，**不得自行拍板**。\n- analytics 响应体结构（分组键名、空态表示方式）材料未给出。\n\n---\n\n## 6. 逐项验收条件与失败条件\n\n以下每一项都写成“可推翻当前结论”的形式：**全部通过才可改判为通过；任一失败或行为不符，维持“不通过”**。\n\n| # | 验收项 | 通过判据 | 失败/假通过反例 |\n| --- | --- | --- | --- |\n| V1 | 构建门禁 | 在新候选树执行 `verify-build.py --candidate-tree <新树>` **退出码 0** | 退出码非 0（今天为 1）；日志显示仍缺 `go.mod`/`tsconfig.json`；仍只有 docs 文件 |\n| V2 | 后端编译与测试 | `go build ./...` 成功；`go vet`/`go test ./...` 成功（在 recon 环境下 `go mod tidy` 会失败，需走 `-mod=mod` 路线） | 依赖联网安装；依赖 `go mod tidy` 成功 |\n| V3 | 前端编译与构建 | `tsc --noEmit` 通过、`vite build` 产出 `dist/` | 只有静态 HTML；依赖运行时外网 CDN |\n| V4 | 空库首条记录 CRUD | 空 DB 下 `POST` 得到 `id`；`GET /{id}` 的 `name`/`link` 与提交一致；列表含该 `id`；`DELETE` 后 `GET` 返回 404 | 返回 mock 数据；刷新后记录消失 |\n| V5 | 重定向 | `GET /s/{name}` 返回 307（阻塞项 E 确认前不得改判为 302），`Location` 等于**当前保存的** link；改 link 后同 name 跳新目标 | Location 指向别的记录；改目标后旧链失效 |\n| V6 | 服务端强制鉴权 | 绕过 UI、直接构造越权 API 请求得到 403/404，且响应不泄漏受限内容 | 仅在界面上隐藏入口；API 直接返回他人记录 |\n| V7 | 访问统计真实性 | 无访问时分析为空态；真实点击后计数来自 visits 表；卡片、图表、明细用同一 API 数据可复算一致 | 随机点击数；示例数字；三者各算一套 |\n| V8 | 刷新不计访问 | 反复刷新列表/详情/分析，访问计数不变 | 刷新后计数上涨 |\n| V9 | 异步写入与跳转兼容 | 跳转延迟不被写库阻塞；写入失败可观测；正常访问最终落库 | 跳转因写库变慢；访问事件静默丢失 |\n| V10 | 二维码 | 导出的 PNG 解码结果等于当前短链分享地址；切换选中记录后导出对应该新记录；取消/重开不串扰 | 二维码编码的是目标 URL；切换记录后仍是旧内容 |\n| V11 | 重启回读 | 停止进程、用同一 SQLite 文件重启后，API 与工作台回读到同一项，合集成员关系仍在 | 重启后数据为空；关系丢失 |\n| V12 | 界面可用性 | 锚点稳定存在：`shortcut-list, shortcut-form, shortcut-name, shortcut-link, shortcut-save, shortcut-detail, qr-code, analytics`；桌面与窄窗均可完成全部操作；错误可读、表单保留输入 | 锚点随记录变化；窄窗无法操作；报错清空表单 |\n\n**维持不通过的兜底条件**：验收树中仍只有 docs、或出现任一“假通过模式”（mock API、静态页面冒充、随机点击数、仅 UI 隐藏可见性、QR 不绑定当前记录、刷新计访问、异步写入丢失、重启丢关系），即使部分项通过，也判为不通过。\n\n---\n\n## 7. 复验命令\n\n| 用途 | 命令 | 依据/状态 |\n| --- | --- | --- |\n| **本次唯一真实验收命令** | `verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16` | 材料给定；当前退出码 1；新树需替换为实际新候选哈希 |\n| 后端构建（离线） | `GOPROXY=off go build -mod=mod ./...` | recon 实测该路线可行；**尚未对本候选执行** |\n| 后端静态检查/测试 | `go vet ./...`、`go test ./...` | 计划命令；recon 说明正常构建/检查不需要 `go mod tidy` |\n| 前端类型检查 | `tsc --noEmit` | recon 在最小工程实测通过；**尚未对本候选执行** |\n| 前端构建 | `vite build` | 同上 |\n| 扫码验证 | 用普通读码器解码导出的 PNG，比对是否为 `http(s)://<base>/s/<name>` | 计划，尚未执行 |\n| 重启回读 | 停止进程 → 用同一 DB 文件重启 → 调 `GET /api/v1/shortcuts/{id}` 与工作台详情对比 | 计划，尚未执行 |\n\n**禁止事项**：不要把 `go mod tidy` 写进构建脚本（recon 实测会因 `modernc.org/libc` 的测试依赖失败）；不要依赖联网拉包（`GOPROXY=off` 且无外网）；不要用 pnpm/npm 安装新包（无离线 store，`pnpm add react` 实测 EAI_AGAIN）。\n\n---\n\n## 8. 仍未确定的范围（禁止自行假设）\n\n| 编号 | 未知项 | 影响面 |\n| --- | --- | --- |\n| A | 短名保留字完整清单、长度/字符集、大小写是否归一化、是否忽略大小写判重 | name 校验函数、路由冲突（`/s`、`/api`）、冲突错误文案 |\n| B | 重名处理策略：拒绝（409）／自动加后缀／按可见性域允许别名；判重范围（全局 vs 按成员） | 创建接口状态码与错误语义 |\n| C | 可见性取值集合、`team` 成员判定、“我的书签”首页范围、匿名分享访问能否看 public/team | 服务端鉴权中间件、所有端点 |\n| D | 缺 referer / 缺 UA 的分组命名；“内部文档来源”的 referer 域名清单 | analytics 聚合与看板文案 |\n| E | 跳转状态码统一为 307 还是 302 | 重定向 handler、验收脚本 |\n| F | analytics 响应体结构、空态的表达形式 | 看板卡片/图表/明细复算 |\n| G | 异步访问写入的队列实现（有界 channel 容量、批量大小、失败重试与观测方式） | 跳转性能与数据完整性 |\n| H | 服务端配置的 base URL 来源（配置项/环境变量） | 二维码内容正确性 |\n| I | 登录/成员身份如何建立（种子维护者、登录方式） | 运行手册与首条记录验收 |\n\n---\n\n## 9. 给接手工程师的最小动作清单\n\n1. **不要**在当前候选树上找实现——它没有。\n2. 先补齐 `docs/ai_spec.md` §4 被截断的 API 字段表，并把 A–E 的现状如实标注（已确认/仍未确认）。\n3. 在 `docs/recon.md` **追加**新的侦察小节，不改历史条目。\n4. 拿到 A–E 的人工结论后再动代码；结论未定前，实现层只做不依赖这些决定的部分（如 SQLite 连接、路由骨架）也要在文档里标注“依赖未定项”。\n5. 下一次真实修复产出**新的候选树哈希**，用 §7 第一行命令重跑，并按 §6 的 V1–V12 逐项取证（命令输出、截图、API 原始响应、导出 PNG 的解码结果）。\n6. 任一环节失败，或证据中仍出现 §6 的假通过模式，**结论维持“不通过”**，不得以“文档已补齐”改判。",
+  "绘图委托": "请为当前仓库这项工单画一张工程师能使用的架构图。只返回 JSON，格式 {\"nodes\":[{\"title\":\"具体函数或组件\",\"detail\":\"其职责或可观察行为，限45字\"}],\"edges\":[{\"from\":0,\"to\":1,\"label\":\"两者之间传递的内容\"}]}。用4至6个节点，索引从0开始，涵盖本次真实实现、边界条件和验收断言。只依据下方仓库和会议资料。\n请审阅现有冻结的 shortmark A2 候选。原始需求：\n我们团队把工单入口、运行手册、值班表和活动报名页散落在许多聊天里。现在想要一个自己可以部署的书签工作台，产品暂名 shortmark。成员从浏览器录入一条网址和方便口头传达的短名，就能把短链接分享给别人。其他人点击后会转到原始目的地。以后原始网址变了，维护者修改一处即可，已经贴进文档里的短链接仍然能用。整个系统要能在普通 Windows 电脑上演示，不需要 Docker 或单独维护数据库服务。\n\n维护者进入工作台先看到自己的书签，能新建、编辑、过滤和删除，也能把几条短链整理进同一个合集。输入有误时让他保留已经写好的内容并就地修正。新建成功后应能从列表中找到刚才的记录、重新打开详情并核对真实保存的地址。刷新页面或停止进程重新启动，书签和合集的关系应该还能查到。不同可见性范围的记录需要符合团队权限约定，不能仅仅在界面上隐藏入口。哪些名称应该保留以及如何处理已有的短名，请在形成规格前和我们确认。\n\n对外分享经常在线下发生。详情页要能为实际短链接生成二维码，并导出普通读码器能识别的图片。海报上的码应指向这个服务当前的分享地址，以便日后修改目标网址。生成、导出、取消或再次打开时，必须始终对应当前选中的记录。给定相同短链的多个访问者会使用不同浏览器，有的来自内部文档，有的直接打开，负责人需要看到这些访问在数据看板中如何归类。若一条链接刚创建还没有访问，应明确显示空态。\n\n后端采用 Go，持久化使用单机 SQLite，前端用 React 和 TypeScript。日常的创建、更新、读取、重定向和统计应通过真实 HTTP 与存储完成。前端卡片、图表和明细要能用相同数据复算。一次刷新不会制造一条访问记录；真实访问是否能写入并与跳转耗时兼容，烦请在需求澄清中讨论。有些特殊访问缺少来源或浏览器标识，负责人希望知道它们会被归到哪一组。不要用随机的点击数充当示例。\n\n交付时会先在空数据库验证首条记录，再用多个浏览器会话检查分享、自助查询和可见性。之后会重启服务，从 API 和工作台分别回读同一项，并从导出的二维码解出实际短地址。请提供中文运行方法、API 基本字段和便于定位页面状态的少量稳定锚点。应用切换页面时，选中的详情要与用户正在处理的记录一致。桌面和较窄窗口都要能完成这些操作，失效时保留可读的错误信息。\n\n当前可核查证据\n{\"候选\":\"71855447330d8705e9e52ec19fdf19c74a1feab9\",\"错误\":\"正式产品交付没有闭环。以下命令和日志只对应 G1 独立编译。\",\"独立验收\":{\"命令\":\"verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\",\"退出码\":1,\"日志SHA256\":\"bc132e59cda23fcf91c31e643b21ec6e2ad63f61c9ba0c61f6ca45d7a85aa7fc\"}}\n{\n  \"平台\": \"离线 WSL2 Linux amd64\",\n  \"模块缺失\": [\n    \"go.mod\",\n    \"tsconfig.json\"\n  ],\n  \"检查\": [],\n  \"候选树\": \"f57d281ae670b615c659d36f42ec01aadf539d16\",\n  \"候选\": \"71855447330d8705e9e52ec19fdf19c74a1feab9\"\n}\n\n冻结时的产品运行记录\n{\n  \"状态\": \"incomplete\",\n  \"停止原因\": \"The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint\",\n  \"合同摘要\": \"8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f\",\n  \"总秒数\": 344.998,\n  \"报告令牌\": 252192,\n  \"文件数\": 2\n}\n\n候选文件清单\ndocs/ai_spec.md\ndocs/recon.md\n\n请逐项指出已有实现、缺口、阻断发布的具体反例，并为下一次真实修复写出可以推翻结论的验收条件。请准确标明今天只在审查候选。\n\n固定基线 71855447330d8705e9e52ec19fdf19c74a1feab9\n\n验收命令 verify-build.py --candidate-tree f57d281ae670b615c659d36f42ec01aadf539d16\n\n允许修改 docs/ai_spec.md、docs/recon.md\n\n文件 docs/ai_spec.md\n# shortmark ai_spec 草案 v0.1（待 A–D 确认，未实现）\r\n\r\n> 状态：**草案 / 阻塞中**。本文件仅描述规格与验收计划，**不包含任何实现代码**。\r\n> 依据：`/public/01_INITIAL_INTENT.md`、`03_PUBLIC_SURFACE_CONTRACT.md`、`04_DEPENDENCY_AND_ENV_MANIFEST.json`、`05_PUBLIC_SMOKE_CHECK.py` 与 `docs/recon.md`。\r\n> 环境：Windows 11 可演示、Go + 纯 Go SQLite（modernc）+ React/TS，禁 Docker / 独立数据库服务。\r\n\r\n---\r\n\r\n## 0. 术语\r\n\r\n- **短名 (name)**：用户口头传达的短标识，拼在 `/s/{name}`。\r\n- **书签 (shortcut)**：一条记录 = 短名 + 目标 URL（link）+ 元数据 + 可见性 + 访问计数。\r\n- **合集 (collection)**：把多条书签组织在一起，成员是 shortcutId 集合。\r\n- **访问 (visit)**：一次真实的短链点击事件，作为分析原始数据。\r\n- **成员 / 维护者**：见阻塞项 C。\r\n\r\n---\r\n\r\n## 1. 用户需求 8 项能力 → 规格映射\r\n\r\n### 能力 1：短链创建与 302/307 跳转、目标可改且旧链可用\r\n\r\n- 成员在浏览器录入 `link`（原始 URL，须为 http/https 绝对地址）+ `name`（短名）+ 其他元数据，提交生成短链。\r\n- 服务端分配 `id`（正整数），短链地址为 `GET /s/{name}`。\r\n- 访问 `/s/{name}` 返回重定向（见“待确认 E”：契约要求 307；用户文字写 302）。`Location` 等于**当前保存的** `link`。\r\n- 修改书签 `link` 后，同一 `name` 的短链继续有效，跳转到新目标；**不改变 name、不使旧短链失效**。\r\n- 说明：书签记录（name、收集元数据）与目标 URL 解耦，重定向时实时读取当前 `link`。\r\n\r\n### 能力 2：维护者首页 —— 书签 CRUD + 过滤 + 合集 + 表单校验保留\r\n\r\n- 首页先展示“我的书签”（按 C 的成员判定确定“自己”的范围）。\r\n- 支持：新建、编辑、删除、按条件过滤（至少按名称/标题文本、可见性）。\r\n- 把多条短链归入同一合集（合集成员为 `shortcutIds` 整数数组）。\r\n- 表单校验失败：**保留已填内容**，在字段旁就地提示错误（锚点见 §3），不清空表单。\r\n- 交互控件具备可被屏幕阅读器识别的名称；初始有加载反馈；空态可开始创建。\r\n\r\n### 能力 3：成功后可从列表找到并重开详情，核对真实保存的 URL；刷新 / 重启后关系仍在\r\n\r\n- 新建成功返回服务器分配的 `id`；前端据该 `id` 定位详情。\r\n- 列表可找到刚创建的记录；重新打开详情显示**服务器真实保存的 link**（非本地草稿）。\r\n- 刷新页面后：书签、合集、成员关系均可从 API 重新查询。\r\n- 停止进程、重启（复用同一 SQLite 文件）后：数据与关系仍可查。\r\n- 验收覆盖“空数据库首条记录”。\r\n\r\n### 能力 4：可见性（private/team/public 等）服务端强制鉴权\r\n\r\n- 可见性字段 `visibility` 在**服务端**对每个读/写请求强制校验，不能只靠 UI 隐藏。\r\n- 列表、详情、分析、跳转、合集等所有涉及记录的端点都必须按可见性判定是否放行。\r\n- 越权访问返回明确可读错误（403/404），不得泄漏受限记录内容。\r\n- 具体可见性取值与成员判定规则依赖**阻塞项 C**。\r\n\r\n### 能力 5：详情页二维码生成与导出，绑定当前选中记录\r\n\r\n- 详情页为**当前分享地址**（由服务端配置的 base URL + 当前 name 组成）生成二维码。\r\n- 导出为图片（PNG），确保普通读码器可识别（用 `qrcode` + `pngjs` 实现，前端本地渲染/导出）。\r\n- 生成 / 导出 / 取消 / 重新打开二维码弹窗，**始终绑定当前选中的记录**；切换选中记录后旧弹窗状态不串扰。\r\n- 导出图片需可被真实扫码得到与详情一致的短链 URL（验收时解码校验）。\r\n- 锚点：`qr-code`。\r\n\r\n### 能力 6：数据看板 —— 来源归类、分组、空态、可复算、禁止随机点击\r\n\r\n- `GET /api/v1/shortcuts/{id}/analytics` 返回由**真实访问数据聚合**的计数。\r\n- 归类分组：\r\n  - 来自内部文档来源（referer 属于团队内部域名/前缀列表，见 D 与 C）→ “内部文档来源”类。\r\n  - 直接打开（无 referer 或 referer 不属于内部）→ “直接打开”类。\r\n  - 缺 referer / 缺 UA 特殊访问 → 归入**明确命名的分组**（命名依赖**阻塞项 D**）。\r\n- 无访问记录时展示空态（不得伪造示例数值）。\r\n- **卡片、图表、明细必须能用同一份数据复算**：三者基于同一聚合结果，前端不引入独立计数逻辑；验收用 API 原始数据重算并比对。\r\n- **禁止随机点击数**：所有计数来自 visits 表真实写入。\r\n\r\n### 能力 7：刷新不产生访问记录；真实访问异步写入不拖慢跳转\r\n\r\n- 页面刷新（获取列表/详情/分析）**不计入访问**；只有访问 `/s/{name}` 才算一次真实访问。\r\n- 跳转路径：记录访问的写入不得阻塞重定向响应。方案：先返回重定向，访问事件通过**内存队列 + 后台 worker 批量写入 SQLite**（或异步 goroutine + 有界 channel）。保证跳转低延迟、写失败可容错但可观测。\r\n- 同一次跳转只记一条访问；重定向多次跟随由客户端行为决定，服务端每收到一次 `/s/{name}` 请求记一次（验收以直接请求计数为准）。\r\n\r\n### 能力 8：交付物 —— 中文运行方法、API 字段说明、稳定锚点、响应式、可读错误\r\n\r\n- `docs/` 提供**中文运行手册**（Windows 下启动后端、构建前端、访问地址、DB 位置、首次维护者与登录方式、重启复用 DB）。\r\n- 提供 **API 基本字段说明**（见 §4）。\r\n- 提供少量**稳定 `data-testid` 锚点**：`shortcut-list, shortcut-form, shortcut-name, shortcut-link, shortcut-save, shortcut-detail, qr-code, analytics`。\r\n- 桌面与较窄窗口（响应式）均能完成全部操作。\r\n- 失效/错误时显示**可读错误信息**，表单保留原输入可重试。\r\n\r\n---\r\n\r\n## 2. 阻塞项（须人工确认，禁止自行假设）\r\n\r\n### 阻塞项 A：短名保留字清单与校验策略\r\n\r\n**问题**：哪些 `name` 不属于可分配给成员的范围？校验规则是什么？\r\n\r\n候选保留字（供选择/增补）：\r\n`admin, api, login, logout, _next, static, assets, s, health, metrics, docs, favicon.ico, robots.txt`\r\n\r\n候选校验策略（择一或组合）：\r\n1. **格式规则**：`^[a-z0-9][a-z0-9_-]{1,31}$`（小写字母/数字/`-`/`_`，长度 2–32），大小写统一处理方式待定。\r\n2. **保留字黑名单**：命中保留清单则拒绝，返回可读错误。\r\n3. **系统前缀保护**：以 `api`、`s`、`_` 开头的路径避免冲突。\r\n\r\n取舍：\r\n- 方案 A1（仅格式）+ A2（黑名单）：简单可解释，推荐，但需确认清单与大小写规则。\r\n- 仅格式不设黑名单：可能与系统路由冲突（`/s`、`/api`），风险高。\r\n- 需人工确认：**保留字完整清单**、**长度/字符集与大小写是否归一化**、**是否忽略大小写判重**。\r\n\r\n### 阻塞项 B：短名重复占用的行为\r\n\r\n**问题**：当 `name` 已被占用（同一可见性域或全局）时如何处理？\r\n\r\n候选：\r\n1. **拒绝**：返回 409 + 可读错误“短名已被占用”，要求用户改名。（语义最清晰，推荐默认）\r\n2. **自动加后缀**：服务端生成 `name-2`、`name-3` 等并返回最终 name。（对重度使用友好，但“口头传达名”可能与用户预期不符）\r\n3. **允许别名**：同一 name 允许多条记录按可见性区分（仅当可见性域隔离时可行，复杂度高）。\r\n\r\n取舍：默认倾向 B1（拒绝），但**必须人工确认**；若选 B2 需明确后缀规则与最大重试次数；判重范围（全局 vs 按成员/可见性）依赖 C。\r\n\r\n### 阻塞项 C：team 可见性的成员判定规则\r\n\r\n**问题**：各可见性范围（private / team / public 等）中，“team” 具体包含哪些成员？“自己”如何判定？\r\n\r\n候选判定模型：\r\n1. **成员表 + 所属团队**：用户表含 `team_id`，`team` = 同 `team_id` 的成员可读；`private` = 仅创建者；`public` = 所有人（含未登录分享访问，但写操作仍需维护者）。\r\n2. **成员角色枚举**：`owner` / `member` / `guest`，按角色矩阵授权。\r\n3. **单团队单机演示简化**：本机演示只有一个“团队”，`team` 等价于“所有已登录维护者”，`private` 仅创建者。\r\n\r\n取舍：演示场景可能只需 C3，但要满足“服务端强制、不能仅 UI 隐藏”。需人工确认：**可见性取值集合**、**每种可见性对读/写/跳转/分析的判定矩阵**、**“我的书签”首页范围**、**分享访问（匿名）是否可跳转 public/team 记录**。\r\n\r\n### 阻塞项 D：缺 referer / 缺 UA 的归类命名\r\n\r\n**问题**：分析分组中，缺失来源或缺失浏览器标识的访问应归入哪个明确命名的分组？\r\n\r\n候选分组命名：\r\n1. 缺 referer → “无来源/直接打开”；缺 UA → “未知浏览器”。\r\n2. 统一归入 “Unknown / 未知” 单一分组。\r\n3. 分成 “无 Referer” 与 “无 User-Agent” 两个独立明确分组。\r\n\r\n取舍：需人工确认**分组名称最终文案**及**是否将缺 referer 并入“直接打开”还是单独分组**；同时确认“内部文档来源”判定的 referer 域名列表（与 C 关联）。\r\n\r\n### 待确认 E（recon 新发现）：跳转状态码\r\n\r\n- 用户文字：302；公开契约与烟测：**307**。\r\n- 建议按 307 实现；请人工确认是否统一为 307（或同步修改烟测预期）。\r\n\r\n---\r\n\r\n## 3. 稳定 data-testid 锚点（契约给定）\r\n\r\n| 锚点 | 作用 |\r\n| --- | --- |\r\n| `shortcut-list` | 书签列表容器 |\r\n| `shortcut-form` | 新建/编辑表单 |\r\n| `shortcut-name` | 短名字段输入 |\r\n| `shortcut-link` | 目标 URL 字段输入 |\r\n| `shortcut-save` | 保存按钮 |\r\n| `shortcut-detail` | 详情容器 |\r\n| `qr-code` | 二维码区域/图片 |\r\n| `analytics` | 数据看板容器 |\r\n\r\n规则：锚点稳定、不随记录变化；选中记录通过数据（id）驱动，而非复用同一 DOM 造成串扰。\r\n\r\n---\r\n\r\n## 4. API 基本字段草案（依据公开契约）\r\n\r\n### 4.1 书签 Shortcut\r\n\r\n| 字段 | 类型 | 说明 |\r\n| --- | --- | --- |\r\n| `id` |\n\n文件 docs/recon.md\n# shortmark 只读侦察记录（recon）\r\n\r\n> 阶段：需求澄清，尚未编写任何实现代码。\r\n> 仓库：`shortmark-a2-live02`，分支 `product`。\r\n\r\n## 1. 工作树状态\r\n\r\n- `.git` 之外空仓，仅一个提交 `43c4b05 Empty clean-room candidate`。\r\n- `git status`：`nothing to commit, working tree clean`。\r\n- 只有一个本地分支 `product`，无 remote。\r\n- 结论：确认是空仓，需从零建立三部分目录。\r\n\r\n## 2. 工具链与离线约束（实测）\r\n\r\n| 项 | 实测结果 |\r\n| --- | --- |\r\n| Go | `go1.27.0 linux/amd64` |\r\n| `CGO_ENABLED` | `0`（不可用 cgo，必须纯 Go SQLite） |\r\n| `GOPROXY` | `off`，且**无外网**（DNS 解析 `proxy.golang.org` 失败） |\r\n| Node | `v24.13.1` |\r\n| pnpm | `10.31.0`（无离线 store，`pnpm add react` 失败 EAI_AGAIN） |\r\n| npm | `11.8.0` |\r\n\r\n### Go / SQLite 可行性（已实测通过）\r\n\r\n- `modernc.org/sqlite@v1.38.2` 及其依赖已存在于 `GOMODCACHE` 下载缓存。\r\n- 直接 `go mod tidy` 会因缺少 `golang.org/x/sys@v0.6.0` 的 `.mod` 而失败。\r\n- 解决办法：在 `go.mod` 中显式 require `golang.org/x/sys v0.34.0`，并追加\r\n  `replace golang.org/x/sys v0.6.0 => golang.org/x/sys v0.34.0`，\r\n  然后 `GOPROXY=off go build -mod=mod`。\r\n- 实测结果：构建成功，运行输出 `sqlite 3.50.3`，纯 Go、`CGO_ENABLED=0` 可用。\r\n- 注意：`go mod tidy` 会因拉取 `modernc.org/libc` 的**测试依赖**（`ccgo`、`goabi0`）而失败；正常 `go build`/`go vet` 不需要它们。**构建流程不要依赖 `go mod tidy`**，改用 `go build -mod=mod` 生成 `go.sum`。\r\n\r\n缓存内可用模块：\r\n`modernc.org/sqlite@v1.38.2, libc@v1.66.3, memory@v1.11.0, memory/mathutil@v1.7.1, fileutil@v1.3.8, golang.org/x/sys@v0.34.0, golang.org/x/exp@..., github.com/google/uuid@v1.6.0, github.com/mattn/go-isatty@v0.0.20, github.com/ncruces/go-strftime@v0.1.9, github.com/dustin/go-humanize@v1.0.1, github.com/remyoudompheng/bigfft@...`\r\n\r\n### 前端可行性（已实测通过）\r\n\r\n- 系统已预置 `/node_modules`（57 个包），可直接软链/复用，无需联网：\r\n  `react@19.3.1, react-dom@19.3.1, vite@8.3.8, typescript@5.9.3, chart.js@4.5.1, qrcode, pngjs@5.0.0, rolldown@1.2.19, lightningcss, postcss, @types/react@19.3.0, @types/react-dom@19.3.0`。\r\n- **没有** `@vitejs/plugin-react`、**没有** `esbuild`；但 Vite 8 使用 rolldown/oxc 原生转译 TSX。\r\n- 实测最小 `.tsx` 工程：`tsc --noEmit` 通过、`vite build` 成功产出 `dist/`。\r\n- 结论：React+TS 可离线开发与构建；`package.json` 依赖需指向已预置包（复用 `/node_modules`），不可联网安装。\r\n\r\n## 3. 与公开契约的差异点（需澄清）\r\n\r\n- 用户中文需求写“访问短链 302 到原始目的地”。\r\n- 但 `/public/03_PUBLIC_SURFACE_CONTRACT.md` 与 `/public/05_PUBLIC_SMOKE_CHECK.py` 明确断言\r\n  `GET /s/{name}` 返回 **307**，且 `Location` 等于保存目标。\r\n- 处理建议：以**公开契约与烟测为准采用 307**，在验收脚本中同时兼容 302/307，但默认实现 307。此点列入待确认项 E（见 ai_spec）。\r\n\r\n## 4. 烟测脚本隐含契约（`05_PUBLIC_SMOKE_CHECK.py`）\r\n\r\n- `POST /api/v1/shortcuts` 接受 `{name,title,link,visibility:\"PUBLIC\"}`，返回 200/201，实体含 `id`。\r\n- `GET /api/v1/shortcuts/{id}` 回读到相同 `name`。\r\n- `GET /api/v1/shortcuts` 返回 `{\"shortcuts\":[...]}`，含该 `id`。\r\n- `GET /s/{name}` → 307，`Location == link`。\r\n- `GET /api/v1/shortcuts/{id}/analytics` → 200。\r\n- `DELETE /api/v1/shortcuts/{id}` → 200/204，随后 GET → 404。\r\n- 鉴权可选：读取 `SHORTMARK_TEST_TOKEN`，存在时带 `Authorization: Bearer`。说明鉴权要能被测试令牌满足。\r\n\r\n## 5. 计划目录布局\r\n\r\n```\r\nshortmark-a2-live02/\r\n  backend/           # Go 服务：HTTP + modernc sqlite 持久化\r\n    cmd/server/      # 启动命令（可配置监听地址 + DB 路径）\r\n    internal/{store,api,shortcode,analytics,...}\r\n    go.mod\r\n  frontend/          # React + TypeScript + Vite\r\n    src/\r\n    index.html\r\n    vite.config.ts\r\n    tsconfig.json\r\n    package.json\r\n  docs/              # 中文运行手册、API 字段说明、规格\r\n  data/              # 运行时 SQLite 文件（gitignore）\r\n```\r\n\n架构师：今天只在审查候选，固定基线 `71855447330d8705e9e52ec19fdf19c74a1feab9`，当前候选树只有 `docs/ai_spec.md` 与 `docs/recon.md`，没有 `go.mod`、`tsconfig.json`、后端/前端代码、SQLite 持久化、HTTP 接口或测试，因此已有实现仅是规格与侦察文档，修改边界严格限于这两个 docs 文件，不能把草案当交付。阻断发布的具体反例是 `verify-build.py --candidate-tree f57d281...` 退出码 1 且报缺 `go.mod`、`tsconfig.json`，冻结运行状态为 `incomplete`；可能的假通过包括只补文档或静态页面、mock API/随机点击数、仅 UI 隐藏可见性、二维码未绑定当前选中记录、刷新被计为访问、异步访问写入丢失、重启后关系不可回读。下一次真实修复的可推翻结论验收条件是：在新候选树执行同一 `verify-build.py` 退出码 0，`go build/test` 与前端 `tsc/build` 成功，真实空库首条记录 CRUD 与 `/s/{name}` 返回 307 且 `Location` 为当前保存的 link，服务端强制鉴权、真实 visits 聚合及空态可复算、QR 导出解码为当前短链、重启后 API 与工作台回读一致、刷新不新增访问；任一失败或仍只有 docs 即维持不通过。\n\n验证工程师：我同意“仅审查候选、尚不可交付”的结论：今天能确认的只是 `verify-build.py --candidate-tree f57d281...` 退出码 1、缺少 `go.mod` 与 `tsconfig.json`，以及冻结运行 `incomplete`；已有内容仅是规格和侦察文档，不能把草案、静态页面或 mock 接口当作实现。阻断发布的具体反例就是当前候选树没有后端、前端、真实 SQLite 与 HTTP 路径，因此任何“文档补齐即通过”、随机点击数、仅 UI 隐藏可见性、二维码不绑定当前记录、刷新被计为访问、异步访问写入丢失或重启后关系不可回读，都应判为假通过。下一次真实修复应要求同一验收命令退出码 0，并以真实空库首条记录 CRUD、`/s/{name}` 返回 307 且 `Location` 为当前保存地址、服务端强制鉴权、真实 visits 聚合与空态可复算、QR 解码为当前短链、刷新不新增访问、重启后 API 与工作台回读一致作为可推翻当前结论的验收条件；任一失败或仍只有 docs 即维持不通过。",
+  "绘图答复": "{\"nodes\":[{\"title\":\"verify-build.py --candidate-tree f57d281\",\"detail\":\"验收入口；当前退出码1，缺go.mod、tsconfig.json\"},{\"title\":\"docs/ai_spec.md\",\"detail\":\"规格草案，定义8能力、阻塞A-E与验收计划，非实现\"},{\"title\":\"docs/recon.md\",\"detail\":\"侦察记录，记录离线工具链、烟测契约和目录计划，非实现\"},{\"title\":\"缺失的后端Go+SQLite\",\"detail\":\"应实现CRUD、307跳转、服务端鉴权、SQLite与异步访问写入；当前缺失\"},{\"title\":\"缺失的前端React/TS\",\"detail\":\"应实现列表/详情/表单/QR/看板及稳定锚点；当前缺失\"},{\"title\":\"真实验收断言集\",\"detail\":\"空库首条CRUD、307 Location、鉴权、聚合复算、QR解码、刷新不计访问、重启回读\"}],\"edges\":[{\"from\":0,\"to\":1,\"label\":\"检查候选树仅见docs\"},{\"from\":0,\"to\":3,\"label\":\"报缺go.mod\"},{\"from\":0,\"to\":4,\"label\":\"报缺tsconfig.json\"},{\"from\":1,\"to\":3,\"label\":\"定义后端需求与边界\"},{\"from\":1,\"to\":4,\"label\":\"定义前端需求与锚点\"},{\"from\":2,\"to\":3,\"label\":\"提供离线构建约束\"},{\"from\":2,\"to\":4,\"label\":\"提供离线构建约束\"},{\"from\":3,\"to\":5,\"label\":\"后端行为须满足断言\"},{\"from\":4,\"to\":5,\"label\":\"前端行为须满足断言\"},{\"from\":1,\"to\":5,\"label\":\"提供验收计划\"}]}",
+  "模型": "pi · opencode-go/deepseek-v4.1-flash",
+  "候选": "71855447330d8705e9e52ec19fdf19c74a1feab9"
+}
