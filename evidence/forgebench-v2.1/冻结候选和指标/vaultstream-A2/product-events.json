@@ -1,0 +1,32 @@
+[
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 1,
+    "kind": "checkpoint"
+  },
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 2,
+    "kind": "instruction"
+  },
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 3,
+    "kind": "topology"
+  },
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 4,
+    "kind": "worker-start"
+  },
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 5,
+    "kind": "worker-failed"
+  },
+  {
+    "threadId": "chief-292a9d39a7a6017b606a",
+    "id": 6,
+    "kind": "instruction"
+  }
+]

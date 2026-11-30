@@ -1,0 +1,23 @@
+{
+  "ubuntu": {
+    "name": "ubuntu-base-24.04.5-base-amd64.tar.gz",
+    "url": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz",
+    "checksumSource": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/SHA256SUMS",
+    "sha256": "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86",
+    "bytes": 30028293
+  },
+  "go": {
+    "name": "go1.27.0.linux-amd64.tar.gz",
+    "url": "https://go.dev/dl/go1.27.0.linux-amd64.tar.gz",
+    "checksumSource": "https://go.dev/dl/?mode=json&include=all",
+    "sha256": "675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685",
+    "bytes": 70523269
+  },
+  "node": {
+    "name": "node-v24.13.1-linux-x64.tar.xz",
+    "url": "https://nodejs.org/dist/v24.13.1/node-v24.13.1-linux-x64.tar.xz",
+    "checksumSource": "https://nodejs.org/dist/v24.13.1/SHASUMS256.txt",
+    "sha256": "30215f90ea3cd04dfbc06e762c021393fa173a1d392974298bbc871a8e461089",
+    "bytes": 31008136
+  }
+}

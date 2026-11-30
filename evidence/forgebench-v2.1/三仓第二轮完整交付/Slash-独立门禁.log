@@ -1,0 +1,25 @@
+?   	github.com/yourselfhosted/slash/bin/slash	[no test files]
+ok  	github.com/yourselfhosted/slash/internal/cron	8.668s
+ok  	github.com/yourselfhosted/slash/internal/util	0.193s
+ok  	github.com/yourselfhosted/slash/plugin/httpgetter	0.219s
+?   	github.com/yourselfhosted/slash/plugin/idp	[no test files]
+ok  	github.com/yourselfhosted/slash/plugin/idp/oauth2	0.229s
+?   	github.com/yourselfhosted/slash/plugin/mail	[no test files]
+?   	github.com/yourselfhosted/slash/proto/gen/api/v1	[no test files]
+?   	github.com/yourselfhosted/slash/proto/gen/store	[no test files]
+?   	github.com/yourselfhosted/slash/server	[no test files]
+ok  	github.com/yourselfhosted/slash/server/common	0.201s
+?   	github.com/yourselfhosted/slash/server/profile	[no test files]
+ok  	github.com/yourselfhosted/slash/server/route/api/v1	0.763s
+?   	github.com/yourselfhosted/slash/server/route/frontend	[no test files]
+?   	github.com/yourselfhosted/slash/server/runner/license	[no test files]
+?   	github.com/yourselfhosted/slash/server/runner/version	[no test files]
+?   	github.com/yourselfhosted/slash/server/service/license	[no test files]
+?   	github.com/yourselfhosted/slash/server/service/license/gumroad	[no test files]
+ok  	github.com/yourselfhosted/slash/server/service/license/lemonsqueezy	2.685s
+?   	github.com/yourselfhosted/slash/store	[no test files]
+?   	github.com/yourselfhosted/slash/store/db	[no test files]
+?   	github.com/yourselfhosted/slash/store/db/postgres	[no test files]
+?   	github.com/yourselfhosted/slash/store/db/sqlite	[no test files]
+ok  	github.com/yourselfhosted/slash/store/test	0.930s
+

@@ -1,0 +1,47 @@
+[
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 1,
+    "kind": "checkpoint"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 2,
+    "kind": "instruction"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 3,
+    "kind": "topology"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 4,
+    "kind": "worker-start"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 5,
+    "kind": "gate"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 6,
+    "kind": "worker-failed"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 7,
+    "kind": "instruction"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 8,
+    "kind": "topology"
+  },
+  {
+    "threadId": "chief-fd008eab8c774cf01296",
+    "id": 9,
+    "kind": "worker-start"
+  }
+]

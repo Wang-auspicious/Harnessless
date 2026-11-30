@@ -1,0 +1,20 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "G1": {
+      "file": "G1.json",
+      "sha256": "d5792474347809b2e25dad7e98846db5850da290b1ba085b5caac92693e40833"
+    }
+  },
+  "sources": {
+    "命令-1.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca",
+    "命令-3.log": "6c1ee8df1cc0b2c18e2c245947ab6f438b9da920e7553c0baaa1361759faf518",
+    "命令-4.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca",
+    "命令-2.log": "3b790e10fe1978f1d5c4e8dba3752b17fdff2dc8a8f3c5c2fa4894283d6edcd1",
+    "命令-5.log": "6b79f9c5877d301ab644bb41256de86f1d09622b65c8d430a895194f005746a0"
+  }
+}

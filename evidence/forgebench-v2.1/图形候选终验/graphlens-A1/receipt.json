@@ -1,0 +1,17 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "7de7406c8be58dfee4a10a648af9997d310bb81a",
+  "tree": "a54ec07c85f6ddfa2f97274faa6953cbc8f821ba",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "G1": {
+      "file": "G1.json",
+      "sha256": "6bedb5b24afadf7b2d77a14a9b1ec851fd12311b6e0c2634737b2c3f49d10024"
+    }
+  },
+  "sources": {
+    "命令-1.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca",
+    "命令-2.log": "788ec7fea8ac54b8132729baf5ed4d5c7777de80b9ff3e7435ef1526c2b29ace"
+  }
+}

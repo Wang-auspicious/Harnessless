@@ -1,0 +1,18 @@
+{
+  "target": "shortmark",
+  "arm": "A2",
+  "commit": "71855447330d8705e9e52ec19fdf19c74a1feab9",
+  "tree": "f57d281ae670b615c659d36f42ec01aadf539d16",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metric": "H_touch",
+  "value": {
+    "表单次数": 0,
+    "初始消息": 1,
+    "附加人类回复": 0,
+    "成功升级": 0
+  },
+  "source": {
+    "file": "运行计数.json",
+    "sha256": "22ae1a8428a2ad5b966955aa29819aec786a66efa2190d2538511b8342245dc3"
+  }
+}

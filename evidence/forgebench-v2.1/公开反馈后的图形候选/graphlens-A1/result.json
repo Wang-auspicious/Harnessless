@@ -1,0 +1,17 @@
+{
+  "arm": "A1",
+  "target": "graphlens",
+  "slot": "repair-graphlens-public01",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 672495,
+    "outputTokens": 8992,
+    "workStartedAt": 1796029008334,
+    "deadline": 1796030208334,
+    "blocked": "Model token ceiling exceeded on completed response"
+  },
+  "setupStartedAt": 1796028995783,
+  "finishedAt": 1796029179009,
+  "contractDigest": "19c4a2a557c3f22fdecab006b7eeea2c7e0bdebb34e75b86c45f7c314e05a7fe",
+  "停止原因": "Model token ceiling exceeded on completed response"
+}

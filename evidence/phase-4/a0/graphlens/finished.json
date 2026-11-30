@@ -1,0 +1,16 @@
+{
+  "utc": "2026-11-30T04:51:25.840941+00:00",
+  "status": "token ceiling",
+  "wallSeconds": 941.4,
+  "usage": {
+    "input": 86671,
+    "output": 74601,
+    "cacheRead": 1885184,
+    "cacheWrite": 0,
+    "totalTokens": 2046456
+  },
+  "reportedCostUsd": 0.063417,
+  "receiptsMissingCost": 0,
+  "receipts": 44,
+  "tools": 51
+}

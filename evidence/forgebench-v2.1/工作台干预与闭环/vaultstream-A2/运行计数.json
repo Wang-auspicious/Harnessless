@@ -1,0 +1,13 @@
+{
+  "人类原始消息": 1,
+  "成功升级": 1,
+  "线程事件": {
+    "checkpoint": 1,
+    "instruction": 2,
+    "topology": 2,
+    "worker-failed": 2,
+    "worker-start": 2
+  },
+  "终态": "incomplete",
+  "交互入口": "测试驱动只提交自然语言原文，无表单操作"
+}

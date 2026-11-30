@@ -1,0 +1,83 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "jobs": [
+    {
+      "target": "shortmark",
+      "arm": "A0",
+      "receipt": "../冻结候选和指标/shortmark-A0/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/shortmark-A0/receipt.json"
+      ]
+    },
+    {
+      "target": "shortmark",
+      "arm": "A1",
+      "receipt": "../冻结候选和指标/shortmark-A1/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/shortmark-A1/receipt.json",
+        "shortmark-A1/receipt.json"
+      ]
+    },
+    {
+      "target": "shortmark",
+      "arm": "A2",
+      "receipt": "../冻结候选和指标/shortmark-A2/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/shortmark-A2/receipt.json",
+        "shortmark-A2/receipt.json"
+      ]
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A0",
+      "receipt": "../冻结候选和指标/vaultstream-A0/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/vaultstream-A0/receipt.json"
+      ]
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A1",
+      "receipt": "../冻结候选和指标/vaultstream-A1/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/vaultstream-A1/receipt.json",
+        "vaultstream-A1/receipt.json"
+      ]
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A2",
+      "receipt": "../冻结候选和指标/vaultstream-A2/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/vaultstream-A2/receipt.json",
+        "vaultstream-A2/receipt.json"
+      ]
+    },
+    {
+      "target": "graphlens",
+      "arm": "A0",
+      "receipt": "../冻结候选和指标/graphlens-A0/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/graphlens-A0/receipt.json"
+      ]
+    },
+    {
+      "target": "graphlens",
+      "arm": "A1",
+      "receipt": "../冻结候选和指标/graphlens-A1/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/graphlens-A1/receipt.json",
+        "graphlens-A1/receipt.json"
+      ]
+    },
+    {
+      "target": "graphlens",
+      "arm": "A2",
+      "receipt": "../冻结候选和指标/graphlens-A2/receipt.json",
+      "extraReceipts": [
+        "../依赖顺序与兼容性复核/graphlens-A2/receipt.json",
+        "graphlens-A2/receipt.json"
+      ]
+    }
+  ]
+}

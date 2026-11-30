@@ -1,0 +1,16 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "metric": "G1",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "verify-build.py",
+    "--candidate-tree",
+    "112a2601e21737c327c58d3469d750c063f5f94b"
+  ],
+  "log": "G1.log",
+  "logSha256": "f1c334f771d196e82c0faccea67cf621dca319b045e6eea4a6b9c7f95ce0d01d"
+}

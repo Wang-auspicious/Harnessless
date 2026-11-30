@@ -1,0 +1,24 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "metrics": {
+    "G4": {
+      "file": "G4.json",
+      "sha256": "edcbdcf1236e4d6ecb4051195ed813c362ddfa9ec7890c48c2760c0e7aed649b"
+    }
+  },
+  "observed": {
+    "file": "运行观测.json",
+    "sha256": "211e83787bb1b88afd316fb12cc4522671b8347f0d7c1da6fb774b5ffd6fcb16"
+  },
+  "sources": {
+    "result.json": "201eaeabd9769a5747a4456e12e4cc5a3a1cb2c481a66371e0f19358d1dc5dbc",
+    "contract.json": "746e4796ce5fb6cce6c3be85815508a86bd4f118a216d84c439f4c51f3a9180e",
+    "model-usage.jsonl": "60200e494395445b01673512f5aa6ed8f712229b366ebee75e1f84e7b0aa82a1",
+    "shortmark-A1.bundle": "24d828c900e4ba5c77ada60be887b3efd776b195fc6185be434b9b732ec9848f",
+    "运行观测.json": "211e83787bb1b88afd316fb12cc4522671b8347f0d7c1da6fb774b5ffd6fcb16"
+  }
+}

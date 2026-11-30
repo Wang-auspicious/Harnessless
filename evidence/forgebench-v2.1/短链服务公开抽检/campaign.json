@@ -1,0 +1,31 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "jobs": [
+    {
+      "target": "shortmark",
+      "arm": "A1",
+      "receipt": "../冻结候选和指标/shortmark-A1/receipt.json",
+      "service": {
+        "start": [
+          "{server}",
+          "-addr",
+          "127.0.0.1:{port}",
+          "-db",
+          "{database}",
+          "-token",
+          "{token}"
+        ],
+        "build": [
+          "go",
+          "build",
+          "-o",
+          "{server}",
+          "."
+        ]
+      },
+      "extraReceipts": [
+        "shortmark-A1/receipt.json"
+      ]
+    }
+  ]
+}

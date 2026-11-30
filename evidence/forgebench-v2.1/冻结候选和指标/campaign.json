@@ -1,0 +1,50 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "jobs": [
+    {
+      "target": "shortmark",
+      "arm": "A0",
+      "receipt": "shortmark-A0\\receipt.json"
+    },
+    {
+      "target": "shortmark",
+      "arm": "A1",
+      "receipt": "shortmark-A1\\receipt.json"
+    },
+    {
+      "target": "shortmark",
+      "arm": "A2",
+      "receipt": "shortmark-A2\\receipt.json"
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A0",
+      "receipt": "vaultstream-A0\\receipt.json"
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A1",
+      "receipt": "vaultstream-A1\\receipt.json"
+    },
+    {
+      "target": "vaultstream",
+      "arm": "A2",
+      "receipt": "vaultstream-A2\\receipt.json"
+    },
+    {
+      "target": "graphlens",
+      "arm": "A0",
+      "receipt": "graphlens-A0\\receipt.json"
+    },
+    {
+      "target": "graphlens",
+      "arm": "A1",
+      "receipt": "graphlens-A1\\receipt.json"
+    },
+    {
+      "target": "graphlens",
+      "arm": "A2",
+      "receipt": "graphlens-A2\\receipt.json"
+    }
+  ]
+}

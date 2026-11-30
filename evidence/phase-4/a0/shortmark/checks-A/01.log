@@ -1,0 +1,2 @@
+internal/app/db.go:13:2: missing go.sum entry for module providing package modernc.org/sqlite (imported by shortmark/internal/app); to add:
+	go get shortmark/internal/app

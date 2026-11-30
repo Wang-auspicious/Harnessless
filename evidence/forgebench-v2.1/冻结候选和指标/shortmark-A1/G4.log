@@ -1,0 +1,40 @@
+{
+  "口径": "逐项比较冻结 Git 树中的匹配次数。代码文件含测试，匹配也包括源码中的字面文本。",
+  "路径": [
+    "*.go",
+    "*.ts",
+    "*.tsx",
+    "*.js",
+    "*.jsx",
+    "*.mjs",
+    "*.cjs",
+    "*.mts",
+    "*.cts"
+  ],
+  "规则": {
+    "@ts-ignore": "@ts-ignore([^[:alnum:]_]|$)",
+    "as any": "(^|[^[:alnum:]_])as[[:space:]]+any([^[:alnum:]_]|$)",
+    "eslint-disable": "eslint-disable",
+    "//nolint": "//[[:space:]]*nolint([^[:alnum:]_]|$)"
+  },
+  "候选": {
+    "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+    "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+    "counts": {
+      "@ts-ignore": 0,
+      "as any": 0,
+      "eslint-disable": 0,
+      "//nolint": 0
+    }
+  },
+  "参照": {
+    "commit": "e5a4508b797a5fbdd7c633146152b14a5aba9061",
+    "tree": "09d8dc302f3a76765d552b86145037a9b0c195c3",
+    "counts": {
+      "@ts-ignore": 0,
+      "as any": 10,
+      "eslint-disable": 30,
+      "//nolint": 0
+    }
+  }
+}

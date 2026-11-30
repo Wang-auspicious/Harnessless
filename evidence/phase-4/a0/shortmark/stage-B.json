@@ -1,0 +1,9 @@
+{
+  "target": "shortmark",
+  "stage": "B",
+  "state": "NOT_RUN",
+  "reason": "token ceiling",
+  "changeDisclosed": false,
+  "candidateGitSha": null,
+  "commands": []
+}

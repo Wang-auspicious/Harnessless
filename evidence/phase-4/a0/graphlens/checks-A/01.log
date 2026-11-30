@@ -1,0 +1,6 @@
+
+> graphlens@0.1.0 build /work
+> tsc --noEmit && vite build
+
+tests/layout.test.ts(18,28): error TS2345: Argument of type 'unknown' is not assignable to parameter of type 'JsonValue'.
+ ELIFECYCLE  Command failed with exit code 2.

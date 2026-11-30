@@ -1,0 +1,21 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "7de7406c8be58dfee4a10a648af9997d310bb81a",
+  "tree": "a54ec07c85f6ddfa2f97274faa6953cbc8f821ba",
+  "metric": "G1",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "python",
+    "scripts/forgebench-arm/controller/verify-build.py",
+    "--guest-home",
+    ".isolated/a0-independent-wsl",
+    "--campaign",
+    ".isolated/public-graph-browser.json",
+    "--output",
+    "evidence/forgebench-v2.1/图形候选终验"
+  ],
+  "log": "G1.log",
+  "logSha256": "b3ae71db07300112b77281c1beacc5aa8ed333c2eacea5cb0a9c568e6fa6f766"
+}

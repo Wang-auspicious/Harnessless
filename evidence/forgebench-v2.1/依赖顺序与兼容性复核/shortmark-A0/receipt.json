@@ -1,0 +1,17 @@
+{
+  "target": "shortmark",
+  "arm": "A0",
+  "commit": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+  "tree": "c0aec3426a0fdebddec85bd39aa33c834d7b03e4",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "G1": {
+      "file": "G1.json",
+      "sha256": "0dc00994ab5d3fd83bc8bbbdd2532e494dd115d6ace7b84244b484e7cb94255a"
+    }
+  },
+  "sources": {
+    "命令-1.log": "48a34d054f619659b51f89b1d8250d775db354684c2036df36b491e5b756c787",
+    "命令-2.log": "48a34d054f619659b51f89b1d8250d775db354684c2036df36b491e5b756c787"
+  }
+}

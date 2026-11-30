@@ -1,0 +1,48 @@
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +810
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 810, reused 289, downloaded 0, added 0
+Progress: resolved 810, reused 808, downloaded 0, added 27
+Progress: resolved 810, reused 808, downloaded 0, added 83
+Progress: resolved 810, reused 809, downloaded 0, added 110
+Progress: resolved 810, reused 809, downloaded 0, added 168
+Progress: resolved 810, reused 809, downloaded 0, added 196
+Progress: resolved 810, reused 810, downloaded 0, added 228
+Progress: resolved 810, reused 810, downloaded 0, added 299
+Progress: resolved 810, reused 810, downloaded 0, added 352
+Progress: resolved 810, reused 810, downloaded 0, added 380
+Progress: resolved 810, reused 810, downloaded 0, added 442
+Progress: resolved 810, reused 810, downloaded 0, added 566
+Progress: resolved 810, reused 810, downloaded 0, added 594
+Progress: resolved 810, reused 810, downloaded 0, added 650
+Progress: resolved 810, reused 810, downloaded 0, added 725
+Progress: resolved 810, reused 810, downloaded 0, added 795
+Progress: resolved 810, reused 810, downloaded 0, added 805
+Progress: resolved 810, reused 810, downloaded 0, added 806
+Progress: resolved 810, reused 810, downloaded 0, added 807
+Progress: resolved 810, reused 810, downloaded 0, added 808
+Progress: resolved 810, reused 810, downloaded 0, added 809
+Progress: resolved 810, reused 810, downloaded 0, added 810
+Progress: resolved 810, reused 810, downloaded 0, added 810, done
+
+devDependencies:
++ turbo 2.10.10
+
+Done in 31.9s using pnpm v10.20.0
+
+
+ RUN  v3.2.7 D:/hv-forgebench-20261129/a-nTxLmP/review-JSONCrack-36cfRH/packages/jsoncrack-react
+
+ ✓ src/__tests__/colorFormat.test.ts (7 tests) 6ms
+ ✓ src/__tests__/CollapseContext.test.ts (19 tests) 8ms
+ ✓ src/__tests__/parser.test.ts (10 tests) 15ms
+ ✓ src/__tests__/canvasHelpers.test.ts (23 tests) 17ms
+
+ Test Files  4 passed (4)
+      Tests  59 passed (59)
+   Start at  00:56:22
+   Duration  1.58s (transform 576ms, setup 0ms, collect 1.22s, tests 46ms, environment 1ms, prepare 1.69s)
+
+

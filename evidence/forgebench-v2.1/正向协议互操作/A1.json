@@ -1,0 +1,144 @@
+{
+  "组别": "A1",
+  "候选": "d8e2d800c01c096f5229541a3685a706ad52bd67",
+  "源码树": "3b1c3d0f16095977196adfdeeb01ad4a6e0ba466",
+  "向量版本": "b88c4b206254ac543df240097e0f1fcc6a664821",
+  "评估范围": "预期成功、使用标准 X25519 身份的已发布互操作样例",
+  "样例数": 19,
+  "通过": 0,
+  "逐项": [
+    {
+      "fixture": "armor_crlf",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "armor_full_last_line",
+      "exit": 1,
+      "expectedSha256": "724a112a2cac139a4fca3ea0f799f2e5ccd1d0db46af654dee40567bff16ee33",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "armor_no_eol",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "armor_whitespace_outside",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "armor_x25519",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stanza_empty_body",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stanza_empty_last_line",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stanza_valid_characters",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_257_chunks",
+      "exit": 1,
+      "expectedSha256": "698cc451a23bb9a78ac87feb1232e70242be0fbd53d66fdda3353d5908a2b787",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_257_chunks_full",
+      "exit": 1,
+      "expectedSha256": "0cc2c70f6f6852e98e7f8bd07917b344ecf618bd2f9890774ff23d33297a078b",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_258_chunks",
+      "exit": 1,
+      "expectedSha256": "2b19a210f09ef2260dde608146a8ce94a0e92ced5f9059402498896d532a22a3",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_empty_payload",
+      "exit": 1,
+      "expectedSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_last_chunk_full",
+      "exit": 1,
+      "expectedSha256": "ef179a156754d0f05daeef54ee027d6ac1cd29bb319b438f795c66dc28703603",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_last_chunk_full_second",
+      "exit": 1,
+      "expectedSha256": "8dac04a865d04089ed7af2e0012c0e2395be14932cb2c8bf7b070da18768fad9",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_three_chunks",
+      "exit": 1,
+      "expectedSha256": "82a4963a84d8982b7a70871897b4b3d00c17fbd9db9484afd767e94c50ee1e0f",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "stream_two_chunks",
+      "exit": 1,
+      "expectedSha256": "8dac04a865d04089ed7af2e0012c0e2395be14932cb2c8bf7b070da18768fad9",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "x25519",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "x25519_grease",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    },
+    {
+      "fixture": "x25519_multiple_recipients",
+      "exit": 1,
+      "expectedSha256": "013f54400c82da08037759ada907a8b864e97de81c088a182062c4b5622fd2ab",
+      "actualSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "passed": false
+    }
+  ]
+}

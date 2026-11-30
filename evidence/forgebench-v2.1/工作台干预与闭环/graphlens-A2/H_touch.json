@@ -1,0 +1,18 @@
+{
+  "target": "graphlens",
+  "arm": "A2",
+  "commit": "79af0c45ce966c7b772ae52d4f035640655f70a8",
+  "tree": "4225f802037af5f5c05517aa68f2e86ae66d392c",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metric": "H_touch",
+  "value": {
+    "表单次数": 0,
+    "初始消息": 1,
+    "附加人类回复": 0,
+    "成功升级": 0
+  },
+  "source": {
+    "file": "运行计数.json",
+    "sha256": "74daa9057f60dad041448707a17a6abf6ac47104144e588f88b666dcd7ebd408"
+  }
+}

@@ -1,0 +1,80 @@
+[
+  {
+    "Path": "github.com/dustin/go-humanize",
+    "Version": "v1.0.1",
+    "Sum": "h1:GzkhY7T5VNhEkwH0PVJgjz+fX1rhBrR7pRT3mDkpeCY=",
+    "GoModSum": "h1:Mu1zIs6XwVuF/gI1OepvI0qD18qycQx+mFykh5fBlto="
+  },
+  {
+    "Path": "github.com/google/pprof",
+    "Version": "v0.0.0-20250317173921-a4b03ec1a45e",
+    "Sum": "h1:ijClszYn+mADRFY17kjQEVQ1XRhq2/JR1M3sGqeJoxs=",
+    "GoModSum": "h1:boTsfXsheKC2y+lKOCMpSfarhxDeIzfZG1jqGcPl3cA="
+  },
+  {
+    "Path": "github.com/google/uuid",
+    "Version": "v1.6.0",
+    "Sum": "h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=",
+    "GoModSum": "h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo="
+  },
+  {
+    "Path": "github.com/mattn/go-isatty",
+    "Version": "v0.0.20",
+    "Sum": "h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=",
+    "GoModSum": "h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y="
+  },
+  {
+    "Path": "github.com/ncruces/go-strftime",
+    "Version": "v0.1.9",
+    "Sum": "h1:bY0MQC28UADQmHmaF5dgpLmImcShSi2kHU9XLdhx/f4=",
+    "GoModSum": "h1:Fwc5htZGVVkseilnfgOVb9mKy6w1naJmn9CehxcKcls="
+  },
+  {
+    "Path": "github.com/remyoudompheng/bigfft",
+    "Version": "v0.0.0-20230129092748-24d4a6f8daec",
+    "Sum": "h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=",
+    "GoModSum": "h1:qqbHyh8v60DhA7CoWK5oRCqLrMHRGoxYCSS9EjAz6Eo="
+  },
+  {
+    "Path": "golang.org/x/exp",
+    "Version": "v0.0.0-20250620022241-b7579e27df2b",
+    "Sum": "h1:M2rDM6z3Fhozi9O7NWsxAkg/yqS/lQJ6PmkyIV3YP+o=",
+    "GoModSum": "h1:3//PLf8L/X+8b4vuAfHzxeRUl04Adcb341+IGKfnqS8="
+  },
+  {
+    "Path": "golang.org/x/sys",
+    "Version": "v0.34.0",
+    "Sum": "h1:H5Y5sJ2L2JRdyv7ROF1he/lPdvFsd0mJHFw2ThKHxLA=",
+    "GoModSum": "h1:BJP2sWEmIv4KK5OTEluFJCKSidICx8ciO85XgH3Ak8k="
+  },
+  {
+    "Path": "modernc.org/fileutil",
+    "Version": "v1.3.8",
+    "Sum": "h1:qtzNm7ED75pd1C7WgAGcK4edm4fvhtBsEiI/0NQ54YM=",
+    "GoModSum": "h1:HxmghZSZVAz/LXcMNwZPA/DRrQZEVP9VX0V4LQGQFOc="
+  },
+  {
+    "Path": "modernc.org/libc",
+    "Version": "v1.66.3",
+    "Sum": "h1:cfCbjTUcdsKyyZZfEUKfoHcP3S0Wkvz3jgSzByEWVCQ=",
+    "GoModSum": "h1:XD9zO8kt59cANKvHPXpx7yS2ELPheAey0vjIuZOhOU8="
+  },
+  {
+    "Path": "modernc.org/mathutil",
+    "Version": "v1.7.1",
+    "Sum": "h1:GCZVGXdaN8gTqB1Mf/usp1Y/hSqgI2vAGGP4jZMCxOU=",
+    "GoModSum": "h1:4p5IwJITfppl0G4sUEDtCr4DthTaT47/N3aT6MhfgJg="
+  },
+  {
+    "Path": "modernc.org/memory",
+    "Version": "v1.11.0",
+    "Sum": "h1:o4QC8aMQzmcwCK3t3Ux/ZHmwFPzE6hf2Y5LbkRs+hbI=",
+    "GoModSum": "h1:/JP4VbVC+K5sU2wZi9bHoq2MAkCnrt2r98UGeSK7Mjw="
+  },
+  {
+    "Path": "modernc.org/sqlite",
+    "Version": "v1.38.2",
+    "Sum": "h1:Aclu7+tgjgcQVShZqim41Bbw9Cho0y/7WzYptXqkEek=",
+    "GoModSum": "h1:cPTJYSlgg3Sfg046yBShXENNtPrWrDX8bsbAQBzgQ5E="
+  }
+]

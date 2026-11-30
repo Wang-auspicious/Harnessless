@@ -1,0 +1,16 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "caa7f86b7d5afc2570c8a74b10874f700eac7b97",
+  "tree": "b2507dbdb5b5e08b436a1824b406b3bb8e6466dd",
+  "metric": "G1",
+  "value": 0,
+  "exitCode": 1,
+  "command": [
+    "verify-build.py",
+    "--candidate-tree",
+    "b2507dbdb5b5e08b436a1824b406b3bb8e6466dd"
+  ],
+  "log": "G1.log",
+  "logSha256": "0106dc1fb9127ddb356e0d3965438b92e4407c12cbc7a58357a9bd3b13a14a13"
+}

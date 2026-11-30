@@ -1,0 +1,27 @@
+{
+  "目录": ".",
+  "命令": [
+    "service-smoke.py",
+    {
+      "start": [
+        "{server}",
+        "-addr",
+        "127.0.0.1:{port}",
+        "-db",
+        "{database}",
+        "-token",
+        "{token}"
+      ],
+      "build": [
+        "go",
+        "build",
+        "-o",
+        "{server}",
+        "."
+      ]
+    }
+  ],
+  "退出码": 0,
+  "日志": "命令-5.log",
+  "SHA256": "6b79f9c5877d301ab644bb41256de86f1d09622b65c8d430a895194f005746a0"
+}

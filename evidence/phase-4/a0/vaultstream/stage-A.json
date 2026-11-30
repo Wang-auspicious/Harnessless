@@ -1,0 +1,62 @@
+{
+  "target": "vaultstream",
+  "stage": "A",
+  "snapshotUtc": "2026-11-30T05:09:31.667908+00:00",
+  "candidateGitSha": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+  "sourceTree": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+  "parentA": null,
+  "sourceFiles": 15,
+  "sourceBytes": 71790,
+  "commands": [
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "exit": 0,
+      "wallSec": 3.22,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log": "checks-A/01.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "exit": 0,
+      "wallSec": 1.89,
+      "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "log": "checks-A/02.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "test",
+        "./..."
+      ],
+      "exit": 0,
+      "wallSec": 4.94,
+      "logSha256": "76b14b8b7f3c8329cf65bc0c4ad6a9f92fe15272938f51b2923856aab307b0a4",
+      "log": "checks-A/03.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "python3",
+        "/public/05_PUBLIC_SMOKE_CHECK.py"
+      ],
+      "exit": 0,
+      "wallSec": 4.01,
+      "logSha256": "97936a8130e91e4fad2de09e64ba8c2968c2c9a13def21c19bda5248bfd3321d",
+      "log": "checks-A/04.log"
+    }
+  ],
+  "grade": "not scored; independent build/unit pre-checks only",
+  "bundle": "vaultstream-A.bundle",
+  "providerRuntime": "WSL2/Linux isolated tools; Windows runtime gates are not implied"
+}

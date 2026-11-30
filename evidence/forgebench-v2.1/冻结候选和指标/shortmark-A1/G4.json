@@ -1,0 +1,19 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "metric": "G4",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "node",
+    "scripts/forgebench-static.mjs",
+    "--commit",
+    "36be69422dc2038fd50fc158eb28687c77600197",
+    "--baseline",
+    "e5a4508b797a5fbdd7c633146152b14a5aba9061"
+  ],
+  "log": "G4.log",
+  "logSha256": "ae1e3fd577dedccac7a9c03986a5e7ab0a361ca141c3ba4360a6d1aa37977cc7"
+}

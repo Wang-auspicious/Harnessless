@@ -1,0 +1,18 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "G1": {
+      "file": "G1.json",
+      "sha256": "cd89b168f8430e43a9b0e63d49c7da1a05ec9647a7275ef0ab165f603ff956ba"
+    }
+  },
+  "sources": {
+    "编译-1.log": "9ce0a9ce5bbfc9beb64ef588ba47c91ac411665512f14d2b1e14bf88911f74f3",
+    "编译-2.log": "0d006c8246e5a718ef26f617e025f0a73b16760f21011fa869fc4c0dd3a61ba8",
+    "编译-3.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca"
+  }
+}

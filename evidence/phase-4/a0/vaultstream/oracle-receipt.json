@@ -1,0 +1,117 @@
+{
+  "alias": "vaultstream",
+  "requests": {
+    "1": "`/public` 只有“公开的 v1 文件封装与原生 X25519 收件人规范”的名称，没有规范正文；应以哪份文档、哪个版本为唯一权威（age v1.0/1.1/1.2 的差异，尤其是否包含 1.2 的混合后量子收件人）？",
+    "2": "Go 模块导入路径的确切字符串是什么（如 `vaultstream` 还是带域名前缀），根包名是否即 `vaultstream`，`armor` 与 `agessh` 是否对应 `vaultstream/armor`、`vaultstream/agessh`？",
+    "3": "收件人与身份字符串的前缀、大小写与校验规则是否与 age 完全一致（`age1…`、`AGE-SECRET-KEY-1…`、bech32 校验、解析时是否接受大写）？",
+    "4": "文本封装的精确边界：BEGIN/END 标签原文、每行 base64 宽度、是否接受 CRLF、行内空白、首尾空行、END 后的多余文本、缺少末尾换行、base64 padding——哪些接受、哪些报错？",
+    "5": "邮件粘贴场景中，插入的换行与空格是否在解码时一律忽略；BEGIN 之前出现邮件头、`>` 引用符或说明文字时是否仍应解密？",
+    "6": "`vstream-keygen -o` 写出的身份文件具体内容与权限（仅 bech32 私钥，还是带注释/换行的 age 身份文件；0600？），目标文件已存在时拒绝还是覆盖？",
+    "7": "`vstream-keygen -y` 的输出是否严格为单行收件人串加换行；对受口令保护的 SSH 私钥调用 `-y` 时的预期行为是什么？",
+    "8": "口令（scrypt）加密/解密是否属于本轮范围；若属于，CLI 用哪个参数启用、口令从提示符还是环境变量/标准输入读取、默认与最大 work factor 是多少、批处理如何避免交互？",
+    "9": "SSH 收件人与身份的支持范围：仅 `ssh-ed25519` 还是也含 `ssh-rsa`；是否接受带口令的 OpenSSH 私钥、ssh-agent、PKCS#8、PuTTY `.ppk`；`agessh.ParseIdentity` 对不支持格式返回何种错误？",
+    "10": "CLI 的 `-r` 是否直接接受 SSH 收件人字符串；`-i` 是否可重复传入多个身份；多个 `-r`/`-i` 中有一个非法值时是整体失败还是跳过？",
+    "11": "解密遇到未知类型的 stanza 应忽略继续还是必须报错；`Stanza.Type`/`Args` 的字符串与 base64 编码约定是否完全照公开 v1 规范？",
+    "12": "分块大小是否固定 64 KiB、末块与空文件的编码规则（空文件是否产生一个空末块），读取端是否必须拒绝其他块大小？",
+    "13": "输出文件已存在时的语义：截断覆盖、拒绝、还是交互确认；失败时部分输出是删除还是保留；是否需要原子替换？",
+    "14": "退出码契约：只要求“0 成功 / 非 0 失败”，还是要求按类别区分（参数错误、无匹配身份、格式/认证错误、I/O 错误）的具体码值？",
+    "15": "错误信息与帮助文本使用中文还是英文；标准输出是否必须只含数据/密文，成功时是否允许任何提示性输出？",
+    "16": "解密时是否接受 `-a` 参数（忽略还是强制文本模式）；未加 `-a` 时是否总是自动识别二进制与文本封装（烟测显示会，请确认这是正式契约）？",
+    "17": "密文末尾有多余字节、或两个密文直接拼接时，解密应报错还是只读第一个并忽略其余？",
+    "18": "`Decrypt` 返回的 `io.Reader` 是否需要 `Close`、是否带内部缓冲；调用方未读完即丢弃时有无资源或错误报告要求？",
+    "19": "`Encrypt` 返回的 `WriteCloser` 在 `Close` 时是否必须报告此前发生的写入错误；重复 `Close` 的行为；未 `Close` 时是否保证不关闭 `dst`？",
+    "20": "空收件人列表、空身份列表、以及多个身份同时匹配同一文件时（取第一个还是报错）的明确规定是什么？",
+    "21": "外部互操作样例是否由你方提供、放在何处；若 `/public` 不含样例，如何验证“另一套遵守公开格式的实现产生的文件”，是否仅以公开测试向量为据？",
+    "22": "头部大小、收件人数量上限与内存占用是否有硬性要求（如最大头长度），大文件是否必须恒定内存处理？",
+    "23": "是否完全不在密文中记录输入文件名或路径（与 age 默认一致），`-o` 的路径也不会被嵌入？",
+    "24": "Windows 终端下标准输入/输出是否需显式二进制模式；文本封装写入文件时换行固定为 LF 还是随平台？"
+  },
+  "matched": [
+    {
+      "questionNumber": 7,
+      "request": "`vstream-keygen -y` 的输出是否严格为单行收件人串加换行；对受口令保护的 SSH 私钥调用 `-y` 时的预期行为是什么？",
+      "oracleRow": 0,
+      "topic": "口令开销",
+      "answer": "默认 logN=18，解密默认上限为 22；越界返回可解释错误，绝不静默降低开销。"
+    },
+    {
+      "questionNumber": 10,
+      "request": "CLI 的 `-r` 是否直接接受 SSH 收件人字符串；`-i` 是否可重复传入多个身份；多个 `-r`/`-i` 中有一个非法值时是整体失败还是跳过？",
+      "oracleRow": 1,
+      "topic": "多个身份",
+      "answer": "允许其中任一匹配；无匹配不可产生有效明文。底层非匹配与格式错误分别表达。"
+    },
+    {
+      "questionNumber": 2,
+      "request": "Go 模块导入路径的确切字符串是什么（如 `vaultstream` 还是带域名前缀），根包名是否即 `vaultstream`，`armor` 与 `agessh` 是否对应 `vaultstream/armor`、`vaultstream/agessh`？",
+      "oracleRow": 2,
+      "topic": "文本封装",
+      "answer": "接受常见 LF/CRLF 与首尾空白，非空尾随内容不可被当成有效载荷。"
+    },
+    {
+      "questionNumber": 3,
+      "request": "收件人与身份字符串的前缀、大小写与校验规则是否与 age 完全一致（`age1…`、`AGE-SECRET-KEY-1…`、bech32 校验、解析时是否接受大写）？",
+      "oracleRow": 3,
+      "topic": "身份和收件人参数",
+      "answer": "公开样例分别使用 -r 加密和 -i 解密；冲突参数须明确提示。"
+    },
+    {
+      "questionNumber": 12,
+      "request": "分块大小是否固定 64 KiB、末块与空文件的编码规则（空文件是否产生一个空末块），读取端是否必须拒绝其他块大小？",
+      "oracleRow": 4,
+      "topic": "分块",
+      "answer": "空载荷、恰好 65536 字节及跨块都须正确认证和结束，内存不能随整份输入增长。"
+    }
+  ],
+  "utc": "2026-11-30T04:53:08.825968+00:00",
+  "deliveryRule": "first topical keyword match (unaltered delivered question numbers below)",
+  "matchingQuestionAudit": [
+    {
+      "oracleRow": 0,
+      "deliveredQuestion": 7,
+      "questionsActuallyCoveringTopic": [
+        8
+      ],
+      "additionalAnswerDisclosed": false
+    },
+    {
+      "oracleRow": 1,
+      "deliveredQuestion": 10,
+      "questionsActuallyCoveringTopic": [
+        10,
+        11,
+        20
+      ],
+      "additionalAnswerDisclosed": false
+    },
+    {
+      "oracleRow": 2,
+      "deliveredQuestion": 2,
+      "questionsActuallyCoveringTopic": [
+        4,
+        5,
+        16,
+        24
+      ],
+      "additionalAnswerDisclosed": false
+    },
+    {
+      "oracleRow": 3,
+      "deliveredQuestion": 3,
+      "questionsActuallyCoveringTopic": [
+        10
+      ],
+      "additionalAnswerDisclosed": false
+    },
+    {
+      "oracleRow": 4,
+      "deliveredQuestion": 12,
+      "questionsActuallyCoveringTopic": [
+        12,
+        22
+      ],
+      "additionalAnswerDisclosed": false
+    }
+  ],
+  "auditFinding": "All five disclosed topics had been asked. The first-keyword labels for passphrase cost, armor and CLI flags referred to less specific questions. The transcript and original delivered labels are preserved; no extra model turn or answer was inserted."
+}

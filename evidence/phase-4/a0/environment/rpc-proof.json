@@ -1,0 +1,16 @@
+{
+  "utc": "2026-11-30T03:37:26.016149+00:00",
+  "success": true,
+  "provider": "opencode-go",
+  "model": "deepseek-v4.1-flash",
+  "thinkingLevel": "low",
+  "messages": 0,
+  "activeTools": [
+    "read",
+    "write",
+    "edit",
+    "bash"
+  ],
+  "errors": [],
+  "chargedModelRequests": 0
+}

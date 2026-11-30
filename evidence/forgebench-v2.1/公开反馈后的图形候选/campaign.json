@@ -1,0 +1,10 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "jobs": [
+    {
+      "target": "graphlens",
+      "arm": "A1",
+      "receipt": "graphlens-A1\\receipt.json"
+    }
+  ]
+}

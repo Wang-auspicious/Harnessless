@@ -1,0 +1,18 @@
+{
+  "sha256": "36dce50d3064a3a74e629ebf9f233dfd14cb5dd1c5fad67e93092a2df7c01c85",
+  "profile": {
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "piVersion": "1.5.0",
+    "temperature": "provider-default (numeric value not attested)",
+    "thinking": "low",
+    "vendorFallback": false,
+    "concurrentAgents": 1,
+    "maxWallSecondsPerTarget": 5400,
+    "reportedAggregateTokenCeiling": 2000000,
+    "reportedOutputTokenCeiling": 80000,
+    "shellTimeoutSeconds": 120,
+    "childToolchain": "Ubuntu Base 24.04.5 / Go 1.27.0 / Node 24.13.1 / pnpm 10.31.0",
+    "isolatedNetwork": "no external route, loopback only",
+    "source": "four public inputs; matched Q/A replies; stage B requests only after A Git freeze"
+  }
+}

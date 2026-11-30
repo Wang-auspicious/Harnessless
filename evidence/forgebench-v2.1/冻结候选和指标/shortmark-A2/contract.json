@@ -1,0 +1,36 @@
+{
+  "contractDigest": "8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f",
+  "contract": {
+    "protocol": 1,
+    "target": "shortmark",
+    "budget": {
+      "wallSeconds": 5400,
+      "reportedTokens": 2000000,
+      "outputTokens": 80000,
+      "shellSeconds": 120,
+      "maxToolCalls": null
+    },
+    "submittedIntentSha256": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "thinking": "low",
+    "temperature": null,
+    "temperatureMode": "provider default; not numerically attested",
+    "publicFiles": {
+      "01_INITIAL_INTENT.md": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "6512bcda8aeb4d8ba80f8fb8682bf3a9b0a89ad5fd30383c51bcd6f3e6ab9958",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "b249364205291794b372d30f2cc01f9384db929eb1df6329c9844bfe41c6132c",
+      "05_PUBLIC_SMOKE_CHECK.py": "12cc99efba408c2dfcf8901c9a7d72c0f1c71ffd3a2d196135a82a86c237449a"
+    },
+    "gate": {
+      "kind": "python",
+      "argv": [
+        "python3",
+        "/public/05_PUBLIC_SMOKE_CHECK.py",
+        "http://127.0.0.1:8080/"
+      ]
+    }
+  },
+  "arm": "A2",
+  "slot": "shortmark-a2-live02",
+  "productBase": "f2b1f2f0e7390a1e8c1b232b3f061d0ace3d46d2"
+}

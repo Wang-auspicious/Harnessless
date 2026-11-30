@@ -1,0 +1,17 @@
+{
+  "arm": "A1",
+  "target": "graphlens",
+  "slot": "graphlens-a1-live01",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 398764,
+    "outputTokens": 29664,
+    "workStartedAt": 1796019559111,
+    "deadline": 1796024959111,
+    "blocked": null
+  },
+  "setupStartedAt": 1796019533826,
+  "finishedAt": 1796019901755,
+  "contractDigest": "83887d4eb55adc8ac5f2497560ae5673a6b905d295e81cf03ecdb51ffce0c69f",
+  "停止原因": "持久 Worker 缺少本轮实际模型回执：unattested"
+}

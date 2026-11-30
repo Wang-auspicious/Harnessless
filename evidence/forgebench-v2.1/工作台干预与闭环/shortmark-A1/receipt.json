@@ -1,0 +1,20 @@
+{
+  "target": "shortmark",
+  "arm": "A1",
+  "commit": "36be69422dc2038fd50fc158eb28687c77600197",
+  "tree": "112a2601e21737c327c58d3469d750c063f5f94b",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "H_touch": {
+      "file": "H_touch.json",
+      "sha256": "8e184a279cc13ad0816a589cb27ae61b2d9e9cca385bf0692f9efcb3749dd9d0"
+    },
+    "H_closure": {
+      "file": "H_closure.json",
+      "sha256": "0e07764f857db4251afcfd8a6d096c7bcb72d557ce27ffbb26b0813ebaa3d96b"
+    }
+  },
+  "sources": {
+    "运行计数.json": "13839fe14a01d784182ebdc5546c58d26fbd7c4c1cdd7355a15caace18cd9ebe"
+  }
+}

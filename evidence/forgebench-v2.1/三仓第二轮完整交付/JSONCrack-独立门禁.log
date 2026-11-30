@@ -1,0 +1,59 @@
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +810
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 810, reused 348, downloaded 0, added 0
+Progress: resolved 810, reused 808, downloaded 0, added 12
+Progress: resolved 810, reused 809, downloaded 0, added 50
+Progress: resolved 810, reused 809, downloaded 0, added 63
+Progress: resolved 810, reused 809, downloaded 0, added 111
+Progress: resolved 810, reused 810, downloaded 0, added 142
+Progress: resolved 810, reused 810, downloaded 0, added 156
+Progress: resolved 810, reused 810, downloaded 0, added 182
+Progress: resolved 810, reused 810, downloaded 0, added 283
+Progress: resolved 810, reused 810, downloaded 0, added 355
+Progress: resolved 810, reused 810, downloaded 0, added 356
+Progress: resolved 810, reused 810, downloaded 0, added 370
+Progress: resolved 810, reused 810, downloaded 0, added 402
+Progress: resolved 810, reused 810, downloaded 0, added 461
+Progress: resolved 810, reused 810, downloaded 0, added 468
+Progress: resolved 810, reused 810, downloaded 0, added 500
+Progress: resolved 810, reused 810, downloaded 0, added 533
+Progress: resolved 810, reused 810, downloaded 0, added 579
+Progress: resolved 810, reused 810, downloaded 0, added 591
+Progress: resolved 810, reused 810, downloaded 0, added 624
+Progress: resolved 810, reused 810, downloaded 0, added 657
+Progress: resolved 810, reused 810, downloaded 0, added 662
+Progress: resolved 810, reused 810, downloaded 0, added 671
+Progress: resolved 810, reused 810, downloaded 0, added 690
+Progress: resolved 810, reused 810, downloaded 0, added 734
+Progress: resolved 810, reused 810, downloaded 0, added 801
+Progress: resolved 810, reused 810, downloaded 0, added 804
+Progress: resolved 810, reused 810, downloaded 0, added 805
+Progress: resolved 810, reused 810, downloaded 0, added 806
+Progress: resolved 810, reused 810, downloaded 0, added 807
+Progress: resolved 810, reused 810, downloaded 0, added 808
+Progress: resolved 810, reused 810, downloaded 0, added 809
+Progress: resolved 810, reused 810, downloaded 0, added 810
+Progress: resolved 810, reused 810, downloaded 0, added 810, done
+
+devDependencies:
++ turbo 2.10.10
+
+Done in 50.1s using pnpm v10.20.0
+
+
+ RUN  v3.2.7 D:/hv-forgebench-20261129/a-zOVJRU/review-JSONCrack-wTTUqd/packages/jsoncrack-react
+
+ ✓ src/__tests__/colorFormat.test.ts (7 tests) 6ms
+ ✓ src/__tests__/CollapseContext.test.ts (19 tests) 8ms
+ ✓ src/__tests__/parser.test.ts (10 tests) 16ms
+ ✓ src/__tests__/canvasHelpers.test.ts (23 tests) 14ms
+
+ Test Files  4 passed (4)
+      Tests  59 passed (59)
+   Start at  22:22:36
+   Duration  1.49s (transform 523ms, setup 0ms, collect 1.13s, tests 43ms, environment 1ms, prepare 1.70s)
+
+

@@ -1,0 +1,29 @@
+{
+  "testedUtc": "2026-11-30T05:11:19.447480+00:00",
+  "offlineOnly": true,
+  "modelCalls": 0,
+  "productWorkflowExecuted": false,
+  "boundSlot": "exchange-check-c5c4132e",
+  "sourceHostCommit": "3764ede5011f1407e796b4762ff58bf1e3dd162b",
+  "sourceGuestCommit": "3764ede5011f1407e796b4762ff58bf1e3dd162b",
+  "sourceTree": "22f433e344ecd806d86b71c68a9a8d99eb54dc25",
+  "rootSnapshotOnly": true,
+  "oldBlobMissingInGuest": true,
+  "verifiedProductSdkTools": [
+    "read",
+    "write",
+    "edit",
+    "bash"
+  ],
+  "sameImportIdempotent": true,
+  "exportParent": "3764ede5011f1407e796b4762ff58bf1e3dd162b",
+  "exportHostCommit": "38695df6034b517cd9e67d965d8fb2e5b114282a",
+  "exportGuestCommit": "38695df6034b517cd9e67d965d8fb2e5b114282a",
+  "exportHostTree": "f198e646ddf6403c62bcd27e99daa464f80d27e4",
+  "exportGuestTree": "f198e646ddf6403c62bcd27e99daa464f80d27e4",
+  "staleCompareAndSwapRejected": true,
+  "packImportSha256": "deb3c4f3d514086e128c217d0f7e56ef8765e9d885a1f00c6c75e37cf3c1d5f1",
+  "packExportSha256": "c568c4f49714c074e0404590a0f4db6f78b412cb198ad15ae9c600f1919b61b3",
+  "leaseReleased": true,
+  "releasedUtc": "2026-11-30T05:11:41.496054+00:00"
+}

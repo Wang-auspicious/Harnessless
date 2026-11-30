@@ -1,0 +1,512 @@
+
+> forgeops@2.1.0 verify
+> npm run lint && npm run typecheck && npm run build && npm run verify:task-board && npm run verify:gates
+
+
+> forgeops@2.1.0 lint
+> eslint --no-error-on-unmatched-pattern src renderer verify scripts
+
+
+> forgeops@2.1.0 typecheck
+> tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit
+
+
+> forgeops@2.1.0 build
+> node scripts/build.mjs
+
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 2014 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/renderer/index.html                                                         1.06 kB │ gzip:   0.51 kB
+dist/renderer/assets/agy-dvgn8AJq.svg                                            4.20 kB │ gzip:   1.17 kB
+dist/renderer/assets/vscode-ofeWxTsy.svg                                         4.42 kB │ gzip:   1.72 kB
+dist/renderer/assets/linear-icon-BihyrT6v.svg                                    7.57 kB │ gzip:   2.06 kB
+dist/renderer/assets/Assistant-SemiBold-SCI4bEL9.woff2                          20.21 kB
+dist/renderer/assets/Assistant-Regular-DVxZuzxb.woff2                           20.23 kB
+dist/renderer/assets/Assistant-Medium-DrcxCXg3.woff2                            20.32 kB
+dist/renderer/assets/Assistant-Bold-gm-uSS1B.woff2                              20.38 kB
+dist/renderer/assets/AnthropicMono-Regular-CQcSkHaI.woff2                       65.62 kB
+dist/renderer/assets/AnthropicMono-Italic-CZqJpOsc.woff2                        70.02 kB
+dist/renderer/assets/Anthropicons-DFbvW9Cm-CWPPK3vl.woff2                      102.29 kB
+dist/renderer/assets/AnthropicSans-Roman-Variable-DDVos-BJ-DDVos-BJ.woff2      118.17 kB
+dist/renderer/assets/AnthropicSans-Italic-Variable-CJtkx3-S-CJtkx3-S.woff2     129.53 kB
+dist/renderer/assets/Anthropicons-Variable-O5_py9T9.woff2                      155.65 kB
+dist/renderer/assets/AnthropicSerif-Italic-Variable-Dcb-9NUS-Dcb-9NUS.woff2    163.44 kB
+dist/renderer/assets/AnthropicSerif-Roman-Variable-2VcCjn5t-2VcCjn5t.woff2     165.53 kB
+dist/renderer/assets/AnthropicSansMicro-Display-Mpj_akWA.woff2                 240.73 kB
+dist/renderer/assets/AnthropicSansMicro-Text-yAna2Le1.woff2                    267.06 kB
+dist/renderer/assets/CollabDocPane-BxWljSXf.css                                  0.68 kB │ gzip:   0.39 kB
+dist/renderer/assets/EngineeringDashboardView-CQ21KhLE.css                       2.39 kB │ gzip:   0.86 kB
+dist/renderer/assets/BotWorkspaceCenterView-RBhKxDwf.css                         3.26 kB │ gzip:   1.04 kB
+dist/renderer/assets/EngineeringTasksView-CMpwAbDQ.css                           3.58 kB │ gzip:   1.16 kB
+dist/renderer/assets/EngineeringMeetingsView-BbIS-iJw.css                        3.87 kB │ gzip:   1.06 kB
+dist/renderer/assets/EngineeringInboxView-Dpq_GWcn.css                           3.87 kB │ gzip:   1.17 kB
+dist/renderer/assets/NativePtyTerminalView-BrP-ENHg.css                          3.93 kB │ gzip:   1.01 kB
+dist/renderer/assets/TwinGraphView-KYmAtH76.css                                  6.48 kB │ gzip:   1.86 kB
+dist/renderer/assets/EngineeringWhiteboardsView-DSxIdDw5.css                     9.05 kB │ gzip:   2.46 kB
+dist/renderer/assets/style-DLioOiRN.css                                         15.41 kB │ gzip:   2.56 kB
+dist/renderer/assets/prod-D_O2bRP1.css                                         141.99 kB │ gzip:  22.37 kB
+dist/renderer/assets/index-CzmH0GEW.css                                        570.34 kB │ gzip:  95.41 kB
+dist/renderer/assets/dagre-CzCWG5uG.js                                           0.02 kB │ gzip:   0.04 kB
+dist/renderer/assets/percentages-BXMCSKIN-B_iAMtkA.js                            0.06 kB │ gzip:   0.07 kB
+dist/renderer/assets/image-GAAHSSAO-br2Uf8E0.js                                  0.07 kB │ gzip:   0.08 kB
+dist/renderer/assets/pie-WAS4IAKB-BSgp2DuE.js                                    0.10 kB │ gzip:   0.12 kB
+dist/renderer/assets/info-A6RAGUB7-DdQkYYW1.js                                   0.10 kB │ gzip:   0.12 kB
+dist/renderer/assets/radar-RG4KPBEZ-DkW9U32e.js                                  0.10 kB │ gzip:   0.12 kB
+dist/renderer/assets/packet-AYTQ26CC-FOoEr6ai.js                                 0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/cynefin-OW5HDTMX-C9tPqHJy.js                                0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/treemap-WGGIJYW6-BdPd2bIy.js                                0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/wardley-WFR3VGLG-BofQztd5.js                                0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/gitGraph-4MIJSDKK-2P8LaXHJ.js                               0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/railroad-74A4TZTK-C3n9jF-q.js                               0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/treeView-Q6P3EWNA-SK90PNaA.js                               0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/railroad-peg-WCYAUIDC-DhckM7FX.js                           0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/architecture-7GRP2DOG-DkIGLsHz.js                           0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/railroad-abnf-HS5TGJTU-BNczrZEL.js                          0.11 kB │ gzip:   0.12 kB
+dist/renderer/assets/railroad-ebnf-LZEXJU2U-BJPEh8UZ.js                          0.11 kB │ gzip:   0.13 kB
+dist/renderer/assets/eventmodeling-NTZA5JFV-Byqmq-im.js                          0.11 kB │ gzip:   0.13 kB
+dist/renderer/assets/subset-shared.chunk-CJETTJUC.js                             0.13 kB │ gzip:   0.13 kB
+dist/renderer/assets/channel-oR0nbu-0.js                                         0.15 kB │ gzip:   0.16 kB │ map:     0.52 kB
+dist/renderer/assets/chunk-Y2CYZVJY-DsF7k-Jl.js                                  0.20 kB │ gzip:   0.19 kB │ map:     0.75 kB
+dist/renderer/assets/chunk-2Q5K7J3B-C1jixKkw.js                                  0.24 kB │ gzip:   0.21 kB │ map:     0.83 kB
+dist/renderer/assets/chunk-JWPE2WC7-DVXcaiue.js                                  0.27 kB │ gzip:   0.21 kB │ map:     0.84 kB
+dist/renderer/assets/chunk-XXDRQBXY-BWnwYJih.js                                  0.32 kB │ gzip:   0.27 kB │ map:     1.06 kB
+dist/renderer/assets/vanilla--C5Lp_AM.js                                         0.38 kB │ gzip:   0.29 kB │ map:     2.64 kB
+dist/renderer/assets/subset-worker.chunk-DCDrE3Wn.js                             0.40 kB │ gzip:   0.31 kB │ map:     0.90 kB
+dist/renderer/assets/chunk-5VM5RSS4-ZNzvKenW.js                                  0.41 kB │ gzip:   0.31 kB │ map:     0.75 kB
+dist/renderer/assets/file-open-7c801643-DZtJT5zp.js                              0.50 kB │ gzip:   0.36 kB │ map:     1.28 kB
+dist/renderer/assets/flowDiagram-HODETNUW-CH8rrV-3.js                            0.52 kB │ gzip:   0.29 kB
+dist/renderer/assets/file-open-002ab408-BHUWm0Sh.js                              0.58 kB │ gzip:   0.37 kB │ map:     1.43 kB
+dist/renderer/assets/en-B4ZKOASM-BRgiPZqX.js                                     0.60 kB │ gzip:   0.33 kB
+dist/renderer/assets/chunk-POPQ4Y6H-BPNSmOOx.js                                  0.62 kB │ gzip:   0.45 kB │ map:     2.27 kB
+dist/renderer/assets/directory-open-01563666-D4xXyWb_.js                         0.64 kB │ gzip:   0.41 kB │ map:     1.56 kB
+dist/renderer/assets/infoDiagram-27XIBGKW-C110Kjay.js                            0.71 kB │ gzip:   0.47 kB │ map:     2.23 kB
+dist/renderer/assets/file-save-3189631c-CO9S4HFW.js                              0.74 kB │ gzip:   0.49 kB │ map:     1.76 kB
+dist/renderer/assets/classDiagram-ZZMXUADV-DUdTM27l.js                           0.81 kB │ gzip:   0.48 kB │ map:     1.62 kB
+dist/renderer/assets/classDiagram-v2-VYDZK3BY-DUdTM27l.js                        0.81 kB │ gzip:   0.48 kB │ map:     1.63 kB
+dist/renderer/assets/stateDiagram-v2-MP3YSRHH-CNN-h1Qr.js                        0.81 kB │ gzip:   0.48 kB │ map:     1.61 kB
+dist/renderer/assets/swimlanesDiagram-VR7AAH4N-DpM0SedW.js                       0.85 kB │ gzip:   0.50 kB │ map:     1.58 kB
+dist/renderer/assets/file-save-745eba88-Bwdfz6OZ.js                              0.91 kB │ gzip:   0.54 kB │ map:     2.20 kB
+dist/renderer/assets/sizeCapture-INFHLROL-3uHXrFqA.js                            0.93 kB │ gzip:   0.56 kB │ map:     3.31 kB
+dist/renderer/assets/rolldown-runtime-COiEfhsA.js                                1.11 kB │ gzip:   0.62 kB
+dist/renderer/assets/use-inline-create-form-gAAqFm6s.js                          1.13 kB │ gzip:   0.60 kB │ map:     3.94 kB
+dist/renderer/assets/chunk-GVQU2GXP-D5cpj5fJ.js                                  1.47 kB │ gzip:   0.84 kB │ map:     4.88 kB
+dist/renderer/assets/directory-open-4ed118d0-1i309Asm.js                         1.57 kB │ gzip:   0.82 kB │ map:     3.83 kB
+dist/renderer/assets/with-selector-BlN8GBrt.js                                   1.72 kB │ gzip:   0.78 kB │ map:     8.95 kB
+dist/renderer/assets/railroadDiagram-O6MQD6OU-BypSiXuZ.js                        1.73 kB │ gzip:   0.82 kB │ map:     5.06 kB
+dist/renderer/assets/abnfDiagram-VCTEODGH-CAT8AvkM.js                            1.91 kB │ gzip:   0.95 kB │ map:     6.26 kB
+dist/renderer/assets/chunk-P2QGCYS3-C510O5X1.js                                  1.99 kB │ gzip:   1.00 kB │ map:     7.04 kB
+dist/renderer/assets/chunk-F27PBJKO-B4Iqr9Ud.js                                  2.03 kB │ gzip:   0.94 kB │ map:     6.98 kB
+dist/renderer/assets/pegDiagram-XKGWAZYB-8Lr9KHkt.js                             2.07 kB │ gzip:   0.99 kB │ map:     6.60 kB
+dist/renderer/assets/ebnfDiagram-PWID7BFC-BnPmu8q0.js                            2.13 kB │ gzip:   0.94 kB │ map:     6.73 kB
+dist/renderer/assets/roundRect-D01gJrlt.js                                       2.92 kB │ gzip:   1.03 kB │ map:    12.63 kB
+dist/renderer/assets/twinGraphLayout-CgWVtpIy.js                                 3.37 kB │ gzip:   1.47 kB │ map:    13.61 kB
+dist/renderer/assets/diagram-Z3DM3KII-Bl6QpJqr.js                                4.33 kB │ gzip:   1.90 kB │ map:    13.38 kB
+dist/renderer/assets/pieDiagram-E7YTZNPT-CPN3J_5c.js                             5.05 kB │ gzip:   2.16 kB │ map:    17.75 kB
+dist/renderer/assets/chunk-PWAF6VOD-BAEhDlEt.js                                  5.89 kB │ gzip:   2.73 kB │ map:    27.37 kB
+dist/renderer/assets/EngineeringMemoryView-UTXlKN0I.js                           5.96 kB │ gzip:   2.18 kB │ map:    18.47 kB
+dist/renderer/assets/diagram-UQ7AKVKN-DFxA36ie.js                                6.13 kB │ gzip:   2.62 kB │ map:    21.17 kB
+dist/renderer/assets/FrameworkCanvas-Ct2nrgk6.js                                 6.18 kB │ gzip:   2.79 kB │ map:    21.20 kB
+dist/renderer/assets/AppLibraryView-CVW6rXp6.js                                  6.70 kB │ gzip:   2.48 kB │ map:    21.45 kB
+dist/renderer/assets/EngineeringMessagesView-W9q63FVO.js                         7.24 kB │ gzip:   2.45 kB │ map:    23.87 kB
+dist/renderer/assets/EngineeringNotesDocsView-CpjjOyxC.js                        7.31 kB │ gzip:   2.74 kB │ map:    23.87 kB
+dist/renderer/assets/diagram-S7CK7UJ4-65gcYKWq.js                                8.17 kB │ gzip:   3.68 kB │ map:    28.65 kB
+dist/renderer/assets/jsx-runtime-CldxteV5.js                                     8.29 kB │ gzip:   3.15 kB │ map:    32.64 kB
+dist/renderer/assets/si-LK-N5RQ5JYF-BkpL6mVr.js                                  8.62 kB │ gzip:   3.40 kB │ map:    16.56 kB
+dist/renderer/assets/chunk-X3CZISLH-BW6uUDd5.js                                  8.64 kB │ gzip:   3.61 kB │ map:    22.57 kB
+dist/renderer/assets/az-AZ-76LH7QW2-D1vjXlGQ.js                                  8.65 kB │ gzip:   3.63 kB │ map:    16.01 kB
+dist/renderer/assets/EngineeringWorkflowsView-CEZym-qR.js                        9.10 kB │ gzip:   3.11 kB │ map:    27.91 kB
+dist/renderer/assets/zh-HK-E62DVLB3-DYkBmKh3.js                                  9.12 kB │ gzip:   4.14 kB │ map:    17.73 kB
+dist/renderer/assets/chunk-L3NEJ4N5-BhCFzPnE.js                                  9.78 kB │ gzip:   3.11 kB │ map:    34.93 kB
+dist/renderer/assets/cynefinDiagram-5FMLGOSQ-C9TqYowz.js                        10.00 kB │ gzip:   3.56 kB │ map:    34.39 kB
+dist/renderer/assets/kk-KZ-P5N5QNE5-CEpPwfId.js                                 10.16 kB │ gzip:   4.23 kB │ map:    22.69 kB
+dist/renderer/assets/kaa-6HZHGXH3-DvbKnCi6.js                                   10.21 kB │ gzip:   4.22 kB │ map:    18.10 kB
+dist/renderer/assets/EngineeringInboxView-l_RydulH.js                           10.30 kB │ gzip:   3.77 kB │ map:    39.40 kB
+dist/renderer/assets/stateDiagram-D77RDMKH-jbdI0q6f.js                          10.73 kB │ gzip:   3.79 kB │ map:    36.83 kB
+dist/renderer/assets/diagram-VSXAHHWV-CH85Ibro.js                               10.76 kB │ gzip:   4.17 kB │ map:    38.26 kB
+dist/renderer/assets/MountedKernelsTab-Cd4I7VQP.js                              10.78 kB │ gzip:   3.48 kB │ map:    32.30 kB
+dist/renderer/assets/dagre-GXQ25YYZ-BhjsRUFK.js                                 11.06 kB │ gzip:   4.20 kB │ map:    40.88 kB
+dist/renderer/assets/LibraryViews-CaPkVPd1.js                                   11.38 kB │ gzip:   3.62 kB │ map:    32.38 kB
+dist/renderer/assets/FeedbackTriageView-DiZAfXYX.js                             11.94 kB │ gzip:   4.30 kB │ map:    39.01 kB
+dist/renderer/assets/BotWorkspaceCenterView-BhPtw0li.js                         12.06 kB │ gzip:   4.62 kB │ map:    42.70 kB
+dist/renderer/assets/lt-LT-XHIRWOB4-BNrLJ1v3.js                                 12.54 kB │ gzip:   5.40 kB │ map:    20.84 kB
+dist/renderer/assets/d3-selection-C99T4y4O.js                                   12.86 kB │ gzip:   4.17 kB │ map:    49.71 kB
+dist/renderer/assets/vi-VN-M7AON7JQ-r64zBAkl.js                                 13.90 kB │ gzip:   5.83 kB │ map:    24.91 kB
+dist/renderer/assets/da-DK-5WZEPLOC-Bz3heAae.js                                 14.45 kB │ gzip:   6.11 kB │ map:    21.91 kB
+dist/renderer/assets/BoardSpecTab-YtXM4Gm0.js                                   15.05 kB │ gzip:   5.83 kB │ map:    54.08 kB
+dist/renderer/assets/EngineeringTasksView-xuoJ2KH8.js                           15.29 kB │ gzip:   5.24 kB │ map:    66.34 kB
+dist/renderer/assets/chunk-75Z2AOVW-CS9m-Gne.js                                 15.49 kB │ gzip:   6.16 kB │ map:    79.85 kB
+dist/renderer/assets/th-TH-HPSO5L25-FJbcRCx3.js                                 15.56 kB │ gzip:   5.22 kB │ map:    32.68 kB
+dist/renderer/assets/chunk-SVP7TREG-WwDWBnq3.js                                 15.69 kB │ gzip:   4.39 kB │ map:    52.10 kB
+dist/renderer/assets/d3-interpolate-DpQIiboQ.js                                 15.85 kB │ gzip:   6.57 kB │ map:    59.59 kB
+dist/renderer/assets/nn-NO-6E72VCQL-BCO8dn6w.js                                 16.00 kB │ gzip:   6.76 kB │ map:    23.44 kB
+dist/renderer/assets/diagram-VX7I27RA-CVzQUzxD.js                               16.22 kB │ gzip:   5.71 kB │ map:    86.69 kB
+dist/renderer/assets/nl-NL-IS3SIHDZ-DLyIsNDT.js                                 16.77 kB │ gzip:   6.95 kB │ map:    23.90 kB
+dist/renderer/assets/mermaid-parser.core-DancQ4Qk.js                            16.79 kB │ gzip:   3.98 kB │ map:    68.65 kB
+dist/renderer/assets/ishikawaDiagram-5VMMS53U-Bwgy7sp7.js                       17.36 kB │ gzip:   6.58 kB │ map:    62.71 kB
+dist/renderer/assets/my-MM-5M5IBNSE-Ce4BOGTo.js                                 17.62 kB │ gzip:   5.33 kB │ map:    37.44 kB
+dist/renderer/assets/hu-HU-A5ZG7DT2-BRLieSM9.js                                 18.13 kB │ gzip:   7.62 kB │ map:    28.67 kB
+dist/renderer/assets/fi-FI-Z5N7JZ37-BQLER0sl.js                                 18.45 kB │ gzip:   7.57 kB │ map:    27.11 kB
+dist/renderer/assets/kab-KAB-ZGHBKWFO-Dnq2eufC.js                               18.83 kB │ gzip:   7.59 kB │ map:    28.47 kB
+dist/renderer/assets/zh-TW-RAJ6MFWO-oGcBVsjt.js                                 19.03 kB │ gzip:   8.90 kB │ map:    39.41 kB
+dist/renderer/assets/zh-CN-LNUGB5OW-iaAO754c.js                                 19.10 kB │ gzip:   8.91 kB │ map:    39.83 kB
+dist/renderer/assets/EngineeringDashboardView-1ADFFk4r.js                       19.14 kB │ gzip:   6.09 kB │ map:    63.37 kB
+dist/renderer/assets/lv-LV-5QDEKY6T-D1K_phdY.js                                 19.18 kB │ gzip:   7.83 kB │ map:    31.16 kB
+dist/renderer/assets/gl-ES-HMX3MZ6V-DhoGcWEN.js                                 19.43 kB │ gzip:   7.77 kB │ map:    27.27 kB
+dist/renderer/assets/tr-TR-DEFEU3FU-sHX4BzdC.js                                 19.55 kB │ gzip:   8.00 kB │ map:    31.49 kB
+dist/renderer/assets/cs-CZ-2BRQDIVT-C50ri-CD.js                                 19.57 kB │ gzip:   8.44 kB │ map:    30.94 kB
+dist/renderer/assets/pt-PT-UZXXM6DQ-Dx8eUwLq.js                                 19.69 kB │ gzip:   7.83 kB │ map:    27.80 kB
+dist/renderer/assets/id-ID-SAP4L64H-BqxAK7Ii.js                                 19.72 kB │ gzip:   7.72 kB │ map:    26.88 kB
+dist/renderer/assets/ca-ES-6MX7JW3Y-Cmil5Fc2.js                                 19.83 kB │ gzip:   7.94 kB │ map:    27.70 kB
+dist/renderer/assets/oc-FR-POXYY2M6-cL_RiAKe.js                                 19.88 kB │ gzip:   7.83 kB │ map:    28.34 kB
+dist/renderer/assets/nb-NO-T6EIAALU-CpNURjLL.js                                 20.15 kB │ gzip:   8.22 kB │ map:    27.99 kB
+dist/renderer/assets/kanban-definition-UXKFOSKX-CAMG6gG-.js                     20.33 kB │ gzip:   7.21 kB │ map:    67.82 kB
+dist/renderer/assets/he-IL-6SHJWFNN-OcEjj0hy.js                                 20.36 kB │ gzip:   7.58 kB │ map:    55.04 kB
+dist/renderer/assets/bg-BG-XCXSNQG7-CW2bgLWF.js                                 20.81 kB │ gzip:   7.44 kB │ map:    57.70 kB
+dist/renderer/assets/pt-BR-5N22H2LF-pM6uyygh.js                                 21.08 kB │ gzip:   8.25 kB │ map:    29.32 kB
+dist/renderer/assets/eu-ES-A7QVB2H4-DbEcTJp2.js                                 21.24 kB │ gzip:   8.26 kB │ map:    28.52 kB
+dist/renderer/assets/es-ES-U4NZUMDT-BWRhMf74.js                                 21.39 kB │ gzip:   8.53 kB │ map:    29.24 kB
+dist/renderer/assets/sl-SI-NN7IZMDC-TN7thsIy.js                                 21.40 kB │ gzip:   8.62 kB │ map:    30.45 kB
+dist/renderer/assets/sv-SE-XGPEYMSR-BXOXHDAO.js                                 21.56 kB │ gzip:   8.60 kB │ map:    30.30 kB
+dist/renderer/assets/EngineeringMeetingsView-Clof2j6A.js                        21.73 kB │ gzip:   6.47 kB │ map:    74.52 kB
+dist/renderer/assets/it-IT-JPQ66NNP--J5VtPEP.js                                 22.10 kB │ gzip:   8.62 kB │ map:    29.53 kB
+dist/renderer/assets/sk-SK-C5VTKIMK-CQPSE9ic.js                                 22.36 kB │ gzip:   9.14 kB │ map:    34.83 kB
+dist/renderer/assets/pl-PL-T2D74RX3-DCbr2HrZ.js                                 22.55 kB │ gzip:   9.27 kB │ map:    33.68 kB
+dist/renderer/assets/ro-RO-JPDTUUEW-DTjf3SU4.js                                 23.19 kB │ gzip:   8.98 kB │ map:    33.81 kB
+dist/renderer/assets/journeyDiagram-3NMN7TZE-BXZeRntk.js                        23.26 kB │ gzip:   8.22 kB │ map:    80.07 kB
+dist/renderer/assets/de-DE-XR44H4JA-BcUH4ske.js                                 23.38 kB │ gzip:   9.01 kB │ map:    31.40 kB
+dist/renderer/assets/ja-JP-DBVTYXUO-DwqOz9t-.js                                 23.45 kB │ gzip:   8.83 kB │ map:    50.29 kB
+dist/renderer/assets/mindmap-definition-YA3MSWOX-DPFFOwQz.js                    23.49 kB │ gzip:   8.01 kB │ map:    76.28 kB
+dist/renderer/assets/fr-FR-RHASNOE6-Bu9dZek0.js                                 23.49 kB │ gzip:   8.91 kB │ map:    32.06 kB
+dist/renderer/assets/bn-BD-2XOGV67Q-jYg2m-fl.js                                 23.64 kB │ gzip:   6.72 kB │ map:    50.72 kB
+dist/renderer/assets/ko-KR-MTYHY66A-C0SekEkD.js                                 23.92 kB │ gzip:   9.22 kB │ map:    49.68 kB
+dist/renderer/assets/graphlib-DS17s2tU.js                                       23.95 kB │ gzip:   8.35 kB │ map:   202.89 kB
+dist/renderer/assets/fa-IR-HGAKTJCU-CCrepDGh.js                                 24.28 kB │ gzip:   8.48 kB │ map:    67.56 kB
+dist/renderer/assets/TwinGraphView-DIYTFNth.js                                  25.10 kB │ gzip:   8.62 kB │ map:    80.70 kB
+dist/renderer/assets/wardleyDiagram-VM6X3IG4-QvMa0AvB.js                        25.27 kB │ gzip:   6.61 kB │ map:    81.88 kB
+dist/renderer/assets/dist-DdXDFcej.js                                           25.66 kB │ gzip:   6.46 kB │ map:   108.37 kB
+dist/renderer/assets/ar-SA-G6X2FPQ2-DxOIpwll.js                                 25.71 kB │ gzip:   9.16 kB │ map:    72.41 kB
+dist/renderer/assets/d3-scale-DEM7oMS9.js                                       26.58 kB │ gzip:   9.19 kB │ map:   170.51 kB
+dist/renderer/assets/rough.esm-Dy-Kn_BL.js                                      27.15 kB │ gzip:   8.89 kB │ map:    76.57 kB
+dist/renderer/assets/pa-IN-N4M65BXN-D6F6Nyum.js                                 28.02 kB │ gzip:   8.02 kB │ map:    60.09 kB
+dist/renderer/assets/gitGraphDiagram-WWUBYQGX-hJDUGxNX.js                       29.12 kB │ gzip:   8.61 kB │ map:   117.73 kB
+dist/renderer/assets/ku-TR-6OUDTVRD-BlcxsZgb.js                                 29.37 kB │ gzip:   9.31 kB │ map:    85.41 kB
+dist/renderer/assets/el-GR-BZB4AONW-DnpX6j0i.js                                 29.71 kB │ gzip:   9.64 kB │ map:    86.51 kB
+dist/renderer/assets/timeline-definition-24CTP7MA-BqvgdcGp.js                   30.48 kB │ gzip:  10.02 kB │ map:   107.80 kB
+dist/renderer/assets/EngineeringWhiteboardsView-CCfFeHqb.js                     30.51 kB │ gzip:  10.82 kB │ map:   107.31 kB
+dist/renderer/assets/erDiagram-RLTQ6QDP-6d1RUtRo.js                             30.78 kB │ gzip:  10.65 kB │ map:   104.62 kB
+dist/renderer/assets/ru-RU-B4JR7IUQ-CCp6sYYw.js                                 30.79 kB │ gzip:   9.91 kB │ map:    89.99 kB
+dist/renderer/assets/requirementDiagram-BXWQKSXE-Bq7R0PDg.js                    31.05 kB │ gzip:   9.83 kB │ map:    99.79 kB
+dist/renderer/assets/uk-UA-QMV73CPH-CyNrvBex.js                                 31.68 kB │ gzip:  10.14 kB │ map:    92.89 kB
+dist/renderer/assets/pica-CXv_OHDX.js                                           31.80 kB │ gzip:  12.49 kB │ map:   122.44 kB
+dist/renderer/assets/hi-IN-IWLTKZ5I-BxTB7mfx.js                                 32.39 kB │ gzip:   9.12 kB │ map:    69.80 kB
+dist/renderer/assets/quadrantDiagram-AXDQQJYC-2DF59Ss0.js                       33.63 kB │ gzip:   9.81 kB │ map:   111.69 kB
+dist/renderer/assets/ta-IN-2NMHFXQM-BAOO5cna.js                                 35.31 kB │ gzip:   8.54 kB │ map:    77.72 kB
+dist/renderer/assets/chunk-OSK3NFVY-EYSnY_8F.js                                 36.56 kB │ gzip:   7.96 kB │ map:   118.50 kB
+dist/renderer/assets/km-KH-HSX4SM5Z-Cg8WO8Y4.js                                 36.69 kB │ gzip:   9.25 kB │ map:    81.14 kB
+dist/renderer/assets/layout-D7JM2Yhv.js                                         36.89 kB │ gzip:  13.27 kB │ map:   257.46 kB
+dist/renderer/assets/chunk-IMKFNOWR-BWmxFhHu.js                                 37.73 kB │ gzip:  12.31 kB │ map:   126.51 kB
+dist/renderer/assets/sankeyDiagram-P5KCCOFB-gZRQZ1HZ.js                         38.96 kB │ gzip:  14.76 kB │ map:   114.85 kB
+dist/renderer/assets/vennDiagram-4TSXK5OY-BlNHn5nN.js                           41.25 kB │ gzip:  15.17 kB │ map:   187.14 kB
+dist/renderer/assets/blockDiagram-I7D4REHJ-D6l-uNgh.js                          41.52 kB │ gzip:  13.43 kB │ map:   136.80 kB
+dist/renderer/assets/mr-IN-CRQNXWMA-5c1LjWHQ.js                                 42.29 kB │ gzip:  10.72 kB │ map:    92.41 kB
+dist/renderer/assets/xychartDiagram-S5SC5T6Z-DoEBDXyw.js                        42.90 kB │ gzip:  11.79 kB │ map:   142.22 kB
+dist/renderer/assets/image-blob-reduce.esm-ZiL83eII.js                          45.44 kB │ gzip:  16.34 kB │ map:   173.39 kB
+dist/renderer/assets/chunk-TICWLB2K-Bn2KDfHl.js                                 48.87 kB │ gzip:  15.82 kB │ map:   152.80 kB
+dist/renderer/assets/RightWorkspacePane-DlA7z9rf.js                             49.33 kB │ gzip:  15.15 kB │ map:   155.11 kB
+dist/renderer/assets/chunk-GMAD6QVW-D-5rrYVS.js                                 51.30 kB │ gzip:  16.76 kB │ map:   136.50 kB
+dist/renderer/assets/ganttDiagram-EL5Y4UJY-B7lmcjrp.js                          52.49 kB │ gzip:  17.44 kB │ map:   169.07 kB
+dist/renderer/assets/chunk-SHT3W25Y-TR2fAvvq.js                                 61.28 kB │ gzip:  19.90 kB │ map:   195.32 kB
+dist/renderer/assets/c4Diagram-7LVT6UL2-BNEbbiwV.js                             64.85 kB │ gzip:  18.62 kB │ map:   193.48 kB
+dist/renderer/assets/CdsIcon-BketiWVg.js                                        71.05 kB │ gzip:  27.54 kB │ map:    53.89 kB
+dist/renderer/assets/cose-bilkent-JH36ORCC-o1CbsN3_.js                          81.34 kB │ gzip:  21.59 kB │ map:   302.06 kB
+dist/renderer/assets/chunk-4HAMMTFA-LUGAFawp.js                                104.95 kB │ gzip:  25.58 kB │ map:   413.86 kB
+dist/renderer/assets/swimlanes-42K2YHIH-DlXZRy_l.js                            111.11 kB │ gzip:  38.01 kB │ map:   538.89 kB
+dist/renderer/assets/sequenceDiagram-WJ2MYXX4-3mp3YtpY.js                      115.85 kB │ gzip:  30.63 kB │ map:   351.62 kB
+dist/renderer/assets/dist-fffiabpO.js                                          147.59 kB │ gzip:  49.43 kB │ map:   612.93 kB
+dist/renderer/assets/architectureDiagram-5GKGNRK7-CN4G3bTW.js                  148.99 kB │ gzip:  41.18 kB │ map:   595.35 kB
+dist/renderer/assets/style-Dc4Iypxw.js                                         153.85 kB │ gzip:  48.96 kB │ map:   690.64 kB
+dist/renderer/assets/LegacyForgeOpsApp-U934dZBK.js                             228.44 kB │ gzip:  56.80 kB │ map:   743.90 kB
+dist/renderer/assets/chunk-DU6HZSFF-D7uaBZ8H.js                                238.79 kB │ gzip:  39.75 kB │ map:   615.26 kB
+dist/renderer/assets/katex-BxGmONnW.js                                         258.61 kB │ gzip:  77.47 kB │ map:   969.59 kB
+dist/renderer/assets/NativePtyTerminalView-gVUMlP81.js                         336.23 kB │ gzip:  85.17 kB │ map:   708.85 kB
+dist/renderer/assets/cytoscape.esm-nTrd5EVq.js                                 441.76 kB │ gzip: 139.72 kB │ map: 1,862.32 kB
+dist/renderer/assets/CollabDocPane-CQFHy7Yn.js                                 642.62 kB │ gzip: 199.12 kB │ map: 3,106.62 kB
+dist/renderer/assets/chunk-FOHPRMQF-DhwWuAwv.js                                662.13 kB │ gzip: 143.19 kB │ map: 2,082.75 kB
+dist/renderer/assets/index-B0JAzhjh.js                                         797.68 kB │ gzip: 244.60 kB │ map: 3,068.67 kB
+dist/renderer/assets/prod-Dc2zdknU.js                                        1,089.31 kB │ gzip: 343.31 kB │ map: 3,009.28 kB
+dist/renderer/assets/chunk-EIO257PC-BXs09QZM.js                              1,821.04 kB │ gzip: 744.25 kB │ map: 1,886.25 kB
+
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 3.78s
+
+> forgeops@2.1.0 postbuild
+> node --experimental-strip-types verify/twin-graph-geometry.verify.mjs dist/renderer .isolated/phase-0-current/twin-graph
+
+(node:15432) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[U_graph] PASS 12 measured states; D:\Desktop\Courses_27\SE\Software-factory\.isolated\phase-0-current\twin-graph
+
+> forgeops@2.1.0 verify:task-board
+> node --experimental-strip-types verify/tasks-zero-form.verify.mjs dist/renderer .isolated/phase-0-current/tasks
+
+(node:32012) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+> forgeops@2.1.0 verify:gates
+> node --experimental-strip-types --test --test-concurrency=1 "verify/**/*.verify.ts"
+
+✔ product benchmark accepts delayed headers and transmits the full UTF-8 JSON request (150.2411ms)
+✔ product benchmark classifies the explicit deadline before headers and cancellation during a partial body (178.6389ms)
+✔ product benchmark errors expose status and category without server response content (8.8861ms)
+(node:43652) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ opt-in benchmark rejects invalid flags, other CLI models, interactive sessions and legacy adapters (7.9264ms)
+✔ Pi attestation requires a completed assistant event with the exact model on the entire stream (1.4359ms)
+✔ benchmark driver uses authenticated product REST, validates scoped edits and resumes one session over process restart (33762.0788ms)
+(node:38612) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Bot candidate pages expose pinned verified Git changes in exactly their source project (19416.1991ms)
+(node:30584) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Bot inventory and its read-only delegation reference exact registered conversations for same-name repositories (2548.6388ms)
+✔ Bot inbox read-only dispatch excludes demo and benchmark registrations and accepts a registration without a session (3481.8577ms)
+(node:39552) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 总管只在需要人处理时发通知，工具归属与重投绑定到真实消息 (1206.0093ms)
+(node:40788) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ persists five role templates and custom workspaces, checks stale edits, restores snapshots, preserves archived bots across restart (234.5812ms)
+✔ serves the same edited bot after a complete HTTP runtime shutdown and restart (378.4798ms)
+(node:35868) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ one channel send reaches SQLite and its handler once, including ordinary and delegated work (6184.8742ms)
+(node:28832) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ an interrupted accepted channel send reopens the original post after a real process restart (2435.907ms)
+(node:32628) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ three registered repos complete one 14-decision request across the 12-step boundary (7625.288ms)
+✔ three registered repos complete one 14-decision request across interruption after committed tool (7049.0813ms)
+(node:28084) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Chief receives ordinary Chinese via HTTP, feeds back validated receipts and persists an idempotent source post (1505.9128ms)
+✔ invalid, unauthorized or expired chief turns cannot dispatch actions (490.8728ms)
+✔ normal runs use the configured official CLI while locked runs use Pi and only host-registered benchmark repositories (2324.5065ms)
+(node:23612) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees (10583.6174ms)
+✔ the locked benchmark host issues a read-only native monitor only for its explicit repo registration (2431.7052ms)
+✔ Pi usage distinguishes missing measurements, sums assistant turns, and drops repeated turn-end events (2.2047ms)
+(node:25960) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ ChangePacket State Machine & Unified Typed Command Registry
+  ✔ classifies 10 greenfield & brownfield intents into T0..T3 and enforces legal stage transitions (2.1053ms)
+  ✔ enforces 3-tier Progressive Disclosure, human-only guards, idempotency, undo, TOCTOU approvals, atomic batches & HTTP routes (437.7956ms)
+✔ ChangePacket State Machine & Unified Typed Command Registry (441.3569ms)
+(node:20464) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station
+  ✔ provisions isolated worktrees, blocks path traversal, and preserves rescue ref on rewind (3002.003ms)
+  ✔ authenticates per-attempt MCP bearer tokens and revokes access immediately after slice exit (125.7247ms)
+✔ Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station (3130.0393ms)
+(node:38908) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Bot inbox, live role routing, and verified scoped edits use the normal chat path (42705.922ms)
+(node:3960) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ conversation sends use ownership tokens across channels, Home and late release (1.3825ms)
+✔ Bot coordinates concurrent repos, linked checkout overlaps, three slots, and older ready groups (24909.5843ms)
+(node:46868) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ restart preserves running and queued Bot requests without launching them again (7388.1083ms)
+(node:41588) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Core Twin-Graph, DDD & Cognitive Memory Invariants
+  ✔ compiles collapsible Twin-Graph, isolates RewindSet, and blocks GhostNode cycles (4.8743ms)
+  ✔ enforces DDD Ubiquitous Language forbidden synonym detection & fail-closed audit parsing (1.5546ms)
+  ✔ computes Ebbinghaus capsule tiers and SQLite FTS5 + bi-temporal supersession (23.1017ms)
+  ✔ enforces same-wave fileScope mutual exclusion and generates multi-language Wave 0/1/2 plans (18.7402ms)
+  ✔ blocks suppression directives, protected config edits, hollow tests, and circular imports via static-gates (13.6341ms)
+  ✔ prunes rolled-back observations and recent facts while preserving constitutional and pre-checkpoint beliefs (87.2867ms)
+✔ Core Twin-Graph, DDD & Cognitive Memory Invariants (151.2225ms)
+(node:7588) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ demo records stay in their session across reads, writes, restart and pruning (1693.226ms)
+✔ an old global sample requires matching fixture content; changed records and user records remain visible (87.3924ms)
+(node:45480) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 协作文档的 Markdown 导入保留链接、勾选状态和正文顺序 (25.7082ms)
+✔ 同段交叉修订保留先写内容，另一段独立落笔；服务重启只恢复正文 (96.6808ms)
+✔ 消融报表演练保留九行未知指标，并拒绝覆盖冻结报告和复用旧回执 (431.17ms)
+(node:40776) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ formal open decisions appear in the workspace without duplicating notifications (2144.1723ms)
+(node:1108) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Full-Stack ForgeRuntime Control Plane & Twin-Graph E2E
+  ✔ enforces Bearer auth, executes a Change through all QA checkpoints to G3-CERTIFIED, and preserves Hub on Archive (54145.6248ms)
+✔ Full-Stack ForgeRuntime Control Plane & Twin-Graph E2E (54147.0893ms)
+(node:49752) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ 旧版项目盘点可只读补查，一条旧失败只产生一份新答案 (1521.9044ms)
+(node:48192) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ meeting API preserves authored turns and output links across retries and runtime restart (434.7784ms)
+✔ meeting model fixture shows the actual speaker and atomically retries a failed round (19.4439ms)
+(node:25712) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ one human source runs three independent workers with overlapping intervals and consistent product projections (12125.8509ms)
+✔ replaying WBS events follows the current plan after reassign, delete, completion and forced decomposition (4086.8144ms)
+✔ real gate, failed checkpoint and rewind update existing projections while preserving annotations (6391.1225ms)
+(node:12924) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Native Multi-Agent Kernels, CollabBus & MCP Collaboration
+  ✔ probes known CLI versions within the requested budget and distinguishes missing, failed, and timed out probes (3.6143ms)
+  ✔ enforces Buzz/Ankole audience-intersection gates on CollabBus queries and subscriptions (1.7389ms)
+  ✔ hardens CLI args, JSONL parsing, and rate-limit/auth classification across claude, codex, and gemini (2.4292ms)
+  ✔ exposes forge_collab_post, forge_collab_read, and forge_collab_delegate over loopback HTTP MCP with audience enforcement (108.4673ms)
+  ✔ executes CrossKernelCollaborator handoff workflow and blocks self-review (7.6176ms)
+✔ Native Multi-Agent Kernels, CollabBus & MCP Collaboration (125.4103ms)
+✔ recognizes an explicit Chinese delivery without rewriting the goal (11.2724ms)
+✔ analysis, quoted instructions, and conditions authorize no edit (0.5621ms)
+✔ asks for paths without taking a partial or ambiguous scope (0.5315ms)
+✔ 普通 Go 导入路径保留为需求上下文，不扩大写入授权 (0.475ms)
+(node:40656) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+warning: in the working copy of 'launch-directory.txt', LF will be replaced by CRLF the next time Git touches it
+✔ 首页新建工程使用独立 Git，重复发送与重启沿用同一工程 (3623.3394ms)
+✔ Windows cross-volume verifier inherits the verified origin pnpm store only for offline install (15942.4108ms)
+✔ same-volume, non-install, and non-offline commands do not query a pnpm store (6.7918ms)
+(node:21968) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ selected repository configuration uses CAS and binds real hybrid verification to its revision (17475.9126ms)
+(node:28904) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Quick Chat scopes real records and preserves a read-only retry path (1414.2979ms)
+(node:9120) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ keeps a failed reply pending and retries only its original thread and prompt (1378.1492ms)
+(node:26776) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync
+  ✔ masks sensitive keys/emails locally and restores them accurately (1.5949ms)
+  ✔ exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation (2448.0203ms)
+  ✔ compiles >4-module PRDs with real non-goals, boundary matrix, NFR budget, UI contracts, and non-overlapping BoardNodes (1115.8407ms)
+  ✔ supports Google-Docs anchored comments, suggestions, queued steering batch apply, nested review council, and English demo seed (1414.2185ms)
+  ✔ synchronizes real Yjs CRDT WebSocket updates across authenticated clients and enforces WS auth (1497.6252ms)
+✔ Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync (6479.5467ms)
+(node:28364) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ runtime startup recovers closed scoped requests and preserves live owners, approvals, and worktree files (1436.4413ms)
+(node:8752) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ runtime ownership remains exclusive across processes and is released on process termination (158.0091ms)
+(node:11228) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ worker recovery shares fingerprint and checkpoint watermarks (1.0373ms)
+✔ product rejects a removed assertion, suppression, config weakening, unauthorized path and renamed same-provider independent review (12796.077ms)
+✔ 隔离验收从指定子目录准备依赖，构建产物不进入候选提交 (8286.8679ms)
+✔ 包内构建输出可改变目录时间戳，授权源码写回仍会被识别 (29.2178ms)
+(node:15220) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:38540) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:23036) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ saved scoped proposal revalidation uses the exact bytes and original gate without a model (29358.8582ms)
+(node:7348) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+warning: in the working copy of 'check.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/api.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'check.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/api.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+▶ SDLC Studio v3.1 End-to-End Capabilities
+  ✔ probes codebase exports, importer fan-in, verify command, Git reverts, and grounds HAMA missions (1296.9219ms)
+  ✔ classifies failures deterministically, blocks test tampering & spin loops, and serializes Read/Write contention (8.7385ms)
+warning: in the working copy of 'check.mjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'package.json', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/api.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/auth.ts', LF will be replaced by CRLF the next time Git touches it
+  ✔ supports pause-for-takeover, never reverts manual IDE edits on failed verify, certifies on handover fix, and computes Causal Diff (3211.7169ms)
+  ✔ reconciles external Git hotfixes & Revert commits against L3_locked memory and resolves contested observations (1399.7479ms)
+✔ SDLC Studio v3.1 End-to-End Capabilities (5918.8053ms)
+(node:32152) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ SDLC-Studio v4 End-to-End Collaborative Workflow
+  ✔ executes full v4 lifecycle across real SQLite, Git worktrees, write-tree diffs, CollabBus, Ship anti-self-approval, delivery, and native CLI probes (19060.3681ms)
+✔ SDLC-Studio v4 End-to-End Collaborative Workflow (19061.7286ms)
+(node:25128) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard
+  ✔ fans out 3 parallel threads with Morandi tints, keeps traces inside thread replies, records CollabBus handoffs, and durably resumes awaiting_human across restart (1901.5926ms)
+  ✔ enforces optimistic concurrency on Blackboard writes and rejects overlapping FileScopeLeases (1771.9064ms)
+✔ Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard (3675.2362ms)
+(node:48276) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ manual, inbox, meeting and chief tasks bind the originating project without granting writes (5087.3564ms)
+(node:41024) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Task cards durably dispatch through a registered project and open the verified Git artifact (9292.126ms)
+(node:21656) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+✔ the production thread entry audits Wave 0 rejection, projects its Twin decision and drains the thread priority queue (6276.5075ms)
+warning: in the working copy of 'app.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'contract.cjs', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'contracts/dto.go', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'go.mod', LF will be replaced by CRLF the next time Git touches it
+✔ six topology decisions are deterministic and respect observed evidence (5.0849ms)
+✔ measured conflicts and failed compaction cause targeted fallback (0.6625ms)
+✔ actual intersecting wildcard leases are recognized in router and swarm (0.687ms)
+✔ execution admission queues fairly within a thread, respects global cap and releases on abort (1.596ms)
+warning: in the working copy of 'app.ts', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'contracts/dto.go', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+✔ Wave 0 compilation and explicit contract checks gate an isolated integration (14225.0725ms)
+(node:49408) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+▶ Single-Executor Fine-Grained Twin Checkpoint Engine
+  ✔ compiles fine-grained PM phases bound to ONE persistent worker with bounded context (3.5619ms)
+  ✔ advances checkpoints sequentially and compacts single-worker context at checkpoint boundaries (1.7057ms)
+  ✔ rolls back to an earlier checkpoint, preserves superseded steps as Ghost nodes, and adds Restore edge (1.3985ms)
+  ✔ persists a single explicit demo, Twin rollback revisions and Trust Ladder rules over HTTP (1371.9296ms)
+  ✔ projects trustworthy checkpoints through HTTP, aggregates only project evidence, and preserves manual and legacy actions across SQLite restart (3353.0627ms)
+✔ Single-Executor Fine-Grained Twin Checkpoint Engine (4733.4319ms)
+(node:28088) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ WBS and delivery require real scoped changes and publish the exact reviewed Git candidate (16125.9032ms)
+(node:28380) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ Home answers the first workspace-wide project query from local records (1441.4715ms)
+(node:21380) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ legacy migration classifies temporary paths and groups directory aliases without losing thread history (87.4072ms)
+✔ concurrent explicit demo requests share a workspace and pruning preserves real, benchmark and external folders (1644.4225ms)
+(node:42996) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✔ WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps & Theme across SQLite reopen (198.0015ms)
+✔ HTTP /api/v4/* workspace suite endpoints serve full CRUD over live server (340.8063ms)
+ℹ tests 102
+ℹ suites 10
+ℹ pass 102
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 600082.8332

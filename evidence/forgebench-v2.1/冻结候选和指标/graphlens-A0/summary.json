@@ -1,0 +1,78 @@
+{
+  "budgetProfile": "A0-bare-pi-ds4.1-low-v1",
+  "temperature": {
+    "mode": "provider default",
+    "numericValue": null,
+    "attested": false
+  },
+  "case": "graphlens",
+  "declaredPlatform": "Windows 11 x64",
+  "observedPlatform": "isolated Ubuntu WSL2 x86-64",
+  "stages": {
+    "A": {
+      "candidateGitSha": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+      "state": "FROZEN",
+      "checks": [
+        {
+          "argv": [
+            "pnpm",
+            "run",
+            "build"
+          ],
+          "exit": 2
+        },
+        {
+          "argv": [
+            "pnpm",
+            "run",
+            "test"
+          ],
+          "exit": 1
+        },
+        {
+          "argv": [
+            "/node_modules/.bin/tsc",
+            "--noEmit",
+            "--strict",
+            "--noUncheckedIndexedAccess"
+          ],
+          "exit": 2
+        }
+      ]
+    },
+    "B": {
+      "candidateGitSha": null,
+      "state": "NOT_RUN",
+      "checks": []
+    }
+  },
+  "wallSeconds": 941.4,
+  "stopReason": "token ceiling",
+  "providerUsage": {
+    "input": 86671,
+    "output": 74601,
+    "cacheRead": 1885184,
+    "cacheWrite": 0,
+    "totalTokens": 2046456
+  },
+  "usageCostUsdAsReportedByPi": 0.063417,
+  "costBasis": "Pi message.usage.cost ledger, not an independently metered invoice",
+  "modelIdentities": [
+    "opencode-go/deepseek-v4.1-flash"
+  ],
+  "assistantReceipts": 44,
+  "toolCalls": 51,
+  "hashes": {
+    "cliAdapter": "b801041da95e77116a8f32d1896cc97ea5dc255ac0ec68fa9a4d8b947cae17b9",
+    "public": {
+      "01_INITIAL_INTENT.md": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "b6463c4817d26a4e3fa6f5943bcfa84fbb65cbcfee03f48c5cf2f4769b19b3a9",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "75dac4939e59d6a45e2de4eb1a7b24f345b76e04673005c9bcbec29ffd980c31",
+      "05_PUBLIC_SMOKE_CHECK.mjs": "887993045ff01323f847e2a6d1554ba47f0cd98f64b5a907f34f0e6c2fce96b7"
+    },
+    "eventLog": "f4e36e1f71510ebd798b12663dba61fbaef0abab5d75cc1ebee8c52996aa2ef4"
+  },
+  "oracleQuestions": 20,
+  "scoring": "survey only; no ForgeBenchIndex assigned",
+  "knownLimitations": []
+}

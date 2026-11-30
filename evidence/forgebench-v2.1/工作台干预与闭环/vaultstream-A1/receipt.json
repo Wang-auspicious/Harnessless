@@ -1,0 +1,20 @@
+{
+  "target": "vaultstream",
+  "arm": "A1",
+  "commit": "d8e2d800c01c096f5229541a3685a706ad52bd67",
+  "tree": "3b1c3d0f16095977196adfdeeb01ad4a6e0ba466",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "H_touch": {
+      "file": "H_touch.json",
+      "sha256": "6064706818c2935f69e89b590aab36607e601c65e37b8444634ed25c1714756a"
+    },
+    "H_closure": {
+      "file": "H_closure.json",
+      "sha256": "6ab0b9834305513fbe91dc9ecd777db0aece9e4dd2eede1b4709af85520adcc3"
+    }
+  },
+  "sources": {
+    "运行计数.json": "13839fe14a01d784182ebdc5546c58d26fbd7c4c1cdd7355a15caace18cd9ebe"
+  }
+}

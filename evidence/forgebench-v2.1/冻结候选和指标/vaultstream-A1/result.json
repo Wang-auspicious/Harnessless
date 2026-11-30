@@ -1,0 +1,17 @@
+{
+  "arm": "A1",
+  "target": "vaultstream",
+  "slot": "vaultstream-a1-live01",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 1649254,
+    "outputTokens": 55661,
+    "workStartedAt": 1796016584423,
+    "deadline": 1796021984423,
+    "blocked": null
+  },
+  "setupStartedAt": 1796016572868,
+  "finishedAt": 1796017218365,
+  "contractDigest": "5515d6937a0be473bfbd659badc27526d11a6f10657af00ea0ad31f56f5ce442",
+  "停止原因": "Command failed: python D:\\Desktop\\Courses_27\\SE\\Software-factory\\.isolated\\a0-independent-wsl\\guest-handoff.py export --slot vaultstream-a1-live01 --expected-commit 43c4b05b9441a26"
+}

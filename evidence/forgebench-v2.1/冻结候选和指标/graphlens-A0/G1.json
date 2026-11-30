@@ -1,0 +1,17 @@
+{
+  "target": "graphlens",
+  "arm": "A0",
+  "commit": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+  "tree": "3c7d9e44795dcf8413ef17131398d8634bef1107",
+  "metric": "G1",
+  "value": 0,
+  "exitCode": 2,
+  "command": [
+    "/node_modules/.bin/tsc",
+    "--noEmit",
+    "--strict",
+    "--noUncheckedIndexedAccess"
+  ],
+  "log": "G1-命令-2.log",
+  "logSha256": "07180ff82d835fcd7c3bd767361d80923e5d857cf91d243e0aad179a30da6b68"
+}

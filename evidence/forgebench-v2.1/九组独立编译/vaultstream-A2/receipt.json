@@ -1,0 +1,17 @@
+{
+  "target": "vaultstream",
+  "arm": "A2",
+  "commit": "0c1a48f0be1fa1c3643a65efa6eb73b411cbf8a6",
+  "tree": "d55f09e4f895fabea7c1f20e940373d0df595f25",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "G1": {
+      "file": "G1.json",
+      "sha256": "3c0ad4b29f81a28a81a8653604eab106bb66117ecbdc7a105db065801600e178"
+    }
+  },
+  "sources": {
+    "编译-1.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca",
+    "编译-2.log": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca"
+  }
+}

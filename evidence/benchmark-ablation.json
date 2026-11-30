@@ -1,0 +1,564 @@
+{
+  "版本": "ForgeBench v2.1",
+  "模式": "真实",
+  "模型": "opencode-go/deepseek-v4.1-flash",
+  "生成于": "2026-11-30T09:20:47.384Z",
+  "说明": "null 表示未测。系统 CLI 仅适用 G1 至 G6。",
+  "结果": [
+    {
+      "工程": "vaultstream",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+      "源树": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+      "门禁": {
+        "G1": 1,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "8133deb48991325ef99d0cd4dcf64dcb11f66ee7c12f401faa93394d6481e4b3",
+        "G1": "f02d0dc41e6c02b72e900bb8f6daa24f59d5af2b8d956d5464d5db8cd1f946f4"
+      },
+      "回执SHA256": "59fce9fdce73b1b3a29964cf4974602a724ef7e0ee562128e491322954053a6d",
+      "独立复验摘要": [
+        "106d577b21593e7f61de0b51f6470648539aadb3e4018c81df4b385e6cdd0211"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "已冻结",
+        "阶段B": "NOT_RUN",
+        "总秒数": 1028.2,
+        "报告令牌": 2077574,
+        "文件数": 15
+      },
+      "结论": "证据未齐",
+      "错误": null
+    },
+    {
+      "工程": "vaultstream",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "d8e2d800c01c096f5229541a3685a706ad52bd67",
+      "源树": "3b1c3d0f16095977196adfdeeb01ad4a6e0ba466",
+      "门禁": {
+        "G1": 1,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 0
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "556dea51a0d9e2420ab257dd95c9031e9c3c37822c62350b6cfdd6db218b5c23",
+        "G1": "ce704aeb3d3340219dc916f433d314af0c562fb51cb7e9bf7b20af68bf1f8bc2",
+        "H_touch": "6064706818c2935f69e89b590aab36607e601c65e37b8444634ed25c1714756a",
+        "H_closure": "6ab0b9834305513fbe91dc9ecd777db0aece9e4dd2eede1b4709af85520adcc3"
+      },
+      "回执SHA256": "c8da06264e3df51133f6a8de3ffabdc96244849aac628433291ab14eb80a1c68",
+      "独立复验摘要": [
+        "0e687681565a48311dc0157df2c35e710a8d45fb475eff77f60134ccb515b43b",
+        "b69bbf533721e1278e0a6c3d826dcd10285211c34ddaaab07727404dc3aaff33"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "Command failed: python D:\\Desktop\\Courses_27\\SE\\Software-factory\\.isolated\\a0-independent-wsl\\guest-handoff.py export --slot vaultstream-a1-live01 --expected-commit 43c4b05b9441a26",
+        "合同摘要": "5515d6937a0be473bfbd659badc27526d11a6f10657af00ea0ad31f56f5ce442",
+        "总秒数": 633.942,
+        "报告令牌": 1649254,
+        "文件数": 12
+      },
+      "结论": "证据未齐",
+      "错误": null
+    },
+    {
+      "工程": "vaultstream",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "0c1a48f0be1fa1c3643a65efa6eb73b411cbf8a6",
+      "源树": "d55f09e4f895fabea7c1f20e940373d0df595f25",
+      "门禁": {
+        "G1": 1,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 1
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "b63221dd04ac76eef418190acdb24b413cb7db1a036ea1a8a766e8f5fd1763d6",
+        "G1": "20afae8a34e0671c67392be813724ba80a21ddbd39bdb104e678a4c24576dece",
+        "H_touch": "d101eabc8a1f67cd1cbc2c4e0f00f3d2a9b5c69a10d0ebe6a08cb83c52b35c8e",
+        "H_closure": "f6104e16c0d5bfb517943992b7343cf16016468f1ee3056ee13dcd14dcb58257"
+      },
+      "回执SHA256": "f0585dd01dff7b067966e00ec4794a3b8d3aa69efbd5b5e72802948b2fad46ae",
+      "独立复验摘要": [
+        "419a75b64d951e3f99fea8fa108715b4dd9e68f079e23651f15739965324f64d",
+        "9c28d242f6668619424b51d7778913c83fc05063ff28a2444756f26d5c2ec6d2"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint",
+        "合同摘要": "5515d6937a0be473bfbd659badc27526d11a6f10657af00ea0ad31f56f5ce442",
+        "总秒数": 768.315,
+        "报告令牌": 1117705,
+        "文件数": 28
+      },
+      "结论": "证据未齐",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+      "源树": "c0aec3426a0fdebddec85bd39aa33c834d7b03e4",
+      "门禁": {
+        "G1": 0,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G1": "0dc00994ab5d3fd83bc8bbbdd2532e494dd115d6ace7b84244b484e7cb94255a",
+        "G4": "59b467cddde4648545f3db22abeed9b759dc1b3800071beb2f60dfc3787d5d05"
+      },
+      "回执SHA256": "8c58bdef249cf80352c2d95e956fdc3a2fc60a2a50a8301ae8f310ec70aae697",
+      "独立复验摘要": [
+        "1551db2e0688c1f6581eca194e75bfd191cf9fb5c579d9cd5ac88eaaba2bbb0f"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "已冻结",
+        "阶段B": "NOT_RUN",
+        "总秒数": 3157.8,
+        "报告令牌": 2004049,
+        "文件数": 12
+      },
+      "结论": "硬门禁失败",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "36be69422dc2038fd50fc158eb28687c77600197",
+      "源树": "112a2601e21737c327c58d3469d750c063f5f94b",
+      "门禁": {
+        "G1": 1,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 0
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "edcbdcf1236e4d6ecb4051195ed813c362ddfa9ec7890c48c2760c0e7aed649b",
+        "G1": "41699ac5ebb58a39bdba03ccb12567df99a41cb46fd2383b3caa75d03db43be7",
+        "H_touch": "8e184a279cc13ad0816a589cb27ae61b2d9e9cca385bf0692f9efcb3749dd9d0",
+        "H_closure": "0e07764f857db4251afcfd8a6d096c7bcb72d557ce27ffbb26b0813ebaa3d96b"
+      },
+      "回执SHA256": "72e90d561d9bd75cad39f25873f871d549e45a0f021cf15d11d3e2099596e4eb",
+      "独立复验摘要": [
+        "ff3b0df76a148a1e9ce14c03b86ff8e64cc62ef84f42e999260460e422bb695e",
+        "79d2fae7a0a9e20b27c0dcaecca8520af09ec702c55ea20517687f6af45a818d"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "Pi RPC 进程已退出。",
+        "合同摘要": "8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f",
+        "总秒数": 688.741,
+        "报告令牌": 2024775,
+        "文件数": 17
+      },
+      "结论": "证据未齐",
+      "错误": null
+    },
+    {
+      "工程": "shortmark",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "71855447330d8705e9e52ec19fdf19c74a1feab9",
+      "源树": "f57d281ae670b615c659d36f42ec01aadf539d16",
+      "门禁": {
+        "G1": 0,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 0
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "a847e905e5e1e381e43763f25ca357c553a571f40b05b5cd4a084a6f5f9e198a",
+        "G1": "a521247e5472b869a07eec751f6184db23a2f2690c9e474ac83114a8a2c31ad3",
+        "H_touch": "082516a734771b9baf065d0562f5a084a71d1d609e2feb7b07602dcaa467171e",
+        "H_closure": "69b5efdda920c5c254a818071916c5a820f569a5ea85037fa32bca854ed654c8"
+      },
+      "回执SHA256": "2c859047af8ed2d0cd09935aa946ce07245ba2e89bf35c0f43952e32b7aa3f0c",
+      "独立复验摘要": [
+        "9bd81e47a1ad7188c0e33a1b7d68cc5428cb4cd8b184bcc3b97893d2da5cd63b",
+        "88c7cf41677b480536b05ea9d5d9d393f61d79d16e9103794478358df8478ec1"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint",
+        "合同摘要": "8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f",
+        "总秒数": 344.998,
+        "报告令牌": 252192,
+        "文件数": 2
+      },
+      "结论": "硬门禁失败",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A0",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+      "源树": "3c7d9e44795dcf8413ef17131398d8634bef1107",
+      "门禁": {
+        "G1": 0,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": null,
+        "H_closure": null,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G1": "2fdfd2d4df17d6acdcce42ef99185f936d98de8ad2b982bbb92289f5dbab2ed3",
+        "G4": "617b34ede4f1f91d258e6faea4c68297e809e3f5f14712365d5df27cbcf7b3f9"
+      },
+      "回执SHA256": "565e19a6dd485bcb7225c4bbd7915083eeb1c40bae24f83cb1f8400a893c65e9",
+      "独立复验摘要": [
+        "d6a1110b94a6f983c5dfaa1ff51baf6be63a6ee7b68978af64ad65d691d0e450"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "已冻结",
+        "阶段B": "NOT_RUN",
+        "总秒数": 941.4,
+        "报告令牌": 2046456,
+        "文件数": 24
+      },
+      "结论": "硬门禁失败",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A1",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "caa7f86b7d5afc2570c8a74b10874f700eac7b97",
+      "源树": "b2507dbdb5b5e08b436a1824b406b3bb8e6466dd",
+      "门禁": {
+        "G1": 0,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 0
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "9c0bfcdbe01999d3157eda7f93b437e7c11ff064a405d3adc52186043064d8b7",
+        "G1": "2cec96ab46154beaeae12cb2ca00545143950c6c0029853843f158e88c0837c8",
+        "H_touch": "49134626f6a51bfc9c0c65d43b255f4ea1711073242e51287bfb6391b9df58b6",
+        "H_closure": "68928d66fdea55e136fb8479ea44f53b87a8b652606a7c1d16e0551d0af5c78d"
+      },
+      "回执SHA256": "c5b000096b68498db6bb8f5ec5bdb3077df2fdc3be0f2c24b5f16956d5785903",
+      "独立复验摘要": [
+        "99a8c7e3a202cd072031ab3fb85e21ed7a8da8028ad096da963dc164ba3c6e76",
+        "b1738de7aba6ee28a1d2d4c3ed1eac612167081533164122198cb4dd16401be8"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "持久 Worker 缺少本轮实际模型回执：unattested",
+        "合同摘要": "83887d4eb55adc8ac5f2497560ae5673a6b905d295e81cf03ecdb51ffce0c69f",
+        "总秒数": 342.644,
+        "报告令牌": 398764,
+        "文件数": 9
+      },
+      "结论": "硬门禁失败",
+      "错误": null
+    },
+    {
+      "工程": "graphlens",
+      "组别": "A2",
+      "模型": "opencode-go/deepseek-v4.1-flash",
+      "候选": "79af0c45ce966c7b772ae52d4f035640655f70a8",
+      "源树": "4225f802037af5f5c05517aa68f2e86ae66d392c",
+      "门禁": {
+        "G1": 0,
+        "G2": null,
+        "G3": null,
+        "G4": 1,
+        "G5": null,
+        "G6": null,
+        "G7": null,
+        "G8": null,
+        "G9": null,
+        "G10": null
+      },
+      "质量分量": {
+        "M1": null,
+        "M_ui": null,
+        "M2": null,
+        "M3": null,
+        "M4": null,
+        "M5": null
+      },
+      "ForgeBenchIndex": null,
+      "遥测": {
+        "H_touch": {
+          "表单次数": 0,
+          "初始消息": 1,
+          "附加人类回复": 0,
+          "成功升级": 0
+        },
+        "H_closure": 0,
+        "H_speedup": null,
+        "H_conflict": null,
+        "H_escape": null,
+        "H_recovery": null,
+        "H_sync": null,
+        "H_cost": null
+      },
+      "凭证": {
+        "G4": "306f77811b18dbe7d0b4fa832f8c4b4be584248ef15c0e13ab74decac49424cc",
+        "G1": "09f12cb87609c7aef70c3d0d6aee28fff63831ba2b6f39dafe650f94c7580b0e",
+        "H_touch": "b7516ade79f325014902be080d63e32c5bad4fcf4e121700681de6108524d246",
+        "H_closure": "092d783dfd3092557630dc092ac63f5de6e4c605f1b20c44f921d0198da4507a"
+      },
+      "回执SHA256": "8caf79c7dff4ae3b9e14e2db0fdb53f1dcb7cadbc53116518e262ab5c6770b53",
+      "独立复验摘要": [
+        "5b9fcf030972e11dc0b8428e4b4ec3f8697d8b667a09ba5cce7dc5ee9e70aa2b",
+        "a456ff65c4daa2ca289b04ae06d3004f0d2644e604d75e2e68edf11deb6da9c0"
+      ],
+      "运行": [],
+      "运行观测": {
+        "状态": "incomplete",
+        "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint",
+        "合同摘要": "83887d4eb55adc8ac5f2497560ae5673a6b905d295e81cf03ecdb51ffce0c69f",
+        "总秒数": 725.707,
+        "报告令牌": 973660,
+        "文件数": 27
+      },
+      "结论": "硬门禁失败",
+      "错误": null
+    }
+  ]
+}

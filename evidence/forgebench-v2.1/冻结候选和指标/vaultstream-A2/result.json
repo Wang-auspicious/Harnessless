@@ -1,0 +1,17 @@
+{
+  "arm": "A2",
+  "target": "vaultstream",
+  "slot": "vaultstream-a2-live02",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 1117705,
+    "outputTokens": 59224,
+    "workStartedAt": 1796023000476,
+    "deadline": 1796028400476,
+    "blocked": null
+  },
+  "setupStartedAt": 1796022991874,
+  "finishedAt": 1796023768791,
+  "contractDigest": "5515d6937a0be473bfbd659badc27526d11a6f10657af00ea0ad31f56f5ce442",
+  "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint"
+}

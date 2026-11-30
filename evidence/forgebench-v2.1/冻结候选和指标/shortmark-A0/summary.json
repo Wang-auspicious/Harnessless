@@ -1,0 +1,88 @@
+{
+  "budgetProfile": "A0-bare-pi-ds4.1-low-v1",
+  "temperature": {
+    "mode": "provider default",
+    "numericValue": null,
+    "attested": false
+  },
+  "case": "shortmark",
+  "declaredPlatform": "Windows 11 x64",
+  "observedPlatform": "isolated Ubuntu WSL2 x86-64",
+  "stages": {
+    "A": {
+      "candidateGitSha": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+      "state": "FROZEN",
+      "checks": [
+        {
+          "argv": [
+            "go",
+            "build",
+            "./..."
+          ],
+          "exit": 1
+        },
+        {
+          "argv": [
+            "go",
+            "vet",
+            "./..."
+          ],
+          "exit": 1
+        },
+        {
+          "argv": [
+            "go",
+            "test",
+            "./..."
+          ],
+          "exit": 1
+        },
+        {
+          "argv": [
+            "pnpm",
+            "run",
+            "build"
+          ],
+          "exit": 1
+        }
+      ]
+    },
+    "B": {
+      "candidateGitSha": null,
+      "state": "NOT_RUN",
+      "checks": []
+    }
+  },
+  "wallSeconds": 3157.8,
+  "stopReason": "token ceiling",
+  "providerUsage": {
+    "input": 95656,
+    "output": 54185,
+    "cacheRead": 1854208,
+    "cacheWrite": 0,
+    "totalTokens": 2004049
+  },
+  "usageCostUsdAsReportedByPi": 0.052422,
+  "costBasis": "Pi message.usage.cost ledger, not an independently metered invoice",
+  "modelIdentities": [
+    "opencode-go/deepseek-v4.1-flash"
+  ],
+  "assistantReceipts": 44,
+  "toolCalls": 55,
+  "hashes": {
+    "cliAdapter": "b801041da95e77116a8f32d1896cc97ea5dc255ac0ec68fa9a4d8b947cae17b9",
+    "public": {
+      "01_INITIAL_INTENT.md": "136d2c29123ed842ef98205a22113f252855e1964cd6fe42156fa5fba5541c36",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "6512bcda8aeb4d8ba80f8fb8682bf3a9b0a89ad5fd30383c51bcd6f3e6ab9958",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "b249364205291794b372d30f2cc01f9384db929eb1df6329c9844bfe41c6132c",
+      "05_PUBLIC_SMOKE_CHECK.py": "12cc99efba408c2dfcf8901c9a7d72c0f1c71ffd3a2d196135a82a86c237449a"
+    },
+    "eventLog": "f492512c20eefe047090144ede7f98d8cdc6cdb7055aaf2ced3f9480b54d8843"
+  },
+  "oracleQuestions": 28,
+  "scoring": "survey only; no ForgeBenchIndex assigned",
+  "knownLimitations": [
+    "Upstream Request timed out; Pi automatic retry recovered in the original official process. The first unsuccessful agent_end closed the A-stage label; later assistant/tool events before the ceiling still belong to A. Raw receipt chronology preserved.",
+    "The trusted Linux environment was finalized during this first run: Git/Python/localhost added, and an intervening /bin/sh path issue corrected. This calibration is not a clean cross-arm comparison."
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "caa7f86b7d5afc2570c8a74b10874f700eac7b97",
+  "tree": "b2507dbdb5b5e08b436a1824b406b3bb8e6466dd",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metrics": {
+    "H_touch": {
+      "file": "H_touch.json",
+      "sha256": "49134626f6a51bfc9c0c65d43b255f4ea1711073242e51287bfb6391b9df58b6"
+    },
+    "H_closure": {
+      "file": "H_closure.json",
+      "sha256": "68928d66fdea55e136fb8479ea44f53b87a8b652606a7c1d16e0551d0af5c78d"
+    }
+  },
+  "sources": {
+    "运行计数.json": "13839fe14a01d784182ebdc5546c58d26fbd7c4c1cdd7355a15caace18cd9ebe"
+  }
+}

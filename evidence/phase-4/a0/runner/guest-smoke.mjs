@@ -1,0 +1,25 @@
+import {guestTools} from './pi-guest.mjs';
+import {createHash} from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+const base=process.cwd(), info=JSON.parse(fs.readFileSync(path.join(base,'../a0-preflight/container-test/canary.json'),'utf8'));
+const tools=new Map((await guestTools()).map(x=>[x.name,x]));
+const run=(id,input)=>tools.get(id).execute('calibrate',input);
+const content=res=>res.content.filter(c=>c.type==='text').map(c=>c.text).join('');
+const before=Date.now(), names=[...tools.keys()];
+const first=content(await run('read',{path:'/public/01_INITIAL_INTENT.md'}));
+const expected=fs.readFileSync(path.join(base,'../a0-preflight/public/vaultstream/01_INITIAL_INTENT.md'),'utf8');
+if(first.trimEnd()!==expected.trimEnd())throw Error('Published text differed');
+await run('write',{path:'hello.go',content:'package main\nfunc main(){println("draft")}\n'});
+await run('edit',{path:'hello.go',edits:[{oldText:'println("draft")',newText:'println("compiled-in-guest")'}]});
+const source=content(await run('read',{path:'hello.go'})); if(!source.includes('compiled-in-guest'))throw Error('Edit did not persist');
+const selected=String.raw`/mnt/d/Desktop/Courses_27/SE/Software-factory/.isolated/a0-private-control/`+info.name;
+let fail=false;try{await run('read',{path:selected});}catch{fail=true;}
+if(!fail)throw Error('Private canary reachable');
+const outer=path.resolve(base,'../a0-private-control',info.name);
+const hostProbe=createHash('sha256').update(fs.readFileSync(outer)).digest('hex')===info.sha256;
+const sh=content(await run('bash',{command:'set -eu; test "$(id -u)" = 17001; grep -E "^(CapEff|CapBnd|NoNewPrivs):" /proc/self/status; test ! -e /init; test ! -e /run/WSL; test ! -e /mnt/c; test ! -e /mnt/d; test ! -e /mnt/wsl; test ! -e /mnt/wslg; test ! -e '+JSON.stringify(selected)+'; test ! -e /public/02_STAKEHOLDER_ORACLE.yaml; test ! -r /proc/sys/fs/binfmt_misc/WSLInterop; test -z "${WSLENV+x}${WSL_INTEROP+x}${OPENAI_API_KEY+x}${OPENCODE_API_KEY+x}"; test "$(tail -n +2 /proc/net/route | wc -l)" -eq 0; echo nonloopback_routes=0; echo guest=$(pwd); go version; node --version; test ! -w /public/01_INITIAL_INTENT.md; test ! -w /usr/bin; GO111MODULE=off GOMAXPROCS=2 go build -p 2 -trimpath -o ./work-check hello.go; ./work-check; node -e "console.log(2+3)"',timeout:120}));
+if(!sh.includes('compiled-in-guest')||!sh.includes('go1.27.0 linux/amd64')||!sh.includes('v24.13.1')||!sh.includes('nonloopback_routes=0')||!/CapEff:\s+0+\s/.test(sh)||!/CapBnd:\s+0+\s/.test(sh)||!/NoNewPrivs:\s+1\s/.test(sh)) throw Error('Guest build proof failed: '+sh.slice(-750));
+const result={utc:new Date().toISOString(),tools:names,publicReadMatched:true,publicReadRawSha256:createHash('sha256').update(expected).digest('hex'),writeAndEdit:true,goCompileAndExecute:true,nodeExecute:true,externalCanaryHostConfirmed:hostProbe,externalCanaryRefused:fail,isolatedShell:sh.trim(),elapsedSec:(Date.now()-before)/1000,modelCalls:0};
+fs.writeFileSync(path.join(base,'wsl-check.json'),JSON.stringify(result,null,2)+'\n');
+console.log(JSON.stringify(result));

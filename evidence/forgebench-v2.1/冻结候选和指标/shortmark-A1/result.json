@@ -1,0 +1,17 @@
+{
+  "arm": "A1",
+  "target": "shortmark",
+  "slot": "shortmark-a1-live01",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 2024775,
+    "outputTokens": 66564,
+    "workStartedAt": 1796020317650,
+    "deadline": 1796025717650,
+    "blocked": "Model token ceiling exceeded on completed response"
+  },
+  "setupStartedAt": 1796020303468,
+  "finishedAt": 1796021006391,
+  "contractDigest": "8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f",
+  "停止原因": "Pi RPC 进程已退出。"
+}

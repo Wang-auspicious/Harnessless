@@ -1,0 +1,17 @@
+{
+  "arm": "A2",
+  "target": "shortmark",
+  "slot": "shortmark-a2-live02",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 252192,
+    "outputTokens": 17664,
+    "workStartedAt": 1796022643414,
+    "deadline": 1796028043414,
+    "blocked": null
+  },
+  "setupStartedAt": 1796022633025,
+  "finishedAt": 1796022988412,
+  "contractDigest": "8761f09e9d38a225f48d9da174d3825b3413820d3eaeaf3b4608958437c2b80f",
+  "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint"
+}

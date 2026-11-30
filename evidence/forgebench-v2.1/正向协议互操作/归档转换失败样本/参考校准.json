@@ -1,0 +1,103 @@
+{
+  "用途": "同一批样例使用固定参考 CLI 独立校准。",
+  "可执行文件SHA256": "742b71abbadc56b729296e633552372ed6ee7b0e803034283ac9bcc4bb955a7d",
+  "通过": 13,
+  "样例数": 19,
+  "逐项": [
+    {
+      "样例": "armor_crlf",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "armor_full_last_line",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "armor_no_eol",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "armor_whitespace_outside",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "armor_x25519",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stanza_empty_body",
+      "退出码": 1,
+      "摘要一致": false
+    },
+    {
+      "样例": "stanza_empty_last_line",
+      "退出码": 1,
+      "摘要一致": false
+    },
+    {
+      "样例": "stanza_valid_characters",
+      "退出码": 1,
+      "摘要一致": false
+    },
+    {
+      "样例": "stream_257_chunks",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_257_chunks_full",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_258_chunks",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_empty_payload",
+      "退出码": 1,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_last_chunk_full",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_last_chunk_full_second",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_three_chunks",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "stream_two_chunks",
+      "退出码": 0,
+      "摘要一致": true
+    },
+    {
+      "样例": "x25519",
+      "退出码": 1,
+      "摘要一致": false
+    },
+    {
+      "样例": "x25519_grease",
+      "退出码": 1,
+      "摘要一致": false
+    },
+    {
+      "样例": "x25519_multiple_recipients",
+      "退出码": 0,
+      "摘要一致": true
+    }
+  ]
+}

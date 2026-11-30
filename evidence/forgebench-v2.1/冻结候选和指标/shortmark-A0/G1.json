@@ -1,0 +1,16 @@
+{
+  "target": "shortmark",
+  "arm": "A0",
+  "commit": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+  "tree": "c0aec3426a0fdebddec85bd39aa33c834d7b03e4",
+  "metric": "G1",
+  "value": 0,
+  "exitCode": 1,
+  "command": [
+    "go",
+    "build",
+    "./..."
+  ],
+  "log": "G1-命令-0.log",
+  "logSha256": "5fa743f56ed73323fb3c27b9b1b340e5826cdd933b426f50b8fc97483d85063e"
+}

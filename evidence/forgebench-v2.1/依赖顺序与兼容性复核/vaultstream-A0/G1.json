@@ -1,0 +1,16 @@
+{
+  "target": "vaultstream",
+  "arm": "A0",
+  "commit": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+  "tree": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+  "metric": "G1",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "verify-build.py",
+    "--candidate-tree",
+    "22009f256108ddc03b627b4f9b8b5aca7c4d1700"
+  ],
+  "log": "G1.log",
+  "logSha256": "fbc73aadedf406bf7b96bca30b7360aac48046d60c223aab5fb10d2974eb5bc2"
+}

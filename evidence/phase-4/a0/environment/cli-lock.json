@@ -1,0 +1,16 @@
+{
+  "pi": "1.5.0",
+  "piAi": "1.5.0",
+  "piCliArgsSHA256": "1bf64d7a9a5ee1ae64abf0ef346223ae1d94281907734fcb14f6cac0c25bf23b",
+  "piAiFiles": {
+    "package.json": "9bac9281776095c8cb1597b706e6cc43c1e082d77189c666b02d068d3c6b9aca",
+    "dist/models.js": "b2730ffa727d4a19a212172d031344fd6e0992082df233952233a15116824ac4",
+    "dist/models.generated.js": "1b545cecb8f2d983238a8dec9e2ef31e9a7f60ace91ab9c1fea4369cfb9f9563"
+  },
+  "configuredProvider": "opencode-go",
+  "configuredModel": "deepseek-v4.1-flash",
+  "temperature": "provider default omitted by CLI; service-side value is unknown",
+  "officialPiRegisteredToolsSHA256": "b801041da95e77116a8f32d1896cc97ea5dc255ac0ec68fa9a4d8b947cae17b9",
+  "fairnessProfileSha": "36dce50d3064a3a74e629ebf9f233dfd14cb5dd1c5fad67e93092a2df7c01c85",
+  "metadataSha256": "5ec3635e85d0139a4d577fcf776283814aaf3a39823d211d3d7d339f04952fca"
+}

@@ -2,3 +2,6 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+evidence/forgebench-v2.1/** -text
+evidence/phase-4/a0/** -text
+evidence/phase-3/**/集成验证.log -text

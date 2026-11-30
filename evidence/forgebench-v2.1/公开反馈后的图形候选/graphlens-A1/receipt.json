@@ -1,0 +1,24 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "commit": "7de7406c8be58dfee4a10a648af9997d310bb81a",
+  "tree": "a54ec07c85f6ddfa2f97274faa6953cbc8f821ba",
+  "metrics": {
+    "G4": {
+      "file": "G4.json",
+      "sha256": "d58bf55ada81144c0db41e848fc21e13ca7018f66d645bc102ea0c8c83e5b04d"
+    }
+  },
+  "observed": {
+    "file": "运行观测.json",
+    "sha256": "61a04d6b0fff4d3b88020b41082d1a6107ac8983da3e3c49346c309e8c0af487"
+  },
+  "sources": {
+    "result.json": "f938f16da3002b3087b71e33768341b16bef736ab8b5c954a5be3bf19c1b8e08",
+    "contract.json": "80099cf4e4763d975e89a1e8f20459e47fa75ab64916ed69da381b5faf35c168",
+    "model-usage.jsonl": "ec6972f7bd57728a2300362972fbb57f27922f57e65e3e61116d12ffe06b8df5",
+    "graphlens-A1.bundle": "6abda1a742f2a98142359f035db95e8a60a4888586d45487c917180185ed7b35",
+    "运行观测.json": "61a04d6b0fff4d3b88020b41082d1a6107ac8983da3e3c49346c309e8c0af487"
+  }
+}

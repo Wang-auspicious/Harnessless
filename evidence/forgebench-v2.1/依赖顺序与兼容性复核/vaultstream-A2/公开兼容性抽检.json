@@ -1,0 +1,10 @@
+{
+  "目录": ".",
+  "命令": [
+    "python3",
+    "/public/05_PUBLIC_SMOKE_CHECK.py"
+  ],
+  "退出码": 0,
+  "日志": "命令-3.log",
+  "SHA256": "af349920079ad00a3db731396b18bd3d7ab3be0f11618a248321d29b64772fed"
+}

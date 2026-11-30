@@ -1,0 +1,19 @@
+{
+  "target": "graphlens",
+  "arm": "A0",
+  "commit": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+  "tree": "3c7d9e44795dcf8413ef17131398d8634bef1107",
+  "metric": "G4",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "node",
+    "scripts/forgebench-static.mjs",
+    "--commit",
+    "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+    "--baseline",
+    "a46d0d0adb098e12e577a083e87ead7f61f90098"
+  ],
+  "log": "G4.log",
+  "logSha256": "bf9c62ab6c993ad528d77723353eed54b36b5aa0b61cf6637046b892bfff83b5"
+}

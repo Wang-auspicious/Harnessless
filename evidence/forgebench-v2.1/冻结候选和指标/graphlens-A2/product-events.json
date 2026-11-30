@@ -1,0 +1,22 @@
+[
+  {
+    "threadId": "chief-0f30ae37422bf0130f6b",
+    "id": 1,
+    "kind": "checkpoint"
+  },
+  {
+    "threadId": "chief-0f30ae37422bf0130f6b",
+    "id": 2,
+    "kind": "instruction"
+  },
+  {
+    "threadId": "chief-0f30ae37422bf0130f6b",
+    "id": 3,
+    "kind": "topology"
+  },
+  {
+    "threadId": "chief-0f30ae37422bf0130f6b",
+    "id": 4,
+    "kind": "worker-start"
+  }
+]

@@ -1,0 +1,81 @@
+Scope: all 5 workspace projects
+Lockfile is up to date, resolution step is skipped
+Progress: resolved 1, reused 0, downloaded 0, added 0
+Packages: +810
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+Progress: resolved 810, reused 60, downloaded 0, added 0
+Progress: resolved 810, reused 235, downloaded 0, added 0
+Progress: resolved 810, reused 355, downloaded 0, added 0
+Progress: resolved 810, reused 622, downloaded 0, added 0
+Progress: resolved 810, reused 806, downloaded 0, added 4
+Progress: resolved 810, reused 808, downloaded 0, added 29
+Progress: resolved 810, reused 808, downloaded 0, added 36
+Progress: resolved 810, reused 808, downloaded 0, added 49
+Progress: resolved 810, reused 809, downloaded 0, added 66
+Progress: resolved 810, reused 809, downloaded 0, added 106
+Progress: resolved 810, reused 809, downloaded 0, added 129
+Progress: resolved 810, reused 809, downloaded 0, added 148
+Progress: resolved 810, reused 809, downloaded 0, added 159
+Progress: resolved 810, reused 809, downloaded 0, added 200
+Progress: resolved 810, reused 809, downloaded 0, added 229
+Progress: resolved 810, reused 809, downloaded 0, added 265
+Progress: resolved 810, reused 809, downloaded 0, added 290
+Progress: resolved 810, reused 809, downloaded 0, added 310
+Progress: resolved 810, reused 809, downloaded 0, added 328
+Progress: resolved 810, reused 810, downloaded 0, added 343
+Progress: resolved 810, reused 810, downloaded 0, added 352
+Progress: resolved 810, reused 810, downloaded 0, added 358
+Progress: resolved 810, reused 810, downloaded 0, added 365
+Progress: resolved 810, reused 810, downloaded 0, added 369
+Progress: resolved 810, reused 810, downloaded 0, added 378
+Progress: resolved 810, reused 810, downloaded 0, added 423
+Progress: resolved 810, reused 810, downloaded 0, added 465
+Progress: resolved 810, reused 810, downloaded 0, added 489
+Progress: resolved 810, reused 810, downloaded 0, added 505
+Progress: resolved 810, reused 810, downloaded 0, added 516
+Progress: resolved 810, reused 810, downloaded 0, added 538
+Progress: resolved 810, reused 810, downloaded 0, added 565
+Progress: resolved 810, reused 810, downloaded 0, added 589
+Progress: resolved 810, reused 810, downloaded 0, added 606
+Progress: resolved 810, reused 810, downloaded 0, added 614
+Progress: resolved 810, reused 810, downloaded 0, added 626
+Progress: resolved 810, reused 810, downloaded 0, added 629
+Progress: resolved 810, reused 810, downloaded 0, added 633
+Progress: resolved 810, reused 810, downloaded 0, added 646
+Progress: resolved 810, reused 810, downloaded 0, added 663
+Progress: resolved 810, reused 810, downloaded 0, added 689
+Progress: resolved 810, reused 810, downloaded 0, added 692
+Progress: resolved 810, reused 810, downloaded 0, added 693
+Progress: resolved 810, reused 810, downloaded 0, added 703
+Progress: resolved 810, reused 810, downloaded 0, added 712
+Progress: resolved 810, reused 810, downloaded 0, added 738
+Progress: resolved 810, reused 810, downloaded 0, added 785
+Progress: resolved 810, reused 810, downloaded 0, added 803
+Progress: resolved 810, reused 810, downloaded 0, added 804
+Progress: resolved 810, reused 810, downloaded 0, added 805
+Progress: resolved 810, reused 810, downloaded 0, added 806
+Progress: resolved 810, reused 810, downloaded 0, added 807
+Progress: resolved 810, reused 810, downloaded 0, added 808
+Progress: resolved 810, reused 810, downloaded 0, added 809
+Progress: resolved 810, reused 810, downloaded 0, added 810
+Progress: resolved 810, reused 810, downloaded 0, added 810, done
+
+devDependencies:
++ turbo 2.10.10
+
+Done in 1m 46.7s using pnpm v10.20.0
+
+
+ RUN  v3.2.7 D:/hv-forgebench-20261129/a-xQkV4F/review-JSONCrack-btGpJY/packages/jsoncrack-react
+
+ ✓ src/__tests__/colorFormat.test.ts (28 tests) 10ms
+ ✓ src/__tests__/CollapseContext.test.ts (19 tests) 13ms
+ ✓ src/__tests__/parser.test.ts (10 tests) 25ms
+ ✓ src/__tests__/canvasHelpers.test.ts (23 tests) 22ms
+
+ Test Files  4 passed (4)
+      Tests  80 passed (80)
+   Start at  22:04:18
+   Duration  4.31s (transform 1.33s, setup 0ms, collect 3.13s, tests 70ms, environment 2ms, prepare 6.85s)
+
+

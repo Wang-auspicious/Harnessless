@@ -1,0 +1,17 @@
+{
+  "arm": "A2",
+  "target": "graphlens",
+  "slot": "graphlens-a2-live02",
+  "status": "incomplete",
+  "budgetUsage": {
+    "reportedTokens": 973660,
+    "outputTokens": 58084,
+    "workStartedAt": 1796021905762,
+    "deadline": 1796027305762,
+    "blocked": null
+  },
+  "setupStartedAt": 1796021894985,
+  "finishedAt": 1796022631469,
+  "contractDigest": "83887d4eb55adc8ac5f2497560ae5673a6b905d295e81cf03ecdb51ffce0c69f",
+  "停止原因": "The real product did not produce a worker-end, passed guest gate and matching Twin checkpoint"
+}

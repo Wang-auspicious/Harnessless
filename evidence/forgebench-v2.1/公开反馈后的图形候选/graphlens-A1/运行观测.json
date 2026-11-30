@@ -1,0 +1,8 @@
+{
+  "状态": "incomplete",
+  "停止原因": "Model token ceiling exceeded on completed response",
+  "合同摘要": "19c4a2a557c3f22fdecab006b7eeea2c7e0bdebb34e75b86c45f7c314e05a7fe",
+  "总秒数": 170.675,
+  "报告令牌": 672495,
+  "文件数": 28
+}

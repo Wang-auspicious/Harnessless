@@ -1,0 +1,19 @@
+{
+  "case": "vaultstream",
+  "startUtc": "2026-11-30T04:51:56.935237+00:00",
+  "piVersion": "1.5.0",
+  "provider": "opencode-go",
+  "model": "deepseek-v4.1-flash",
+  "thinking": "low",
+  "temperature": null,
+  "temperatureMode": "provider-default / numeric value not observable",
+  "budget": {
+    "wallSeconds": 5400,
+    "reportedTokens": 2000000,
+    "outputTokens": 80000,
+    "shellSeconds": 120
+  },
+  "controller": "official local Pi RPC",
+  "toolPath": "guest-only",
+  "standalone": true
+}

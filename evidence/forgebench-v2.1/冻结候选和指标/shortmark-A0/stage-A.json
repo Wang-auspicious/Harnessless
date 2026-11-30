@@ -1,0 +1,63 @@
+{
+  "target": "shortmark",
+  "stage": "A",
+  "snapshotUtc": "2026-11-30T04:35:04.727623+00:00",
+  "candidateGitSha": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+  "sourceTree": "c0aec3426a0fdebddec85bd39aa33c834d7b03e4",
+  "parentA": null,
+  "sourceFiles": 12,
+  "sourceBytes": 62900,
+  "commands": [
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "build",
+        "./..."
+      ],
+      "exit": 1,
+      "wallSec": 1.38,
+      "logSha256": "5fa743f56ed73323fb3c27b9b1b340e5826cdd933b426f50b8fc97483d85063e",
+      "log": "checks-A/01.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "vet",
+        "./..."
+      ],
+      "exit": 1,
+      "wallSec": 0.51,
+      "logSha256": "5fa743f56ed73323fb3c27b9b1b340e5826cdd933b426f50b8fc97483d85063e",
+      "log": "checks-A/02.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "go",
+        "test",
+        "./..."
+      ],
+      "exit": 1,
+      "wallSec": 32.77,
+      "logSha256": "3cea046a49b4380d7640591ffb183ed764c3d12311e805e04ee8d8df15abe8e6",
+      "log": "checks-A/03.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "pnpm",
+        "run",
+        "build"
+      ],
+      "exit": 1,
+      "wallSec": 7.53,
+      "logSha256": "763773846fb4b5195974793455db9f37c0b4ca710caf0ea20937e269d0d6328d",
+      "log": "checks-A/04.log"
+    }
+  ],
+  "grade": "not scored; independent build/unit pre-checks only",
+  "bundle": "shortmark-A.bundle",
+  "providerRuntime": "WSL2/Linux isolated tools; Windows runtime gates are not implied"
+}

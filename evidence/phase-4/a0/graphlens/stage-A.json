@@ -1,0 +1,52 @@
+{
+  "target": "graphlens",
+  "stage": "A",
+  "snapshotUtc": "2026-11-30T04:51:50.374926+00:00",
+  "candidateGitSha": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+  "sourceTree": "3c7d9e44795dcf8413ef17131398d8634bef1107",
+  "parentA": null,
+  "sourceFiles": 24,
+  "sourceBytes": 112715,
+  "commands": [
+    {
+      "cwd": "/work",
+      "argv": [
+        "pnpm",
+        "run",
+        "build"
+      ],
+      "exit": 2,
+      "wallSec": 7.12,
+      "logSha256": "5f214df8a4ea392d3dcdf5b36278ac7ff44063cb0d3ca79e9683c0c25afe9169",
+      "log": "checks-A/01.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "pnpm",
+        "run",
+        "test"
+      ],
+      "exit": 1,
+      "wallSec": 1.59,
+      "logSha256": "a9c1d76d4d25892b7416c39323e57ec6d47f8b9459a6b4d55d7fdf9e64394c2f",
+      "log": "checks-A/02.log"
+    },
+    {
+      "cwd": "/work",
+      "argv": [
+        "/node_modules/.bin/tsc",
+        "--noEmit",
+        "--strict",
+        "--noUncheckedIndexedAccess"
+      ],
+      "exit": 2,
+      "wallSec": 5.81,
+      "logSha256": "07180ff82d835fcd7c3bd767361d80923e5d857cf91d243e0aad179a30da6b68",
+      "log": "checks-A/03.log"
+    }
+  ],
+  "grade": "not scored; independent build/unit pre-checks only",
+  "bundle": "graphlens-A.bundle",
+  "providerRuntime": "WSL2/Linux isolated tools; Windows runtime gates are not implied"
+}

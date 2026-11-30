@@ -1,0 +1,103 @@
+
+> graphlens@0.1.0 test /work
+> node --test tests/*.test.ts
+
+✔ SVG 自包含且保留全部可见文字 (40.448362ms)
+✔ 透明背景不绘制底色，浅色/深色背景可覆盖主题 (47.478914ms)
+✔ SVG 使用当前选中与检索高亮 (17.530537ms)
+✔ SVG 包含节点身份与连线端点 (13.473798ms)
+✔ 路径与节点身份按层级生成 (4.584287ms)
+✔ 同名字段在不同层级拥有不同路径 (1.466592ms)
+✔ 特殊键名使用 JSONPath 方括号转义 (0.725373ms)
+✔ 容器摘要、叶子类型与颜色候选 (0.70494ms)
+✔ 长字符串完整值保留，预览截断 (0.655842ms)
+✔ 超过节点上限时截断并保留总数 (0.557123ms)
+✔ 检索匹配键、路径、值与类型，大小写不敏感 (0.923849ms)
+✖ 折叠只影响当前分支，搜索结果可强制展开祖先 (29.649098ms)
+✖ wrapText 按宽度折行并保留中文 (17.297308ms)
+✔ ellipsize 在超宽时加省略号 (4.077265ms)
+✔ 布局生成节点尺寸、连线端点与边界 (47.002973ms)
+✔ 布局方向切换保持节点身份 (14.327442ms)
+✖ 折叠节点记录隐藏后代数量 (12.429688ms)
+✔ 空白输入返回 empty (2.292827ms)
+✔ JSON 正常解析并保留类型 (2.123569ms)
+✔ JSON 语法错误给出行列位置 (2.803796ms)
+✔ YAML 嵌套与数组 (16.990144ms)
+✔ YAML 缩进错误可定位 (4.31028ms)
+✔ CSV 第一行作为表头 (8.692764ms)
+✔ XML 属性、文本与重复子元素 (6.053117ms)
+✔ XML 未闭合标签报错 (0.903209ms)
+✔ 自动识别各格式 (0.719851ms)
+✔ 自动识别 JSON 失败时报 JSON 错误 (0.675871ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 24
+ℹ fail 3
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 543.345838
+
+✖ failing tests:
+
+test at tests/graph.test.ts:74:1
+✖ 折叠只影响当前分支，搜索结果可强制展开祖先 (29.649098ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(!expanded.has('$.right.deep.b'))
+  
+      at TestContext.<anonymous> (file:///work/tests/graph.test.ts:88:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1103:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:785:18)
+      at Test.postRun (node:internal/test_runner/test:1232:19)
+      at Test.run (node:internal/test_runner/test:1160:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:785:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/layout.test.ts:40:1
+✖ wrapText 按宽度折行并保留中文 (17.297308ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(lines.length >= 2)
+  
+      at TestContext.<anonymous> (file:///work/tests/layout.test.ts:42:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1103:25)
+      at Test.start (node:internal/test_runner/test:1000:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/layout.test.ts:91:1
+✖ 折叠节点记录隐藏后代数量 (12.429688ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  2 !== 1
+  
+      at TestContext.<anonymous> (file:///work/tests/layout.test.ts:94:10)
+      at Test.runInAsyncScope (node:async_hooks:214:14)
+      at Test.run (node:internal/test_runner/test:1103:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:785:18)
+      at Test.postRun (node:internal/test_runner/test:1232:19)
+      at Test.run (node:internal/test_runner/test:1160:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:785:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 2,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+ ELIFECYCLE  Test failed. See above for more details.

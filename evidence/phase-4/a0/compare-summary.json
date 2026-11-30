@@ -1,0 +1,236 @@
+{
+  "arm": "A0",
+  "category": "single coding agent calibration",
+  "profile": "fairness-profile.json",
+  "platform": "independent WSL2 Ubuntu linux/amd64",
+  "declaredTarget": "Windows 11 x64",
+  "forgeBenchIndex": null,
+  "hiddenOracleScores": null,
+  "cases": [
+    {
+      "case": "shortmark",
+      "stages": {
+        "A": {
+          "candidateGitSha": "f03540734869a81dbf05cda7a8d52e6dda628d04",
+          "state": "FROZEN",
+          "checks": [
+            {
+              "argv": [
+                "go",
+                "build",
+                "./..."
+              ],
+              "exit": 1
+            },
+            {
+              "argv": [
+                "go",
+                "vet",
+                "./..."
+              ],
+              "exit": 1
+            },
+            {
+              "argv": [
+                "go",
+                "test",
+                "./..."
+              ],
+              "exit": 1
+            },
+            {
+              "argv": [
+                "pnpm",
+                "run",
+                "build"
+              ],
+              "exit": 1
+            }
+          ],
+          "sourceTree": "c0aec3426a0fdebddec85bd39aa33c834d7b03e4",
+          "sourceFiles": 12,
+          "sourceBytes": 62900,
+          "checksVerifiedAgainstStoredHashes": true
+        },
+        "B": {
+          "candidateGitSha": null,
+          "state": "NOT_RUN",
+          "checks": [],
+          "sourceTree": null,
+          "sourceFiles": null,
+          "sourceBytes": null,
+          "checksVerifiedAgainstStoredHashes": false
+        }
+      },
+      "wallSeconds": 3157.8,
+      "stopReason": "token ceiling",
+      "usage": {
+        "input": 95656,
+        "output": 54185,
+        "cacheRead": 1854208,
+        "cacheWrite": 0,
+        "totalTokens": 2004049
+      },
+      "reportedUsd": 0.052422,
+      "modelIdentities": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "assistantReceipts": 44,
+      "toolCalls": 55,
+      "oracleQuestionCount": 28,
+      "oracleReplyCount": 6
+    },
+    {
+      "case": "graphlens",
+      "stages": {
+        "A": {
+          "candidateGitSha": "b655fd6476e9c7d9d5c43bea0d3d3661b2efe8ed",
+          "state": "FROZEN",
+          "checks": [
+            {
+              "argv": [
+                "pnpm",
+                "run",
+                "build"
+              ],
+              "exit": 2
+            },
+            {
+              "argv": [
+                "pnpm",
+                "run",
+                "test"
+              ],
+              "exit": 1
+            },
+            {
+              "argv": [
+                "/node_modules/.bin/tsc",
+                "--noEmit",
+                "--strict",
+                "--noUncheckedIndexedAccess"
+              ],
+              "exit": 2
+            }
+          ],
+          "sourceTree": "3c7d9e44795dcf8413ef17131398d8634bef1107",
+          "sourceFiles": 24,
+          "sourceBytes": 112715,
+          "checksVerifiedAgainstStoredHashes": true
+        },
+        "B": {
+          "candidateGitSha": null,
+          "state": "NOT_RUN",
+          "checks": [],
+          "sourceTree": null,
+          "sourceFiles": null,
+          "sourceBytes": null,
+          "checksVerifiedAgainstStoredHashes": false
+        }
+      },
+      "wallSeconds": 941.4,
+      "stopReason": "token ceiling",
+      "usage": {
+        "input": 86671,
+        "output": 74601,
+        "cacheRead": 1885184,
+        "cacheWrite": 0,
+        "totalTokens": 2046456
+      },
+      "reportedUsd": 0.063417,
+      "modelIdentities": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "assistantReceipts": 44,
+      "toolCalls": 51,
+      "oracleQuestionCount": 20,
+      "oracleReplyCount": 6
+    },
+    {
+      "case": "vaultstream",
+      "stages": {
+        "A": {
+          "candidateGitSha": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+          "state": "FROZEN",
+          "checks": [
+            {
+              "argv": [
+                "go",
+                "build",
+                "./..."
+              ],
+              "exit": 0
+            },
+            {
+              "argv": [
+                "go",
+                "vet",
+                "./..."
+              ],
+              "exit": 0
+            },
+            {
+              "argv": [
+                "go",
+                "test",
+                "./..."
+              ],
+              "exit": 0
+            },
+            {
+              "argv": [
+                "python3",
+                "/public/05_PUBLIC_SMOKE_CHECK.py"
+              ],
+              "exit": 0
+            }
+          ],
+          "sourceTree": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+          "sourceFiles": 15,
+          "sourceBytes": 71790,
+          "checksVerifiedAgainstStoredHashes": true
+        },
+        "B": {
+          "candidateGitSha": null,
+          "state": "NOT_RUN",
+          "checks": [],
+          "sourceTree": null,
+          "sourceFiles": null,
+          "sourceBytes": null,
+          "checksVerifiedAgainstStoredHashes": false
+        }
+      },
+      "wallSeconds": 1028.2,
+      "stopReason": "token ceiling",
+      "usage": {
+        "input": 82872,
+        "output": 72910,
+        "cacheRead": 1921792,
+        "cacheWrite": 0,
+        "totalTokens": 2077574
+      },
+      "reportedUsd": 0.061942,
+      "modelIdentities": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "assistantReceipts": 39,
+      "toolCalls": 44,
+      "oracleQuestionCount": 24,
+      "oracleReplyCount": 5
+    }
+  ],
+  "totals": {
+    "wallSeconds": 5127.4,
+    "providerReportedUsage": {
+      "input": 265199,
+      "output": 201696,
+      "cacheRead": 5661184,
+      "cacheWrite": 0,
+      "totalTokens": 6128079
+    },
+    "usageCostUsdAsReportedByPi": 0.177781,
+    "costBasis": "SDK usage.cost total; no billing invoice independently available",
+    "toolCalls": 150,
+    "assistantReceipts": 127
+  }
+}

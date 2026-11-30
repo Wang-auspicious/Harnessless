@@ -1,0 +1,19 @@
+{
+  "target": "vaultstream",
+  "arm": "A0",
+  "commit": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+  "tree": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+  "metric": "G4",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "node",
+    "scripts/forgebench-static.mjs",
+    "--commit",
+    "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+    "--baseline",
+    "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
+  ],
+  "log": "G4.log",
+  "logSha256": "8014e1b450a2b48593f1065d407e285dd6988976d10b5f0bc57db178cbcca388"
+}

@@ -1,0 +1,13 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "caa7f86b7d5afc2570c8a74b10874f700eac7b97",
+  "tree": "b2507dbdb5b5e08b436a1824b406b3bb8e6466dd",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metric": "H_closure",
+  "value": 0,
+  "source": {
+    "file": "运行计数.json",
+    "sha256": "13839fe14a01d784182ebdc5546c58d26fbd7c4c1cdd7355a15caace18cd9ebe"
+  }
+}

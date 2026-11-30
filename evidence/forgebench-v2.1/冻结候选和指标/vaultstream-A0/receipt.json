@@ -1,0 +1,24 @@
+{
+  "target": "vaultstream",
+  "arm": "A0",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "commit": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+  "tree": "22009f256108ddc03b627b4f9b8b5aca7c4d1700",
+  "metrics": {
+    "G4": {
+      "file": "G4.json",
+      "sha256": "8133deb48991325ef99d0cd4dcf64dcb11f66ee7c12f401faa93394d6481e4b3"
+    }
+  },
+  "observed": {
+    "file": "运行观测.json",
+    "sha256": "0b842a5cf3403905beb1a355041c6b5b86fc6ec249873df8f97ec21099573f42"
+  },
+  "sources": {
+    "summary.json": "a17adbb5f20b78d104beff8095cda0809239f4f409a8dcd9a50d530cf5121c1b",
+    "stage-A.json": "c74a17f454bc52e23514c3803eb48a77b022c53d7627fcbbf9f051410e32a3dc",
+    "stage-B.json": "57effe87494317f655ed0d17f129c45be4d4e6a94de38de387321c2ac76283dc",
+    "vaultstream-A.bundle": "82bea9632d3e56b8029fa0e4f7d9d7ccea7797c57cec3c0ec3e8ad8bbe0734b5",
+    "运行观测.json": "0b842a5cf3403905beb1a355041c6b5b86fc6ec249873df8f97ec21099573f42"
+  }
+}

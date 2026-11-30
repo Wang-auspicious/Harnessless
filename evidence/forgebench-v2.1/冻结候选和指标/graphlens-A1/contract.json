@@ -1,0 +1,34 @@
+{
+  "contractDigest": "83887d4eb55adc8ac5f2497560ae5673a6b905d295e81cf03ecdb51ffce0c69f",
+  "contract": {
+    "protocol": 1,
+    "target": "graphlens",
+    "budget": {
+      "wallSeconds": 5400,
+      "reportedTokens": 2000000,
+      "outputTokens": 80000,
+      "shellSeconds": 120,
+      "maxToolCalls": null
+    },
+    "submittedIntentSha256": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "thinking": "low",
+    "temperature": null,
+    "temperatureMode": "provider default; not numerically attested",
+    "publicFiles": {
+      "01_INITIAL_INTENT.md": "005a836af469c6fbc446f99abe7d5c051e3d5571ac07ae18865c0ed07c23c46a",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "b6463c4817d26a4e3fa6f5943bcfa84fbb65cbcfee03f48c5cf2f4769b19b3a9",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "75dac4939e59d6a45e2de4eb1a7b24f345b76e04673005c9bcbec29ffd980c31",
+      "05_PUBLIC_SMOKE_CHECK.mjs": "887993045ff01323f847e2a6d1554ba47f0cd98f64b5a907f34f0e6c2fce96b7"
+    },
+    "gate": {
+      "kind": "public-browser",
+      "argv": [
+        "05_PUBLIC_SMOKE_CHECK.mjs"
+      ]
+    }
+  },
+  "arm": "A1",
+  "slot": "graphlens-a1-live01",
+  "productBase": "f2b1f2f0e7390a1e8c1b232b3f061d0ace3d46d2"
+}

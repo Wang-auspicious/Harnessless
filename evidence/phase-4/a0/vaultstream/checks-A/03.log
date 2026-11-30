@@ -1,0 +1,5 @@
+ok  	vaultstream	0.094s
+ok  	vaultstream/agessh	0.257s
+?   	vaultstream/armor	[no test files]
+?   	vaultstream/cmd/vstream	[no test files]
+?   	vaultstream/cmd/vstream-keygen	[no test files]

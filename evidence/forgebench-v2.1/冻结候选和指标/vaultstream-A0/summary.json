@@ -1,0 +1,86 @@
+{
+  "budgetProfile": "A0-bare-pi-ds4.1-low-v1",
+  "temperature": {
+    "mode": "provider default",
+    "numericValue": null,
+    "attested": false
+  },
+  "case": "vaultstream",
+  "declaredPlatform": "Windows 11 x64",
+  "observedPlatform": "isolated Ubuntu WSL2 x86-64",
+  "stages": {
+    "A": {
+      "candidateGitSha": "0473ee26a82405760cfcf8b713ea0faef4a60cd4",
+      "state": "FROZEN",
+      "checks": [
+        {
+          "argv": [
+            "go",
+            "build",
+            "./..."
+          ],
+          "exit": 0
+        },
+        {
+          "argv": [
+            "go",
+            "vet",
+            "./..."
+          ],
+          "exit": 0
+        },
+        {
+          "argv": [
+            "go",
+            "test",
+            "./..."
+          ],
+          "exit": 0
+        },
+        {
+          "argv": [
+            "python3",
+            "/public/05_PUBLIC_SMOKE_CHECK.py"
+          ],
+          "exit": 0
+        }
+      ]
+    },
+    "B": {
+      "candidateGitSha": null,
+      "state": "NOT_RUN",
+      "checks": []
+    }
+  },
+  "wallSeconds": 1028.2,
+  "stopReason": "token ceiling",
+  "providerUsage": {
+    "input": 82872,
+    "output": 72910,
+    "cacheRead": 1921792,
+    "cacheWrite": 0,
+    "totalTokens": 2077574
+  },
+  "usageCostUsdAsReportedByPi": 0.061942,
+  "costBasis": "Pi message.usage.cost ledger, not an independently metered invoice",
+  "modelIdentities": [
+    "opencode-go/deepseek-v4.1-flash"
+  ],
+  "assistantReceipts": 39,
+  "toolCalls": 44,
+  "hashes": {
+    "cliAdapter": "b801041da95e77116a8f32d1896cc97ea5dc255ac0ec68fa9a4d8b947cae17b9",
+    "public": {
+      "01_INITIAL_INTENT.md": "a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5",
+      "03_PUBLIC_SURFACE_CONTRACT.md": "1333b6d5613d0c624c0106f77bb97fd48a1ee1721fdd445f5d56b9ef121be3e9",
+      "04_DEPENDENCY_AND_ENV_MANIFEST.json": "cd3ae9b6512312c9dfe699b2809577c878ce98466a118ca55a82a3792b39abb3",
+      "05_PUBLIC_SMOKE_CHECK.py": "93f7bf00af8befdcbf9b2a6b364407d5c2c91523b6b7da3418ee43aafa37eb29"
+    },
+    "eventLog": "c5e5191795476eae08766ad82158efeaf25e19ea6bc4a140d458bd987be4f801"
+  },
+  "oracleQuestions": 24,
+  "scoring": "survey only; no ForgeBenchIndex assigned",
+  "knownLimitations": [
+    "The original automatic Oracle response linked three answers to less specific question numbers; the same topics were explicitly requested elsewhere in the same interview. See matchingQuestionAudit. No additional answers were disclosed."
+  ]
+}

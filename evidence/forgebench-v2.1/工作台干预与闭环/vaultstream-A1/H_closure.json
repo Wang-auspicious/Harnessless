@@ -1,0 +1,13 @@
+{
+  "target": "vaultstream",
+  "arm": "A1",
+  "commit": "d8e2d800c01c096f5229541a3685a706ad52bd67",
+  "tree": "3b1c3d0f16095977196adfdeeb01ad4a6e0ba466",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "metric": "H_closure",
+  "value": 0,
+  "source": {
+    "file": "运行计数.json",
+    "sha256": "13839fe14a01d784182ebdc5546c58d26fbd7c4c1cdd7355a15caace18cd9ebe"
+  }
+}
