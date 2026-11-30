@@ -46,6 +46,7 @@ import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
+import {nodeExecutable} from '../sandbox/node-host.ts';
 import {
   detectRepoVerifyCommand,
   scanRepositoriesForProbe,
@@ -3183,7 +3184,7 @@ export class MasterAgentEngine {
             );
             if (testFile) {
               const result = await this.runner.run({
-                executable: process.execPath,
+                executable: nodeExecutable(),
                 args: ['--test', normalizeRelPath(testFile)],
                 cwd: wt.worktreePath,
                 timeoutMs: 20_000,
@@ -3321,44 +3322,40 @@ export class MasterAgentEngine {
           verifyCommandRevision,
         });
         if (kind === 'live') {
-          const verifyPath = this.worktrees.resolveInside(
-            this.worktreesRoot,
-            `v4-verify-${randomUUID()}`,
-          );
-          await this.taskGit.checkout(
+          const tree = (
+            await this.taskGit.git(repositoryRoot, [
+              'rev-parse',
+              `${candidateCommit}^{tree}`,
+            ])
+          ).trim();
+          const {result, inputsChanged} = await this.taskGit.verifyTree(
             repositoryRoot,
-            verifyPath,
+            this.worktreesRoot,
             candidateCommit,
+            tree,
+            checkout =>
+              this.runner.runCommandString(
+                verifyCommand,
+                checkout,
+                120_000,
+                [],
+                undefined,
+                {repositoryRoot},
+              ),
           );
-          try {
-            const result = await this.runner.runCommandString(
-              verifyCommand,
-              verifyPath,
-              120_000,
+          if (result.exitCode !== 0 || result.timedOut) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              `Repository verification failed (${verifyCommand}, exit ${result.exitCode}): ${(result.stderr || result.stdout).slice(0, 500)}`,
+              422,
             );
-            if (result.exitCode !== 0 || result.timedOut) {
-              throw new ForgeError(
-                'GATE_FAILED',
-                `Repository verification failed (${verifyCommand}, exit ${result.exitCode}): ${(result.stderr || result.stdout).slice(0, 500)}`,
-                422,
-              );
-            }
-            const changed = await this.taskGit.git(verifyPath, [
-              'status',
-              '--porcelain=v1',
-              '--untracked-files=no',
-            ]);
-            if (changed) {
-              throw new ForgeError(
-                'GATE_FAILED',
-                'Repository verification modified tracked candidate files',
-                422,
-              );
-            }
-          } finally {
-            await this.taskGit
-              .git(repositoryRoot, ['worktree', 'remove', verifyPath])
-              .catch(() => {});
+          }
+          if (inputsChanged) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              'Repository verification modified tracked candidate files',
+              422,
+            );
           }
         }
         this.requireRegisteredVerification(session.repoId, {

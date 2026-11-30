@@ -1,7 +1,15 @@
-import {randomUUID} from 'node:crypto';
-import {lstatSync, realpathSync} from 'node:fs';
-import {rm} from 'node:fs/promises';
-import {basename, join, relative, toNamespacedPath} from 'node:path';
+import {lstatSync, mkdtempSync, realpathSync} from 'node:fs';
+import {rm, rmdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {
+  basename,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  sep,
+  toNamespacedPath,
+} from 'node:path';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 
@@ -71,9 +79,28 @@ export class TaskGitCandidate {
     tree: string,
     run: (checkout: string) => Promise<T>,
   ): Promise<{result: T; inputsChanged: boolean}> {
-    const storage = realpathSync(worktreesRoot);
-    const checkout = join(storage, `verify-${randomUUID()}`);
-    await this.checkout(repo, checkout, base);
+    let storage = realpathSync(worktreesRoot);
+    if (process.platform === 'win32') {
+      const temp = realpathSync(tmpdir());
+      const fromRepo = relative(realpathSync(repo), temp);
+      // Node's package imports on Windows can fail when a transitive package.json reaches 260 characters.
+      if (
+        parse(temp).root.toLowerCase() === parse(storage).root.toLowerCase() &&
+        temp.length < storage.length &&
+        (isAbsolute(fromRepo) ||
+          fromRepo === '..' ||
+          fromRepo.startsWith(`..${sep}`))
+      )
+        storage = temp;
+    }
+    const checkout = mkdtempSync(join(storage, 'hv-'));
+    try {
+      await this.checkout(repo, checkout, base);
+    } catch (error) {
+      // Git normally removes a failed add itself; also release the empty directory we preallocated.
+      await rmdir(checkout).catch(() => {});
+      throw error;
+    }
     const identity = lstatSync(checkout, {bigint: true});
     try {
       await this.git(checkout, ['read-tree', '--reset', '-u', tree]);

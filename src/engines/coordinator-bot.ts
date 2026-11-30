@@ -6,6 +6,7 @@ import type {
 import {WorktreeLockManager} from '../sandbox/worktree-lock.ts';
 import {
   BOT_INBOX_SESSION_ID,
+  parseBotDelegation,
   type BotDelegationRequest,
 } from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
@@ -256,7 +257,12 @@ export class CoordinatorBot {
     readonly allowCli?: boolean;
   }): Promise<number> {
     const {session, post, request, isEn, allowCli} = input;
-    const {goal} = request;
+    const revalidate = request.kind === 'write' && request.revalidateOnly;
+    const goal = revalidate
+      ? isEn
+        ? 'Re-run the original verification'
+        : '按原命令重新验证'
+      : request.goal;
     const {store, gateway, collab, runner, worktrees, worktreesRoot} =
       this.options;
     const notice = (content: string, parentPostId?: string) =>
@@ -281,7 +287,12 @@ export class CoordinatorBot {
       return 0;
     }
 
-    if (!goal || (request.kind === 'write' && !validFileScope(request.paths))) {
+    if (
+      !goal ||
+      (request.kind === 'write' &&
+        !revalidate &&
+        !validFileScope(request.paths))
+    ) {
       notice(
         isEn
           ? 'Use `/delegate goal` for read-only analysis, `/delegate-edit path1,path2 -- goal` for a scoped change, or `/delegate-edit --resume-failed THREAD path1,path2 -- fix` to continue a failed proposal. Add `--npm-offline` before the paths to prepare missing npm dependencies from the local cache.'
@@ -323,6 +334,9 @@ export class CoordinatorBot {
     const context = `${projectContext}\nSelected artifacts: ${JSON.stringify(selectedArtifacts)}`;
     if (request.kind === 'write' && repo) {
       let previous: ScopedEditReceipt | undefined;
+      let paths = request.paths;
+      let retryWithOfflineNpm = request.retryWithOfflineNpm;
+      let worker = candidates.find(agent => agent.handle === 'engineer');
       if (request.resumeFailedThreadId) {
         const source = this.options.swarm.getThread(
           request.resumeFailedThreadId,
@@ -352,8 +366,43 @@ export class CoordinatorBot {
           );
           return 0;
         }
+        if (revalidate) {
+          const original = store.db
+            .prepare(
+              `SELECT human.content FROM v4_collab_posts human JOIN v4_collab_posts root
+             ON root.session_id = human.session_id AND root.channel_id = human.channel_id
+             WHERE human.id = ? AND human.session_id = ? AND human.author_kind = 'human' AND root.id = ?`,
+            )
+            .get(source.sourcePostId, session.id, source.rootPostId);
+          if (
+            !original ||
+            typeof original.content !== 'string' ||
+            !validFileScope(receipt.authorizedPaths) ||
+            source.fileScope.length !== receipt.authorizedPaths.length ||
+            !receipt.authorizedPaths.every(path =>
+              source.fileScope.includes(path),
+            )
+          ) {
+            notice(
+              isEn
+                ? 'The failed proposal source or authorized file scope could not be verified.'
+                : '无法核实失败提案的来源或原文件授权。',
+            );
+            return 0;
+          }
+          const originalRequest = parseBotDelegation(original.content);
+          const offline =
+            receipt.retryWithOfflineNpm ??
+            (originalRequest?.kind === 'write' &&
+              originalRequest.retryWithOfflineNpm === true);
+          retryWithOfflineNpm = offline ? true : undefined;
+          paths = receipt.authorizedPaths;
+          worker = gateway
+            .listAgents()
+            .find(agent => agent.id === source.activeAgentId);
+        }
         const missing = receipt.edits.filter(
-          edit => !request.paths.includes(edit.path),
+          edit => !paths.includes(edit.path),
         );
         if (missing.length > 0) {
           const names = missing.map(edit => edit.path).join(', ');
@@ -366,8 +415,7 @@ export class CoordinatorBot {
         }
         previous = receipt;
       }
-      const worker = candidates.find(agent => agent.handle === 'engineer');
-      if (!worker) {
+      if (!worker && !revalidate) {
         notice(
           isEn
             ? 'Enable the engineer role to run scoped edits.'
@@ -375,20 +423,31 @@ export class CoordinatorBot {
         );
         return 0;
       }
+      const workerId = worker?.id ?? 'agent-coordinator';
+      const workerName =
+        worker?.displayName ?? (isEn ? 'Engineering Bot' : '工程 Bot');
       notice(
-        isEn
-          ? 'Accepted the scoped edit against committed HEAD. Verification will run in an isolated worktree.'
-          : '已受理限定文件的修改，将以已提交的 HEAD 为基准，在隔离工作树中验证。',
+        revalidate
+          ? isEn
+            ? 'Re-running the original command on the saved proposal in an isolated worktree.'
+            : '将原样重放保存的提案，在隔离工作树中运行原验收命令。'
+          : isEn
+            ? 'Accepted the scoped edit against committed HEAD. Verification will run in an isolated worktree.'
+            : '已受理限定文件的修改，将以已提交的 HEAD 为基准，在隔离工作树中验证。',
       );
       const results = await this.dispatch(
-        this.writeScope(repo, request.paths),
+        this.writeScope(repo, paths),
         session.id,
         [
           {
-            title: isEn ? 'Scoped engineering edit' : '限定文件的工程修改',
+            title: revalidate
+              ? goal
+              : isEn
+                ? 'Scoped engineering edit'
+                : '限定文件的工程修改',
             goal,
-            fileScope: request.paths,
-            subagents: [worker.id],
+            fileScope: paths,
+            subagents: [workerId],
           },
         ],
         {
@@ -405,7 +464,7 @@ export class CoordinatorBot {
                 worktreesRoot,
                 repo,
                 currentRepository: () => store.getRepository(repo.id),
-                agentId: worker.id,
+                agentId: workerId,
                 threadId: thread.threadId,
                 receipt: {
                   previous,
@@ -413,17 +472,18 @@ export class CoordinatorBot {
                   persist: receipt => store.v4.recordScopedEditReceipt(receipt),
                 },
                 goal,
-                paths: request.paths,
+                paths,
                 context,
                 isEn,
                 allowCli,
-                retryWithOfflineNpm: request.retryWithOfflineNpm,
+                retryWithOfflineNpm,
+                revalidateOnly: request.revalidateOnly,
                 record: (en, zh) => {
                   collab.postAgentNotice(session.id, {
                     channelId: post.channelId,
                     parentPostId: thread.rootPostId,
-                    authorId: worker.id,
-                    authorName: worker.displayName,
+                    authorId: workerId,
+                    authorName: workerName,
                     modelLabel: 'Bot Dispatch',
                     content: isEn ? en : zh,
                   });

@@ -29,6 +29,8 @@ import type {
   ProcessRunOptions,
   ProcessRunResult,
 } from './contracts.ts';
+import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
+import {nodeExecutable} from './node-host.ts';
 
 const SENSITIVE_ENV_PATTERN = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH/i;
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -452,7 +454,20 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(resolved)) {
       const unwrapped = unwrapWindowsNpmCmdTarget(resolved);
       if (unwrapped?.kind === 'node') {
-        spawnFile = process.execPath;
+        const adjacent = process.versions.electron
+          ? this.resolveExecutable(join(dirname(resolved), 'node.exe'))
+          : null;
+        const host = adjacent ?? this.resolveExecutable(nodeExecutable());
+        if (!host) {
+          return {
+            exitCode: 127,
+            stdout: '',
+            stderr: `Node.js executable not found for ${options.executable}`,
+            timedOut: false,
+            durationMs: Math.max(1, Date.now() - startedAt),
+          };
+        }
+        spawnFile = host;
         spawnArgs = [unwrapped.targetPath, ...options.args];
       } else if (unwrapped?.kind === 'exe') {
         spawnFile = unwrapped.targetPath;
@@ -634,6 +649,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     timeoutMs = DEFAULT_TIMEOUT_MS,
     blockedPatterns: readonly string[] = [],
     signal?: AbortSignal,
+    verification?: {readonly repositoryRoot: string},
   ): Promise<ProcessRunResult> {
     const rawViolation = findBlockedCommandViolation(
       [commandLine],
@@ -662,6 +678,36 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         continue;
       }
       const [executable, ...args] = tokens;
+      const probeDeadline = Math.min(startedAt + timeoutMs, Date.now() + 6_000);
+      const extraEnv =
+        verification &&
+        (await pnpmOfflineStoreEnvironment({
+          executable: executable!,
+          args,
+          repositoryRoot: verification.repositoryRoot,
+          checkout: cwd,
+          resolveLauncher: () => this.resolveExecutable(executable!),
+          probe: async (executable, args, cwd, extraEnv) => {
+            const remaining = probeDeadline - Date.now();
+            if (remaining <= 0 || signal?.aborted) return;
+            const result = await this.run({
+              executable,
+              args,
+              cwd,
+              extraEnv,
+              timeoutMs: remaining,
+              blockedCommandPatterns: blockedPatterns,
+              signal,
+            });
+            const value = result.stdout.trim();
+            if (
+              result.exitCode === 0 &&
+              !result.timedOut &&
+              !/[\r\n\0]/.test(value)
+            )
+              return value;
+          },
+        }));
       const elapsed = Date.now() - startedAt;
       const remainingTimeout = Math.max(500, timeoutMs - elapsed);
 
@@ -669,6 +715,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         executable: executable!,
         args,
         cwd,
+        extraEnv,
         timeoutMs: remainingTimeout,
         blockedCommandPatterns: blockedPatterns,
         signal,

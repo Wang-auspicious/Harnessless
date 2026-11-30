@@ -15,7 +15,11 @@ import {
 } from '../src/engines/benchmark-model-lock.ts';
 import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
-import {parseBotDelegation} from '../src/shared/bot-chat.ts';
+import {
+  parseBotDelegation,
+  scopedEditRevalidationCommand,
+} from '../src/shared/bot-chat.ts';
+import {sha256Text} from '../src/core/canonical-json.ts';
 import {BenchmarkHttpError, requestBenchmarkJson} from './benchmark-http.ts';
 
 const {AbortSignal} = globalThis;
@@ -33,6 +37,8 @@ const {values} = parseArgs({
     'verify-command': {type: 'string'},
     'base-commit': {type: 'string'},
     'resume-failed': {type: 'string'},
+    'revalidate-only': {type: 'boolean'},
+    'request-id': {type: 'string'},
     'model-timeout-seconds': {type: 'string'},
     'verify-timeout-seconds': {type: 'string'},
     'npm-offline': {type: 'boolean'},
@@ -56,6 +62,8 @@ if (values.help) {
   --npm-offline              缺少 npm 依赖时从本机缓存准备依赖，并重试原验证命令一次。
   --base-commit SHA         仅用于续跑。将隔离仓切至已产生的候选提交。
   --resume-failed 线程ID     在 --resume 的同一项目、基线和验证命令下续修失败提案，--scope 须包含带入文件。
+  --revalidate-only          同时指定 --mode edit、--resume、--resume-failed。沿用保存的文件与门禁，不接受 --input 或 --scope，不调用模型。
+  --request-id ID           重验的原消息请求标识。同一个 ID 重试传输，不重新运行门禁。
   --export-reply            另存产品回复文本。模型证据文件始终只含元数据。
 `);
 } else {
@@ -105,8 +113,31 @@ function readSession(detail) {
 }
 
 async function run() {
-  if (!values.input || !['chat', 'analysis', 'edit'].includes(values.mode)) {
+  const revalidate = values['revalidate-only'] === true;
+  if (
+    (!values.input && !revalidate) ||
+    !['chat', 'analysis', 'edit'].includes(values.mode)
+  ) {
     throw new RunError('请指定 --input 和有效的 --mode。');
+  }
+  if (
+    revalidate &&
+    (!values['resume-failed'] ||
+      values.input !== undefined ||
+      values.scope !== undefined ||
+      values['npm-offline'] ||
+      values['natural-input'] ||
+      values['verify-command'] !== undefined)
+  ) {
+    throw new RunError(
+      '原提案重验沿用保存的提案及命令，请勿指定新的需求、文件范围、命令或依赖选项。',
+    );
+  }
+  if (
+    values['request-id'] !== undefined &&
+    (!revalidate || !/^[a-z0-9][a-z0-9_-]{7,79}$/i.test(values['request-id']))
+  ) {
+    throw new RunError('--request-id 仅接受重验消息有效请求标识。');
   }
   if (values.resume && values.repo) {
     throw new RunError('续跑使用该轮已配置的仓库。');
@@ -142,8 +173,10 @@ async function run() {
   ) {
     throw new RunError('--base-commit 仅接受续跑时的完整 Git 提交 SHA。');
   }
-  const scope = (values.scope ?? '').split(',').map(path => path.trim());
-  if (values.mode === 'edit' && !validFileScope(scope)) {
+  let scope = revalidate
+    ? []
+    : (values.scope ?? '').split(',').map(path => path.trim());
+  if (values.mode === 'edit' && !revalidate && !validFileScope(scope)) {
     throw new RunError('限定修改需要 1–4 个有效、互不重复的仓库相对路径。');
   }
   if (
@@ -154,9 +187,11 @@ async function run() {
   ) {
     throw new RunError('空仓限定修改需要 --verify-command。');
   }
-  const input = (await readFile(resolve(values.input), 'utf8')).trim();
+  const input = revalidate
+    ? scopedEditRevalidationCommand(values['resume-failed'].toLowerCase())
+    : (await readFile(resolve(values.input), 'utf8')).trim();
   let content = input;
-  if (values.mode === 'edit' && !values['natural-input']) {
+  if (values.mode === 'edit' && !values['natural-input'] && !revalidate) {
     const offline = values['npm-offline'] ? '--npm-offline ' : '';
     const continuation = values['resume-failed']
       ? `--resume-failed ${values['resume-failed']} `
@@ -215,6 +250,9 @@ async function run() {
     throw new RunError('模型预算须为 1–900 秒，验证预算须为 1–3600 秒的整数。');
   }
   const attemptId = randomUUID();
+  const requestId = revalidate
+    ? (values['request-id'] ?? attemptId)
+    : undefined;
   const reportPath = join(runDir, `result-${attemptId}.json`);
   const evidencePath = join(runDir, `models-${attemptId}.jsonl`);
   const report = {
@@ -226,6 +264,7 @@ async function run() {
     startedAt: new Date().toISOString(),
     status: 'running',
     modelEvidence: `models-${attemptId}.jsonl`,
+    ...(revalidate ? {revalidation: true, requestId} : {}),
     ...(values.mode === 'edit'
       ? {
           fileScope: scope,
@@ -236,6 +275,7 @@ async function run() {
       : {}),
   };
   let runtime;
+  let unexpectedModelAttempt = false;
   await writeJson(reportPath, report);
   process.stdout.write(`运行目录 ${runDir}\n结果文件 ${reportPath}\n`);
   try {
@@ -254,14 +294,22 @@ async function run() {
     await requireOwnedRepo(repo);
     process.env[BENCHMARK_MODEL_LOCK_ENV] = BENCHMARK_MODEL_LOCK_VALUE;
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    if (revalidate) {
+      runtime.master.gateway.invokeAgentModel = async () => {
+        unexpectedModelAttempt = true;
+        throw new RunError('原提案重验拒绝模型调用。');
+      };
+    }
     await runtime.start();
     const request = (path, body) =>
       requestBenchmarkJson(`${runtime.httpServer.apiBaseUrl}${path}`, {
         token: runtime.httpServer.sessionToken,
         body,
         signal: AbortSignal.timeout(
-          modelBudget * (values.mode === 'analysis' ? 3 : 1) +
-            verifyBudget * (values['npm-offline'] ? 3 : 1) +
+          (revalidate
+            ? 0
+            : modelBudget * (values.mode === 'analysis' ? 3 : 1)) +
+            verifyBudget * (values['npm-offline'] || revalidate ? 3 : 1) +
             75_000,
         ),
       });
@@ -322,10 +370,35 @@ async function run() {
     report.verifyCommand = bound.verifyCommand;
     report.baseCommit = await git(repo, ['rev-parse', 'HEAD']);
     report.sessionId = session.sessionId;
+    const original = revalidate
+      ? runtime.store.v4.getScopedEditReceipt(
+          values['resume-failed'].toLowerCase(),
+        )
+      : null;
+    if (revalidate) {
+      if (
+        !original ||
+        original.sessionId !== session.sessionId ||
+        original.repoId !== bound.id ||
+        original.baseCommit !== report.baseCommit ||
+        original.verifyCommand !== bound.verifyCommand.trim() ||
+        (original.verifyCommandRevision ?? 0) !==
+          (bound.verifyCommandRevision ?? 0) ||
+        !validFileScope(original.authorizedPaths) ||
+        original.edits.some(edit => sha256Text(edit.content) !== edit.sha256)
+      ) {
+        throw new RunError(
+          '失败收据的项目、基线、命令修订、文件范围或内容哈希不匹配。',
+        );
+      }
+      scope = [...original.authorizedPaths];
+      report.fileScope = scope;
+    }
     const posted = await request(`${sessionPath}/collab/posts`, {
       channelId: session.channelId,
       content,
       language: 'zh-CN',
+      requestId,
     });
     report.postId = posted.post.id;
     const priorPosts = new Set((detailBefore.posts ?? []).map(post => post.id));
@@ -393,9 +466,52 @@ async function run() {
       ) {
         throw new RunError('实际 Git 改动与要求核验的文件范围不符。');
       }
+      if (revalidate) {
+        const replay = runtime.store.v4.getScopedEditReceipt(thread.threadId);
+        const review = await request(
+          `${sessionPath}/swarm/threads/${encodeURIComponent(thread.threadId)}/candidate?commit=${commit}`,
+        );
+        if (
+          !original ||
+          !replay ||
+          replay.previousThreadId !== original.threadId ||
+          replay.baseCommit !== original.baseCommit ||
+          replay.repoId !== original.repoId ||
+          replay.sessionId !== original.sessionId ||
+          replay.repositoryRoot !== original.repositoryRoot ||
+          replay.gitCommonDirectory !== original.gitCommonDirectory ||
+          replay.verifyCommand !== original.verifyCommand ||
+          (replay.verifyCommandRevision ?? 0) !==
+            (original.verifyCommandRevision ?? 0) ||
+          JSON.stringify(replay.authorizedPaths) !==
+            JSON.stringify(original.authorizedPaths) ||
+          JSON.stringify(replay.edits) !== JSON.stringify(original.edits) ||
+          review.parentSha !== original.baseCommit ||
+          !review.verificationCurrent ||
+          review.verificationCommand !== original.verifyCommand ||
+          review.changedFiles.length !== original.edits.length ||
+          review.changedFiles.some(
+            file => !original.edits.some(edit => edit.path === file),
+          ) ||
+          report.baseCommit !== (await git(repo, ['rev-parse', 'HEAD']))
+        ) {
+          throw new RunError(
+            '重验候选与原收据的基线、命令、范围或内容不一致。',
+          );
+        }
+        report.verifyCommandRevision = replay.verifyCommandRevision ?? 0;
+        report.verifiedReplay = true;
+        reply = posted.detail.posts?.find(
+          post =>
+            post.parentPostId === thread.rootPostId &&
+            post.authorKind === 'agent' &&
+            post.modelLabel === 'Bot Dispatch' &&
+            post.content?.includes(commit),
+        );
+      }
     }
     const calls = readBenchmarkModelEvidence();
-    let expectedCalls = 1;
+    let expectedCalls = revalidate ? 0 : 1;
     if (values.mode === 'analysis') {
       const swarm = await request(`${sessionPath}/swarm`);
       const workers = swarm.threads.filter(
@@ -445,11 +561,16 @@ async function run() {
     }
     if (
       !reply ||
+      unexpectedModelAttempt ||
       calls.length !== expectedCalls ||
       calls.some(call => call.outcome !== 'ok')
     ) {
       report.productStatus ??= 'no-attested-reply';
-      throw new RunError('产品回复与可验证的锁定模型调用未能逐项对应。');
+      throw new RunError(
+        revalidate
+          ? '产品没有返回可验证的重验回执，或检测到模型调用。'
+          : '产品回复与可验证的锁定模型调用未能逐项对应。',
+      );
     }
     report.replyId = reply.id;
     if (values['export-reply']) {
@@ -475,6 +596,7 @@ async function run() {
       await runtime?.stop();
     } finally {
       const calls = readBenchmarkModelEvidence();
+      if (revalidate) report.unexpectedModelAttempt = unexpectedModelAttempt;
       await writeFile(
         evidencePath,
         calls.map(call => `${JSON.stringify(call)}\n`).join(''),

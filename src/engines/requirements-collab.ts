@@ -22,7 +22,10 @@ import {
   type BotDelegationRequest,
 } from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
-import {isWorkspaceFallbackPage} from '../shared/quick-chat.ts';
+import {
+  isWorkspaceFallbackPage,
+  type QuickChatScope,
+} from '../shared/quick-chat.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
@@ -64,6 +67,7 @@ import {
   locateHistoricalQueries,
 } from './historical-workspace-query.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
+import {quickChatAttachment} from './quick-chat-context.ts';
 import {validFileScope} from './scoped-bot-edit.ts';
 import {
   describeWorkspaceProjects,
@@ -849,7 +853,7 @@ interface ChannelPostRequest {
   readonly language?: 'en' | 'zh-CN';
   readonly allowCli?: boolean;
   readonly requestId?: string;
-  readonly quickChatSource?: PostAttachment;
+  readonly quickChatScope?: QuickChatScope;
 }
 
 interface ChannelPostResult {
@@ -2549,9 +2553,9 @@ export class RequirementsCollabEngine {
 
     const trimmed = input.content.trim();
     const benchmarkLocked = benchmarkModelLocked();
-    const quickChatSource =
-      sessionId === BOT_INBOX_SESSION_ID ? input.quickChatSource : undefined;
-    const canDelegate = !quickChatSource && !input.parentPostId;
+    const quickChatScope =
+      sessionId === BOT_INBOX_SESSION_ID ? input.quickChatScope : undefined;
+    const canDelegate = !quickChatScope && !input.parentPostId;
     const explicit = canDelegate ? parseBotDelegation(trimmed) : null;
     const natural =
       canDelegate && !explicit ? parseNaturalBotEdit(input.content) : null;
@@ -2564,7 +2568,7 @@ export class RequirementsCollabEngine {
         : natural);
     const createPost = () => {
       if (
-        !quickChatSource &&
+        !quickChatScope &&
         benchmarkLocked &&
         trimmed.startsWith('/') &&
         !delegation
@@ -2593,8 +2597,13 @@ export class RequirementsCollabEngine {
         content:
           trimmed ||
           (isEn ? 'Uploaded collaborative attachment' : '上传了协同附件'),
-        attachments: quickChatSource
-          ? [{...quickChatSource, id: randomUUID()}]
+        attachments: quickChatScope
+          ? [
+              {
+                ...quickChatAttachment(this.store, quickChatScope, isEn),
+                id: randomUUID(),
+              },
+            ]
           : (input.attachments ?? []).filter(
               attachment =>
                 attachment?.kind !== 'quick_chat_source' &&
@@ -2609,7 +2618,7 @@ export class RequirementsCollabEngine {
         isEn,
         trimmed,
         benchmarkLocked,
-        quickChatSource,
+        quickChatScope,
         delegation,
         humanPost: post,
       });
@@ -2629,7 +2638,7 @@ export class RequirementsCollabEngine {
       attachments: input.attachments ?? [],
       author: input.authorName ?? null,
       allowCli: input.allowCli ?? null,
-      quickChatSource: quickChatSource ?? null,
+      quickChatSource: quickChatScope ?? null,
     });
     const accepted = this.store.atomic(() => {
       const row = this.db
@@ -2715,7 +2724,7 @@ export class RequirementsCollabEngine {
       readonly isEn: boolean;
       readonly trimmed: string;
       readonly benchmarkLocked: boolean;
-      readonly quickChatSource?: PostAttachment;
+      readonly quickChatScope?: QuickChatScope;
       readonly delegation: BotDelegationRequest | 'needs-file-scope' | null;
       readonly humanPost: CollabPostRecord;
     },
@@ -2726,13 +2735,13 @@ export class RequirementsCollabEngine {
       isEn,
       trimmed,
       benchmarkLocked,
-      quickChatSource,
+      quickChatScope,
       delegation,
       humanPost,
     } = accepted;
     const sessionId = session.id;
     if (
-      !quickChatSource &&
+      !quickChatScope &&
       !benchmarkLocked &&
       !input.attachments?.length &&
       isWorkspaceProjectQuery(trimmed)
@@ -2820,7 +2829,7 @@ export class RequirementsCollabEngine {
     }
 
     if (
-      !quickChatSource &&
+      !quickChatScope &&
       sessionId === BOT_INBOX_SESSION_ID &&
       trimmed.startsWith('/')
     ) {
@@ -2835,7 +2844,7 @@ export class RequirementsCollabEngine {
     }
 
     const cmdMatch = /^\/([a-zA-Z_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
-    if (cmdMatch && !quickChatSource) {
+    if (cmdMatch && !quickChatScope) {
       const cmd = cmdMatch[1]!.toLowerCase();
       const arg = (cmdMatch[2] ?? '').trim();
       const spawnedCount = await this.handleSlashCommand({
@@ -2867,7 +2876,7 @@ export class RequirementsCollabEngine {
         process.argv.includes('--test'));
 
     const coordinatorAgent = agents.find(a => a.handle === 'coordinator');
-    if (quickChatSource && !coordinatorAgent) {
+    if (quickChatScope && !coordinatorAgent) {
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
     if (sessionId === BOT_INBOX_SESSION_ID && !coordinatorAgent) {

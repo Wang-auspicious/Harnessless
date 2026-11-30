@@ -303,6 +303,8 @@ export class V4Repository {
     if (
       receipt?.version !== 1 ||
       receipt.threadId !== threadId ||
+      (receipt.retryWithOfflineNpm !== undefined &&
+        typeof receipt.retryWithOfflineNpm !== 'boolean') ||
       (receipt.verifyCommandRevision !== undefined &&
         (!Number.isSafeInteger(receipt.verifyCommandRevision) ||
           receipt.verifyCommandRevision < 0)) ||

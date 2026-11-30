@@ -655,6 +655,7 @@ export function ForgeStudioApp({
 
   const pushHistory = useCallback(
     (entry: NavHistoryEntry, origin?: NavHistoryEntry) => {
+      selectionVersion.current++;
       setNavHistory(prev => {
         const sliced = prev.slice(0, navCursor + 1);
         const last = sliced[sliced.length - 1];
@@ -1027,19 +1028,39 @@ export function ForgeStudioApp({
   }, [activeSessionId, loadSessionDetail]);
 
   useEffect(() => {
+    let disposed = false;
+    let refreshing = false;
+    let queued = false;
+    let needsDetail = false;
+    const refresh = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        while (queued && !disposed) {
+          queued = false;
+          const sessionToRead = needsDetail ? activeSessionId : null;
+          needsDetail = false;
+          await Promise.all([
+            loadBootstrap(),
+            sessionToRead ? loadSessionDetail(sessionToRead) : undefined,
+          ]);
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
     const unsubscribe = v4Api.subscribeEvents(ev => {
-      if (!ev.type.startsWith('v4.')) {
-        return;
-      }
-      void loadBootstrap();
-      if (
-        activeSessionId &&
-        (!ev.sessionId || ev.sessionId === activeSessionId)
-      ) {
-        void loadSessionDetail(activeSessionId);
-      }
+      if (!ev.type.startsWith('v4.')) return;
+      queued = true;
+      needsDetail ||= Boolean(
+        activeSessionId && (!ev.sessionId || ev.sessionId === activeSessionId),
+      );
+      void refresh();
     });
-    return unsubscribe;
+    return () => {
+      disposed = true;
+      unsubscribe();
+    };
   }, [activeSessionId, loadBootstrap, loadSessionDetail]);
 
   useEffect(() => {
@@ -1236,7 +1257,7 @@ export function ForgeStudioApp({
   };
 
   const handleDemoRun = async (): Promise<void> => {
-    const version = selectionVersion.current;
+    const version = ++selectionVersion.current;
     await withBusy(async () => {
       const next = await v4Api.demoRun({mode: preferredMode});
       if (version !== selectionVersion.current) {
@@ -1257,7 +1278,7 @@ export function ForgeStudioApp({
   };
 
   const handleOnboardFolder = async (folderPath: string): Promise<void> => {
-    const version = selectionVersion.current;
+    const version = ++selectionVersion.current;
     await withBusy(async () => {
       const next = await v4Api.onboardFolder({
         folderPath,
@@ -1429,7 +1450,7 @@ export function ForgeStudioApp({
     return withChatBusy(async claim => {
       let sid = selectedSession.current;
       if (!sid) {
-        const version = selectionVersion.current;
+        const version = ++selectionVersion.current;
         const readOnlyQuery =
           (!opts?.action || opts.action === 'chat') &&
           (!opts?.targetKernel || opts.targetKernel === 'master') &&
@@ -1799,7 +1820,7 @@ export function ForgeStudioApp({
         ? input.intent.destination.channelId
         : input.channelId;
       if (!sid) {
-        const version = selectionVersion.current;
+        const version = ++selectionVersion.current;
         const startsInBotInbox =
           (!input.attachments?.length &&
             isWorkspaceProjectQuery(input.content)) ||
@@ -3130,8 +3151,8 @@ export function ForgeStudioApp({
             : ''
         }
         language={language}
-        onAsk={async (scope, content) => {
-          const reply = await v4Api.askQuickChat(scope, content);
+        onAsk={async (scope, content, requestId) => {
+          const reply = await v4Api.askQuickChat(scope, content, requestId);
           if (selectedSession.current === BOT_INBOX_SESSION_ID)
             void loadSessionDetail(BOT_INBOX_SESSION_ID);
           return reply;

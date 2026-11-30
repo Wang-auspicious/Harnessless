@@ -8,6 +8,7 @@ export interface ScopedEditReceipt {
   readonly baseCommit: string;
   readonly verifyCommand: string;
   readonly verifyCommandRevision?: number;
+  readonly retryWithOfflineNpm?: boolean;
   readonly authorizedPaths: readonly string[];
   readonly previousThreadId: string | null;
   readonly edits: readonly {

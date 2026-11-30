@@ -189,14 +189,31 @@ export const v4Api = {
   getCatchup: (): Promise<{readonly items: readonly CatchupSummaryItem[]}> =>
     v4Fetch<{readonly items: readonly CatchupSummaryItem[]}>('/api/v4/catchup'),
 
-  askQuickChat: (
+  askQuickChat: async (
     scope: import('../../../src/shared/quick-chat.ts').QuickChatScope,
     content: string,
-  ): Promise<import('../../../src/shared/quick-chat.ts').QuickChatAnswer> =>
-    v4Fetch('/api/v4/bot/quick-chat', {
+    requestId: string,
+  ): Promise<import('../../../src/shared/quick-chat.ts').QuickChatAnswer> => {
+    const reply = await v4Fetch<
+      import('../../../src/shared/quick-chat.ts').QuickChatAnswer
+    >('/api/v4/bot/quick-chat', {
       method: 'POST',
-      body: {...scope, content},
-    }),
+      body: {...scope, content, requestId},
+    });
+    if (
+      typeof reply?.content !== 'string' ||
+      typeof reply.modelLabel !== 'string' ||
+      typeof reply.title !== 'string' ||
+      typeof reply.href !== 'string'
+    ) {
+      throw new Error(
+        getCurrentUiLanguage() === 'en'
+          ? 'The reply could not be read. Retry to retrieve it.'
+          : '未能读取回复，请重试取回。',
+      );
+    }
+    return reply;
+  },
 
   openBotInbox: (language: 'en' | 'zh-CN') =>
     v4Fetch<V4SessionDetail>('/api/v4/bot/inbox', {

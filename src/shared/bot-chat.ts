@@ -43,6 +43,10 @@ export function scopedEditResumePrefix(
   return `/delegate-edit --resume-failed ${threadId} ${paths.join(',')} -- `;
 }
 
+export function scopedEditRevalidationCommand(threadId: string): string {
+  return `/delegate-edit --resume-failed ${threadId} --revalidate-only`;
+}
+
 export type BotDelegationRequest =
   | {readonly kind: 'analysis'; readonly goal: string}
   | {
@@ -51,6 +55,7 @@ export type BotDelegationRequest =
       readonly paths: readonly string[];
       readonly retryWithOfflineNpm?: true;
       readonly resumeFailedThreadId?: string;
+      readonly revalidateOnly?: true;
     };
 
 const naturalEditVerb =
@@ -225,6 +230,17 @@ export function parseBotDelegation(text: string): BotDelegationRequest | null {
   const write = /^\/delegate-edit(?:\s+|$)([\s\S]*)$/i.exec(command);
   if (write) {
     let body = write[1] ?? '';
+    const retry =
+      /^--resume-failed\s+(sw-[a-f0-9]{8})\s+--revalidate-only\s*$/i.exec(body);
+    if (retry?.[1]) {
+      return {
+        kind: 'write',
+        goal: '',
+        paths: [],
+        resumeFailedThreadId: retry[1].toLowerCase(),
+        revalidateOnly: true,
+      };
+    }
     let retryWithOfflineNpm: true | undefined;
     let resumeFailedThreadId: string | undefined;
     while (body.startsWith('--')) {

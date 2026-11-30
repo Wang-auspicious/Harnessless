@@ -19,6 +19,7 @@ import {
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {nodeExecutable} from '../sandbox/node-host.ts';
 import {
   assertBenchmarkLocalModel,
   BENCHMARK_PI_MODEL,
@@ -416,12 +417,6 @@ function resolveOnPath(
     }
   }
   return firstCmdFallback;
-}
-
-// In the desktop main process execPath is Electron. Starting an npm CLI with
-// that executable opens another application and can keep an answered turn alive.
-function nodeExecutable(): string {
-  return process.versions.electron ? 'node' : process.execPath;
 }
 
 function resolveDirectNodeEntry(

@@ -67,7 +67,10 @@ import {
   BotProjectReferences,
   type OpenProjectReference,
 } from './BotProjectReferences.tsx';
-import {scopedEditResumePrefix} from '../../../../src/shared/bot-chat.ts';
+import {
+  scopedEditResumePrefix,
+  scopedEditRevalidationCommand,
+} from '../../../../src/shared/bot-chat.ts';
 import {CHANNELS} from './StudioSidebar.tsx';
 import {
   formatRelativeDayLabel,
@@ -1491,6 +1494,25 @@ export function MasterChatPane({
       intent: sendIntent,
       ...sendIntent.payload,
     });
+  };
+
+  const prepareScopedBotCommand = (command: string, prefix = false): void => {
+    setComposerDraft(current => {
+      if (prefix ? current.text.startsWith(command) : current.text === command)
+        return current;
+      const {text, attachments, previousDrafts, intent} = current;
+      return {
+        ...current,
+        text: command,
+        attachments: [],
+        intent: undefined,
+        previousDrafts:
+          text || attachments.length
+            ? [...previousDrafts, {text, attachments, intent}]
+            : previousDrafts,
+      };
+    });
+    inputRef.current?.focus();
   };
 
   const handleDraftChange = (val: string): void => {
@@ -3977,34 +3999,17 @@ export function MasterChatPane({
                           onLaunchNativeTerminal={onLaunchThreadTerminal}
                           onResumeThread={onResumeSwarmThread}
                           onOpenProject={onOpenProjectReference}
-                          onContinueFailedEdit={(threadId, paths) => {
-                            const prefix = scopedEditResumePrefix(
-                              threadId,
-                              paths,
-                            );
-                            setComposerDraft(current => {
-                              if (current.text.startsWith(prefix))
-                                return current;
-                              const {
-                                text,
-                                attachments,
-                                previousDrafts,
-                                intent,
-                              } = current;
-                              return {
-                                text: prefix,
-                                attachments: [],
-                                previousDrafts:
-                                  text || attachments.length
-                                    ? [
-                                        ...previousDrafts,
-                                        {text, attachments, intent},
-                                      ]
-                                    : previousDrafts,
-                              };
-                            });
-                            inputRef.current?.focus();
-                          }}
+                          onContinueFailedEdit={(threadId, paths) =>
+                            prepareScopedBotCommand(
+                              scopedEditResumePrefix(threadId, paths),
+                              true,
+                            )
+                          }
+                          onRevalidateFailedEdit={threadId =>
+                            prepareScopedBotCommand(
+                              scopedEditRevalidationCommand(threadId),
+                            )
+                          }
                         />
                       )}
                     </div>

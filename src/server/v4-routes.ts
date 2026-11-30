@@ -15,7 +15,6 @@ import type {MasterAgentEngine} from '../engines/master-agent.ts';
 import type {PtyTerminalHub} from './pty-hub.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../shared/errors.ts';
-import {quickChatAttachment} from '../engines/quick-chat-context.ts';
 import {isQuickChatPage, type QuickChatAnswer} from '../shared/quick-chat.ts';
 import type {
   ApprovalStatus,
@@ -281,36 +280,49 @@ export async function handleV4Route(
     }
     const language = resolveRequestLanguage(req, body);
     const recordId = optString(body, 'recordId', '', 120) || undefined;
-    const source = quickChatAttachment(
-      master.getStore(),
-      {page, recordId},
-      language === 'en',
-    );
     const {session} = master.openBotInbox(language);
     const result = await master.collab.postToChannel(session.id, {
       content,
-      quickChatSource: source,
+      quickChatScope: {page, recordId},
+      requestId:
+        body['requestId'] === undefined
+          ? undefined
+          : reqString(body, 'requestId', 80),
       language,
     });
-    const attachmentId = result.post.attachments[0]?.id;
+    const source = result.post.attachments.find(
+      attachment => attachment.kind === 'quick_chat_source',
+    );
     const reply =
-      result.spawnedCount > 0
+      source && result.spawnedCount > 0
         ? master.collab
             .listPosts(session.id, result.post.channelId)
             .find(
               item =>
                 item.authorKind === 'agent' &&
                 item.attachments.some(
-                  attachment => attachment.id === attachmentId,
+                  attachment => attachment.id === source.id,
                 ),
             )
         : undefined;
-    if (!reply) {
+    if (!reply || !source) {
+      if (result.deliveryState === 'unconfirmed') {
+        const message =
+          language === 'en'
+            ? 'The question was accepted, but delivery could not be confirmed. Open the workspace bot to check the original message.'
+            : '问题已受理，但无法确认回复是否完成。请打开工程 Bot 查看原消息。';
+        helpers.sendJson(res, 503, {error: message});
+        return true;
+      }
       const message =
         language === 'en'
           ? 'No model reply was received. You can edit the question and retry.'
           : '未收到模型回复。可编辑问题并重试。';
-      helpers.sendJson(res, 502, {error: message, message});
+      helpers.sendJson(res, 502, {
+        error: message,
+        message,
+        code: 'QUICK_CHAT_NO_REPLY',
+      });
       return true;
     }
     helpers.sendJson(res, 201, {

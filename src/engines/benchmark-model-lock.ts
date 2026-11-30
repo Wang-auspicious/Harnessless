@@ -255,6 +255,13 @@ export function recordBenchmarkPiResult(
 export function assertBenchmarkRestRoute(method: string, path: string): void {
   if (!benchmarkModelLocked()) return;
   if (
+    method === 'GET' &&
+    /^\/api\/v4\/sessions\/[^/]+\/swarm\/threads\/sw-[a-f0-9]{8}\/candidate$/.test(
+      path,
+    )
+  )
+    return;
+  if (
     benchmarkDesktopView() &&
     ((method === 'POST' &&
       ['/api/v4/bot/quick-chat', '/api/v4/new-project'].includes(path)) ||

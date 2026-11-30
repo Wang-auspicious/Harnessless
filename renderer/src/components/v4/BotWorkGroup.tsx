@@ -84,6 +84,7 @@ export function BotWorkGroup({
   onLaunchNativeTerminal,
   onResumeThread,
   onContinueFailedEdit,
+  onRevalidateFailedEdit,
   onOpenProject,
 }: {
   readonly work: BotWork;
@@ -94,6 +95,7 @@ export function BotWorkGroup({
     threadId: string,
     paths: readonly string[],
   ) => void;
+  readonly onRevalidateFailedEdit: (threadId: string) => void;
 } & Pick<
   SwarmThreadCardProps,
   'busy' | 'onLaunchNativeTerminal' | 'onResumeThread'
@@ -160,20 +162,40 @@ export function BotWorkGroup({
                 />
               )}
               {thread.status === 'failed' && !!thread.resumePaths?.length && (
-                <button
-                  type="button"
-                  className="sd-btn"
-                  data-testid="continue-failed-bot-edit"
-                  disabled={busy}
-                  onClick={() =>
-                    onContinueFailedEdit(
-                      thread.threadId,
-                      thread.resumePaths ?? [],
-                    )
-                  }
-                >
-                  {t(language, '续修失败提案', 'Continue failed proposal')}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="sd-btn"
+                    data-testid="continue-failed-bot-edit"
+                    disabled={busy}
+                    onClick={() =>
+                      onContinueFailedEdit(
+                        thread.threadId,
+                        thread.resumePaths ?? [],
+                      )
+                    }
+                  >
+                    {t(language, '续修失败提案', 'Continue failed proposal')}
+                  </button>
+                  <button
+                    type="button"
+                    className="sd-btn"
+                    data-testid="revalidate-failed-bot-edit"
+                    disabled={busy}
+                    title={t(
+                      language,
+                      '在编辑框填写重验指令。发送后只运行原验收命令。',
+                      'Fill the composer with a request to re-run the original verification command.',
+                    )}
+                    onClick={() => onRevalidateFailedEdit(thread.threadId)}
+                  >
+                    {t(
+                      language,
+                      '按原命令重新验证',
+                      'Re-run original verification',
+                    )}
+                  </button>
+                </>
               )}
             </div>
           ))}

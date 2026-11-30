@@ -108,28 +108,38 @@ test('Quick Chat scopes real records and preserves a read-only retry path', asyn
       404,
     );
     assert.equal(calls, 0);
-    assert.equal(
-      (
-        await ask({
-          page: 'attention',
-          recordId: item.id,
-          content: '/delegate-edit main.ts -- private failed text',
-        })
-      ).status,
-      502,
-    );
-    const retry = await ask({
+    const modelFailure = await ask({
+      page: 'attention',
+      recordId: item.id,
+      content: '/delegate-edit main.ts -- private failed text',
+      requestId: 'quick-failed-0001',
+    });
+    assert.equal(modelFailure.status, 502);
+    const failure = await modelFailure.json();
+    assert.ok(failure && typeof failure === 'object' && 'code' in failure);
+    assert.equal(failure.code, 'QUICK_CHAT_NO_REPLY');
+    const retryRequest = {
       page: 'attention',
       recordId: item.id,
       content: 'What does this checklist require?',
-    });
+      requestId: 'quick-review-0001',
+    };
+    const retry = await ask(retryRequest);
     assert.equal(retry.status, 201);
-    assert.deepEqual(await retry.json(), {
+    const originalAnswer = await retry.json();
+    assert.deepEqual(originalAnswer, {
       content: 'A scoped fixture response.',
       modelLabel: 'fixture model',
       title: 'Release checklist',
       href: `#attention/${item.id}`,
     });
+    runtime.store.suite.updateInboxItem(item.id, {read: true});
+    const originalReplay = await ask(retryRequest);
+    assert.equal(originalReplay.status, 201);
+    assert.deepEqual(await originalReplay.json(), originalAnswer);
+    const changedRequest = await ask({...retryRequest, recordId: 'changed'});
+    assert.equal(changedRequest.status, 409);
+    assert.equal(calls, 2);
     const workspace = await ask({
       page: 'dashboard',
       content: 'What projects are currently in progress?',

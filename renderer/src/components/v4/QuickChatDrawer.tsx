@@ -1,9 +1,11 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {createPortal} from 'react-dom';
-import type {
-  QuickChatAnswer,
-  QuickChatScope,
+import {
+  quickChatHref,
+  type QuickChatAnswer,
+  type QuickChatScope,
 } from '../../../../src/shared/quick-chat.ts';
+import {V4ApiError} from '../../api/v4-client.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import './quick-chat-drawer.css';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -17,8 +19,55 @@ interface QuickChatDrawerProps {
   readonly onAsk: (
     scope: QuickChatScope,
     content: string,
+    requestId: string,
   ) => Promise<QuickChatAnswer>;
   readonly onOpenBot: () => void;
+}
+
+interface QuickChatDraft {
+  readonly text: string;
+  readonly requestId?: string;
+}
+
+interface QuickChatExchange {
+  readonly question: string;
+  readonly reply: QuickChatAnswer;
+}
+
+const DRAFTS_KEY = 'forgeops.quick-chat-drafts.v1';
+
+function readDrafts(): Record<string, QuickChatDraft> {
+  try {
+    const saved: unknown = JSON.parse(
+      sessionStorage.getItem(DRAFTS_KEY) ?? '{}',
+    );
+    if (!saved || typeof saved !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(saved).flatMap(([key, draft]: [string, unknown]) =>
+        /^#[a-z]+(?:\/.+)?$/.test(key) &&
+        draft &&
+        typeof draft === 'object' &&
+        'text' in draft &&
+        typeof draft.text === 'string' &&
+        draft.text.length <= 8_000
+          ? [
+              [
+                key,
+                {
+                  text: draft.text,
+                  requestId:
+                    'requestId' in draft && typeof draft.requestId === 'string'
+                      ? draft.requestId
+                      : undefined,
+                },
+              ],
+            ]
+          : [],
+      ),
+    );
+  } catch {
+    return {};
+  }
 }
 
 export function QuickChatDrawer({
@@ -30,16 +79,14 @@ export function QuickChatDrawer({
   onOpenBot,
 }: QuickChatDrawerProps): ReactElement | null {
   const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [answer, setAnswer] = useState<{
-    question: string;
-    reply: QuickChatAnswer;
-  } | null>(null);
+  const [drafts, setDrafts] = useState(readDrafts);
+  const draftRef = useRef(drafts);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, QuickChatExchange>>({});
+  const submitting = useRef(new Set<string>());
+  const [busyScopes, setBusyScopes] = useState<ReadonlySet<string>>(new Set());
   const triggerRef = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const submitting = useRef(false);
   const visible = open && scope !== null;
 
   useEffect(() => {
@@ -47,31 +94,76 @@ export function QuickChatDrawer({
   }, [visible]);
 
   if (!scope) return null;
+  const scopeKey = quickChatHref(scope);
+  const draft = drafts[scopeKey]?.text ?? '';
+  const busy = busyScopes.has(scopeKey);
+  const error = errors[scopeKey];
+  const answer = answers[scopeKey];
   const label = t(language, '快捷问答', 'Quick Chat');
   const close = () => {
     setOpen(false);
     triggerRef.current?.focus();
   };
 
-  async function send(source: QuickChatScope): Promise<void> {
-    if (!draft.trim() || submitting.current) return;
-    const submitted = draft;
-    submitting.current = true;
-    setBusy(true);
-    setError('');
+  function saveDraft(key: string, next: QuickChatDraft): void {
+    const updated = {...draftRef.current};
+    if (next.text) updated[key] = next;
+    else delete updated[key];
+    draftRef.current = updated;
+    setDrafts(updated);
     try {
-      const reply = await onAsk(source, submitted.trim());
-      setAnswer({question: submitted.trim(), reply});
-      setDraft(current => (current === submitted ? '' : current));
+      sessionStorage.setItem(DRAFTS_KEY, JSON.stringify(updated));
+    } catch {
+      // Drafts remain available in the open window.
+    }
+  }
+
+  function editDraft(text: string): void {
+    const previous = draftRef.current[scopeKey];
+    saveDraft(scopeKey, {
+      text,
+      requestId:
+        text.trim() === previous?.text.trim() ? previous.requestId : undefined,
+    });
+    setErrors(current => ({...current, [scopeKey]: ''}));
+  }
+
+  async function send(source: QuickChatScope): Promise<void> {
+    const key = quickChatHref(source);
+    const existing = draftRef.current[key];
+    if (!existing || submitting.current.has(key)) return;
+    const question = existing.text.trim();
+    if (!question) return;
+    const requestId = existing.requestId ?? crypto.randomUUID();
+    saveDraft(key, {...existing, requestId});
+    submitting.current.add(key);
+    setBusyScopes(new Set(submitting.current));
+    setErrors(current => ({...current, [key]: ''}));
+    try {
+      const reply = await onAsk(source, question, requestId);
+      setAnswers(current => ({...current, [key]: {question, reply}}));
+      if (draftRef.current[key]?.requestId === requestId)
+        saveDraft(key, {text: ''});
     } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t(language, '发送失败，请重试。', 'Sending failed. Retry.'),
-      );
+      const currentDraft = draftRef.current[key];
+      if (currentDraft?.requestId === requestId) {
+        if (
+          reason instanceof V4ApiError &&
+          reason.code === 'QUICK_CHAT_NO_REPLY'
+        ) {
+          saveDraft(key, {text: currentDraft.text});
+        }
+        setErrors(current => ({
+          ...current,
+          [key]:
+            reason instanceof Error
+              ? reason.message
+              : t(language, '发送失败，请重试。', 'Sending failed. Retry.'),
+        }));
+      }
     } finally {
-      submitting.current = false;
-      setBusy(false);
+      submitting.current.delete(key);
+      setBusyScopes(new Set(submitting.current));
     }
   }
 
@@ -169,7 +261,8 @@ export function QuickChatDrawer({
                 '问一个关于当前页面的问题…',
                 'Ask about this page…',
               )}
-              onChange={event => setDraft(event.currentTarget.value)}
+              maxLength={8_000}
+              onChange={event => editDraft(event.currentTarget.value)}
               onKeyDown={event => {
                 if (
                   event.key === 'Enter' &&
@@ -204,7 +297,7 @@ export function QuickChatDrawer({
                 className="cds-btn is-sm is-primary"
                 disabled={busy || !draft.trim()}
               >
-                {error
+                {!busy && (error || drafts[scopeKey]?.requestId)
                   ? t(language, '重试', 'Retry')
                   : t(language, '发送', 'Send')}
               </button>
