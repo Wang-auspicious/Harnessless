@@ -44,6 +44,7 @@ export function verifyChiefReceipts(
   );
   check(
     !progress.pending &&
+      !progress.pendingBatch?.length &&
       !progress.stopped &&
       progress.decisions.length === progress.steps &&
       progress.decisions.length > 0,
@@ -106,35 +107,53 @@ export function verifyChiefReceipts(
         modelCall.toolName === decision.tool &&
           modelCall.argumentsHash === decision.argumentHash,
       );
-    const observation = progress.observations.find(
-      o => o.callId === decision.callId && o.ok,
-    );
-    const tool =
-      decision.action === 'tool' && decision.callId
+    if (decision.action === 'parallel') {
+      check(modelCall.batchHash === decision.argumentHash);
+      if (decision.members) {
+        check(
+          decision.members.length >= 2 &&
+            decision.members.length <= 4 &&
+            decision.members.length === modelCall.batchMembers?.length &&
+            decision.members.every(
+              (m, i) =>
+                modelCall.batchMembers[i]?.tool === m.tool &&
+                modelCall.batchMembers[i]?.argumentHash === m.argumentHash,
+            ),
+        );
+      }
+    }
+    const operations =
+      decision.action === 'parallel' ? (decision.members ?? []) : [decision];
+    for (const action of operations) {
+      const observation = progress.observations.find(
+        o => o.callId === action.callId && o.ok,
+      );
+      const tool = action.callId
         ? toolRows.find(
             r =>
               r.id ===
               sha256Text(
-                [source.sessionId, source.id, decision.callId].join('/'),
+                [source.sessionId, source.id, action.callId].join('/'),
               ),
           )
         : null;
-    if (tool && !seen.has(tool.id)) {
-      check(
-        tool.name === decision.tool &&
-          tool.argument_hash === decision.argumentHash &&
-          (tool.state === 'done') === Boolean(observation),
-      );
-      seen.add(tool.id);
+      if (tool && !seen.has(tool.id)) {
+        check(
+          tool.name === action.tool &&
+            tool.argument_hash === action.argumentHash &&
+            (tool.state === 'done') === Boolean(observation),
+        );
+        seen.add(tool.id);
+      }
+      receipts.push({
+        step: decision.step,
+        action: decision.action,
+        modelOutputHash: decision.outputHash,
+        ...(tool
+          ? {callId: action.callId, tool: tool.name, state: tool.state}
+          : {}),
+      });
     }
-    receipts.push({
-      step: decision.step,
-      action: decision.action,
-      modelOutputHash: decision.outputHash,
-      ...(tool
-        ? {callId: decision.callId, tool: tool.name, state: tool.state}
-        : {}),
-    });
   }
   check(
     seen.size === toolRows.length &&

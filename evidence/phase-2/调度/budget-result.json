@@ -1,0 +1,132 @@
+{
+  "limits": {
+    "activeThreads": 4,
+    "subagentsPerThread": 3,
+    "globalWorkers": 6
+  },
+  "peak": {
+    "global": 6,
+    "byThread": {
+      "a": 3,
+      "b": 3
+    }
+  },
+  "order": [
+    "urgent",
+    "low"
+  ],
+  "events": [
+    {
+      "event": "ready",
+      "id": 0,
+      "thread": "a",
+      "pid": 48036,
+      "time": 1405.6491
+    },
+    {
+      "event": "ready",
+      "id": 2,
+      "thread": "a",
+      "pid": 47132,
+      "time": 1405.9131
+    },
+    {
+      "event": "ready",
+      "id": 1,
+      "thread": "b",
+      "pid": 2864,
+      "time": 1489.8186
+    },
+    {
+      "event": "ready",
+      "id": 3,
+      "thread": "b",
+      "pid": 45744,
+      "time": 1499.9315
+    },
+    {
+      "event": "ready",
+      "id": 5,
+      "thread": "b",
+      "pid": 44764,
+      "time": 1560.2911
+    },
+    {
+      "event": "ready",
+      "id": 4,
+      "thread": "a",
+      "pid": 12432,
+      "time": 1626.6918
+    },
+    {
+      "event": "exited",
+      "id": 3,
+      "thread": "b",
+      "pid": 45744,
+      "time": 1690.9751
+    },
+    {
+      "event": "exited",
+      "id": 1,
+      "thread": "b",
+      "pid": 2864,
+      "time": 1708.5045
+    },
+    {
+      "event": "exited",
+      "id": 2,
+      "thread": "a",
+      "pid": 47132,
+      "time": 1708.62
+    },
+    {
+      "event": "exited",
+      "id": 4,
+      "thread": "a",
+      "pid": 12432,
+      "time": 1726.7695
+    },
+    {
+      "event": "exited",
+      "id": 0,
+      "thread": "a",
+      "pid": 48036,
+      "time": 1726.8535
+    },
+    {
+      "event": "exited",
+      "id": 5,
+      "thread": "b",
+      "pid": 44764,
+      "time": 1726.8959
+    },
+    {
+      "event": "ready",
+      "id": 6,
+      "thread": "a",
+      "pid": 47972,
+      "time": 2320.1491
+    },
+    {
+      "event": "exited",
+      "id": 6,
+      "thread": "a",
+      "pid": 47972,
+      "time": 2370.1388
+    },
+    {
+      "event": "ready",
+      "id": 7,
+      "thread": "b",
+      "pid": 28296,
+      "time": 2472.1009
+    },
+    {
+      "event": "exited",
+      "id": 7,
+      "thread": "b",
+      "pid": 28296,
+      "time": 2558.7404
+    }
+  ]
+}

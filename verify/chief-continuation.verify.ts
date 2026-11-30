@@ -217,8 +217,18 @@ for (const restart of [false, true])
           threads.map(t => t.repo_id).sort(),
           repos.map(repo => repo.repoId).sort(),
         );
-        assert.equal(runtime.store.suite.listTasks().length, 3);
-        assert.equal(runtime.store.suite.listNotes().length, 3);
+        assert.equal(
+          runtime.store.suite
+            .listTasks()
+            .filter(task => task.linkedEntityType !== 'thread').length,
+          3,
+        );
+        assert.equal(
+          runtime.store.suite
+            .listNotes()
+            .filter(note => note.title.startsWith('架构记录')).length,
+          3,
+        );
         assert.ok(
           repos.every(
             s =>

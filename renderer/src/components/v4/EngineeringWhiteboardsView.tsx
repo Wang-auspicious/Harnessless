@@ -373,6 +373,8 @@ export function EngineeringWhiteboardsView({
   );
   const syncedEntities =
     activeBoard?.embeddedEntities.map((entity): WhiteboardRenderedEntity => {
+      if (entity.entityType === 'adr')
+        return {...entity, source: {kind: 'linked', page: 'notes'}};
       if (
         entity.entityType === 'task' ||
         entity.entityType === 'meeting_decision'

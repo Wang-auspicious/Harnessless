@@ -1926,7 +1926,10 @@ export class WorkspaceSuiteRepository {
     this.ensureSeeded();
     const rows = this.ctx.db
       .prepare(
-        "SELECT * FROM v4_engineering_tasks WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_engineering_tasks') ORDER BY updated_at DESC",
+        `SELECT * FROM v4_engineering_tasks
+         WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_engineering_tasks')
+           AND id NOT IN (SELECT task_id FROM v4_suite_archived_tasks)
+         ORDER BY updated_at DESC`,
       )
       .all() as Row[];
     return rows.map(r => this.mapTask(r));

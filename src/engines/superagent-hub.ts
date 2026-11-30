@@ -220,7 +220,7 @@ export class SuperAgentHub {
     const coordinator = this.master.gateway
       .listAgents()
       .find(a => a.id === 'agent-coordinator');
-    const graph = buildSingleExecutorTwinGraph({
+    let graph = buildSingleExecutorTwinGraph({
       sessionId,
       title: session.title,
       specIR: source === 'demo' ? this.store.v4.getSpecIR(sessionId) : null,
@@ -237,9 +237,10 @@ export class SuperAgentHub {
         coordinator?.resolvedModelLabel || 'Single Persistent Worker',
       language,
     });
-    if (project && source === 'project' && !plan) {
+    if (project && source === 'project') {
       const projected = projectChiefTwinGraph(this.store, sessionId, graph);
-      if (projected !== graph) return projected;
+      if (!plan && projected !== graph) return projected;
+      graph = projected;
     }
     if (row && project) {
       try {

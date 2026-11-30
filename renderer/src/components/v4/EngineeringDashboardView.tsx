@@ -325,6 +325,12 @@ export function EngineeringDashboardView({
               {t(language, '并行流程总数', 'All workflows')} ·{' '}
               {metrics.totalPipelines}
             </span>
+            {(metrics.engineeringThreads?.length ?? 0) > 0 && (
+              <span>
+                {t(language, '总管研发线程', 'Chief threads')} ·{' '}
+                {metrics.engineeringThreads!.length}
+              </span>
+            )}
           </div>
         );
       case 'kpi_checkpoint_pass_rate':

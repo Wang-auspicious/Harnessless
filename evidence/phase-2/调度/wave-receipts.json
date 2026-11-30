@@ -1,0 +1,145 @@
+{
+  "bad": {
+    "commitSha": "96d113d01cd569bf05781f3152823c130839fcb1",
+    "treeSha": "21d6dc7dc95ec88e8cc522072728fc08ec8b7aec",
+    "blobs": {
+      "contract.cjs": "ea77d7a61b16aed40619d49b07bae34d9540e66c",
+      "contracts/dto.go": "7be0cdfa5bbf35d8544bfb29b524e924fd8be314",
+      "contracts/dto.ts": "d6ef0226a5242a3f5a5a593a92edfca5ca1727c9"
+    },
+    "compilers": [
+      {
+        "command": "go build ./...",
+        "cwd": ".",
+        "exitCode": 1,
+        "timedOut": false,
+        "output": "# example.invalid/factory/contracts\ncontracts\\dto.go:2:49: cannot use \"bad\" (untyped string constant) as int value in struct literal\n"
+      },
+      {
+        "command": "tsc --project tsconfig.json --strict --noEmit --pretty false",
+        "cwd": ".",
+        "exitCode": 2,
+        "timedOut": false,
+        "output": "app.ts(1,64): error TS2322: Type 'string' is not assignable to type 'number'.\r\n"
+      }
+    ],
+    "inputsChanged": false,
+    "passed": false,
+    "reason": "contract_compilation_failed"
+  },
+  "seal": {
+    "commitSha": "a6c05edc8b46256c35a94d573ba43b50ef9ee611",
+    "treeSha": "d1e92384b56520d4f5fd7e9608bd5addcfe2acad",
+    "blobs": {
+      "contract.cjs": "ea77d7a61b16aed40619d49b07bae34d9540e66c",
+      "contracts/dto.go": "f3ea500c6f7ab068a4ef43f91dc7c3df3c2cd75e",
+      "contracts/dto.ts": "d6ef0226a5242a3f5a5a593a92edfca5ca1727c9"
+    },
+    "compilers": [
+      {
+        "command": "go build ./...",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      },
+      {
+        "command": "tsc --project tsconfig.json --strict --noEmit --pretty false",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      }
+    ],
+    "inputsChanged": false,
+    "passed": true,
+    "reason": "compiled_frozen_contract"
+  },
+  "disjointCandidates": [
+    "b9fa9fe763b22ae9526d9c8a43973f18eadfbb3c",
+    "8b3b217dda3c4c1188bccbe4c9e5096f4d341482"
+  ],
+  "merged": {
+    "state": "assembled",
+    "conflictFiles": [],
+    "merge": {
+      "command": "git cherry-pick --no-commit",
+      "cwd": ".",
+      "exitCode": 0,
+      "timedOut": false,
+      "output": ""
+    },
+    "commitSha": "280dd7a0a972734be1ecd70582090b7868c5b057",
+    "compilers": [
+      {
+        "command": "go build ./...",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      },
+      {
+        "command": "tsc --project tsconfig.json --strict --noEmit --pretty false",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      }
+    ],
+    "contractTests": [
+      {
+        "command": "npm run test:contract",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": "\n> test:contract\n> node contract.cjs\n\n"
+      }
+    ],
+    "frozen": true,
+    "inputsChanged": false,
+    "passed": true
+  },
+  "rejected": {
+    "state": "assembled",
+    "conflictFiles": [],
+    "merge": {
+      "command": "git cherry-pick --no-commit",
+      "cwd": ".",
+      "exitCode": 0,
+      "timedOut": false,
+      "output": ""
+    },
+    "commitSha": "a37b594fbb571ae9d86b66576ab57353570b4597",
+    "compilers": [
+      {
+        "command": "go build ./...",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      },
+      {
+        "command": "tsc --project tsconfig.json --strict --noEmit --pretty false",
+        "cwd": ".",
+        "exitCode": 0,
+        "timedOut": false,
+        "output": ""
+      }
+    ],
+    "contractTests": [
+      {
+        "command": "npm run test:contract",
+        "cwd": ".",
+        "exitCode": 9,
+        "timedOut": false,
+        "output": "\n> test:contract\n> node contract.cjs\n\n"
+      }
+    ],
+    "frozen": true,
+    "inputsChanged": false,
+    "passed": false
+  },
+  "baseHead": "a6c05edc8b46256c35a94d573ba43b50ef9ee611",
+  "changedContractHead": "16f53b217174c2db4f7e7ec4e09e84cb21ae5997",
+  "staleSealRejected": true
+}

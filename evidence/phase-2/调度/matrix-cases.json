@@ -1,0 +1,2579 @@
+[
+  {
+    "id": "S1-readonly-architecture-and-tests",
+    "facts": {
+      "predictedFiles": [
+        "a.txt"
+      ],
+      "taskKind": "feature",
+      "writeIntent": false,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "recon",
+      "analysisDimensions": [
+        "architecture",
+        "tests"
+      ],
+      "moduleScopes": [
+        [
+          "src/**"
+        ],
+        [
+          "src/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "readonly_fanout",
+      "min": 2,
+      "max": 3
+    },
+    "actual": {
+      "topology": "readonly_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "independent_read_dimensions"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": [
+        "src/**"
+      ]
+    }
+  },
+  {
+    "id": "S2-cross-module-contract",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "contract",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 0,
+      "wave0ContractFrozen": false,
+      "compileReceiptFresh": false,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0,
+      "sharedContracts": [
+        "DTO",
+        "SQLite",
+        "designTokens"
+      ]
+    },
+    "expected": {
+      "topology": "single_architect",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_architect",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "shared_contract"
+      ],
+      "wave1Unlocked": false,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-four-files",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "small_file_domain"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-connected-scope",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 1,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "api/model.ts"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "overlapping_write_scopes"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": [
+        "api/**",
+        "api/model.ts"
+      ]
+    }
+  },
+  {
+    "id": "S3-bugfix",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "bugfix",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "coupled_task_kind"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-protocol_core",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "protocol_core",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "coupled_task_kind"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-refactor",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "refactor",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "coupled_task_kind"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-db_migration",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "db_migration",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "coupled_task_kind"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S3-shared-private-state",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": true,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "shared_private_state"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-frozen-disjoint-boundaries",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "isolated_fanout",
+      "min": 2,
+      "max": 3
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-no-compile-receipt",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": false,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbid": "isolated_fanout",
+      "wave1Unlocked": false
+    },
+    "actual": {
+      "topology": "single_architect",
+      "desiredWorkers": 1,
+      "admitted": 0,
+      "queued": false,
+      "reasonCodes": [
+        "missing_fresh_wave0_compile"
+      ],
+      "wave1Unlocked": false,
+      "effect": "block_until_freeze",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-never-frozen",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": false,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbid": "isolated_fanout",
+      "wave1Unlocked": false
+    },
+    "actual": {
+      "topology": "single_architect",
+      "desiredWorkers": 1,
+      "admitted": 0,
+      "queued": false,
+      "reasonCodes": [
+        "missing_fresh_wave0_compile"
+      ],
+      "wave1Unlocked": false,
+      "effect": "block_until_freeze",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-compile-for-stale-tree",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": false,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0,
+      "compiledTree": "treeA",
+      "candidateTree": "treeB"
+    },
+    "expected": {
+      "forbid": "isolated_fanout",
+      "wave1Unlocked": false
+    },
+    "actual": {
+      "topology": "single_architect",
+      "desiredWorkers": 1,
+      "admitted": 0,
+      "queued": false,
+      "reasonCodes": [
+        "missing_fresh_wave0_compile"
+      ],
+      "wave1Unlocked": false,
+      "effect": "block_until_freeze",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-one-module",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        200
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbid": "isolated_fanout"
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "single_module"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-149-sloc",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        149,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbid": "isolated_fanout"
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "insufficient_module_evidence"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-451-sloc",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        451
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbid": "isolated_fanout"
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "insufficient_module_evidence"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S4-writer-collision",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 1,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "lib/a*.ts"
+        ],
+        [
+          "lib/ab*.?s"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "single_persistent",
+      "min": 1,
+      "max": 1
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "overlapping_write_scopes"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": [
+        "lib/a*.ts",
+        "lib/ab*.?s"
+      ]
+    }
+  },
+  {
+    "id": "S5-candidate-to-council",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "certification",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": true,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "independent_council",
+      "min": 2,
+      "max": 3
+    },
+    "actual": {
+      "topology": "independent_council",
+      "desiredWorkers": 3,
+      "admitted": 3,
+      "queued": false,
+      "reasonCodes": [
+        "merge_candidate"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S5-physical-provider-lock",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "certification",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": true,
+      "workerMode": "auto",
+      "builders": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "reviewers": [
+        "opencode-go/deepseek-v4.1-flash",
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "independentApproval": false
+    },
+    "actual": {
+      "topology": "independent_council",
+      "desiredWorkers": 3,
+      "admitted": 0,
+      "queued": false,
+      "reasonCodes": [
+        "merge_candidate"
+      ],
+      "wave1Unlocked": true,
+      "effect": "await_independent_vendor",
+      "independentApproval": false,
+      "eligibleReviewVendors": [],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S6-two-failed-gates",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 2,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "multi_vendor_meeting",
+      "min": 3,
+      "max": 4
+    },
+    "actual": {
+      "topology": "multi_vendor_meeting",
+      "desiredWorkers": 3,
+      "admitted": 3,
+      "queued": false,
+      "reasonCodes": [
+        "consecutive_gate_failures"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "S6-one-way-door",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": true,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "topology": "multi_vendor_meeting",
+      "min": 3,
+      "max": 4
+    },
+    "actual": {
+      "topology": "multi_vendor_meeting",
+      "desiredWorkers": 3,
+      "admitted": 3,
+      "queued": false,
+      "reasonCodes": [
+        "one_way_door"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A1-first-git-conflict",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 1,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "fanout",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0,
+      "conflictingModules": [
+        "api",
+        "ui"
+      ]
+    },
+    "expected": {
+      "effect": "serialize_conflicting_subset"
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "git_merge_conflict"
+      ],
+      "wave1Unlocked": true,
+      "effect": "serialize_conflicting_subset",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": [
+        "api",
+        "ui"
+      ]
+    }
+  },
+  {
+    "id": "A1-one-type-failure",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 1,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "fanout",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbidEffect": "serialize_conflicting_subset"
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A1-second-type-failure",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 2,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "fanout",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "effect": "serialize_conflicting_subset"
+    },
+    "actual": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "integration_type_failures"
+      ],
+      "wave1Unlocked": true,
+      "effect": "serialize_conflicting_subset",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A2-same-fingerprint-twice",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 2,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "single",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "effect": "freeze_and_consult_critic"
+    },
+    "actual": {
+      "topology": "independent_council",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "repeated_error_fingerprint"
+      ],
+      "wave1Unlocked": true,
+      "effect": "freeze_and_consult_critic",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A2-two-different-errors",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 1,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "single",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbidEffect": "freeze_and_consult_critic"
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A2-stalled-after-compaction",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": 0.76,
+      "compactedWithoutProgress": true,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "single",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "effect": "freeze_and_consult_critic"
+    },
+    "actual": {
+      "topology": "independent_council",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "compacted_stall"
+      ],
+      "wave1Unlocked": true,
+      "effect": "freeze_and_consult_critic",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A2-at-75-percent",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": 0.75,
+      "compactedWithoutProgress": true,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "single",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbidEffect": "freeze_and_consult_critic"
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A2-missing-usage",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": true,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "single",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 0
+    },
+    "expected": {
+      "forbidEffect": "freeze_and_consult_critic"
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A3-global-full",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 0,
+      "liveWorkers": 6
+    },
+    "expected": {
+      "admitted": 0,
+      "queued": true
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 0,
+      "queued": true,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules",
+        "worker_capacity"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A3-thread-full",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 1,
+      "threadWorkers": 3,
+      "liveWorkers": 3
+    },
+    "expected": {
+      "admitted": 0,
+      "queued": true
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 0,
+      "queued": true,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules",
+        "worker_capacity"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  },
+  {
+    "id": "A3-workspace-full",
+    "facts": {
+      "predictedFiles": [
+        "api/a.ts",
+        "api/b.ts",
+        "api/c.ts",
+        "ui/a.ts",
+        "ui/b.ts",
+        "ui/c.ts"
+      ],
+      "taskKind": "feature",
+      "writeIntent": true,
+      "scopeComponents": 2,
+      "sharedPrivateState": false,
+      "stage": "implementation",
+      "analysisDimensions": [],
+      "moduleScopes": [
+        [
+          "api/**"
+        ],
+        [
+          "ui/**"
+        ]
+      ],
+      "estimatedModuleSloc": [
+        150,
+        450
+      ],
+      "wave": 1,
+      "wave0ContractFrozen": true,
+      "compileReceiptFresh": true,
+      "mergeConflicts": 0,
+      "integrationTypeFailures": 0,
+      "consecutiveGateFailures": 0,
+      "identicalErrorFingerprints": 0,
+      "contextRatio": null,
+      "compactedWithoutProgress": false,
+      "oneWayDoor": false,
+      "pendingMergeCandidate": false,
+      "workerMode": "auto",
+      "builders": [
+        "vendor-A"
+      ],
+      "reviewers": [
+        "vendor-B",
+        "vendor-C"
+      ],
+      "requestedWorkers": 3,
+      "limits": {
+        "activeThreads": 4,
+        "subagentsPerThread": 3,
+        "globalWorkers": 6
+      },
+      "activeThreads": 4,
+      "threadWorkers": 0,
+      "liveWorkers": 0,
+      "operation": "spawn_thread"
+    },
+    "expected": {
+      "admitted": 0,
+      "queued": true
+    },
+    "actual": {
+      "topology": "isolated_fanout",
+      "desiredWorkers": 2,
+      "admitted": 0,
+      "queued": true,
+      "reasonCodes": [
+        "frozen_disjoint_bounded_modules",
+        "thread_capacity"
+      ],
+      "wave1Unlocked": true,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [
+        "vendor-b",
+        "vendor-c"
+      ],
+      "conflictScopes": []
+    }
+  }
+]

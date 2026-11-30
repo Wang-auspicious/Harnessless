@@ -1,3 +1,4 @@
+import {scopesOverlap} from '../core/glob-scope.ts';
 /**
  * Modified AG2 Actor-Swarm Runtime (TypeScript-native):
  * - Parallel multi-thread fan-out orchestrated by a single PM Lead
@@ -108,32 +109,14 @@ function parseJson<T>(raw: string, fallback: T): T {
   }
 }
 
-export function normalizeScopePattern(raw: string): string {
-  return raw
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\.\/+/, '')
-    .replace(/^\/+/, '')
-    .replace(/\/\*\*$/, '')
-    .replace(/\/\*$/, '')
-    .replace(/\/+$/, '');
-}
-
 export function fileScopesOverlap(
   aPatterns: readonly string[],
   bPatterns: readonly string[],
 ): string | null {
-  for (const rawA of aPatterns) {
-    const a = normalizeScopePattern(rawA);
-    if (!a) continue;
-    for (const rawB of bPatterns) {
-      const b = normalizeScopePattern(rawB);
-      if (!b) continue;
-      if (a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)) {
-        return `${rawA} <-> ${rawB}`;
-      }
+  for (const a of aPatterns)
+    for (const b of bPatterns) {
+      if (a && b && scopesOverlap([a], [b])) return a + ' <-> ' + b;
     }
-  }
   return null;
 }
 

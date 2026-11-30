@@ -422,6 +422,11 @@ try {
   );
   const cells = [];
   const collect = async name => {
+    await wait(
+      '已挂载节点、路径与边标签 ' + name,
+      "document.querySelectorAll('.react-flow__node').length >= 5 && document.querySelector('.react-flow__edge-path') && document.querySelector('[data-edge-label]') ? true : false",
+    );
+    // The fit animation starts after React Flow measures its mounted nodes.
     await delay(520);
     const out = await cdp.evaluate('(' + measure.toString() + ')()');
     assert.ok(

@@ -161,6 +161,14 @@ export async function handleV4Route(
     return true;
   }
 
+  if (
+    req.method === 'GET' &&
+    /^\/api\/v4\/(tasks|dashboard|whiteboards|notes|inbox|memories)(?:\/|$)/.test(
+      path,
+    )
+  )
+    master.suiteProjector.ready();
+
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
   if (path === '/api/v4/bots' || path.startsWith('/api/v4/bots/'))
     return handleBotWorkspaceRoute(req, res, url, master, helpers);

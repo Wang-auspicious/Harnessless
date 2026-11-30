@@ -1,0 +1,60 @@
+{
+  "a": {
+    "reply": {
+      "ok": true,
+      "cliId": "pi",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "text": "fa9b43ca",
+      "usage": {
+        "input": 126,
+        "output": 41,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 167,
+        "lastContextTokens": 167,
+        "contextWindow": null
+      },
+      "durationMs": 11469,
+      "timedOut": false,
+      "exitCode": null,
+      "stderr": "",
+      "attestedModel": "opencode-go/deepseek-v4.1-flash"
+    },
+    "stats": {
+      "sessionId": "01a22ab7-5010-723b-8595-4b8bcff34342",
+      "tokens": 167,
+      "contextWindow": 1000000,
+      "ratio": 0.000167,
+      "pid": 39096
+    }
+  },
+  "b": {
+    "reply": {
+      "ok": true,
+      "cliId": "pi",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "text": "fa9b43ca",
+      "usage": {
+        "input": 157,
+        "output": 7,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 164,
+        "lastContextTokens": 164,
+        "contextWindow": null
+      },
+      "durationMs": 2607,
+      "timedOut": false,
+      "exitCode": null,
+      "stderr": "",
+      "attestedModel": "opencode-go/deepseek-v4.1-flash"
+    },
+    "stats": {
+      "sessionId": "01a22ab7-5010-723b-8595-4b8bcff34342",
+      "tokens": 164,
+      "contextWindow": 1000000,
+      "ratio": 0.000164,
+      "pid": 39096
+    }
+  }
+}

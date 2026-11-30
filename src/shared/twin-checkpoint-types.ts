@@ -47,6 +47,17 @@ export interface TwinExecutorBinding {
 }
 
 export interface TwinCheckpointNode {
+  readonly routingHistory?: readonly NonNullable<
+    TwinCheckpointNode['routing']
+  >[];
+  readonly routing?: {
+    readonly decisionId: string;
+    readonly topology: string;
+    readonly reasonCodes: readonly string[];
+    readonly effect: string;
+    readonly admitted: number;
+    readonly queued: boolean;
+  };
   readonly id: string;
   readonly code: string;
   readonly parentPhaseId: string | null;

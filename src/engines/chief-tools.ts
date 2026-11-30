@@ -1,3 +1,7 @@
+import {
+  checkpointMemorySource,
+  recordCheckpointMemory,
+} from './checkpoint-memory.ts';
 import {createHash} from 'node:crypto';
 import {stat} from 'node:fs/promises';
 import type {MasterAgentEngine} from './master-agent.ts';
@@ -426,6 +430,25 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       },
       memory_record: a => {
         const m = bot(a.botId);
+        if (!!a.threadId !== !!a.checkpointId)
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            '记忆来源需要线程与检查点。',
+            400,
+          );
+        const origin = a.threadId ? thread(a.threadId) : null;
+        if (origin) checkpointMemorySource(store, origin.id, a.checkpointId!);
+        const anchored = origin
+          ? recordCheckpointMemory(
+              store,
+              master,
+              origin,
+              a.botId,
+              a.checkpointId!,
+              a.title,
+              a.summary,
+            )
+          : null;
         const memory = store.suite.createMemory({
           agentName: m.name,
           vendorBrand: effectiveBrand(m.id),
@@ -435,18 +458,33 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           pinned: a.pinned,
         });
         const before = master.botWorkspaces.readDocument(a.botId, 'MEMORY.md');
+        const title = anchored ? a.title.replace(/[\r\n]+/g, ' ') : a.title;
+        const summary = anchored
+          ? a.summary.replace(/[\r\n]+/g, ' ')
+          : a.summary;
         master.botWorkspaces.writeDocument(
           a.botId,
           'MEMORY.md',
           before.trimEnd() +
             '\n\n- ' +
-            a.title +
+            title +
             ' — ' +
-            a.summary +
+            summary +
             ' [' +
             memory.id +
-            ']\n',
+            ']' +
+            (anchored ? ' ' + anchored.marker : '') +
+            '\n',
         );
+        if (anchored)
+          return {
+            ...memory,
+            checkpointSource: {
+              threadId: origin!.id,
+              checkpointId: a.checkpointId,
+              documentId: anchored.documentId,
+            },
+          };
         return memory;
       },
       human_escalate: a => {

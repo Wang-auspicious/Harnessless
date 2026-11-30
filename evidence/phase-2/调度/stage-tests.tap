@@ -1,0 +1,143 @@
+TAP version 13
+# (node:35756) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees
+ok 1 - chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees
+  ---
+  duration_ms: 165868.9854
+  type: 'test'
+  ...
+# Subtest: the locked benchmark host issues a read-only native monitor only for its explicit repo registration
+ok 2 - the locked benchmark host issues a read-only native monitor only for its explicit repo registration
+  ---
+  duration_ms: 24183.6607
+  type: 'test'
+  ...
+# Subtest: Pi usage distinguishes missing measurements, sums assistant turns, and drops repeated turn-end events
+ok 3 - Pi usage distinguishes missing measurements, sums assistant turns, and drops repeated turn-end events
+  ---
+  duration_ms: 1.4593
+  type: 'test'
+  ...
+# (node:10448) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Core Twin-Graph, DDD & Cognitive Memory Invariants
+    # Subtest: compiles collapsible Twin-Graph, isolates RewindSet, and blocks GhostNode cycles
+    ok 1 - compiles collapsible Twin-Graph, isolates RewindSet, and blocks GhostNode cycles
+      ---
+      duration_ms: 10.515
+      type: 'test'
+      ...
+    # Subtest: enforces DDD Ubiquitous Language forbidden synonym detection & fail-closed audit parsing
+    ok 2 - enforces DDD Ubiquitous Language forbidden synonym detection & fail-closed audit parsing
+      ---
+      duration_ms: 5.3579
+      type: 'test'
+      ...
+    # Subtest: computes Ebbinghaus capsule tiers and SQLite FTS5 + bi-temporal supersession
+    ok 3 - computes Ebbinghaus capsule tiers and SQLite FTS5 + bi-temporal supersession
+      ---
+      duration_ms: 44.4491
+      type: 'test'
+      ...
+    # Subtest: enforces same-wave fileScope mutual exclusion and generates multi-language Wave 0/1/2 plans
+    ok 4 - enforces same-wave fileScope mutual exclusion and generates multi-language Wave 0/1/2 plans
+      ---
+      duration_ms: 125.793
+      type: 'test'
+      ...
+    # Subtest: blocks suppression directives, protected config edits, hollow tests, and circular imports via static-gates
+    ok 5 - blocks suppression directives, protected config edits, hollow tests, and circular imports via static-gates
+      ---
+      duration_ms: 19.7687
+      type: 'test'
+      ...
+    # Subtest: prunes rolled-back observations and recent facts while preserving constitutional and pre-checkpoint beliefs
+    ok 6 - prunes rolled-back observations and recent facts while preserving constitutional and pre-checkpoint beliefs
+      ---
+      duration_ms: 119.637
+      type: 'test'
+      ...
+    1..6
+ok 4 - Core Twin-Graph, DDD & Cognitive Memory Invariants
+  ---
+  duration_ms: 328.8299
+  type: 'suite'
+  ...
+# (node:11796) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard
+    # Subtest: fans out 3 parallel threads with Morandi tints, keeps traces inside thread replies, records CollabBus handoffs, and durably resumes awaiting_human across restart
+    ok 1 - fans out 3 parallel threads with Morandi tints, keeps traces inside thread replies, records CollabBus handoffs, and durably resumes awaiting_human across restart
+      ---
+      duration_ms: 4548.6829
+      type: 'test'
+      ...
+    # Subtest: enforces optimistic concurrency on Blackboard writes and rejects overlapping FileScopeLeases
+    ok 2 - enforces optimistic concurrency on Blackboard writes and rejects overlapping FileScopeLeases
+      ---
+      duration_ms: 4310.5867
+      type: 'test'
+      ...
+    1..2
+ok 5 - Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard
+  ---
+  duration_ms: 8862.7621
+  type: 'suite'
+  ...
+# (node:44548) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+# Subtest: the production thread entry audits Wave 0 rejection, projects its Twin decision and drains the thread priority queue
+ok 6 - the production thread entry audits Wave 0 rejection, projects its Twin decision and drains the thread priority queue
+  ---
+  duration_ms: 35091.3504
+  type: 'test'
+  ...
+# warning: in the working copy of 'app.ts', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'contract.cjs', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'contracts/dto.go', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'go.mod', LF will be replaced by CRLF the next time Git touches it
+# Subtest: six topology decisions are deterministic and respect observed evidence
+ok 7 - six topology decisions are deterministic and respect observed evidence
+  ---
+  duration_ms: 7.7445
+  type: 'test'
+  ...
+# Subtest: measured conflicts and failed compaction cause targeted fallback
+ok 8 - measured conflicts and failed compaction cause targeted fallback
+  ---
+  duration_ms: 2.748
+  type: 'test'
+  ...
+# Subtest: actual intersecting wildcard leases are recognized in router and swarm
+ok 9 - actual intersecting wildcard leases are recognized in router and swarm
+  ---
+  duration_ms: 1.554
+  type: 'test'
+  ...
+# Subtest: execution admission queues fairly within a thread, respects global cap and releases on abort
+ok 10 - execution admission queues fairly within a thread, respects global cap and releases on abort
+  ---
+  duration_ms: 2.7687
+  type: 'test'
+  ...
+# warning: in the working copy of 'app.ts', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'contracts/dto.go', LF will be replaced by CRLF the next time Git touches it
+# warning: in the working copy of 'contracts/dto.ts', LF will be replaced by CRLF the next time Git touches it
+# Subtest: Wave 0 compilation and explicit contract checks gate an isolated integration
+ok 11 - Wave 0 compilation and explicit contract checks gate an isolated integration
+  ---
+  duration_ms: 73289.6102
+  type: 'test'
+  ...
+1..11
+# tests 17
+# suites 2
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 334948.11

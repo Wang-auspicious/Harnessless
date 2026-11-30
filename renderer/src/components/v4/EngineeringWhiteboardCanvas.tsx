@@ -30,7 +30,7 @@ type Drag = {
     | {kind: 'element' | 'entity'; id: string; origin: Point; zoom: number};
 };
 type Position = {id: string; point: Point};
-export type WhiteboardSourcePage = 'tasks' | 'meetings';
+export type WhiteboardSourcePage = 'tasks' | 'meetings' | 'notes';
 type SourceStatus =
   | {kind: 'linked'; page: WhiteboardSourcePage}
   | {kind: 'loading' | 'unavailable' | 'missing'};
@@ -43,6 +43,7 @@ const OVERVIEW_WIDTH = 144;
 const OVERVIEW_HEIGHT = 72;
 
 const ENTITY_LABELS: Record<EmbeddedEntityType, readonly [string, string]> = {
+  adr: ['架构决策记录', 'ADR'],
   spec_ir: ['Spec IR', 'Spec IR'],
   twin_checkpoint: ['双生检查点', 'Twin'],
   pr_diff: ['PR 变更', 'PR Diff'],

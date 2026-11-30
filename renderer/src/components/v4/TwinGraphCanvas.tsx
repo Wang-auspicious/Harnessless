@@ -263,8 +263,7 @@ function CanvasDetails({
   orientation: Orientation;
   language: StudioLang;
 }) {
-  const {fitBounds, getNodesBounds, setCenter, viewportInitialized} =
-    useReactFlow();
+  const {fitBounds, setCenter, viewportInitialized} = useReactFlow();
 
   const focus = reading
     ? drawing.placed.find(item => item.node.id === selectedId)
@@ -296,10 +295,22 @@ function CanvasDetails({
         void setCenter(centerX, centerY, {zoom, duration: 200});
         return;
       }
-      void fitBounds(getNodesBounds(drawing.placed.map(item => item.node.id)), {
-        padding: 0.16,
-        duration: 200,
-      });
+      if (!drawing.placed.length) return;
+      const left = Math.min(...drawing.placed.map(node => node.x));
+      const top = Math.min(...drawing.placed.map(node => node.y));
+      const right = Math.max(
+        ...drawing.placed.map(node => node.x + node.width),
+      );
+      const bottom = Math.max(
+        ...drawing.placed.map(node => node.y + node.height),
+      );
+      void fitBounds(
+        {x: left, y: top, width: right - left, height: bottom - top},
+        {
+          padding: 0.16,
+          duration: 200,
+        },
+      );
     });
     return () => cancelAnimationFrame(frame);
   }, [
@@ -310,7 +321,6 @@ function CanvasDetails({
     focus,
     setCenter,
     fitBounds,
-    getNodesBounds,
   ]);
   const horizontal = orientation === 'horizontal';
   const history = drawing.placed.filter(p => p.history);

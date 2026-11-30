@@ -1,0 +1,134 @@
+{
+  "total": 32,
+  "passed": 32,
+  "rows": [
+    {
+      "id": "S1-readonly-architecture-and-tests",
+      "ok": true
+    },
+    {
+      "id": "S2-cross-module-contract",
+      "ok": true
+    },
+    {
+      "id": "S3-four-files",
+      "ok": true
+    },
+    {
+      "id": "S3-connected-scope",
+      "ok": true
+    },
+    {
+      "id": "S3-bugfix",
+      "ok": true
+    },
+    {
+      "id": "S3-protocol_core",
+      "ok": true
+    },
+    {
+      "id": "S3-refactor",
+      "ok": true
+    },
+    {
+      "id": "S3-db_migration",
+      "ok": true
+    },
+    {
+      "id": "S3-shared-private-state",
+      "ok": true
+    },
+    {
+      "id": "S4-frozen-disjoint-boundaries",
+      "ok": true
+    },
+    {
+      "id": "S4-no-compile-receipt",
+      "ok": true
+    },
+    {
+      "id": "S4-never-frozen",
+      "ok": true
+    },
+    {
+      "id": "S4-compile-for-stale-tree",
+      "ok": true
+    },
+    {
+      "id": "S4-one-module",
+      "ok": true
+    },
+    {
+      "id": "S4-149-sloc",
+      "ok": true
+    },
+    {
+      "id": "S4-451-sloc",
+      "ok": true
+    },
+    {
+      "id": "S4-writer-collision",
+      "ok": true
+    },
+    {
+      "id": "S5-candidate-to-council",
+      "ok": true
+    },
+    {
+      "id": "S5-physical-provider-lock",
+      "ok": true
+    },
+    {
+      "id": "S6-two-failed-gates",
+      "ok": true
+    },
+    {
+      "id": "S6-one-way-door",
+      "ok": true
+    },
+    {
+      "id": "A1-first-git-conflict",
+      "ok": true
+    },
+    {
+      "id": "A1-one-type-failure",
+      "ok": true
+    },
+    {
+      "id": "A1-second-type-failure",
+      "ok": true
+    },
+    {
+      "id": "A2-same-fingerprint-twice",
+      "ok": true
+    },
+    {
+      "id": "A2-two-different-errors",
+      "ok": true
+    },
+    {
+      "id": "A2-stalled-after-compaction",
+      "ok": true
+    },
+    {
+      "id": "A2-at-75-percent",
+      "ok": true
+    },
+    {
+      "id": "A2-missing-usage",
+      "ok": true
+    },
+    {
+      "id": "A3-global-full",
+      "ok": true
+    },
+    {
+      "id": "A3-thread-full",
+      "ok": true
+    },
+    {
+      "id": "A3-workspace-full",
+      "ok": true
+    }
+  ]
+}

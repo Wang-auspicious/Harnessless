@@ -1,3 +1,4 @@
+import {recordCheckpointMemory} from '../src/engines/checkpoint-memory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs';
@@ -186,6 +187,35 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       digest: 'actual exit 0',
     });
     assert.ok('commitSha' in node && node.commitSha === original);
+    const bot = 'chief-supervisor';
+    const baselineMemory = recordCheckpointMemory(
+      runtime.store,
+      runtime.master,
+      thread,
+      bot,
+      'base',
+      'original evidence',
+      'Base ground truth alpha',
+    );
+    const superseded = recordCheckpointMemory(
+      runtime.store,
+      runtime.master,
+      thread,
+      bot,
+      'tested',
+      'candidate evidence',
+      'Candidate hypothesis zephyr',
+    );
+    runtime.master.botWorkspaces.appendDailyMemory(
+      bot,
+      'User-authored unrelated zephyr note',
+    );
+    assert.ok(
+      runtime.master.botWorkspaces
+        .search(bot, 'zephyr')
+        .some(row => row.text.includes(superseded.marker)),
+    );
+
     writeFileSync(join(thread.worktreePath, 'a.txt'), 'child');
     git(thread.worktreePath, 'add', 'a.txt');
     git(thread.worktreePath, 'commit', '-m', 'child');
@@ -210,6 +240,49 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       checkpointId: 'base',
       instruction: 'Restore tested baseline',
     });
+    const select = (doc: string) =>
+      runtime.store.db
+        .prepare(
+          'SELECT valid_until FROM memory_facts WHERE source_document_id=?',
+        )
+        .all(doc);
+    assert.ok(select(superseded.documentId).length);
+    assert.ok(
+      select(superseded.documentId).every(
+        r => typeof r.valid_until === 'string',
+      ),
+    );
+    assert.ok(
+      select(baselineMemory.documentId).every(r => r.valid_until === null),
+    );
+    assert.equal(
+      runtime.master.botWorkspaces
+        .search(bot, 'zephyr')
+        .some(row => row.text.includes('Candidate hypothesis')),
+      false,
+    );
+    assert.ok(
+      runtime.master.botWorkspaces
+        .search(bot, 'zephyr')
+        .some(row => row.text.includes('User-authored')),
+    );
+    const recalled = runtime.hindsight.recall({
+      hubId: detail.session.hubId,
+      executionMode: 'live',
+      query: 'zephyr',
+    });
+    assert.ok(
+      recalled.hits.every(
+        hit => !hit.content.includes('Candidate hypothesis zephyr'),
+      ),
+    );
+    const rows = runtime.store.db
+      .prepare(
+        'SELECT id,retracted_at,files_updated FROM chief_checkpoint_memory_sources WHERE thread_id=?',
+      )
+      .all(thread.id);
+    proof.memoryRetractions = rows;
+
     assert.equal(git(thread.worktreePath, 'rev-parse', 'HEAD'), original);
     assert.equal(git(root, 'rev-parse', 'HEAD'), original);
     assert.equal(readFileSync(join(root, 'a.txt'), 'utf8'), 'main');
@@ -224,9 +297,9 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     await assert.rejects(
       actions.thread_fanout_subagents({
         threadId: thread.id,
-        subtasks: [child, {...child, title: 'B'}],
+        subtasks: [child, {...child, title: 'B', fileScope: ['outside.txt']}],
       }),
-      /重叠/,
+      /授权/,
     );
     assert.equal(getChiefThread(runtime.store, thread.id)?.status, 'failed');
     assert.deepEqual(

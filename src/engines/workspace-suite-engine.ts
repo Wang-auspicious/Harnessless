@@ -1,3 +1,4 @@
+import type {SuiteAutoProjector} from './suite-auto-projector.ts';
 /**
  * Software-Engineering Workspace Suite Engine.
  * Bridges the SQLite WorkspaceSuiteRepository with real MasterAgent / TwinGraph /
@@ -65,18 +66,21 @@ export class WorkspaceSuiteEngine {
   >;
   private readonly meetingRounds = new Map<string, MeetingRoundState>();
 
+  private readonly projector?: SuiteAutoProjector;
   constructor(
     store: ForgeStore,
     workspaceCwd: string,
     meetingModels = localMeetingModels,
     taskBot?: CoordinatorBot,
     checkpoints?: Pick<SuperAgentHub, 'getTwinGraph' | 'listProjectSessions'>,
+    projector?: SuiteAutoProjector,
   ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
     this.meetingModels = meetingModels;
     this.taskBot = taskBot;
     this.checkpoints = checkpoints;
+    this.projector = projector;
   }
 
   /* ----------------------- Real Aggregated Metrics ----------------------- */
@@ -245,6 +249,7 @@ export class WorkspaceSuiteEngine {
       0,
     );
     return {
+      engineeringThreads: this.projector?.dashboardThreads() ?? [],
       activePipelines: sessions.filter(session => session.stage !== 'delivered')
         .length,
       totalPipelines: sessions.length,
@@ -535,6 +540,7 @@ export class WorkspaceSuiteEngine {
         linkedAdrNoteId: adrNote.id,
         linkedTaskIds: tasks.map(task => task.id),
       })!;
+      this.projector?.syncMeeting(updated.id);
       return {meeting: updated, note, adrNote, tasks};
     });
   }

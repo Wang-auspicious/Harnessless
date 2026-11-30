@@ -79,6 +79,18 @@ export interface ThroughputPoint {
 }
 
 export interface DashboardMetricsSnapshot {
+  readonly engineeringThreads?: readonly {
+    threadId: string;
+    sourcePostId: string;
+    sessionId: string;
+    repoId: string;
+    title: string;
+    status: string;
+    branch: string;
+    taskId: string;
+    adrId: string;
+    whiteboardId: string;
+  }[];
   readonly activePipelines: number;
   readonly totalPipelines: number;
   readonly checkpointsPassed: number;
@@ -215,6 +227,7 @@ export interface WhiteboardElement {
 }
 
 export type EmbeddedEntityType =
+  | 'adr'
   | 'spec_ir'
   | 'twin_checkpoint'
   | 'pr_diff'
@@ -377,6 +390,7 @@ export interface EngineeringTaskRecord extends EngineeringTaskContext {
     | 'inbox'
     | 'message'
     | 'plan'
+    | 'thread'
     | null;
   readonly linkedEntityId: string | null;
   readonly linkedEntityLabel: string;

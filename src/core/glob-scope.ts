@@ -1,3 +1,4 @@
+import {globIntersection} from './file-scope-intersection.ts';
 export function normalizeRepoPath(rawPath: string): string {
   const replaced = rawPath.trim().replace(/\\/g, '/');
   if (
@@ -106,46 +107,19 @@ export function isFileInsideScope(
   return fileScope.some(pattern => matchesGlob(clean, pattern));
 }
 
-function staticPrefixOf(pattern: string): string {
-  const clean = normalizeRepoPath(pattern);
-  const wildcardIdx = clean.search(/[*?]/);
-  const head = wildcardIdx >= 0 ? clean.slice(0, wildcardIdx) : clean;
-  return head.replace(/\/+$/, '').toLowerCase();
-}
-
 export function scopesOverlap(
-  scopeA: readonly string[],
-  scopeB: readonly string[],
+  left: readonly string[],
+  right: readonly string[],
 ): boolean {
-  if (scopeA.length === 0 || scopeB.length === 0) {
-    return true;
-  }
-  for (const a of scopeA) {
-    const cleanA = normalizeRepoPath(a);
-    if (cleanA === '**' || cleanA === '*') {
-      return true;
-    }
-    for (const b of scopeB) {
-      const cleanB = normalizeRepoPath(b);
-      if (cleanB === '**' || cleanB === '*') {
+  if (!left.length || !right.length) return true;
+  return left.some(a =>
+    right.some(b => {
+      const l = normalizeRepoPath(a).toLowerCase(),
+        r = normalizeRepoPath(b).toLowerCase();
+      if (!l || !r) return true;
+      if (l === r || l.startsWith(r + '/') || r.startsWith(l + '/'))
         return true;
-      }
-      if (matchesGlob(cleanA, cleanB) || matchesGlob(cleanB, cleanA)) {
-        return true;
-      }
-      const prefA = staticPrefixOf(cleanA);
-      const prefB = staticPrefixOf(cleanB);
-      if (!prefA || !prefB) {
-        return true;
-      }
-      if (
-        prefA === prefB ||
-        prefA.startsWith(`${prefB}/`) ||
-        prefB.startsWith(`${prefA}/`)
-      ) {
-        return true;
-      }
-    }
-  }
-  return false;
+      return globIntersection(l, r);
+    }),
+  );
 }

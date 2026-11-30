@@ -1,8 +1,10 @@
+import type {HindsightEngine} from '../memory/hindsight-engine.ts';
+import {SuiteAutoProjector} from './suite-auto-projector.ts';
 import {ChiefSupervisor} from './chief-supervisor.ts';
 import {createChiefTools, type ChiefTools} from './chief-tools.ts';
 import {HeartbeatWatchdog} from './heartbeat-watchdog.ts';
 import {BotWorkspaceStore} from './bot-workspace.ts';
-import {createWorkspaceTask, inferTaskPaths} from './task-context.ts';
+import {inferTaskPaths} from './task-context.ts';
 /**
  * SDLC-Studio v4 Master Agent Orchestration Engine:
  * - Zero-form folder onboarding (auto git init + repo probe + welcome playback)
@@ -133,6 +135,7 @@ import {isFileInsideScope} from '../core/glob-scope.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 
 export interface MasterAgentEngineOptions {
+  readonly hindsight?: HindsightEngine;
   readonly getPtyHub?: () => PtyTerminalHub;
   readonly store: ForgeStore;
   readonly worktrees: IGitWorktreeManager;
@@ -499,6 +502,7 @@ export class MasterAgentEngine {
   }
   readonly chiefTools: ChiefTools;
   readonly chiefSupervisor: ChiefSupervisor;
+  readonly suiteProjector: SuiteAutoProjector;
   readonly chiefHeartbeat: HeartbeatWatchdog;
   readonly suiteEngine: WorkspaceSuiteEngine;
   private readonly demoSuites = new Map<
@@ -564,9 +568,11 @@ export class MasterAgentEngine {
   private cachedKernels: readonly NativeKernelCard[] | null = null;
   private roleRouting: Record<TaskNodeRole, KernelId>;
 
+  readonly checkpointHindsight?: HindsightEngine;
   readonly getChiefPtyHub: () => PtyTerminalHub | undefined;
 
   constructor(options: MasterAgentEngineOptions) {
+    this.checkpointHindsight = options.hindsight;
     this.getChiefPtyHub = options.getPtyHub ?? (() => undefined);
     this.store = options.store;
     this.worktrees = options.worktrees;
@@ -592,7 +598,14 @@ export class MasterAgentEngine {
       this.chiefTools,
       {benchmarkRepos: this.chiefBenchmarkRepoIds},
     );
-    this.publish = options.publish;
+    this.suiteProjector = new SuiteAutoProjector(
+      this.store,
+      this.chiefBenchmarkRepoIds,
+    );
+    this.publish = event => {
+      this.suiteProjector.observe(event);
+      options.publish(event);
+    };
     this.collabBridge = options.collabBridge;
     this.gateway = new ModelGatewayEngine({
       store: this.store,
@@ -637,6 +650,7 @@ export class MasterAgentEngine {
       undefined,
       this.bot,
       this.superagent,
+      this.suiteProjector,
     );
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();
@@ -2572,30 +2586,7 @@ export class MasterAgentEngine {
         activePlanId: plan.id,
       });
 
-      if (detail.session.sessionKind === 'workspace') {
-        for (const task of tasks) {
-          const vendor =
-            task.assignedKernel === 'gemini-cli'
-              ? 'gemini'
-              : task.assignedKernel;
-          createWorkspaceTask(
-            this.store,
-            {
-              sessionId,
-              title: task.title,
-              description: task.description,
-              assigneeName:
-                kernels.find(kernel => kernel.kernelId === task.assignedKernel)
-                  ?.displayName ?? task.assignedKernel,
-              assigneeVendor: vendor,
-              linkedEntityType: 'plan',
-              linkedEntityId: task.id,
-              linkedEntityLabel: `Wave ${task.waveIndex}`,
-            },
-            task.fileScope,
-          );
-        }
-      }
+      this.suiteProjector.syncPlan(sessionId);
       return {plan, updatedSession};
     });
 

@@ -100,6 +100,8 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       table_name TEXT NOT NULL, record_id TEXT NOT NULL, PRIMARY KEY(table_name, record_id)
     );
 
+    CREATE TABLE IF NOT EXISTS v4_suite_archived_tasks (task_id TEXT PRIMARY KEY);
+
     CREATE TABLE IF NOT EXISTS v4_engineering_tasks (
       id TEXT PRIMARY KEY,
       session_id TEXT,

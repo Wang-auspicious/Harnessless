@@ -1,0 +1,135 @@
+{
+  "phase1": {
+    "workersRead": 2,
+    "workersWrite": 1,
+    "passedGate": 0,
+    "failedGate": 1,
+    "rollbacks": 1,
+    "originalPreserved": true,
+    "unspecifiedContextWindows": 3
+  },
+  "scopeChecks": [
+    {
+      "name": "same exact file",
+      "left": "src/api.ts",
+      "right": "src/api.ts",
+      "witness": "src/api.ts",
+      "expected": true,
+      "actual": {
+        "core": true,
+        "swarm": true,
+        "planner": true
+      },
+      "errors": [
+        "Wave 0 fileScope overlap between \"one\" (src/api.ts) and \"two\" (src/api.ts)"
+      ]
+    },
+    {
+      "name": "siblings do not intersect",
+      "left": "api/**",
+      "right": "ui/**",
+      "expected": false,
+      "actual": {
+        "core": false,
+        "swarm": false,
+        "planner": false
+      },
+      "errors": []
+    },
+    {
+      "name": "glob and literal",
+      "left": "src/*.ts",
+      "right": "src/entry.ts",
+      "witness": "src/entry.ts",
+      "expected": true,
+      "actual": {
+        "core": true,
+        "swarm": false,
+        "planner": false
+      },
+      "errors": []
+    },
+    {
+      "name": "overlapping wildcard stems and suffix",
+      "left": "src/a*.ts",
+      "right": "src/ab*.?s",
+      "witness": "src/abc.ts",
+      "expected": true,
+      "actual": {
+        "core": false,
+        "swarm": false,
+        "planner": false
+      },
+      "errors": []
+    },
+    {
+      "name": "subtree and nested glob",
+      "left": "src/**",
+      "right": "src/x/*.ts",
+      "witness": "src/x/a.ts",
+      "expected": true,
+      "actual": {
+        "core": true,
+        "swarm": true,
+        "planner": true
+      },
+      "errors": [
+        "Wave 0 fileScope overlap between \"one\" (src/**) and \"two\" (src/x/*.ts)"
+      ]
+    }
+  ],
+  "compiler": {
+    "invalid": {
+      "gitTree": "e6e338492c26a3630072ca9fd060adf4b8880702",
+      "go": {
+        "command": "go build ./...",
+        "exit": 1,
+        "signal": null,
+        "output": "# example.invalid/contracts\n.\\contract.go:2:58: cannot use \"bad\" (untyped string constant) as int value in struct literal\n"
+      },
+      "tsReact": {
+        "command": "node <repo>\\node_modules\\typescript\\bin\\tsc --project tsconfig.json --pretty false",
+        "exit": 2,
+        "signal": null,
+        "output": "component.tsx(1,130): error TS2322: Type 'string' is not assignable to type 'number'.\r\n"
+      }
+    },
+    "valid": {
+      "gitTree": "2b7060590283676a31e6a032beb7f7203a40cf83",
+      "go": {
+        "command": "go build ./...",
+        "exit": 0,
+        "signal": null,
+        "output": ""
+      },
+      "tsReact": {
+        "command": "node <repo>\\node_modules\\typescript\\bin\\tsc --project tsconfig.json --pretty false",
+        "exit": 0,
+        "signal": null,
+        "output": ""
+      }
+    },
+    "stale": {
+      "gitTree": "59f965630f651a71716621d1c5b15c43710d42ce",
+      "go": {
+        "command": "go build ./...",
+        "exit": 0,
+        "signal": null,
+        "output": ""
+      },
+      "tsReact": {
+        "command": "node <repo>\\node_modules\\typescript\\bin\\tsc --project tsconfig.json --pretty false",
+        "exit": 2,
+        "signal": null,
+        "output": "component.tsx(1,130): error TS2322: Type 'number' is not assignable to type 'string'.\r\n"
+      }
+    }
+  },
+  "merge": {
+    "exit": 1,
+    "unmerged": [
+      "contract.ts"
+    ],
+    "output": "Auto-merging contract.ts\nCONFLICT (content): Merge conflict in contract.ts\nAutomatic merge failed; fix conflicts and then commit the result.\n"
+  }
+}

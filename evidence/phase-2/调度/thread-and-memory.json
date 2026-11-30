@@ -1,0 +1,183 @@
+{
+  "sourceSessionId": "v4s-aa28f9c7-120",
+  "sourcePostId": "post-be419534-4",
+  "originalHead": "b381ad50c43578f59382eab16493bc14f38710b8",
+  "readFanout": {
+    "threadId": "chief-bfd5ed7369ce4c8525cf",
+    "decisionId": "route-b6608b45-e740-495d-b067-3fc7cb7957f0",
+    "decision": {
+      "topology": "readonly_fanout",
+      "desiredWorkers": 2,
+      "admitted": 2,
+      "queued": false,
+      "reasonCodes": [
+        "independent_read_dimensions"
+      ],
+      "wave1Unlocked": false,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [],
+      "conflictScopes": []
+    },
+    "workers": [
+      {
+        "workerId": "sw-32601054",
+        "botId": "agent-engineer",
+        "role": "reader",
+        "title": "Inspect tracked text",
+        "readOnly": true,
+        "fileScope": [
+          "a.txt"
+        ],
+        "summary": "a.txt contains exactly: `main`",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "usage": {
+          "input": 582,
+          "output": 36,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 618,
+          "lastContextTokens": 618,
+          "contextWindow": null
+        },
+        "artifact": null
+      },
+      {
+        "workerId": "sw-68394089",
+        "botId": "agent-architect",
+        "role": "critic",
+        "title": "Inspect package scripts",
+        "readOnly": true,
+        "fileScope": [
+          "package.json"
+        ],
+        "summary": "The `test` script in `package.json`:\n\n```json\n\"test\": \"node --test\"\n```\n\nIt runs Node's built-in test runner. Source: `package.json` (scripts.test).",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "usage": {
+          "input": 595,
+          "output": 79,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 674,
+          "lastContextTokens": 674,
+          "contextWindow": null
+        },
+        "artifact": null
+      }
+    ],
+    "head": "b381ad50c43578f59382eab16493bc14f38710b8",
+    "blocked": false
+  },
+  "write": {
+    "threadId": "chief-bfd5ed7369ce4c8525cf",
+    "decisionId": "route-96076ec2-2d7b-4395-a019-413fc6256362",
+    "decision": {
+      "topology": "single_persistent",
+      "desiredWorkers": 1,
+      "admitted": 1,
+      "queued": false,
+      "reasonCodes": [
+        "small_file_domain"
+      ],
+      "wave1Unlocked": false,
+      "effect": "run",
+      "independentApproval": false,
+      "eligibleReviewVendors": [],
+      "conflictScopes": []
+    },
+    "workers": [
+      {
+        "workerId": "sw-fb12bdab",
+        "botId": "chief-supervisor",
+        "role": "worker",
+        "title": "Isolated thread",
+        "readOnly": false,
+        "fileScope": [
+          "a.txt"
+        ],
+        "summary": "Verified commit 0bec89ddaaaa688039ed8c3818281170ea940f93 on forgeops/sw-fb12bdab-12bdab. Ready for review. Files: a.txt. Verification: npm test.",
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "usage": {
+          "input": 300,
+          "output": 47,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 347,
+          "lastContextTokens": 347,
+          "contextWindow": null
+        },
+        "artifact": {
+          "branch": "forgeops/sw-fb12bdab-12bdab",
+          "commitSha": "0bec89ddaaaa688039ed8c3818281170ea940f93",
+          "treeSha": "e9148742237dfe04ec72960812c35177b6024e58",
+          "changedFiles": [
+            "a.txt"
+          ],
+          "verification": {
+            "command": "npm test",
+            "exitCode": 0,
+            "output": "\n> test\n> node --test\n\n✔ valid content (16.2803ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 803.5981\n"
+          }
+        }
+      }
+    ],
+    "head": "b7f9418cfe649f2f37759b00866828674b73d744",
+    "blocked": false
+  },
+  "gateOnCandidate": {
+    "threadId": "chief-bfd5ed7369ce4c8525cf",
+    "gateSuite": "fast",
+    "commitSha": "b7f9418cfe649f2f37759b00866828674b73d744",
+    "treeSha": "e9148742237dfe04ec72960812c35177b6024e58",
+    "command": "npm test",
+    "passed": true,
+    "inputsChanged": false,
+    "exitCode": 0,
+    "timedOut": false,
+    "durationMs": 12705,
+    "stdout": "\n> test\n> node --test\n\n✔ valid content (2.6444ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 925.6493\n",
+    "stderr": ""
+  },
+  "rollback": [
+    {
+      "id": "rb-2-a591222d67",
+      "fromNodeId": "live-pi",
+      "targetCheckpointId": "base",
+      "reason": "Restore baseline after live candidate",
+      "ghostedNodeIds": [
+        "slice-b7f9418cfe64",
+        "live-pi"
+      ],
+      "restoredRevision": 2,
+      "createdAt": "2026-11-30T04:58:22.307Z"
+    }
+  ],
+  "failedGate": {
+    "threadId": "chief-bfd5ed7369ce4c8525cf",
+    "gateSuite": "fast",
+    "commitSha": "6cf9bf575c64f7e0f03f49f725a8e56f32f3142c",
+    "treeSha": "6090156af0855d83cebaf369a196ae0b1b28f9de",
+    "command": "npm test",
+    "passed": false,
+    "inputsChanged": false,
+    "exitCode": 1,
+    "timedOut": false,
+    "durationMs": 4708,
+    "stdout": "\n> test\n> node --test\n\n✖ valid content (35.9504ms)\nℹ tests 1\nℹ suites 0\nℹ pass 0\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 705.7981\n\n✖ failing tests:\n\ntest at a.test.mjs:1:109\n✖ valid content (35.9504ms)\n  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n  \n    assert.ok(['main','chief-write'].includes(readFileSync(new URL('./a.txt',import.meta.url),'utf8').trim()))\n  \n      at TestContext.<anonymous> (file:///C:/Users/zjz65/AppData/Local/Temp/hv-NDSF1Z/a.test.mjs:1:141)\n      at Test.runInAsyncScope (node:async_hooks:214:14)\n      at Test.run (node:internal/test_runner/test:1103:25)\n      at Test.start (node:internal/test_runner/test:1000:17)\n      at startSubtestAfterBootstrap (node:internal/test_runner/harness:358:17) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: false,\n    expected: true,\n    operator: '==',\n    diff: 'simple'\n  }\n",
+    "stderr": ""
+  },
+  "memoryRetractions": [
+    {
+      "id": "0a5a14e4-56a4-485e-8f73-d5005fb0dbf7",
+      "retracted_at": null,
+      "files_updated": 0
+    },
+    {
+      "id": "7dbc96d4-45a9-4810-ae8d-c192eced043a",
+      "retracted_at": "2026-11-30T04:59:15.341Z",
+      "files_updated": 1
+    }
+  ],
+  "mainHeadAfter": "b381ad50c43578f59382eab16493bc14f38710b8",
+  "trackedMainChanges": ""
+}

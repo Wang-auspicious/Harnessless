@@ -14,10 +14,18 @@ export interface ChiefObservation {
 export interface ChiefDecisionReceipt {
   step: number;
   outputHash: string;
-  action: 'protocol' | 'tool' | 'final';
+  action: 'protocol' | 'tool' | 'parallel' | 'final';
   tool?: string;
   callId?: string;
   argumentHash?: string;
+  members?: {tool: string; callId: string; argumentHash: string}[];
+}
+export interface PendingChiefCall {
+  tool: string;
+  args: Record<string, unknown>;
+  authorization?: string;
+  callId: string;
+  step: number;
 }
 export interface ChiefProgress {
   sourceHash: string;
@@ -28,13 +36,8 @@ export interface ChiefProgress {
   consecutiveErrors: number;
   observations: ChiefObservation[];
   decisions: ChiefDecisionReceipt[];
-  pending: {
-    tool: string;
-    args: Record<string, unknown>;
-    authorization?: string;
-    callId: string;
-    step: number;
-  } | null;
+  pending: PendingChiefCall | null;
+  pendingBatch?: PendingChiefCall[];
   answer: {modelLabel: string; content: string} | null;
   stopped: string | null;
 }

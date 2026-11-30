@@ -1,3 +1,4 @@
+import {scopesOverlap as domainsOverlap} from './glob-scope.ts';
 /**
  * First-Class Task Decomposition Engine:
  * Converts Spec IR modules + codebase probe into a dependency-ordered WBS plan
@@ -105,20 +106,7 @@ function dedupeScopes(scopes: readonly string[]): string[] {
 }
 
 function scopesOverlap(a: string, b: string): boolean {
-  const normA = normalizePathScope(a).replace(/\/\*+$/, '');
-  const normB = normalizePathScope(b).replace(/\/\*+$/, '');
-  if (!normA || !normB) {
-    return false;
-  }
-  if (normA === normB) {
-    return true;
-  }
-  return (
-    normA.startsWith(`${normB}/`) ||
-    normB.startsWith(`${normA}/`) ||
-    (a.endsWith('/**') && normB.startsWith(normA)) ||
-    (b.endsWith('/**') && normA.startsWith(normB))
-  );
+  return Boolean(a && b) && domainsOverlap([a], [b]);
 }
 
 export function resolveKernelForRole(

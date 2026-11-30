@@ -1,0 +1,69 @@
+{
+  "decisionId": "route-9ea852fc-d895-43af-aaac-0507019b2c7b",
+  "workersStarted": 0,
+  "commandAudit": {
+    "session_id": "v4s-508f24d1-4c4",
+    "input_json": "{\"stage\":\"implementation\",\"taskKind\":\"feature\",\"writeIntent\":true,\"analysisDimensions\":[],\"predictedFiles\":[\"a.txt\",\"b.txt\",\"c.txt\",\"d.txt\",\"e.txt\",\"f.txt\"],\"moduleScopes\":[[\"a.txt\",\"b.txt\",\"c.txt\"],[\"d.txt\",\"e.txt\",\"f.txt\"]],\"estimatedModuleSloc\":[200,200],\"sharedPrivateState\":false,\"wave\":1,\"wave0ContractFrozen\":false,\"compileReceiptFresh\":false,\"pendingMergeCandidate\":false,\"builders\":[\"deepseek\"],\"reviewers\":[],\"oneWayDoor\":false,\"workerMode\":\"fanout\",\"mergeConflicts\":0,\"integrationTypeFailures\":0,\"consecutiveGateFailures\":0,\"identicalErrorFingerprints\":0,\"contextRatio\":null,\"compactedWithoutProgress\":false,\"requestedWorkers\":2,\"limits\":{\"activeThreads\":1,\"subagentsPerThread\":3,\"globalWorkers\":6},\"activeThreads\":1,\"liveWorkers\":0,\"threadWorkers\":0,\"queued\":0,\"conflictingModules\":[]}",
+    "output_json": "{\"topology\":\"single_architect\",\"desiredWorkers\":1,\"admitted\":0,\"queued\":false,\"reasonCodes\":[\"missing_fresh_wave0_compile\"],\"wave1Unlocked\":false,\"effect\":\"block_until_freeze\",\"independentApproval\":false,\"eligibleReviewVendors\":[],\"conflictScopes\":[]}"
+  },
+  "twin": {
+    "id": "route-9ea852fc-d895-43af-aaac-0507019b2c7b",
+    "code": "Route",
+    "parentPhaseId": null,
+    "kind": "decision",
+    "title": "single_architect",
+    "description": "missing_fresh_wave0_compile",
+    "status": "pending",
+    "fileScope": [],
+    "acceptanceChecks": [],
+    "inputContract": "",
+    "outputContract": "block_until_freeze",
+    "checkpointHash": null,
+    "contextDigest": "",
+    "contextBudgetPct": 0,
+    "compactionReset": false,
+    "attempt": 1,
+    "revision": 1,
+    "ghostOfNodeId": null,
+    "restoreTargetId": null,
+    "updatedAt": "2026-11-30T05:00:34.248Z",
+    "routing": {
+      "decisionId": "route-9ea852fc-d895-43af-aaac-0507019b2c7b",
+      "topology": "single_architect",
+      "reasonCodes": [
+        "missing_fresh_wave0_compile"
+      ],
+      "effect": "block_until_freeze",
+      "admitted": 0,
+      "queued": false
+    }
+  },
+  "wave0": {
+    "commitSha": "b6304ddd56da929a889674441dff40c93bf65c5b",
+    "treeSha": "6ee32ed90f7191a993de48f996fe5a4f7466a9bb",
+    "blobs": {
+      "contracts/dto.ts": "3a03723c9e9befd884bd76f2363de39defe779e3"
+    },
+    "compilers": [
+      {
+        "command": "tsc --project tsconfig.json --strict --noEmit --pretty false",
+        "cwd": ".",
+        "exitCode": 2,
+        "timedOut": false,
+        "output": "contracts/dto.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\r\n"
+      }
+    ],
+    "inputsChanged": false,
+    "passed": false,
+    "reason": "contract_compilation_failed"
+  },
+  "initial": {
+    "normal": "queued",
+    "urgent": "queued"
+  },
+  "afterRelease": {
+    "normal": "queued",
+    "urgent": "ready"
+  },
+  "retainedPost": "post-6c9c638a-0"
+}

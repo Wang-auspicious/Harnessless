@@ -1,3 +1,10 @@
+import {executionBudget} from '../engines/execution-topology-router.ts';
+import {replayCheckpointRetractions} from '../engines/checkpoint-memory.ts';
+import {
+  resumeChiefThreadQueue,
+  stopChiefThreadQueue,
+} from '../engines/chief-thread-tools.ts';
+import {stopPersistentPi} from '../engines/persistent-pi-worker.ts';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
@@ -293,6 +300,7 @@ export class ForgeRuntime {
     };
 
     this.master = new MasterAgentEngine({
+      hindsight: this.hindsight,
       getPtyHub: () => this.httpServer.ptyHub,
       store: this.store,
       worktrees: this.worktrees,
@@ -352,7 +360,16 @@ export class ForgeRuntime {
       "UPDATE v4_collab_unread_queue SET status = 'queued' WHERE status = 'processing'",
     );
     this.continuity.recoverInterruptedState();
+    replayCheckpointRetractions(this.store, this.master);
     await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
+    void resumeChiefThreadQueue({
+      master: this.master,
+      store: this.store,
+      runner: this.runner,
+      worktrees: this.worktrees,
+      dataDir: this.dataDir,
+      getPtyHub: this.master.getChiefPtyHub,
+    }).catch(() => undefined);
     this.master.chiefHeartbeat.start();
     if (benchmarkModelLocked()) return;
     this.outboxWorker.start();
@@ -423,7 +440,10 @@ export class ForgeRuntime {
   }
 
   private async stopOwnedRuntime(): Promise<void> {
+    executionBudget(this.store).close();
+    stopPersistentPi(this.store);
     await this.master.chiefHeartbeat.stop();
+    await stopChiefThreadQueue(this.store);
     for (const timer of this.daemonTimers) {
       clearInterval(timer);
     }

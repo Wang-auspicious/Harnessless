@@ -471,6 +471,36 @@ export class BotWorkspaceStore {
     if (!existsSync(file)) atomic(file, '# ' + date + '\n');
     appendFileSync(file, '\n' + text.trim() + '\n', 'utf8');
   }
+  retractCheckpointMemory(
+    id: string,
+    date: string,
+    receiptId: string,
+    rollbackId: number,
+  ) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^[a-f0-9-]{36}$/.test(receiptId))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid checkpoint memory receipt',
+      );
+    const marker = '<!-- chief-active:' + receiptId + ' -->';
+    const replacement =
+      '<!-- chief-retracted:' + receiptId + ' rollback:' + rollbackId + ' -->';
+    const daily = checkLink(
+      join(directory(join(this.path(id), 'memory')), date + '.md'),
+    );
+    if (existsSync(daily)) {
+      const current = readFileSync(daily, 'utf8');
+      if (current.includes(marker))
+        atomic(daily, current.replaceAll(marker, replacement));
+    }
+    const current = this.readDocument(id, 'MEMORY.md');
+    if (current.includes(marker))
+      this.writeDocument(
+        id,
+        'MEMORY.md',
+        current.replaceAll(marker, replacement),
+      );
+  }
   listSkills(id: string) {
     this.get(id);
     const dir = directory(join(this.path(id), 'skills'));
@@ -501,6 +531,7 @@ export class BotWorkspaceStore {
         readFileSync(checkLink(file), 'utf8')
           .split(/\r?\n/)
           .flatMap((line, index) =>
+            !line.includes('<!-- chief-retracted:') &&
             line.toLowerCase().includes(q)
               ? [{file: basename(file), line: index + 1, text: line}]
               : [],

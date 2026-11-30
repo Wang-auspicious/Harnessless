@@ -373,6 +373,43 @@ export class HindsightEngine {
   constructor(store: ForgeStore, options?: HindsightEngineOptions) {
     this.store = store;
     this.options = options;
+    store.db.exec(
+      'CREATE TABLE IF NOT EXISTS memory_checkpoint_retractions(document_id TEXT PRIMARY KEY REFERENCES memory_documents(id),receipt_id TEXT NOT NULL,retracted_at TEXT NOT NULL)',
+    );
+  }
+
+  retractCheckpointDocument(
+    documentId: string,
+    receiptId: string,
+    time: string,
+  ): void {
+    const db = this.store.db;
+    const row = db
+      .prepare(
+        "SELECT hub_id,execution_mode FROM memory_documents WHERE id=? AND source_type='chief_checkpoint' AND json_extract(metadata_json,'$.receiptId')=?",
+      )
+      .get(documentId, receiptId);
+    if (!row) return;
+    this.store.atomic(() => {
+      db.prepare(
+        'INSERT OR IGNORE INTO memory_checkpoint_retractions(document_id,receipt_id,retracted_at) VALUES(?,?,?)',
+      ).run(documentId, receiptId, time);
+      db.prepare(
+        'UPDATE memory_facts SET valid_until=COALESCE(valid_until,?), consolidated=1 WHERE source_document_id=?',
+      ).run(time, documentId);
+      db.prepare(
+        'UPDATE memory_edges SET valid_until=COALESCE(valid_until,?) WHERE source_fact_id IN (SELECT id FROM memory_facts WHERE source_document_id=?)',
+      ).run(time, documentId);
+      db.prepare(
+        `UPDATE memory_observations SET stale_suspect=1,
+        belief_status=CASE WHEN NOT EXISTS(SELECT 1 FROM json_each(supporting_fact_ids_json) support JOIN memory_facts f ON f.id=support.value WHERE f.valid_until IS NULL) THEN 'retired' ELSE belief_status END,
+        updated_at=? WHERE EXISTS(SELECT 1 FROM json_each(supporting_fact_ids_json) support JOIN memory_facts f ON f.id=support.value WHERE f.source_document_id=?)`,
+      ).run(time, documentId);
+    });
+    this.invalidateVectorCache(
+      String(row.hub_id),
+      row.execution_mode === 'simulation' ? 'simulation' : 'live',
+    );
   }
 
   retain(input: RetainMemoryInput): {
@@ -1017,7 +1054,19 @@ export class HindsightEngine {
 
     // Score Fusion: RRF x Ebbinghaus Retention x Authority Multiplier
     const ranked: MemoryRecallHit[] = [];
+    const retracted = new Set(
+      this.store.db
+        .prepare(
+          `SELECT c.id FROM memory_chunks c JOIN memory_documents d ON d.id=c.document_id
+      WHERE d.hub_id=? AND EXISTS(SELECT 1 FROM memory_checkpoint_retractions tomb WHERE tomb.document_id=d.id)
+      UNION ALL SELECT f.id FROM memory_facts f JOIN memory_documents d ON d.id=f.source_document_id
+      WHERE d.hub_id=? AND EXISTS(SELECT 1 FROM memory_checkpoint_retractions tomb WHERE tomb.document_id=d.id)`,
+        )
+        .all(query.hubId, query.hubId)
+        .map(row => row.id),
+    );
     for (const cand of candidates.values()) {
+      if (retracted.has(cand.targetId)) continue;
       const lastMs = Date.parse(cand.lastRecalledAt);
       const elapsedHours = Number.isFinite(lastMs)
         ? Math.max(0, (nowMs - lastMs) / 3_600_000)
@@ -1036,7 +1085,7 @@ export class HindsightEngine {
       );
 
       let sourceChunkExcerpt: string | null = null;
-      if (cand.sourceChunkId) {
+      if (cand.sourceChunkId && !retracted.has(cand.sourceChunkId)) {
         const chk = this.store.memory.getChunk(cand.sourceChunkId);
         if (chk) {
           sourceChunkExcerpt = chk.text.slice(0, 220);

@@ -1,0 +1,217 @@
+{
+  "sourcePostId": "post-982609bf-1",
+  "sourceText": "请为结算、报表、审批各建一条只读研发线程，同时让三个工作者检查工程状态，并汇总结果。",
+  "scope": "只读并发与投影复验",
+  "writeCandidatesDelivered": 0,
+  "cloneChecks": [
+    {
+      "repoId": "repo-facd097f",
+      "originalPath": null,
+      "originalHead": "65c136f6454d8c9c4d00098615d03ff7b6c04ec2",
+      "workerHead": "65c136f6454d8c9c4d00098615d03ff7b6c04ec2",
+      "freshCloneHead": "65c136f6454d8c9c4d00098615d03ff7b6c04ec2"
+    },
+    {
+      "repoId": "repo-7b123c8d",
+      "originalPath": null,
+      "originalHead": "4c63f52b6916722295160e8fe099d34e5d8c99ed",
+      "workerHead": "4c63f52b6916722295160e8fe099d34e5d8c99ed",
+      "freshCloneHead": "4c63f52b6916722295160e8fe099d34e5d8c99ed"
+    },
+    {
+      "repoId": "repo-afd4b949",
+      "originalPath": null,
+      "originalHead": "fb35b23af3ead62543859b3ca6543ed699e4c8d8",
+      "workerHead": "fb35b23af3ead62543859b3ca6543ed699e4c8d8",
+      "freshCloneHead": "fb35b23af3ead62543859b3ca6543ed699e4c8d8"
+    }
+  ],
+  "transport": "local fixture CLI subprocess",
+  "clockStart": "2026-11-30T04:47:59.607Z",
+  "intervals": [
+    {
+      "repoId": "repo-facd097f",
+      "sourcePostId": "post-982609bf-1",
+      "threadId": "chief-85d529c3f617ec3c6953",
+      "workerId": "sw-5c1369f6",
+      "startedAt": "2026-11-30T04:48:13.506Z",
+      "finishedAt": "2026-11-30T04:48:15.024Z",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "usage": {
+        "input": 28,
+        "output": 12,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 40,
+        "lastContextTokens": 40,
+        "contextWindow": null
+      },
+      "taskId": "view-thread-6b818047044ee1290f0f2fd5",
+      "adrId": "view-adr-6b818047044ee1290f0f2fd5",
+      "boardId": "view-board-6b818047044ee1290f0f2fd5",
+      "checkpoint": "base",
+      "joins": {
+        "dashboard": true,
+        "tasks": true,
+        "twin": true,
+        "adr": true,
+        "inbox": true,
+        "whiteboard": true
+      }
+    },
+    {
+      "repoId": "repo-7b123c8d",
+      "sourcePostId": "post-982609bf-1",
+      "threadId": "chief-4ed5d8bed3c9dcdeea94",
+      "workerId": "sw-9a8e4213",
+      "startedAt": "2026-11-30T04:48:13.461Z",
+      "finishedAt": "2026-11-30T04:48:14.936Z",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "usage": {
+        "input": 28,
+        "output": 12,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 40,
+        "lastContextTokens": 40,
+        "contextWindow": null
+      },
+      "taskId": "view-thread-a0e62cb8bb4e20965bde8264",
+      "adrId": "view-adr-a0e62cb8bb4e20965bde8264",
+      "boardId": "view-board-a0e62cb8bb4e20965bde8264",
+      "checkpoint": "base",
+      "joins": {
+        "dashboard": true,
+        "tasks": true,
+        "twin": true,
+        "adr": true,
+        "inbox": true,
+        "whiteboard": true
+      }
+    },
+    {
+      "repoId": "repo-afd4b949",
+      "sourcePostId": "post-982609bf-1",
+      "threadId": "chief-4253989310d25fab9501",
+      "workerId": "sw-4de6fc68",
+      "startedAt": "2026-11-30T04:48:13.360Z",
+      "finishedAt": "2026-11-30T04:48:14.999Z",
+      "model": "opencode-go/deepseek-v4.1-flash",
+      "usage": {
+        "input": 28,
+        "output": 12,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 40,
+        "lastContextTokens": 40,
+        "contextWindow": null
+      },
+      "taskId": "view-thread-d0ba5e138be7aed22c68a29e",
+      "adrId": "view-adr-d0ba5e138be7aed22c68a29e",
+      "boardId": "view-board-d0ba5e138be7aed22c68a29e",
+      "checkpoint": "base",
+      "joins": {
+        "dashboard": true,
+        "tasks": true,
+        "twin": true,
+        "adr": true,
+        "inbox": true,
+        "whiteboard": true
+      }
+    }
+  ],
+  "overlapMs": 1430,
+  "processes": [
+    {
+      "pid": 25664,
+      "start": 1796014094456,
+      "end": 1796014094997
+    },
+    {
+      "pid": 28344,
+      "start": 1796014094418,
+      "end": 1796014094926
+    },
+    {
+      "pid": 33636,
+      "start": 1796014094449,
+      "end": 1796014094983
+    }
+  ],
+  "processOverlapMs": 470,
+  "threadCount": 3,
+  "viewsChecked": [
+    "dashboard",
+    "tasks",
+    "twin",
+    "adr",
+    "inbox",
+    "whiteboard"
+  ],
+  "synchronizedViews": 18,
+  "expectedViews": 18,
+  "H_sync": 1,
+  "H_touch": 0,
+  "requestedRoutes": [
+    "onboard-folder",
+    "onboard-folder",
+    "onboard-folder",
+    "sessions/engineering-bot-inbox/collab/posts"
+  ],
+  "modelEvidence": [
+    {
+      "chiefSource": {
+        "sessionId": "engineering-bot-inbox",
+        "postId": "post-982609bf-1",
+        "step": 5,
+        "phase": "tool",
+        "callId": "17efee8fcabbab55e25ec6521d5c929ebfb1daafeaed7ced689711fa9c39996d"
+      },
+      "receiptId": "21dfe24e-517b-4bb0-a10f-83e77f5dd7dc",
+      "outputHash": "daa879c5eb42fd277c8722781a5472031e023eb988e7c89586f8950bfa238cff",
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 522
+    },
+    {
+      "chiefSource": {
+        "sessionId": "engineering-bot-inbox",
+        "postId": "post-982609bf-1",
+        "step": 5,
+        "phase": "tool",
+        "callId": "e2b87d9a940b51e91922ab9232a04cb9d40be7a9153d98f6fa9535dc4942d434"
+      },
+      "receiptId": "63822336-fe0c-412c-b899-3cf535581dd9",
+      "outputHash": "daa879c5eb42fd277c8722781a5472031e023eb988e7c89586f8950bfa238cff",
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 556
+    },
+    {
+      "chiefSource": {
+        "sessionId": "engineering-bot-inbox",
+        "postId": "post-982609bf-1",
+        "step": 5,
+        "phase": "tool",
+        "callId": "955160235e0a4bb474cd937b91db3b70ec0a695a2a21862bd5f14f468da77983"
+      },
+      "receiptId": "43fa9bf3-904f-4bc0-938b-8827ef9d97e3",
+      "outputHash": "daa879c5eb42fd277c8722781a5472031e023eb988e7c89586f8950bfa238cff",
+      "route": "local-cli",
+      "requestedModel": "opencode-go/deepseek-v4.1-flash",
+      "actualModels": [
+        "opencode-go/deepseek-v4.1-flash"
+      ],
+      "outcome": "ok",
+      "durationMs": 571
+    }
+  ]
+}

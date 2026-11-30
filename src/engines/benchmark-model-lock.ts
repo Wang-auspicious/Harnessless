@@ -71,6 +71,19 @@ function decodedDecisionHashes(raw: string) {
         : text,
     );
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+    if (Object.keys(obj).length === 1 && Array.isArray(obj.parallel))
+      return {
+        batchHash: sha256Canonical(obj.parallel),
+        batchMembers: obj.parallel.map((member: unknown) => {
+          if (!member || typeof member !== 'object') return null;
+          const call = member as Record<string, unknown>;
+          return typeof call.tool === 'string' &&
+            call.args &&
+            typeof call.args === 'object'
+            ? {tool: call.tool, argumentHash: sha256Canonical(call.args)}
+            : null;
+        }),
+      };
     if (Object.keys(obj).length === 1 && typeof obj.final === 'string')
       return {
         finalTextHash: createHash('sha256').update(obj.final).digest('hex'),
@@ -93,6 +106,11 @@ export interface BenchmarkModelEvidence {
   readonly finalTextHash?: string;
   readonly toolName?: string;
   readonly argumentsHash?: string;
+  readonly batchHash?: string;
+  readonly batchMembers?: readonly ({
+    tool: string;
+    argumentHash: string;
+  } | null)[];
   readonly chiefSource?: ChiefModelSource;
   readonly outputHash?: string;
   readonly route: Route;

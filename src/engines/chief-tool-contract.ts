@@ -1,5 +1,6 @@
 import {
   dslArray,
+  dslInteger,
   dslBoolean,
   dslChoice,
   dslIdentifier,
@@ -15,14 +16,36 @@ const paths = dslArray(dslString(512, 1), 0, 48);
 const mode = dslChoice('auto', 'single_worker', 'multi_agent');
 const status = dslChoice('open', 'blocked', 'in_review', 'done');
 const severity = dslChoice('critical', 'high', 'normal');
-const subtask = dslObject({
-  role: title,
-  botId: dslIdentifier,
-  title,
-  goal,
-  fileScope: paths,
-  readOnly: dslBoolean,
-});
+const routing = dslObject(
+  {
+    stage: dslChoice('recon', 'contract', 'implementation', 'certification'),
+    taskKind: dslOptional(
+      dslChoice(
+        'feature',
+        'bugfix',
+        'protocol_core',
+        'refactor',
+        'db_migration',
+      ),
+    ),
+    sharedPrivateState: dslOptional(dslBoolean),
+    oneWayDoor: dslOptional(dslBoolean),
+    contractFiles: dslOptional(paths),
+  },
+  ['taskKind', 'sharedPrivateState', 'oneWayDoor', 'contractFiles'],
+);
+const subtask = dslObject(
+  {
+    role: title,
+    botId: dslIdentifier,
+    title,
+    goal,
+    fileScope: paths,
+    readOnly: dslBoolean,
+    estimatedSloc: dslOptional(dslInteger(1, 100000)),
+  },
+  ['estimatedSloc'],
+);
 const option = dslObject({id: dslIdentifier, label: title, tradeoff: goal});
 
 export const chiefToolSchemas = {
@@ -32,8 +55,15 @@ export const chiefToolSchemas = {
     focusQuery: dslString(1500),
   }),
   thread_spawn: dslObject(
-    {repoId: dslIdentifier, title, goal, mode, targetFiles: dslOptional(paths)},
-    ['targetFiles'],
+    {
+      repoId: dslIdentifier,
+      title,
+      goal,
+      mode,
+      targetFiles: dslOptional(paths),
+      priority: dslOptional(dslChoice('urgent', 'high', 'medium', 'low')),
+    },
+    ['targetFiles', 'priority'],
   ),
   thread_list_status: dslObject({}),
   thread_steer: dslObject(
@@ -41,15 +71,20 @@ export const chiefToolSchemas = {
       threadId: dslIdentifier,
       instruction: goal,
       action: dslChoice('continue', 'pause', 'rollback', 'switch_mode'),
+      routing: dslOptional(routing),
       checkpointId: dslOptional(dslIdentifier),
       mode: dslOptional(mode),
     },
-    ['checkpointId', 'mode'],
+    ['checkpointId', 'mode', 'routing'],
   ),
-  thread_fanout_subagents: dslObject({
-    threadId: dslIdentifier,
-    subtasks: dslArray(subtask, 2, 4),
-  }),
+  thread_fanout_subagents: dslObject(
+    {
+      threadId: dslIdentifier,
+      subtasks: dslArray(subtask, 2, 4),
+      routing: dslOptional(routing),
+    },
+    ['routing'],
+  ),
   task_upsert: dslObject(
     {
       id: dslOptional(dslIdentifier),
@@ -116,19 +151,24 @@ export const chiefToolSchemas = {
     threadId: dslIdentifier,
     gateSuite: dslChoice('fast', 'full', 'ui_probe', 'benchmark'),
   }),
-  memory_record: dslObject({
-    botId: dslIdentifier,
-    kind: dslChoice(
-      'rule',
-      'decision',
-      'checkpoint',
-      'architecture',
-      'incident',
-    ),
-    title,
-    summary: goal,
-    pinned: dslBoolean,
-  }),
+  memory_record: dslObject(
+    {
+      botId: dslIdentifier,
+      threadId: dslOptional(dslIdentifier),
+      checkpointId: dslOptional(dslString(160, 1)),
+      kind: dslChoice(
+        'rule',
+        'decision',
+        'checkpoint',
+        'architecture',
+        'incident',
+      ),
+      title,
+      summary: goal,
+      pinned: dslBoolean,
+    },
+    ['threadId', 'checkpointId'],
+  ),
   human_escalate: dslObject({
     threadId: dslIdentifier,
     category: dslChoice(
