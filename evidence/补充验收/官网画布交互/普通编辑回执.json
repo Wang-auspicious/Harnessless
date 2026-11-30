@@ -1,0 +1,45 @@
+{
+  "站点": "https://excalidraw.com/",
+  "浏览器": "149.0.7827.55",
+  "临时示例": "两矩形、一条绑定箭头、中文文本",
+  "场景": {
+    "zoom": 1.1,
+    "elements": [
+      {
+        "id": "GEPxID6sMEsRRX5r0OyHW",
+        "type": "rectangle",
+        "text": null,
+        "start": null,
+        "end": null
+      },
+      {
+        "id": "Qm5d-eGS3MMJkRjjbgxJU",
+        "type": "rectangle",
+        "text": null,
+        "start": null,
+        "end": null
+      },
+      {
+        "id": "X3JSxkIq9xn4sACaiimVX",
+        "type": "arrow",
+        "text": null,
+        "start": "GEPxID6sMEsRRX5r0OyHW",
+        "end": "Qm5d-eGS3MMJkRjjbgxJU"
+      },
+      {
+        "id": "sR6YWgb5JjUdsBTtI7hD4",
+        "type": "text",
+        "text": "接口契约",
+        "start": null,
+        "end": null
+      }
+    ]
+  },
+  "操作": [
+    "工具栏绘制",
+    "文字编辑",
+    "框选",
+    "空格平移",
+    "缩放"
+  ]
+}

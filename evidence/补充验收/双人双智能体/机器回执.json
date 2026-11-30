@@ -1,0 +1,23 @@
+{
+  "人类身份": [
+    "林工",
+    "陈工"
+  ],
+  "选区": "验收",
+  "标签": "林工",
+  "前文插入后选区保持": true,
+  "批注入口": "HTTP · architect",
+  "模型响应": "Pi · DeepSeek 4.1 Flash",
+  "刷新后加粗文本": "交付日期",
+  "保存的矩形": "mFbPUVrSaDOHNTgkisiq7",
+  "撤销及重做保留同一图形": true,
+  "重新打开后的箭头": [
+    {
+      "id": "MH1sV-m331hvV7gtvqz1z",
+      "起点": "contract",
+      "终点": "mFbPUVrSaDOHNTgkisiq7"
+    }
+  ],
+  "原白板ID": "contract",
+  "页面错误": []
+}

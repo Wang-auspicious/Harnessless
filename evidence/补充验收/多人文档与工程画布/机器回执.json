@@ -9,7 +9,15 @@
   "批注入口": "HTTP · architect",
   "模型响应": "Pi · DeepSeek 4.1 Flash",
   "刷新后加粗文本": "交付日期",
-  "保存的矩形": "BzW2LE5mgOIPUL2X7zprB",
+  "保存的矩形": "fPmYaB4T63hD7uizWY_Th",
+  "撤销及重做保留同一图形": true,
+  "重新打开后的箭头": [
+    {
+      "id": "Qib-QKdiHn5ItSdNS9UbN",
+      "起点": "contract",
+      "终点": "fPmYaB4T63hD7uizWY_Th"
+    }
+  ],
   "原白板ID": "contract",
   "页面错误": []
 }
