@@ -100,3 +100,120 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.engineering-task-layout {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.engineering-task-body {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+.engineering-task-card {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+  cursor: pointer;
+}
+.engineering-task-heading,
+.engineering-task-assignee,
+.engineering-task-badges {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.engineering-task-heading,
+.engineering-task-actions {
+  justify-content: space-between;
+}
+.engineering-task-heading {
+  align-items: flex-start;
+}
+button.engineering-task-title {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-align: start;
+  cursor: pointer;
+}
+.engineering-task-summary {
+  font-size: 12px;
+  color: var(--cds-ink-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}
+.engineering-task-assignee {
+  font-size: 12px;
+}
+.engineering-task-badges {
+  flex-wrap: wrap;
+}
+.engineering-task-badges .suite-pill {
+  display: inline-block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.engineering-task-drawer {
+  flex: 0 1 330px;
+  min-width: min(260px, 85%);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: auto;
+  padding: 16px;
+  gap: 12px;
+  border-inline-start: 1px solid var(--cds-hairline);
+  background: var(--cds-surface-0);
+  overflow-wrap: anywhere;
+}
+.engineering-task-drawer h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.engineering-task-drawer p {
+  margin: 4px 0;
+}
+.engineering-task-drawer pre {
+  max-height: 280px;
+  overflow: auto;
+}
+.engineering-task-drawer label {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+.engineering-task-drawer summary {
+  cursor: pointer;
+}
+.engineering-task-dispatch {
+  position: relative;
+}
+.engineering-task-scope-tip {
+  display: none;
+  position: absolute;
+  z-index: 2;
+  inset-inline-end: 0;
+  bottom: calc(100% + 4px);
+  padding: 5px 8px;
+  min-width: 120px;
+  max-width: 180px;
+  background: var(--cds-surface-0);
+  color: var(--cds-ink-primary);
+  border: 1px solid var(--cds-hairline);
+  border-radius: 6px;
+  box-shadow: 0 3px 8px #0002;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.engineering-task-dispatch:is(:hover, :focus-within)
+  .engineering-task-scope-tip {
+  display: block;
+}

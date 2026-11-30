@@ -11,7 +11,11 @@ import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
 import type {ForgeStore} from '../store/database.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
 
-export const DEMO_WORKSPACES_DIR = 'demo-workspaces';
+import {
+  canonicalWorkspacePath,
+  DEMO_WORKSPACES_DIR,
+  isDemoWorkspacePath,
+} from '../store/workspace-path.ts';
 const DEMO_FEDERATION_DIR = 'federation-hub';
 export const WORKSPACE_PROJECT_SUMMARY_SOURCE = 'Local Workspace Records';
 
@@ -111,8 +115,8 @@ export function workspaceProjectSummary(
     resolve(dataDir, dir),
   );
   function projectForPath(knownPath: string) {
-    if (!isAbsolute(knownPath)) return;
-    const path = resolve(knownPath);
+    if (!isAbsolute(knownPath) || isDemoWorkspacePath(knownPath)) return;
+    const path = canonicalWorkspacePath(knownPath);
     if (
       demoRoots.some(demoRoot => {
         const fromDemoRoot = relative(demoRoot, path);
@@ -141,7 +145,7 @@ export function workspaceProjectSummary(
     }
     return project;
   }
-  for (const session of store.v4.listSessions()) {
+  for (const session of store.v4.listSessions('workspace')) {
     if (session.stage === 'delivered' || isQueryOnlySession(store, session))
       continue;
     const repository = repositories.get(session.repoId);

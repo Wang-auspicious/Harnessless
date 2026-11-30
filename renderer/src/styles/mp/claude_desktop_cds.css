@@ -1849,130 +1849,159 @@ body[data-ds-dark-theme] .cds-side-btn.is-active {
 }
 
 .twg-canvas-shell {
-  position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   background: var(--cds-surface-0);
 }
-
-.twg-phase-card {
-  width: 310px;
-  border-radius: 12px;
-  background: var(--cds-surface-1);
-  border: 1px solid var(--cds-hairline);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
-  overflow: hidden;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+.twg-flow {
+  flex: 1 1 0;
+  min-width: 0;
+  position: relative;
 }
-
-.twg-phase-card.is-active {
-  border-color: var(--cds-accent);
-  box-shadow: 0 0 0 2px var(--cds-accent-subtle), 0 4px 14px rgba(15, 23, 42, 0.08);
-}
-
-.twg-phase-card.is-passed {
-  border-color: rgba(31, 122, 76, 0.35);
-}
-
-.twg-phase-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 9px 11px;
-  background: var(--cds-surface-0);
-  border-bottom: 1px solid var(--cds-hairline);
-}
-
-.twg-phase-body {
-  padding: 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.twg-task-slice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--cds-hairline);
-  background: var(--cds-surface-1);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 120ms ease, background 120ms ease;
-}
-
-.twg-task-slice:hover {
-  border-color: var(--cds-hairline-strong);
+.twg-flow .react-flow {
   background: var(--cds-surface-0);
 }
-
-.twg-task-slice.is-selected {
-  border-color: var(--cds-accent);
-  background: var(--cds-accent-subtle);
-}
-
-.twg-node-card {
-  width: 248px;
-  border-radius: 11px;
-  background: var(--cds-surface-1);
-  border: 1px solid var(--cds-hairline);
-  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.045);
-  padding: 10px 12px;
-  transition: border-color 130ms ease, box-shadow 130ms ease;
-}
-
-.twg-node-card.is-selected {
-  border-color: var(--cds-accent);
-  box-shadow: 0 0 0 2px var(--cds-accent-subtle), 0 4px 12px rgba(15, 23, 42, 0.08);
-}
-
-.twg-node-card.is-passed {
-  border-left: 3px solid #16a34a;
-}
-
-.twg-node-card.is-active {
-  border-left: 3px solid var(--cds-accent);
-}
-
-.twg-node-card.is-awaiting_human {
-  border-left: 3px solid #d97706;
-}
-
-.twg-node-card.is-failed {
-  border-left: 3px solid #dc2626;
-}
-
-.twg-node-card.is-restore {
-  border-left: 3px solid #0284c7;
-  background: var(--cds-surface-1);
-}
-
-.twg-node-card.is-ghost {
-  border-style: dashed;
-  border-color: var(--cds-hairline-strong);
-  opacity: 0.72;
-  background: var(--cds-surface-0);
-}
-
 .twg-inspector-drawer {
-  position: absolute;
-  top: 14px;
-  right: 14px;
-  bottom: 14px;
-  width: 356px;
-  max-width: calc(100% - 28px);
-  z-index: 12;
+  box-sizing: border-box;
+  width: 348px;
+  flex: 0 0 348px;
+  min-height: 0;
   background: var(--cds-surface-1);
-  border: 1px solid var(--cds-hairline);
-  border-radius: 13px;
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.11);
+  border-left: 1px solid var(--cds-hairline);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+.twg-dag-card {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--cds-hairline-strong);
+  border-radius: 8px;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink);
+  cursor: pointer;
+}
+.twg-dag-card.is-active,
+.twg-dag-card.is-selected {
+  border-color: var(--cds-accent);
+}
+.twg-dag-card.is-passed {
+  border-left: 3px solid var(--cds-success, #26805a);
+}
+.twg-dag-card.is-ghost {
+  border-style: dashed;
+  color: var(--cds-ink-secondary);
+}
+.twg-dag-card .react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+  min-width: 1px;
+  min-height: 1px;
+  width: 1px;
+  height: 1px;
+  border: 0;
+}
+.twg-dag-meta,
+.twg-dag-telemetry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--cds-ink-secondary);
+  font: 10px/14px var(--mp-font-mono);
+}
+.twg-dag-meta button {
+  background: var(--cds-surface-0);
+  color: var(--cds-ink);
+  font: inherit;
+  border: 1px solid var(--cds-hairline);
+  border-radius: 4px;
+  padding: 0 5px;
+  cursor: pointer;
+}
+.twg-dag-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 3px 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+.twg-dag-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.twg-dag-card progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 3px;
+  accent-color: var(--cds-accent);
+}
+.twg-phase-boundary,
+.twg-history-track {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 11px;
+  border: 1px solid var(--cds-hairline-strong);
+}
+.twg-history-track {
+  border-style: dashed;
+}
+.twg-history-track span {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  color: var(--cds-ink-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.twg-edge-labels {
+  z-index: 4;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.twg-edge-labels line {
+  stroke: var(--cds-ink-muted);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+.twg-flow .react-flow__controls-button {
+  background: var(--cds-surface-1) !important;
+  color: var(--cds-ink);
+  border-color: var(--cds-hairline) !important;
+}
+.twg-flow .react-flow__controls-button:hover {
+  background: var(--cds-surface-0) !important;
+}
+.twg-flow .react-flow__controls-button svg {
+  fill: currentColor;
+}
+.twg-edge-labels span {
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  background: var(--cds-surface-1);
+  color: var(--cds-ink-secondary);
+  border: 1px solid var(--cds-hairline);
+  font: 10px/16px var(--mp-font-mono);
+}
+@media (max-width: 680px) {
+  .twg-inspector-drawer {
+    width: min(348px, 48%);
+    flex-basis: min(348px, 48%);
+  }
 }
 
 /* ============================================================================

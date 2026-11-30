@@ -14,6 +14,7 @@ import type {
   DashboardWidgetConfig,
   DocumentFormat,
   EngineeringTaskPriority,
+  EngineeringTaskContext,
   EngineeringTaskDispatchRun,
   EngineeringTaskDispatchStatus,
   EngineeringTaskRecord,
@@ -387,6 +388,22 @@ export class WorkspaceSuiteRepository {
         )
         .run(now);
     });
+  }
+
+  deleteSessionRecords(sessionId: string): void {
+    for (const table of [
+      'v4_meetings',
+      'v4_whiteboards',
+      'v4_notes',
+      'v4_engineering_tasks',
+      'v4_inbox_items',
+      'v4_message_threads',
+      'v4_workspace_memories',
+    ]) {
+      this.ctx.db
+        .prepare(`DELETE FROM ${table} WHERE session_id = ?`)
+        .run(sessionId);
+    }
   }
 
   private seedInitialWorkspaceData(now: string): void {
@@ -1823,6 +1840,10 @@ export class WorkspaceSuiteRepository {
       optStr(r, 'dispatch_run_json'),
       null,
     );
+    const context = parseJson<EngineeringTaskContext | null>(
+      optStr(r, 'context_json'),
+      null,
+    );
     const storedStatus = str(r, 'dispatch_status');
     let dispatchStatus: EngineeringTaskDispatchStatus = 'idle';
     if (
@@ -1855,6 +1876,13 @@ export class WorkspaceSuiteRepository {
       linkedEntityLabel: str(r, 'linked_entity_label'),
       repoLabel: str(r, 'repo_label'),
       dueLabel: str(r, 'due_label'),
+      repoPath: context?.repoPath ?? null,
+      verifyCommand:
+        context?.verifyCommand ??
+        dispatchRun?.artifact?.verification.command ??
+        null,
+      proposedPaths: context?.proposedPaths ?? [],
+      authorizedPaths: context?.authorizedPaths ?? dispatchRun?.fileScope ?? [],
       dispatchStatus,
       dispatchOutput:
         dispatchStatus === 'historical_unverified'
@@ -1883,6 +1911,7 @@ export class WorkspaceSuiteRepository {
   }
 
   createTask(input: {
+    context?: EngineeringTaskContext;
     id?: string;
     sessionId?: string | null;
     title: string;
@@ -1904,8 +1933,8 @@ export class WorkspaceSuiteRepository {
         `INSERT INTO v4_engineering_tasks
          (id, session_id, title, description, status, priority, assignee_name, assignee_vendor,
           linked_entity_type, linked_entity_id, linked_entity_label, repo_label, due_label,
-          dispatch_status, dispatch_output, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', ?, ?)`,
+          dispatch_status, dispatch_output, created_at, updated_at, context_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', '', ?, ?, ?)`,
       )
       .run(
         id,
@@ -1914,8 +1943,8 @@ export class WorkspaceSuiteRepository {
         input.description ?? '',
         input.status ?? 'open',
         input.priority ?? 'medium',
-        input.assigneeName ?? 'OpenAI Codex',
-        input.assigneeVendor ?? 'codex',
+        input.assigneeName ?? 'Unassigned',
+        input.assigneeVendor ?? 'unassigned',
         input.linkedEntityType ?? null,
         input.linkedEntityId ?? null,
         input.linkedEntityLabel ?? '',
@@ -1923,8 +1952,26 @@ export class WorkspaceSuiteRepository {
         input.dueLabel ?? 'This week',
         now,
         now,
+        input.context ? JSON.stringify(input.context) : null,
       );
     return this.getTask(id)!;
+  }
+
+  setTaskContext(
+    id: string,
+    sessionId: string,
+    repoLabel: string,
+    context: EngineeringTaskContext,
+  ): EngineeringTaskRecord | null {
+    const changed = this.ctx.db
+      .prepare(
+        `
+      UPDATE v4_engineering_tasks SET session_id = ?, repo_label = ?, context_json = ?, updated_at = ?
+      WHERE id = ? AND dispatch_status NOT IN ('queued','running','verified')
+    `,
+      )
+      .run(sessionId, repoLabel, JSON.stringify(context), this.nowIso(), id);
+    return changed.changes ? this.getTask(id) : null;
   }
 
   updateTask(
@@ -1972,7 +2019,8 @@ export class WorkspaceSuiteRepository {
       .prepare(
         `UPDATE v4_engineering_tasks
        SET session_id = ?, dispatch_status = 'queued', dispatch_output = '',
-           dispatch_run_id = ?, dispatch_run_json = ?, updated_at = ?
+           dispatch_run_id = ?, dispatch_run_json = ?, updated_at = ?,
+           context_json = json_set(COALESCE(context_json, '{}'), '$.authorizedPaths', json(?))
        WHERE id = ? AND dispatch_run_id IS ?
          AND (session_id IS NULL OR session_id = ?)
          AND (dispatch_run_id IS NULL OR dispatch_status NOT IN ('queued', 'running', 'verified'))`,
@@ -1982,6 +2030,7 @@ export class WorkspaceSuiteRepository {
         run.id,
         JSON.stringify(run),
         run.createdAt,
+        JSON.stringify(run.fileScope),
         id,
         expectedRunId,
         run.sessionId,

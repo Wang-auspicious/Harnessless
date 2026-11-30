@@ -126,7 +126,7 @@ export interface StudioSidebarProps {
   readonly busy: boolean;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
   readonly onOpenSearch?: () => void;
-  readonly onSeedParallel?: () => Promise<void>;
+  readonly onLoadDemo?: () => Promise<void>;
 }
 
 function mapSessionStatus(
@@ -162,7 +162,7 @@ export function StudioSidebar({
   busy,
   superagentOverview,
   onOpenSearch,
-  onSeedParallel,
+  onLoadDemo,
 }: StudioSidebarProps): ReactElement {
   const [viewsExpanded, setViewsExpanded] = useState(true);
   const [spaceExpanded, setSpaceExpanded] = useState(true);
@@ -256,7 +256,8 @@ export function StudioSidebar({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const visibleSessions = sessions.filter(s => {
-    if (s.id === BOT_INBOX_SESSION_ID) return false;
+    if (s.id === BOT_INBOX_SESSION_ID || s.sessionKind !== 'workspace')
+      return false;
     if (catchupOnly && s.stage !== 'spec' && s.stage !== 'review') {
       return false;
     }
@@ -470,14 +471,14 @@ export function StudioSidebar({
                     'No active workflows yet. Start directly in Master chat.',
                   )}
                 </span>
-                {onSeedParallel ? (
+                {sessions.length === 0 && onLoadDemo ? (
                   <button
                     type="button"
                     className="cds-btn is-sm"
                     disabled={busy}
-                    onClick={() => void onSeedParallel()}
+                    onClick={() => void onLoadDemo()}
                   >
-                    {t(language, '加载 3 条并行示例', 'Load 3 parallel demos')}
+                    {t(language, '载入单个演练示例', 'Load a demo workspace')}
                   </button>
                 ) : null}
               </div>
@@ -579,26 +580,6 @@ export function StudioSidebar({
                     </div>
                   );
                 })}
-
-                {visibleSessions.length < 3 && onSeedParallel ? (
-                  <button
-                    type="button"
-                    className="cds-side-btn"
-                    style={{marginTop: 4, fontSize: 12}}
-                    data-testid="sidebar-seed-parallel-btn"
-                    disabled={busy}
-                    onClick={() => void onSeedParallel()}
-                  >
-                    <CdsIcon name="Add" size="xs" />
-                    <span>
-                      {t(
-                        language,
-                        '演练 3 条并行研发流程',
-                        'Demo 3 parallel workflows',
-                      )}
-                    </span>
-                  </button>
-                ) : null}
               </div>
             )}
           </div>

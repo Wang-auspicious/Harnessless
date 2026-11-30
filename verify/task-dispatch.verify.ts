@@ -104,7 +104,8 @@ test('Task cards durably dispatch through a registered project and open the veri
         path: repo,
       },
     ]);
-    assert.equal(task.sessionId, null);
+    assert.equal(task.sessionId, project.session.id);
+    assert.deepEqual(task.authorizedPaths, []);
     const dispatchInput = {
       expectedRunId: null,
       sessionId: project.session.id,

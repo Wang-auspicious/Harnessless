@@ -99,6 +99,7 @@ export const DEFAULT_PREFERENCES: StudioPreferences = {
 };
 
 export interface SettingsModalProps {
+  readonly onPruneDemos: () => Promise<number>;
   readonly open: boolean;
   readonly activePage: SettingsPageId;
   readonly onChangePage: (page: SettingsPageId) => void;
@@ -286,6 +287,7 @@ function SettingSwitch({
 }
 
 export function SettingsModal({
+  onPruneDemos,
   open,
   activePage,
   onChangePage,
@@ -312,6 +314,8 @@ export function SettingsModal({
   busy,
 }: SettingsModalProps): ReactElement {
   const [query, setQuery] = useState('');
+  const [pruning, setPruning] = useState(false);
+  const [pruneStatus, setPruneStatus] = useState('');
   const [showAddProvider, setShowAddProvider] = useState(false);
   const [newProvKind, setNewProvKind] =
     useState<ProviderPresetKind>('openai-compatible');
@@ -473,6 +477,42 @@ export function SettingsModal({
                       {t(language, '外观与偏好', 'Appearance & Preferences')}
                     </h3>
                     <div className="mp-settings-list settings-group-dividers">
+                      <div className="mp-settings-row">
+                        <button
+                          type="button"
+                          className="cds-btn"
+                          data-testid="prune-demo-workspaces"
+                          disabled={busy || pruning}
+                          onClick={async () => {
+                            setPruning(true);
+                            try {
+                              const count = await onPruneDemos();
+                              setPruneStatus(
+                                t(
+                                  language,
+                                  `已清理 ${count} 个演练会话`,
+                                  `Removed ${count} demo sessions`,
+                                ),
+                              );
+                            } catch (error) {
+                              setPruneStatus(
+                                error instanceof Error
+                                  ? error.message
+                                  : String(error),
+                              );
+                            } finally {
+                              setPruning(false);
+                            }
+                          }}
+                        >
+                          {t(
+                            language,
+                            '清理全部临时演练工作区',
+                            'Clean up all temporary demo workspaces',
+                          )}
+                        </button>
+                        <span role="status">{pruneStatus}</span>
+                      </div>
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
                           <b>

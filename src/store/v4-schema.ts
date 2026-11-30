@@ -6,6 +6,7 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
+import {isDemoWorkspacePath} from './workspace-path.ts';
 import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
 export function initV4Schema(db: DatabaseSync): void {
@@ -33,6 +34,7 @@ export function initV4Schema(db: DatabaseSync): void {
       mode TEXT NOT NULL CHECK(mode IN ('solo','team')),
       execution_mode TEXT NOT NULL CHECK(execution_mode IN ('auto','live','local')),
       workspace_path TEXT NOT NULL,
+      session_kind TEXT NOT NULL DEFAULT 'workspace' CHECK(session_kind IN ('workspace','demo','benchmark')),
       hub_id TEXT NOT NULL,
       repo_id TEXT NOT NULL,
       stage TEXT NOT NULL CHECK(stage IN ('intent','spec','tasks','executing','review','delivered')),
@@ -578,5 +580,30 @@ export function initV4Schema(db: DatabaseSync): void {
   db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_v4_decision_items_source_choice
     ON v4_decision_items(session_id, source_post_id, choice_key)
     WHERE source_post_id IS NOT NULL AND choice_key IS NOT NULL`);
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_master_sessions)')
+      .all()
+      .some(column => column.name === 'session_kind')
+  ) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`ALTER TABLE v4_master_sessions ADD COLUMN session_kind TEXT NOT NULL
+        DEFAULT 'workspace' CHECK(session_kind IN ('workspace','demo','benchmark'))`);
+      const mark = db.prepare(
+        "UPDATE v4_master_sessions SET session_kind = 'demo' WHERE id = ?",
+      );
+      for (const row of db
+        .prepare('SELECT id, workspace_path FROM v4_master_sessions')
+        .all()) {
+        if (isDemoWorkspacePath(String(row.workspace_path)))
+          mark.run(String(row.id));
+      }
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
   initWorkspaceSuiteSchema(db);
 }

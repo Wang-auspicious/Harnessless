@@ -382,6 +382,11 @@ export async function handleV4Route(
     return true;
   }
 
+  if (method === 'POST' && path === '/api/v4/sessions/prune-demos') {
+    helpers.sendJson(res, 200, master.pruneDemos());
+    return true;
+  }
+
   if (method === 'GET' && path === '/api/v4/workspace/git-info') {
     const rawPath = url.searchParams.get('path') ?? '.';
     const targetPath = resolvePath(rawPath);

@@ -46,17 +46,12 @@ export function TasksPlanTab({
   const [newDesc, setNewDesc] = useState('');
   const [newRole, setNewRole] = useState<TaskNodeRole>('coder');
   const [newKernel, setNewKernel] = useState<KernelId>('codex');
-  const [newScope, setNewScope] = useState('src/feature.ts');
 
   const handleAddTask = async (): Promise<void> => {
     const title = newTitle.trim();
     if (!title) {
       return;
     }
-    const scopes = newScope
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
     await onMutate({
       op: 'add_task',
       title,
@@ -64,8 +59,8 @@ export function TasksPlanTab({
       role: newRole,
       assignedKernel: newKernel,
       dependsOn: [],
-      fileScope: scopes.length > 0 ? scopes : ['src/index.ts'],
-      acceptanceChecks: ['npm test'],
+      fileScope: [],
+      acceptanceChecks: [],
     });
     setNewTitle('');
     setNewDesc('');
@@ -73,9 +68,8 @@ export function TasksPlanTab({
   };
 
   const handleSplitTask = async (task: DecomposedTaskNode): Promise<void> => {
-    const baseScope = task.fileScope[0] ?? 'src/module.ts';
-    const secondScope =
-      task.fileScope[1] ?? baseScope.replace(/(\.[^.]+)$/, '.part2$1');
+    const [firstScope, ...remainingScopes] = task.fileScope;
+    if (!firstScope || !remainingScopes.length) return;
     await onMutate({
       op: 'split',
       taskId: task.id,
@@ -89,7 +83,7 @@ export function TasksPlanTab({
           description: `${task.description} — ${t(language, '核心接口与实现', 'Core contracts & implementation')}`,
           role: task.role,
           assignedKernel: task.assignedKernel,
-          fileScope: [baseScope],
+          fileScope: [firstScope],
           acceptanceChecks: task.acceptanceChecks,
         },
         {
@@ -102,7 +96,7 @@ export function TasksPlanTab({
           role: 'tester',
           assignedKernel:
             task.assignedKernel === 'codex' ? 'claude-code' : 'codex',
-          fileScope: [secondScope],
+          fileScope: remainingScopes,
           acceptanceChecks: task.acceptanceChecks,
         },
       ],
@@ -212,17 +206,6 @@ export function TasksPlanTab({
                 value={newTitle}
                 onChange={e => setNewTitle(e.target.value)}
                 placeholder={t(language, '子任务标题', 'Task title')}
-              />
-              <input
-                type="text"
-                className="sd-input"
-                value={newScope}
-                onChange={e => setNewScope(e.target.value)}
-                placeholder={t(
-                  language,
-                  '文件域 Scope (逗号分隔)',
-                  'File scope globs (comma-separated)',
-                )}
               />
               <select
                 className="sd-select"
@@ -366,7 +349,12 @@ export function TasksPlanTab({
                           <button
                             type="button"
                             className="sd-btn"
-                            disabled={busy}
+                            disabled={busy || task.fileScope.length < 2}
+                            title={t(
+                              language,
+                              '拆分至少需要两个已绑定文件域',
+                              'Splitting requires two bound file scopes',
+                            )}
                             onClick={() => void handleSplitTask(task)}
                           >
                             {t(language, '拆分', 'Split')}

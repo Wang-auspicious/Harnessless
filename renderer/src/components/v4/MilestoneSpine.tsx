@@ -47,7 +47,6 @@ export function MilestoneSpine({
 }: MilestoneSpineProps): ReactElement {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState('');
-  const [scope, setScope] = useState('');
 
   const milestones = snapshot?.milestones.length
     ? snapshot.milestones
@@ -139,19 +138,14 @@ export function MilestoneSpine({
             e.preventDefault();
             const cleanTitle = title.trim();
             if (!cleanTitle) return;
-            const patterns = scope
-              .split(',')
-              .map(s => s.trim())
-              .filter(Boolean);
             void onDispatchThread({
               title: cleanTitle,
               goal: cleanTitle,
               phaseId:
                 selectedPhase ?? snapshot?.activePhase ?? 'implementation',
-              fileScope: patterns,
+              fileScope: [],
             }).then(() => {
               setTitle('');
-              setScope('');
               setCreating(false);
             });
           }}
@@ -166,17 +160,6 @@ export function MilestoneSpine({
               language,
               '线程任务名（如：支付回调幂等校验）',
               'Thread title (e.g. Payment webhook idempotency)',
-            )}
-          />
-          <input
-            type="text"
-            className="sd-input"
-            value={scope}
-            onChange={e => setScope(e.target.value)}
-            placeholder={t(
-              language,
-              '独占目录（可选，如 src/payments/**）',
-              'Exclusive fileScope (optional, e.g. src/payments/**)',
             )}
           />
           <button

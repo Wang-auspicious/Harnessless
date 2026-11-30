@@ -1,3 +1,4 @@
+import {createWorkspaceTask, inferTaskPaths} from './task-context.ts';
 /**
  * SDLC-Studio v4 Master Agent Orchestration Engine:
  * - Zero-form folder onboarding (auto git init + repo probe + welcome playback)
@@ -65,10 +66,11 @@ import {
 import {SuperAgentHub} from './superagent-hub.ts';
 import {CoordinatorBot} from './coordinator-bot.ts';
 import {WorkspaceSuiteEngine} from './workspace-suite-engine.ts';
+import {describeWorkspaceProjects} from './workspace-project-summary.ts';
 import {
   DEMO_WORKSPACES_DIR,
-  describeWorkspaceProjects,
-} from './workspace-project-summary.ts';
+  workspacePathKey,
+} from '../store/workspace-path.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
   ArtifactPin,
@@ -520,7 +522,7 @@ export class MasterAgentEngine {
       worktrees: this.worktrees,
       worktreesRoot: this.worktreesRoot,
     });
-    this.superagent = new SuperAgentHub(this.store, this, this.dataDir);
+    this.superagent = new SuperAgentHub(this.store, this);
     this.suiteEngine = new WorkspaceSuiteEngine(
       this.store,
       process.cwd(),
@@ -590,7 +592,7 @@ export class MasterAgentEngine {
   private kernelProbeScheduled = false;
 
   async getBootstrap(): Promise<V4BootstrapPayload> {
-    const sessions = this.store.v4.listSessions();
+    const sessions = this.listSessions();
     let kernels: readonly NativeKernelCard[];
     if (this.cachedKernels) {
       kernels = this.cachedKernels;
@@ -627,9 +629,7 @@ export class MasterAgentEngine {
   }
 
   listSessions(): MasterSession[] {
-    return this.store.v4
-      .listSessions()
-      .filter(session => session.id !== BOT_INBOX_SESSION_ID);
+    return this.store.v4.listWorkspaceSessions();
   }
 
   openBotInbox(language: 'en' | 'zh-CN' = 'zh-CN'): V4SessionDetail {
@@ -1025,15 +1025,10 @@ export class MasterAgentEngine {
       await this.worktrees.ensureGitRepoInitialized(absPath, 'main');
     }
 
-    const normalizedRoot =
-      process.platform === 'win32' ? absPath.toLowerCase() : absPath;
-    const existingRepo = this.store.listRepositories().find(r => {
-      const localPath = resolve(r.localPath);
-      return (
-        (process.platform === 'win32' ? localPath.toLowerCase() : localPath) ===
-        normalizedRoot
-      );
-    });
+    const normalizedRoot = workspacePathKey(absPath);
+    const existingRepo = this.store
+      .listRepositories()
+      .find(r => workspacePathKey(r.localPath) === normalizedRoot);
 
     let hubId: string;
     let repoId: string;
@@ -1076,6 +1071,7 @@ export class MasterAgentEngine {
       mode: input.mode ?? 'solo',
       executionMode: input.executionMode ?? 'auto',
       workspacePath: absPath,
+      sessionKind: benchmarkModelLocked() ? 'benchmark' : 'workspace',
       hubId,
       repoId,
       stage: 'intent',
@@ -1172,7 +1168,92 @@ export class MasterAgentEngine {
     return this.getSessionDetail(session.id);
   }
 
-  async createDemoRun(input?: {
+  private pendingDemo: Promise<V4SessionDetail> | null = null;
+
+  createDemoRun(input?: {
+    readonly mode?: MasterSessionMode;
+    readonly language?: 'en' | 'zh-CN';
+  }): Promise<V4SessionDetail> {
+    if (this.pendingDemo) return this.pendingDemo;
+    const existing = this.store.v4
+      .listSessions('demo')
+      .find(session => this.isManagedDemoFolder(session.workspacePath));
+    if (existing) return Promise.resolve(this.getSessionDetail(existing.id));
+    this.pendingDemo = this.seedDemoRun(input).finally(() => {
+      this.pendingDemo = null;
+    });
+    return this.pendingDemo;
+  }
+
+  private isManagedDemoFolder(path: string): boolean {
+    const root = resolve(this.dataDir, DEMO_WORKSPACES_DIR);
+    if (
+      !isAbsolute(path) ||
+      relative(root, dirname(path)) ||
+      !/^sdlc-v4-demo-[0-9a-f]{6}$/i.test(basename(path))
+    )
+      return false;
+    const info = lstatSync(path, {throwIfNoEntry: false});
+    if (
+      !info?.isDirectory() ||
+      info.isSymbolicLink() ||
+      lstatSync(root).isSymbolicLink()
+    )
+      return false;
+    if (
+      relative(
+        join(realpathSync(this.dataDir), DEMO_WORKSPACES_DIR, basename(path)),
+        realpathSync(path),
+      )
+    )
+      return false;
+    try {
+      return (
+        readFileSync(join(path, '.harnessless-demo'), 'utf8') ===
+        'sdlc-v4-demo\n'
+      );
+    } catch {
+      // Pre-migration examples have no ownership marker. Require both original artifacts.
+      try {
+        return (
+          JSON.parse(readFileSync(join(path, 'package.json'), 'utf8')).name ===
+            'sdlc-v4-demo-app' &&
+          readFileSync(join(path, 'README.md'), 'utf8').startsWith(
+            '# SDLC-Studio v4 Demo Project\n',
+          )
+        );
+      } catch {
+        return false;
+      }
+    }
+  }
+
+  pruneDemos(): {removedSessions: number; removedFolders: number} {
+    if (this.pendingDemo)
+      throw new ForgeError('CONFLICT', '演练工作区正在载入，请稍后清理。', 409);
+    const demos = this.store.v4.listSessions('demo');
+    const library = resolve(this.dataDir, DEMO_WORKSPACES_DIR);
+    const folders = lstatSync(library, {throwIfNoEntry: false})?.isDirectory()
+      ? readdirSync(library)
+          .map(name => join(library, name))
+          .filter(path => this.isManagedDemoFolder(path))
+      : [];
+    for (const folder of folders)
+      rmSync(folder, {recursive: true, force: true});
+    this.store.atomic(() => {
+      for (const demo of demos) {
+        this.store.suite.deleteSessionRecords(demo.id);
+        this.store.db
+          .prepare(
+            "DELETE FROM v4_master_sessions WHERE id = ? AND session_kind = 'demo'",
+          )
+          .run(demo.id);
+      }
+    });
+    return {removedSessions: demos.length, removedFolders: folders.length};
+  }
+
+  private async seedDemoRun(input?: {
     readonly mode?: MasterSessionMode;
     readonly language?: 'en' | 'zh-CN';
   }): Promise<V4SessionDetail> {
@@ -1182,7 +1263,27 @@ export class MasterAgentEngine {
       DEMO_WORKSPACES_DIR,
       `sdlc-v4-demo-${randomUUID().slice(0, 6)}`,
     );
-    mkdirSync(join(demoDir, 'src'), {recursive: true});
+    const library = dirname(demoDir);
+    mkdirSync(library, {recursive: true});
+    if (
+      lstatSync(library).isSymbolicLink() ||
+      relative(
+        join(realpathSync(this.dataDir), DEMO_WORKSPACES_DIR),
+        realpathSync(library),
+      )
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        '演练工作区目录与应用数据目录不一致。',
+        409,
+      );
+    }
+    mkdirSync(demoDir);
+    writeFileSync(join(demoDir, '.harnessless-demo'), 'sdlc-v4-demo\n', {
+      flag: 'wx',
+    });
+    mkdirSync(join(demoDir, 'src'));
+    await this.taskGit.git(demoDir, ['init', '-b', 'main']);
     writeFileSync(
       join(demoDir, 'package.json'),
       JSON.stringify(
@@ -2341,17 +2442,45 @@ export class MasterAgentEngine {
       strictAvailableOnly: false,
     });
 
-    const plan = this.store.v4.saveTaskPlan({
-      id: planId,
-      sessionId,
-      specRevision: detail.specIR.revision,
-      status: 'approved',
-      tasks,
-    });
+    const {plan, updatedSession} = this.store.atomic(() => {
+      const plan = this.store.v4.saveTaskPlan({
+        id: planId,
+        sessionId,
+        specRevision: detail.specIR.revision,
+        status: 'approved',
+        tasks,
+      });
 
-    const updatedSession = this.store.v4.updateSession(sessionId, {
-      stage: 'tasks',
-      activePlanId: plan.id,
+      const updatedSession = this.store.v4.updateSession(sessionId, {
+        stage: 'tasks',
+        activePlanId: plan.id,
+      });
+
+      if (detail.session.sessionKind === 'workspace') {
+        for (const task of tasks) {
+          const vendor =
+            task.assignedKernel === 'gemini-cli'
+              ? 'gemini'
+              : task.assignedKernel;
+          createWorkspaceTask(
+            this.store,
+            {
+              sessionId,
+              title: task.title,
+              description: task.description,
+              assigneeName:
+                kernels.find(kernel => kernel.kernelId === task.assignedKernel)
+                  ?.displayName ?? task.assignedKernel,
+              assigneeVendor: vendor,
+              linkedEntityType: 'plan',
+              linkedEntityId: task.id,
+              linkedEntityLabel: `Wave ${task.waveIndex}`,
+            },
+            task.fileScope,
+          );
+        }
+      }
+      return {plan, updatedSession};
     });
 
     const traceItems: TraceSummaryItem[] = tasks.map(t => ({
@@ -2402,6 +2531,23 @@ export class MasterAgentEngine {
       );
     }
 
+    if (mutation.op === 'add_task') {
+      const repo = this.store.getRepository(detail.session.repoId);
+      if (!repo)
+        throw new ForgeError('NOT_FOUND', '找不到当前计划绑定的仓库', 404);
+      mutation = {
+        ...mutation,
+        fileScope: mutation.fileScope.length
+          ? mutation.fileScope
+          : inferTaskPaths(
+              repo.localPath,
+              [mutation.title, mutation.description].join(' '),
+            ),
+        acceptanceChecks: mutation.acceptanceChecks.length
+          ? mutation.acceptanceChecks
+          : [repo.verifyCommand].filter(Boolean),
+      };
+    }
     const nextTasks = applyTaskMutation(detail.activePlan.tasks, mutation);
     const updatedPlan = this.store.v4.saveTaskPlan({
       id: detail.activePlan.id,
@@ -3093,6 +3239,13 @@ export class MasterAgentEngine {
         );
 
         try {
+          if (!task.fileScope.length) {
+            throw new ForgeError(
+              'GATE_FAILED',
+              '任务尚无可核实的文件域，已保留在计划中，等待总管补全仓库上下文。',
+              422,
+            );
+          }
           const wt = {
             worktreePath: this.worktrees.resolveInside(
               this.worktreesRoot,

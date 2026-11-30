@@ -1,0 +1,66 @@
+{
+  "cells": [
+    {
+      "width": 1440,
+      "height": 900,
+      "theme": "light",
+      "buttonContrast": 18.744371147727787,
+      "cards": 2,
+      "allFormControls": 0,
+      "projectSelects": 0,
+      "scopeInputs": 0,
+      "outside": 0,
+      "screenshot": "tasks-1440x900-light.png"
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "theme": "dark",
+      "buttonContrast": 17.711917850931894,
+      "cards": 2,
+      "allFormControls": 0,
+      "projectSelects": 0,
+      "scopeInputs": 0,
+      "outside": 0,
+      "screenshot": "tasks-1440x900-dark.png"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "theme": "light",
+      "buttonContrast": 18.744371147727787,
+      "cards": 2,
+      "allFormControls": 0,
+      "projectSelects": 0,
+      "scopeInputs": 0,
+      "outside": 0,
+      "screenshot": "tasks-1280x720-light.png"
+    },
+    {
+      "width": 1280,
+      "height": 720,
+      "theme": "dark",
+      "buttonContrast": 17.711917850931894,
+      "cards": 2,
+      "allFormControls": 0,
+      "projectSelects": 0,
+      "scopeInputs": 0,
+      "outside": 0,
+      "screenshot": "tasks-1280x720-dark.png"
+    }
+  ],
+  "tableControls": 0,
+  "titleOnlyCreation": true,
+  "dispatch": {
+    "model": "fixture",
+    "clicks": 1,
+    "authorizedPaths": [
+      "balance.ts"
+    ],
+    "command": "npm test",
+    "exitCode": 0
+  },
+  "workspaceOptions": 1,
+  "demoOptions": 0,
+  "errors": []
+}

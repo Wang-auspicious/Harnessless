@@ -63,8 +63,7 @@ export function SuperAgentOverviewView({
             </p>
           </div>
           <div style={{display: 'flex', gap: 8, flexWrap: 'wrap'}}>
-            {workflows.filter(workflow => workflow.source === 'demo').length <
-            3 ? (
+            {workflows.length === 0 ? (
               <button
                 type="button"
                 className="cds-btn is-sm is-primary"
@@ -72,11 +71,7 @@ export function SuperAgentOverviewView({
                 disabled={busy}
                 onClick={() => void onSeedParallel()}
               >
-                {t(
-                  language,
-                  '演练 3 条并行研发流程',
-                  'Seed 3 parallel workflows',
-                )}
+                {t(language, '载入单个演练示例', 'Load a demo workspace')}
               </button>
             ) : null}
             <button

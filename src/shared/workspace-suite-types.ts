@@ -6,6 +6,9 @@
  */
 
 export type VendorBrandId =
+  | 'unassigned'
+  | 'master'
+  | 'native-api'
   | 'anthropic'
   | 'claude-code'
   | 'codex'
@@ -320,7 +323,43 @@ export interface EngineeringTaskProject {
   readonly path: string;
 }
 
-export interface EngineeringTaskRecord {
+/** Only identify a vendor from the transport's recorded provider/CLI prefix. */
+export function taskReceiptVendor(label: string): VendorBrandId {
+  const prefix = label
+    .split(/\s+(?:·|\/)\s+/)[0]
+    ?.trim()
+    .toLowerCase();
+  switch (prefix) {
+    case 'openai':
+    case 'codex':
+      return 'codex';
+    case 'claude':
+    case 'claude-code':
+      return 'claude-code';
+    case 'anthropic':
+      return 'anthropic';
+    case 'gemini':
+    case 'google':
+      return 'gemini';
+    case 'pi':
+      return 'pi';
+    case 'opencode':
+      return 'opencode';
+    case 'deepseek':
+      return 'deepseek';
+    default:
+      return 'unassigned';
+  }
+}
+
+export interface EngineeringTaskContext {
+  readonly repoPath: string | null;
+  readonly proposedPaths: readonly string[];
+  readonly authorizedPaths: readonly string[];
+  readonly verifyCommand: string | null;
+}
+
+export interface EngineeringTaskRecord extends EngineeringTaskContext {
   readonly id: string;
   readonly sessionId: string | null;
   readonly title: string;
@@ -330,7 +369,15 @@ export interface EngineeringTaskRecord {
   readonly assigneeName: string;
   readonly assigneeVendor: VendorBrandId;
   readonly linkedEntityType:
-    'meeting' | 'whiteboard' | 'checkpoint' | 'workflow' | 'repo' | null;
+    | 'meeting'
+    | 'whiteboard'
+    | 'checkpoint'
+    | 'workflow'
+    | 'repo'
+    | 'inbox'
+    | 'message'
+    | 'plan'
+    | null;
   readonly linkedEntityId: string | null;
   readonly linkedEntityLabel: string;
   readonly repoLabel: string;

@@ -23,7 +23,7 @@ import {
 import {createServer, request as httpRequest} from 'node:http';
 import {connect as netConnect} from 'node:net';
 import {tmpdir} from 'node:os';
-import {extname, join, normalize, resolve} from 'node:path';
+import {basename, extname, join, normalize, resolve} from 'node:path';
 import process from 'node:process';
 import {clearTimeout, setTimeout} from 'node:timers';
 import {URL} from 'node:url';
@@ -955,11 +955,13 @@ async function runInteractiveChecks(cdp) {
     'v4-open-doc-btn must not vertically clip inside header',
   );
 
-  // The active workflow row now carries progress in the sidebar.
+  // An explicitly opened exercise has its own tab and threads, while the project sidebar stays clean.
   await waitForCondition(
     cdp,
-    'Active workflow progress, multi-tab strip, statusbar, and >=3 sidebar Swarm Threads visible',
-    'Boolean(document.querySelector(".cds-wf-row.is-active .cds-wf-meta")?.textContent?.trim() && document.querySelector(\'[data-testid="hrd-tab-strip"]\') && document.querySelector(\'[data-testid="hrd-statusbar"]\') && document.querySelectorAll(\'[data-testid^="sidebar-swarm-thread-"]\').length >= 3)',
+    'Demo session opens with its own tab, status bar and thread controls',
+    `Boolean(document.querySelector('[data-testid="hrd-tab-strip"]') &&
+      document.querySelector('[data-testid="hrd-statusbar"]') &&
+      document.querySelectorAll('[data-testid="sd-swarm-open-btn"]').length >= 3)`,
     8_000,
   );
   const swarmSurfaceCheck = await cdp.evaluate(`(() => ({
@@ -985,9 +987,15 @@ async function runInteractiveChecks(cdp) {
     0,
     `Left-accent callout rows in the main stream must be 0, got ${swarmSurfaceCheck.bannedAccentCards}`,
   );
-  assert.ok(
-    swarmSurfaceCheck.sidebarThreads >= 3,
-    `Expected >=3 Swarm Threads in sidebar, got ${swarmSurfaceCheck.sidebarThreads}`,
+  assert.equal(
+    swarmSurfaceCheck.sidebarThreads,
+    0,
+    'Exercise threads must not appear in the list of real project sessions',
+  );
+  assert.equal(
+    await cdp.evaluate("document.querySelectorAll('.cds-wf-row').length"),
+    0,
+    'The isolated demo must not create a real project row',
   );
   assert.ok(
     swarmSurfaceCheck.initialTabs >= 1 && swarmSurfaceCheck.tabCloseBtns >= 1,
@@ -1534,7 +1542,7 @@ async function main() {
     mkdirSync(resolve(ROOT_DIR, 'evidence'), {recursive: true});
     const report = {
       generatedAt: new Date().toISOString(),
-      chromePath,
+      chromePath: basename(chromePath),
       gates: {
         G7_runtimePurity: {
           pageErrorsCount: pageErrors.length,

@@ -10,7 +10,7 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
-import {dirname, isAbsolute, join, relative, resolve, sep} from 'node:path';
+import {isAbsolute, relative, sep} from 'node:path';
 import {
   advanceTwinCheckpoint,
   buildSingleExecutorTwinGraph,
@@ -31,7 +31,6 @@ import type {
 import type {MasterSession} from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
-import {DEMO_WORKSPACES_DIR} from './workspace-project-summary.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
 
 function basenameShort(p: string): string {
@@ -134,13 +133,11 @@ export class SuperAgentHub {
   private readonly db: DatabaseSync;
   private readonly master: MasterAgentEngine;
   private readonly store: ForgeStore;
-  private readonly demoRoot: string;
 
-  constructor(store: ForgeStore, master: MasterAgentEngine, dataDir: string) {
+  constructor(store: ForgeStore, master: MasterAgentEngine) {
     this.db = store.db;
     this.store = store;
     this.master = master;
-    this.demoRoot = resolve(join(dataDir, DEMO_WORKSPACES_DIR));
     this.ensureTables();
   }
 
@@ -162,15 +159,7 @@ export class SuperAgentHub {
     `);
   }
 
-  private isDemo(session: MasterSession): boolean {
-    return (
-      Boolean(session.workspacePath) &&
-      relative(this.demoRoot, dirname(resolve(session.workspacePath))) === '' &&
-      /^sdlc-v4-demo-[0-9a-f]{6}$/.test(basenameShort(session.workspacePath))
-    );
-  }
-
-  listProjectSessions(includeDemo = false): MasterSession[] {
+  listProjectSessions(): MasterSession[] {
     const repositories = new Map(
       this.store.listRepositories().map(repo => [repo.id, repo]),
     );
@@ -179,8 +168,7 @@ export class SuperAgentHub {
       .filter(
         session =>
           Boolean(session.workspacePath) &&
-          repositories.get(session.repoId)?.hubId === session.hubId &&
-          (includeDemo || !this.isDemo(session)),
+          repositories.get(session.repoId)?.hubId === session.hubId,
       );
   }
 
@@ -195,7 +183,8 @@ export class SuperAgentHub {
     const project =
       Boolean(session.workspacePath) &&
       this.store.getRepository(session.repoId)?.hubId === session.hubId;
-    const source = project && this.isDemo(session) ? 'demo' : 'project';
+    const source =
+      project && session.sessionKind === 'demo' ? 'demo' : 'project';
     const activePlan =
       project && session.activePlanId
         ? this.store.v4.getTaskPlan(session.activePlanId)
@@ -364,84 +353,13 @@ export class SuperAgentHub {
   async seedParallelWorkflows(
     language: 'en' | 'zh-CN' = 'zh-CN',
   ): Promise<SuperAgentOverviewPayload> {
-    const existing = this.master.listSessions();
-    const isEn = language === 'en';
-    if (existing.length === 0) {
-      await this.master.createDemoRun({mode: 'team', language});
-    }
-    const currentCount = this.listProjectSessions(true).filter(session =>
-      this.isDemo(session),
-    ).length;
-    const seedSpecs = [
-      {
-        title: isEn
-          ? 'Realtime Billing Ledger & Reconciliation'
-          : '实时计费总账与对账流水线',
-        goal: isEn
-          ? 'Design idempotent double-entry ledger checkpoints with Stripe webhook reconciliation.'
-          : '设计幂等复式记账引擎与 Stripe 回调自动对账流水线，保证账实零偏差。',
-        threads: [
-          {
-            title: isEn ? 'Ledger Schema & Invariants' : '总账表结构与幂等约束',
-            goal: 'Freeze double-entry schema and unique idempotency keys',
-            phaseId: 'architecture' as const,
-            fileScope: ['src/billing/schema/**'],
-            colorToken: 'mist' as const,
-            requiresHumanGate: false,
-          },
-          {
-            title: isEn ? 'Stripe Webhook Reconciler' : 'Stripe 回调对账器',
-            goal: 'Verify signature validation and late-arrival settlement policy',
-            phaseId: 'implementation' as const,
-            fileScope: ['src/billing/reconcile/**'],
-            colorToken: 'sand' as const,
-            requiresHumanGate: true,
-            humanGatePrompt: isEn
-              ? 'Late settlement (>48h) auto-posts an adjustment journal vs pauses payout for manual review?'
-              : '超过 48 小时的延迟结算流水，自动记入调整分录还是挂起待财务人工确认？',
-          },
-        ],
-      },
-      {
-        title: isEn
-          ? 'Multi-Tenant Auth & RBAC Policy Engine'
-          : '多租户鉴权与 RBAC 策略引擎',
-        goal: isEn
-          ? 'Roll out scoped API tokens, key rotation checkpoints, and fail-closed middleware.'
-          : '落地租户级 API Token、密钥轮换检查点与默认拒绝鉴权中间件。',
-        threads: [
-          {
-            title: isEn ? 'Token Rotation Worker' : '密钥轮换与撤销链路',
-            goal: 'Implement zero-downtime dual-key rotation window',
-            phaseId: 'implementation' as const,
-            fileScope: ['src/auth/tokens/**'],
-            colorToken: 'lavender' as const,
-            requiresHumanGate: false,
-          },
-        ],
-      },
-    ];
-
-    let needed = Math.max(0, 3 - currentCount);
-    for (const seed of seedSpecs) {
-      if (needed <= 0) break;
-      const detail = await this.master.createDemoRun({mode: 'team', language});
-      this.master.updateSessionMeta(detail.session.id, {title: seed.title});
-      await this.master.swarm.dispatchParallelThreads(
-        detail.session.id,
-        seed.threads,
-        {isEn, allowCli: false},
-      );
-      this.saveTwinGraph(this.getTwinGraph(detail.session.id, language));
-      needed -= 1;
-    }
-
+    await this.master.createDemoRun({mode: 'team', language});
     return this.getOverview(language);
   }
 
   getOverview(language: 'en' | 'zh-CN' = 'zh-CN'): SuperAgentOverviewPayload {
     const isEn = language === 'en';
-    const sessions = this.listProjectSessions(true);
+    const sessions = this.listProjectSessions();
     const needsYou: SuperAgentAttentionItem[] = [];
     const workflows: ParallelWorkflowSummary[] = [];
     const memoryItems: WorkspaceMemoryItem[] = [];

@@ -21,6 +21,7 @@ export type MasterStage =
   'intent' | 'spec' | 'tasks' | 'executing' | 'review' | 'delivered';
 
 export interface MasterSession {
+  readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
   readonly title: string;
   readonly mode: MasterSessionMode;

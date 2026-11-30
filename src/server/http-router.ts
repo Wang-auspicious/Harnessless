@@ -53,6 +53,10 @@ import {
   validateDecisionInput,
 } from '../shared/validation.ts';
 import type {ForgeStore} from '../store/database.ts';
+import {
+  uniqueWorkspacePaths,
+  workspacePathKey,
+} from '../store/workspace-path.ts';
 import type {ContinuityEngine} from '../engines/continuity.ts';
 import type {DreamingEngine} from '../engines/dreaming.ts';
 import type {InfraStewardEngine} from '../engines/infra-steward.ts';
@@ -1892,6 +1896,11 @@ export class ForgeHttpServer {
   }
 
   private buildBootstrapSnapshot(): BootstrapSnapshot {
+    const benchmarkPaths = new Set(
+      this.store.v4
+        .listSessions('benchmark')
+        .map(session => workspacePathKey(session.workspacePath)),
+    );
     const capsules = this.dreaming.buildAllCapsules();
     const retentionMap = new Map(
       capsules.map(c => [c.hubId, c.retentionScore]),
@@ -1903,8 +1912,16 @@ export class ForgeHttpServer {
 
     return {
       constitution: this.store.getConstitution(),
-      hubs: this.store.listHubs(false),
-      repositories: this.store.listRepositories(),
+      hubs: uniqueWorkspacePaths(
+        this.store.listHubs(false),
+        hub => hub.rootPath,
+        benchmarkPaths,
+      ),
+      repositories: uniqueWorkspacePaths(
+        this.store.listRepositories(),
+        repo => repo.localPath,
+        benchmarkPaths,
+      ),
       domainTerms: this.store.listDomainTerms(),
       changes: this.store.listChanges(undefined, false),
       attentionQueue,

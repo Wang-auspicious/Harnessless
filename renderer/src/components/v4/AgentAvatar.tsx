@@ -252,6 +252,7 @@ export function AppBrandIcon({
 export function normalizeVendorBrand(raw?: string | null): AgentBrandId {
   const s = (raw ?? '').trim().toLowerCase();
   if (!s) return 'pi';
+  if (s === 'native-api') return 'native-api';
   if (s === 'human' || s === 'user' || s === 'you') return 'human';
   if (s.includes('claude-code') || s.includes('claudecode'))
     return 'claude-code';

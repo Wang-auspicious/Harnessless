@@ -246,6 +246,9 @@ export const v4Api = {
       body: body ?? {},
     }),
 
+  pruneDemos: (): Promise<{removedSessions: number; removedFolders: number}> =>
+    v4Fetch('/api/v4/sessions/prune-demos', {method: 'POST'}),
+
   listSessions: (): Promise<{readonly sessions: readonly MasterSession[]}> =>
     v4Fetch<{readonly sessions: readonly MasterSession[]}>('/api/v4/sessions'),
 

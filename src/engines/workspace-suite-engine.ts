@@ -6,7 +6,8 @@
  */
 
 import {randomUUID} from 'node:crypto';
-import {isAbsolute, relative} from 'node:path';
+import {basename} from 'node:path';
+import {createWorkspaceTask, registeredTaskProject} from './task-context.ts';
 import process from 'node:process';
 import {ForgeError} from '../shared/errors.ts';
 import type {
@@ -24,6 +25,7 @@ import type {
   VendorBrandId,
   VendorFleetStat,
 } from '../shared/workspace-suite-types.ts';
+import {taskReceiptVendor} from '../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import type {CoordinatorBot} from './coordinator-bot.ts';
@@ -86,7 +88,7 @@ export class WorkspaceSuiteEngine {
     const sessions =
       this.checkpoints?.listProjectSessions() ??
       this.store.v4
-        .listSessions()
+        .listWorkspaceSessions()
         .filter(
           session =>
             session.id !== BOT_INBOX_SESSION_ID &&
@@ -517,12 +519,10 @@ export class WorkspaceSuiteEngine {
         : meeting.agenda
             .filter(item => !item.done)
             .map(item =>
-              this.store.suite.createTask({
+              this.createTask({
                 sessionId: meeting.sessionId,
                 title: item.title,
                 description: `Open agenda item from "${meeting.title}".`,
-                assigneeName: 'Unassigned',
-                assigneeVendor: 'human',
                 linkedEntityType: 'meeting',
                 linkedEntityId: meeting.id,
                 linkedEntityLabel: meeting.title,
@@ -540,25 +540,47 @@ export class WorkspaceSuiteEngine {
   }
   /* ---------------------------- Task Dispatch ---------------------------- */
 
-  private taskProject(sessionId: string) {
-    if (sessionId === BOT_INBOX_SESSION_ID) return null;
-    const session = this.store.v4.getSession(sessionId);
-    const repo = session ? this.store.getRepository(session.repoId) : null;
-    if (
-      !session ||
-      !repo ||
-      repo.hubId !== session.hubId ||
-      !isAbsolute(repo.localPath) ||
-      !isAbsolute(session.workspacePath) ||
-      relative(repo.localPath, session.workspacePath)
-    )
-      return null;
-    return {session, repo};
+  createTask(input: Parameters<ForgeStore['suite']['createTask']>[0]) {
+    return createWorkspaceTask(this.store, input);
+  }
+
+  overrideTaskContext(
+    taskId: string,
+    sessionId: string,
+    paths: readonly string[],
+  ) {
+    const task = this.store.suite.getTask(taskId);
+    if (!task) throw new ForgeError('NOT_FOUND', 'Task not found.', 404);
+    const project = registeredTaskProject(this.store, sessionId);
+    if (!project || (paths.length > 0 && !validFileScope(paths)))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select a registered project and up to four exact files.',
+        400,
+      );
+    const updated = this.store.suite.setTaskContext(
+      taskId,
+      sessionId,
+      basename(project.repo.localPath),
+      {
+        repoPath: project.repo.localPath,
+        verifyCommand: project.repo.verifyCommand,
+        proposedPaths: task.sessionId === sessionId ? task.proposedPaths : [],
+        authorizedPaths: paths,
+      },
+    );
+    if (!updated)
+      throw new ForgeError(
+        'CONFLICT',
+        'The task scope is locked for this run.',
+        409,
+      );
+    return updated;
   }
 
   listTaskProjects(): EngineeringTaskProject[] {
-    return this.store.v4.listSessions().flatMap(session => {
-      const project = this.taskProject(session.id);
+    return this.store.v4.listWorkspaceSessions().flatMap(session => {
+      const project = registeredTaskProject(this.store, session.id);
       return project
         ? [
             {
@@ -593,10 +615,12 @@ export class WorkspaceSuiteEngine {
       return task;
 
     const sessionId = task.sessionId ?? input.sessionId;
-    const project = sessionId ? this.taskProject(sessionId) : null;
+    const project = sessionId
+      ? registeredTaskProject(this.store, sessionId)
+      : null;
     if (
       !project ||
-      (input.sessionId && input.sessionId !== project.session.id) ||
+      input.sessionId !== project.session.id ||
       (input.repoId && input.repoId !== project.repo.id)
     ) {
       throw new ForgeError(
@@ -687,7 +711,7 @@ export class WorkspaceSuiteEngine {
         this.store.suite.createMemory({
           sessionId: run.sessionId,
           agentName: result.modelLabel,
-          vendorBrand: task.assigneeVendor,
+          vendorBrand: taskReceiptVendor(result.modelLabel),
           kind: 'checkpoint',
           title: 'Task verified: ' + task.title,
           summary: result.content.slice(0, 260),
@@ -701,7 +725,9 @@ export class WorkspaceSuiteEngine {
   async getTaskArtifact(taskId: string) {
     const task = this.store.suite.getTask(taskId);
     const run = task?.dispatchRun;
-    const project = run ? this.taskProject(run.sessionId) : null;
+    const project = run
+      ? registeredTaskProject(this.store, run.sessionId)
+      : null;
     if (
       task?.dispatchStatus !== 'verified' ||
       !run?.artifact ||
@@ -737,13 +763,13 @@ export class WorkspaceSuiteEngine {
     for (const step of wf.steps) {
       const vendor: VendorBrandId = step.vendorBrand ?? 'pi';
       if (step.kind === 'create_task') {
-        const t = this.store.suite.createTask({
+        const t = this.createTask({
           title: `[Auto] ${wf.name} — Follow-up`,
           description: `Auto-generated by workflow "${wf.name}" (${triggerSource}).`,
           status: 'open',
           priority: 'high',
-          assigneeName: vendor === 'codex' ? 'OpenAI Codex' : 'Pi · DeepSeek',
-          assigneeVendor: vendor,
+          assigneeName: step.vendorBrand,
+          assigneeVendor: step.vendorBrand,
           linkedEntityType: 'workflow',
           linkedEntityId: wf.id,
           linkedEntityLabel: wf.name,
@@ -830,16 +856,13 @@ export class WorkspaceSuiteEngine {
   } {
     const item = this.store.suite.getInboxItem(inboxId);
     if (!item) throw new Error(`Inbox item "${inboxId}" not found.`);
-    const task = this.store.suite.createTask({
+    const task = this.createTask({
       sessionId: item.sessionId,
       title: item.title,
       description: `${item.body}\n\nEscalated from Inbox (${item.category}).`,
       status: 'open',
       priority: item.severity === 'critical' ? 'urgent' : 'high',
-      assigneeName:
-        item.vendorBrand === 'anthropic' ? 'Claude Architect' : 'OpenAI Codex',
-      assigneeVendor: item.vendorBrand,
-      linkedEntityType: 'workflow',
+      linkedEntityType: 'inbox',
       linkedEntityId: item.id,
       linkedEntityLabel: item.sourceLabel || 'Inbox',
     });

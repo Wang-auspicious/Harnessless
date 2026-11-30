@@ -18,7 +18,9 @@
     "verify:gates": "node --experimental-strip-types --test --test-concurrency=1 \"verify/**/*.verify.ts\"",
     "verify:native-cli-host": "node --experimental-strip-types verify/native-cli-host-smoke.mjs",
     "verify:ui-probe": "node --experimental-strip-types scripts/verify-ui-probe.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm run verify:gates"
+    "verify": "npm run lint && npm run typecheck && npm run build && npm run verify:task-board && npm run verify:gates",
+    "postbuild": "node --experimental-strip-types verify/twin-graph-geometry.verify.mjs dist/renderer .isolated/phase-0-current/twin-graph",
+    "verify:task-board": "node --experimental-strip-types verify/tasks-zero-form.verify.mjs dist/renderer .isolated/phase-0-current/tasks"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",
@@ -41,6 +43,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "@xyflow/react": "^12.3.6",
+    "dagre-d3-es": "7.0.14",
     "node-pty": "^1.1.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

@@ -255,6 +255,7 @@ export const fetchTasks = (): Promise<{
 }> => suiteReq('/api/v4/tasks');
 
 export const createTask = (input: {
+  sessionId?: string | null;
   title: string;
   description?: string;
   status?: EngineeringTaskStatus;
@@ -286,12 +287,22 @@ export const updateTask = (
     body: patch,
   });
 
+export const saveTaskContext = (
+  id: string,
+  sessionId: string,
+  authorizedPaths: readonly string[],
+): Promise<{task: EngineeringTaskRecord}> =>
+  suiteReq(`/api/v4/tasks/${encodeURIComponent(id)}/context`, {
+    method: 'PATCH',
+    body: {sessionId, authorizedPaths},
+  });
+
 export const dispatchTask = (
   id: string,
   input: {
     expectedRunId: string | null;
     sessionId: string;
-    repoId: string;
+    repoId?: string;
     fileScope: readonly string[];
     language: 'en' | 'zh-CN';
   },

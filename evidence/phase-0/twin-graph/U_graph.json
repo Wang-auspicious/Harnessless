@@ -1,0 +1,511 @@
+{
+  "fixture": "temporary project, persisted two-wave plan and checkpoint rollback",
+  "cells": [
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 6.244068247027101,
+      "direction": "vertical",
+      "viewportHeight": 710,
+      "viewportWidth": 826,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 7,
+      "minLabelGap": 19.71875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.5610504150390625,
+      "issues": [],
+      "parallel": [
+        269.4813537597656,
+        269.4813537597656,
+        269.4813537597656
+      ],
+      "name": "1440x900-light"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        }
+      ],
+      "mode": "reading",
+      "selectedTitlePx": 13.91999533324115,
+      "direction": "vertical",
+      "viewportHeight": 710,
+      "viewportWidth": 826,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 1,
+      "minLabelGap": null,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 3.4801025390625,
+      "issues": [],
+      "parallel": [
+        479.52001953125,
+        479.52001953125,
+        479.52001953125
+      ],
+      "name": "1440x900-light-reading"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 6.244068247027101,
+      "direction": "vertical",
+      "viewportHeight": 710,
+      "viewportWidth": 826,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 7,
+      "minLabelGap": 19.71875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.56109619140625,
+      "issues": [],
+      "parallel": [
+        269.4813537597656,
+        269.4813537597656,
+        269.4813537597656
+      ],
+      "name": "1440x900-dark"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "reading",
+      "selectedTitlePx": 13.91999533324115,
+      "direction": "vertical",
+      "viewportHeight": 710,
+      "viewportWidth": 826,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 1,
+      "minLabelGap": null,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 3.48016357421875,
+      "issues": [],
+      "parallel": [
+        479.52001953125,
+        479.52001953125,
+        479.52001953125
+      ],
+      "name": "1440x900-dark-reading"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 4.657626261753318,
+      "direction": "vertical",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 6,
+      "minLabelGap": 19.796875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.1644439701264626,
+      "issues": [],
+      "parallel": [
+        240.3525390625,
+        240.3525390625,
+        240.3525390625
+      ],
+      "name": "1280x720-light"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(18, 18, 17)",
+          "background": "rgb(255, 255, 255)",
+          "contrast": 18.744371147727787
+        }
+      ],
+      "mode": "reading",
+      "selectedTitlePx": 13.919996953643528,
+      "direction": "vertical",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 1,
+      "minLabelGap": null,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 3.4801635747539676,
+      "issues": [],
+      "parallel": [
+        389.52001953125,
+        389.52001953125,
+        389.52001953125
+      ],
+      "name": "1280x720-light-reading"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 4.657626261753318,
+      "direction": "vertical",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 6,
+      "minLabelGap": 19.796875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.1644439701264626,
+      "issues": [],
+      "parallel": [
+        240.3525390625,
+        240.3525390625,
+        240.3525390625
+      ],
+      "name": "1280x720-dark"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "reading",
+      "selectedTitlePx": 13.919996953643528,
+      "direction": "vertical",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 1,
+      "minLabelGap": null,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 3.4801635747539676,
+      "issues": [],
+      "parallel": [
+        389.52001953125,
+        389.52001953125,
+        389.52001953125
+      ],
+      "name": "1280x720-dark-reading"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 4.657626261753318,
+      "direction": "vertical",
+      "viewportHeight": 530,
+      "viewportWidth": 1014,
+      "inspectorWidth": 0,
+      "nodes": 17,
+      "labels": 6,
+      "minLabelGap": 19.796875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 1.16445922891552,
+      "issues": [],
+      "parallel": [
+        240.3525390625,
+        240.3525390625,
+        240.3525390625
+      ],
+      "name": "dock closed"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": 2.2340001469164825,
+      "direction": "horizontal",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 17,
+      "labels": 7,
+      "minLabelGap": 12.71875,
+      "forwardEdges": 14,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 0.5585327156774725,
+      "issues": [],
+      "parallel": [
+        364.92437744140625,
+        364.92437744140625,
+        364.92437744140625
+      ],
+      "name": "horizontal"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": null,
+      "direction": "horizontal",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 14,
+      "labels": 7,
+      "minLabelGap": 15.781528462889773,
+      "forwardEdges": 9,
+      "historyEdges": 5,
+      "historyNodes": 4,
+      "maxSnapError": 0.612823486328125,
+      "issues": [],
+      "parallel": [
+        null,
+        null,
+        null
+      ],
+      "name": "phase collapsed"
+    },
+    {
+      "controls": [
+        {
+          "label": "Zoom In",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Zoom Out",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        },
+        {
+          "label": "Fit View",
+          "foreground": "rgb(243, 243, 240)",
+          "background": "rgb(11, 11, 10)",
+          "contrast": 17.711917850931894
+        }
+      ],
+      "mode": "overview",
+      "selectedTitlePx": null,
+      "direction": "horizontal",
+      "viewportHeight": 530,
+      "viewportWidth": 666,
+      "inspectorWidth": 348,
+      "nodes": 11,
+      "labels": 4,
+      "minLabelGap": 20.9375,
+      "forwardEdges": 9,
+      "historyEdges": 2,
+      "historyNodes": 1,
+      "maxSnapError": 0.612884521484375,
+      "issues": [],
+      "parallel": [
+        null,
+        null,
+        null
+      ],
+      "name": "ghosts hidden"
+    }
+  ],
+  "consoleErrors": [],
+  "pageErrors": []
+}

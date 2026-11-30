@@ -5,6 +5,7 @@
  */
 
 import {randomUUID} from 'node:crypto';
+import {isDemoWorkspacePath, uniqueWorkspacePaths} from './workspace-path.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {ScopedEditReceipt} from '../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
@@ -63,6 +64,7 @@ function mapSession(row: SqlRow): MasterSession {
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,
     workspacePath: str(row, 'workspace_path'),
+    sessionKind: str(row, 'session_kind') as MasterSession['sessionKind'],
     hubId: str(row, 'hub_id'),
     repoId: str(row, 'repo_id'),
     stage: str(row, 'stage') as MasterStage,
@@ -343,6 +345,7 @@ export class V4Repository {
     readonly mode: MasterSessionMode;
     readonly executionMode: MasterExecutionMode;
     readonly workspacePath: string;
+    readonly sessionKind?: MasterSession['sessionKind'];
     readonly hubId: string;
     readonly repoId: string;
     readonly stage?: MasterStage;
@@ -353,9 +356,9 @@ export class V4Repository {
     this.ctx.db
       .prepare(
         `INSERT INTO v4_master_sessions (
-          id, title, mode, execution_mode, workspace_path, hub_id, repo_id,
+          id, title, mode, execution_mode, workspace_path, session_kind, hub_id, repo_id,
           stage, term, cr_passed, active_plan_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
       )
       .run(
         id,
@@ -363,6 +366,9 @@ export class V4Repository {
         input.mode,
         input.executionMode,
         input.workspacePath,
+        isDemoWorkspacePath(input.workspacePath)
+          ? 'demo'
+          : (input.sessionKind ?? 'workspace'),
         input.hubId,
         input.repoId,
         input.stage ?? 'intent',
@@ -392,11 +398,21 @@ export class V4Repository {
     return found;
   }
 
-  listSessions(): MasterSession[] {
+  listSessions(kind?: MasterSession['sessionKind']): MasterSession[] {
     const rows = this.ctx.db
-      .prepare('SELECT * FROM v4_master_sessions ORDER BY updated_at DESC')
-      .all() as SqlRow[];
+      .prepare(
+        `SELECT * FROM v4_master_sessions
+      ${kind ? 'WHERE session_kind = ?' : ''} ORDER BY updated_at DESC, id`,
+      )
+      .all(...(kind ? [kind] : [])) as SqlRow[];
     return rows.map(mapSession);
+  }
+
+  listWorkspaceSessions(): MasterSession[] {
+    return uniqueWorkspacePaths(
+      this.listSessions('workspace'),
+      session => session.workspacePath,
+    );
   }
 
   updateSession(

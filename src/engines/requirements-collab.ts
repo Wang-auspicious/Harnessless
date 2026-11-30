@@ -4097,9 +4097,7 @@ export class RequirementsCollabEngine {
 
   getDashboardSummary(): DashboardSummaryPayload {
     const agents = this.gateway.listAgents();
-    const sessions = this.store.v4
-      .listSessions()
-      .filter(session => session.id !== BOT_INBOX_SESSION_ID);
+    const sessions = this.store.v4.listWorkspaceSessions();
     const queuedItems = this.listUnreadQueue();
     const schedules = this.listSchedules();
     const revRows = this.db

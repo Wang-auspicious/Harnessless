@@ -150,7 +150,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
     );
   });
 
-  it('persists Twin Graphs, rollback Ghost revisions, Trust Ladder rules, and 3+ parallel workflows over real HTTP API', async () => {
+  it('persists a single explicit demo, Twin rollback revisions and Trust Ladder rules over HTTP', async () => {
     process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
     const dir = mkdtempSync(join(tmpdir(), 'harnessless-superagent-verify-'));
     const runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
@@ -167,17 +167,13 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
         {language: 'en'},
       );
       assert.equal(seeded.status, 200);
-      assert.ok(
-        seeded.body.workflows.length >= 3,
-        `expected >= 3 parallel workflows, got ${seeded.body.workflows.length}`,
-      );
-      assert.ok(
-        seeded.body.needsYou.length >= 1,
-        'expected at least one actionable Needs-You item across parallel workflows',
-      );
+      assert.deepEqual(seeded.body.workflows, []);
+      assert.deepEqual(seeded.body.needsYou, []);
       assert.ok(seeded.body.proactiveRules.length >= 4);
 
-      const firstSessionId = seeded.body.workflows[0]!.sessionId;
+      const [demo] = runtime.store.v4.listSessions('demo');
+      assert.ok(demo);
+      const firstSessionId = demo.id;
 
       const fetched = await apiJson<{graph: TwinWorkflowGraph}>(
         baseUrl,
@@ -240,11 +236,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
       assert.equal(overviewAfter.body.stats24h.rollbacks, 0);
       assert.equal(overviewAfter.body.stats24h.checkpointsPassed, 0);
       assert.equal(overviewAfter.body.stats24h.totalNeedsYou, 0);
-      assert.ok(
-        overviewAfter.body.workflows.every(
-          workflow => workflow.source === 'demo',
-        ),
-      );
+      assert.deepEqual(overviewAfter.body.workflows, []);
       assert.equal(
         overviewAfter.body.proactiveRules.find(r => r.id === 'rule-pr-review')
           ?.trustMode,

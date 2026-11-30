@@ -759,6 +759,14 @@ export function applyTaskMutation(
         );
       }
 
+      if (mutation.parts.some(part => !dedupeScopes(part.fileScope).length)) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          '拆分后的每个任务都需要有依据的文件域。',
+          400,
+        );
+      }
+
       const created: DecomposedTaskNode[] = mutation.parts.map((part, idx) => ({
         id: `${target.id}-p${idx + 1}`,
         planId: target.planId,
@@ -767,11 +775,7 @@ export function applyTaskMutation(
         role: part.role ?? target.role,
         assignedKernel: part.assignedKernel ?? target.assignedKernel,
         dependsOn: [...target.dependsOn],
-        fileScope: dedupeScopes(
-          part.fileScope.length > 0
-            ? part.fileScope
-            : [`src/${slugify(part.title)}-${idx + 1}.js`],
-        ),
+        fileScope: dedupeScopes(part.fileScope),
         acceptanceChecks: part.acceptanceChecks
           ? [...part.acceptanceChecks]
           : [...target.acceptanceChecks],

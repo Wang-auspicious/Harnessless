@@ -10,6 +10,7 @@ import type {
   DashboardPerspectiveId,
   DashboardViewLayout,
   EngineeringTaskPriority,
+  EngineeringTaskRecord,
   EngineeringTaskStatus,
   InboxCategory,
   InboxSeverity,
@@ -466,21 +467,20 @@ export async function handleWorkspaceSuiteRoute(
       helpers.sendJson(res, 400, {error: 'Task title is required.'});
       return true;
     }
-    const task = store.suite.createTask({
+    const task = engine.createTask({
       sessionId: strOpt(body, 'sessionId') ?? null,
       title,
       description: strOpt(body, 'description') ?? '',
       status: (strOpt(body, 'status') ?? 'open') as EngineeringTaskStatus,
       priority: (strOpt(body, 'priority') ??
         'medium') as EngineeringTaskPriority,
-      assigneeName: strOpt(body, 'assigneeName') ?? 'OpenAI Codex',
-      assigneeVendor: (strOpt(body, 'assigneeVendor') ??
-        'codex') as VendorBrandId,
-      linkedEntityType: (strOpt(body, 'linkedEntityType') ?? null) as
-        'meeting' | 'whiteboard' | 'checkpoint' | 'workflow' | 'repo' | null,
+      assigneeName: strOpt(body, 'assigneeName'),
+      assigneeVendor: strOpt(body, 'assigneeVendor') as
+        VendorBrandId | undefined,
+      linkedEntityType: (strOpt(body, 'linkedEntityType') ??
+        null) as EngineeringTaskRecord['linkedEntityType'],
       linkedEntityId: strOpt(body, 'linkedEntityId') ?? null,
       linkedEntityLabel: strOpt(body, 'linkedEntityLabel') ?? '',
-      repoLabel: strOpt(body, 'repoLabel') ?? 'Wang-auspicious/Harnessless',
       dueLabel: strOpt(body, 'dueLabel') ?? 'This week',
     });
     helpers.sendJson(res, 201, {task});
@@ -509,6 +509,28 @@ export async function handleWorkspaceSuiteRoute(
       fileScope: rawScope,
       language: body['language'] === 'en' ? 'en' : 'zh-CN',
     });
+    helpers.sendJson(res, 200, {task});
+    return true;
+  }
+
+  const taskContextMatch = /^\/api\/v4\/tasks\/([^/]+)\/context$/.exec(path);
+  if (taskContextMatch && method === 'PATCH') {
+    const body = asObj(await helpers.readJsonBody(req));
+    const paths = body['authorizedPaths'];
+    if (
+      !Array.isArray(paths) ||
+      !paths.every(path => typeof path === 'string')
+    ) {
+      helpers.sendJson(res, 400, {
+        error: 'Expected exact repository-relative file paths.',
+      });
+      return true;
+    }
+    const task = engine.overrideTaskContext(
+      decodeURIComponent(taskContextMatch[1]!),
+      strOpt(body, 'sessionId') ?? '',
+      paths,
+    );
     helpers.sendJson(res, 200, {task});
     return true;
   }
@@ -777,14 +799,13 @@ export async function handleWorkspaceSuiteRoute(
       helpers.sendJson(res, 404, {error: 'Thread not found'});
       return true;
     }
-    const task = store.suite.createTask({
+    const task = engine.createTask({
       title: `Follow-up: ${detail.thread.title}`,
       description: detail.messages.at(-1)?.content ?? detail.thread.lastPreview,
       status: 'open',
       priority: 'high',
-      assigneeName: 'OpenAI Codex',
-      assigneeVendor: 'codex',
-      linkedEntityType: 'workflow',
+      linkedEntityType: 'message',
+      sessionId: detail.thread.sessionId,
       linkedEntityId: detail.thread.id,
       linkedEntityLabel: detail.thread.specLabel || 'Messages',
     });

@@ -795,23 +795,6 @@ export function ForgeStudioApp({
     }
   }, [chatDrafts, setActiveSessionId]);
 
-  const handleSeedParallelWorkflows = useCallback(async () => {
-    setBusy(true);
-    try {
-      const ov = await v4Api.seedParallelWorkflows(preferences.language);
-      setSuperagentOverview(ov);
-      await loadBootstrap();
-      if (ov.workflows[0]) {
-        setActiveSessionId(ov.workflows[0].sessionId);
-        await loadSessionDetail(ov.workflows[0].sessionId);
-      }
-    } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [preferences.language, loadBootstrap, loadSessionDetail]);
-
   const handleAdvanceTwin = useCallback(async () => {
     if (!activeSessionId) return;
     setBusy(true);
@@ -2270,18 +2253,25 @@ export function ForgeStudioApp({
     pushHistory({nav: 'chat', sessionId});
   };
 
-  const handleOpenProjectReference = (
+  const handleOpenProjectReference = async (
     target: WorkspaceProjectReference,
     sourceChannelId: string,
-  ): void => {
+  ): Promise<void> => {
     const origin = selectedSession.current;
-    const known = sessions.find(
-      session =>
-        session.id === target.sessionId &&
-        session.repoId === target.repositoryId &&
-        session.workspacePath === target.workspacePath,
-    );
-    if (!known) {
+    const version = ++selectionVersion.current;
+    const known =
+      sessions.find(session => session.id === target.sessionId) ??
+      (await v4Api
+        .getSession(target.sessionId)
+        .then(detail => detail.session)
+        .catch(() => null));
+    if (version !== selectionVersion.current) return;
+    if (
+      !known ||
+      known.sessionKind !== 'workspace' ||
+      known.repoId !== target.repositoryId ||
+      known.workspacePath !== target.workspacePath
+    ) {
       setErrorText(
         t(
           language,
@@ -2724,7 +2714,7 @@ export function ForgeStudioApp({
         busy={busy}
         superagentOverview={superagentOverview}
         onOpenSearch={() => setSearchOpen(true)}
-        onSeedParallel={handleSeedParallelWorkflows}
+        onLoadDemo={handleDemoRun}
       />
 
       <WorkspaceMain setQuickChatHost={setPageQuickHost}>
@@ -2892,6 +2882,11 @@ export function ForgeStudioApp({
           ) : activeNav === 'twin' ? (
             <TwinGraphView
               graph={twinGraph}
+              plan={
+                detail && detail.session.id === twinGraph?.sessionId
+                  ? detail.activePlan
+                  : null
+              }
               language={language}
               theme={theme}
               busy={busy}
@@ -2956,6 +2951,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'tasks' ? (
             <EngineeringTasksView
+              activeSessionId={activeSessionId}
               onQuickChatRecordChange={quickSelection.tasks}
               key={suiteRecord?.page === 'tasks' ? suiteRecord.id : 'tasks'}
               language={language}
@@ -3293,6 +3289,16 @@ export function ForgeStudioApp({
         open={settingsOpen}
         activePage={settingsPage}
         onChangePage={setSettingsPage}
+        onPruneDemos={async () => {
+          const result = await v4Api.pruneDemos();
+          if (loadedDetail?.session.sessionKind === 'demo') {
+            ++selectionVersion.current;
+            setActiveSessionId(null);
+            setDetail(null);
+          }
+          await loadBootstrap();
+          return result.removedSessions;
+        }}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         onChangeTheme={changeTheme}

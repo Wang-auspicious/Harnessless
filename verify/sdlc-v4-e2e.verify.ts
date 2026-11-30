@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
-import {existsSync, mkdtempSync, rmSync} from 'node:fs';
+import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
@@ -434,6 +434,46 @@ describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
         decompose.body.plan.tasks.some(t => t.dependsOn.length > 0),
         'Decomposed WBS plan must include task dependencies across waves',
       );
+
+      // The plan inspector supplies only intent. Scope and verification come from this project.
+      writeFileSync(
+        join(projectDir, 'warehouse-labels.go'),
+        'package warehouse\n',
+      );
+      const planUrl = `/api/v4/sessions/${encodeURIComponent(sessionId)}/tasks/mutate`;
+      const extra = await apiJson<{plan: TaskDecompositionPlan}>(
+        base,
+        token,
+        'PATCH',
+        planUrl,
+        {
+          op: 'add_task',
+          title: '核对 warehouse-labels.go',
+          description: '',
+          role: 'coder',
+          assignedKernel: 'codex',
+          fileScope: [],
+          acceptanceChecks: [],
+        },
+      );
+      assert.equal(extra.status, 200);
+      const extraTask = extra.body.plan.tasks.find(
+        task => task.title === '核对 warehouse-labels.go',
+      );
+      assert.ok(extraTask);
+      assert.ok(extraTask.fileScope.includes('warehouse-labels.go'));
+      const registeredRepo = runtime.store.getRepository(
+        decompose.body.detail.session.repoId,
+      );
+      assert.deepEqual(extraTask.acceptanceChecks, [
+        registeredRepo?.verifyCommand,
+      ]);
+      const removed = await apiJson(base, token, 'PATCH', planUrl, {
+        op: 'remove_task',
+        taskId: extraTask.id,
+      });
+      assert.equal(removed.status, 200);
+      rmSync(join(projectDir, 'warehouse-labels.go'));
 
       // Test task reassignment across multiple kernels
       const firstTask = decompose.body.plan.tasks[0]!;

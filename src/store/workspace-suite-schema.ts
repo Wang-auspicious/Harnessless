@@ -1,3 +1,4 @@
+import {basename} from 'node:path';
 /**
  * SQLite schema for the Harnessless Software-Engineering Workspace Suite.
  * Called inside `initV4Schema` so every database instance gets these tables
@@ -102,8 +103,8 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       description TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL DEFAULT 'open',
       priority TEXT NOT NULL DEFAULT 'medium',
-      assignee_name TEXT NOT NULL DEFAULT 'OpenAI Codex',
-      assignee_vendor TEXT NOT NULL DEFAULT 'codex',
+      assignee_name TEXT NOT NULL DEFAULT 'Unassigned',
+      assignee_vendor TEXT NOT NULL DEFAULT 'unassigned',
       linked_entity_type TEXT,
       linked_entity_id TEXT,
       linked_entity_label TEXT NOT NULL DEFAULT '',
@@ -113,6 +114,7 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
       dispatch_output TEXT NOT NULL DEFAULT '',
       dispatch_run_id TEXT,
       dispatch_run_json TEXT,
+      context_json TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -244,5 +246,30 @@ export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
     db.exec(
       'ALTER TABLE v4_engineering_tasks ADD COLUMN dispatch_run_json TEXT',
     );
+  }
+  if (!taskColumns.some(column => column['name'] === 'context_json')) {
+    db.exec('ALTER TABLE v4_engineering_tasks ADD COLUMN context_json TEXT');
+    const rows = db
+      .prepare(
+        `
+      SELECT t.id, r.local_path, r.verify_command
+      FROM v4_engineering_tasks t
+      JOIN v4_master_sessions s ON s.id = t.session_id AND s.session_kind = 'workspace'
+      JOIN repositories r ON r.id = s.repo_id AND r.hub_id = s.hub_id
+    `,
+      )
+      .all();
+    const save = db.prepare(`UPDATE v4_engineering_tasks SET repo_label = ?,
+      context_json = json_object('repoPath', ?, 'verifyCommand', ?, 'proposedPaths', json('[]'))
+      WHERE id = ?`);
+    for (const row of rows) {
+      const path = String(row['local_path']);
+      save.run(
+        basename(path),
+        path,
+        String(row['verify_command']),
+        String(row['id']),
+      );
+    }
   }
 }
