@@ -467,7 +467,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
       )
       .run(threadId, kind, JSON.stringify(payload), now());
-    if (kind !== 'worker-progress') master.suiteProjector.syncThread(threadId);
+    if (
+      !['worker-progress', 'worker-request', 'worker-response'].includes(kind)
+    )
+      master.suiteProjector.syncThread(threadId);
   }
   function history(threadId: string, kind: string) {
     return sql
@@ -1094,6 +1097,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     context: capsule ?? thread.goal,
                     isEn: source.language === 'en',
                     allowCli: true,
+                    onExchange: (kind, text, model) =>
+                      event(thread.id, kind, {
+                        workerId,
+                        agent: spec.botId,
+                        text,
+                        model,
+                      }),
                     record: (_en, zh) =>
                       event(thread.id, 'worker-progress', {
                         workerId,

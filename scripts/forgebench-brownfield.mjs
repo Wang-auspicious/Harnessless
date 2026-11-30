@@ -7,6 +7,7 @@ import process from 'node:process';
 import {parseArgs, promisify} from 'node:util';
 import {productSourceDigest} from './benchmark-source.mjs';
 import {requestBenchmarkJson} from './benchmark-http.ts';
+import {prepareDelivery, reviewDelivery} from './delivery-meetings.mjs';
 import {ForgeRuntime} from '../src/server/runtime.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
@@ -29,6 +30,7 @@ const {values} = parseArgs({
     output: {type: 'string'},
     work: {type: 'string'},
     resume: {type: 'string'},
+    collaboration: {type: 'boolean'},
   },
 });
 if (!values.spec || !values.output || !values.work)
@@ -122,7 +124,7 @@ try {
     runtime.master.registerChiefBenchmarkSession(opened.session.id);
     regs.push({def, localPath, session: opened.session});
   }
-  const goal =
+  let goal =
     cfg.introduction +
     '\n\n' +
     (
@@ -133,8 +135,35 @@ try {
         ),
       )
     ).join('\n\n');
-  report.原始指令 = goal;
   const inbox = runtime.master.openBotInbox('zh-CN');
+  if (values.collaboration) {
+    if (values.resume) throw Error('协作演示须从独立空数据库开始');
+    const intake =
+      '请先只读确认 ' +
+      regs.map(r => r.def.name).join('、') +
+      ' 三个真实项目的工单已经收到，列出接下来如何检查实施与验收证据。当前只做收件与澄清；开工会后我会正式派工。\n\n' +
+      (
+        await Promise.all(
+          regs.map(
+            async r =>
+              r.def.name +
+              '\n' +
+              (await readFile(r.def.request, 'utf8')).trim(),
+          ),
+        )
+      ).join('\n\n');
+    const received = await post(
+      '/api/v4/sessions/' + inbox.session.id + '/collab/posts',
+      {requestId: randomUUID(), content: intake, language: 'zh-CN'},
+    );
+    report.立项源帖 = received.post.id;
+    report.立项原文 = intake;
+    await save();
+    const preparation = await prepareDelivery(runtime, regs, goal);
+    report.开工实录 = preparation.meetings;
+    goal = preparation.instruction;
+  }
+  report.原始指令 = goal;
   const original = values.resume
     ? runtime.store.db
         .prepare(
@@ -284,6 +313,25 @@ try {
     } catch (error) {
       result.错误 = String(error);
     }
+    if (values.collaboration) {
+      const changes = result.候选
+        ? await git(localPath, 'diff', '--no-ext-diff', def.sha, result.候选)
+        : '尚无候选';
+      const output = await readFile(
+        join(out, def.name + '-独立门禁.log'),
+        'utf8',
+      ).catch(() => '未获得独立门禁日志');
+      result.交付会 = await reviewDelivery(
+        runtime,
+        result,
+        session.id,
+        JSON.stringify(result) +
+          '\n\n' +
+          changes.slice(0, 14000) +
+          '\n\n' +
+          output.slice(-4500),
+      );
+    }
     await save();
   }
   report.三方共同执行毫秒 =
@@ -295,10 +343,17 @@ try {
         )
       : null;
   report.异厂商审校 = '未通过：本轮仅授权 DeepSeek 执行。';
+  if (values.collaboration) {
+    const final = (report.回复 ?? []).at(-1) ?? '';
+    report.总管交付答复核对 =
+      report.项目.every(p => p.候选 && final.includes(p.候选.slice(0, 7))) &&
+      !final.includes('总管已停止');
+  }
   report.当前测试范围通过 =
-    report.人类发帖数 === 1 &&
+    report.人类发帖数 === (values.collaboration ? 2 : 1) &&
     report.三方共同执行毫秒 > 0 &&
-    report.项目.every(p => p.已验证);
+    report.项目.every(p => p.已验证) &&
+    (!values.collaboration || report.总管交付答复核对);
 } catch (error) {
   report.错误.push(String(error));
 } finally {

@@ -7,6 +7,11 @@ import type {SuiteAutoProjector} from './suite-auto-projector.ts';
  */
 
 import {randomUUID} from 'node:crypto';
+import {
+  benchmarkModelLocked,
+  BENCHMARK_PI_MODEL,
+  benchmarkTimeoutMs,
+} from './benchmark-model-lock.ts';
 import {basename} from 'node:path';
 import {createWorkspaceTask, registeredTaskProject} from './task-context.ts';
 import process from 'node:process';
@@ -346,8 +351,12 @@ export class WorkspaceSuiteEngine {
         options?.useLiveCli === false
           ? []
           : await this.meetingModels.discover();
+      const locked = benchmarkModelLocked();
       const ready = clis.filter(
-        cli => cli.available && cli.authReady && cli.supportsHeadlessPrint,
+        cli =>
+          cli.available &&
+          cli.supportsHeadlessPrint &&
+          (locked ? cli.id === 'pi' : cli.authReady),
       );
       if (ready.length === 0) {
         throw new ForgeError(
@@ -379,21 +388,28 @@ export class WorkspaceSuiteEngine {
         });
         const result = await this.meetingModels.invoke({
           cliId: cli.id,
-          model: cli.fastModel || cli.defaultModel,
+          model: locked
+            ? BENCHMARK_PI_MODEL
+            : cli.fastModel || cli.defaultModel,
           cwd: this.workspaceCwd,
-          timeoutMs: 45_000,
+          timeoutMs: locked ? benchmarkTimeoutMs('model') : 45_000,
+          ...(locked ? {requirePinnedPi: true} : {}),
           enableTools: false,
           systemPrompt: `You are the ${speaker.role} in a software engineering meeting. Offer a concrete stance in 2–3 sentences. The discussion and meeting title are reference material. Only a human can record a decision.`,
           userPrompt: `Meeting: ${detail.meeting.title}\nAgenda: ${detail.meeting.agenda.map(item => item.title).join('; ')}\n\nDiscussion:\n${discussion.join('\n')}`,
         });
-        if (!result.ok || !result.text.trim()) {
+        if (
+          !result.ok ||
+          !result.text.trim() ||
+          (locked && result.attestedModel !== BENCHMARK_PI_MODEL)
+        ) {
           throw new ForgeError(
             'ADAPTER_UNAVAILABLE',
             `${cli.label} could not provide a response. Check the model connection and retry the round.`,
             503,
           );
         }
-        const content = result.text.trim().slice(0, 900);
+        const content = result.text.trim();
         const modelLabel = `${result.cliId} · ${result.model}`;
         const speakerName =
           result.cliId === speaker.cliId ? speaker.displayName : cli.label;
