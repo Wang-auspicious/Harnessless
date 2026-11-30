@@ -1,0 +1,36 @@
+{
+  "发行环境": {
+    "packaged": true,
+    "electron": "44.11.1",
+    "node": "24.22.2"
+  },
+  "原项目盘": "D:",
+  "测试应用数据盘": "C:",
+  "进程级路由回执": [
+    {
+      "route": "rest",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    },
+    {
+      "route": "rest",
+      "actualModels": [],
+      "outcome": "blocked",
+      "durationMs": 0
+    }
+  ],
+  "原工单": "sw-ac35a5f2",
+  "重验工单": "sw-8a6e6b87",
+  "从失败记录准备重验": true,
+  "在输入框确认发送": true,
+  "新增线程数": 1,
+  "耗时秒": 83.94,
+  "真实候选": "9ce96dd2093001284cd95c82c6da3a7f02dd79e2",
+  "Git树": "74b188df7c1b37dee6a1060a5236384c2606c3a6",
+  "与独立80项通过的提案同树": true,
+  "原始文本逐字节相同": true,
+  "原验收命令": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
+  "用户原仓仍为干净基线": true,
+  "桌面退出码": 0
+}

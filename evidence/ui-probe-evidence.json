@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-11-26T14:33:55.688Z",
-  "chromePath": "C:\\Users\\zjz65\\AppData\\Local\\ms-playwright\\chromium-1228\\chrome-win64\\chrome.exe",
+  "generatedAt": "2026-11-30T00:13:42.522Z",
+  "chromePath": "chrome.exe",
   "gates": {
     "G7_runtimePurity": {
       "pageErrorsCount": 0,
@@ -12,7 +12,7 @@
       "demoFeedRows": 9,
       "demoMarkdownBlocks": 9,
       "googleDocsVerified": true,
-      "zeroCjkAuditedViews": 19
+      "zeroCjkAuditedViews": 25
     },
     "interactiveChecks": {
       "languageRoundTrip": "ok",
@@ -27,6 +27,48 @@
         "feed": 9,
         "md": 9,
         "postCards": 0
+      },
+      "independentPageWidths": {
+        "viewport": [
+          900,
+          650
+        ],
+        "chat": {
+          "available": 644,
+          "center": 328,
+          "inspector": true
+        },
+        "pages": [
+          {
+            "page": "dashboard",
+            "available": 644,
+            "center": 636,
+            "inspector": false
+          },
+          {
+            "page": "inbox",
+            "available": 644,
+            "center": 636,
+            "inspector": false
+          },
+          {
+            "page": "meetings",
+            "available": 644,
+            "center": 636,
+            "inspector": false
+          },
+          {
+            "page": "tasks",
+            "available": 644,
+            "center": 636,
+            "inspector": false
+          }
+        ],
+        "restored": {
+          "available": 644,
+          "center": 328,
+          "inspector": true
+        }
       },
       "googleDocsVerified": true,
       "zeroCjkAudit": [
@@ -63,23 +105,47 @@
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-projects",
+          "view": "nav-dashboard",
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-orchestrator",
+          "view": "nav-inbox",
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-artifacts",
+          "view": "nav-messages",
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-triage",
+          "view": "nav-meetings",
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-customize",
+          "view": "nav-tasks",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-notes",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-whiteboards",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-documents",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-workflows",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-memory",
+          "cjkOrOverleafLeaks": 0
+        },
+        {
+          "view": "nav-library",
           "cjkOrOverleafLeaks": 0
         },
         {
@@ -130,7 +196,7 @@
         "rect": {
           "x": 8,
           "y": 832,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -139,8 +205,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 941.4375,
-          "y": 493.5,
+          "x": 935.734375,
+          "y": 497,
           "w": 174,
           "h": 28
         }
@@ -150,10 +216,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 572.21875,
-          "y": 409.5,
-          "w": 116.609375,
-          "h": 24
+          "x": 579.90625,
+          "y": 405,
+          "w": 122,
+          "h": 32
         }
       },
       "postCardCount": 0,
@@ -173,7 +239,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -198,7 +264,7 @@
         "rect": {
           "x": 8,
           "y": 832,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -207,8 +273,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 941.4375,
-          "y": 493.5,
+          "x": 935.734375,
+          "y": 497,
           "w": 174,
           "h": 28
         }
@@ -218,10 +284,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 572.21875,
-          "y": 409.5,
-          "w": 116.609375,
-          "h": 24
+          "x": 579.90625,
+          "y": 405,
+          "w": 122,
+          "h": 32
         }
       },
       "postCardCount": 0,
@@ -241,7 +307,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -266,7 +332,7 @@
         "rect": {
           "x": 8,
           "y": 652,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -275,8 +341,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 861.4375,
-          "y": 403.5,
+          "x": 855.734375,
+          "y": 407,
           "w": 174,
           "h": 28
         }
@@ -286,10 +352,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 492.21875,
-          "y": 319.5,
-          "w": 116.609375,
-          "h": 24
+          "x": 499.90625,
+          "y": 315,
+          "w": 122,
+          "h": 32
         }
       },
       "postCardCount": 0,
@@ -309,7 +375,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -334,7 +400,7 @@
         "rect": {
           "x": 8,
           "y": 652,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -343,8 +409,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 861.4375,
-          "y": 403.5,
+          "x": 855.734375,
+          "y": 407,
           "w": 174,
           "h": 28
         }
@@ -354,10 +420,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 492.21875,
-          "y": 319.5,
-          "w": 116.609375,
-          "h": 24
+          "x": 499.90625,
+          "y": 315,
+          "w": 122,
+          "h": 32
         }
       },
       "postCardCount": 0,
@@ -377,7 +443,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -402,7 +468,7 @@
         "rect": {
           "x": 8,
           "y": 832,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -411,7 +477,7 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 580.4375,
+          "x": 574.734375,
           "y": 827,
           "w": 174,
           "h": 28
@@ -425,7 +491,7 @@
       "postCardCount": 0,
       "feedRowCount": 11,
       "markdownCount": 11,
-      "svgCount": 6,
+      "svgCount": 2,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -439,7 +505,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -464,7 +530,7 @@
         "rect": {
           "x": 8,
           "y": 832,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -473,7 +539,7 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 580.4375,
+          "x": 574.734375,
           "y": 827,
           "w": 174,
           "h": 28
@@ -487,7 +553,7 @@
       "postCardCount": 0,
       "feedRowCount": 11,
       "markdownCount": 11,
-      "svgCount": 6,
+      "svgCount": 2,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -501,7 +567,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -526,7 +592,7 @@
         "rect": {
           "x": 8,
           "y": 652,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -535,7 +601,7 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 420.4375,
+          "x": 455.140625,
           "y": 647,
           "w": 174,
           "h": 28
@@ -549,7 +615,7 @@
       "postCardCount": 0,
       "feedRowCount": 11,
       "markdownCount": 11,
-      "svgCount": 6,
+      "svgCount": 2,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -563,7 +629,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }
@@ -588,7 +654,7 @@
         "rect": {
           "x": 8,
           "y": 652,
-          "w": 210,
+          "w": 209,
           "h": 36
         }
       },
@@ -597,7 +663,7 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 420.4375,
+          "x": 455.140625,
           "y": 647,
           "w": 174,
           "h": 28
@@ -611,7 +677,7 @@
       "postCardCount": 0,
       "feedRowCount": 11,
       "markdownCount": 11,
-      "svgCount": 6,
+      "svgCount": 2,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -625,7 +691,7 @@
         "pairs": []
       },
       "sidebarNavOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       }

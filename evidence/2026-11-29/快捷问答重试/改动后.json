@@ -1,0 +1,73 @@
+{
+  "checks": [
+    {
+      "firstResponseDiscarded": {
+        "http": 201,
+        "posts": 2,
+        "calls": 1
+      },
+      "originalSource": "发布验收"
+    },
+    {
+      "freshWindowHasNoDraft": true,
+      "reloadRestoredDraft": true
+    },
+    {
+      "afterRetry": {
+        "calls": 1,
+        "humanPosts": 1
+      }
+    },
+    {
+      "intentionalResendCalls": 2
+    },
+    {
+      "typingDuringLossPreserved": true,
+      "newTextCalls": 1,
+      "switchedSourceCalls": 1,
+      "otherSourceDraftIsolated": true
+    },
+    {
+      "secondWindowIntentionalSendCalls": 1
+    },
+    {
+      "reportedModelFailureCanRetry": true,
+      "distinctCompletedRequests": 8
+    }
+  ],
+  "invocations": [
+    {
+      "source": "task-34b811c7",
+      "text": "这条记录需要检查什么？"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "这条记录需要检查什么？"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "请说明当前状态。"
+    },
+    {
+      "source": "task-4f08a830",
+      "text": "这条记录需要检查什么？"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "只列验收范围。"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "这条记录需要检查什么？"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "请确认复核步骤。"
+    },
+    {
+      "source": "task-34b811c7",
+      "text": "请确认复核步骤。"
+    }
+  ],
+  "posts": 16
+}

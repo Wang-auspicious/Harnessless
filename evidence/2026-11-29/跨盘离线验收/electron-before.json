@@ -1,0 +1,20 @@
+{
+  "packaged": true,
+  "electronVersion": "44.11.1",
+  "results": [
+    {
+      "executable": "npm",
+      "launcherKind": "cmd",
+      "exitCode": 0,
+      "stdout": "11.8.0",
+      "timedOut": false
+    },
+    {
+      "executable": "pnpm",
+      "launcherKind": "cmd",
+      "exitCode": 47,
+      "stdout": "",
+      "timedOut": false
+    }
+  ]
+}
