@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "reason": "",
+  "measured": {
+    "结果": "通过",
+    "节点数": 11,
+    "边数": 10
+  },
+  "pageErrors": [],
+  "outboundBlocked": 0,
+  "viewport": [
+    1440,
+    900
+  ]
+}

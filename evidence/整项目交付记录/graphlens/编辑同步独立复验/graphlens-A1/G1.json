@@ -1,0 +1,21 @@
+{
+  "target": "graphlens",
+  "arm": "A1",
+  "commit": "9412ce96559029ddcdfb4b0d353ba061f7361707",
+  "tree": "3c6c228e1165ce69f532a8b268d5d4e9d14164ec",
+  "metric": "G1",
+  "value": 1,
+  "exitCode": 0,
+  "command": [
+    "python",
+    "scripts/forgebench-arm/controller/verify-build.py",
+    "--guest-home",
+    ".isolated/a0-independent-wsl",
+    "--campaign",
+    "evidence/整项目交付记录/graphlens/编辑同步续修/campaign.json",
+    "--output",
+    "evidence/整项目交付记录/graphlens/编辑同步独立复验"
+  ],
+  "log": "G1.log",
+  "logSha256": "1589e9b25176da7a403cbea51d54e58fc673303ebf7845ae5530ab62fc1f3e92"
+}

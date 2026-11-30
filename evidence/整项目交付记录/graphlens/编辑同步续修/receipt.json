@@ -1,0 +1,10 @@
+{
+  "arm": "A1",
+  "target": "graphlens",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "commit": "9412ce96559029ddcdfb4b0d353ba061f7361707",
+  "tree": "3c6c228e1165ce69f532a8b268d5d4e9d14164ec",
+  "sources": {
+    "graphlens-A1.bundle": "30a1eabab4e267a1c1bb7c6b8ff4d2abb8e4476d6389538cc45996852d0f1b6d"
+  }
+}

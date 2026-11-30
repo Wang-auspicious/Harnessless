@@ -1,0 +1,14 @@
+{
+  "基线": "36be69422dc2038fd50fc158eb28687c77600197",
+  "候选": "bc71e8f43d8b476e06d8d97becd8563c51a07b16",
+  "构建步骤": [
+    "tsc -b",
+    "vite build",
+    "go build -mod=readonly -o shortmark.exe ."
+  ],
+  "源码在构建后未改写": true,
+  "Go": "go version go1.27.0 windows/amd64",
+  "Node": "v24.13.1",
+  "前端依赖": "typescript@5.9.3, vite@8.3.8, react@19.3.1, react-dom@19.3.1",
+  "二进制SHA256": "cab67014029b1d410a2acff7444a07443e7532e622ba6ce6f10ccef28464baa6"
+}

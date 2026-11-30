@@ -1,0 +1,14 @@
+{
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "jobs": [
+    {
+      "target": "graphlens",
+      "arm": "A1",
+      "receipt": "../编辑同步续修/receipt.json",
+      "browser": true,
+      "extraReceipts": [
+        "graphlens-A1/receipt.json"
+      ]
+    }
+  ]
+}

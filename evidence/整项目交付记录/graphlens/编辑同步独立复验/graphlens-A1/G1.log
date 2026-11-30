@@ -1,0 +1,33 @@
+{
+  "平台": "离线 WSL2 Linux amd64",
+  "模块缺失": [],
+  "检查": [
+    {
+      "目录": ".",
+      "命令": [
+        "/node_modules/.bin/tsc",
+        "--noEmit",
+        "--strict",
+        "--noUncheckedIndexedAccess"
+      ],
+      "退出码": 0,
+      "日志": "命令-1.log",
+      "SHA256": "b280c454d6f559e56eb3f5ed39f3ba084b8d1744a3ff7fe016b21ff86dea1aca"
+    }
+  ],
+  "构建准备": [
+    {
+      "目录": ".",
+      "命令": [
+        "pnpm",
+        "run",
+        "build"
+      ],
+      "退出码": 0,
+      "日志": "命令-2.log",
+      "SHA256": "1d50b68392cb56b4437ef809ea4dd7a015eca8e663a57d6b15d339420aeee31b"
+    }
+  ],
+  "候选树": "3c6c228e1165ce69f532a8b268d5d4e9d14164ec",
+  "候选": "9412ce96559029ddcdfb4b0d353ba061f7361707"
+}
