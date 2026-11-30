@@ -58,8 +58,17 @@ function convert(nodes: Shape[], edges: Link[]) {
     const a = map.get(e.source),
       b = map.get(e.target);
     if (!a || !b) continue;
-    const x = a.x + a.width / 2,
-      y = a.y + a.height;
+    const dx = b.x + b.width / 2 - a.x - a.width / 2;
+    const dy = b.y + b.height / 2 - a.y - a.height / 2;
+    const horizontal = Math.abs(dx) > Math.abs(dy);
+    const x =
+      a.x + a.width / 2 + (horizontal ? (Math.sign(dx) * a.width) / 2 : 0);
+    const y =
+      a.y + a.height / 2 + (horizontal ? 0 : (Math.sign(dy) * a.height) / 2);
+    const endX =
+      b.x + b.width / 2 - (horizontal ? (Math.sign(dx) * b.width) / 2 : 0);
+    const endY =
+      b.y + b.height / 2 - (horizontal ? 0 : (Math.sign(dy) * b.height) / 2);
     shapes.push({
       id: e.id,
       type: 'arrow',
@@ -67,7 +76,7 @@ function convert(nodes: Shape[], edges: Link[]) {
       y,
       points: [
         [0, 0],
-        [b.x + b.width / 2 - x, b.y - y],
+        [endX - x, endY - y],
       ],
       start: {id: a.id},
       end: {id: b.id},
@@ -377,7 +386,7 @@ export default function FrameworkCanvas({
         excalidrawAPI={setApi}
         theme={theme}
         langCode={language === 'en' ? 'en' : 'zh-CN'}
-        viewModeEnabled={!!graph || unreadable}
+        viewModeEnabled={!!graph || !onSave || unreadable}
         zenModeEnabled={graph ? true : undefined}
         gridModeEnabled={false}
         handleKeyboardGlobally={false}

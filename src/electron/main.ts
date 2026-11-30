@@ -416,7 +416,9 @@ async function bootstrapDesktop(): Promise<void> {
 
   const smokeHash = isSmoke
     ? (process.env['FORGEOPS_SMOKE_HASH'] ?? '').trim().replace(/^#/, '')
-    : '';
+    : process.argv.includes('--delivery')
+      ? 'delivery'
+      : '';
   const pageLoaded = devUrl
     ? mainWindow.loadURL(smokeHash ? `${devUrl}#${smokeHash}` : devUrl)
     : mainWindow.loadFile(htmlPath, smokeHash ? {hash: smokeHash} : undefined);

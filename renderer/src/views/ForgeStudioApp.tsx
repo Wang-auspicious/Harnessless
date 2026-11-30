@@ -905,13 +905,18 @@ export function ForgeStudioApp({
       return;
     }
     const hash = window.location.hash;
-    if (!hash.startsWith('#smoke-')) {
+    if (hash !== '#delivery' && !hash.startsWith('#smoke-')) {
       return;
     }
     smokeHandledRef.current = true;
-    setPreferredMode('team');
+    if (hash !== '#delivery') setPreferredMode('team');
 
-    if (hash === '#smoke-home') {
+    if (hash === '#delivery') {
+      setActiveNav('chat');
+      setInspectorOpen(true);
+      setActiveTab('delivery');
+      setRightWidthPx(640);
+    } else if (hash === '#smoke-home') {
       setActiveNav('chat');
       setActiveSessionId(null);
       setDetail(null);
@@ -2657,6 +2662,7 @@ export function ForgeStudioApp({
       />
 
       <StudioSidebar
+        onOpenDelivery={() => openInspectorTab('delivery')}
         mode={detail?.session.mode ?? preferredMode}
         onChangeMode={m => void handleModeChange(m)}
         activeNav={activeNav}
@@ -2789,7 +2795,17 @@ export function ForgeStudioApp({
           )}
         </Suspense>
         <Suspense fallback={null}>
-          {activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
+          {inspectorVisible && activeTab === 'delivery' ? (
+            <section className="delivery-chat-container">
+              <div className="delivery-chat-heading">
+                <strong>交付对话</strong>
+                <button type="button" onClick={() => setInspectorOpen(false)}>
+                  返回当前聊天
+                </button>
+              </div>
+              <div id="delivery-conversation" />
+            </section>
+          ) : activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
             'chat' ? (
             <MasterChatPane
               draftBuffer={currentDraftBuffer}

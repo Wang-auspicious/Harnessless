@@ -127,6 +127,7 @@ export interface StudioSidebarProps {
   readonly busy: boolean;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
   readonly onOpenSearch?: () => void;
+  readonly onOpenDelivery?: () => void;
   readonly onLoadDemo?: () => Promise<void>;
 }
 
@@ -163,6 +164,7 @@ export function StudioSidebar({
   busy,
   superagentOverview,
   onOpenSearch,
+  onOpenDelivery,
   onLoadDemo,
 }: StudioSidebarProps): ReactElement {
   const [viewsExpanded, setViewsExpanded] = useState(true);
@@ -404,6 +406,15 @@ export function StudioSidebar({
           >
             <CdsIcon name="Sparkle" size="small" />
             <span>{t(language, '工程 Bot', 'Engineering Bot')}</span>
+          </button>
+          <button
+            type="button"
+            className="cds-side-btn"
+            data-testid="sidebar-delivery-history"
+            onClick={onOpenDelivery}
+          >
+            <CdsIcon name="Tasks" size="small" />
+            <span>{t(language, '交付现场', 'Delivery history')}</span>
           </button>
 
           <button

@@ -1,4 +1,8 @@
 import {handleBotWorkspaceRoute} from './bot-workspace-routes.ts';
+import {
+  listDeliveryArchives,
+  readDeliveryArchive,
+} from './delivery-archives.ts';
 /**
  * HTTP route handlers for `/api/v4/*` (SDLC-Studio v4 Master Agent Orchestration).
  */
@@ -253,6 +257,29 @@ export async function handleV4Route(
   }
 
   const method = req.method ?? 'GET';
+  if (method === 'GET' && path === '/api/v4/delivery-archives') {
+    helpers.sendJson(res, 200, {
+      archives: [
+        ...(await listDeliveryArchives(master.deliveryArchiveRoot)),
+        ...master.listLiveDeliveries(),
+      ],
+    });
+    return true;
+  }
+  const archiveMatch = /^\/api\/v4\/delivery-archives\/([a-z0-9-]+)$/.exec(
+    path,
+  );
+  if (method === 'GET' && archiveMatch) {
+    helpers.sendJson(res, 200, {
+      record: archiveMatch[1]!.startsWith('live-')
+        ? master.readLiveDelivery(archiveMatch[1]!.slice(5))
+        : await readDeliveryArchive(
+            master.deliveryArchiveRoot,
+            archiveMatch[1]!,
+          ),
+    });
+    return true;
+  }
 
   if (method === 'GET' && path === '/api/v4/bootstrap') {
     const payload = await master.getBootstrap();

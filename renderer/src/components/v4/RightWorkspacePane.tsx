@@ -34,6 +34,7 @@ const BoardSpecTab = lazy(() =>
 const CollabDocPane = lazy(() =>
   import('./CollabDocPane.tsx').then(m => ({default: m.CollabDocPane})),
 );
+const DeliveryHistoryPane = lazy(() => import('./DeliveryHistoryPane.tsx'));
 
 export interface RightWorkspacePaneProps {
   readonly isOpen: boolean;
@@ -254,17 +255,19 @@ export function RightWorkspacePane({
 
   const isContextualView = !tabs.some(tb => tb.id === activeTab);
   const contextualTitle =
-    activeTab === 'thread'
-      ? t(language, '线程讨论', 'Thread')
-      : activeTab === 'profile'
-        ? t(language, '成员资料', 'Member Profile')
-        : activeTab === 'preview'
-          ? t(language, '媒体预览', 'Preview')
-          : activeTab === 'tasks'
-            ? t(language, '任务拆解', 'Tasks')
-            : activeTab === 'verify'
-              ? t(language, '验证与交付', 'Verify & Deliver')
-              : t(language, '运行详情', 'Inspector');
+    activeTab === 'delivery'
+      ? t(language, '工程交付现场', 'Delivery history')
+      : activeTab === 'thread'
+        ? t(language, '线程讨论', 'Thread')
+        : activeTab === 'profile'
+          ? t(language, '成员资料', 'Member Profile')
+          : activeTab === 'preview'
+            ? t(language, '媒体预览', 'Preview')
+            : activeTab === 'tasks'
+              ? t(language, '任务拆解', 'Tasks')
+              : activeTab === 'verify'
+                ? t(language, '验证与交付', 'Verify & Deliver')
+                : t(language, '运行详情', 'Inspector');
 
   const activeMember =
     activeTab === 'profile'
@@ -368,6 +371,7 @@ export function RightWorkspacePane({
 
       <section className="mp-inspector-panel">
         <Suspense fallback={null}>
+          {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
           {activeTab === 'doc' ? (
             detail ? (
               <CollabDocPane

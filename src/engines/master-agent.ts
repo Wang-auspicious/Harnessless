@@ -463,7 +463,14 @@ function buildDefaultBoardAndSpec(
   return {board, specIR};
 }
 
+import {listLiveDeliveries, readLiveDelivery} from './delivery-history.ts';
 export class MasterAgentEngine {
+  listLiveDeliveries() {
+    return listLiveDeliveries(this.store);
+  }
+  readLiveDelivery(source: string) {
+    return readLiveDelivery(this.store, source);
+  }
   private readonly store: ForgeStore;
   private readonly startingProjects = new Map<
     string,
@@ -485,6 +492,7 @@ export class MasterAgentEngine {
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
   readonly botWorkspaces: BotWorkspaceStore;
+  readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
   get chiefBenchmarkRepoIds(): ReadonlySet<string> {
     return this.authorizedBenchmarkRepos;
@@ -587,6 +595,7 @@ export class MasterAgentEngine {
     this.adapters = options.adapters;
     this.worktreesRoot = options.worktreesRoot;
     this.dataDir = options.dataDir;
+    this.deliveryArchiveRoot = join(this.dataDir, 'deliveries');
     this.botWorkspaces = new BotWorkspaceStore(this.dataDir);
     this.chiefTools = createChiefTools({
       master: this,
