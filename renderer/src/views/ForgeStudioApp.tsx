@@ -10,7 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
-import {v4Api} from '../api/v4-client.ts';
+import {v4Api, V4ApiError} from '../api/v4-client.ts';
 import {
   isQuickChatPage,
   isQuickChatRecordPage,
@@ -1833,12 +1833,25 @@ export function ForgeStudioApp({
         channelId: resolvedChannelId,
       };
       chatDrafts.flush();
-      const res = await v4Api.postChannelMessage(sid, {
-        channelId: resolvedChannelId,
-        requestId: input.intent.id,
-        content: input.content,
-        attachments: input.attachments,
-      });
+      const res = await v4Api
+        .postChannelMessage(sid, {
+          channelId: resolvedChannelId,
+          requestId: input.intent.id,
+          content: input.content,
+          attachments: input.attachments,
+        })
+        .catch(error => {
+          if (error instanceof V4ApiError && error.status === 413) {
+            throw new Error(
+              t(
+                language,
+                '附件太大，请移除部分附件或选择较小的文件后重试。',
+                'Attachments are too large. Remove some attachments or choose smaller files, then try again.',
+              ),
+            );
+          }
+          throw error;
+        });
       if (
         applySessionDetail(res.detail) &&
         res.triggeredCommand === 'delegate-edit'

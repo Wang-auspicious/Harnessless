@@ -1,3 +1,7 @@
+import {DesignService} from '../software-design/service.ts';
+import {DesignGenerator} from '../software-design/generator.ts';
+import {DesignReviewService} from '../software-design/reviews.ts';
+import {DesignHandoffService} from '../software-design/handoff.ts';
 import type {ProductGuestBackend} from '../engines/product-guest-backend.ts';
 import {executionBudget} from '../engines/execution-topology-router.ts';
 import {replayCheckpointRetractions} from '../engines/checkpoint-memory.ts';
@@ -38,6 +42,7 @@ import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
 import {GitWorktreeManager, SandboxProcessRunner} from '../sandbox/index.ts';
 import type {ForgeSseEvent} from '../shared/api.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import type {
   CollabFeedItem,
   KernelId,
@@ -323,7 +328,12 @@ export class ForgeRuntime {
       hindsight: this.hindsight,
       hama: this.hama,
     });
+    const designs = new DesignService(this.store, join(this.dataDir, 'design-inputs'));
+    const designReviews = new DesignReviewService(this.store.db, designs);
+    const designGenerator = new DesignGenerator(designs, this.store, this.adapters,
+      id => this.vault.resolveProviderForModel(this.store, id), join(this.dataDir, 'design-generations'));
     this.httpServer = new ForgeHttpServer({
+      softwareDesign: {designs, designReviews, designGenerator, designHandoffs: new DesignHandoffService(this.store, designs)},
       store: this.store,
       vault: this.vault,
       worktrees: this.worktrees,
@@ -456,14 +466,14 @@ export class ForgeRuntime {
       this.rootAbortController.abort('shutdown');
     }
     await this.httpServer.stop();
-    await Promise.race([
+    await waitForCleanup(
       Promise.allSettled([
         this.continuity.abortAll(),
         this.outboxWorker.stop(),
         ...this.activeDaemonPromises,
       ]),
-      new Promise<void>(resolve => setTimeout(resolve, 3_000)),
-    ]);
+      3_000,
+    );
 
     if (this.store.isOpen) {
       this.store.db

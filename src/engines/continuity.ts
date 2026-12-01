@@ -38,6 +38,7 @@ import type {
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
 import type {ForgeSseEvent} from '../shared/api.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
   ChangeRecord,
@@ -173,10 +174,10 @@ export class ContinuityEngine {
     }
     const p = this.activePromises.get(changeId);
     if (p) {
-      await Promise.race([
+      await waitForCleanup(
         p.catch(() => undefined),
-        new Promise<void>(resolve => setTimeout(resolve, 2_000)),
-      ]);
+        2_000,
+      );
     }
   }
 
@@ -190,10 +191,7 @@ export class ContinuityEngine {
       p.catch(() => undefined),
     );
     if (pending.length > 0) {
-      await Promise.race([
-        Promise.allSettled(pending),
-        new Promise<void>(resolve => setTimeout(resolve, 2_500)),
-      ]);
+      await waitForCleanup(Promise.allSettled(pending), 2_500);
     }
   }
 

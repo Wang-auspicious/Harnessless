@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -280,7 +282,10 @@ test('Bot inbox read-only dispatch excludes demo and benchmark registrations and
     });
     await assertEmpty();
     const missing = await register('失效仓库');
-    rmSync(missing.localPath, {recursive: true, force: true});
+    // Moving the repository makes its registered path unavailable immediately,
+    // including on Windows when recursive deletion can still leave it visible.
+    renameSync(missing.localPath, join(root, 'moved-repository'));
+    assert.equal(existsSync(missing.localPath), false, missing.localPath);
     await assertEmpty();
     await register('真实仓库');
     const list = await chat('/projects');

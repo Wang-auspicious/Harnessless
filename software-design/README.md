@@ -12,7 +12,11 @@
 | 查看一个已填写的案例 | [校园活动报名设计评审稿](./campus-design-review.md) | 需求来源、技术决策、接口行为、事务、追踪矩阵和待确认项 |
 | 在编排器中演练拆解 | [校园活动报名 Design Spec](./campus-design-spec.md) | 与评审稿配套的 PM 输入，含模块文件范围、FR、AC 和交付约束 |
 
-## 当前可用方式
+## Harnessless 使用方式
+
+在专家工作台打开 Mission Studio 的「需求工程」页，选择已发布基线和目标仓库。保存输入、选择模型生成 Design Spec，采用生成稿并提交评审。确认后可查看 Spec IR，并交接给 Harnessless 原生任务分解器。回执包含任务会话与计划编号。设计、评审和交接实现位于 [src/software-design](../src/software-design/)，验证入口是 [software-design.verify.ts](../verify/software-design.verify.ts)。
+
+## 原仓库使用记录
 
 清单步骤 1–6 已实现并完成本地集成验收：在需求工程页的已发布基线下点击「生成软件设计」，显式选择目标工程并核对提交后保存输入草案，再选择提供商和模型生成正文。页面显示结构化草案、逐项诊断、评审稿及 PM Markdown 预览，支持反馈重试与导出。将成功生成结果保存为评审修订后，可提交评审、逐项退回、追加修订并确认冻结；确认后可查看结构化 PM 输入并交接现有 PM Agent。服务原子创建工作流及签收关联，成功后打开返回的工作流，重试与重启均可找回原结果。设计及历史决定存入宿主 SQLite；无提交工程先绑定初始提交，demo 基线仅供演练。实现范围、接口、测试与样例见[步骤 1](./verify/step1-verification.md)、[步骤 2](./verify/step2-verification.md)、[步骤 3](./verify/step3-verification.md)、[步骤 4](./verify/step4-verification.md)、[步骤 5](./verify/step5-verification.md)和[最终验收记录](./verify/step6-verification.md)。验收使用本地模型协议夹具和脚本化审批，真实 HAMA / Planner / SQLite 链路全部通过；线上模型质量与下游目标应用执行另行验证。
 

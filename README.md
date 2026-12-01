@@ -69,6 +69,8 @@ npm start
 
 ## Verification | 验证命令
 
+`verify:gates` 需要 PATH 中可运行的 Git 和 Go（1.20 或更高版本）。门禁使用独立进程执行测试文件，并通过 TAP 输出失败位置、断言和堆栈。
+
 ```bash
 # lint + 双 tsconfig typecheck + build + postbuild 几何检查
 npm run verify
