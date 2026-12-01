@@ -7,6 +7,13 @@
  */
 
 import {randomUUID} from 'node:crypto';
+import {lstatSync, readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {
+  planJointTesting,
+  readTestPolicy,
+  TEST_POLICY_PATH,
+} from '../testing/qa-lead.ts';
 import {
   renderUbiquitousLanguageSection,
   selectTermsForRepo,
@@ -145,6 +152,31 @@ export class RequirementClosureEngine {
         });
 
     const nowIso = new Date().toISOString();
+    const policyPath = join(handle.worktreePath, TEST_POLICY_PATH);
+    const policyFile =
+      executionMode === 'live'
+        ? lstatSync(policyPath, {throwIfNoEntry: false})
+        : undefined;
+    if (policyFile && (!policyFile.isFile() || policyFile.size > 65_536)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        `Invalid ${TEST_POLICY_PATH} file.`,
+        400,
+      );
+    }
+    const phases = policyFile
+      ? planJointTesting(
+          synthesized.phases,
+          readTestPolicy(readFileSync(policyPath, 'utf8')),
+        )
+      : synthesized.phases;
+    const compiled = compileTwinGraph(
+      changeId,
+      phases,
+      repo.verifyCommand,
+      team,
+      nowIso,
+    );
     const change = this.store.createChange({
       id: changeId,
       hubId: hub.id,
@@ -169,13 +201,6 @@ export class RequirementClosureEngine {
       maxOvernightHours: input.maxOvernightHours ?? 8,
     });
 
-    const compiled = compileTwinGraph(
-      change.id,
-      synthesized.phases,
-      repo.verifyCommand,
-      team,
-      nowIso,
-    );
     this.store.saveTwinGraph(change.id, compiled.nodes, compiled.edges);
 
     const qualityScore = 0.91;

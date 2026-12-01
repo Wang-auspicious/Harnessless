@@ -45,6 +45,7 @@ interface Preparation<T> {
   readonly timeoutMs: number;
   readonly record: (en: string, zh: string) => void;
   readonly verify: () => Promise<T>;
+  readonly signal?: AbortSignal;
 }
 
 export async function withOfflineNpmPreparation<T>(
@@ -129,6 +130,7 @@ async function preparePackage<T>(
       args,
       cwd: stage,
       timeoutMs,
+      signal: input.signal,
     });
     const outcome = `exit=${installation.exitCode}, timeout=${installation.timedOut}, durationMs=${installation.durationMs}`;
     record(

@@ -113,11 +113,14 @@ function getWindowsPathExts(): string[] {
 export function buildScrubbedEnvironment(
   envAllowlist: readonly string[] = [],
   extraEnv: Readonly<Record<string, string>> = {},
+  inheritEnv?: readonly string[],
 ): Record<string, string> {
   const allowSet = new Set(envAllowlist.map(k => k.toUpperCase()));
+  const inherited = inheritEnv && new Set(inheritEnv.map(k => k.toUpperCase()));
   const env: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(process.env)) {
+    if (inherited && !inherited.has(key.toUpperCase())) continue;
     // A repository's node --test command starts an independent test runner.
     // Inheriting the host runner's IPC marker makes Node silently skip every file.
     if (key.toUpperCase() === 'NODE_TEST_CONTEXT') continue;
@@ -502,6 +505,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
     const env = buildScrubbedEnvironment(
       options.envAllowlist,
       options.extraEnv,
+      options.inheritEnv,
     );
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
@@ -513,6 +517,12 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       let timedOut = false;
       let settled = false;
       let killRequested = false;
+      const keepOutput = (previous: string, next: string) => {
+        const combined = previous + next;
+        return options.maxOutputChars
+          ? combined.slice(-options.maxOutputChars)
+          : combined;
+      };
 
       const child = spawn(spawnFile, spawnArgs, {
         cwd: options.cwd,
@@ -601,7 +611,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       };
 
       child.stdout?.setEncoding('utf8').on('data', (text: string) => {
-        stdout += text;
+        stdout = keepOutput(stdout, text);
         if (options.onStdoutLine || options.onInteractiveStdoutLine) {
           stdoutRemainder += text;
           const lines = stdoutRemainder.split(/\r?\n/);
@@ -613,7 +623,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
       });
 
       child.stderr?.setEncoding('utf8').on('data', (text: string) => {
-        stderr += text;
+        stderr = keepOutput(stderr, text);
         if (options.onStderrLine) {
           stderrRemainder += text;
           const lines = stderrRemainder.split(/\r?\n/);

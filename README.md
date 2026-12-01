@@ -4,6 +4,8 @@
 
 Harnessless 让人只和唯一的主 Agent（工程总管）沟通。需求澄清、任务拆解、多 Agent 会议、协同规格文档、架构白板、隔离工作树编码、独立克隆验收和交付归档，都由后台团队自动编排；对话、会议、工具回执、代码差异、截图和门禁结果在交付现场持续可查。
 
+TestPilot-QA 支持在 Mission/Change 中按任务生成独立测试、执行局部门禁并在交付前回归。可信目标仓库可通过 `.testpilot-qa.json` 配置套件。工程总管的候选验证和独立复验也读取该策略。[配置与运行](./docs/testing/README.md) · [后端接口](./docs/testing/API.md) · [验证记录](./docs/testing/Validation.md)
+
 ## What it is | 产品定位
 
 - **One human entry point** — 人只面对工程总管，不需要手动维护多个线程或调度多个工人。

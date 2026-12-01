@@ -150,6 +150,7 @@ export type GraphNodeStatus =
   | 'waived';
 
 export interface GraphNode {
+  readonly testing?: import('./testing-types.ts').TestingNodePlan;
   readonly id: string;
   readonly changeId: string;
   readonly code: string;

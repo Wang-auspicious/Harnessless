@@ -3,6 +3,7 @@ import type {DatabaseSync} from 'node:sqlite';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {detectTestTamperingInDiff} from '../core/failure-guard.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
+import {TEST_POLICY_PATH} from '../testing/qa-lead.ts';
 import {
   detectProtectedConfigEdits,
   detectSuppressionDirectivesInDiff,
@@ -18,6 +19,9 @@ export function guardCandidatePatch(
     ? files.filter(file => !isFileInsideScope(file, scope))
     : [];
   const findings = [
+    ...files
+      .filter(file => file.toLowerCase() === TEST_POLICY_PATH)
+      .map(file => `Candidate changes the approved QA policy: ${file}`),
     ...outside.map(path => 'File outside authorized scope: ' + path),
     ...detectTestTamperingInDiff(patch).findings,
     ...detectProtectedConfigEdits(patch, role).findings,

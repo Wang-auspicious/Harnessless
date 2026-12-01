@@ -5,6 +5,7 @@ import {selectTermsForRepo} from '../core/ddd.ts';
 import {analyzeBaselineImpact} from '../core/impact-analyzer.ts';
 import {triageMissionIntent} from '../core/policy.ts';
 import {compileBaselineToChangeBlueprints} from '../core/spec-compiler.ts';
+import {publicTestEvidence} from '../testing/summary.ts';
 import {validateCompiledMissionPlan} from '../core/spec-validator.ts';
 import {simulateMissionTrial} from '../core/trial-simulator.ts';
 import type {
@@ -2070,6 +2071,9 @@ export class MissionOrchestrator {
         status: c.status,
       };
     });
+    const testing = changes.flatMap(change =>
+      this.store.listTestExecutions(change.id).map(publicTestEvidence),
+    );
 
     const unsigned = {
       schemaVersion: 1 as const,
@@ -2083,6 +2087,7 @@ export class MissionOrchestrator {
       changes: changeSummaries,
       mergeReadiness: readiness,
       events,
+      ...(testing.length ? {testing} : {}),
     };
 
     return {
@@ -2323,7 +2328,34 @@ export class MissionOrchestrator {
       if (decision.action === 'resume') {
         if (gate.changeId) {
           this.store.updateChange(gate.changeId, {status: 'planned'});
-          for (const n of this.store.listGraphNodes(gate.changeId)) {
+          const nodes = this.store.listGraphNodes(gate.changeId);
+          const blocked = nodes.find(node => node.id === gate.nodeId);
+          const source =
+            blocked?.testing?.role === 'gate' &&
+            /^repair_source\s+\S/.test(decision.feedback)
+              ? nodes.find(
+                  node =>
+                    node.containerNodeId === blocked.containerNodeId &&
+                    node.code === blocked.testing!.developerCode,
+                )
+              : undefined;
+          if (source) {
+            this.store.updateGraphNode(source.id, {
+              status: 'ready',
+              outputSummary: decision.feedback,
+            });
+            this.store.missions.appendEvent(
+              missionId,
+              'testing.source_repair_requested',
+              decision.actor,
+              {
+                category: 'SOURCE_BUG',
+                nodeId: source.id,
+                gateNodeId: blocked!.id,
+              },
+            );
+          }
+          for (const n of nodes) {
             if (n.status === 'failed' || n.status === 'blocked_human') {
               this.store.updateGraphNode(n.id, {
                 status: 'ready',
