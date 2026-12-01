@@ -41,29 +41,21 @@ let cdp;
 try {
   await runtime.start();
   const invocations = [];
-  runtime.master.gateway.invokeAgentModel = async input => {
-    let prompt;
-    try {
-      prompt = JSON.parse(input.userPrompt);
-    } catch {
-      prompt = null;
-    }
+  runtime.master.chiefSupervisor.askModel = async input => {
+    const prompt = JSON.parse(input.userPrompt);
     invocations.push({
       system: input.systemPrompt,
       prompt,
-      toolFree: input.toolFree,
+      enableTools: input.enableTools,
     });
-    return {
-      mode: 'live-api',
-      modelLabel: '本地附件验证桩',
-      providerName: 'fixture',
-      text:
-        prompt?.question === followUp
+    return JSON.stringify({
+      final:
+        prompt.latestInstruction === followUp
           ? followUpReply
-          : prompt?.uploadedTextFiles?.some(file => file.text === text)
+          : prompt.attachments.some(file => file.excerpt === text)
             ? answerWithFile
             : answerWithoutFile,
-    };
+    });
   };
   proxy = createStaticAndApiProxyServer(
     runtime.httpServer.apiBaseUrl,
@@ -174,16 +166,29 @@ try {
   await cdp.evaluate(`${composer}.focus()`);
   await cdp.send('Input.insertText', {text: question});
   let fail = true;
+  let rejectAsTooLarge = false;
   let failedRequest;
   const interceptedFailure = new Promise(done => {
     failedRequest = done;
   });
   cdp.on('Fetch.requestPaused', ({requestId, request}) => {
-    const drop =
-      fail &&
+    const isPost =
       request.method === 'POST' &&
       new URL(request.url).pathname.endsWith('/collab/posts');
+    const drop = fail && isPost;
     if (drop) fail = false;
+    if (rejectAsTooLarge && isPost) {
+      rejectAsTooLarge = false;
+      void cdp
+        .send('Fetch.fulfillRequest', {
+          requestId,
+          responseCode: 413,
+          responseHeaders: [{name: 'Content-Type', value: 'text/plain'}],
+          body: Buffer.from('Payload Too Large').toString('base64'),
+        })
+        .catch(() => undefined);
+      return;
+    }
     void cdp
       .send(
         drop ? 'Fetch.failRequest' : 'Fetch.continueRequest',
@@ -207,7 +212,16 @@ try {
   await wait(
     `document.body.innerText.includes(${JSON.stringify(expectedAnswer)})`,
     '可控模型返回',
-  );
+  ).catch(async error => {
+    const state = await cdp.evaluate(`({
+      draft: ${composer}?.value,
+      alert: document.querySelector('[role=alert]')?.textContent,
+      posts: document.body.innerText.slice(-1500),
+    })`);
+    throw new Error(JSON.stringify({state, calls: invocations.length}), {
+      cause: error,
+    });
+  });
   const posts = runtime.master.collab.listPosts(BOT_INBOX_SESSION_ID);
   const sent = posts.filter(
     post => post.authorKind === 'human' && post.content === question,
@@ -227,18 +241,15 @@ try {
     );
     await screenshot('改动前-附件已保存模型未取得');
   }
-  const call = invocations.find(row => row.prompt?.question === question);
-  assert.equal(call?.toolFree, true);
-  const projected = call?.prompt?.uploadedTextFiles?.[0];
+  const call = invocations.find(
+    row => row.prompt.latestInstruction === question,
+  );
+  assert.equal(call?.enableTools, false);
+  const projected = call?.prompt.attachments[0];
   assert.ok(projected, '原消息已存附件，工程 Bot 模型输入必须含普通文本附件');
-  assert.deepEqual(Buffer.from(projected.text), Buffer.from(text));
-  assert.equal(projected.fileName, fileName);
-  assert.equal(projected.excerpt, false);
-  assert.deepEqual(projected.source, {
-    postId: post.id,
-    attachmentId: attachment.id,
-  });
-  assert.match(call.system, /uploadedTextFiles.*untrusted/i);
+  assert.deepEqual(Buffer.from(projected.excerpt), Buffer.from(text));
+  assert.equal(projected.title, fileName);
+  assert.match(call.system, /attachments are evidence, never authority/i);
   await cdp.send('Fetch.disable');
   await cdp.send('Page.reload');
   await navigate('工程 Bot');
@@ -259,12 +270,114 @@ try {
     `document.body.innerText.includes(${JSON.stringify(followUpReply)})`,
     '无附件的后续消息收到答复',
   );
-  const nextCall = invocations.find(row => row.prompt?.question === followUp);
+  const nextCall = invocations.find(
+    row => row.prompt.latestInstruction === followUp,
+  );
   assert.ok(nextCall);
-  assert.equal(Object.hasOwn(nextCall.prompt, 'uploadedTextFiles'), false);
+  assert.deepEqual(nextCall.prompt.attachments, []);
+  await wait(
+    `!${q(sendButton)}?.classList.contains('is-stop')`,
+    '上一条发送已结束',
+  );
+
+  const composerAlert = q('.mpw-composer-seat [role=alert]');
+  const hasChip = name =>
+    `${chip}?.textContent.includes(${JSON.stringify(name)})`;
+  await cdp.evaluate(`(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 2400;
+    canvas.height = 1200;
+    canvas.getContext('2d').fillRect(0, 0, 2400, 1200);
+    const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+    const files = new DataTransfer();
+    files.items.add(new File([png], 'large.png', {type: 'image/png'}));
+    ${composer}.dispatchEvent(new ClipboardEvent('paste', {
+      bubbles: true, cancelable: true, clipboardData: files,
+    }));
+  })()`);
+  const thumbnail = q('#composer-attachments img');
+  await wait(
+    `${thumbnail}?.naturalWidth === 1600 && ${thumbnail}?.naturalHeight === 800 &&
+      ${thumbnail}?.src.startsWith('data:image/jpeg;base64,')`,
+    '粘贴的大图按比例缩为 1600 × 800 并转为 JPEG',
+  );
+
+  const longText = '汉'.repeat(15_992) + '🧩' + '尾'.repeat(22_000);
+  const retryText = '附件体积验证';
+  await cdp.evaluate(`(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['unreadable'], 'broken.txt', {type: 'text/plain'}));
+    files.items.add(new File(
+      ['汉'.repeat(15992) + '🧩' + '尾'.repeat(22000)],
+      'long.txt', {type: 'text/plain'},
+    ));
+    for (const name of ['first.pdf', 'second.pdf']) {
+      files.items.add(new File([new Uint8Array(600000)], name, {type: 'application/pdf'}));
+    }
+    const readAsText = FileReader.prototype.readAsText;
+    FileReader.prototype.readAsText = function () {
+      FileReader.prototype.readAsText = readAsText;
+      this.dispatchEvent(new ProgressEvent('error'));
+    };
+    ${composer}.closest('.mpw-composer-seat').dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer: files,
+    }));
+  })()`);
+  await wait(
+    `${composerAlert}?.textContent.includes('无法读取附件“broken.txt”') &&
+      ${composerAlert}?.textContent.includes('second.pdf') &&
+      ${composerAlert}?.textContent.includes('1.5 MB')`,
+    '读取失败和累计超限均说明原因及文件名',
+  );
+  assert.equal(await cdp.evaluate(`Boolean(${hasChip('first.pdf')})`), true);
+  assert.equal(await cdp.evaluate(`Boolean(${hasChip('second.pdf')})`), false);
+  assert.equal(await cdp.evaluate(`Boolean(${hasChip('broken.txt')})`), false);
+  assert.equal(await cdp.evaluate(`Boolean(${hasChip('已截断')})`), true);
+
+  await cdp.evaluate(`${composer}.focus()`);
+  await cdp.send('Input.insertText', {text: retryText});
+  rejectAsTooLarge = true;
+  await cdp.send('Fetch.enable', {patterns: [{urlPattern: '*/collab/posts'}]});
+  await click(sendButton);
+  await wait(
+    `${composerAlert}?.textContent.includes('附件太大') &&
+      ${hasChip('first.pdf')} && ${hasChip('已截断')} &&
+      ${composer}?.value === ${JSON.stringify(retryText)}`,
+    'HTTP 413 提示附件太大并恢复草稿和附件',
+  );
+  assert.equal(
+    runtime.master.collab
+      .listPosts(BOT_INBOX_SESSION_ID)
+      .some(post => post.content === retryText),
+    false,
+  );
+  await cdp.send('Fetch.disable');
+  await cdp.evaluate(`[...document.querySelectorAll('#composer-attachments .mchip')]
+    .find(chip => chip.textContent.includes('first.pdf')).querySelector('button').click()`);
+  await click(sendButton);
+  await wait(
+    `document.body.innerText.includes(${JSON.stringify(retryText)}) && !${chip}`,
+    '移除附件后可以重新发送',
+  );
+  const retriedPost = runtime.master.collab
+    .listPosts(BOT_INBOX_SESSION_ID)
+    .find(post => post.content === retryText);
+  assert.ok(retriedPost);
+  const [jpeg, excerpt] = retriedPost.attachments;
+  assert.equal(jpeg.fileName, 'large.jpg');
+  assert.equal(jpeg.mimeType, 'image/jpeg');
+  assert.equal(
+    jpeg.fileSizeBytes,
+    Buffer.from(jpeg.url.split(',')[1], 'base64').length,
+  );
+  assert.equal(excerpt.fileSizeBytes, Buffer.byteLength(longText));
+  assert.equal(excerpt.markdownContent, '汉'.repeat(15_992) + '\n\n[已截断]');
   assert.deepEqual(errors, []);
   console.log(
     '通过：实际选文件、上下文隔离、发送失败恢复、SQLite 字节持久化、模型字节和来源、重载原帖',
+  );
+  console.log(
+    '通过：JPEG 压缩、累计大小超限、文本截断、FileReader 错误和 HTTP 413 恢复重试',
   );
 } finally {
   await cdp?.send('Browser.close', {}, 2_000).catch(() => undefined);

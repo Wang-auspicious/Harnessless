@@ -15,6 +15,10 @@ import {
 import {v4Api} from '../../api/v4-client.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../../src/shared/bot-chat.ts';
 import type {ChannelSendIntent, ChatDrafts} from './chat-drafts.ts';
+import {
+  exceedsAttachmentBudget,
+  readComposerAttachment,
+} from './composer-attachments.ts';
 import type {
   AgentBindingKind,
   AgentPersonaRecord,
@@ -552,6 +556,7 @@ export function MasterChatPane({
   const {
     text: draft,
     attachments: pendingAttachments,
+    readingAttachments,
     previousDrafts,
     intent,
   } = composerDraft;
@@ -1201,80 +1206,70 @@ export function MasterChatPane({
     };
   }, [session, posts, messages, collabDoc]);
 
-  const attachFiles = (fileList: FileList | null): void => {
-    if (!fileList || fileList.length === 0) return;
-    Array.from(fileList).forEach(file => {
-      const isImage = file.type.startsWith('image/');
-      const isVideo = file.type.startsWith('video/');
-      const isText =
-        file.type.startsWith('text/') ||
-        /\.(md|txt|json|ts|tsx|js|jsx|go|py|yaml|yml|toml|csv|css|html)$/i.test(
-          file.name,
-        );
-      const reader = new FileReader();
-      reader.onload = () => {
-        const result = typeof reader.result === 'string' ? reader.result : '';
-        if (!result) return;
-        if (isImage) {
-          setPendingAttachments(prev => [
-            ...prev,
-            {
-              id: `att-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'image',
-              title: file.name,
-              fileName: file.name,
-              mimeType: file.type,
-              fileSizeBytes: file.size,
-              url: result,
-            },
-          ]);
-        } else if (isVideo) {
-          setPendingAttachments(prev => [
-            ...prev,
-            {
-              id: `att-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'video',
-              title: file.name,
-              fileName: file.name,
-              mimeType: file.type,
-              fileSizeBytes: file.size,
-              url: result,
-            },
-          ]);
-        } else {
-          setPendingAttachments(prev => [
-            ...prev,
-            {
-              id: `att-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'file',
-              title: file.name,
-              fileName: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              fileSizeBytes: file.size,
-              markdownContent: isText ? result.slice(0, 16_000) : undefined,
-              url: isText ? undefined : result,
-            },
-          ]);
-        }
-      };
-      if (isText && !isImage && !isVideo) {
-        reader.readAsText(file);
-      } else {
-        reader.readAsDataURL(file);
-      }
-    });
+  const attachmentBudgetError = t(
+    language,
+    '附件总大小不能超过 1.5 MB，请移除部分附件或选择较小的文件。',
+    'Attachments total more than 1.5 MB. Remove some attachments or choose smaller files.',
+  );
+  const showAttachmentBudgetError = (): void => {
+    setComposerDraft(current => ({
+      ...current,
+      sendError: attachmentBudgetError,
+    }));
+  };
+
+  const tryAddAttachment = (attachment: PostAttachment): boolean => {
+    const attachments = [...draftBuffer.read().attachments, attachment];
+    if (exceedsAttachmentBudget(attachments)) return false;
+    setPendingAttachments(attachments);
+    return true;
+  };
+
+  const attachFiles = async (fileList: FileList | null): Promise<void> => {
+    if (!fileList?.length) return;
+    const files = Array.from(fileList);
     setActivePopup(null);
+    setComposerDraft(current => ({
+      ...current,
+      readingAttachments: (current.readingAttachments ?? 0) + 1,
+      sendError: current.readingAttachments ? current.sendError : undefined,
+    }));
+    const errors: string[] = [];
+    const truncatedLabel = t(language, '已截断', 'Truncated');
+    for (const file of files) {
+      try {
+        const attachment = await readComposerAttachment(file, truncatedLabel);
+        if (!attachment || !tryAddAttachment(attachment)) {
+          errors.push(`${file.name} · ${attachmentBudgetError}`);
+        }
+      } catch {
+        errors.push(
+          t(
+            language,
+            `无法读取附件“${file.name}”，请重新选择文件。`,
+            `Could not read attachment “${file.name}”. Select the file again.`,
+          ),
+        );
+      }
+    }
+    setComposerDraft(current => ({
+      ...current,
+      readingAttachments: (current.readingAttachments ?? 1) - 1 || undefined,
+      sendError: errors.length
+        ? [current.sendError, ...errors].filter(Boolean).join('\n')
+        : current.sendError,
+    }));
   };
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    attachFiles(e.target.files);
+    void attachFiles(e.target.files);
     e.target.value = '';
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>): void => {
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       e.preventDefault();
-      attachFiles(e.dataTransfer.files);
+      void attachFiles(e.dataTransfer.files);
     }
   };
 
@@ -1282,7 +1277,7 @@ export function MasterChatPane({
     const items = e.clipboardData?.files;
     if (items && items.length > 0) {
       e.preventDefault();
-      attachFiles(items);
+      void attachFiles(items);
     }
   };
 
@@ -1311,25 +1306,26 @@ export function MasterChatPane({
         return;
       }
     }
-    setPendingAttachments(prev => [
-      ...prev,
-      {
+    if (
+      !tryAddAttachment({
         id: `att-link-${Date.now()}`,
         kind: 'link_preview',
         title: meta.title,
         subtitle: meta.subtitle,
         url: meta.url,
         domain: meta.domain,
-      },
-    ]);
+      })
+    ) {
+      showAttachmentBudgetError();
+      return;
+    }
     setLinkUrlDraft('');
     setLinkInputOpen(false);
   };
 
   const attachDraftMockup = (): void => {
-    setPendingAttachments(prev => [
-      ...prev,
-      {
+    if (
+      !tryAddAttachment({
         id: `att-html-${Date.now()}`,
         kind: 'html_mockup',
         title:
@@ -1337,8 +1333,11 @@ export function MasterChatPane({
           t(language, '交互原型草稿.html', 'interactive-prototype.html'),
         subtitle: t(language, '实时交互 HTML 草稿', 'Interactive HTML mockup'),
         htmlContent: mockupHtmlDraft,
-      },
-    ]);
+      })
+    ) {
+      showAttachmentBudgetError();
+      return;
+    }
     setMockupInputOpen(false);
     setActivePopup(null);
   };
@@ -1353,6 +1352,7 @@ export function MasterChatPane({
         : undefined;
     if (
       busy ||
+      draftBuffer.read().readingAttachments ||
       submittingDrafts.current.has(draftBuffer) ||
       (!trimmed && pendingAttachments.length === 0 && !submitComments)
     ) {
@@ -1444,6 +1444,10 @@ export function MasterChatPane({
 
     const channelId = currentChannel?.id ?? activeChannel;
     if (sendIntent.payload) {
+      if (exceedsAttachmentBudget(sendIntent.payload.attachments ?? [])) {
+        showAttachmentBudgetError();
+        return false;
+      }
       return onPostMessage({
         channelId,
         intent: sendIntent,
@@ -1476,6 +1480,10 @@ export function MasterChatPane({
     }
 
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
+    if (exceedsAttachmentBudget(combinedAttachments)) {
+      showAttachmentBudgetError();
+      return false;
+    }
     sendIntent.payload = {
       content:
         trimmed ||
@@ -1612,6 +1620,33 @@ export function MasterChatPane({
     return out;
   }, [channelTopPosts, language, botWork]);
 
+  const errorBanner = errorText ? (
+    <div
+      style={{
+        width: 'min(748px, calc(100% - 32px))',
+        margin: '10px auto 0',
+        padding: '9px 14px',
+        borderRadius: 12,
+        border: '1px solid var(--cds-hairline-strong)',
+        background: 'var(--cds-surface-2)',
+        color: 'var(--cds-ink)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 10,
+        fontSize: 12.5,
+      }}
+      role="alert"
+    >
+      <span style={{whiteSpace: 'pre-line', overflowWrap: 'anywhere'}}>
+        {errorText}
+      </span>
+      <button type="button" className="cds-btn is-sm" onClick={onDismissError}>
+        {t(language, '关闭', 'Dismiss')}
+      </button>
+    </div>
+  ) : null;
+
   const composerSeat = (
     <div
       className="mpw-composer-seat"
@@ -1624,6 +1659,7 @@ export function MasterChatPane({
       onDrop={handleDrop}
     >
       <div className="mpw-composer-stack">
+        {composerDraft.sendError ? errorBanner : null}
         {composerDraft.recoveryLimited ? (
           <div className="mp-pending-comments-bar" role="status">
             {t(
@@ -1691,7 +1727,7 @@ export function MasterChatPane({
                   type="button"
                   className="sd-btn is-primary"
                   style={{height: 24, fontSize: 11.5}}
-                  disabled={busy}
+                  disabled={busy || Boolean(readingAttachments)}
                   data-testid="composer-apply-comments-btn"
                   onClick={() => void handleSubmit(true)}
                 >
@@ -2183,6 +2219,7 @@ export function MasterChatPane({
                     aria-label={busy ? 'Running' : 'Send'}
                     disabled={
                       busy ||
+                      Boolean(readingAttachments) ||
                       (!draft.trim() &&
                         pendingAttachments.length === 0 &&
                         !(queuedComments.length > 0 && onApplyQueuedComments))
@@ -2224,6 +2261,9 @@ export function MasterChatPane({
                         <CdsIcon name="CodeBlock" size="xs" />
                       )}
                       <small title={att.title}>{att.title}</small>
+                      {att.kind === 'file' && att.subtitle ? (
+                        <span style={{flexShrink: 0}}>{att.subtitle}</span>
+                      ) : null}
                       <button
                         type="button"
                         className="mchip-x"
@@ -3437,34 +3477,7 @@ export function MasterChatPane({
       ) : null}
 
       <div className="mpw-scrollbody">
-        {errorText ? (
-          <div
-            style={{
-              width: 'min(748px, calc(100% - 32px))',
-              margin: '10px auto 0',
-              padding: '9px 14px',
-              borderRadius: 12,
-              border: '1px solid var(--cds-hairline-strong)',
-              background: 'var(--cds-surface-2)',
-              color: 'var(--cds-ink)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              fontSize: 12.5,
-            }}
-            role="alert"
-          >
-            <span>{errorText}</span>
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              onClick={onDismissError}
-            >
-              {t(language, '关闭', 'Dismiss')}
-            </button>
-          </div>
-        ) : null}
+        {composerDraft.sendError ? null : errorBanner}
 
         {!hasContent ? (
           <section
