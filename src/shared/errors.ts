@@ -4,6 +4,7 @@
 
 export type ForgeErrorCode =
   | 'VALIDATION_ERROR'
+  | 'PAYLOAD_TOO_LARGE'
   | 'NOT_FOUND'
   | 'UNAUTHORIZED'
   | 'FORBIDDEN_PATH'

@@ -16,6 +16,10 @@ import {
 import {spliceGhostNode} from '../core/twin-graph.ts';
 import type {IGitWorktreeManager} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {
+  MAX_REQUEST_BODY_BYTES,
+  requestBodyTooLarge,
+} from '../shared/request-limits.ts';
 import type {AttentionItem, GraphNode} from '../shared/types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import {
@@ -435,6 +439,8 @@ export class McpStationServer implements IMcpStationServer {
       rawBody = await this.readBody(req);
     } catch (err) {
       const status = err instanceof ForgeError ? err.status : 400;
+      const tooLarge =
+        err instanceof ForgeError && err.code === 'PAYLOAD_TOO_LARGE';
       const message = err instanceof Error ? err.message : String(err);
       this.sendJson(
         res,
@@ -442,9 +448,13 @@ export class McpStationServer implements IMcpStationServer {
         {
           jsonrpc: '2.0',
           id: null,
-          error: {code: status === 413 ? -32000 : -32700, message},
+          error: {
+            code: tooLarge ? -32000 : -32700,
+            message,
+            data: tooLarge ? {...err.details, code: err.code} : undefined,
+          },
         },
-        status === 413,
+        tooLarge,
       );
       return;
     }
@@ -1008,12 +1018,10 @@ export class McpStationServer implements IMcpStationServer {
           return;
         }
         total += chunk.length;
-        if (total > 2_097_152) {
+        if (total > MAX_REQUEST_BODY_BYTES) {
           settled = true;
           req.pause();
-          rejectPromise(
-            new ForgeError('VALIDATION_ERROR', 'MCP payload > 2MB', 413),
-          );
+          rejectPromise(requestBodyTooLarge());
           return;
         }
         chunks.push(chunk);
