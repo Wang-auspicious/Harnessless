@@ -383,8 +383,19 @@ export function StudioSidebar({
           </button>
         </div>
 
-        {/* Minimal Primary Controls: New + Command Palette + Needs-You (quiet when 0) */}
+        {/* Entry controls stay compact so the workspace list remains the visual anchor. */}
         <div className="cds-sidebar-primary-actions">
+          <button
+            type="button"
+            className="cds-side-btn cds-side-btn-search"
+            data-testid="sidebar-quick-search"
+            onClick={() => onOpenSearch?.()}
+          >
+            <CdsIcon name="Search" size="small" />
+            <span>{t(language, '全局直达', 'Search & jump')}</span>
+            <span className="cds-side-btn-badge">⌘K</span>
+          </button>
+
           <button
             type="button"
             className={`cds-side-btn ${activeNav === 'chat' && !activeSessionId ? 'is-active' : ''}`}
@@ -415,17 +426,6 @@ export function StudioSidebar({
           >
             <CdsIcon name="Tasks" size="small" />
             <span>{t(language, '交付现场', 'Delivery history')}</span>
-          </button>
-
-          <button
-            type="button"
-            className="cds-side-btn"
-            data-testid="sidebar-quick-search"
-            onClick={() => onOpenSearch?.()}
-          >
-            <CdsIcon name="Search" size="small" />
-            <span>{t(language, '全局直达', 'Search & jump')}</span>
-            <span className="cds-side-btn-badge">⌘K</span>
           </button>
 
           {needsYouCount > 0 ? (
@@ -597,7 +597,7 @@ export function StudioSidebar({
             )}
           </div>
 
-          {/* Accordee-Structured SE Workspace Navigation */}
+          {/* Workspace navigation */}
           <div className="cds-side-section">
             <div className="cds-side-section-head">
               <button
@@ -697,7 +697,7 @@ export function StudioSidebar({
             ) : null}
           </div>
 
-          {/* Bottom Config & Extension Rail (Accordee style: App Library / Themes / Settings) */}
+          {/* Bottom configuration and extension rail */}
           <div
             className="cds-side-section"
             style={{

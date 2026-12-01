@@ -117,26 +117,48 @@ export function BotWorkGroup({
       {work.workers.length > 0 && (
         <details>
           <summary>
-            <span>{t(language, 'Bot 分工', 'Bot assignments')}</span>
-            <span>
-              {completed}/{work.workers.length} {t(language, '已完成', 'done')}
+            <span className="cds-bot-work-summary-title">
+              <span className="cds-bot-work-status-dot" aria-hidden="true" />
+              {t(language, '后台协作', 'Background work')}
+            </span>
+            <span className="cds-bot-work-summary-progress">
+              <strong>
+                {completed}/{work.workers.length}
+              </strong>{' '}
+              {t(language, '已完成', 'done')}
+            </span>
+            <span className="cds-bot-work-summary-trail">
+              {t(language, '工程总管 → ', 'Chief → ')}
+              {work.workers.slice(0, 3).map(({thread}, index) => (
+                <span key={thread.threadId}>
+                  {index > 0 ? ' · ' : ''}
+                  {thread.title}
+                </span>
+              ))}
             </span>
             {failed > 0 && (
-              <span>
+              <span className="is-failed">
                 {failed} {t(language, '项失败', 'failed')}
               </span>
             )}
             {waiting > 0 && (
-              <span>
+              <span className="is-waiting">
                 {waiting} {t(language, '项待确认', 'need input')}
               </span>
             )}
           </summary>
           {work.workers.map(({thread, post, attachment}) => (
-            <div className="cds-bot-worker" key={thread.threadId}>
+            <div
+              className="cds-bot-worker"
+              data-status={thread.status}
+              key={thread.threadId}
+            >
               <div className="cds-bot-worker-heading">
-                <strong>{thread.title}</strong>
-                <span>
+                <span className="cds-bot-worker-name">
+                  <span className="cds-bot-worker-dot" aria-hidden="true" />
+                  <strong>{thread.title}</strong>
+                </span>
+                <span className="cds-bot-worker-status">
                   {t(
                     language,
                     statusText[thread.status][0],
@@ -144,16 +166,18 @@ export function BotWorkGroup({
                   )}
                 </span>
               </div>
-              <SwarmThreadCard
-                attachment={attachment}
-                liveThread={thread}
-                replyCount={post.replyCount ?? 0}
-                language={language}
-                busy={busy}
-                onOpenThread={() => onOpen(post.id)}
-                onLaunchNativeTerminal={onLaunchNativeTerminal}
-                onResumeThread={onResumeThread}
-              />
+              <div className="cds-bot-worker-card">
+                <SwarmThreadCard
+                  attachment={attachment}
+                  liveThread={thread}
+                  replyCount={post.replyCount ?? 0}
+                  language={language}
+                  busy={busy}
+                  onOpenThread={() => onOpen(post.id)}
+                  onLaunchNativeTerminal={onLaunchNativeTerminal}
+                  onResumeThread={onResumeThread}
+                />
+              </div>
               {thread.scopedCandidateAvailable && (
                 <BotCandidateReview
                   sessionId={thread.sessionId}
@@ -162,7 +186,7 @@ export function BotWorkGroup({
                 />
               )}
               {thread.status === 'failed' && !!thread.resumePaths?.length && (
-                <>
+                <div className="cds-bot-worker-actions">
                   <button
                     type="button"
                     className="sd-btn"
@@ -195,7 +219,7 @@ export function BotWorkGroup({
                       'Re-run original verification',
                     )}
                   </button>
-                </>
+                </div>
               )}
             </div>
           ))}

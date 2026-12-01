@@ -2798,9 +2798,17 @@ export function ForgeStudioApp({
           {inspectorVisible && activeTab === 'delivery' ? (
             <section className="delivery-chat-container">
               <div className="delivery-chat-heading">
-                <strong>交付对话</strong>
+                <div className="delivery-chat-title">
+                  <span className="delivery-chat-avatar" aria-hidden="true">
+                    总
+                  </span>
+                  <div>
+                    <strong>交付对话</strong>
+                    <span>真实运行归档 · 工程总管</span>
+                  </div>
+                </div>
                 <button type="button" onClick={() => setInspectorOpen(false)}>
-                  返回当前聊天
+                  <span aria-hidden="true">←</span>返回当前聊天
                 </button>
               </div>
               <div id="delivery-conversation" />

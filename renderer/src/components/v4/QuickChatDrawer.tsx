@@ -180,7 +180,9 @@ export function QuickChatDrawer({
         aria-controls={open ? 'suite-quick-chat' : undefined}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <CdsIcon name="Chat" size="xs" />
+        <span className="quick-chat-trigger-icon" aria-hidden="true">
+          <CdsIcon name="Chat" size="xs" />
+        </span>
         {label}
       </button>,
       triggerHost,
@@ -205,7 +207,24 @@ export function QuickChatDrawer({
           }}
         >
           <header className="quick-chat-heading">
-            <strong>{label}</strong>
+            <div className="quick-chat-heading-main">
+              <span className="quick-chat-heading-icon" aria-hidden="true">
+                <CdsIcon name="Chat" size="xs" />
+              </span>
+              <div>
+                <strong>{label}</strong>
+                <span className="quick-chat-heading-subtitle">
+                  {t(
+                    language,
+                    '工程总管 · 当前页面上下文',
+                    'Chief · Current page context',
+                  )}
+                </span>
+              </div>
+            </div>
+            <span className="quick-chat-page-chip" title={sourceTitle}>
+              {sourceTitle}
+            </span>
             <button
               type="button"
               className="cds-quiet-action"
@@ -221,19 +240,31 @@ export function QuickChatDrawer({
                 data-testid="quick-chat-answer"
                 className="quick-chat-exchange"
               >
-                <p className="quick-chat-question">{answer.question}</p>
-                <MpMarkdown text={answer.reply.content} />
+                <p className="quick-chat-question">
+                  <span className="quick-chat-message-label">
+                    {t(language, '你', 'You')}
+                  </span>
+                  {answer.question}
+                </p>
+                <div className="quick-chat-reply">
+                  <span className="quick-chat-message-label">
+                    {t(language, '工程总管', 'Chief')}
+                  </span>
+                  <MpMarkdown text={answer.reply.content} />
+                </div>
                 <a
                   href={answer.reply.href}
                   onClick={() => setOpen(false)}
                   data-testid="quick-chat-source"
+                  className="quick-chat-source"
                 >
                   {answer.reply.title}
                 </a>
               </div>
             )}
             {busy && (
-              <div role="status">
+              <div role="status" className="quick-chat-working">
+                <span className="quick-chat-working-dot" aria-hidden="true" />
                 {t(language, '等待回复…', 'Waiting for reply…')}
               </div>
             )}
@@ -249,7 +280,10 @@ export function QuickChatDrawer({
               className="quick-chat-context"
               data-testid="quick-chat-context"
             >
-              {sourceTitle}
+              <span className="quick-chat-context-label">
+                {t(language, '上下文', 'Context')}
+              </span>
+              <span title={sourceTitle}>{sourceTitle}</span>
             </div>
             <textarea
               ref={input}

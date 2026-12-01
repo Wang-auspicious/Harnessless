@@ -3,6 +3,36 @@ import type {BotCandidateReviewPage} from '../../../../src/shared/swarm-types.ts
 import {V4ApiError, v4Api} from '../../api/v4-client.ts';
 import {t, type StudioLang} from './studioLocale.ts';
 
+const diffLineClass = (line: string): string =>
+  line.startsWith('@@')
+    ? 'is-hunk'
+    : line.startsWith('+++') ||
+        line.startsWith('---') ||
+        line.startsWith('diff ')
+      ? 'is-meta'
+      : line.startsWith('+')
+        ? 'is-add'
+        : line.startsWith('-')
+          ? 'is-del'
+          : '';
+
+function UnifiedDiff({text}: {text: string}): ReactElement {
+  const lines = text.split('\n');
+  return (
+    <pre data-testid="bot-candidate-diff" className="yj-diff-block">
+      {lines.map((line, index) => (
+        <span
+          className={`yj-diff-line ${diffLineClass(line)}`}
+          key={`${index}-${line}`}
+        >
+          {line}
+          {index < lines.length - 1 ? '\n' : ''}
+        </span>
+      ))}
+    </pre>
+  );
+}
+
 export function BotCandidateReview({
   sessionId,
   threadId,
@@ -177,12 +207,7 @@ export function BotCandidateReview({
                 ))}
               </select>
             </label>
-            <pre
-              data-testid="bot-candidate-diff"
-              style={{whiteSpace: 'pre', overflow: 'auto', maxHeight: 420}}
-            >
-              {page.patch}
-            </pre>
+            <UnifiedDiff text={page.patch} />
             {(previous.length > 0 || page.nextOffset !== null) && (
               <div className="sd-toolbar-row">
                 <button

@@ -113,29 +113,101 @@ const names: Record<string, string> = {
   'workers-admitted': '工人已就绪',
 };
 function Text({text}: {text: string}) {
-  return text.length > 1150 ? (
+  const looksLikeStructuredPayload = /^\s*[[{]/.test(text);
+  return text.length > 1150 || looksLikeStructuredPayload ? (
     <>
-      <p>{text.slice(0, 230)}…</p>
-      <details>
+      <div className="delivery-message-preview">
+        {looksLikeStructuredPayload ? (
+          <span className="delivery-payload-chip">结构化上下文</span>
+        ) : (
+          <MpMarkdown text={text.slice(0, 260) + '…'} />
+        )}
+      </div>
+      <details className="yj-fold">
         <summary>展开完整原文（{text.length} 字符）</summary>
         <pre>{text}</pre>
       </details>
     </>
   ) : (
-    <p>{text}</p>
+    <MpMarkdown text={text} />
+  );
+}
+function UnifiedDiffView({text}: {text: string}) {
+  const lines = text.split('\n');
+  return (
+    <pre className="yj-diff-block">
+      {lines.map((line, index) => {
+        const kind = line.startsWith('@@')
+          ? 'is-hunk'
+          : line.startsWith('+++') ||
+              line.startsWith('---') ||
+              line.startsWith('diff ')
+            ? 'is-meta'
+            : line.startsWith('+')
+              ? 'is-add'
+              : line.startsWith('-')
+                ? 'is-del'
+                : '';
+        return (
+          <span className={`yj-diff-line ${kind}`} key={`${index}-${line}`}>
+            {line}
+            {index < lines.length - 1 ? '\n' : ''}
+          </span>
+        );
+      })}
+    </pre>
+  );
+}
+function speakerKind(
+  speaker: string,
+): 'human' | 'chief' | 'architect' | 'reviewer' | 'worker' {
+  const value = speaker.toLowerCase();
+  if (value.includes('human') || value.includes('人') || value.includes('提交'))
+    return 'human';
+  if (value.includes('架构')) return 'architect';
+  if (value.includes('验') || value.includes('review')) return 'reviewer';
+  if (value.includes('工人') || value.includes('worker')) return 'worker';
+  return 'chief';
+}
+function SpeakerAvatar({speaker}: {speaker: string}) {
+  const kind = speakerKind(speaker);
+  const labels = {
+    human: '我',
+    chief: '总',
+    architect: '架',
+    reviewer: '验',
+    worker: '工',
+  };
+  return (
+    <span className={`delivery-avatar is-${kind}`} aria-hidden="true">
+      {labels[kind]}
+    </span>
   );
 }
 function Messages({items}: {items: Message[]}) {
   return (
-    <>
-      {items.map((m, i) => (
-        <article className="delivery-statement" key={m.id + '-' + i}>
-          <b>{m.speaker}</b> <time>{fmt(m.at)}</time>
-          {m.model && <small>{m.model}</small>}
-          <Text text={m.text} />
-        </article>
-      ))}
-    </>
+    <div className="delivery-message-list">
+      {items.map((m, i) => {
+        const kind = speakerKind(m.speaker);
+        return (
+          <article
+            className={`delivery-statement is-${kind}`}
+            data-role={kind}
+            key={m.id + '-' + i}
+          >
+            <SpeakerAvatar speaker={m.speaker} />
+            <div className="delivery-statement-content">
+              <header>
+                <b>{m.speaker}</b>
+                {m.model && <span className="delivery-via">{m.model}</span>}
+                <time>{fmt(m.at)}</time>
+              </header>
+              <Text text={m.text} />
+            </div>
+          </article>
+        );
+      })}
+    </div>
   );
 }
 function ProjectRecord({
@@ -152,9 +224,17 @@ function ProjectRecord({
       <>
         {p.meetings.length === 0 && <p>本次运行没有留下会议记录。</p>}
         {p.meetings.map((m, i) => (
-          <details open={i === p.meetings.length - 1} key={m.id}>
+          <details
+            className="yj-meeting-card"
+            open={i === p.meetings.length - 1}
+            key={m.id}
+          >
             <summary>
-              {m.title} · {m.turns.length} 条发言
+              <span className="delivery-summary-icon" aria-hidden="true">
+                ◎
+              </span>
+              <span>{m.title}</span>
+              <span className="delivery-count-badge">{m.turns.length}</span>
             </summary>
             <Messages items={m.turns} />
           </details>
@@ -165,7 +245,11 @@ function ProjectRecord({
     return (
       <>
         {p.documents.map(d => (
-          <details key={d.id} open={d.kind === 'ai_spec'}>
+          <details
+            className="yj-doc-card"
+            key={d.id}
+            open={d.kind === 'ai_spec'}
+          >
             <summary>{d.title}</summary>
             <small>
               {d.author} · {fmt(d.at)}
@@ -283,10 +367,16 @@ function ProjectRecord({
           {p.evidence.已验证 ? '独立克隆验收通过' : '尚无通过的独立验收回执'}
         </p>
         {p.attempts?.map(a => (
-          <details key={a.candidate}>
+          <details className="yj-attempt-card" key={a.candidate}>
             <summary>
-              {a.title} · {a.gateLabel ?? '浏览器'}实测
-              {a.browser.passed ? '通过' : '未通过'}
+              <span
+                className={`delivery-status-dot ${a.browser.passed ? 'is-ok' : 'is-warn'}`}
+                aria-hidden="true"
+              />
+              <span>{a.title}</span>
+              <span className="delivery-state-badge">
+                {a.browser.passed ? '通过' : '未通过'}
+              </span>
             </summary>
             <time>{fmt(a.at)}</time>
             <p>
@@ -300,7 +390,26 @@ function ProjectRecord({
               独立编译{a.compiled ? '通过' : '失败'}。工人结束状态{' '}
               {a.workerStatus}。{a.workerError}
             </p>
-            <pre>{JSON.stringify(a.browser, null, 2)}</pre>
+            <div className="delivery-metric-grid">
+              <span>
+                <b>结果</b>
+                {a.browser.passed ? '通过' : '未通过'}
+              </span>
+              {a.browser.measured
+                ? Object.entries(a.browser.measured as Record<string, unknown>)
+                    .slice(0, 6)
+                    .map(([key, value]) => (
+                      <span key={key}>
+                        <b>{key}</b>
+                        {String(value)}
+                      </span>
+                    ))
+                : null}
+            </div>
+            <details className="yj-fold">
+              <summary>查看原始浏览器回执</summary>
+              <pre>{JSON.stringify(a.browser, null, 2)}</pre>
+            </details>
             {a.screenshot.startsWith('data:image/png;base64,') && (
               <img
                 className="delivery-candidate-image"
@@ -314,7 +423,7 @@ function ProjectRecord({
             </details>
             <details>
               <summary>这次续修的完整代码差异</summary>
-              <pre>{a.diff}</pre>
+              <UnifiedDiffView text={a.diff} />
             </details>
           </details>
         ))}
@@ -476,28 +585,34 @@ export default function DeliveryHistoryPane({
           </div>,
           conversation,
         )}
-      <div className="delivery-toolbar">
-        {archives.length > 1 && (
-          <select
-            aria-label="选择交付记录"
-            value={id}
-            onChange={e => {
-              setRecord(null);
-              setScope('');
-              choose('记录');
-              select(e.target.value);
-            }}
-          >
-            {archives.map(a => (
-              <option key={a.id} value={a.id}>
-                {a.title ?? '协作交付档案'} · {fmt(a.updatedAt)}
-              </option>
-            ))}
-          </select>
-        )}
-        <span>{record ? fmt(record.start) : ''}</span>
-        <button type="button" onClick={() => refresh(n => n + 1)}>
-          刷新
+      <div className="delivery-toolbar yj-archive-bar">
+        <select
+          aria-label="选择交付记录"
+          value={id}
+          disabled={archives.length <= 1}
+          onChange={e => {
+            setRecord(null);
+            setScope('');
+            choose('记录');
+            select(e.target.value);
+          }}
+        >
+          {archives.length === 0 && <option value="">交付记录</option>}
+          {archives.map(a => (
+            <option key={a.id} value={a.id}>
+              {a.title ?? '协作交付档案'} · {fmt(a.updatedAt)}
+            </option>
+          ))}
+        </select>
+        <span className="delivery-archive-time">
+          {record ? fmt(record.start) : ''}
+        </span>
+        <button
+          type="button"
+          className="delivery-refresh"
+          onClick={() => refresh(n => n + 1)}
+        >
+          <span aria-hidden="true">↻</span>刷新
         </button>
       </div>
       {error ? (
@@ -509,43 +624,104 @@ export default function DeliveryHistoryPane({
       ) : (
         <>
           {record.live && (
-            <small>
+            <small className="delivery-live-note">
               按派工源帖查看。会议、文档和白板显示同一项目在该时段产生的材料。
             </small>
           )}
           {record.assessment?.complete && (
-            <p className="delivery-verdict">
-              {record.assessment.passed
-                ? '本次工单与总管汇报已完成。'
-                : '本轮整体交付未通过。各仓门禁与总管收尾可分别核对。'}
-            </p>
+            <section
+              className={`yj-verdict-banner ${record.assessment.passed ? 'is-passed' : 'is-pending'}`}
+            >
+              <span className="delivery-verdict-mark" aria-hidden="true">
+                {record.assessment.passed ? '✓' : '!'}
+              </span>
+              <div>
+                <strong>
+                  {record.assessment.passed
+                    ? '本次工单与总管汇报已完成。'
+                    : '本轮整体交付未通过。'}
+                </strong>
+                <p>
+                  {record.assessment.passed
+                    ? '所有可见材料已归档，可按工程追溯。'
+                    : '各仓门禁与总管收尾可分别核对。'}
+                </p>
+              </div>
+              <div className="delivery-stats" aria-label="交付统计">
+                <span>
+                  <b>{record.projects.length}</b>工程
+                </span>
+                <span>
+                  <b>{record.projects.filter(p => p.evidence.已验证).length}</b>
+                  已验证
+                </span>
+                <span>
+                  <b>
+                    {record.projects.reduce((n, p) => n + p.meetings.length, 0)}
+                  </b>
+                  会议
+                </span>
+                <span>
+                  <b>
+                    {record.projects.reduce((n, p) => n + p.boards.length, 0)}
+                  </b>
+                  白板
+                </span>
+              </div>
+            </section>
           )}
-          <nav aria-label="选择工程">
+          <nav aria-label="选择工程" className="yj-scope-nav">
             {[
               ['', '总管与全部工程'],
               ...record.projects.map(p => [p.id, p.name]),
-            ].map(([key, label]) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={scope === key}
-                onClick={() => setScope(key!)}
-              >
-                {label}
-              </button>
-            ))}
+            ].map(([key, label]) => {
+              const project = record.projects.find(p => p.id === key);
+              const passed =
+                key === ''
+                  ? record.assessment?.passed
+                  : project?.evidence.已验证;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={scope === key}
+                  onClick={() => setScope(key!)}
+                >
+                  <span
+                    className="yj-status-dot"
+                    data-state={passed ? 'ok' : 'warn'}
+                    aria-hidden="true"
+                  />
+                  {label}
+                </button>
+              );
+            })}
           </nav>
-          <nav aria-label="交付材料">
-            {sections.map(s => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={section === s}
-                onClick={() => choose(s)}
-              >
-                {s}
-              </button>
-            ))}
+          <nav aria-label="交付材料" className="yj-section-tabs">
+            {sections.map(s => {
+              const count =
+                s === '会议'
+                  ? record.projects.reduce((n, p) => n + p.meetings.length, 0)
+                  : s === '项目文档'
+                    ? record.projects.reduce(
+                        (n, p) => n + p.documents.length,
+                        0,
+                      )
+                    : s === '白板'
+                      ? record.projects.reduce((n, p) => n + p.boards.length, 0)
+                      : 0;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  aria-pressed={section === s}
+                  data-count={count || undefined}
+                  onClick={() => choose(s)}
+                >
+                  {s}
+                </button>
+              );
+            })}
           </nav>
           {section === '记录' && !scope && (
             <>

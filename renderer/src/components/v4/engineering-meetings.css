@@ -230,3 +230,81 @@
 .meeting-page {
   container: meeting-page / inline-size;
 }
+/* Calendar blocks use semantic accents with enough breathing room for dense weeks. */
+.meeting-calendar {
+  padding-block: 16px 28px;
+}
+.meeting-calendar-toolbar {
+  margin-bottom: 14px;
+}
+.meeting-calendar-body {
+  gap: 16px;
+}
+.meeting-calendar-grid {
+  border: 1px solid var(--ac-border, var(--cds-hairline));
+  border-radius: 14px;
+  background: var(--ac-card-bg, var(--cds-surface-1));
+  box-shadow: 0 5px 18px rgb(15 23 42 / 4%);
+}
+.meeting-calendar-day {
+  min-height: 104px;
+  padding: 8px;
+  background: transparent;
+  border-color: var(--ac-border, var(--cds-hairline));
+}
+.meeting-calendar-day[data-today='true'] {
+  background: var(--ac-soft, var(--cds-surface-0));
+}
+.meeting-calendar-date {
+  padding: 6px 3px 9px;
+  font-size: 11px;
+}
+.meeting-calendar-event {
+  gap: 5px;
+  padding: 8px 9px;
+  margin-bottom: 7px;
+  border: 1px solid var(--ac-border, var(--cds-hairline));
+  border-inline-start-width: 3px;
+  border-radius: 8px;
+  background: var(--ac-card-bg, var(--cds-surface-1));
+  box-shadow: 0 2px 8px rgb(15 23 42 / 3%);
+}
+.meeting-calendar-event[data-status='live'] {
+  border-inline-start-color: #2f9b77;
+  background: color-mix(
+    in srgb,
+    #2f9b77 8%,
+    var(--ac-card-bg, var(--cds-surface-1))
+  );
+}
+.meeting-calendar-event[data-status='ended'] {
+  border-inline-start-color: #a5adbd;
+}
+.meeting-calendar-upcoming {
+  padding: 15px;
+  border: 1px solid var(--ac-border, var(--cds-hairline));
+  border-radius: 14px;
+  background: var(--ac-card-bg, var(--cds-surface-1));
+  box-shadow: 0 5px 18px rgb(15 23 42 / 4%);
+}
+.meeting-room-layout {
+  border: 1px solid var(--ac-border, var(--cds-hairline));
+  border-radius: 14px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  background: var(--ac-card-bg, var(--cds-surface-1));
+}
+.meeting-room-list,
+.meeting-room-roster {
+  background: var(--ac-soft, var(--cds-surface-0));
+}
+.meeting-room-list-items {
+  gap: 8px;
+  padding: 12px;
+}
+[data-theme='dark'] .meeting-calendar-grid,
+[data-theme='dark'] .meeting-calendar-event,
+[data-theme='dark'] .meeting-calendar-upcoming,
+[data-theme='dark'] .meeting-room-layout {
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}

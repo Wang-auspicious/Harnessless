@@ -1,6 +1,7 @@
 import type {ReactElement} from 'react';
 import type {SwarmThreadRecord} from '../../../../src/shared/swarm-types.ts';
 import type {PostAttachment} from '../../api/v4-types.ts';
+import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface SwarmThreadCardProps {
@@ -43,21 +44,32 @@ export function SwarmThreadCard({
       className="cds-thread-disclosure"
       data-testid="sd-swarm-thread-entry"
       data-swarm-thread-id={threadId}
+      data-status={status}
     >
       {isAwaiting && threadId && onResumeThread ? (
         <div className="cds-decision-card">
           <div className="cds-decision-head">
-            <span className="cds-decision-title">
-              <span className="cds-attention-dot" aria-hidden="true" />
-              <span>{title}</span>
-            </span>
+            <div>
+              <span className="cds-decision-kicker">
+                <span className="cds-decision-icon" aria-hidden="true">
+                  !
+                </span>
+                {t(language, 'Decision · 等待拍板', 'Decision · Needs input')}
+              </span>
+              <span className="cds-decision-title">
+                <span>{title}</span>
+              </span>
+            </div>
             <span className="cds-decision-badge">
               {t(language, '等待拍板', 'Needs decision')}
             </span>
           </div>
           {liveThread?.humanGatePrompt ? (
             <div className="cds-decision-body">
-              {liveThread.humanGatePrompt}
+              <MpMarkdown text={liveThread.humanGatePrompt} />
+              {fileScope.length > 0 ? (
+                <code className="cds-decision-scope">{fileScope[0]}</code>
+              ) : null}
             </div>
           ) : null}
           <div className="cds-decision-foot">

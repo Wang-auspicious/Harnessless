@@ -28,7 +28,9 @@ type Shape = {
   fill: string;
 };
 type Link = {id: string; source: string; target: string};
-function convert(nodes: Shape[], edges: Link[]) {
+function convert(nodes: Shape[], edges: Link[], theme: 'dark' | 'light') {
+  const ink = theme === 'dark' ? '#e4e4e7' : '#172033';
+  const connector = theme === 'dark' ? '#94a3b8' : '#64748b';
   const shapes: ExcalidrawElementSkeleton[] = nodes.map(n => ({
     id: n.id,
     type: n.type,
@@ -36,9 +38,10 @@ function convert(nodes: Shape[], edges: Link[]) {
     y: n.y,
     width: n.width,
     height: n.height,
-    roughness: 1,
+    roughness: 0.5,
+    strokeWidth: 1.5,
     fillStyle: 'solid',
-    strokeColor: '#374151',
+    strokeColor: theme === 'dark' ? '#aab4c3' : '#94a3b8',
     backgroundColor: n.fill,
     roundness: {type: 3},
     customData: {
@@ -48,9 +51,9 @@ function convert(nodes: Shape[], edges: Link[]) {
     },
     label: {
       text: n.title + (n.status ? '\n' + n.status : ''),
-      fontSize: 16,
+      fontSize: 13,
       fontFamily: 2,
-      strokeColor: '#202838',
+      strokeColor: ink,
     },
   }));
   const map = new Map(nodes.map(n => [n.id, n]));
@@ -58,65 +61,96 @@ function convert(nodes: Shape[], edges: Link[]) {
     const a = map.get(e.source),
       b = map.get(e.target);
     if (!a || !b) continue;
-    const dx = b.x + b.width / 2 - a.x - a.width / 2;
-    const dy = b.y + b.height / 2 - a.y - a.height / 2;
-    const horizontal = Math.abs(dx) > Math.abs(dy);
-    const x =
-      a.x + a.width / 2 + (horizontal ? (Math.sign(dx) * a.width) / 2 : 0);
-    const y =
-      a.y + a.height / 2 + (horizontal ? 0 : (Math.sign(dy) * a.height) / 2);
+    const acx = a.x + a.width / 2;
+    const acy = a.y + a.height / 2;
+    const bcx = b.x + b.width / 2;
+    const bcy = b.y + b.height / 2;
+    const dx = bcx - acx;
+    const dy = bcy - acy;
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const gap = 6;
+    const startX =
+      acx + (horizontal ? Math.sign(dx || 1) * (a.width / 2 + gap) : 0);
+    const startY =
+      acy + (horizontal ? 0 : Math.sign(dy || 1) * (a.height / 2 + gap));
     const endX =
-      b.x + b.width / 2 - (horizontal ? (Math.sign(dx) * b.width) / 2 : 0);
+      bcx - (horizontal ? Math.sign(dx || 1) * (b.width / 2 + gap) : 0);
     const endY =
-      b.y + b.height / 2 - (horizontal ? 0 : (Math.sign(dy) * b.height) / 2);
+      bcy - (horizontal ? 0 : Math.sign(dy || 1) * (b.height / 2 + gap));
+    const offsetX = endX - startX;
+    const offsetY = endY - startY;
+    const diagonal = Math.abs(dx) > 1 && Math.abs(dy) > 1;
+    const points = diagonal
+      ? [
+          [0, 0],
+          [horizontal ? offsetX / 2 : 0, horizontal ? 0 : offsetY / 2],
+          [
+            horizontal ? offsetX / 2 : offsetX,
+            horizontal ? offsetY : offsetY / 2,
+          ],
+          [offsetX, offsetY],
+        ]
+      : [
+          [0, 0],
+          [offsetX, offsetY],
+        ];
     shapes.push({
       id: e.id,
       type: 'arrow',
-      x,
-      y,
-      points: [
-        [0, 0],
-        [endX - x, endY - y],
-      ],
+      x: startX,
+      y: startY,
+      points,
       start: {id: a.id},
       end: {id: b.id},
       endArrowhead: 'arrow',
-      strokeColor: '#526576',
-      roughness: 1,
-    });
+      strokeColor: connector,
+      strokeWidth: 1.5,
+      roughness: 0.5,
+    } as ExcalidrawElementSkeleton);
   }
   return convertToExcalidrawElements(shapes, {regenerateIds: false});
 }
-function fromBoard(board: WhiteboardRecord) {
+function fromBoard(board: WhiteboardRecord, theme: 'dark' | 'light') {
   const nodes: Shape[] = board.elements
     .filter(e => e.kind !== 'connector')
-    .map(e => ({
-      id: e.id,
-      type: 'rectangle',
-      x: e.x,
-      y: e.y,
-      width: e.width,
-      height: e.height,
-      title: e.text || e.title || '',
-      fill: e.kind === 'sticky' ? '#fff4b8' : '#f1f5f9',
-    }));
+    .map(e => {
+      const title = e.text || e.title || '';
+      return {
+        id: e.id,
+        type: 'rectangle',
+        x: e.x,
+        y: e.y,
+        width: Math.max(210, e.width, Math.min(360, 118 + title.length * 4)),
+        height: Math.max(88, e.height, 58 + Math.ceil(title.length / 34) * 18),
+        title,
+        fill:
+          e.kind === 'sticky'
+            ? theme === 'dark'
+              ? '#422006'
+              : '#fefce8'
+            : theme === 'dark'
+              ? '#172554'
+              : '#eff6ff',
+      };
+    });
   for (const e of board.embeddedEntities)
     nodes.push({
       id: e.id,
       type: 'rectangle',
       x: e.x,
       y: e.y,
-      width: e.width,
+      width: Math.max(210, e.width),
       height: 92,
       title: e.title,
       status: e.status,
-      fill: '#e9f2ff',
+      fill: theme === 'dark' ? '#2e1065' : '#f5f3ff',
     });
   return convert(
     nodes,
     board.elements
       .filter(e => e.kind === 'connector' && e.fromId && e.toId)
       .map(e => ({id: e.id, source: e.fromId!, target: e.toId!})),
+    theme,
   );
 }
 function fromTwin(
@@ -124,6 +158,7 @@ function fromTwin(
   plan: TaskDecompositionPlan | null,
   orientation: Orientation,
   ghosts: boolean,
+  theme: 'dark' | 'light',
 ) {
   const {placed, edges} = twinGraphLayout(graph, plan, orientation, ghosts);
   return convert(
@@ -151,14 +186,23 @@ function fromTwin(
           } as Record<string, string>
         )[p.node.status] || p.node.status,
       fill: p.history
-        ? '#e7e9ed'
+        ? theme === 'dark'
+          ? '#27272a'
+          : '#f4f4f5'
         : p.node.kind === 'phase'
-          ? '#deebff'
+          ? theme === 'dark'
+            ? '#172554'
+            : '#eff6ff'
           : p.node.kind === 'gate'
-            ? '#e0f3e6'
-            : '#ffffff',
+            ? theme === 'dark'
+              ? '#064e3b'
+              : '#ecfdf5'
+            : theme === 'dark'
+              ? '#1f1f22'
+              : '#ffffff',
     })),
     edges.map(e => ({id: e.id, source: e.source, target: e.target})),
+    theme,
   );
 }
 type Scene = {
@@ -200,9 +244,9 @@ export default function FrameworkCanvas({
   const source = useMemo(
     () =>
       board
-        ? fromBoard(board)
+        ? fromBoard(board, theme)
         : graph
-          ? fromTwin(graph, plan ?? null, orientation, ghosts)
+          ? fromTwin(graph, plan ?? null, orientation, ghosts, theme)
           : [],
     [
       board?.elements,

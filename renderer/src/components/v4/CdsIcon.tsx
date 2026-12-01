@@ -1,4 +1,9 @@
-import type {CSSProperties, ReactElement, ReactNode} from 'react';
+import {
+  useId,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   CDS_ANIMATION_AXES,
   CDS_SIZE_SPECS,
@@ -59,15 +64,74 @@ export function CdsIcon({
 export interface StarburstMarkProps {
   readonly size?: number;
   readonly spinning?: boolean;
+  readonly prismatic?: boolean;
   readonly className?: string;
 }
 
-/** Authentic Claude starburst SVG path extracted from activity_marks.ts. */
+/** Starburst emblem with optional prismatic 8-petal hero treatment. */
 export function StarburstMark({
   size = 20,
   spinning = false,
+  prismatic = false,
   className,
 }: StarburstMarkProps): ReactElement {
+  const gradientId = `ac-prism-grad-${useId().replace(/:/g, '')}`;
+  if (prismatic) {
+    return (
+      <span
+        className={[
+          'sd-starburst',
+          'is-prismatic',
+          spinning ? 'is-spinning' : '',
+          className ?? '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={{width: size, height: size}}
+        aria-hidden="true"
+      >
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 64 64"
+          width={size}
+          height={size}
+          fill="none"
+          aria-hidden="true"
+        >
+          <defs>
+            <linearGradient
+              id={gradientId}
+              x1="6"
+              y1="6"
+              x2="58"
+              y2="58"
+              gradientUnits="userSpaceOnUse"
+            >
+              <stop offset="0%" stopColor="#ec4899" />
+              <stop offset="28%" stopColor="#f97316" />
+              <stop offset="56%" stopColor="#8b5cf6" />
+              <stop offset="82%" stopColor="#3b82f6" />
+              <stop offset="100%" stopColor="#14b8a6" />
+            </linearGradient>
+          </defs>
+          <g
+            stroke={`url(#${gradientId})`}
+            strokeWidth="5.4"
+            strokeLinecap="round"
+          >
+            <line x1="32" y1="6" x2="32" y2="21" />
+            <line x1="32" y1="43" x2="32" y2="58" />
+            <line x1="6" y1="32" x2="21" y2="32" />
+            <line x1="43" y1="32" x2="58" y2="32" />
+            <line x1="13.6" y1="13.6" x2="24.2" y2="24.2" />
+            <line x1="39.8" y1="39.8" x2="50.4" y2="50.4" />
+            <line x1="50.4" y1="13.6" x2="39.8" y2="24.2" />
+            <line x1="24.2" y1="39.8" x2="13.6" y2="50.4" />
+          </g>
+        </svg>
+      </span>
+    );
+  }
   return (
     <span
       className={[

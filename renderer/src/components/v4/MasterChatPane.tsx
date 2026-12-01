@@ -3474,7 +3474,17 @@ export function MasterChatPane({
             data-testid="v4-home-empty"
           >
             <header className="mp-home-heading">
-              <StarburstMark size={28} spinning={busy} />
+              <StarburstMark size={44} prismatic spinning={busy} />
+              <span className="ac-home-master-pill">
+                <span className="ac-home-master-dot" aria-hidden="true" />
+                <span>
+                  {t(
+                    language,
+                    '单入口工程总管 · 后台多 Agent 自动协同',
+                    'Single Master Agent · Autonomous Background Crew',
+                  )}
+                </span>
+              </span>
               <h1
                 id="studio-home-title"
                 style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
@@ -3491,6 +3501,13 @@ export function MasterChatPane({
                       'What software shall we build today?',
                     )}
               </h1>
+              <p className="ac-home-subtitle">
+                {t(
+                  language,
+                  '你只需与主 Agent 对话，需求拆解、架构讨论、代码改动与独立验收交由后台团队自动流转。',
+                  'Talk only to the Master Agent. Specs, architecture meetings, code changes, and independent verification flow automatically behind the scenes.',
+                )}
+              </p>
             </header>
             {workspaceBot && (
               <div className="cds-bot-starters">
