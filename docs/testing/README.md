@@ -61,3 +61,36 @@ node --test verify/testpilot-frameworks.verify.ts
 ```
 
 安装 Playwright Chromium 后，也可将浏览器通道设为 `chromium`。若相邻目录保存 `hw1`、`hw2` 原始参考仓库和对应历史运行证据，设置 `TESTPILOT_VERIFY_HISTORY_ROOT` 为它们的共同父目录会启用四个历史用例。
+
+## Bottom-Up 增量集成
+
+原任务套件配置继续可用。需要正式增量集成时，使用 `schemaVersion: 2`，将任务套件放在 `tasks`，并在 `integrationGroups` 指定模块成员、依赖和真实集成套件。v2 的默认策略是 `bottom_up`。任务键使用 `<阶段>/<任务>`，以 Change 蓝图为准。
+
+```json
+{
+  "schemaVersion": 2,
+  "strategy": "bottom_up",
+  "tasks": {
+    "P1/1.1": {
+      "framework": "node", "level": "unit", "files": ["tests/db-driver.test.mjs"],
+      "double": {"kind": "driver", "simulates": "RegistrationService", "contractVersion": "registration-v1", "scope": "database reservation paths"}
+    },
+    "P1/1.2": {"framework": "node", "level": "unit", "files": ["tests/service.test.mjs"]}
+  },
+  "integrationGroups": [
+    {"id": "foundation", "tasks": ["P1/1.1"], "suite": {"framework": "node", "level": "integration", "files": ["tests/db-integration.test.mjs"]}},
+    {"id": "service", "tasks": ["P1/1.2"], "dependsOn": ["foundation"], "earlyCoding": ["P1/1.2"], "maxAttempts": 2,
+     "suite": {"framework": "node", "level": "integration", "files": ["tests/service-integration.test.mjs"]}}
+  ]
+}
+```
+
+组成员需要任务套件和明确的源码范围，每个模块只能由一个集成任务拥有。`dependsOn` 使用组 ID。`earlyCoding` 只接受本组成员，成员需有已批准的输入契约。没有 `earlyCoding` 的任务沿用既有编码依赖。组内 `suite` 必须验证真实模块，支持 `integration`、`system` 或 `acceptance`，`maxAttempts` 默认 3。局部套件可以通过 `double` 声明 `driver`、`stub` 或 `mock`。替身写入受保护的测试路径，其通过结果不计入真实验收映射。真实套件的 `acceptanceCases` 可引用本组及依赖组的验收项。
+
+从已有 `live` Mission 启动即可执行。以下命令在临时目标仓中演练实际 Git 拼装、正式测试、人工审核后的局部修复、回归和预算停止。
+
+```powershell
+node --test verify/testpilot-integration.verify.ts
+```
+
+Playwright 的双服务实验复用上面的框架验证环境。采用测试数据和隔离浏览器上下文，可在 `webServer` 中声明前端与后端服务。

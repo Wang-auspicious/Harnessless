@@ -11,7 +11,7 @@ import {lstatSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {
   planJointTesting,
-  readTestPolicy,
+  readJointTestPolicy,
   TEST_POLICY_PATH,
 } from '../testing/qa-lead.ts';
 import {
@@ -164,10 +164,14 @@ export class RequirementClosureEngine {
         400,
       );
     }
-    const phases = policyFile
+    const jointPolicy = policyFile
+      ? readJointTestPolicy(readFileSync(policyPath, 'utf8'))
+      : null;
+    const phases = jointPolicy
       ? planJointTesting(
           synthesized.phases,
-          readTestPolicy(readFileSync(policyPath, 'utf8')),
+          jointPolicy.tasks,
+          jointPolicy.groups,
         )
       : synthesized.phases;
     const compiled = compileTwinGraph(

@@ -12,12 +12,40 @@ export interface TestPlan {
   readonly minLineCoverage?: number;
   readonly minBranchCoverage?: number;
   readonly acceptanceCases: Readonly<Record<string, string>>;
+  readonly double?: TestDouble;
+}
+
+export interface TestDouble {
+  readonly kind: 'driver' | 'stub' | 'mock';
+  readonly simulates: string;
+  readonly contractVersion: string;
+  readonly scope: string;
+}
+
+export interface IntegrationGroupSpec {
+  readonly id: string;
+  readonly tasks: readonly string[];
+  readonly dependsOn: readonly string[];
+  readonly earlyCoding: readonly string[];
+  readonly suite: TestPlan;
+  readonly maxAttempts: number;
+}
+
+export interface IntegrationGroupPlan extends IntegrationGroupSpec {
+  readonly phase: string;
+  readonly level: number;
+  readonly strategy: 'bottom_up';
 }
 
 export interface TestingNodePlan {
-  readonly role: 'generation' | 'gate' | 'regression';
+  readonly role: 'generation' | 'gate' | 'regression' | 'integration';
   readonly developerCode: string;
   readonly suite: TestPlan;
+  readonly integration?: IntegrationGroupPlan;
+  readonly module?: {
+    readonly key: string;
+    readonly dependencies: readonly string[];
+  };
 }
 
 export interface TestCaseResult {
@@ -32,6 +60,7 @@ export interface TestDefect {
     | 'SOURCE_BUG'
     | 'COVERAGE_GAP'
     | 'ENVIRONMENT_ERROR'
+    | 'INTEGRATION_CONFLICT'
     | 'UNKNOWN';
   readonly route: 'testing' | 'coding' | 'review';
   readonly summary: string;
@@ -58,6 +87,42 @@ export interface TestRunReport {
   readonly defect: TestDefect | null;
   readonly log: string;
   readonly artifacts?: readonly TestArtifact[];
+  readonly target?: TestEnvironmentTarget;
+  readonly browserDiagnostics?: BrowserDiagnostics;
+  readonly double?: TestDouble;
+}
+
+export interface BrowserDiagnostics {
+  readonly consoleErrors: readonly string[];
+  readonly networkErrors: readonly string[];
+}
+
+export interface TestEnvironmentTarget {
+  readonly id: string;
+  readonly baseUrl: string;
+  readonly revision: string;
+}
+
+export interface IntegrationTestEvidence {
+  readonly groupId: string;
+  readonly phase: string;
+  readonly strategy: 'bottom_up';
+  readonly level: number;
+  readonly sources: readonly {
+    readonly key: string;
+    readonly tree: string;
+    readonly reportId: string;
+  }[];
+  readonly scope: readonly string[];
+  readonly regressions: readonly {
+    readonly key: string;
+    readonly suiteDigest: string | null;
+    readonly report: Omit<TestRunReport, 'artifacts'>;
+  }[];
+  readonly failedSuite?: string;
+  readonly stagingTree?: string;
+  readonly durationMs: number;
+  readonly snapshotRef?: string;
 }
 
 export interface TestArtifact {
@@ -94,4 +159,5 @@ export interface TestExecutionEvidence extends TestRunReport {
   readonly tree: string | null;
   readonly suiteDigest: string | null;
   readonly createdAt: string;
+  readonly integration?: IntegrationTestEvidence;
 }

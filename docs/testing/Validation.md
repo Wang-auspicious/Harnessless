@@ -1,5 +1,7 @@
 # TestPilot-QA 验证记录
 
+Bottom-Up 增量集成的基线复跑、版本化 Git 实验与真实前后端证据见 [增量集成实验报告](./Integration-Validation.md)。
+
 - 日期为 2026-12-01。仓库为 `main`，起点 `cebe182e275568efeb3609575bee55d59735b179`。
 - 默认 Node 18 低于项目要求。本次使用设备已有的 Node 24.22.3。根项目依赖按 lockfile 下载，安装时禁用生命周期脚本。实际 Python 和 JS 测试框架放在仓库忽略的 `.isolated/` 内。
 - 本地 Docker CLI 已安装，但 Docker daemon 不可达。实验使用受信任的样例、Git 快照和已有进程 Runner。未使用真实模型。

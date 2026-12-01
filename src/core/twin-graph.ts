@@ -21,6 +21,7 @@ export interface TaskBlueprint {
   readonly description: string;
   readonly fileScope?: readonly string[];
   readonly dependsOnCodes?: readonly string[];
+  readonly dependsOnTaskKeys?: readonly string[];
   readonly requirementRefs?: readonly string[];
   readonly acceptanceRefs?: readonly string[];
   readonly planningRationale?: string;
@@ -186,6 +187,17 @@ export function compileTwinGraph(
   let upstreamCheckpointId = baseCheckpoint.id;
   let flowTailId = baseCheckpoint.id;
 
+  const keyedTaskIds = new Map(
+    phases.flatMap((phase, pIdx) =>
+      phase.tasks.map(
+        (task, tIdx) =>
+          [
+            `${phase.code}/${task.code}` as string,
+            {id: `node-${changeId}-task-${pIdx + 1}-${tIdx + 1}`, phase: pIdx},
+          ] as const,
+      ),
+    ),
+  );
   phases.forEach((phase, pIdx) => {
     const cols = Math.min(4, Math.max(1, phase.tasks.length));
     const rows = Math.max(1, Math.ceil(phase.tasks.length / cols));
@@ -244,7 +256,9 @@ export function compileTwinGraph(
           assignedAdapterId: team.workerAdapterId,
           assignedModel: team.workerModel,
           status: 'pending',
-          maxAttempts: Math.max(2, team.maxRetryLoops),
+          maxAttempts:
+            task.testing?.integration?.maxAttempts ??
+            Math.max(2, team.maxRetryLoops),
           positionX: 18 + col * 188,
           positionY: 48 + row * 68,
           width: 174,
@@ -256,6 +270,20 @@ export function compileTwinGraph(
 
     phase.tasks.forEach((task, tIdx) => {
       const currentId = codeToTaskId.get(task.code)!;
+      for (const key of task.dependsOnTaskKeys ?? []) {
+        const dependency = keyedTaskIds.get(key);
+        if (
+          !dependency ||
+          dependency.phase > pIdx ||
+          dependency.id === currentId
+        )
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            `Invalid task dependency ${key} for ${phase.code}/${task.code}`,
+            400,
+          );
+        edges.push(makeEdge(changeId, dependency.id, currentId, 'dep'));
+      }
       if (Array.isArray(task.dependsOnCodes)) {
         for (const depCode of task.dependsOnCodes) {
           const depId = codeToTaskId.get(depCode);
