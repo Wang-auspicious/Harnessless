@@ -1,3 +1,9 @@
+import type {CreateDesignInput, DesignInputDraft, WorkspaceInventory} from '../../../src/software-design/contracts.ts';
+import type {DesignGeneration} from '../../../src/software-design/generator.ts';
+import type {GenerationRequest} from '../../../src/software-design/design-schema.ts';
+import type {DesignRevision, ReviewRequest} from '../../../src/software-design/reviews.ts';
+import type {DesignHandoffReceipt} from '../../../src/software-design/handoff.ts';
+import type {SpecIRContract} from '../../../src/shared/v4-types.ts';
 /**
  * Typed HTTP + Multiplexed SSE client for ForgeOps Renderer.
  */
@@ -139,6 +145,18 @@ async function apiFetch<T>(
 }
 
 export const forgeApi = {
+  handoffDesign: (id: string, revision: number, body: {expectedHash: string}) =>
+    apiFetch<DesignHandoffReceipt>(`/api/designs/${id}/revisions/${revision}/handoff`, {method: 'POST', body}),
+  designPmInput: (id: string, revision: number, expectedHash: string) => apiFetch<SpecIRContract>(`/api/designs/${id}/revisions/${revision}/pm-input?expectedHash=${encodeURIComponent(expectedHash)}`),
+  designHeads: (baselineId?: string) => apiFetch<DesignRevision[]>(`/api/designs${baselineId ? `?baselineId=${encodeURIComponent(baselineId)}` : ''}`),
+  designRevisions: (id: string) => apiFetch<DesignRevision[]>(`/api/designs/${id}/revisions`),
+  designRevision: (id: string, revision: number) => apiFetch<DesignRevision>(`/api/designs/${id}/revisions/${revision}`),
+  createDesignRevision: (id: string, body: unknown) => apiFetch<DesignRevision>(`/api/designs/${id}/revisions`, {method: 'POST', body}),
+  reviewDesignRevision: (id: string, revision: number, body: ReviewRequest) => apiFetch<DesignRevision>(`/api/designs/${id}/revisions/${revision}/review`, {method: 'POST', body}),
+  generateDesign: (id: string, body: GenerationRequest) => apiFetch<DesignGeneration>(`/api/designs/${id}/generate`, {method: 'POST', body}),
+  designGenerations: (id: string) => apiFetch<DesignGeneration[]>(`/api/designs/${id}/generations`),
+  designWorkspace: (id: string) => apiFetch<WorkspaceInventory>(`/api/design-workspaces/${encodeURIComponent(id)}`),
+  createDesign: (body: CreateDesignInput) => apiFetch<DesignInputDraft>('/api/designs', {method: 'POST', body}),
   getBootstrap: (): Promise<BootstrapSnapshot> =>
     apiFetch<BootstrapSnapshot>('/api/bootstrap'),
 
