@@ -50,6 +50,53 @@ Playwright 实验的修复由夹具写入。Mission 试验覆盖了框架执行�
 
 ## 未验证范围
 
-- 真实模型生成、真实模型参与的独立审校与完整工作台交付。
+- 真实模型执行 Coding、生成和运行测试套件，以及完成工作台交付。第三轮在线规划结果见下文。
 - 容器执行、跨仓上游变化后的 QA 全量重验、暂停和崩溃时的完整浏览器资源矩阵、真实审批下的生产修复与部署冒烟。
 - 需求歧义及设计缺陷通过人工上游流程处理。尚未进行自动缺陷归因精度评估、真实模型 Token 对照或独立对照组基准。
+
+## 第三轮验收
+
+开发基准为 `feat/test_qa` 的 `3da8bb9`。用 Node 24 运行原生 Mission HTTP 服务、SQLite 和 Git 工作树。本地回归使用独立临时仓库和模型替身，在线规划单独使用真实模型。
+
+| 检查 | 本轮证据 |
+| --- | --- |
+| 0→1 与增量 Mission | 原生 HTTP 流程的两条模拟 Mission 均交付。事件 `consistency.admitted` 先于首次 `coding.started`。规划门禁前检查四份工程规划文档，交付时检查导出、历史版本和审批状态。增量样例导出八类文档。 |
+| 独立 QA Lead 与技术栈 | 模型替身分别提供 Python、JS/TS 和已有测试策略的输入。验证 `qa_lead` 会话、框架与案例映射、非法依赖重试、明确标识的配置回退，以及真正编译出的生成、任务门禁、Bottom-Up 集成和回归节点。 |
+| 确定性检查 | 实际覆盖无效 FR、缺设计映射、必需 AC 无验证计划、非法测试依赖、旧 Artifact 引用、图循环、错误源码基线的测试证据、过期报告审批返回 409。 |
+| 语义一致性与隔离 | 模型替身提交正确 ID 引用下的权限冲突，门禁阻断。修订后的对照通过。断言每次调用使用独立会话，原始上下文未写入长期对话。模型调用事件保存角色、结果、上下文和输出字节，以及适配器返回的 Token 用量。 |
+| 语义服务故障 | 夹具连续返回适配器环境错误。模型调用每轮最多两次，门禁最多接受两轮修订重查。六次调用后状态为 `BLOCKED`，Coding 未启动。 |
+| 历史源码漂移 | 对真实 Git 提交中的 Python 样例做静态检查。将参数和数据字段从 `user_id` 改为 `account_id` 后，检查器定位相应设计引用与源码文件。已有路由保持匹配。候选历史文档和模型替身的另一试验触发了 HAMA 之前的人工确认。 |
+| 变更影响 | 报名样例改为取消后允许再次报名。影响报告记录已修改需求、活跃报名的唯一性约束、API、状态、开发任务及关联回归计划。源文件和 Git 版本使用真实夹具，设计与 QA 响应使用模型替身。 |
+| 前两轮 Testing 回归 | 复跑测试生成、任务门禁、Bottom-Up、Driver/Stub、分类返工及证据绑定，并以真实 pytest、Vitest、Jest 和 Edge 运行框架回归。Edge 启动实际回环服务，保存 PNG 和 Trace ZIP。 |
+
+新增一致性套件 12 项通过，在线用例默认跳过。将临时目录放入上级 Git 工作树后重跑一致性、工作树隔离及前两轮核心回归，合计 16 项通过。框架回归 9 项通过。全仓 ESLint、前后端 TypeScript 检查及 `git diff --check` 通过。Mission 事件、框架运行日志和 Playwright 附件的 SHA-256 保存在[本轮证据](../../evidence/testpilot-round3/)。
+
+```powershell
+node --test --test-concurrency=1 verify/engineering-consistency.verify.ts verify/testpilot-qa.verify.ts verify/testpilot-integration.verify.ts
+```
+
+框架和浏览器的环境设置沿用[测试指南](./README.md)。如有相邻 `hw1` 与 `hw2`，把 `TESTPILOT_VERIFY_HISTORY_ROOT` 指向其父目录。把 `TESTPILOT_INTEGRATION_EVIDENCE_DIR` 指向工程证据目录以留存两服务浏览器案例的执行报告和附件。
+
+### 在线模型验收条件
+
+2026-12-01，真实 `deepseek-flash` 经 `native-api` 完成独立 QA Lead 规划和语义检查。Mission `msn-6ad55f4d` 复用已批准的需求基线与已通过校验的软件设计，Pre-Coding Gate 的结构和语义检查均为 `PASS`。报告有 17 条文件范围重叠警告和 2 条语义警告，分别涉及模块入口和测试职责。Mission 等待人工审批，Coding 尚未启动。[在线事件与用量证据](../../evidence/testpilot-round3/deepseek-live-planning.json)
+
+成功续跑新增 3 次调用，QA Lead 一次通过，语义检查在证据引用被拒后于第二次通过。Harnessless 记录该轮估算 0.012636 美元。本地回环回归补验了完整 JSON 重试、集成任务键、QA 失败后复用设计和语义证据引用，未追加付费请求。
+
+为宿主配置可用模型后，以下命令用真实适配器跑到原生 Mission 的 Pre-Coding Gate 并核对 QA 调用事件。完整在线 Coding、真实测试和既有独立 JQA/SQA 认证使用[原生 Mission 运行示例](./README.md#运行示例)。
+
+```powershell
+$env:FORGEOPS_VERIFY_LIVE_MODEL = '1'
+$env:FORGEOPS_VERIFY_LEAD_MODEL = '<已配置的模型标识>'
+node --test --test-name-pattern='configured provider' verify/engineering-consistency.verify.ts
+```
+
+在线用例使用一次临时 Mission，运行到 Pre-Coding 门禁即结束。Mission 的模型费用估算预算设为 0.25 美元，实际计费由提供方决定。回环 HTTP 用例单独验证原生适配器只发送一次纯文本规划请求，无需外部提供方。
+
+下一次操作员终端试跑通过 Git 基线，HAMA 请求在收到 HTTP 响应前失败。宿主 Node 对 DeepSeek 的无凭据 `/models` 请求收到 HTTP 401。回环实验用粘贴控制字符复现了同样的 `fetch failed`。适配器现在会在请求前识别格式错误的密钥，保留安全的连接错误码，并对明确的权限或证书错误停止传输重试。
+
+操作员随后通过带鉴权的 `/models` 检查，并收到了真实 HAMA 模型响应。早期在线规划因根级 `id` 未通过 Schema。对 DeepSeek 的结构化步骤现使用 JSON Output，HAMA 提示包含明确的文档形状。系统仅移除 Schema 未声明的根级字符串 `id`，保留其他字段的严格校验。回环 HTTP 使用实际 native-api 传输覆盖需求澄清、提案、PRD、设计、QA Lead 和语义检查，六次请求即达到编码前门禁，保留阶段和用量摘要。[DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)
+
+后续在线运行完成了需求阶段，软件设计因旧版 `stack` 校验阻断。设计、QA Lead 和语义检查现在有明确的 JSON 示例。技术栈允许非空文本、短列表或小型对象，并确定性写入设计文档。回环实验验证对象技术栈通过，以及完全缺失技术栈时维持阻断。恢复时从已批准的基线继续，三次需求阶段请求未重新执行。
+
+在线验证现将检查点保存在忽略目录 `.isolated/live-planning-smoke`。同一仓库、适配器和模型的后续运行会复用已批准的需求基线。QA 模型规划失败后直接重查时，如需求、任务范围和源码提交仍然匹配，可复用已保存的设计。已有通过结果仅复查证据，失败后重查遵循原有修订预算。

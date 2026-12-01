@@ -1,0 +1,67 @@
+{
+  "workspacePath": ".isolated/round3-browser/evidence/real-registration-ZIIzcw",
+  "evidence": [
+    {
+      "fixture": "failed",
+      "decision": "REVIEW_REQUIRED",
+      "durationMs": 7933,
+      "cases": [
+        {
+          "name": "verifies registration through the real API",
+          "file": "tests/real-registration.spec.cjs",
+          "status": "failed"
+        }
+      ],
+      "browserDiagnostics": {
+        "consoleErrors": [
+          "Registration API response is missing message"
+        ],
+        "networkErrors": []
+      },
+      "checkedArtifacts": [
+        {
+          "name": "failed-0-test-failed-1.png",
+          "mediaType": "image/png",
+          "size": 6914,
+          "sha256": "8390503c211ea38d84218b7f54382c8b84852258624655191265b0e9fc7e35fe"
+        },
+        {
+          "name": "failed-1-trace.zip",
+          "mediaType": "application/zip",
+          "size": 19118,
+          "sha256": "acfe816220d0fb356097f62e025a0bcb5d486ec1b2e93c96b10e0d240167e528"
+        }
+      ]
+    },
+    {
+      "fixture": "passed",
+      "decision": "PASS",
+      "durationMs": 4885,
+      "cases": [
+        {
+          "name": "verifies registration through the real API",
+          "file": "tests/real-registration.spec.cjs",
+          "status": "passed"
+        }
+      ],
+      "browserDiagnostics": {
+        "consoleErrors": [],
+        "networkErrors": []
+      },
+      "checkedArtifacts": [
+        {
+          "name": "passed-0-test-finished-1.png",
+          "mediaType": "image/png",
+          "size": 7199,
+          "sha256": "11716dcd2425b521d3bf2515bfd058514bfa492ce27666f5243315ea56592818"
+        },
+        {
+          "name": "passed-1-trace.zip",
+          "mediaType": "application/zip",
+          "size": 26514,
+          "sha256": "ff1f0175c8371c46e417202c0a431229f0c1ebac236e983bede9088bc60b63c0"
+        }
+      ]
+    }
+  ]
+}

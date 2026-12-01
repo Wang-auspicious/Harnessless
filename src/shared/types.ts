@@ -10,6 +10,7 @@ export type RepoTier = 'infra' | 'service';
 export type AdapterTransport = 'acp-stdio' | 'cli-stream' | 'native-api';
 export type AgentRole =
   | 'lead'
+  | 'qa_lead'
   | 'worker'
   | 'evaluator'
   | 'moderator'

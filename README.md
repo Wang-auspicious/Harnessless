@@ -6,6 +6,8 @@ Harnessless 让人只和唯一的主 Agent（工程总管）沟通。需求澄�
 
 TestPilot-QA 支持在 Mission/Change 中按任务生成独立测试、执行局部门禁并在交付前回归。可信目标仓库可通过 `.testpilot-qa.json` 配置套件。工程总管的候选验证和独立复验也读取该策略。[配置与运行](./docs/testing/README.md) · [后端接口](./docs/testing/API.md) · [验证记录](./docs/testing/Validation.md)
 
+原生 Mission 在 Coding 前冻结工程文档和任务图。QA Lead 使用独立模型会话规划测试，Master 的一致性能力校验需求、设计、开发和测试计划，并检查已有项目的 Git 基线。Mission 提供可下载的 Markdown 和历史版本。[工程流程](./docs/testing/README.md#mission-工程文档与编码前门禁) · [架构](./docs/testing/Design.md) · [导出接口](./docs/testing/API.md)
+
 TestPilot-QA 的 v2 策略可按模块依赖逐组集成。每个组从已验证输入拼装 Git 树，执行真实集成测试和相关回归，通过后才向下游提供该快照。[Bottom-Up 配置](./docs/testing/README.md#bottom-up-增量集成) · [集成实验结果](./docs/testing/Integration-Validation.md)
 
 ## What it is | 产品定位

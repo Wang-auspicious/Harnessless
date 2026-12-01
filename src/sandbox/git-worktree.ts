@@ -359,31 +359,39 @@ export class GitWorktreeManager implements IGitWorktreeManager {
   ): Promise<string> {
     mkdirSync(repoPath, {recursive: true});
     return this.locks.withRepoLock(repoPath, this.runner, async () => {
-      const headCheck = await this.runGit(repoPath, [
-        'rev-parse',
-        '--verify',
-        'HEAD',
-      ]);
-
-      if (headCheck.exitCode === 0 && headCheck.stdout.trim().length > 0) {
-        return headCheck.stdout.trim();
-      }
-
-      const gitDirCheck = await this.runGit(repoPath, [
-        'rev-parse',
-        '--is-inside-work-tree',
-      ]);
-
-      if (gitDirCheck.exitCode !== 0) {
-        const initRes = await this.runGit(repoPath, [
+      const ownsWorktree = async (): Promise<boolean> => {
+        const prefix = await this.runGit(repoPath, [
+          'rev-parse',
+          '--show-prefix',
+        ]);
+        return prefix.exitCode === 0 && prefix.stdout.trim() === '';
+      };
+      if (await ownsWorktree()) {
+        const head = await this.runGit(repoPath, [
+          'rev-parse',
+          '--verify',
+          'HEAD',
+        ]);
+        if (head.exitCode === 0 && head.stdout.trim())
+          return head.stdout.trim();
+      } else {
+        let initialized = await this.runGit(repoPath, [
           'init',
           '-b',
           defaultBranch,
         ]);
-        if (initRes.exitCode !== 0) {
-          await this.runGit(repoPath, ['init']);
-          await this.runGit(repoPath, ['checkout', '-B', defaultBranch]);
+        const useDefaultBranch = initialized.exitCode !== 0;
+        if (useDefaultBranch)
+          initialized = await this.runGit(repoPath, ['init']);
+        if (initialized.exitCode !== 0 || !(await ownsWorktree())) {
+          throw new ForgeError(
+            'INTERNAL_ERROR',
+            'Could not initialize an independent Git worktree at the repository path.',
+            500,
+          );
         }
+        if (useDefaultBranch)
+          await this.runGit(repoPath, ['checkout', '-B', defaultBranch]);
       }
 
       const entries = readdirSync(repoPath).filter(name => name !== '.git');

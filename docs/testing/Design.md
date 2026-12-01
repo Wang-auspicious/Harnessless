@@ -1,6 +1,6 @@
 # TestPilot-QA 设计与源码审计
 
-本地开发基准为 `main` 的 `cebe182e275568efeb3609575bee55d59735b179`，审计时工作区干净。两个历史项目从相邻 `hw1` 与 `hw2` 只读审计，对应 [SE1-TestPilot](https://github.com/ycwang-April/SE1-TestPilot) 和 [SE2-TestPilot-WF](https://github.com/ycwang-April/SE2-TestPilot-WF)。
+第一轮以 `main` 的 `cebe182e275568efeb3609575bee55d59735b179` 为开发基准，审计时工作区干净。两个历史项目从相邻 `hw1` 与 `hw2` 只读审计，对应 [SE1-TestPilot](https://github.com/ycwang-April/SE1-TestPilot) 和 [SE2-TestPilot-WF](https://github.com/ycwang-April/SE2-TestPilot-WF)。
 
 | 审计对象 | 真实入口及复用 |
 | --- | --- |
@@ -37,3 +37,22 @@ Coding 与 Testing 在不同的快照上工作。发布前校验作用域、已�
 回归选择覆盖本组和传递依赖组的真实套件及 Driver，沿依赖图保守扩大范围。Stub 和 Mock 保留为局部结果。最终阶段在完整项目快照重跑目标集成套件。当前实现采用组作用域选取回归，适用于已明确声明的文件所有权与依赖。需要共享写入文件的模块应先合并其任务范围，或拆分共享契约的所有权。
 
 源码、测试文件或阶段代际变化触发版本和范围核对。超出快照范围的变更可与集成并行，触及已验证输入的变更会阻断陈旧快照使用。发生代际推进时，先重新验证缺少当代报告的门禁。集成失败保留先前快照，真实断言归因不明时走现有人工审核。复用现有任务级修复能力，已获准组的接口变更和跨阶段修复走现有重新规划和检查点流程。组预算耗尽后保持阻断，原结论和证据仍可查询。
+## 第三轮 QA Lead 与规划一致性
+
+第三轮使用 `feat/test_qa` 的 `3da8bb9`，包含 `06128be` 的 TestPilot-QA 和 `3da8bb9` 的 Bottom-Up 集成。审计的工作区原先干净。
+
+原生 Mission 由 `MissionOrchestrator` 协调。HAMA 仍发布同一套带 SHA-256 的 Requirements Baseline。现有 Software Design 资料包括案例、模板和 PM 导入说明，当前分支原生编译并无对应的结构化冻结入口。第三轮在该链路加入逐仓结构化设计，使用历史资料作为带来源的背景。设计冻结后将模块、契约和文件范围交接给 Change Blueprint。
+
+`qa-lead-agent.ts` 开启独立 `qa_lead` 会话，沿用已配置的模型适配器。每次调用有输出及时间上限，非法输出有一次重试。现有 `readJointTestPolicy` 解析策略，`planJointTesting` 生成测试节点，`planBottomUp` 计算实际集成依赖，Twin-Graph 编译最终任务图。角色职责在会话记录与 `qa_lead.planned` 事件中可追踪。
+
+Master 通过公共 `ConsistencyCapability` 负责基线和 Pre-Coding 两个检查点。结构检查复用 Spec Validator 和 Trial Simulator，并检查产物引用、摘要、版本、需求及 AC 映射、任务内容和实际图。源码检查使用 Git 版本和选择性源码片段，复用现有 Python 与 JS/TS 导入和导出提取器。历史接口行为的判断以证据和人工确认作为依据。
+
+历史设计可声明具体的文件、符号、参数、字面量 API 路由和字段。基线检查按 Git 提交检查这些引用以及曾执行的测试文件。有限的静态匹配失败会产生待审核问题。源码、需求和已有任务的影响通过范围键、需求依赖及跨仓 Change 依赖传递，受影响的历史测试证据进入重跑范围。
+
+语义检查使用短生命周期、只读的模型会话。单仓需求按批次检查，多仓另查跨仓契约。Master 获取已验证的结构化 Finding、范围限制及模型用量摘要。完整输入与原始输出不追加到 Master 会话。能力随 Mission 管理，其语义调用复用适配器中的 evaluator 传输角色。
+
+一致性报告记录 `PASS`、`FAIL`、`REVIEW_REQUIRED`、`BLOCKED` 或 `NOT_RUN`。进入 Coding 需要通过报告和适用的计划审批回执。其指纹包含需求基线、四份规划文档、源码基线、任务图、编排配置和检查策略版本。Mission 调度、Change 启动和 Worker 调度波次分别校验当前回执。规划门禁决策带原生的目标哈希，旧回执失效时不能批准新图。
+
+修改设计或测试计划可从门禁提交修订反馈。Master 带 Finding 的责任、证据及建议重新规划，最多两次门禁重试。尚未执行的旧 Change 保留历史并归档。需求变化通过已有 `evolve_baseline` 发起，并重新执行下游检查。源码或文档权威冲突由基线人工确认处理。JQA、SQA 和正式 Testing Gate 继续由原执行链路处理。
+
+工程文档由版本化的 HAMA Artifact 存储持久化。需求复用 `renderPrdMarkdown`，开发和测试计划从实际图渲染，执行报告及追踪表从节点、checkpoint 和测试证据渲染。批准会产生可追踪的前四份规划文档版本。最终报告保留实测树、测试摘要、证据编号及证据可用性。论文式完整接口正确性需要运行验证，源码摘录与静态引用只能定位候选问题。

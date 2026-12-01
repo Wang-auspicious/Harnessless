@@ -1599,7 +1599,7 @@ export const BUILTIN_ADAPTER_MANIFESTS: readonly AgentAdapterManifest[] = [
     },
     envAllowlist: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
     defaultModel: 'gpt-5-codex',
-    supportedRoles: ['lead', 'worker', 'evaluator', 'specialist'],
+    supportedRoles: ['lead', 'qa_lead', 'worker', 'evaluator', 'specialist'],
     maxConcurrentSlots: 3,
     builtIn: true,
     promptTransport: 'stdin',
@@ -1625,6 +1625,7 @@ export const BUILTIN_ADAPTER_MANIFESTS: readonly AgentAdapterManifest[] = [
     defaultModel: 'sonnet',
     supportedRoles: [
       'lead',
+      'qa_lead',
       'worker',
       'evaluator',
       'moderator',
@@ -1754,6 +1755,7 @@ export const BUILTIN_ADAPTER_MANIFESTS: readonly AgentAdapterManifest[] = [
     defaultModel: 'deepseek-chat',
     supportedRoles: [
       'lead',
+      'qa_lead',
       'worker',
       'evaluator',
       'moderator',

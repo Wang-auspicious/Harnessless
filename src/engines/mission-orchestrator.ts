@@ -1,5 +1,21 @@
 import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
+import {
+  assertPlanAdmitted,
+  documentKind,
+  planFingerprint,
+  qaRetryDesignId,
+} from '../consistency/admission.ts';
+import {ConsistencyCapability} from '../consistency/capability.ts';
+import type {ConsistencyReport} from '../consistency/contracts.ts';
+import {
+  updateExecutionDocuments,
+  writePlans,
+  writeRequirements,
+} from '../consistency/documents.ts';
+import {gitRead} from '../consistency/source-baseline.ts';
+import {planQaLead} from '../testing/qa-lead-agent.ts';
+import {readJointTestPolicy, TEST_POLICY_PATH} from '../testing/qa-lead.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {selectTermsForRepo} from '../core/ddd.ts';
 import {analyzeBaselineImpact} from '../core/impact-analyzer.ts';
@@ -114,7 +130,7 @@ const GATE_ALLOWED_ACTIONS: Readonly<
   approval: ['approve', 'conditional_approve', 'request_changes', 'reject'],
   conditions: ['release_conditions', 'request_changes', 'reject'],
   confirmation: ['confirm', 'request_changes', 'reject'],
-  plan_review: ['approve_plan', 'reject'],
+  plan_review: ['approve_plan', 'resume', 'reject'],
   ghost_amendment: ['approve_ghost', 'waive_ghost', 'reject'],
   build_escalation: ['resume', 'reject'],
   budget_extension: ['extend_budget', 'resume', 'reject'],
@@ -136,6 +152,11 @@ export class MissionOrchestrator {
   private readonly publish: (event: ForgeSseEvent) => void;
   private readonly runner?: ISandboxProcessRunner;
   private readonly rootSignal?: AbortSignal;
+  private readonly consistency: ConsistencyCapability;
+  private readonly compiling = new Map<
+    string,
+    ReturnType<MissionOrchestrator['compileMissionPlan']>
+  >();
   private readonly validationCache = new Map<string, ValidationReport>();
   private readonly trialCache = new Map<string, TrialSimulationReport>();
   private readonly activeMissionRuns = new Map<
@@ -156,6 +177,11 @@ export class MissionOrchestrator {
     this.publish = deps.publish;
     this.runner = deps.runner;
     this.rootSignal = deps.rootSignal;
+    this.consistency = new ConsistencyCapability(
+      deps.store,
+      deps.adapters,
+      deps.rootSignal,
+    );
   }
 
   async probeIntent(req: ProbeMissionRequest): Promise<CodebaseProbeReport> {
@@ -407,9 +433,25 @@ export class MissionOrchestrator {
         ?.slice(0, 72) ||
       'Untitled SDD Mission';
 
+    const projectHead = this.store.hama.latestBaselineForProject(
+      projectId,
+      executionMode,
+    );
     const parentBaseline = req.parentBaselineId
       ? this.store.hama.getBaseline(req.parentBaselineId)
-      : null;
+      : projectHead;
+    if (
+      req.parentBaselineId &&
+      (parentBaseline?.projectId !== projectId ||
+        parentBaseline.mode !== executionMode ||
+        parentBaseline.id !== projectHead?.id)
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Parent baseline must be the current approved baseline for this project and execution mode.',
+        409,
+      );
+    }
 
     const mission = this.store.missions.createMission({
       hubId: hub.id,
@@ -538,7 +580,7 @@ export class MissionOrchestrator {
         status: 'requirements',
         stage: 'converge_spec',
       });
-      const out = await this.hama.startOrAdvance(mission.id, {
+      const out = await this.startRequirements(mission.id, {
         signal: this.rootSignal,
       });
       if (out.baseline) {
@@ -912,7 +954,37 @@ export class MissionOrchestrator {
           400,
         );
       }
-      if (matchedOpt.requiresFeedback && !input.feedback.trim()) {
+      const consistencyGate =
+        gate.kind === 'plan_review' &&
+        gate.targetId.startsWith('engineering_consistency-');
+      const report = consistencyGate
+        ? this.store.hama.getArtifactById<ConsistencyReport>(
+            missionId,
+            gate.targetId,
+          )
+        : undefined;
+      if (consistencyGate) {
+        const mission = this.mustMission(missionId);
+        if (
+          !report ||
+          this.store.hama.latestArtifact(missionId, report.kind, report.subject)
+            ?.id !== report.id ||
+          (input.action === 'approve_plan' &&
+            report.data.phase === 'pre_coding' &&
+            report.data.fingerprint !== planFingerprint(this.store, mission))
+        ) {
+          throw new ForgeError(
+            'CONFLICT',
+            'Consistency decision targets a stale report.',
+            409,
+          );
+        }
+      }
+      if (
+        matchedOpt.requiresFeedback &&
+        !input.feedback.trim() &&
+        !(input.action === 'resume' && qaRetryDesignId(report?.data))
+      ) {
         throw new ForgeError(
           'VALIDATION_ERROR',
           `Action "${input.action}" requires non-empty feedback`,
@@ -1300,7 +1372,7 @@ export class MissionOrchestrator {
           {status: cur.activeBaselineId ? 'executing' : 'requirements'},
         );
         if (!cur.activeBaselineId) {
-          const out = await this.hama.startOrAdvance(missionId, {
+          const out = await this.startRequirements(missionId, {
             signal: this.rootSignal,
             feedback: cmd.feedback,
           });
@@ -1510,7 +1582,163 @@ export class MissionOrchestrator {
     return {mission: updated, focus: this.getFocusProjection(updated.id)};
   }
 
-  async compileAndValidateMission(missionId: string): Promise<{
+  private targetRepositories(mission: MissionRecord): RepositoryEntry[] {
+    const targetIds = mission.configOverrides.targetRepoIds;
+    return this.store
+      .listRepositories(mission.hubId)
+      .filter(repo => !targetIds?.length || targetIds.includes(repo.id));
+  }
+
+  private async startRequirements(
+    missionId: string,
+    options: Parameters<HamaEngine['startOrAdvance']>[1],
+  ) {
+    const mission = this.mustMission(missionId);
+    const report = await this.consistency.checkBaseline(
+      mission,
+      this.targetRepositories(mission),
+    );
+    const reviewed = this.store.hama.latestArtifact<{reportId: string}>(
+      missionId,
+      'engineering_baseline_review',
+    );
+    if (
+      mission.executionMode === 'live' &&
+      (report.data.decision === 'BLOCKED' ||
+        (report.data.decision === 'REVIEW_REQUIRED' &&
+          reviewed?.data.reportId !== report.id))
+    ) {
+      this.openConsistencyGate(mission, report);
+      return {baseline: null};
+    }
+    return this.hama.startOrAdvance(missionId, options);
+  }
+
+  private openConsistencyGate(
+    mission: MissionRecord,
+    report: {
+      id: string;
+      revision: number;
+      hash: string;
+      data: ConsistencyReport;
+    },
+  ): void {
+    const gates = this.store.missions.listGates(mission.id, false);
+    if (
+      gates.some(
+        gate => gate.kind === 'plan_review' && gate.targetId === report.id,
+      )
+    )
+      return;
+    const canApprove =
+      report.data.decision === 'PASS' ||
+      (report.data.phase === 'baseline' &&
+        report.data.decision === 'REVIEW_REQUIRED');
+    const retries = this.store.missions
+      .listDecisions(mission.id)
+      .filter(
+        decision =>
+          decision.action === 'resume' &&
+          decision.targetId.startsWith('engineering_consistency-'),
+      ).length;
+    for (const previous of gates.filter(
+      gate =>
+        gate.kind === 'plan_review' &&
+        gate.targetId.startsWith('engineering_consistency-'),
+    )) {
+      this.store.missions.resolveGate(previous.id, 'dismissed');
+    }
+    const gate = this.store.missions.openGate({
+      missionId: mission.id,
+      kind: 'plan_review',
+      targetId: report.id,
+      targetHash: report.hash,
+      targetRevision: report.revision,
+      question:
+        (report.data.phase === 'baseline'
+          ? 'Baseline consistency'
+          : 'Pre-Coding Consistency Gate') +
+        ' — ' +
+        report.data.decision,
+      contextSnippet: [
+        ...report.data.findings.map(f => '[' + f.owner + '] ' + f.description),
+        ...report.data.limits,
+      ]
+        .slice(0, 7)
+        .join('\n'),
+      options: [
+        ...(canApprove
+          ? [
+              {
+                action: 'approve_plan' as const,
+                label:
+                  report.data.phase === 'baseline'
+                    ? 'Confirm baseline with findings'
+                    : 'Approve plan and start Coding',
+                recommended: true,
+                requiresFeedback: report.data.phase === 'baseline',
+                consequencePreview:
+                  report.data.phase === 'baseline'
+                    ? 'Records the baseline decision and starts requirements analysis.'
+                    : 'Admits this exact plan and graph to execution.',
+              },
+            ]
+          : []),
+        ...((!canApprove || report.data.phase === 'pre_coding') && retries < 2
+          ? [
+              {
+                action: 'resume' as const,
+                label: 'Revise or recheck planning',
+                recommended: !canApprove,
+                requiresFeedback: !qaRetryDesignId(report.data),
+                consequencePreview:
+                  'Routes feedback into the relevant planning stages and rechecks consistency.',
+              },
+            ]
+          : []),
+        {
+          action: 'reject',
+          label: 'Stop Mission',
+          recommended: false,
+          requiresFeedback: true,
+          consequencePreview: 'Keeps Coding blocked.',
+        },
+      ],
+    });
+    this.store.missions.updateMissionCas(mission.id, undefined, {
+      status: 'paused_human',
+      stage: report.data.phase === 'baseline' ? 'understand' : 'plan_validate',
+    });
+    this.publish({
+      type: 'gate.opened',
+      missionId: mission.id,
+      gateId: gate.id,
+      kind: gate.kind,
+      at: gate.createdAt,
+    });
+  }
+
+  compileAndValidateMission(
+    missionId: string,
+    revisionFeedback?: string,
+    resumeDesignId?: string,
+  ) {
+    const existing = this.compiling.get(missionId);
+    if (existing) return existing;
+    const pending = this.compileMissionPlan(
+      missionId,
+      revisionFeedback,
+      resumeDesignId,
+    ).finally(() => this.compiling.delete(missionId));
+    this.compiling.set(missionId, pending);
+    return pending;
+  }
+
+  private async compileMissionPlan(
+    missionId: string,
+    revisionFeedback?: string,
+    resumeDesignId?: string,
+  ): Promise<{
     readonly changes: readonly ChangeRecord[];
     readonly validation: ValidationReport;
     readonly trial: TrialSimulationReport;
@@ -1527,59 +1755,186 @@ export class MissionOrchestrator {
       );
     }
 
+    const requirementDoc = writeRequirements(this.store, mission, baseline);
     const existingChanges = this.store.listChangesForMission(missionId);
     let changes: ChangeRecord[] = [...existingChanges];
+    const mayReplace = changes.every(c =>
+      this.store.listGraphNodes(c.id).every(n => n.attemptCount === 0),
+    );
 
-    if (changes.length === 0) {
-      const targetIds = mission.configOverrides.targetRepoIds;
-      let repos = this.store.listRepositories(mission.hubId);
-      if (targetIds && targetIds.length > 0) {
-        const set = new Set(targetIds);
-        repos = repos.filter(r => set.has(r.id));
-      }
-      const domainTerms = this.store.listDomainTerms(mission.hubId);
-      const prdMarkdown =
-        this.hama.getDetail(missionId).prdMarkdown ?? baseline.prd.summary;
-      const blueprints = compileBaselineToChangeBlueprints({
-        title: mission.title,
-        summary: baseline.prd.summary,
-        baseline,
-        prdMarkdown,
-        repos,
-        domainTerms,
-      });
-
-      const policy = resolvePresetPolicy(
-        mission.preset,
-        mission.configOverrides,
-      );
-      const repoToChangeId = new Map<string, string>();
-      const created: ChangeRecord[] = [];
-      for (const bp of blueprints) {
-        const depChangeIds = bp.dependsOnRepoIds
-          .map(rid => repoToChangeId.get(rid))
-          .filter((cid): cid is string => Boolean(cid));
-
-        const chg = await this.closure.createAndPlanChange({
-          hubId: mission.hubId,
-          repoId: bp.repoId,
-          missionId: mission.id,
-          executionMode: mission.executionMode,
-          dependsOnChangeIds: depChangeIds,
-          precompiledBlueprint: bp,
-          title: bp.title,
-          summary: bp.summary,
-          permissionTier: policy.permissionTier,
-          maxOvernightHours: policy.maxOvernightHours,
-          budgetUsdLimit: policy.budgetUsdLimit,
-          leadAdapterId: mission.configOverrides.leadAdapterId,
-          workerAdapterId: mission.configOverrides.workerAdapterId,
-          worktreesRoot: this.worktreesRoot,
+    try {
+      if (changes.length === 0 || (revisionFeedback && mayReplace)) {
+        const repos = this.targetRepositories(mission);
+        const domainTerms = this.store.listDomainTerms(mission.hubId);
+        const prdMarkdown =
+          this.hama.getDetail(missionId).prdMarkdown ?? baseline.prd.summary;
+        const blueprints = compileBaselineToChangeBlueprints({
+          title: mission.title,
+          summary: baseline.prd.summary,
+          baseline,
+          prdMarkdown,
+          repos,
+          domainTerms,
         });
-        repoToChangeId.set(bp.repoId, chg.id);
-        created.push(chg);
+
+        const policy = resolvePresetPolicy(
+          mission.preset,
+          mission.configOverrides,
+        );
+        for (const repo of repos) {
+          if (blueprints.some(blueprint => blueprint.repoId === repo.id)) {
+            await this.worktrees.ensureGitRepoInitialized(
+              repo.localPath,
+              repo.defaultBranch,
+            );
+          }
+        }
+        const design = await this.consistency.design(
+          mission,
+          baseline,
+          blueprints,
+          repos,
+          requirementDoc,
+          revisionFeedback,
+          resumeDesignId,
+        );
+        const testing = new Map<
+          string,
+          Awaited<ReturnType<typeof planQaLead>>
+        >();
+        for (const bp of design.blueprints) {
+          const repo = repos.find(item => item.id === bp.repoId)!;
+          const base = design.sourceRevisions[bp.repoId];
+          const configEntry =
+            base && mission.executionMode === 'live'
+              ? gitRead(repo.localPath, [
+                  'ls-tree',
+                  base,
+                  '--',
+                  TEST_POLICY_PATH,
+                ])
+              : null;
+          if (configEntry && !/^100(?:644|755) blob /.test(configEntry)) {
+            throw new ForgeError(
+              'VALIDATION_ERROR',
+              'TestPilot-QA policy must be a regular Git file.',
+              422,
+            );
+          }
+          const configText = configEntry
+            ? gitRead(repo.localPath, ['show', base + ':' + TEST_POLICY_PATH])
+            : null;
+          if (configEntry && configText === null)
+            throw new ForgeError(
+              'VALIDATION_ERROR',
+              'Cannot read TestPilot-QA policy.',
+              422,
+            );
+          const config =
+            configText === null ? null : readJointTestPolicy(configText);
+          const hybrid =
+            configText !== null && JSON.parse(configText).mode === 'hybrid';
+          const qa = await planQaLead({
+            store: this.store,
+            adapters: this.adapters,
+            mission,
+            cwd: repo.localPath,
+            phases: bp.phases,
+            config,
+            hybrid,
+            context: {
+              handoff: design.handoff.get(bp.repoId),
+              feedback: revisionFeedback,
+            },
+            signal: this.rootSignal,
+          });
+          testing.set(bp.repoId, qa);
+        }
+        const repoToChangeId = new Map<string, string>();
+        const created: ChangeRecord[] = [];
+        for (const bp of design.blueprints) {
+          const depChangeIds = bp.dependsOnRepoIds
+            .map(rid => repoToChangeId.get(rid))
+            .filter((cid): cid is string => Boolean(cid));
+
+          const chg = await this.closure.createAndPlanChange({
+            hubId: mission.hubId,
+            repoId: bp.repoId,
+            missionId: mission.id,
+            executionMode: mission.executionMode,
+            dependsOnChangeIds: depChangeIds,
+            precompiledBlueprint: bp,
+            preparedTestingPhases: testing.get(bp.repoId)!.phases,
+            expectedBaseCommit: design.sourceRevisions[bp.repoId],
+            title: bp.title,
+            summary: bp.summary,
+            permissionTier: policy.permissionTier,
+            maxOvernightHours: policy.maxOvernightHours,
+            budgetUsdLimit: policy.budgetUsdLimit,
+            leadAdapterId: mission.configOverrides.leadAdapterId,
+            workerAdapterId: mission.configOverrides.workerAdapterId,
+            worktreesRoot: this.worktreesRoot,
+          });
+          repoToChangeId.set(bp.repoId, chg.id);
+          created.push(chg);
+        }
+        this.store.atomic(() => {
+          for (const change of existingChanges)
+            this.store.archiveChange(change.id);
+          for (const change of created) {
+            const qa = testing.get(change.repoId)!.record;
+            const artifact = this.store.hama.writeArtifact(
+              missionId,
+              'engineering_qa',
+              qa,
+              change.repoId,
+            );
+            this.store.missions.appendEvent(
+              missionId,
+              'qa_lead.planned',
+              'qa_lead',
+              {
+                origin: qa.origin,
+                repoId: change.repoId,
+                artifactId: artifact.id,
+                policySha256: sha256Canonical(qa.policy),
+                designArtifactId: design.spec.id,
+              },
+            );
+          }
+        });
+        changes = created;
       }
-      changes = created;
+    } catch (error) {
+      for (const change of this.store.listChangesForMission(missionId)) {
+        if (!existingChanges.some(prior => prior.id === change.id))
+          this.store.archiveChange(change.id);
+      }
+      const report = this.consistency.recordPlanningFailure(
+        mission,
+        error,
+        revisionFeedback,
+      );
+      this.openConsistencyGate(mission, report);
+      return {
+        changes,
+        validation: {
+          valid: false,
+          errorCount: 1,
+          warningCount: 0,
+          infoCount: 0,
+          issues: [],
+          checkedAt: report.createdAt,
+        },
+        trial: {
+          feasible: false,
+          totalExecutableNodes: 0,
+          estimatedWaves: [],
+          criticalPathLength: 0,
+          contendedNodePairs: [],
+          unreachableNodeCodes: [],
+        },
+      };
     }
 
     const nodesByChange = new Map(
@@ -1637,56 +1992,45 @@ export class MissionOrchestrator {
       },
     );
 
-    if (validation.valid && trial.feasible && policy.autoAdvancePlan) {
+    const spec = this.store.hama.latestArtifact<
+      import('../consistency/documents.ts').EngineeringDocument
+    >(missionId, documentKind('spec'));
+    const currentReport = this.store.hama.latestArtifact<ConsistencyReport>(
+      missionId,
+      'engineering_consistency',
+      'pre_coding',
+    );
+    if (
+      currentReport?.data.fingerprint !==
+        planFingerprint(this.store, mission) ||
+      revisionFeedback
+    ) {
+      writePlans(
+        this.store,
+        mission,
+        changes,
+        spec?.data.sourceRevisions ?? {},
+      );
+    }
+    const report = await this.consistency.checkPlan(
+      mission,
+      baseline,
+      changes,
+      validation,
+      trial.feasible,
+      revisionFeedback,
+    );
+    this.consistency.writeImpact(mission, baseline, changes);
+    updateExecutionDocuments(this.store, missionId);
+    if (report.data.decision === 'PASS' && policy.autoAdvancePlan) {
+      this.consistency.approvePlan(
+        this.mustMission(missionId),
+        report.id,
+        'master.plan_policy',
+      );
       await this.triggerMissionExecutionByMode(this.mustMission(missionId));
     } else {
-      const targetHash = sha256Canonical({
-        baselineId: baseline.id,
-        changeIds: changes.map(c => c.id),
-        validationValid: validation.valid,
-      });
-      const gate = this.store.missions.openGate({
-        missionId,
-        kind: 'plan_review',
-        targetId: baseline.id,
-        targetHash,
-        targetRevision: baseline.revision,
-        question: `Review compiled execution plan (${changes.length} repo Change(s), ${validation.errorCount} error(s), ${trial.criticalPathLength} wave(s))?`,
-        contextSnippet:
-          validation.issues
-            .slice(0, 5)
-            .map(i => `[${i.level.toUpperCase()}] ${i.message}`)
-            .join('\n') ||
-          'All SpecValidator checks passed and TrialSimulator confirmed feasible parallel waves.',
-        options: [
-          {
-            action: 'approve_plan',
-            label: 'Approve Plan & Start Build Execution',
-            recommended: validation.valid && trial.feasible,
-            consequencePreview:
-              'Launches Twin-Graph workers across isolated repository worktrees.',
-            requiresFeedback: false,
-          },
-          {
-            action: 'reject',
-            label: 'Hold / Reject Plan',
-            recommended: false,
-            consequencePreview:
-              'Marks the Mission failed for manual re-design.',
-            requiresFeedback: true,
-          },
-        ],
-      });
-      this.store.missions.updateMissionCas(missionId, undefined, {
-        status: 'paused_human',
-      });
-      this.publish({
-        type: 'gate.opened',
-        missionId,
-        gateId: gate.id,
-        kind: gate.kind,
-        at: gate.createdAt,
-      });
+      this.openConsistencyGate(this.mustMission(missionId), report);
     }
 
     return {changes, validation, trial};
@@ -1699,6 +2043,7 @@ export class MissionOrchestrator {
     }
     const runPromise = this.runMissionExecutionLoop(missionId).finally(() => {
       this.activeMissionRuns.delete(missionId);
+      updateExecutionDocuments(this.store, missionId);
     });
     this.activeMissionRuns.set(missionId, runPromise);
     return runPromise;
@@ -1708,6 +2053,8 @@ export class MissionOrchestrator {
     missionId: string,
   ): Promise<MissionRecord> {
     this.mustMission(missionId);
+    if (this.store.hama.getRun(missionId))
+      assertPlanAdmitted(this.store, missionId);
 
     this.store.missions.updateMissionCas(missionId, undefined, {
       status: 'executing',
@@ -2191,7 +2538,7 @@ export class MissionOrchestrator {
           status: 'requirements',
           stage: 'converge_spec',
         });
-        const out = await this.hama.startOrAdvance(missionId, {
+        const out = await this.startRequirements(missionId, {
           signal: this.rootSignal,
         });
         if (out.baseline) {
@@ -2205,7 +2552,7 @@ export class MissionOrchestrator {
           status: 'requirements',
           stage: 'converge_spec',
         });
-        const out = await this.hama.startOrAdvance(missionId, {
+        const out = await this.startRequirements(missionId, {
           signal: this.rootSignal,
         });
         if (out.baseline) {
@@ -2248,7 +2595,7 @@ export class MissionOrchestrator {
         status: 'requirements',
         stage: 'converge_spec',
       });
-      const out = await this.hama.startOrAdvance(missionId, {
+      const out = await this.startRequirements(missionId, {
         signal: this.rootSignal,
         feedback: decision.feedback,
       });
@@ -2321,12 +2668,74 @@ export class MissionOrchestrator {
     }
 
     if (gate.kind === 'plan_review') {
-      if (decision.action === 'approve_plan') {
-        await this.triggerMissionExecutionByMode(this.mustMission(missionId));
-      } else {
+      if (decision.action === 'reject') {
         this.store.missions.updateMissionCas(missionId, undefined, {
           status: 'failed',
         });
+        return;
+      }
+      const report = this.store.hama.getArtifactById<ConsistencyReport>(
+        missionId,
+        gate.targetId,
+      );
+      if (report?.data.phase === 'baseline') {
+        if (decision.action === 'approve_plan') {
+          this.store.hama.writeArtifact(
+            missionId,
+            'engineering_baseline_review',
+            {
+              reportId: report.id,
+              decisionId: decision.id,
+              feedback: decision.feedback,
+            },
+          );
+          this.store.missions.appendEvent(
+            missionId,
+            'consistency.baseline_reviewed',
+            decision.actor,
+            {reportId: report.id, decisionId: decision.id},
+          );
+        } else {
+          await this.consistency.checkBaseline(
+            mission,
+            this.targetRepositories(mission),
+            true,
+          );
+        }
+        this.store.missions.updateMissionCas(missionId, undefined, {
+          status: 'requirements',
+          stage: 'converge_spec',
+        });
+        const out = await this.startRequirements(missionId, {
+          signal: this.rootSignal,
+          feedback: decision.feedback,
+        });
+        if (out.baseline) await this.compileAndValidateMission(missionId);
+      } else if (decision.action === 'resume' || !report) {
+        const feedback = [
+          decision.feedback,
+          ...(report?.data.findings.map(
+            finding =>
+              finding.owner +
+              ': ' +
+              finding.description +
+              ' — ' +
+              finding.action,
+          ) ?? []),
+        ]
+          .join('\n')
+          .slice(0, 6000);
+        const resumeDesignId = !feedback.trim()
+          ? qaRetryDesignId(report?.data)
+          : undefined;
+        await this.compileAndValidateMission(
+          missionId,
+          feedback,
+          resumeDesignId,
+        );
+      } else {
+        this.consistency.approvePlan(mission, report.id, decision.actor);
+        await this.triggerMissionExecutionByMode(this.mustMission(missionId));
       }
       return;
     }
@@ -2440,7 +2849,7 @@ export class MissionOrchestrator {
         }
       }
       if (!mission.activeBaselineId) {
-        const out = await this.hama.startOrAdvance(missionId, {
+        const out = await this.startRequirements(missionId, {
           signal: this.rootSignal,
           feedback: decision.feedback,
         });
@@ -2529,6 +2938,15 @@ export class MissionOrchestrator {
   private async triggerMissionExecutionByMode(
     mission: MissionRecord,
   ): Promise<void> {
+    if (this.store.hama.getRun(mission.id)) {
+      try {
+        assertPlanAdmitted(this.store, mission.id);
+      } catch (error) {
+        if (this.compiling.has(mission.id)) throw error;
+        await this.compileAndValidateMission(mission.id);
+        return;
+      }
+    }
     if (mission.executionMode === 'simulation') {
       await this.startMissionExecution(mission.id);
       return;

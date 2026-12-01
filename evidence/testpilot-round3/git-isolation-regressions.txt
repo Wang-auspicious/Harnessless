@@ -1,0 +1,49 @@
+▶ Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station
+  ✔ provisions isolated worktrees, blocks path traversal, and preserves rescue ref on rewind (1376.43ms)
+  ✔ authenticates per-attempt MCP bearer tokens and revokes access immediately after slice exit (39.0911ms)
+✔ Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station (1416.3078ms)
+warning: in the working copy of 'registration.mjs', LF will be replaced by CRLF the next time Git touches it
+✔ native Mission HTTP flow creates versioned planning documents, admits Coding after checks and exports incremental history (6610.8942ms)
+ℹ {"status":"paused_human","gate":"triage_confirm","question":"Confirm express track for MSN-001 (1 repo(s), mode=simulation)?"}
+ℹ {"status":"paused_human","gate":"confirmation","question":"Freeze PRD rev 1 (2 requirements) as an immutable Requirements Baseline?"}
+ℹ {"status":"paused_human","gate":"plan_review","question":"Pre-Coding Consistency Gate — PASS"}
+ℹ {"status":"paused_human","gate":"delivery_approval","question":"All 1 repository Change(s) certified and merge-clean. Finalize Delivery?"}
+ℹ {"status":"delivered"}
+ℹ {"mode":"simulation","incremental":false,"planned":"engineering_consistency-17b72b10-6","admissionSeq":11,"firstCodingSeq":12,"terminalStatus":"delivered","exports":["requirement","spec","task","test","test-report","traceability","consistency-report"],"checkModes":[["baseline","NOT_RUN","NOT_RUN"],["pre_coding","PASS","NOT_RUN"],["pre_coding","PASS","NOT_RUN"]]}
+ℹ {"status":"paused_human","gate":"triage_confirm","question":"Confirm express track for MSN-002 (1 repo(s), mode=simulation)?"}
+ℹ {"status":"paused_human","gate":"confirmation","question":"Freeze PRD rev 1 (2 requirements) as an immutable Requirements Baseline?"}
+ℹ {"status":"paused_human","gate":"plan_review","question":"Pre-Coding Consistency Gate — PASS"}
+ℹ {"status":"paused_human","gate":"delivery_approval","question":"All 1 repository Change(s) certified and merge-clean. Finalize Delivery?"}
+ℹ {"status":"delivered"}
+ℹ {"mode":"simulation","incremental":true,"planned":"engineering_consistency-b62e4e11-c","admissionSeq":11,"firstCodingSeq":12,"terminalStatus":"delivered","exports":["requirement","spec","task","test","test-report","traceability","consistency-report","change-impact-report"],"checkModes":[["baseline","REVIEW_REQUIRED","NOT_RUN"],["pre_coding","PASS","NOT_RUN"],["pre_coding","PASS","NOT_RUN"]]}
+✔ a Mission repository nested under another Git worktree has its own baseline and status (1418.2624ms)
+✔ Mission does not pass a live requirements baseline into simulation (682.0802ms)
+﹣ configured provider plans QA and checks consistency through the native live Mission (0.4243ms) # SKIP
+✔ the native adapter sends one HTTP request for a text-only QA planning turn (442.6064ms)
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+✔ committed source anchors and a changed approval identify registration impact and planned regressions (2044.9238ms)
+ℹ {"source":"committed Python fixture","adapter":"mock","baseline":"REVIEW_REQUIRED","staticDrift":["Static source check could not locate parameter user_id in registration.py.","Static source check could not locate field user_id in registration.py."],"impact":"engineering_doc_change-impact-report-acb268f8-3","developmentTasks":2,"regressionTasks":6}
+✔ required semantic check exhausts bounded retries and keeps Coding blocked (2365.9535ms)
+ℹ {"adapter":"mock","semanticCalls":6,"gate":"BLOCKED","codingStarted":false}
+✔ mocked live adapter output plans real Twin-Graph gates and a semantic conflict blocks Coding until revised (1695.301ms)
+ℹ {"adapter":"mock","modelCalls":["lead","qa_lead","evaluator","lead","qa_lead","evaluator"],"firstGate":"FAIL","revisedGate":"PASS","staleApprovalHttp":409,"structuralBlockingFindings":8,"graphTestRoles":["generation","regression","gate","integration"]}
+✔ QA validation retries illegal dependency, respects config fallback and selects fixture frameworks (537.0269ms)
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+✔ incremental Mission reports committed API drift before starting HAMA (903.4911ms)
+ℹ {"model":"mock","phase":"baseline","decision":"REVIEW_REQUIRED","finding":{"category":"semantic","severity":"blocking","owner":"human","confidence":"high","evidenceRefs":["candidate/0/spec.md","source/repo-17112496/registration.py"],"description":"The supplied design uses user_id and committed source uses account_id.","action":"Confirm the public interface before changing code or approving documentation.","id":"BASE-7"},"codeStarted":false}
+✔ integration policy rejects cycles, missing dependency links and mocked formal suites (3.9242ms)
+✔ Mission admits bottom-up Git trees and isolates Driver and integration regressions across reviewed repairs (29588.672ms)
+ℹ {"events":[{"code":"C","state":"running","at":"2026-12-01T14:22:09.222Z"},{"code":"A.qa","state":"running","at":"2026-12-01T14:22:11.065Z"},{"code":"Y","state":"running","at":"2026-12-01T14:22:11.305Z"},{"code":"C","state":"certified","at":"2026-12-01T14:22:11.702Z"},{"code":"D.qa","state":"running","at":"2026-12-01T14:22:12.798Z"},{"code":"A.qa","state":"blocked_human","at":"2026-12-01T14:22:13.986Z"},{"code":"D.qa","state":"running","at":"2026-12-01T14:22:14.693Z"},{"code":"Y","state":"running","at":"2026-12-01T14:22:14.694Z"},{"code":"A.qa","state":"running","at":"2026-12-01T14:22:16.483Z"},{"code":"integration.math","state":"running","at":"2026-12-01T14:22:17.854Z"},{"code":"D.qa","state":"certified","at":"2026-12-01T14:22:18.019Z"},{"code":"A.qa","state":"certified","at":"2026-12-01T14:22:18.827Z"},{"code":"integration.database","state":"running","at":"2026-12-01T14:22:18.831Z"},{"code":"integration.math","state":"certified","at":"2026-12-01T14:22:19.949Z"},{"code":"integration.database","state":"certified","at":"2026-12-01T14:22:20.971Z"},{"code":"integration.service","state":"running","at":"2026-12-01T14:22:20.975Z"},{"code":"Y","state":"certified","at":"2026-12-01T14:22:21.387Z"},{"code":"integration.service","state":"blocked_human","at":"2026-12-01T14:22:24.500Z"},{"code":"C","state":"running","at":"2026-12-01T14:22:24.879Z"},{"code":"C","state":"certified","at":"2026-12-01T14:22:25.604Z"},{"code":"integration.service","state":"running","at":"2026-12-01T14:22:26.942Z"},{"code":"integration.service","state":"certified","at":"2026-12-01T14:22:30.788Z"},{"code":"integration.frontend","state":"running","at":"2026-12-01T14:22:30.790Z"},{"code":"integration.frontend","state":"certified","at":"2026-12-01T14:22:35.227Z"},{"code":"integration.database.regression","state":"running","at":"2026-12-01T14:22:35.231Z"},{"code":"integration.math.regression","state":"running","at":"2026-12-01T14:22:35.232Z"},{"code":"integration.service.regression","state":"running","at":"2026-12-01T14:22:35.233Z"},{"code":"integration.frontend.regression","state":"running","at":"2026-12-01T14:22:35.234Z"},{"code":"integration.database.regression","state":"certified","at":"2026-12-01T14:22:36.546Z"},{"code":"integration.math.regression","state":"certified","at":"2026-12-01T14:22:36.696Z"},{"code":"integration.service.regression","state":"certified","at":"2026-12-01T14:22:36.790Z"},{"code":"integration.frontend.regression","state":"certified","at":"2026-12-01T14:22:36.929Z"}],"groups":[{"group":"math","attempt":1,"tree":"8eb31f4eb058f176df0d3d39588fc37f1c72ca6b","passed":true,"regressions":1},{"group":"database","attempt":1,"tree":"ec090cda69004a1eb3c3cf703d8c076f8d01fc08","passed":true,"regressions":1},{"group":"service","attempt":1,"tree":"ab4d5dbfe5a9b724b964a2e8a776f69ad4d01b5e","passed":false,"failedSuite":"P1/A","regressions":5},{"group":"service","attempt":2,"tree":"a86673be41de396b6fc8821789d44e252a70ec65","passed":true,"regressions":5},{"group":"frontend","attempt":1,"tree":"2019a0be4c58fe486b866205d5b50a441de4f3d7","passed":true,"regressions":6}]}
+✔ Mission stops at the integration retry budget without discarding the admitted lower group (16342.1051ms)
+✔ TestPilot process blocks empty, skipped and failing suites and measures real coverage (997.3825ms)
+✔ Mission runs A and test generation together, then releases C while B is still running (7912.638ms)
+ℹ [{"code":"A","status":"running","at":"2026-12-01T14:22:56.054Z"},{"code":"A.tests","status":"running","at":"2026-12-01T14:22:56.055Z"},{"code":"B","status":"running","at":"2026-12-01T14:22:56.055Z"},{"code":"A","status":"certified","at":"2026-12-01T14:22:57.029Z"},{"code":"A.tests","status":"certified","at":"2026-12-01T14:22:57.236Z"},{"code":"A.qa","status":"running","at":"2026-12-01T14:22:57.341Z"},{"code":"A.qa","status":"ready","at":"2026-12-01T14:22:57.994Z"},{"code":"A.tests","status":"running","at":"2026-12-01T14:22:57.996Z"},{"code":"A.tests","status":"certified","at":"2026-12-01T14:22:58.800Z"},{"code":"A.qa","status":"running","at":"2026-12-01T14:22:58.917Z"},{"code":"A.qa","status":"certified","at":"2026-12-01T14:22:59.569Z"},{"code":"C","status":"running","at":"2026-12-01T14:22:59.571Z"},{"code":"C","status":"certified","at":"2026-12-01T14:23:00.348Z"},{"code":"B","status":"certified","at":"2026-12-01T14:23:00.555Z"}]
+ℹ tests 17
+ℹ suites 1
+ℹ pass 16
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 78881.7636

@@ -179,7 +179,41 @@ export function dslObject<
 
 export const dslIdentifier = dslString(80, 1, /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/);
 
-export function extractJsonPayload<T>(rawText: string, schema: Schema<T>): T {
+export function jsonShapeExample(
+  schema: Record<string, unknown>,
+  name = 'value',
+): unknown {
+  if (Array.isArray(schema['enum'])) return schema['enum'][0];
+  switch (schema['type']) {
+    case 'object': {
+      const fields = schema['properties'] as Record<
+        string,
+        Record<string, unknown>
+      >;
+      const required = schema['required'] as string[];
+      return Object.fromEntries(
+        required.map(key => [key, jsonShapeExample(fields[key]!, key)]),
+      );
+    }
+    case 'array':
+      return Number(schema['minItems']) > 0
+        ? [jsonShapeExample(schema['items'] as Record<string, unknown>, name)]
+        : [];
+    case 'number':
+    case 'integer':
+      return schema['minimum'] ?? 0;
+    case 'boolean':
+      return false;
+    default:
+      return '<' + name + '>';
+  }
+}
+
+export function extractJsonPayload<T>(
+  rawText: string,
+  schema: Schema<T>,
+  options?: {readonly allowRootIdMetadata?: boolean},
+): T {
   const candidate = extractBalancedJsonObject(rawText);
   if (!candidate) {
     throw new SchemaError('Response did not contain a valid JSON object');
@@ -190,6 +224,21 @@ export function extractJsonPayload<T>(rawText: string, schema: Schema<T>): T {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new SchemaError(`Malformed JSON object: ${msg}`);
+  }
+  const fields = schema.json['properties'];
+  if (
+    options?.allowRootIdMetadata &&
+    fields &&
+    typeof fields === 'object' &&
+    !Object.hasOwn(fields, 'id') &&
+    parsed &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    'id' in parsed &&
+    typeof parsed.id === 'string'
+  ) {
+    const {id: _id, ...payload} = parsed;
+    return schema.parse(payload);
   }
   return schema.parse(parsed);
 }

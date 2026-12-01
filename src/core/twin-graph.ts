@@ -29,6 +29,10 @@ export interface TaskBlueprint {
   readonly outputContract?: string;
 }
 
+export function simulationSlicePath(code: string): string {
+  return '.forgeops/slices/' + code.replace(/[^A-Za-z0-9_-]/g, '_') + '.md';
+}
+
 export interface PhaseBlueprint {
   readonly code: string;
   readonly title: string;

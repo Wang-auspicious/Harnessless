@@ -7,6 +7,17 @@
 import {randomBytes, randomInt, timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {
+  DOCUMENTS,
+  exportMarkdown,
+  type EngineeringDocument,
+} from '../consistency/documents.ts';
+import {
+  artifactRef,
+  documentKind,
+  planFingerprint,
+} from '../consistency/admission.ts';
+import type {ConsistencyReport} from '../consistency/contracts.ts';
+import {
   createServer,
   type IncomingMessage,
   type Server,
@@ -1524,6 +1535,105 @@ export class ForgeHttpServer {
           200,
           await this.missions.checkDeliveryReadiness(readinessMatch[1]!),
         );
+        return;
+      }
+
+      const documentsMatch =
+        /^\/api\/missions\/([^/]+)\/engineering\/(documents|bundle|planning)(?:\/([a-z-]+)\.md(?:\/(\d+))?)?$/.exec(
+          path,
+        );
+      if (method === 'GET' && documentsMatch) {
+        const [, missionId, operation, name, version] = documentsMatch;
+        const mission = this.store.missions.getMission(missionId!);
+        if (!mission)
+          throw new ForgeError('NOT_FOUND', 'Mission was not found.', 404);
+        const artifacts = this.store.hama.listArtifacts(mission.id);
+        const docs = artifacts.filter(a =>
+          DOCUMENTS.some(n => a.kind === documentKind(n)),
+        ) as import('../shared/v3-types.ts').HamaArtifactRecord<EngineeringDocument>[];
+        const latest = DOCUMENTS.flatMap(n => {
+          const doc = docs.filter(a => a.data.name === n).at(-1);
+          return doc ? [doc] : [];
+        });
+        if (operation === 'documents' && name) {
+          const doc = version
+            ? docs.find(
+                a => a.data.name === name && a.revision === Number(version),
+              )
+            : latest.find(a => a.data.name === name);
+          if (!doc)
+            throw new ForgeError(
+              'NOT_FOUND',
+              'Document version was not found.',
+              404,
+            );
+          res.writeHead(200, {
+            'Content-Type': 'text/markdown; charset=utf-8',
+            'Content-Disposition':
+              'attachment; filename="' + doc.data.name + '.md"',
+            ETag: '"' + doc.hash + '"',
+          });
+          res.end(exportMarkdown(doc));
+        } else if (name) {
+          throw new ForgeError(
+            'NOT_FOUND',
+            'Engineering export was not found.',
+            404,
+          );
+        } else if (operation === 'bundle') {
+          this.sendJson(res, 200, {
+            missionId: mission.id,
+            files: Object.fromEntries(
+              latest.map(doc => [doc.data.name + '.md', exportMarkdown(doc)]),
+            ),
+          });
+        } else if (operation === 'planning') {
+          const reports = artifacts.filter(
+            a => a.kind === 'engineering_consistency',
+          );
+          const current = this.store.hama.latestArtifact<ConsistencyReport>(
+            mission.id,
+            'engineering_consistency',
+            'pre_coding',
+          );
+          this.sendJson(res, 200, {
+            missionId: mission.id,
+            qa: artifacts.filter(a => a.kind === 'engineering_qa'),
+            reports,
+            admission: this.store.hama.latestArtifact(
+              mission.id,
+              'engineering_admission',
+            ),
+            currentDecision: current
+              ? current.data.fingerprint ===
+                planFingerprint(this.store, mission)
+                ? current.data.decision
+                : 'BLOCKED'
+              : 'NOT_RUN',
+            changeImpact:
+              latest.find(a => a.data.name === 'change-impact-report') ?? null,
+          });
+        } else {
+          this.sendJson(res, 200, {
+            missionId: mission.id,
+            documents: docs.map(doc => ({
+              ...artifactRef(doc),
+              name: doc.data.name + '.md',
+              createdAt: doc.createdAt,
+              approval: doc.data.approval,
+              sourceRevisions: doc.data.sourceRevisions,
+              upstream: doc.data.upstream,
+              current: latest.some(a => a.id === doc.id),
+              url:
+                '/api/missions/' +
+                mission.id +
+                '/engineering/documents/' +
+                doc.data.name +
+                '.md/' +
+                doc.revision,
+            })),
+          });
+        }
         return;
       }
 
