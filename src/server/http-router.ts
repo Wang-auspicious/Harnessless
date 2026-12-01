@@ -39,6 +39,10 @@ import {
   INTENT_PRESETS,
 } from '../shared/control-schema.ts';
 import {ForgeError} from '../shared/errors.ts';
+import {
+  MAX_REQUEST_BODY_BYTES,
+  requestBodyTooLarge,
+} from '../shared/request-limits.ts';
 import type {RepoTier} from '../shared/types.ts';
 import type {
   DecisionAction,
@@ -2056,6 +2060,9 @@ export class ForgeHttpServer {
       });
     } catch (err) {
       if (err instanceof ForgeError) {
+        if (err.code === 'PAYLOAD_TOO_LARGE') {
+          res.setHeader('Connection', 'close');
+        }
         this.sendJson(res, err.status, {
           code: err.code,
           error: err.message,
@@ -2131,11 +2138,12 @@ export class ForgeHttpServer {
   private async readJsonBody(req: IncomingMessage): Promise<unknown> {
     const chunks: Buffer[] = [];
     let total = 0;
-    for await (const chunk of req) {
+    // Keep the socket open long enough to send the error if the body is too large.
+    for await (const chunk of req.iterator({destroyOnReturn: false})) {
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       total += buf.length;
-      if (total > 2_097_152) {
-        throw new ForgeError('VALIDATION_ERROR', 'Request payload > 2MB', 413);
+      if (total > MAX_REQUEST_BODY_BYTES) {
+        throw requestBodyTooLarge();
       }
       chunks.push(buf);
     }
