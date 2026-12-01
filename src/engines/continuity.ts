@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
@@ -55,6 +56,13 @@ import type {
 import type {ForgeStore} from '../store/database.ts';
 import type {CompletionCertifier} from './certifier.ts';
 import type {InfraStewardEngine} from './infra-steward.ts';
+import {
+  runCandidateTestSuite,
+  TestPilotCandidate,
+} from './testpilot-candidate.ts';
+import {unexecutedTestReport} from '../testing/executor.ts';
+import {publicTestEvidence} from '../testing/summary.ts';
+import type {TestExecutionEvidence} from '../shared/testing-types.ts';
 
 export type SsePublisher = (event: ForgeSseEvent) => void;
 
@@ -79,6 +87,7 @@ export class ContinuityEngine {
   private readonly publish: SsePublisher;
   private readonly hindsight?: HindsightEngine;
   private readonly runner?: ISandboxProcessRunner;
+  private readonly testPilot?: TestPilotCandidate;
   private readonly rootSignal?: AbortSignal;
   private readonly activeChangeRuns = new Set<string>();
   private readonly activeAbortControllers = new Map<string, AbortController>();
@@ -118,6 +127,9 @@ export class ContinuityEngine {
     this.publish = deps.publish;
     this.hindsight = deps.hindsight;
     this.runner = deps.runner;
+    this.testPilot = deps.runner
+      ? new TestPilotCandidate(deps.runner)
+      : undefined;
     this.rootSignal = deps.rootSignal;
   }
 
@@ -259,214 +271,301 @@ export class ContinuityEngine {
     const startedMs = Date.now();
     let rollingHandoff = this.buildHandoffFromStore(current);
     let lastSessionId: string | undefined;
+    const testing = this.store
+      .listGraphNodes(changeId)
+      .some(node => node.testing);
+    const testAbort = new AbortController();
+    const testSignal = AbortSignal.any([signal, testAbort.signal]);
+    const inFlight = new Map<GraphNode, Promise<boolean>>();
+    let halted = false;
+    const waitForNode = async () => {
+      if (inFlight.size) halted ||= await Promise.race(inFlight.values());
+    };
 
     let stepGuard = 0;
-    while (stepGuard < 200) {
-      stepGuard += 1;
-      if (signal.aborted) {
-        break;
-      }
-      current = this.store.getChange(changeId)!;
-      if (
-        current.status === 'paused_human' ||
-        current.status === 'archived' ||
-        current.status === 'cooldown_hold' ||
-        current.status === 'stale_upstream' ||
-        current.status === 'failed' ||
-        current.status === 'certified'
-      ) {
-        break;
-      }
-
-      const capturedEpoch = current.executionEpoch ?? 1;
-      const elapsedHours = (Date.now() - startedMs) / 3_600_000;
-      if (elapsedHours > current.maxOvernightHours) {
-        this.store.updateChangeStatusCas(changeId, capturedEpoch, {
-          status: 'paused_human',
-        });
-        const question = `Overnight continuity window (${current.maxOvernightHours}h) reached for ${current.code}. Continue execution?`;
-        this.raisePauseAttention(current, null, question);
-        this.openMissionPauseGate(current, {
-          nodeId: null,
-          kind: 'budget_extension',
-          targetId: current.id,
-          question,
-          contextSnippet: `Elapsed ${elapsedHours.toFixed(2)}h / max ${current.maxOvernightHours}h on ${current.code}.`,
-          options: [
-            {
-              action: 'extend_budget',
-              label: 'Extend Window & Resume Execution',
-              recommended: true,
-              consequencePreview:
-                'Extends overnight continuity window and resumes execution.',
-              requiresFeedback: false,
-            },
-            {
-              action: 'reject',
-              label: 'Stop & Mark Mission Failed',
-              recommended: false,
-              consequencePreview: 'Halts Mission execution.',
-              requiresFeedback: false,
-            },
-          ],
-        });
-        break;
-      }
-
-      const nodes = this.store.listGraphNodes(changeId);
-      const edges = this.store.listGraphEdges(changeId);
-      this.syncPhaseContainerStatuses(nodes);
-
-      const refreshedNodes = this.store.listGraphNodes(changeId);
-      const readyNodes = computeNextExecutableNodes(refreshedNodes, edges);
-      if (readyNodes.length === 0) {
-        break;
-      }
-
-      const wave = this.selectNonOverlappingWave(readyNodes, maxParallelSlots);
-      const liveMode = (current.executionMode ?? 'live') === 'live';
-      const reserve = liveMode ? wave.length * 0.15 : 0;
-
-      const reservation = this.store.atomic(() => {
-        const freshChange = this.store.getChange(changeId);
-        if (
-          !freshChange ||
-          (freshChange.executionEpoch ?? 1) !== capturedEpoch
-        ) {
-          return {ok: false as const, reason: 'epoch_changed' as const};
+    try {
+      while (stepGuard < (testing ? 1_000 : 200)) {
+        stepGuard += 1;
+        if (signal.aborted || halted) {
+          break;
         }
-        const changeOver = liveMode
-          ? freshChange.spentUsd + this.reservedInFlightUsd + reserve >
-            freshChange.budgetUsdLimit
-          : freshChange.spentUsd > freshChange.budgetUsdLimit;
-        const freshMission = freshChange.missionId
-          ? this.store.missions.getMission(freshChange.missionId)
-          : null;
-        const missionOver = freshMission
-          ? liveMode
-            ? freshMission.spentUsd + this.reservedInFlightUsd + reserve >
-              freshMission.budgetUsdLimit
-            : freshMission.spentUsd > freshMission.budgetUsdLimit
-          : false;
+        current = this.store.getChange(changeId)!;
+        if (
+          current.status === 'paused_human' ||
+          current.status === 'archived' ||
+          current.status === 'cooldown_hold' ||
+          current.status === 'stale_upstream' ||
+          current.status === 'failed' ||
+          current.status === 'certified'
+        ) {
+          break;
+        }
 
-        if (changeOver || missionOver) {
+        const capturedEpoch = current.executionEpoch ?? 1;
+        const elapsedHours = (Date.now() - startedMs) / 3_600_000;
+        if (elapsedHours > current.maxOvernightHours) {
           this.store.updateChangeStatusCas(changeId, capturedEpoch, {
             status: 'paused_human',
           });
-          return {
-            ok: false as const,
-            reason: 'budget_hit' as const,
-            freshChange,
-            freshMission,
-          };
-        }
-        this.reservedInFlightUsd += reserve;
-        return {ok: true as const, freshChange};
-      });
-
-      if (!reservation.ok) {
-        if (reservation.reason === 'budget_hit') {
-          const c = reservation.freshChange;
-          const m = reservation.freshMission;
-          const limitLabel = m
-            ? `Mission $${m.budgetUsdLimit.toFixed(2)} / Change $${c.budgetUsdLimit.toFixed(2)}`
-            : `$${c.budgetUsdLimit.toFixed(2)}`;
-          const question = `Budget ceiling (${limitLabel}) reached for ${c.code}. Approve extension?`;
-          this.raisePauseAttention(c, null, question);
-          this.openMissionPauseGate(c, {
+          const question = `Overnight continuity window (${current.maxOvernightHours}h) reached for ${current.code}. Continue execution?`;
+          this.raisePauseAttention(current, null, question);
+          this.openMissionPauseGate(current, {
             nodeId: null,
             kind: 'budget_extension',
-            targetId: c.id,
+            targetId: current.id,
             question,
-            contextSnippet: `Spent: Change $${c.spentUsd.toFixed(4)}${m ? `, Mission $${m.spentUsd.toFixed(4)}` : ''}, In-flight reserve: $${this.reservedInFlightUsd.toFixed(2)}.`,
+            contextSnippet: `Elapsed ${elapsedHours.toFixed(2)}h / max ${current.maxOvernightHours}h on ${current.code}.`,
             options: [
               {
                 action: 'extend_budget',
-                label: 'Extend Budget (+$25) & Resume',
+                label: 'Extend Window & Resume Execution',
                 recommended: true,
                 consequencePreview:
-                  'Raises Change and Mission USD ceilings by $25 and resumes execution.',
+                  'Extends overnight continuity window and resumes execution.',
                 requiresFeedback: false,
               },
               {
                 action: 'reject',
                 label: 'Stop & Mark Mission Failed',
                 recommended: false,
-                consequencePreview: 'Halts Mission execution at failed status.',
+                consequencePreview: 'Halts Mission execution.',
                 requiresFeedback: false,
               },
             ],
           });
           break;
         }
-        rollingHandoff = this.buildHandoffFromStore(
-          this.store.getChange(changeId) ?? current,
+
+        const nodes = this.store.listGraphNodes(changeId);
+        const edges = this.store.listGraphEdges(changeId);
+        this.syncPhaseContainerStatuses(nodes);
+
+        const refreshedNodes = this.store.listGraphNodes(changeId);
+        const activeIds = new Set([...inFlight.keys()].map(node => node.id));
+        const readyNodes = computeNextExecutableNodes(
+          refreshedNodes.map(node =>
+            activeIds.has(node.id) ? {...node, status: 'running'} : node,
+          ),
+          edges,
+        ).filter(
+          node =>
+            inFlight.size === 0 ||
+            (!BARRIER_KINDS.has(node.kind) &&
+              [...inFlight.keys()].every(
+                active =>
+                  !BARRIER_KINDS.has(active.kind) &&
+                  !this.qaScopesOverlap(node, active),
+              )),
         );
-        continue;
-      }
+        if (readyNodes.length === 0) {
+          if (inFlight.size) {
+            await waitForNode();
+            continue;
+          }
+          break;
+        }
 
-      current = reservation.freshChange;
-      const waveAbort = new AbortController();
-      this.activeWaveAbortControllers.set(changeId, waveAbort);
-      const waveSignal = AbortSignal.any([signal, waveAbort.signal]);
+        const available = maxParallelSlots - inFlight.size;
+        if (available < 1) {
+          await waitForNode();
+          continue;
+        }
+        const wave = this.selectNonOverlappingWave(readyNodes, available);
+        const liveMode = (current.executionMode ?? 'live') === 'live';
+        const reserve = liveMode ? wave.length * 0.15 : 0;
 
-      let haltRequested = false;
-      try {
-        const waveOutcomes = await Promise.allSettled(
-          wave.map(async node => {
-            try {
-              const out = await this.executeSingleNode(
-                current,
-                node,
-                rollingHandoff,
-                capturedEpoch,
-                waveSignal,
-                lastSessionId,
-              );
-              if (out.haltLoop && !waveAbort.signal.aborted) {
-                waveAbort.abort('wave_halt');
-              }
-              return out;
-            } catch (err) {
-              if (!waveAbort.signal.aborted) {
-                waveAbort.abort('wave_error');
-              }
-              throw err;
-            }
-          }),
-        );
+        const reservation = this.store.atomic(() => {
+          const freshChange = this.store.getChange(changeId);
+          if (
+            !freshChange ||
+            (freshChange.executionEpoch ?? 1) !== capturedEpoch
+          ) {
+            return {ok: false as const, reason: 'epoch_changed' as const};
+          }
+          const changeOver = liveMode
+            ? freshChange.spentUsd + this.reservedInFlightUsd + reserve >
+              freshChange.budgetUsdLimit
+            : freshChange.spentUsd > freshChange.budgetUsdLimit;
+          const freshMission = freshChange.missionId
+            ? this.store.missions.getMission(freshChange.missionId)
+            : null;
+          const missionOver = freshMission
+            ? liveMode
+              ? freshMission.spentUsd + this.reservedInFlightUsd + reserve >
+                freshMission.budgetUsdLimit
+              : freshMission.spentUsd > freshMission.budgetUsdLimit
+            : false;
 
-        const postChange = this.store.getChange(changeId);
-        if (
-          !postChange ||
-          (postChange.executionEpoch ?? 1) !== capturedEpoch ||
-          signal.aborted
-        ) {
-          rollingHandoff = this.buildHandoffFromStore(postChange ?? current);
+          if (changeOver || missionOver) {
+            if (inFlight.size)
+              return {ok: false as const, reason: 'in_flight' as const};
+            this.store.updateChangeStatusCas(changeId, capturedEpoch, {
+              status: 'paused_human',
+            });
+            return {
+              ok: false as const,
+              reason: 'budget_hit' as const,
+              freshChange,
+              freshMission,
+            };
+          }
+          this.reservedInFlightUsd += reserve;
+          return {ok: true as const, freshChange};
+        });
+
+        if (!reservation.ok) {
+          if (reservation.reason === 'in_flight') {
+            await waitForNode();
+            continue;
+          }
+          if (reservation.reason === 'budget_hit') {
+            const c = reservation.freshChange;
+            const m = reservation.freshMission;
+            const limitLabel = m
+              ? `Mission $${m.budgetUsdLimit.toFixed(2)} / Change $${c.budgetUsdLimit.toFixed(2)}`
+              : `$${c.budgetUsdLimit.toFixed(2)}`;
+            const question = `Budget ceiling (${limitLabel}) reached for ${c.code}. Approve extension?`;
+            this.raisePauseAttention(c, null, question);
+            this.openMissionPauseGate(c, {
+              nodeId: null,
+              kind: 'budget_extension',
+              targetId: c.id,
+              question,
+              contextSnippet: `Spent: Change $${c.spentUsd.toFixed(4)}${m ? `, Mission $${m.spentUsd.toFixed(4)}` : ''}, In-flight reserve: $${this.reservedInFlightUsd.toFixed(2)}.`,
+              options: [
+                {
+                  action: 'extend_budget',
+                  label: 'Extend Budget (+$25) & Resume',
+                  recommended: true,
+                  consequencePreview:
+                    'Raises Change and Mission USD ceilings by $25 and resumes execution.',
+                  requiresFeedback: false,
+                },
+                {
+                  action: 'reject',
+                  label: 'Stop & Mark Mission Failed',
+                  recommended: false,
+                  consequencePreview:
+                    'Halts Mission execution at failed status.',
+                  requiresFeedback: false,
+                },
+              ],
+            });
+            break;
+          }
+          rollingHandoff = this.buildHandoffFromStore(
+            this.store.getChange(changeId) ?? current,
+          );
           continue;
         }
 
-        for (const outcome of waveOutcomes) {
-          if (outcome.status === 'fulfilled') {
-            rollingHandoff = outcome.value.handoff;
-            lastSessionId = outcome.value.sessionId ?? lastSessionId;
-            if (outcome.value.haltLoop) {
+        current = reservation.freshChange;
+        if (testing) {
+          const change = current;
+          for (const node of wave) {
+            const task = this.executeSingleNode(
+              change,
+              node,
+              rollingHandoff,
+              capturedEpoch,
+              testSignal,
+              lastSessionId,
+            )
+              .then(out => {
+                rollingHandoff = out.handoff;
+                halted ||= out.haltLoop;
+                return out.haltLoop;
+              })
+              .catch(error => {
+                if (this.isEpochActive(changeId, capturedEpoch, testSignal)) {
+                  this.blockTestPilotNode(
+                    change,
+                    node,
+                    capturedEpoch,
+                    error instanceof Error ? error.message : String(error),
+                  );
+                }
+                halted = true;
+                return true;
+              })
+              .finally(() => {
+                inFlight.delete(node);
+                this.reservedInFlightUsd = Math.max(
+                  0,
+                  this.reservedInFlightUsd - reserve / wave.length,
+                );
+              });
+            inFlight.set(node, task);
+          }
+          continue;
+        }
+        const waveAbort = new AbortController();
+        this.activeWaveAbortControllers.set(changeId, waveAbort);
+        const waveSignal = AbortSignal.any([signal, waveAbort.signal]);
+
+        let haltRequested = false;
+        try {
+          const waveOutcomes = await Promise.allSettled(
+            wave.map(async node => {
+              try {
+                const out = await this.executeSingleNode(
+                  current,
+                  node,
+                  rollingHandoff,
+                  capturedEpoch,
+                  waveSignal,
+                  lastSessionId,
+                );
+                if (out.haltLoop && !waveAbort.signal.aborted) {
+                  waveAbort.abort('wave_halt');
+                }
+                return out;
+              } catch (err) {
+                if (!waveAbort.signal.aborted) {
+                  waveAbort.abort('wave_error');
+                }
+                throw err;
+              }
+            }),
+          );
+
+          const postChange = this.store.getChange(changeId);
+          if (
+            !postChange ||
+            (postChange.executionEpoch ?? 1) !== capturedEpoch ||
+            signal.aborted
+          ) {
+            rollingHandoff = this.buildHandoffFromStore(postChange ?? current);
+            continue;
+          }
+
+          for (const outcome of waveOutcomes) {
+            if (outcome.status === 'fulfilled') {
+              rollingHandoff = outcome.value.handoff;
+              lastSessionId = outcome.value.sessionId ?? lastSessionId;
+              if (outcome.value.haltLoop) {
+                haltRequested = true;
+              }
+            } else {
               haltRequested = true;
             }
-          } else {
-            haltRequested = true;
           }
+        } finally {
+          this.activeWaveAbortControllers.delete(changeId);
+          this.reservedInFlightUsd = Math.max(
+            0,
+            this.reservedInFlightUsd - reserve,
+          );
         }
-      } finally {
-        this.activeWaveAbortControllers.delete(changeId);
-        this.reservedInFlightUsd = Math.max(
-          0,
-          this.reservedInFlightUsd - reserve,
-        );
-      }
 
-      if (haltRequested) {
-        break;
+        if (haltRequested) {
+          break;
+        }
+      }
+    } finally {
+      if (inFlight.size) {
+        testAbort.abort('change_halted');
+        await Promise.allSettled(inFlight.values());
       }
     }
 
@@ -492,13 +591,21 @@ export class ContinuityEngine {
         continue;
       }
       const overlaps = picked.some(chosen =>
-        scopesOverlap(chosen.fileScope, candidate.fileScope),
+        this.qaScopesOverlap(chosen, candidate),
       );
       if (!overlaps) {
         picked.push(candidate);
       }
     }
     return picked.length > 0 ? picked : [readyNodes[0]!];
+  }
+
+  private qaScopesOverlap(a: GraphNode, b: GraphNode): boolean {
+    const readOnly = (node: GraphNode) =>
+      node.testing && node.testing.role !== 'generation';
+    return (
+      !(readOnly(a) && readOnly(b)) && scopesOverlap(a.fileScope, b.fileScope)
+    );
   }
 
   async manualRestoreToCheckpoint(
@@ -522,11 +629,15 @@ export class ContinuityEngine {
 
     await this.abortChangeRun(changeId);
 
-    const rewindRes = await this.worktrees.rewindToCheckpoint({
-      worktreePath: change.worktreePath,
-      changeCode: change.code,
-      targetCommitSha: cp.gitCommitSha,
-    });
+    const rewind = () =>
+      this.worktrees.rewindToCheckpoint({
+        worktreePath: change.worktreePath,
+        changeCode: change.code,
+        targetCommitSha: cp.gitCommitSha,
+      });
+    const rewindRes = this.testPilot
+      ? await this.testPilot.withPublicationLock(change.worktreePath, rewind)
+      : await rewind();
 
     const {updated, audit} = this.store.atomic(() => {
       this.store.updateCheckpointRescueRef(cp.id, rewindRes.rescueRef);
@@ -741,6 +852,80 @@ export class ContinuityEngine {
       attemptCount: node.attemptCount + 1,
     });
     this.emitProgress(change.id, node.id, 'running', `Executing ${node.code}`);
+
+    const graphTasks =
+      node.kind === 'task' || node.kind === 'ghost'
+        ? this.store.listGraphNodes(change.id)
+        : [];
+    const qaNodes = graphTasks.filter(n => n.testing);
+    if (qaNodes.length) {
+      if (
+        !this.testPilot ||
+        !this.runner ||
+        change.executionMode !== 'live' ||
+        process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+      ) {
+        this.blockTestPilotNode(
+          change,
+          node,
+          capturedEpoch,
+          'TestPilot requires a live change and operator authorization for trusted local execution.',
+        );
+        return {handoff, haltLoop: true};
+      }
+      if (node.testing && node.testing.role !== 'generation')
+        return this.executeTestGate(
+          change,
+          node,
+          capturedEpoch,
+          signal,
+          handoff,
+        );
+      const suites = qaNodes.map(n => n.testing!.suite);
+      const candidate = this.testPilot;
+      const checked = await candidate.withSnapshot(
+        change.worktreePath,
+        async (checkout, identity) => {
+          const developer =
+            node.testing?.role === 'generation'
+              ? graphTasks.find(
+                  task =>
+                    task.containerNodeId === node.containerNodeId &&
+                    task.code === node.testing!.developerCode,
+                )
+              : undefined;
+          const workerNode =
+            developer && node.testing
+              ? {
+                  ...node,
+                  description: `${node.description}\n\n${await candidate.testingContext(checkout, node.testing.suite, developer.fileScope)}`,
+                }
+              : node;
+          return this.executeWorkerSlice(
+            {...change, worktreePath: checkout},
+            workerNode,
+            handoff,
+            capturedEpoch,
+            signal,
+            prevSessionId,
+            () =>
+              candidate.publish({
+                checkout,
+                worktree: change.worktreePath,
+                ...identity,
+                node,
+                suites,
+                assertCurrent: () => {
+                  signal.throwIfAborted();
+                  if (!this.isEpochActive(change.id, capturedEpoch))
+                    throw new Error('Candidate execution epoch is stale.');
+                },
+              }),
+          );
+        },
+      );
+      return checked.result;
+    }
 
     if (node.kind === 'checkpoint') {
       const cpCommit = await this.worktrees.createCheckpoint({
@@ -1140,6 +1325,229 @@ export class ContinuityEngine {
     );
   }
 
+  private blockTestPilotNode(
+    change: ChangeRecord,
+    node: GraphNode,
+    epoch: number,
+    summary: string,
+  ) {
+    this.store.atomic(() => {
+      this.store.updateGraphNode(node.id, {
+        status: 'blocked_human',
+        outputSummary: summary,
+      });
+      this.store.updateChangeStatusCas(change.id, epoch, {
+        status: 'paused_human',
+      });
+    });
+    this.emitProgress(change.id, node.id, 'blocked_human', summary);
+    this.raisePauseAttention(change, node.id, summary);
+    this.openMissionPauseGate(change, {
+      nodeId: node.id,
+      kind: 'build_escalation',
+      targetId: change.id,
+      question: `Review ${change.code}/${node.code}: ${summary}`,
+      contextSnippet: summary,
+      options: [
+        {
+          action: 'resume',
+          label: 'Retry after review',
+          recommended: true,
+          consequencePreview:
+            'Re-run the blocked task against the current change tree.',
+          requiresFeedback: false,
+        },
+        {
+          action: 'reject',
+          label: 'Stop',
+          recommended: false,
+          consequencePreview: 'Mark the Mission failed.',
+          requiresFeedback: false,
+        },
+      ],
+    });
+  }
+
+  private async executeTestGate(
+    change: ChangeRecord,
+    node: GraphNode,
+    epoch: number,
+    signal: AbortSignal,
+    handoff: EpistemicHandoff,
+  ) {
+    const plan = node.testing!.suite;
+    const missionId = change.missionId ?? null;
+    const baselineId = missionId
+      ? (this.store.missions.getMission(missionId)?.activeBaselineId ?? null)
+      : null;
+    const baseline = baselineId
+      ? this.store.hama.getBaseline(baselineId)
+      : null;
+    let report = unexecutedTestReport(plan, 'No test execution was recorded.');
+    let tree: string | null = null;
+    let baseCommit: string | null = null;
+    let suiteDigest: string | null = null;
+    let release: (() => void) | undefined;
+    try {
+      release = await this.adapters.acquireAuxiliarySlot?.(signal);
+      const checked = await this.testPilot!.withSnapshot(
+        change.worktreePath,
+        async checkout => {
+          suiteDigest = await this.testPilot!.suiteDigest(checkout, plan.files);
+          if (!suiteDigest)
+            return unexecutedTestReport(
+              plan,
+              'Required test files lack a tracked Git identity.',
+            );
+          return runCandidateTestSuite({
+            runner: this.runner!,
+            cwd: checkout,
+            plan,
+            signal,
+            blockedCommandPatterns:
+              this.store.getConstitution().blockedCommands,
+          });
+        },
+      );
+      ({tree, baseCommit} = checked);
+      report = checked.result;
+      if (checked.inputsChanged) {
+        report = {
+          ...report,
+          passed: false,
+          decision: 'REVIEW_REQUIRED',
+          defect: {
+            category: 'UNKNOWN',
+            route: 'review',
+            summary: 'Test execution changed tracked candidate inputs.',
+          },
+        };
+      }
+    } catch (error) {
+      report = unexecutedTestReport(
+        plan,
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      release?.();
+    }
+    const currentBaselineId = missionId
+      ? (this.store.missions.getMission(missionId)?.activeBaselineId ?? null)
+      : null;
+    if (
+      !this.isEpochActive(change.id, epoch, signal) ||
+      currentBaselineId !== baselineId
+    ) {
+      if (this.isEpochActive(change.id, epoch))
+        this.store.updateGraphNode(node.id, {
+          status: 'ready',
+          attemptCount: node.attemptCount,
+        });
+      return {handoff, haltLoop: true};
+    }
+    const evidence: TestExecutionEvidence = {
+      ...report,
+      id: `test-${randomUUID()}`,
+      missionId,
+      repoId: change.repoId,
+      changeId: change.id,
+      nodeId: node.id,
+      attempt: node.attemptCount + 1,
+      executionEpoch: epoch,
+      changeVersion: change.version ?? 1,
+      executionMode: 'live',
+      baseline: baseline
+        ? {
+            id: baseline.id,
+            revision: baseline.revision,
+            sha256: baseline.sha256,
+          }
+        : null,
+      specDigest: sha256Text(change.specMarkdown),
+      policyDigest: sha256Canonical(plan),
+      environment: {
+        platform: process.platform,
+        architecture: process.arch,
+        node: process.versions.node,
+      },
+      tree,
+      baseCommit,
+      suiteDigest,
+      createdAt: new Date().toISOString(),
+    };
+    const summary =
+      report.defect?.summary ??
+      `${report.cases.length} required ${plan.level} cases passed.`;
+    const nodes = this.store.listGraphNodes(change.id);
+    const generation = nodes.find(
+      n =>
+        n.containerNodeId === node.containerNodeId &&
+        n.testing?.role === 'generation' &&
+        n.testing.developerCode === node.testing!.developerCode,
+    );
+    const retry =
+      node.testing!.role === 'gate' &&
+      !report.passed &&
+      report.defect?.route === 'testing' &&
+      generation &&
+      evidence.attempt < node.maxAttempts &&
+      generation.attemptCount < generation.maxAttempts;
+    this.store.atomic(() => {
+      this.store.addTestExecution(evidence);
+      if (change.missionId)
+        this.store.missions.appendEvent(
+          change.missionId,
+          'testing.executed',
+          'testpilot',
+          {
+            changeId: change.id,
+            nodeId: node.id,
+            reportId: evidence.id,
+            reportSha256: sha256Canonical(publicTestEvidence(evidence)),
+            executionEpoch: epoch,
+            attempt: evidence.attempt,
+            passed: evidence.passed,
+            defect: evidence.defect,
+            tree,
+            suiteDigest,
+          },
+        );
+      if (report.passed)
+        this.store.updateGraphNode(node.id, {
+          status: 'certified',
+          outputSummary: summary,
+        });
+      if (retry) {
+        this.store.updateGraphNode(node.id, {
+          status: 'ready',
+          outputSummary: summary,
+        });
+        this.store.updateGraphNode(generation.id, {
+          status: 'ready',
+          outputSummary: `${summary}\n${report.log.slice(-1_000)}`,
+        });
+      }
+    });
+    if (!report.passed && !retry) {
+      this.blockTestPilotNode(
+        change,
+        node,
+        epoch,
+        evidence.attempt >= node.maxAttempts
+          ? `QA retry budget exhausted. ${summary}`
+          : summary,
+      );
+    } else {
+      this.emitProgress(
+        change.id,
+        node.id,
+        report.passed ? 'certified' : 'ready',
+        summary,
+      );
+    }
+    return {handoff, haltLoop: !report.passed && !retry};
+  }
+
   private async executeWorkerSlice(
     change: ChangeRecord,
     node: GraphNode,
@@ -1147,6 +1555,7 @@ export class ContinuityEngine {
     capturedEpoch: number,
     signal: AbortSignal,
     prevSessionId?: string,
+    publishCandidate?: () => Promise<void>,
   ): Promise<{
     readonly handoff: EpistemicHandoff;
     readonly sessionId?: string;
@@ -1157,7 +1566,7 @@ export class ContinuityEngine {
     const repo = this.store.getRepository(change.repoId)!;
     const snapKey = `${change.id}:${node.id}`;
 
-    if (node.attemptCount > 0) {
+    if (!publishCandidate && node.attemptCount > 0) {
       const preAttemptFiles = this.nodePreAttemptSnapshots.get(snapKey);
       if (preAttemptFiles !== undefined) {
         const currentDirty = await this.worktrees.snapshotWorkingTree(
@@ -1245,6 +1654,9 @@ export class ContinuityEngine {
         ? `Planning Rationale: ${node.planningRationale}`
         : '',
       node.description,
+      publishCandidate && node.outputSummary && node.attemptCount > 0
+        ? `Latest attempt feedback: ${node.outputSummary}`
+        : '',
       node.fileScope.length > 0
         ? `Allowed File Scope: ${node.fileScope.join(', ')}`
         : 'File Scope: Repository worktree',
@@ -1338,15 +1750,22 @@ export class ContinuityEngine {
         });
         return attn;
       },
-      onProposeAmendment: (title, description, gateCommand) =>
-        this.proposeGhostAmendment({
+      onProposeAmendment: (title, description, gateCommand) => {
+        if (publishCandidate)
+          throw new ForgeError(
+            'POLICY_DENIED',
+            'QA changes require review to amend the frozen task graph.',
+            403,
+          );
+        return this.proposeGhostAmendment({
           changeId: change.id,
           title,
           description,
           insertBeforeNodeId: node.id,
           gateCommand,
           actor: adapterProfile.manifest.id,
-        }),
+        });
+      },
       onSubmitted: payload => {
         capturedSubmission = payload;
       },
@@ -1625,6 +2044,16 @@ export class ContinuityEngine {
       const succeeded =
         !stoppedPrematurely &&
         (inv.outcome === 'completed' || submission !== null);
+      if (succeeded && publishCandidate) {
+        if (inv.outcome !== 'completed')
+          throw new Error(
+            'Incomplete worker execution cannot publish a TestPilot candidate.',
+          );
+        await publishCandidate();
+        signal.throwIfAborted();
+        if (!this.isEpochActive(change.id, capturedEpoch))
+          throw new Error('Candidate execution epoch is stale.');
+      }
       this.store.finishSession(session.id, succeeded ? 'completed' : 'failed');
       sessionFinalized = true;
 
@@ -2356,6 +2785,13 @@ export class ContinuityEngine {
         'NOT_FOUND',
         `Node "${nodeId}" not found on Change "${changeId}"`,
         404,
+      );
+    }
+    if (node.testing && node.testing.role !== 'generation') {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Resume the testing gate through review so the configured test suite runs against the current tree.',
+        403,
       );
     }
     await this.abortChangeRun(changeId);

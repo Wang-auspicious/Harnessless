@@ -1150,6 +1150,9 @@ export class ForgeStore {
         (id, change_id, code, parent_wbs_id, container_node_id, kind, title, description, file_scope_json, gate_command, assigned_role, assigned_adapter_id, assigned_model, status, attempt_count, max_attempts, collapsed, position_x, position_y, width, height, output_summary, restore_target_checkpoint_id, requirement_refs_json, acceptance_refs_json, planning_rationale, input_contract, output_contract, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      const insTestPlan = this.db.prepare(
+        'INSERT INTO testpilot_node_plans (node_id, plan_json) VALUES (?, ?)',
+      );
       for (const n of nodes) {
         insNode.run(
           n.id,
@@ -1182,6 +1185,7 @@ export class ForgeStore {
           n.outputContract ?? '',
           n.updatedAt,
         );
+        if (n.testing) insTestPlan.run(n.id, JSON.stringify(n.testing));
       }
 
       const insEdge = this.db.prepare(`
@@ -1268,7 +1272,9 @@ export class ForgeStore {
   listGraphNodes(changeId: string): GraphNode[] {
     const rows = this.db
       .prepare(
-        'SELECT * FROM graph_nodes WHERE change_id = ? ORDER BY position_y ASC, position_x ASC',
+        `SELECT n.*, qa.plan_json AS testing_json FROM graph_nodes n
+         LEFT JOIN testpilot_node_plans qa ON qa.node_id = n.id
+         WHERE n.change_id = ? ORDER BY n.position_y ASC, n.position_x ASC`,
       )
       .all(changeId) as SqlRow[];
     return rows.map(r => {
@@ -1280,6 +1286,10 @@ export class ForgeStore {
         parentWbsId: nullableStr(r, 'parent_wbs_id'),
         containerNodeId: nullableStr(r, 'container_node_id'),
         kind: str(r, 'kind') as GraphNode['kind'],
+        testing: parseJson<GraphNode['testing']>(
+          str(r, 'testing_json'),
+          undefined,
+        ),
         title: str(r, 'title'),
         description: str(r, 'description'),
         fileScope: parseJson<string[]>(str(r, 'file_scope_json'), []),
@@ -1317,6 +1327,32 @@ export class ForgeStore {
         updatedAt: str(r, 'updated_at'),
       };
     });
+  }
+
+  addTestExecution(
+    report: import('../shared/testing-types.ts').TestExecutionEvidence,
+  ): void {
+    this.db
+      .prepare(
+        'INSERT INTO testpilot_executions (id, change_id, node_id, report_json) VALUES (?, ?, ?, ?)',
+      )
+      .run(report.id, report.changeId, report.nodeId, JSON.stringify(report));
+  }
+
+  listTestExecutions(
+    changeId: string,
+  ): import('../shared/testing-types.ts').TestExecutionEvidence[] {
+    const rows = this.db
+      .prepare(
+        'SELECT report_json FROM testpilot_executions WHERE change_id = ? ORDER BY rowid',
+      )
+      .all(changeId);
+    return rows.map(
+      row =>
+        JSON.parse(
+          String(row['report_json']),
+        ) as import('../shared/testing-types.ts').TestExecutionEvidence,
+    );
   }
 
   updateNodeForensics(

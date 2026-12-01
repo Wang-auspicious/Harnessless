@@ -167,4 +167,8 @@ export class AgentAdapterHub implements IAgentAdapterHub {
   getSlotLoad(): SlotLoadSnapshot {
     return this.broker.getSnapshot();
   }
+
+  acquireAuxiliarySlot(signal?: AbortSignal): Promise<() => void> {
+    return this.broker.acquireWorkerSlot(signal);
+  }
 }

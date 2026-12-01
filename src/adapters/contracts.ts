@@ -158,6 +158,7 @@ export interface AgentInvocationResult {
 }
 
 export interface IAgentAdapterHub {
+  acquireAuxiliarySlot?(signal?: AbortSignal): Promise<() => void>;
   probeAdapter(
     manifest: AgentAdapterManifest,
   ): Promise<{readonly ok: boolean; readonly message: string}>;

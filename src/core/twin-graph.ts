@@ -5,6 +5,7 @@
 
 import {randomUUID} from 'node:crypto';
 import {ForgeError} from '../shared/errors.ts';
+import type {TestingNodePlan} from '../shared/testing-types.ts';
 import type {
   ChangeTeamConfig,
   EdgeKind,
@@ -14,6 +15,7 @@ import type {
 } from '../shared/types.ts';
 
 export interface TaskBlueprint {
+  readonly testing?: TestingNodePlan;
   readonly code: string;
   readonly title: string;
   readonly description: string;
@@ -229,6 +231,7 @@ export function compileTwinGraph(
           parentWbsId: containerId,
           containerNodeId: containerId,
           kind: 'task',
+          testing: task.testing,
           title: task.title,
           description: task.description,
           fileScope: task.fileScope ?? [],
@@ -269,11 +272,14 @@ export function compileTwinGraph(
       }
     });
 
+    const writingTasks = phase.tasks.filter(
+      task => !task.testing || task.testing.role === 'generation',
+    );
     const allTasksScoped =
-      phase.tasks.length > 0 &&
-      phase.tasks.every(t => (t.fileScope ?? []).length > 0);
+      writingTasks.length > 0 &&
+      writingTasks.every(t => (t.fileScope ?? []).length > 0);
     const phaseFileScope = allTasksScoped
-      ? Array.from(new Set(phase.tasks.flatMap(t => t.fileScope ?? [])))
+      ? Array.from(new Set(writingTasks.flatMap(t => t.fileScope ?? [])))
       : [];
 
     const gateX = 80 + containerWidth + 76;
@@ -855,7 +861,9 @@ export function computeNextExecutableNodes(
   }
 
   const isDone = (n: GraphNode | undefined): boolean =>
-    Boolean(n && (n.status === 'certified' || n.status === 'waived'));
+    Boolean(
+      n && (n.status === 'certified' || (n.status === 'waived' && !n.testing)),
+    );
 
   const executableKinds = new Set<GraphNodeKind>([
     'verify',

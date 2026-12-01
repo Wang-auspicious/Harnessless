@@ -8,6 +8,8 @@ export interface ProcessRunOptions {
   readonly args: readonly string[];
   readonly cwd: string;
   readonly envAllowlist?: readonly string[];
+  readonly inheritEnv?: readonly string[];
+  readonly maxOutputChars?: number;
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly stdinText?: string;
   readonly timeoutMs?: number;
