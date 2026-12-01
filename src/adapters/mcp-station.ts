@@ -15,6 +15,7 @@ import {
 } from 'node:http';
 import {spliceGhostNode} from '../core/twin-graph.ts';
 import type {IGitWorktreeManager} from '../sandbox/contracts.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {
   MAX_REQUEST_BODY_BYTES,
@@ -358,13 +359,13 @@ export class McpStationServer implements IMcpStationServer {
     if (!srv) {
       return;
     }
-    await Promise.race([
+    await waitForCleanup(
       new Promise<void>(resolvePromise => {
         srv.close(() => resolvePromise());
         srv.closeAllConnections?.();
       }),
-      new Promise<void>(resolvePromise => setTimeout(resolvePromise, 2_000)),
-    ]);
+      2_000,
+    );
   }
 
   registerAttempt(input: McpAttemptRegistrationInput): McpAttemptRegistration {

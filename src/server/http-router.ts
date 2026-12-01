@@ -34,6 +34,7 @@ import type {
   ForgeSseEvent,
   MemoryObservatorySnapshot,
 } from '../shared/api.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import {
   CONTROL_SCHEMA_REGISTRY,
   INTENT_PRESETS,
@@ -259,13 +260,13 @@ export class ForgeHttpServer {
     }
     const srv = this.server;
     this.server = null;
-    await Promise.race([
+    await waitForCleanup(
       new Promise<void>(resolve => {
         srv.close(() => resolve());
         srv.closeAllConnections?.();
       }),
-      new Promise<void>(resolve => setTimeout(resolve, 2_000)),
-    ]);
+      2_000,
+    );
     await Promise.allSettled([...this.activeRequests]);
   }
 
