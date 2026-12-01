@@ -5,6 +5,7 @@ import {selectTermsForRepo} from '../core/ddd.ts';
 import {analyzeBaselineImpact} from '../core/impact-analyzer.ts';
 import {triageMissionIntent} from '../core/policy.ts';
 import {compileBaselineToChangeBlueprints} from '../core/spec-compiler.ts';
+import {publicTestEvidence} from '../testing/summary.ts';
 import {validateCompiledMissionPlan} from '../core/spec-validator.ts';
 import {simulateMissionTrial} from '../core/trial-simulator.ts';
 import type {
@@ -57,6 +58,7 @@ import type {
 } from '../shared/v3-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {ContinuityEngine} from './continuity.ts';
+import {integrationRepairTarget} from './testpilot-integration.ts';
 import type {InfraStewardEngine} from './infra-steward.ts';
 import type {RequirementClosureEngine} from './requirement-closure.ts';
 
@@ -916,6 +918,32 @@ export class MissionOrchestrator {
           `Action "${input.action}" requires non-empty feedback`,
           400,
         );
+      }
+      if (
+        gate.kind === 'build_escalation' &&
+        input.action === 'resume' &&
+        gate.changeId &&
+        gate.nodeId
+      ) {
+        const nodes = this.store.listGraphNodes(gate.changeId);
+        const blocked = nodes.find(node => node.id === gate.nodeId);
+        if (blocked?.testing?.role === 'integration') {
+          if (blocked.attemptCount >= blocked.maxAttempts)
+            throw new ForgeError(
+              'CONFLICT',
+              'Integration retry budget exhausted. Update and approve the integration plan before retrying.',
+              409,
+            );
+          if (
+            /^repair_source\b/.test(input.feedback) &&
+            !integrationRepairTarget(nodes, blocked, input.feedback)
+          )
+            throw new ForgeError(
+              'VALIDATION_ERROR',
+              'Use repair_source <phase/task> <reason> for a repairable member in the current integration phase.',
+              400,
+            );
+        }
       }
 
       if (gate.kind === 'confirmation' && input.action === 'confirm') {
@@ -2070,6 +2098,9 @@ export class MissionOrchestrator {
         status: c.status,
       };
     });
+    const testing = changes.flatMap(change =>
+      this.store.listTestExecutions(change.id).map(publicTestEvidence),
+    );
 
     const unsigned = {
       schemaVersion: 1 as const,
@@ -2083,6 +2114,7 @@ export class MissionOrchestrator {
       changes: changeSummaries,
       mergeReadiness: readiness,
       events,
+      ...(testing.length ? {testing} : {}),
     };
 
     return {
@@ -2323,11 +2355,49 @@ export class MissionOrchestrator {
       if (decision.action === 'resume') {
         if (gate.changeId) {
           this.store.updateChange(gate.changeId, {status: 'planned'});
-          for (const n of this.store.listGraphNodes(gate.changeId)) {
+          const nodes = this.store.listGraphNodes(gate.changeId);
+          const blocked = nodes.find(node => node.id === gate.nodeId);
+          const integrationRepair =
+            blocked?.testing?.role === 'integration'
+              ? integrationRepairTarget(nodes, blocked, decision.feedback)
+              : null;
+          const source =
+            integrationRepair?.source ??
+            (blocked?.testing?.role === 'gate' &&
+            /^repair_source\s+\S/.test(decision.feedback)
+              ? nodes.find(
+                  node =>
+                    node.containerNodeId === blocked.containerNodeId &&
+                    node.code === blocked.testing!.developerCode,
+                )
+              : undefined);
+          if (source) {
+            this.store.updateGraphNode(source.id, {
+              status: 'ready',
+              outputSummary: decision.feedback,
+            });
+            for (const gate of integrationRepair?.revalidate ?? [])
+              this.store.updateGraphNode(gate.id, {
+                status: 'ready',
+                outputSummary:
+                  'Revalidate the repaired module before integration.',
+              });
+            this.store.missions.appendEvent(
+              missionId,
+              'testing.source_repair_requested',
+              decision.actor,
+              {
+                category: 'SOURCE_BUG',
+                nodeId: source.id,
+                gateNodeId: blocked!.id,
+              },
+            );
+          }
+          for (const n of nodes) {
             if (n.status === 'failed' || n.status === 'blocked_human') {
               this.store.updateGraphNode(n.id, {
                 status: 'ready',
-                attemptCount: 0,
+                attemptCount: n.testing?.integration ? n.attemptCount : 0,
                 outputSummary: `Reset via build_escalation resume by ${decision.actor}`,
               });
               this.store.updateNodeForensics(n.id, null);

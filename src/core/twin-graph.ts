@@ -5,6 +5,7 @@
 
 import {randomUUID} from 'node:crypto';
 import {ForgeError} from '../shared/errors.ts';
+import type {TestingNodePlan} from '../shared/testing-types.ts';
 import type {
   ChangeTeamConfig,
   EdgeKind,
@@ -14,11 +15,13 @@ import type {
 } from '../shared/types.ts';
 
 export interface TaskBlueprint {
+  readonly testing?: TestingNodePlan;
   readonly code: string;
   readonly title: string;
   readonly description: string;
   readonly fileScope?: readonly string[];
   readonly dependsOnCodes?: readonly string[];
+  readonly dependsOnTaskKeys?: readonly string[];
   readonly requirementRefs?: readonly string[];
   readonly acceptanceRefs?: readonly string[];
   readonly planningRationale?: string;
@@ -184,6 +187,17 @@ export function compileTwinGraph(
   let upstreamCheckpointId = baseCheckpoint.id;
   let flowTailId = baseCheckpoint.id;
 
+  const keyedTaskIds = new Map(
+    phases.flatMap((phase, pIdx) =>
+      phase.tasks.map(
+        (task, tIdx) =>
+          [
+            `${phase.code}/${task.code}` as string,
+            {id: `node-${changeId}-task-${pIdx + 1}-${tIdx + 1}`, phase: pIdx},
+          ] as const,
+      ),
+    ),
+  );
   phases.forEach((phase, pIdx) => {
     const cols = Math.min(4, Math.max(1, phase.tasks.length));
     const rows = Math.max(1, Math.ceil(phase.tasks.length / cols));
@@ -229,6 +243,7 @@ export function compileTwinGraph(
           parentWbsId: containerId,
           containerNodeId: containerId,
           kind: 'task',
+          testing: task.testing,
           title: task.title,
           description: task.description,
           fileScope: task.fileScope ?? [],
@@ -241,7 +256,9 @@ export function compileTwinGraph(
           assignedAdapterId: team.workerAdapterId,
           assignedModel: team.workerModel,
           status: 'pending',
-          maxAttempts: Math.max(2, team.maxRetryLoops),
+          maxAttempts:
+            task.testing?.integration?.maxAttempts ??
+            Math.max(2, team.maxRetryLoops),
           positionX: 18 + col * 188,
           positionY: 48 + row * 68,
           width: 174,
@@ -253,6 +270,20 @@ export function compileTwinGraph(
 
     phase.tasks.forEach((task, tIdx) => {
       const currentId = codeToTaskId.get(task.code)!;
+      for (const key of task.dependsOnTaskKeys ?? []) {
+        const dependency = keyedTaskIds.get(key);
+        if (
+          !dependency ||
+          dependency.phase > pIdx ||
+          dependency.id === currentId
+        )
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            `Invalid task dependency ${key} for ${phase.code}/${task.code}`,
+            400,
+          );
+        edges.push(makeEdge(changeId, dependency.id, currentId, 'dep'));
+      }
       if (Array.isArray(task.dependsOnCodes)) {
         for (const depCode of task.dependsOnCodes) {
           const depId = codeToTaskId.get(depCode);
@@ -269,11 +300,14 @@ export function compileTwinGraph(
       }
     });
 
+    const writingTasks = phase.tasks.filter(
+      task => !task.testing || task.testing.role === 'generation',
+    );
     const allTasksScoped =
-      phase.tasks.length > 0 &&
-      phase.tasks.every(t => (t.fileScope ?? []).length > 0);
+      writingTasks.length > 0 &&
+      writingTasks.every(t => (t.fileScope ?? []).length > 0);
     const phaseFileScope = allTasksScoped
-      ? Array.from(new Set(phase.tasks.flatMap(t => t.fileScope ?? [])))
+      ? Array.from(new Set(writingTasks.flatMap(t => t.fileScope ?? [])))
       : [];
 
     const gateX = 80 + containerWidth + 76;
@@ -855,7 +889,9 @@ export function computeNextExecutableNodes(
   }
 
   const isDone = (n: GraphNode | undefined): boolean =>
-    Boolean(n && (n.status === 'certified' || n.status === 'waived'));
+    Boolean(
+      n && (n.status === 'certified' || (n.status === 'waived' && !n.testing)),
+    );
 
   const executableKinds = new Set<GraphNodeKind>([
     'verify',

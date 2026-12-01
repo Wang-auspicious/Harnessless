@@ -72,9 +72,14 @@ function selectWaveForChange(
     if (BARRIER_KINDS.has(candidate.kind)) {
       continue;
     }
-    const writeConflict = waveNodes.find(chosen =>
-      scopesOverlap(chosen.fileScope, candidate.fileScope),
-    );
+    const writeConflict = waveNodes.find(chosen => {
+      const readOnly = (node: GraphNode) =>
+        node.testing && node.testing.role !== 'generation';
+      return (
+        !(readOnly(chosen) && readOnly(candidate)) &&
+        scopesOverlap(chosen.fileScope, candidate.fileScope)
+      );
+    });
     if (writeConflict) {
       contendedNodePairs.push({
         nodeA: `${codePrefix}${writeConflict.code}`,

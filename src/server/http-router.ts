@@ -18,6 +18,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 import {verifyEvidenceBundle} from '../core/canonical-json.ts';
+import {publicTestEvidence, summarizeTesting} from '../testing/summary.ts';
 import {rankAttentionQueue} from '../core/cognitive.ts';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
@@ -1538,6 +1539,72 @@ export class ForgeHttpServer {
           200,
           await this.missions.checkDeliveryReadiness(readinessMatch[1]!),
         );
+        return;
+      }
+
+      const testingMatch = /^\/api\/(missions|changes)\/([^/]+)\/testing$/.exec(
+        path,
+      );
+      if (method === 'GET' && testingMatch) {
+        const [, kind, id] = testingMatch;
+        const mission =
+          kind === 'missions' ? this.store.missions.getMission(id!) : null;
+        const change = kind === 'changes' ? this.store.getChange(id!) : null;
+        if (!mission && !change)
+          throw new ForgeError(
+            'NOT_FOUND',
+            'Mission or Change was not found.',
+            404,
+          );
+        const changes = change
+          ? [change]
+          : this.store.listChangesForMission(mission!.id);
+        this.sendJson(res, 200, {
+          changes: changes.map(record => {
+            const nodes = this.store.listGraphNodes(record.id);
+            const reports = this.store.listTestExecutions(record.id);
+            const summary = summarizeTesting(
+              nodes,
+              reports,
+              record.executionEpoch ?? 1,
+              record.acceptanceCriteria.map(ac => ac.id),
+            );
+            return {
+              changeId: record.id,
+              repoId: record.repoId,
+              executionMode: record.executionMode,
+              executionEpoch: record.executionEpoch ?? 1,
+              nodes,
+              edges: this.store.listGraphEdges(record.id),
+              reports: reports.map(publicTestEvidence),
+              ...summary,
+            };
+          }),
+        });
+        return;
+      }
+      const artifactMatch =
+        /^\/api\/changes\/([^/]+)\/testing\/([^/]+)\/artifacts\/(\d+)$/.exec(
+          path,
+        );
+      if (method === 'GET' && artifactMatch) {
+        const report = this.store
+          .listTestExecutions(artifactMatch[1]!)
+          .find(item => item.id === artifactMatch[2]);
+        const artifact = report?.artifacts?.[Number(artifactMatch[3])];
+        if (!artifact)
+          throw new ForgeError(
+            'NOT_FOUND',
+            'Testing artifact was not found.',
+            404,
+          );
+        res.writeHead(200, {
+          'Content-Type': artifact.mediaType,
+          'Content-Length': artifact.size,
+          'Content-Disposition': 'attachment',
+          'Cache-Control': 'no-store',
+        });
+        res.end(Buffer.from(artifact.base64, 'base64'));
         return;
       }
 

@@ -9,6 +9,12 @@ import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 import {
+  candidateTestPolicy,
+  protectedTestChanges,
+  runCandidateTestSuite,
+} from './testpilot-candidate.ts';
+import {TEST_POLICY_PATH} from '../testing/qa-lead.ts';
+import {
   BENCHMARK_PI_MODEL,
   benchmarkModelLocked,
 } from './benchmark-model-lock.ts';
@@ -240,6 +246,41 @@ export async function certifyScopedCandidate(input: {
         await execute('repository', identity.command, () =>
           run(identity.command),
         );
+        try {
+          const suites = await candidateTestPolicy(
+            git,
+            cwd,
+            identity.baseCommit,
+          );
+          const protectedFiles = protectedTestChanges(
+            page.changedFiles,
+            suites.values(),
+          );
+          if (protectedFiles.length)
+            throw new Error(
+              `Candidate changes protected testing inputs: ${protectedFiles.join(', ')}`,
+            );
+          for (const [name, plan] of suites) {
+            const report = await runCandidateTestSuite({
+              runner,
+              cwd,
+              plan,
+              blockedCommandPatterns: blockedCmds,
+            });
+            measures.push(
+              measurement(
+                `testpilot/${name}`,
+                `${plan.framework} ${plan.files.join(' ')}`,
+                report.passed ? 'passed' : 'failed',
+                JSON.stringify(report),
+              ),
+            );
+          }
+        } catch (error) {
+          measures.push(
+            measurement('testpilot', TEST_POLICY_PATH, 'failed', String(error)),
+          );
+        }
         const roots = (pattern: RegExp, name: string) => {
           const dirs = new Set<string>();
           for (const file of page.changedFiles.filter(f => pattern.test(f))) {

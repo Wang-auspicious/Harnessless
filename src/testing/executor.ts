@@ -1,0 +1,370 @@
+import {createHash} from 'node:crypto';
+import {
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {stripVTControlCharacters} from 'node:util';
+import {nodeExecutable} from '../sandbox/node-host.ts';
+import type {
+  ISandboxProcessRunner,
+  ProcessRunResult,
+} from '../sandbox/contracts.ts';
+import type {
+  TestArtifact,
+  TestPlan,
+  TestRunReport,
+} from '../shared/testing-types.ts';
+import {decideTestGate, parseTestResult} from './report.ts';
+
+const nodeReporter = `export default async function* (events) {
+  const cases = [];
+  const errors = [];
+  let coverage;
+  for await (const {type, data} of events) {
+    if (type === 'test:coverage') coverage = data.summary.totals;
+    if (type === 'test:stderr' && errors.length < 5) errors.push(String(data.message).slice(0, 1500));
+    if (!['test:pass', 'test:fail'].includes(type) || (data.details?.type === 'suite' && !data.skip && !data.todo)) continue;
+    if (type === 'test:fail' && errors.length < 5) errors.push(String(data.details?.error?.stack ?? '').slice(0, 1500));
+    if (data.file && (data.file === data.name || data.file.replaceAll('\\\\', '/').endsWith('/' + data.name.replaceAll('\\\\', '/')))) continue;
+    if (cases.length >= 2000) throw new Error('Test report exceeded 2000 cases');
+    cases.push({name: data.name, file: data.file, status: data.skip || data.todo ? 'skipped' : type === 'test:pass' ? 'passed' : 'failed'});
+  }
+  yield JSON.stringify({cases, coverage, errors});
+};`;
+
+const toolEnvironment = [
+  'PATH',
+  'PATHEXT',
+  'SystemRoot',
+  'SystemDrive',
+  'WINDIR',
+  'COMSPEC',
+  'ProgramFiles',
+  'ProgramFiles(x86)',
+  'ProgramData',
+  'LOCALAPPDATA',
+  'USERPROFILE',
+  'TEMP',
+  'TMP',
+  'TMPDIR',
+  'LANG',
+  'LC_ALL',
+  'PLAYWRIGHT_BROWSERS_PATH',
+];
+
+function readJson(file: string): unknown {
+  const entry = lstatSync(file, {throwIfNoEntry: false});
+  if (!entry?.isFile() || entry.size > 4_000_000)
+    throw new Error('Missing or oversized framework report');
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+
+function browserArtifacts(root: string): TestArtifact[] {
+  const artifacts: TestArtifact[] = [];
+  let remainingBytes = 8 * 1024 * 1024;
+  const visit = (dir: string, prefix: string, depth: number) => {
+    if (depth > 3 || !lstatSync(dir, {throwIfNoEntry: false})?.isDirectory())
+      return;
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+      if (artifacts.length >= 8 || remainingBytes <= 0) break;
+      const path = join(dir, entry.name);
+      const name = prefix + entry.name;
+      if (entry.isDirectory()) visit(path, `${name}/`, depth + 1);
+      if (!entry.isFile()) continue;
+      const mediaType = entry.name.endsWith('.png')
+        ? 'image/png'
+        : entry.name === 'trace.zip'
+          ? 'application/zip'
+          : null;
+      if (!mediaType) continue;
+      const info = lstatSync(path);
+      if (!info.isFile() || info.size > remainingBytes) continue;
+      const bytes = readFileSync(path);
+      if (bytes.length > remainingBytes) continue;
+      const magic = mediaType === 'image/png' ? '89504e470d0a1a0a' : '504b0304';
+      if (
+        !bytes.subarray(0, magic.length / 2).equals(Buffer.from(magic, 'hex'))
+      )
+        continue;
+      remainingBytes -= bytes.length;
+      artifacts.push({
+        name,
+        mediaType,
+        size: bytes.length,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        base64: bytes.toString('base64'),
+      });
+    }
+  };
+  visit(root, '', 0);
+  return artifacts;
+}
+
+function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
+  const report = join(dir, 'report.json');
+  const coverageEnabled =
+    plan.minLineCoverage !== undefined || plan.minBranchCoverage !== undefined;
+  const coverage = join(
+    dir,
+    plan.framework === 'pytest' ? 'coverage.json' : 'coverage-summary.json',
+  );
+  // Prefix explicit paths so no selected test can be interpreted as a CLI option.
+  const files = plan.files.map(file => `./${file}`);
+  const node = nodeExecutable();
+  switch (plan.framework) {
+    case 'node': {
+      const reporter = join(dir, 'reporter.mjs');
+      writeFileSync(reporter, nodeReporter);
+      return {
+        executable: node,
+        args: [
+          '--test',
+          `--test-reporter=${pathToFileURL(reporter).href}`,
+          `--test-reporter-destination=${report}`,
+          ...(coverageEnabled ? ['--experimental-test-coverage'] : []),
+          ...files,
+        ],
+        report,
+      };
+    }
+    case 'pytest':
+      return {
+        executable: process.env['FORGEOPS_TESTPILOT_PYTHON'] || 'python',
+        args: [
+          '-m',
+          'pytest',
+          '--json-report',
+          `--json-report-file=${report}`,
+          ...(coverageEnabled
+            ? ['--cov=.', '--cov-branch', `--cov-report=json:${coverage}`]
+            : []),
+          ...files,
+        ],
+        report,
+        coverage,
+      };
+    case 'jest':
+      return {
+        executable: node,
+        args: [
+          join(cwd, 'node_modules/jest/bin/jest.js'),
+          '--ci',
+          '--runInBand',
+          '--json',
+          `--outputFile=${report}`,
+          ...(coverageEnabled
+            ? [
+                '--coverage',
+                '--coverageReporters=json-summary',
+                `--coverageDirectory=${dir}`,
+              ]
+            : []),
+          '--runTestsByPath',
+          ...files,
+        ],
+        report,
+        coverage,
+      };
+    case 'vitest':
+      return {
+        executable: node,
+        args: [
+          join(cwd, 'node_modules/vitest/vitest.mjs'),
+          'run',
+          '--reporter=json',
+          `--outputFile=${report}`,
+          ...(coverageEnabled
+            ? [
+                '--coverage.enabled',
+                '--coverage.reporter=json-summary',
+                `--coverage.reportsDirectory=${dir}`,
+              ]
+            : []),
+          ...files,
+        ],
+        report,
+        coverage,
+      };
+    case 'playwright':
+      return {
+        executable: node,
+        args: [
+          join(cwd, 'node_modules/@playwright/test/cli.js'),
+          'test',
+          '--reporter=json',
+          '--workers=1',
+          '--retries=0',
+          '--trace=on',
+          `--output=${join(dir, 'browser')}`,
+          ...plan.files.map(
+            file => `${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+          ),
+        ],
+        report,
+        extraEnv: {PLAYWRIGHT_JSON_OUTPUT_FILE: report},
+      };
+  }
+}
+
+export function unexecutedTestReport(
+  plan: TestPlan,
+  message: string,
+): TestRunReport {
+  const base = {
+    command: [],
+    cases: [],
+    coverage: {lines: null, branches: null},
+    exitCode: null,
+    durationMs: 0,
+    timedOut: false,
+    log: '',
+  };
+  return {
+    ...base,
+    framework: plan.framework,
+    level: plan.level,
+    ...(plan.double ? {double: plan.double} : {}),
+    ...decideTestGate({...base, plan, reportError: message}),
+  };
+}
+
+export async function executeTestSuite(input: {
+  readonly runner: ISandboxProcessRunner;
+  readonly cwd: string;
+  readonly plan: TestPlan;
+  readonly blockedCommandPatterns: readonly string[];
+  readonly signal?: AbortSignal;
+  readonly target?: import('../shared/testing-types.ts').TestEnvironmentTarget;
+}): Promise<TestRunReport> {
+  const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
+  if (process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
+    return unexecutedTestReport(
+      plan,
+      'The host operator must enable trusted local TestPilot execution.',
+    );
+  }
+  if (target) {
+    const url = URL.parse(target.baseUrl);
+    if (
+      !url ||
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^[\w.-]{1,80}$/.test(target.id) ||
+      !target.revision.trim() ||
+      target.revision.length > 160
+    ) {
+      return unexecutedTestReport(
+        plan,
+        'Invalid test environment, base URL or expected revision.',
+      );
+    }
+  }
+  for (const file of plan.files) {
+    if (!lstatSync(resolve(cwd, file), {throwIfNoEntry: false})?.isFile())
+      return unexecutedTestReport(plan, `Required test file missing: ${file}`);
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'forge-testpilot-'));
+  try {
+    const command = frameworkCommand(plan, cwd, dir);
+    let run: ProcessRunResult;
+    try {
+      run = await runner.run({
+        executable: command.executable,
+        args: command.args,
+        extraEnv: {
+          ...command.extraEnv,
+          ...(target
+            ? {
+                FORGEOPS_TEST_BASE_URL: target.baseUrl,
+                FORGEOPS_TEST_ENVIRONMENT: target.id,
+                FORGEOPS_EXPECTED_REVISION: target.revision,
+              }
+            : {}),
+        },
+        inheritEnv: toolEnvironment,
+        maxOutputChars: 8_000,
+        cwd,
+        timeoutMs: plan.timeoutMs,
+        blockedCommandPatterns,
+        signal,
+      });
+    } catch (error) {
+      return unexecutedTestReport(
+        plan,
+        error instanceof Error ? error.message : 'Test process did not start',
+      );
+    }
+    let log = stripVTControlCharacters(
+      [run.stdout, run.stderr].filter(Boolean).join('\n'),
+    ).slice(-8_000);
+    let reportError: string | undefined;
+    let result: ReturnType<typeof parseTestResult> = {
+      cases: [],
+      coverage: {lines: null, branches: null},
+    };
+    try {
+      const json = readJson(command.report);
+      const nodeErrors =
+        plan.framework === 'node'
+          ? (json as {errors?: unknown})?.errors
+          : undefined;
+      if (Array.isArray(nodeErrors))
+        log = [log, ...nodeErrors.filter(error => typeof error === 'string')]
+          .join('\n')
+          .slice(-8_000);
+      const coverage =
+        command.coverage && lstatSync(command.coverage, {throwIfNoEntry: false})
+          ? readJson(command.coverage)
+          : plan.framework === 'node'
+            ? (json as {coverage?: unknown})?.coverage
+            : undefined;
+      result = parseTestResult(plan, json, coverage);
+    } catch {
+      reportError =
+        'Missing, invalid or oversized structured framework output.';
+    }
+    const outcome = {
+      plan,
+      ...result,
+      reportError,
+      exitCode: run.exitCode,
+      timedOut: run.timedOut,
+      log,
+    };
+    const artifacts =
+      plan.framework === 'playwright'
+        ? browserArtifacts(join(dir, 'browser'))
+        : undefined;
+    return {
+      ...result,
+      ...decideTestGate(outcome),
+      framework: plan.framework,
+      level: plan.level,
+      command: [command.executable, ...command.args].map(arg =>
+        arg
+          .replaceAll(pathToFileURL(dir).href, '<report-dir>')
+          .replaceAll(dir, '<report-dir>')
+          .replaceAll(cwd, '<checkout>'),
+      ),
+      exitCode: run.exitCode,
+      durationMs: run.durationMs,
+      timedOut: run.timedOut,
+      log,
+      artifacts,
+      ...(target ? {target} : {}),
+      ...(plan.double ? {double: plan.double} : {}),
+    };
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+}

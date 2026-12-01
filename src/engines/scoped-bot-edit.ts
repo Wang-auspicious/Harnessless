@@ -25,6 +25,11 @@ import {
 import {withOfflineNpmPreparation} from './scoped-npm-preparation.ts';
 import {observeScopedFiles} from './scoped-file-observer.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
+import {
+  candidateTestPolicy,
+  protectedTestChanges,
+  runCandidateTestSuite,
+} from './testpilot-candidate.ts';
 
 export type ScopedBotEditResult =
   | {
@@ -536,7 +541,13 @@ export async function executeScopedBotEdit(input: {
     baseCommit,
     verifiedTree,
   ]);
-  const violations = guardCandidatePatch(patch, staged, paths);
+  const testPolicy = await candidateTestPolicy(git, path, baseCommit);
+  const violations = [
+    ...guardCandidatePatch(patch, staged, paths),
+    ...protectedTestChanges(staged, testPolicy.values()).map(
+      file => `Candidate changes a protected testing input: ${file}`,
+    ),
+  ];
   if (violations.length)
     return failure(
       'Candidate rejected: ' + violations.join(' / '),
@@ -582,6 +593,29 @@ export async function executeScopedBotEdit(input: {
       ),
     );
     verifyTouchedFiles ||= observed.touched;
+    if (observed.result.exitCode === 0 && !observed.result.timedOut) {
+      for (const [name, plan] of testPolicy) {
+        const report = await runCandidateTestSuite({
+          cwd: checkout,
+          runner,
+          plan,
+          blockedCommandPatterns: [],
+        });
+        record(
+          `QA ${name}: ${report.decision}`,
+          `QA ${name}：${report.decision}`,
+        );
+        if (!report.passed) {
+          return {
+            ...observed.result,
+            exitCode: 1,
+            timedOut: report.timedOut,
+            durationMs: observed.result.durationMs + report.durationMs,
+            stderr: `${observed.result.stderr}\nQA ${name}: ${report.defect?.summary ?? report.decision}\n${report.log}`,
+          };
+        }
+      }
+    }
     return observed.result;
   };
   const verify = async (prepareDependencies: boolean) => {

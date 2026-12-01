@@ -1010,6 +1010,21 @@ function ensureMissionDecisionsScopedUnique(db: DatabaseSync): void {
 export function runSchemaMigrations(db: DatabaseSync): void {
   db.exec(BASE_PRAGMAS_SQL);
   db.exec(`
+    CREATE TABLE IF NOT EXISTS testpilot_node_plans (
+      node_id TEXT PRIMARY KEY,
+      plan_json TEXT NOT NULL,
+      FOREIGN KEY (node_id) REFERENCES graph_nodes(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS testpilot_executions (
+      id TEXT PRIMARY KEY,
+      change_id TEXT NOT NULL,
+      node_id TEXT NOT NULL,
+      report_json TEXT NOT NULL,
+      FOREIGN KEY (change_id) REFERENCES changes(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS testpilot_executions_change ON testpilot_executions(change_id);
+  `);
+  db.exec(`
     CREATE TABLE IF NOT EXISTS meta_kv (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,

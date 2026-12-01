@@ -526,6 +526,15 @@ export interface EvidenceBundle {
   }[];
   readonly mergeReadiness: MergeReadinessReport | null;
   readonly events: readonly MissionEventRecord[];
+  readonly testing?: readonly (Omit<
+    import('./testing-types.ts').TestExecutionEvidence,
+    'artifacts'
+  > & {
+    readonly artifacts?: readonly (Omit<
+      import('./testing-types.ts').TestArtifact,
+      'base64'
+    > & {readonly index: number})[];
+  })[];
   readonly bundleSha256: string;
 }
 
