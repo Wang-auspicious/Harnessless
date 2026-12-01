@@ -62,6 +62,11 @@ import {
 } from './testpilot-candidate.ts';
 import {unexecutedTestReport} from '../testing/executor.ts';
 import {publicTestEvidence} from '../testing/summary.ts';
+import {
+  assembleModule,
+  executeIntegration,
+  integrationProtectedScopes,
+} from './testpilot-integration.ts';
 import type {TestExecutionEvidence} from '../shared/testing-types.ts';
 
 export type SsePublisher = (event: ForgeSseEvent) => void;
@@ -283,6 +288,7 @@ export class ContinuityEngine {
     };
 
     let stepGuard = 0;
+    let checkedIntegrationEpoch: number | undefined;
     try {
       while (stepGuard < (testing ? 1_000 : 200)) {
         stepGuard += 1;
@@ -338,6 +344,34 @@ export class ContinuityEngine {
 
         const nodes = this.store.listGraphNodes(changeId);
         const edges = this.store.listGraphEdges(changeId);
+        if (
+          checkedIntegrationEpoch !== capturedEpoch &&
+          nodes.some(node => node.testing?.role === 'integration')
+        ) {
+          checkedIntegrationEpoch = capturedEpoch;
+          const verified = new Map(
+            this.store
+              .listTestExecutions(changeId)
+              .filter(report => report.executionEpoch === capturedEpoch)
+              .map(report => [report.nodeId, report]),
+          );
+          this.store.atomic(() => {
+            for (const node of nodes) {
+              if (
+                node.status === 'certified' &&
+                node.testing &&
+                node.testing.role !== 'generation' &&
+                !verified.get(node.id)?.passed
+              )
+                this.store.updateGraphNode(node.id, {
+                  status: 'ready',
+                  attemptCount: 0,
+                  outputSummary:
+                    'Revalidate test evidence for the current execution epoch.',
+                });
+            }
+          });
+        }
         this.syncPhaseContainerStatuses(nodes);
 
         const refreshedNodes = this.store.listGraphNodes(changeId);
@@ -846,6 +880,18 @@ export class ContinuityEngine {
     if (!this.isEpochActive(change.id, capturedEpoch, signal)) {
       return {handoff, haltLoop: true};
     }
+    if (
+      node.testing?.role === 'integration' &&
+      node.attemptCount >= node.maxAttempts
+    ) {
+      this.blockTestPilotNode(
+        change,
+        node,
+        capturedEpoch,
+        'Integration retry budget exhausted. Review the integration plan before running it again.',
+      );
+      return {handoff, haltLoop: true};
+    }
 
     this.store.updateGraphNode(node.id, {
       status: 'running',
@@ -882,6 +928,10 @@ export class ContinuityEngine {
           handoff,
         );
       const suites = qaNodes.map(n => n.testing!.suite);
+      const protectedSourceScopes = integrationProtectedScopes(
+        graphTasks,
+        node.id,
+      );
       const candidate = this.testPilot;
       const checked = await candidate.withSnapshot(
         change.worktreePath,
@@ -915,6 +965,7 @@ export class ContinuityEngine {
                 ...identity,
                 node,
                 suites,
+                protectedSourceScopes,
                 assertCurrent: () => {
                   signal.throwIfAborted();
                   if (!this.isEpochActive(change.id, capturedEpoch))
@@ -1387,12 +1438,50 @@ export class ContinuityEngine {
     let tree: string | null = null;
     let baseCommit: string | null = null;
     let suiteDigest: string | null = null;
+    let integration: TestExecutionEvidence['integration'];
     let release: (() => void) | undefined;
     try {
       release = await this.adapters.acquireAuxiliarySlot?.(signal);
-      const checked = await this.testPilot!.withSnapshot(
-        change.worktreePath,
-        async checkout => {
+      const assertCurrent = () => {
+        signal.throwIfAborted();
+        if (
+          !this.isEpochActive(change.id, epoch) ||
+          (missionId &&
+            (this.store.missions.getMission(missionId)?.activeBaselineId ??
+              null) !== baselineId)
+        )
+          throw new Error('Test candidate is stale.');
+      };
+      if (node.testing!.role === 'integration') {
+        ({report, tree, baseCommit, suiteDigest, integration} =
+          await executeIntegration({
+            candidate: this.testPilot!,
+            runner: this.runner!,
+            change,
+            node,
+            nodes: this.store.listGraphNodes(change.id),
+            reports: this.store.listTestExecutions(change.id),
+            epoch,
+            baselineId,
+            signal,
+            blockedCommandPatterns:
+              this.store.getConstitution().blockedCommands,
+            assertCurrent,
+          }));
+      } else {
+        const candidate = this.testPilot!;
+        const module = node.testing!.module
+          ? await assembleModule({
+              candidate,
+              change,
+              node,
+              epoch,
+              baselineId,
+              nodes: this.store.listGraphNodes(change.id),
+              reports: this.store.listTestExecutions(change.id),
+            })
+          : null;
+        const run = async (checkout: string) => {
           suiteDigest = await this.testPilot!.suiteDigest(checkout, plan.files);
           if (!suiteDigest)
             return unexecutedTestReport(
@@ -1407,21 +1496,39 @@ export class ContinuityEngine {
             blockedCommandPatterns:
               this.store.getConstitution().blockedCommands,
           });
-        },
-      );
-      ({tree, baseCommit} = checked);
-      report = checked.result;
-      if (checked.inputsChanged) {
-        report = {
-          ...report,
-          passed: false,
-          decision: 'REVIEW_REQUIRED',
-          defect: {
-            category: 'UNKNOWN',
-            route: 'review',
-            summary: 'Test execution changed tracked candidate inputs.',
-          },
         };
+        const checked = module
+          ? {
+              ...(await candidate.verifyIntegration(
+                change.worktreePath,
+                module.identity,
+                run,
+              )),
+              ...module.identity,
+            }
+          : await candidate.withSnapshot(change.worktreePath, run);
+        ({tree, baseCommit} = checked);
+        report = checked.result;
+        if (checked.inputsChanged) {
+          report = {
+            ...report,
+            passed: false,
+            decision: 'REVIEW_REQUIRED',
+            defect: {
+              category: 'UNKNOWN',
+              route: 'review',
+              summary: 'Test execution changed tracked candidate inputs.',
+            },
+          };
+        }
+        if (module && report.passed)
+          await candidate.admitIntegration(
+            change.worktreePath,
+            module.identity,
+            module.scope,
+            `refs/forgeops/testpilot/${change.id}/${epoch}/${node.id}/${node.attemptCount + 1}`,
+            assertCurrent,
+          );
       }
     } catch (error) {
       report = unexecutedTestReport(
@@ -1464,7 +1571,7 @@ export class ContinuityEngine {
           }
         : null,
       specDigest: sha256Text(change.specMarkdown),
-      policyDigest: sha256Canonical(plan),
+      policyDigest: sha256Canonical(node.testing!.integration ?? plan),
       environment: {
         platform: process.platform,
         architecture: process.arch,
@@ -1474,6 +1581,7 @@ export class ContinuityEngine {
       baseCommit,
       suiteDigest,
       createdAt: new Date().toISOString(),
+      ...(integration ? {integration} : {}),
     };
     const summary =
       report.defect?.summary ??
@@ -1486,7 +1594,9 @@ export class ContinuityEngine {
         n.testing.developerCode === node.testing!.developerCode,
     );
     const retry =
-      node.testing!.role === 'gate' &&
+      (node.testing!.role === 'gate' ||
+        (integration &&
+          integration.failedSuite === `@integration/${integration.groupId}`)) &&
       !report.passed &&
       report.defect?.route === 'testing' &&
       generation &&
@@ -1510,6 +1620,12 @@ export class ContinuityEngine {
             defect: evidence.defect,
             tree,
             suiteDigest,
+            ...(integration
+              ? {
+                  groupId: integration.groupId,
+                  snapshotRef: integration.snapshotRef ?? null,
+                }
+              : {}),
           },
         );
       if (report.passed)

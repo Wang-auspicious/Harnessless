@@ -141,14 +141,7 @@ export class TestPilotCandidate {
       identity: {baseCommit: string; tree: string},
     ) => Promise<T>,
   ) {
-    const identity = await this.locks.withLock(worktree, async () => {
-      await this.checkIndex(worktree);
-      const baseCommit = (
-        await this.git.git(worktree, ['rev-parse', 'HEAD'])
-      ).trim();
-      const tree = (await this.git.git(worktree, ['write-tree'])).trim();
-      return {baseCommit, tree};
-    });
+    const identity = await this.snapshotIdentity(worktree);
     const checked = await this.git.verifyTree(
       worktree,
       dirname(worktree),
@@ -157,6 +150,155 @@ export class TestPilotCandidate {
       checkout => run(checkout, identity),
     );
     return {...checked, ...identity};
+  }
+
+  private snapshotIdentity(worktree: string) {
+    return this.locks.withLock(worktree, async () => {
+      await this.checkIndex(worktree);
+      const baseCommit = (
+        await this.git.git(worktree, ['rev-parse', 'HEAD'])
+      ).trim();
+      const tree = (await this.git.git(worktree, ['write-tree'])).trim();
+      return {baseCommit, tree};
+    });
+  }
+
+  // All overlays are projections from admitted trees. Sources outside their
+  // ownership scopes stay at the Change baseline, even if already staged.
+  async assembleIntegration(input: {
+    readonly worktree: string;
+    readonly baseCommit: string;
+    readonly inputs: readonly {
+      readonly tree: string;
+      readonly scope: readonly string[];
+    }[];
+    readonly stagedScope: readonly string[];
+  }) {
+    const {worktree, baseCommit, inputs, stagedScope} = input;
+    const staged = await this.snapshotIdentity(worktree);
+    const load = async (tree: string) =>
+      new Map(
+        (await this.git.git(worktree, ['ls-tree', '-r', '-z', tree]))
+          .split('\0')
+          .filter(Boolean)
+          .map(row => {
+            const separator = row.indexOf('\t');
+            const [mode, , blob] = row.slice(0, separator).split(' ');
+            return [row.slice(separator + 1), `${mode} ${blob}`] as const;
+          }),
+      );
+    const [baseline, current] = await Promise.all([
+      load(baseCommit),
+      load(staged.tree),
+    ]);
+    const overlays = new Map<string, string | undefined>();
+    for (const part of [...inputs, {tree: staged.tree, scope: stagedScope}]) {
+      const entries =
+        part.tree === staged.tree ? current : await load(part.tree);
+      for (const path of new Set([
+        ...baseline.keys(),
+        ...current.keys(),
+        ...entries.keys(),
+      ])) {
+        if (!isFileInsideScope(path, part.scope)) continue;
+        const revision = entries.get(path);
+        if (revision !== current.get(path))
+          throw new Error(
+            `Verified input is stale for ${path}; revalidate the owning module before integrating.`,
+          );
+        if (overlays.has(path) && overlays.get(path) !== revision)
+          throw new Error(`Integration inputs disagree on ${path}.`);
+        overlays.set(path, revision);
+      }
+    }
+    const changes = [...overlays].filter(
+      ([path, revision]) => revision !== baseline.get(path),
+    );
+    const baseTree = (
+      await this.git.git(worktree, ['rev-parse', `${baseCommit}^{tree}`])
+    ).trim();
+    if (!changes.length)
+      return {tree: baseTree, baseCommit, stagingTree: staged.tree};
+    if (changes.length > 10_000)
+      throw new Error('Integration scope exceeds 10000 changed paths.');
+    const composed = await this.git.verifyTree(
+      worktree,
+      dirname(worktree),
+      baseCommit,
+      baseTree,
+      async checkout => {
+        const entries = [
+          ...changes.filter(([, revision]) => !revision),
+          ...changes.filter(([, revision]) => revision),
+        ]
+          .map(
+            ([path, revision]) =>
+              `${revision ?? `0 ${'0'.repeat(baseTree.length)}`}\t${path}\0`,
+          )
+          .join('');
+        await this.git.git(
+          checkout,
+          ['update-index', '-z', '--index-info'],
+          entries,
+        );
+        return (await this.git.git(checkout, ['write-tree'])).trim();
+      },
+    );
+    return {tree: composed.result, baseCommit, stagingTree: staged.tree};
+  }
+
+  verifyIntegration<T>(
+    worktree: string,
+    identity: {baseCommit: string; tree: string},
+    run: (checkout: string) => Promise<T>,
+  ) {
+    return this.git.verifyTree(
+      worktree,
+      dirname(worktree),
+      identity.baseCommit,
+      identity.tree,
+      run,
+    );
+  }
+
+  async admitIntegration(
+    worktree: string,
+    identity: {tree: string; stagingTree: string},
+    scope: readonly string[],
+    ref: string,
+    assertCurrent: () => void,
+  ) {
+    return this.locks.withLock(worktree, async () => {
+      await this.checkIndex(worktree);
+      const current = (await this.git.git(worktree, ['write-tree'])).trim();
+      const changes = (
+        await this.git.git(worktree, [
+          'diff',
+          '--name-only',
+          '--no-renames',
+          '-z',
+          identity.stagingTree,
+          current,
+        ])
+      ).split('\0');
+      if (changes.some(path => isFileInsideScope(path, scope)))
+        throw new Error('Integration inputs changed during verification.');
+      assertCurrent();
+      try {
+        await this.git.git(worktree, [
+          'update-ref',
+          ref,
+          identity.tree,
+          '0'.repeat(identity.tree.length),
+        ]);
+      } catch (error) {
+        const existing = await this.git
+          .git(worktree, ['rev-parse', '--verify', ref])
+          .catch(() => '');
+        if (existing.trim() !== identity.tree) throw error;
+      }
+      return ref;
+    });
   }
 
   async suiteDigest(checkout: string, files: readonly string[]) {
@@ -205,6 +347,7 @@ export class TestPilotCandidate {
     readonly tree: string;
     readonly node: GraphNode;
     readonly suites: readonly TestPlan[];
+    readonly protectedSourceScopes?: readonly string[];
     readonly assertCurrent: () => void;
   }) {
     const {checkout, worktree, baseCommit, tree, node, suites, assertCurrent} =
@@ -250,6 +393,15 @@ export class TestPilotCandidate {
       changed,
       node.fileScope.length ? node.fileScope : null,
     );
+    for (const path of changed) {
+      if (
+        input.protectedSourceScopes?.length &&
+        isFileInsideScope(path, input.protectedSourceScopes)
+      )
+        violations.push(
+          `Candidate changes a module owned by another integration task: ${path}`,
+        );
+    }
     if (
       protectedFiles.length ||
       violations.length ||

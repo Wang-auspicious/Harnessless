@@ -86,6 +86,23 @@ export function summarizeTesting(
   const latestCases = [...latest.values()].flatMap(report => report.cases);
   return {
     traceability,
+    integrations: gates.flatMap(gate => {
+      if (gate.testing?.role !== 'integration') return [];
+      const report = latest.get(gate.id);
+      const admitted =
+        gate.status === 'certified' &&
+        Boolean(report?.passed && report.integration?.snapshotRef);
+      return [
+        {
+          plan: gate.testing.integration,
+          nodeId: gate.id,
+          status: gate.status,
+          reportId: report?.id ?? null,
+          admitted,
+          snapshot: admitted ? report?.tree : null,
+        },
+      ];
+    }),
     handoff: {
       testedSourceRevisions: [
         ...new Set(

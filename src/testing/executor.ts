@@ -230,6 +230,7 @@ export function unexecutedTestReport(
     ...base,
     framework: plan.framework,
     level: plan.level,
+    ...(plan.double ? {double: plan.double} : {}),
     ...decideTestGate({...base, plan, reportError: message}),
   };
 }
@@ -240,13 +241,33 @@ export async function executeTestSuite(input: {
   readonly plan: TestPlan;
   readonly blockedCommandPatterns: readonly string[];
   readonly signal?: AbortSignal;
+  readonly target?: import('../shared/testing-types.ts').TestEnvironmentTarget;
 }): Promise<TestRunReport> {
-  const {runner, cwd, plan, signal, blockedCommandPatterns} = input;
+  const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
   if (process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
     return unexecutedTestReport(
       plan,
       'The host operator must enable trusted local TestPilot execution.',
     );
+  }
+  if (target) {
+    const url = URL.parse(target.baseUrl);
+    if (
+      !url ||
+      !['http:', 'https:'].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^[\w.-]{1,80}$/.test(target.id) ||
+      !target.revision.trim() ||
+      target.revision.length > 160
+    ) {
+      return unexecutedTestReport(
+        plan,
+        'Invalid test environment, base URL or expected revision.',
+      );
+    }
   }
   for (const file of plan.files) {
     if (!lstatSync(resolve(cwd, file), {throwIfNoEntry: false})?.isFile())
@@ -260,7 +281,16 @@ export async function executeTestSuite(input: {
       run = await runner.run({
         executable: command.executable,
         args: command.args,
-        extraEnv: command.extraEnv,
+        extraEnv: {
+          ...command.extraEnv,
+          ...(target
+            ? {
+                FORGEOPS_TEST_BASE_URL: target.baseUrl,
+                FORGEOPS_TEST_ENVIRONMENT: target.id,
+                FORGEOPS_EXPECTED_REVISION: target.revision,
+              }
+            : {}),
+        },
         inheritEnv: toolEnvironment,
         maxOutputChars: 8_000,
         cwd,
@@ -331,6 +361,8 @@ export async function executeTestSuite(input: {
       timedOut: run.timedOut,
       log,
       artifacts,
+      ...(target ? {target} : {}),
+      ...(plan.double ? {double: plan.double} : {}),
     };
   } finally {
     rmSync(dir, {recursive: true, force: true});

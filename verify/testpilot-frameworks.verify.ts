@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {basename, join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
 import type {TestPlan} from '../src/shared/testing-types.ts';
@@ -264,6 +264,181 @@ test(
       await assert.rejects(
         fetch(`http://127.0.0.1:${port}`, {signal: AbortSignal.timeout(2_000)}),
       );
+    } finally {
+      rmSync(root, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 200,
+      });
+    }
+  },
+);
+
+test(
+  'Playwright joins real frontend and backend services, detects a contract regression and records artifacts',
+  {
+    skip:
+      !trusted || !modules || !process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'],
+    timeout: 90_000,
+  },
+  async t => {
+    const root = makeProject();
+    try {
+      linkModules(root);
+      const frontendPort = await availablePort();
+      let backendPort = await availablePort();
+      if (backendPort === frontendPort) backendPort = await availablePort();
+      const baseUrl = `http://127.0.0.1:${frontendPort}`;
+      const backendUrl = `http://127.0.0.1:${backendPort}`;
+      const fixtureRevision = 'registration-v1-real-http';
+      const configuration = {
+        testDir: 'tests',
+        use: {
+          channel: process.env['TESTPILOT_VERIFY_BROWSER_CHANNEL'],
+          screenshot: 'on',
+        },
+        webServer: [
+          {
+            command: 'node frontend.cjs',
+            url: baseUrl,
+            reuseExistingServer: false,
+          },
+          {
+            command: 'node backend.cjs',
+            url: backendUrl,
+            reuseExistingServer: false,
+          },
+        ],
+      };
+      writeFileSync(
+        join(root, 'playwright.config.cjs'),
+        `const config = ${JSON.stringify(configuration)}; config.use.baseURL = process.env.FORGEOPS_TEST_BASE_URL; module.exports = config;`,
+      );
+      const html = `<form><label>Name<input name="student"></label><button>Register</button></form><div role="status"></div><script>
+      document.querySelector('form').onsubmit = async event => {
+        event.preventDefault();
+        const student = new FormData(event.target).get('student');
+        const response = await fetch(${JSON.stringify(`${backendUrl}/register?student=`)} + encodeURIComponent(student));
+        const result = await response.json();
+        if (typeof result.message !== 'string') console.error('Registration API response is missing message');
+        document.querySelector('[role=status]').textContent = result.message || 'Invalid response';
+      };
+    </script>`;
+      writeFileSync(
+        join(root, 'frontend.cjs'),
+        `const {createServer} = require('node:http'); createServer((req, res) => { res.setHeader('Content-Type', 'text/html'); res.end(${JSON.stringify(html)}); }).listen(${frontendPort}, '127.0.0.1');`,
+      );
+      const backend = (
+        field: string,
+      ) => `const {createServer} = require('node:http'); createServer((req, res) => {
+      const student = new URL(req.url, '${backendUrl}').searchParams.get('student');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({${field}: student ? 'Registered ' + student : 'Name required', revision: '${fixtureRevision}'}));
+    }).listen(${backendPort}, '127.0.0.1');`;
+      const server = join(root, 'backend.cjs');
+      writeFileSync(server, backend('description'));
+      writeFileSync(
+        join(root, 'tests/real-registration.spec.cjs'),
+        `const {expect, test} = require('@playwright/test');
+      test('verifies registration through the real API', async ({page}, info) => {
+        const consoleErrors = [], networkErrors = [];
+        page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+        page.on('pageerror', err => consoleErrors.push(err.message));
+        page.on('requestfailed', request => networkErrors.push(request.failure().errorText));
+        try {
+          await page.goto('/');
+          const observe = () => page.waitForResponse(response => response.url().startsWith('${backendUrl}/register'));
+          const invalid = observe();
+          await page.getByRole('button', {name: 'Register'}).click();
+          const firstResponse = await invalid;
+          expect((await firstResponse.json()).revision).toBe(process.env.FORGEOPS_EXPECTED_REVISION);
+          await expect(page.getByRole('status')).toHaveText('Name required', {timeout: 2000});
+          await page.getByLabel('Name').fill('Ada');
+          const valid = observe();
+          await page.getByRole('button', {name: 'Register'}).click();
+          expect((await (await valid).json()).message).toBe('Registered Ada');
+          await expect(page.getByRole('status')).toHaveText('Registered Ada');
+          expect(networkErrors).toEqual([]);
+        } finally {
+          await info.attach('forgeops-browser-diagnostics', {body: JSON.stringify({consoleErrors, networkErrors}), contentType: 'application/json'});
+        }
+      });`,
+      );
+      const run = () =>
+        executeTestSuite({
+          cwd: root,
+          runner: new SandboxProcessRunner(),
+          blockedCommandPatterns: [],
+          target: {
+            id: 'local-staging-fixture',
+            baseUrl,
+            revision: fixtureRevision,
+          },
+          plan: {
+            framework: 'playwright',
+            level: 'system',
+            files: ['tests/real-registration.spec.cjs'],
+            timeoutMs: 40_000,
+            afterCoding: true,
+            acceptanceCases: {},
+          },
+        });
+      const failed = await run();
+      assert.equal(
+        failed.cases[0]?.status,
+        'failed',
+        JSON.stringify({...failed, artifacts: undefined}),
+      );
+      assert.deepEqual(failed.browserDiagnostics?.consoleErrors, [
+        'Registration API response is missing message',
+      ]);
+      writeFileSync(server, backend('message'));
+      const passed = await run();
+      assert.equal(
+        passed.passed,
+        true,
+        JSON.stringify({...passed, artifacts: undefined}),
+      );
+      assert.equal(passed.target?.revision, fixtureRevision);
+      assert.deepEqual(passed.browserDiagnostics, {
+        consoleErrors: [],
+        networkErrors: [],
+      });
+      assert.ok(passed.artifacts?.some(item => item.mediaType === 'image/png'));
+      assert.ok(
+        passed.artifacts?.some(item => item.mediaType === 'application/zip'),
+      );
+      const destination = process.env['TESTPILOT_INTEGRATION_EVIDENCE_DIR'];
+      if (destination) {
+        mkdirSync(destination, {recursive: true});
+        const output = mkdtempSync(
+          join(resolve(destination), 'real-registration-'),
+        );
+        for (const [label, report] of [
+          ['failed', failed],
+          ['passed', passed],
+        ] as const) {
+          const artifacts = report.artifacts?.map(
+            ({base64, ...metadata}, index) => {
+              const filename = `${label}-${index}-${basename(metadata.name)}`;
+              writeFileSync(
+                join(output, filename),
+                Buffer.from(base64, 'base64'),
+              );
+              return {...metadata, filename};
+            },
+          );
+          writeFileSync(
+            join(output, `${label}.json`),
+            JSON.stringify({...report, artifacts}, null, 2),
+          );
+        }
+        t.diagnostic(`Playwright evidence saved in ${output}`);
+      }
+      for (const url of [baseUrl, backendUrl])
+        await assert.rejects(fetch(url, {signal: AbortSignal.timeout(2_000)}));
     } finally {
       rmSync(root, {
         recursive: true,

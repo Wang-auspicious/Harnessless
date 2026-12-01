@@ -2,6 +2,7 @@ import type {
   TestCaseResult,
   TestDefect,
   TestPlan,
+  BrowserDiagnostics,
 } from '../shared/testing-types.ts';
 
 type Json = Record<string, unknown>;
@@ -45,6 +46,9 @@ export function parseTestResult(
   const report = object(data);
   const {framework} = plan;
   const cases: TestCaseResult[] = [];
+  const consoleErrors: string[] = [];
+  const networkErrors: string[] = [];
+  let browserDiagnostics: BrowserDiagnostics | undefined;
   const add = (name: unknown, status: unknown, filename: unknown) => {
     const path =
       typeof filename === 'string' ? filename.replaceAll('\\', '/') : '';
@@ -97,6 +101,41 @@ export function parseTestResult(
         for (const test of rows(spec['tests'])) {
           const outcome = test['status'];
           const finalRun = rows(test['results']).at(-1);
+          for (const attempt of rows(test['results'])) {
+            for (const attachment of rows(attempt['attachments'])) {
+              const body = attachment['body'];
+              if (
+                attachment['name'] !== 'forgeops-browser-diagnostics' ||
+                attachment['contentType'] !== 'application/json' ||
+                typeof body !== 'string' ||
+                body.length > 16_384
+              )
+                continue;
+              try {
+                const data = object(
+                  JSON.parse(Buffer.from(body, 'base64').toString('utf8')),
+                );
+                for (const [key, target] of [
+                  ['consoleErrors', consoleErrors],
+                  ['networkErrors', networkErrors],
+                ] as const) {
+                  const items = data[key];
+                  if (Array.isArray(items))
+                    target.push(
+                      ...items
+                        .filter(
+                          (item): item is string => typeof item === 'string',
+                        )
+                        .slice(0, 40 - target.length)
+                        .map(item => item.slice(0, 300)),
+                    );
+                }
+                browserDiagnostics = {consoleErrors, networkErrors};
+              } catch {
+                // Browser diagnostics are supplementary; test assertions determine pass/fail.
+              }
+            }
+          }
           add(
             spec['title'],
             outcome === 'skipped'
@@ -147,6 +186,7 @@ export function parseTestResult(
       : null;
   return {
     cases,
+    ...(browserDiagnostics ? {browserDiagnostics} : {}),
     coverage: {
       lines:
         percentage(object(total['lines'])['pct']) ??

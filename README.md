@@ -6,6 +6,8 @@ Harnessless 让人只和唯一的主 Agent（工程总管）沟通。需求澄�
 
 TestPilot-QA 支持在 Mission/Change 中按任务生成独立测试、执行局部门禁并在交付前回归。可信目标仓库可通过 `.testpilot-qa.json` 配置套件。工程总管的候选验证和独立复验也读取该策略。[配置与运行](./docs/testing/README.md) · [后端接口](./docs/testing/API.md) · [验证记录](./docs/testing/Validation.md)
 
+TestPilot-QA 的 v2 策略可按模块依赖逐组集成。每个组从已验证输入拼装 Git 树，执行真实集成测试和相关回归，通过后才向下游提供该快照。[Bottom-Up 配置](./docs/testing/README.md#bottom-up-增量集成) · [集成实验结果](./docs/testing/Integration-Validation.md)
+
 ## What it is | 产品定位
 
 - **One human entry point** — 人只面对工程总管，不需要手动维护多个线程或调度多个工人。
