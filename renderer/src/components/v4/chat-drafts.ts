@@ -19,6 +19,7 @@ interface ChatDraft {
 interface ComposerDraft extends ChatDraft {
   readonly previousDrafts: readonly ChatDraft[];
   readonly sendError?: string;
+  readonly readingAttachments?: number;
   readonly sending?: ChatDraft;
   readonly recoveryLimited?: boolean;
 }
