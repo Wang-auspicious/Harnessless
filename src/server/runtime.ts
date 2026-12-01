@@ -42,6 +42,7 @@ import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
 import {GitWorktreeManager, SandboxProcessRunner} from '../sandbox/index.ts';
 import type {ForgeSseEvent} from '../shared/api.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import type {
   CollabFeedItem,
   KernelId,
@@ -465,14 +466,14 @@ export class ForgeRuntime {
       this.rootAbortController.abort('shutdown');
     }
     await this.httpServer.stop();
-    await Promise.race([
+    await waitForCleanup(
       Promise.allSettled([
         this.continuity.abortAll(),
         this.outboxWorker.stop(),
         ...this.activeDaemonPromises,
       ]),
-      new Promise<void>(resolve => setTimeout(resolve, 3_000)),
-    ]);
+      3_000,
+    );
 
     if (this.store.isOpen) {
       this.store.db

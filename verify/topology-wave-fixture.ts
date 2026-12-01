@@ -11,6 +11,11 @@ import {
   verifyIntegration,
 } from '../src/engines/execution-wave-contract.ts';
 export async function compileWaveFixtures() {
+  const runner = new SandboxProcessRunner();
+  assert.ok(
+    runner.resolveExecutable('go'),
+    'Wave 0 compilation requires Go 1.20 or later on PATH (go version).',
+  );
   const temp = mkdtempSync(join(tmpdir(), 'forge-wave0-'));
   const root = join(temp, 'repo');
   mkdirSync(root);
@@ -37,7 +42,6 @@ export async function compileWaveFixtures() {
     git(cwd, 'commit', '-qm', title);
     return git(cwd, 'rev-parse', 'HEAD');
   };
-  const runner = new SandboxProcessRunner();
   const w = {
     git: new TaskGitCandidate(runner),
     runner,

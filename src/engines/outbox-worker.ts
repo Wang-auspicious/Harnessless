@@ -1,5 +1,6 @@
 import {ForgeError} from '../shared/errors.ts';
 import type {ForgeSseEvent} from '../shared/api.ts';
+import {waitForCleanup} from '../shared/cleanup-deadline.ts';
 import type {ExecutionMode} from '../shared/v3-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
@@ -84,10 +85,7 @@ export class OutboxWorker {
       this.timer = null;
     }
     if (this.inFlight) {
-      await Promise.race([
-        this.inFlight,
-        new Promise<void>(resolve => setTimeout(resolve, 2_000)),
-      ]);
+      await waitForCleanup(this.inFlight, 2_000);
     }
   }
 
