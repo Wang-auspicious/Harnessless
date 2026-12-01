@@ -13,6 +13,7 @@ function signatureOfRequirement(req: RequirementItem): string {
     description: req.description,
     priority: req.priority,
     constraints: req.constraints,
+    dependencies: [...req.dependencies].sort(),
     acceptance: req.acceptance.map(a => ({
       key: a.key,
       given: a.given,

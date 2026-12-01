@@ -1,6 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname} from 'node:path';
+import {assertPlanAdmitted} from '../consistency/admission.ts';
+import {updateExecutionDocuments} from '../consistency/documents.ts';
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {reinforceAgentMemoryStability} from '../core/cognitive.ts';
 import {
@@ -20,6 +22,7 @@ import {
 import {
   computeNextExecutableNodes,
   computePhaseBarrierRewindSet,
+  simulationSlicePath,
   spliceGhostNode,
 } from '../core/twin-graph.ts';
 import type {
@@ -236,6 +239,9 @@ export class ContinuityEngine {
     if (this.activeChangeRuns.has(changeId)) {
       return Promise.resolve(initial);
     }
+    if (initial.missionId && this.store.hama.getRun(initial.missionId)) {
+      assertPlanAdmitted(this.store, initial.missionId);
+    }
 
     this.activeChangeRuns.add(changeId);
     const controller = new AbortController();
@@ -403,6 +409,23 @@ export class ContinuityEngine {
           continue;
         }
         const wave = this.selectNonOverlappingWave(readyNodes, available);
+        if (current.missionId && this.store.hama.getRun(current.missionId)) {
+          try {
+            assertPlanAdmitted(this.store, current.missionId);
+          } catch {
+            this.store.updateChange(changeId, {status: 'paused_human'});
+            this.store.missions.appendEvent(
+              current.missionId,
+              'consistency.invalidated',
+              'continuity',
+              {
+                changeId,
+                reason: 'Planning inputs changed before worker dispatch.',
+              },
+            );
+            break;
+          }
+        }
         const liveMode = (current.executionMode ?? 'live') === 'live';
         const reserve = liveMode ? wave.length * 0.15 : 0;
 
@@ -895,6 +918,23 @@ export class ContinuityEngine {
       status: 'running',
       attemptCount: node.attemptCount + 1,
     });
+    if (
+      change.missionId &&
+      !node.testing &&
+      (node.kind === 'task' || node.kind === 'ghost')
+    ) {
+      this.store.missions.appendEvent(
+        change.missionId,
+        'coding.started',
+        'continuity',
+        {
+          changeId: change.id,
+          nodeId: node.id,
+          mode: change.executionMode,
+          attempt: node.attemptCount + 1,
+        },
+      );
+    }
     this.emitProgress(change.id, node.id, 'running', `Executing ${node.code}`);
 
     const graphTasks =
@@ -1577,6 +1617,7 @@ export class ContinuityEngine {
       },
       tree,
       baseCommit,
+      sourceBaselineCommit: change.baseCommitSha,
       suiteDigest,
       createdAt: new Date().toISOString(),
       ...(integration ? {integration} : {}),
@@ -1659,6 +1700,8 @@ export class ContinuityEngine {
         summary,
       );
     }
+    if (change.missionId)
+      updateExecutionDocuments(this.store, change.missionId);
     return {handoff, haltLoop: !report.passed && !retry};
   }
 
@@ -2644,13 +2687,12 @@ export class ContinuityEngine {
     node: GraphNode,
     boundedContext: string,
   ): McpSubmissionPayload {
-    const slicesDir = this.worktrees.resolveInside(
+    const path = simulationSlicePath(node.code);
+    const artifactPath = this.worktrees.resolveInside(
       change.worktreePath,
-      '.forgeops/slices',
+      path,
     );
-    mkdirSync(slicesDir, {recursive: true});
-    const safeCode = node.code.replace(/[^A-Za-z0-9_-]/g, '_');
-    const artifactPath = join(slicesDir, `${safeCode}.md`);
+    mkdirSync(dirname(artifactPath), {recursive: true});
     writeFileSync(
       artifactPath,
       [
@@ -2663,7 +2705,7 @@ export class ContinuityEngine {
       'utf8',
     );
     return {
-      summary: `Materialized verified slice artifact .forgeops/slices/${safeCode}.md (${node.title}).`,
+      summary: `Materialized simulation slice artifact ${path} (${node.title}).`,
       specConfirmedFacts: [
         `Completed bounded slice ${node.code} (${node.title}) in ${boundedContext}.`,
       ],

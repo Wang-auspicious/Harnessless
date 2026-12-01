@@ -9,6 +9,8 @@ export interface TestPlan {
   readonly files: readonly string[];
   readonly timeoutMs: number;
   readonly afterCoding: boolean;
+  readonly scenario?: string;
+  readonly expectedBehavior?: string;
   readonly minLineCoverage?: number;
   readonly minBranchCoverage?: number;
   readonly acceptanceCases: Readonly<Record<string, string>>;
@@ -156,6 +158,7 @@ export interface TestExecutionEvidence extends TestRunReport {
     readonly node: string;
   };
   readonly baseCommit: string | null;
+  readonly sourceBaselineCommit?: string;
   readonly tree: string | null;
   readonly suiteDigest: string | null;
   readonly createdAt: string;

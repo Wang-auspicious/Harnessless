@@ -127,6 +127,7 @@ export interface AgentInvocationRequest {
   readonly userPrompt: string;
   readonly readOnly: boolean;
   readonly textOnly?: boolean;
+  readonly responseFormat?: 'json_object';
   readonly maxOutputTokens?: number;
   readonly maxToolTurns?: number;
   readonly fileScope?: readonly string[];

@@ -155,6 +155,7 @@ const ADAPTER_TRANSPORTS: readonly AdapterTransport[] = [
 
 const AGENT_ROLES: readonly AgentRole[] = [
   'lead',
+  'qa_lead',
   'worker',
   'evaluator',
   'moderator',

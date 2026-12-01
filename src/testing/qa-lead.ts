@@ -95,17 +95,30 @@ export function readJointTestPolicy(text: string): {
     if (
       typeof id !== 'string' ||
       !groupId.test(id) ||
-      keys.has(id.toLowerCase()) ||
-      !refs(tasks, taskKey) ||
-      !tasks.length ||
-      !refs(dependsOn, groupId) ||
-      !refs(earlyCoding, taskKey) ||
-      earlyCoding.some(key => !tasks.includes(key)) ||
-      !Number.isInteger(maxAttempts) ||
-      maxAttempts < 1 ||
-      maxAttempts > 5
+      keys.has(id.toLowerCase())
     )
-      return fail(`invalid integration group ${String(id)}`);
+      return fail(
+        'integration group id must be a unique identifier of 1–40 characters',
+      );
+    if (!refs(tasks, taskKey) || !tasks.length)
+      return fail(
+        `integration group ${id}.tasks must be a nonempty array of unique PHASE/TASK keys`,
+      );
+    if (!refs(dependsOn, groupId))
+      return fail(
+        `integration group ${id}.dependsOn must be an array of unique group IDs`,
+      );
+    if (
+      !refs(earlyCoding, taskKey) ||
+      earlyCoding.some(key => !tasks.includes(key))
+    )
+      return fail(
+        `integration group ${id}.earlyCoding must be an array of keys drawn from its tasks`,
+      );
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5)
+      return fail(
+        `integration group ${id}.maxAttempts must be an integer from 1 to 5`,
+      );
     keys.add(id.toLowerCase());
     return {id, tasks, dependsOn, earlyCoding, maxAttempts, suite};
   });
@@ -135,6 +148,8 @@ export function readJointTestPolicy(text: string): {
       files,
       timeoutMs = 120_000,
       afterCoding = false,
+      scenario,
+      expectedBehavior,
       acceptanceCases = {},
       minLineCoverage,
       minBranchCoverage,
@@ -146,6 +161,15 @@ export function readJointTestPolicy(text: string): {
       typeof afterCoding !== 'boolean'
     )
       return fail(`invalid suite settings for ${key}`);
+    for (const description of [scenario, expectedBehavior]) {
+      if (
+        description !== undefined &&
+        (typeof description !== 'string' ||
+          !description.trim() ||
+          description.length > 1000)
+      )
+        return fail(`invalid scenario or expected behavior for ${key}`);
+    }
     if (
       !Number.isInteger(timeoutMs) ||
       timeoutMs < 1_000 ||
@@ -213,6 +237,8 @@ export function readJointTestPolicy(text: string): {
       files,
       timeoutMs,
       afterCoding,
+      ...(scenario ? {scenario} : {}),
+      ...(expectedBehavior ? {expectedBehavior} : {}),
       acceptanceCases,
       minLineCoverage,
       minBranchCoverage,
@@ -305,6 +331,10 @@ export function planJointTesting(
           description: [
             dev.description,
             `Write ${suite.level} tests for ${suite.framework} in ${suite.files.join(', ')}.`,
+            suite.scenario ? `Scenario: ${suite.scenario}` : '',
+            suite.expectedBehavior
+              ? `Expected behavior: ${suite.expectedBehavior}`
+              : '',
             'Use the frozen specification for expected behavior. Cover normal, invalid and boundary inputs. Do not edit production code, dependency or test configuration. Preserve existing assertions.',
             suite.double
               ? `Generate a ${suite.double.kind} in the owned test files. Model ${suite.double.simulates} at contract ${suite.double.contractVersion}. Scope: ${suite.double.scope}. Use approved interface behavior and keep the test double out of production code.`

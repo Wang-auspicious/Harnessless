@@ -1,0 +1,112 @@
+{
+  "checkedAt": "2026-12-01T15:35:50.225Z",
+  "live": true,
+  "missionId": "msn-6ad55f4d",
+  "baselineId": "bsl-be6f10b4",
+  "designArtifactId": "engineering_doc_spec-0c24bf22-e",
+  "qaPlanId": "engineering_qa-a352ff48-1",
+  "qaOrigin": "qa_lead",
+  "reportId": "engineering_consistency-2692b4f5-7",
+  "status": "paused_human",
+  "stage": "plan_validate",
+  "decision": "PASS",
+  "structural": "PASS",
+  "semantic": "PASS",
+  "warnings": {
+    "structural": 17,
+    "semantic": 2
+  },
+  "codingStarted": false,
+  "missionEstimatedCostUsd": 0.045843,
+  "thisDebuggingSession": {
+    "invocations": 7,
+    "inputTokens": 42194,
+    "outputTokens": 5785,
+    "estimatedCostUsd": 0.021942
+  },
+  "successfulResume": {
+    "invocations": 3,
+    "inputTokens": 28568,
+    "outputTokens": 2041,
+    "estimatedCostUsd": 0.012636
+  },
+  "invocations": [
+    {
+      "seq": 23,
+      "capability": "software_design",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 1,
+      "outcome": "completed",
+      "inputTokens": 2554,
+      "outputTokens": 1098,
+      "estimatedCostUsd": 0.002412
+    },
+    {
+      "seq": 25,
+      "capability": "software_design",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 2,
+      "outcome": "completed",
+      "inputTokens": 2619,
+      "outputTokens": 1097,
+      "estimatedCostUsd": 0.001982
+    },
+    {
+      "seq": 26,
+      "capability": "qa_lead",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 1,
+      "outcome": "completed",
+      "inputTokens": 4194,
+      "outputTokens": 1150,
+      "estimatedCostUsd": 0.003822
+    },
+    {
+      "seq": 28,
+      "capability": "qa_lead",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 2,
+      "outcome": "completed",
+      "inputTokens": 4259,
+      "outputTokens": 399,
+      "estimatedCostUsd": 0.00109
+    },
+    {
+      "seq": 32,
+      "capability": "qa_lead",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 1,
+      "outcome": "completed",
+      "inputTokens": 4591,
+      "outputTokens": 703,
+      "estimatedCostUsd": 0.00335
+    },
+    {
+      "seq": 35,
+      "capability": "consistency_semantic",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 1,
+      "outcome": "completed",
+      "inputTokens": 11953,
+      "outputTokens": 712,
+      "estimatedCostUsd": 0.007045
+    },
+    {
+      "seq": 37,
+      "capability": "consistency_semantic",
+      "model": "deepseek-flash",
+      "adapterId": "native-api",
+      "attempt": 2,
+      "outcome": "completed",
+      "inputTokens": 12024,
+      "outputTokens": 626,
+      "estimatedCostUsd": 0.002241
+    }
+  ]
+}

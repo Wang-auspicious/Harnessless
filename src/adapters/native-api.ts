@@ -345,6 +345,28 @@ async function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+const nonRetryableTransportCodes = new Set([
+  'EACCES',
+  'EPERM',
+  'ENOTFOUND',
+  'UND_ERR_INVALID_ARG',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+function transportErrorCode(error: unknown): string | undefined {
+  const cause = error instanceof Error ? (error.cause ?? error) : error;
+  const code =
+    cause && typeof cause === 'object' && 'code' in cause ? cause.code : null;
+  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,80}$/.test(code)
+    ? code
+    : undefined;
+}
+
 async function fetchWithTransientRetry(
   url: string,
   init: RequestInit,
@@ -372,7 +394,11 @@ async function fetchWithTransientRetry(
       return res;
     } catch (err) {
       lastErr = err;
-      if (parentSignal?.aborted || attempt === 2) {
+      if (
+        parentSignal?.aborted ||
+        attempt === 2 ||
+        nonRetryableTransportCodes.has(transportErrorCode(err) ?? '')
+      ) {
         throw err;
       }
       await abortableSleep(
@@ -393,8 +419,9 @@ export async function runNativeApiSession(
   const startedAt = Date.now();
   const provider = resolveProviderConfig(req, lookupProvider);
   const modelId = req.model || req.adapter.defaultModel;
+  const invalidKey = provider?.apiKey && /[^\x21-\x7E]/.test(provider.apiKey);
 
-  if (!provider || !provider.apiKey || provider.apiKey.trim().length === 0) {
+  if (!provider?.apiKey || invalidKey) {
     return {
       outcome: 'env_fault',
       finalText: '',
@@ -405,7 +432,9 @@ export async function runNativeApiSession(
       outputTokens: 0,
       costUsd: 0,
       durationSec: Math.max(0.01, (Date.now() - startedAt) / 1000),
-      diagnostic: 'Missing provider API key',
+      diagnostic: invalidKey
+        ? 'Provider API key contains whitespace or control characters. Enter the complete key again.'
+        : 'Missing provider API key',
     };
   }
 
@@ -474,6 +503,14 @@ export async function runNativeApiSession(
           messages,
           max_tokens: maxTokens,
         };
+        if (
+          req.textOnly &&
+          req.responseFormat === 'json_object' &&
+          provider.providerId === 'deepseek'
+        ) {
+          bodyPayload['response_format'] = {type: 'json_object'};
+          bodyPayload['thinking'] = {type: 'disabled'};
+        }
         if (!req.textOnly) {
           bodyPayload['tools'] = req.readOnly
             ? OPENAI_TOOLS_SCHEMA.filter(t => t.function.name !== 'write_file')
@@ -881,6 +918,7 @@ export async function runNativeApiSession(
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const code = transportErrorCode(err);
     return {
       outcome: 'env_fault',
       finalText: assistantTexts.join('\n').trim(),
@@ -891,7 +929,7 @@ export async function runNativeApiSession(
       outputTokens,
       costUsd: finalizeCost(),
       durationSec: Math.max(0.01, (Date.now() - startedAt) / 1000),
-      diagnostic: `Native API transport error: ${msg}`,
+      diagnostic: `Native API transport error: ${msg}${code ? ` (${code})` : ''}`,
     };
   }
 

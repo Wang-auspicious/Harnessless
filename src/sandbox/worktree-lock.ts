@@ -1,4 +1,5 @@
-import {resolve} from 'node:path';
+import {existsSync} from 'node:fs';
+import {join, resolve} from 'node:path';
 import type {ISandboxProcessRunner} from './contracts.ts';
 
 export class WorktreeLockManager {
@@ -32,6 +33,7 @@ export class WorktreeLockManager {
     runner: ISandboxProcessRunner,
   ): Promise<string> {
     const abs = resolve(repoOrWorktreePath).replace(/^\\\\\?\\/, '');
+    if (!existsSync(join(abs, '.git'))) return abs;
     const cacheKey = process.platform === 'win32' ? abs.toLowerCase() : abs;
     const cached = this.commonDirCache.get(cacheKey);
     if (cached) {

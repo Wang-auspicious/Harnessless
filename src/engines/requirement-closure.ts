@@ -44,6 +44,8 @@ export interface CreateAndPlanChangeInput {
   readonly executionMode?: ExecutionMode;
   readonly dependsOnChangeIds?: readonly string[];
   readonly precompiledBlueprint?: ChangeBlueprint;
+  readonly preparedTestingPhases?: readonly PhaseBlueprint[];
+  readonly expectedBaseCommit?: string | null;
   readonly title: string;
   readonly summary: string;
   readonly permissionTier: PermissionTier;
@@ -101,7 +103,7 @@ export class RequirementClosureEngine {
       repoId: repo.id,
       changeCode: code,
       changeId,
-      baseRef: repo.defaultBranch,
+      baseRef: input.expectedBaseCommit ?? repo.defaultBranch,
     });
 
     const leadProfile = this.store.pickHealthyAdapter(
@@ -154,7 +156,7 @@ export class RequirementClosureEngine {
     const nowIso = new Date().toISOString();
     const policyPath = join(handle.worktreePath, TEST_POLICY_PATH);
     const policyFile =
-      executionMode === 'live'
+      executionMode === 'live' && !input.preparedTestingPhases
         ? lstatSync(policyPath, {throwIfNoEntry: false})
         : undefined;
     if (policyFile && (!policyFile.isFile() || policyFile.size > 65_536)) {
@@ -167,13 +169,15 @@ export class RequirementClosureEngine {
     const jointPolicy = policyFile
       ? readJointTestPolicy(readFileSync(policyPath, 'utf8'))
       : null;
-    const phases = jointPolicy
-      ? planJointTesting(
-          synthesized.phases,
-          jointPolicy.tasks,
-          jointPolicy.groups,
-        )
-      : synthesized.phases;
+    const phases =
+      input.preparedTestingPhases ??
+      (jointPolicy
+        ? planJointTesting(
+            synthesized.phases,
+            jointPolicy.tasks,
+            jointPolicy.groups,
+          )
+        : synthesized.phases);
     const compiled = compileTwinGraph(
       changeId,
       phases,

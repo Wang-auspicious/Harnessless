@@ -3,6 +3,7 @@ import {computeEventHash} from '../core/canonical-json.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {PermissionTier} from '../shared/types.ts';
 import type {
+  ApprovedRequirementsBaseline,
   BaselineImpactReport,
   DecisionInput,
   DecisionOptionPreview,
@@ -199,14 +200,38 @@ export class MissionRepository {
     nextMode: ExecutionMode,
   ): MissionRecord {
     return this.ctx.atomic(() => {
+      const mission = this.getMission(missionId);
+      const existingRequirements = this.ctx.db
+        .prepare(
+          "SELECT 1 FROM hama_artifacts WHERE mission_id = ? AND kind != 'codebase_probe' AND kind NOT LIKE 'engineering_%' LIMIT 1",
+        )
+        .get(missionId);
+      if (!mission || existingRequirements) {
+        throw new ForgeError(
+          'CONFLICT',
+          'Create a new Mission to switch mode after requirements analysis has started.',
+          409,
+        );
+      }
+      const row = this.ctx.db
+        .prepare(
+          'SELECT payload_json FROM approved_baselines WHERE project_id = ? AND mode = ? ORDER BY revision DESC LIMIT 1',
+        )
+        .get(mission.projectId, nextMode) as SqlRow | undefined;
+      const parent = row
+        ? parseJson<ApprovedRequirementsBaseline | null>(
+            str(row, 'payload_json'),
+            null,
+          )
+        : null;
       const now = new Date().toISOString();
       const res = this.ctx.db
         .prepare(
           `UPDATE missions
-           SET execution_mode = ?, version = version + 1, updated_at = ?
+           SET execution_mode = ?, parent_baseline_id = ?, version = version + 1, updated_at = ?
            WHERE id = ? AND active_baseline_id IS NULL`,
         )
-        .run(nextMode, now, missionId);
+        .run(nextMode, parent?.id ?? null, now, missionId);
       if (res.changes !== 1) {
         throw new ForgeError(
           'CONFLICT',
@@ -214,11 +239,25 @@ export class MissionRepository {
           409,
         );
       }
-      this.ctx.db
-        .prepare(
-          'UPDATE hama_runs SET mode = ?, updated_at = ? WHERE mission_id = ?',
-        )
-        .run(nextMode, now, missionId);
+      const run = this.ctx.db
+        .prepare('SELECT input_json FROM hama_runs WHERE mission_id = ?')
+        .get(missionId) as SqlRow | undefined;
+      if (run) {
+        const input = parseJson<Record<string, unknown>>(
+          str(run, 'input_json'),
+          {},
+        );
+        input['parentPrd'] = parent?.prd ?? null;
+        const probe = input['codebaseProbe'];
+        if (probe && typeof probe === 'object') {
+          input['codebaseProbe'] = {...probe, recalledMemories: []};
+        }
+        this.ctx.db
+          .prepare(
+            'UPDATE hama_runs SET mode = ?, input_json = ?, updated_at = ? WHERE mission_id = ?',
+          )
+          .run(nextMode, JSON.stringify(input), now, missionId);
+      }
       return this.getMission(missionId)!;
     });
   }

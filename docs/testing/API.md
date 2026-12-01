@@ -35,3 +35,17 @@
 可信宿主中可给 `executeTestSuite` 或现有候选执行入口传入 `target: {id, baseUrl, revision}`。执行器给目标测试传递 `FORGEOPS_TEST_ENVIRONMENT`、`FORGEOPS_TEST_BASE_URL` 和 `FORGEOPS_EXPECTED_REVISION`，并在报告写入 `target`。Playwright 的 `use.baseURL` 从该变量读取。实际部署版本由套件通过健康或业务响应断言，报告中的 `target.revision` 表示调用者的期望版本。运行仍受套件超时和现有 Runner 资源控制。
 
 需要结构化浏览器诊断时，通过 `testInfo.attach` 提供名为 `forgeops-browser-diagnostics`、类型为 `application/json` 的附件，正文包含 `consoleErrors` 和 `networkErrors` 字符串数组。结果写入 `browserDiagnostics`。截图和 Trace 使用既有 Artifact 接口。
+## Mission 工程文档与一致性
+
+沿用现有 Mission 服务的认证和生命周期。以下路径中的 `id` 为 Mission ID。
+
+| 请求 | 结果 |
+| --- | --- |
+| `GET /api/missions/{id}/engineering/documents` | 所有 Markdown 版本及其 Artifact ID、摘要、审批状态、上游引用、源码基线和版本下载地址 |
+| `GET /api/missions/{id}/engineering/documents/{name}.md` | 指定文档当前版本，响应类型 `text/markdown` |
+| `GET /api/missions/{id}/engineering/documents/{name}.md/{revision}` | 下载不可变的历史版本，使用 Artifact Hash 作为 ETag |
+| `GET /api/missions/{id}/engineering/bundle` | 返回 `files` 字典，键为文件名，值为带产物元数据的完整 Markdown |
+| `GET /api/missions/{id}/engineering/planning` | 结构化 QA 策略与历史、基线及 Pre-Coding 报告、当前门禁判定、批准回执及变更影响 |
+| `GET /api/missions/{id}/events` | 原生 Mission 事件流，包括 `planning.model_invoked`、`qa_lead.planned`、`consistency.checked`、`consistency.baseline_reviewed`、`consistency.admitted`、`consistency.invalidated`、`coding.started` |
+
+文档名为 `requirement`、`spec`、`task`、`test`、`test-report`、`traceability`、`consistency-report` 或 `change-impact-report`。尚未产生的文档下载返回 404。增量流程产生影响报告。技术上仍使用 `plan_review` 人工门禁，`targetId` 与 `targetHash` 指向具体一致性报告。使用原有 `POST /api/missions/{id}/decisions` 处理 `approve_plan`、`resume` 或 `reject`。可用操作以当前门禁返回的 `options` 为准。用失效的报告提交批准会返回 409。

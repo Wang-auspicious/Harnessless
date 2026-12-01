@@ -94,3 +94,28 @@ node --test verify/testpilot-integration.verify.ts
 ```
 
 Playwright 的双服务实验复用上面的框架验证环境。采用测试数据和隔离浏览器上下文，可在 `webServer` 中声明前端与后端服务。
+## Mission 工程文档与编码前门禁
+
+使用原生 `POST /api/missions` 创建 Mission。对空 Git 仓库，需求冻结后进入 Software Design 和开发规划。对已有源码仓库，先检查已提交的 Git 基线和历史文档。缺少历史产物时会记录缺项。新提交的 `spec.md`、`test.md` 等资料可通过创建请求的 `documents` 提供，按待确认资料处理。在线模式下存在漂移或缺项时，人工需记录基线确认依据，再继续 HAMA 需求分析。
+
+需求冻结后，系统先生成 `requirement.md`，再冻结仓库设计的版本及 Git 基线。QA Lead 接收相应的需求、设计、开发任务、测试约束、仓库证据以及适用的影响分析。结构化规划通过策略校验和 Bottom-Up 依赖校验后，交给现有 Twin-Graph。Master 校验规划文档与实际图，通过后按 Mission 档位推进或开审批门禁。
+
+### QA Lead 规划模式
+
+| 仓库配置 | 在线规划来源 |
+| --- | --- |
+| Git 基线无 `.testpilot-qa.json` | QA Lead 模型规划 |
+| 已有合法策略文件 | 人工配置 |
+| v2 策略加顶层 `"mode": "hybrid"` | QA Lead 在现有配置内补充，原有任务和集成组的约束优先 |
+| 混合模式的模型输出连续两次失败且配置合法 | 人工配置回退，记录来源和原因，仍须满足必需 AC 的验证计划检查 |
+
+模型生成的套件需要 `scenario` 和 `expectedBehavior`。适配器、仓库测试框架和本地 Worker 执行所需依赖沿用现有配置。真实测试执行仍需为可信项目启用 `FORGEOPS_ALLOW_TRUSTED_TESTPILOT=1`。在线语义检查失败时会暂停规划。模拟模式使用独立的离线响应，模型检查标记为 `NOT_RUN`。
+
+### 运行示例
+
+1. 用 Node 24 启动现有 Harnessless。在线实验通过设置页配置可用的模型提供方及模型。若配置了多个适配器，可在创建 Mission 时指定 `configOverrides.leadAdapterId` 和 `leadModel`。
+2. 创建零起点 Mission，指向一个空白、专用的 Git 仓库。创建请求可以是 `{"repoPaths":["<空白仓库绝对路径>"],"rawIntent":"开发校园活动报名工具","preset":"guided","executionMode":"live"}`。跟进 Mission 的 `focus.primaryAction`，用现有 `decisions` 接口完成需求、计划和交付审批。
+3. 增量实验使用同一项目已有的源码和历史 Mission。将目标交付提交应用到实验仓库后，通过 `POST /api/missions/{id}/controls` 发送 `{"action":"evolve_baseline","feedback":"取消报名后允许同一账号重新报名"}`。或者创建新 Mission，传入相同 `projectId`、仓库、`parentBaselineId`，以及可用的历史设计或测试资料。
+4. 在规划审批前查看 `engineering/documents`。交付时使用 `engineering/bundle` 获取 Markdown 文件集合。增量流程还会提供 `change-impact-report.md`。
+
+无需模型的两条原生 Mission 演练和模型替身检查可以通过 `node --test --test-concurrency=1 verify/engineering-consistency.verify.ts` 执行。详见[运行证据](./Validation.md)和[工程文档 API](./API.md)。

@@ -5,8 +5,8 @@ import {
   renderUbiquitousLanguageSection,
 } from '../core/ddd.ts';
 import {
-  SchemaError,
   extractJsonPayload,
+  jsonShapeExample,
   type Schema,
 } from '../core/schema-dsl.ts';
 import {selectHealthyAdapterForRole} from '../core/telemetry.ts';
@@ -278,7 +278,9 @@ export class HamaEngine {
   getDetail(missionId: string): HamaDetailSnapshot {
     const mission = this.mustMission(missionId);
     const run = this.store.hama.getRun(missionId);
-    const artifacts = this.store.hama.listArtifacts(missionId);
+    const artifacts = this.store.hama
+      .listArtifacts(missionId)
+      .filter(artifact => !artifact.kind.startsWith('engineering_'));
     const comments = this.store.hama.listComments(missionId);
     const baseline = this.store.hama.getBaselineByMission(missionId);
     const latestPrd = this.store.hama.latestArtifact<PrdDocument>(
@@ -2302,12 +2304,22 @@ export class HamaEngine {
     const docsText = input.documents
       .map(d => `### ${d.title}\n${d.content}`)
       .join('\n\n');
+    const impact = this.store.hama.latestArtifact<{markdown: string}>(
+      mission.id,
+      'engineering_doc_change-impact-report',
+    );
     const systemPrompt =
-      'You are the HAMA Requirements Intake Analyst. Ground every item in real files/exports from codebase_probe_reality and explicitly challenge shaky, redundant, or over-engineered user assumptions with concrete file evidence instead of blindly agreeing. Return ONLY a strict JSON object conforming to the schema.';
+      'You are the HAMA Requirements Intake Analyst. Ground items in real files and exports when available. For a new project without application source, use the user intent and supplied documents as evidence. Challenge shaky, redundant, or over-engineered assumptions using the available evidence. Return ONLY a strict JSON object conforming to the schema.';
     const userPrompt = [
       `Mission Title: ${input.title}`,
       wrapUntrusted('untrusted_intent', input.rawIntent),
       docsText ? wrapUntrusted('untrusted_documents', docsText) : '',
+      impact
+        ? wrapUntrusted(
+            'candidate_change_impact',
+            impact.data.markdown.slice(0, 4_000),
+          )
+        : '',
       probeBlock,
       grounding,
       feedback ? `Clarification Feedback: ${feedback}` : '',
@@ -2652,6 +2664,13 @@ export class HamaEngine {
       chosen.manifest.defaultModel ??
       'deepseek-reasoner';
     const providerId = this.resolveProviderIdForModel(model);
+    const stage = this.store.hama.getRun(mission.id)?.stage ?? 'intake';
+    const structuredSystemPrompt = [
+      systemPrompt,
+      'Return one JSON object with the document fields at the top level. Keep identifiers inside the items where the schema defines them. The service assigns metadata to the completed document.',
+      'JSON shape example (replace the placeholders with project data):',
+      JSON.stringify(jsonShapeExample(schema.json)),
+    ].join('\n');
 
     let promptForAttempt = userPrompt;
     let schemaAttempts = 0;
@@ -2704,10 +2723,11 @@ export class HamaEngine {
           ...(providerId ? {providerId} : {}),
           permissionTier: 'strict',
           cwd: process.cwd(),
-          systemPrompt,
+          systemPrompt: structuredSystemPrompt,
           userPrompt: promptForAttempt,
           readOnly: true,
           textOnly: true,
+          responseFormat: 'json_object',
           maxOutputTokens: 2800,
           cacheStablePrefix: true,
           signal,
@@ -2716,12 +2736,43 @@ export class HamaEngine {
         if (result.costUsd > 0) {
           this.store.missions.addMissionCostAtomic(mission.id, result.costUsd);
         }
+        let validated: {data: T} | {message: string} | null = null;
+        if (result.outcome === 'completed') {
+          try {
+            validated = {
+              data: extractJsonPayload(result.finalText, schema, {
+                allowRootIdMetadata: true,
+              }),
+            };
+          } catch (error) {
+            validated = {
+              message: error instanceof Error ? error.message : String(error),
+            };
+          }
+        }
+        const accepted = validated !== null && 'data' in validated;
+        this.store.missions.appendEvent(
+          mission.id,
+          'hama.model_invoked',
+          'hama_engine',
+          {
+            stage,
+            model,
+            adapterId: chosen.manifest.id,
+            attempt: schemaAttempts + rateRetries + 1,
+            outcome: result.outcome,
+            schemaAccepted: accepted,
+            inputTokens: result.inputTokens,
+            outputTokens: result.outputTokens,
+            costUsd: result.costUsd,
+          },
+        );
 
         this.store.appendTranscriptMessage({
           sessionId: sess.id,
           role: 'assistant',
           content: result.finalText || result.diagnostic,
-          isError: result.outcome !== 'completed',
+          isError: !accepted,
           inputTokens: result.inputTokens,
           cachedTokens: result.cachedTokens,
           outputTokens: result.outputTokens,
@@ -2734,15 +2785,13 @@ export class HamaEngine {
           adapterId: chosen.manifest.id,
           model,
           role: 'lead',
-          outcome:
-            result.outcome === 'completed'
-              ? 'certified'
-              : result.outcome === 'env_fault' ||
-                  result.outcome === 'rate_limited'
-                ? 'env_fault'
-                : 'task_failure',
-          firstPassCertified:
-            result.outcome === 'completed' && schemaAttempts === 0,
+          outcome: accepted
+            ? 'certified'
+            : result.outcome === 'env_fault' ||
+                result.outcome === 'rate_limited'
+              ? 'env_fault'
+              : 'task_failure',
+          firstPassCertified: accepted && schemaAttempts === 0,
           prematureStopTriggered: false,
           durationSec: result.durationSec,
           inputTokens: result.inputTokens,
@@ -2778,32 +2827,27 @@ export class HamaEngine {
           );
         }
 
-        try {
-          const parsed = extractJsonPayload(result.finalText, schema);
+        if (validated && 'data' in validated) {
           closeSession('completed');
-          return parsed;
-        } catch (err) {
-          schemaAttempts += 1;
-          if (schemaAttempts >= 3) {
-            const msg = err instanceof Error ? err.message : String(err);
-            closeSession('failed');
-            throw new ForgeError(
-              'VALIDATION_ERROR',
-              `HAMA structured JSON validation failed after 3 attempts: ${msg}`,
-              422,
-            );
-          }
-          const errMsg =
-            err instanceof SchemaError || err instanceof Error
-              ? err.message
-              : String(err);
-          promptForAttempt = `${userPrompt}\n\nPREVIOUS OUTPUT FAILED VALIDATION:\n${errMsg}\nFix and output ONLY a valid JSON object matching the schema.`;
-          this.store.appendTranscriptMessage({
-            sessionId: sess.id,
-            role: 'user',
-            content: promptForAttempt,
-          });
+          return validated.data;
         }
+        schemaAttempts += 1;
+        const errMsg =
+          validated?.message ?? 'Missing structured JSON response.';
+        if (schemaAttempts >= 3) {
+          closeSession('failed');
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            `HAMA ${stage} structured JSON validation failed after 3 attempts: ${errMsg}`,
+            422,
+          );
+        }
+        promptForAttempt = `${userPrompt}\n\nPREVIOUS OUTPUT FAILED VALIDATION:\n${errMsg}\nUse the document shape from the system instruction. Return one JSON object with no extra fields.`;
+        this.store.appendTranscriptMessage({
+          sessionId: sess.id,
+          role: 'user',
+          content: promptForAttempt,
+        });
       }
 
       closeSession('failed');

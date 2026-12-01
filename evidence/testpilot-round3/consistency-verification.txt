@@ -1,0 +1,42 @@
+warning: in the working copy of 'registration.mjs', LF will be replaced by CRLF the next time Git touches it
+✔ native Mission HTTP flow creates versioned planning documents, admits Coding after checks and exports incremental history (5457.1915ms)
+ℹ {"status":"paused_human","gate":"triage_confirm","question":"Confirm express track for MSN-001 (1 repo(s), mode=simulation)?"}
+ℹ {"status":"paused_human","gate":"confirmation","question":"Freeze PRD rev 1 (2 requirements) as an immutable Requirements Baseline?"}
+ℹ {"status":"paused_human","gate":"plan_review","question":"Pre-Coding Consistency Gate — PASS"}
+ℹ {"status":"paused_human","gate":"delivery_approval","question":"All 1 repository Change(s) certified and merge-clean. Finalize Delivery?"}
+ℹ {"status":"delivered"}
+ℹ {"mode":"simulation","incremental":false,"planned":"engineering_consistency-2cf916e2-1","admissionSeq":11,"firstCodingSeq":12,"terminalStatus":"delivered","exports":["requirement","spec","task","test","test-report","traceability","consistency-report"],"checkModes":[["baseline","NOT_RUN","NOT_RUN"],["pre_coding","PASS","NOT_RUN"],["pre_coding","PASS","NOT_RUN"]]}
+ℹ {"status":"paused_human","gate":"triage_confirm","question":"Confirm express track for MSN-002 (1 repo(s), mode=simulation)?"}
+ℹ {"status":"paused_human","gate":"confirmation","question":"Freeze PRD rev 1 (2 requirements) as an immutable Requirements Baseline?"}
+ℹ {"status":"paused_human","gate":"plan_review","question":"Pre-Coding Consistency Gate — PASS"}
+ℹ {"status":"paused_human","gate":"delivery_approval","question":"All 1 repository Change(s) certified and merge-clean. Finalize Delivery?"}
+ℹ {"status":"delivered"}
+ℹ {"mode":"simulation","incremental":true,"planned":"engineering_consistency-1d25c599-c","admissionSeq":11,"firstCodingSeq":12,"terminalStatus":"delivered","exports":["requirement","spec","task","test","test-report","traceability","consistency-report","change-impact-report"],"checkModes":[["baseline","REVIEW_REQUIRED","NOT_RUN"],["pre_coding","PASS","NOT_RUN"],["pre_coding","PASS","NOT_RUN"]]}
+✔ a Mission repository nested under another Git worktree has its own baseline and status (1096.0198ms)
+✔ Mission does not pass a live requirements baseline into simulation (434.7574ms)
+﹣ configured provider plans QA and checks consistency through the native live Mission (0.2258ms) # SKIP
+✔ HAMA drops only undeclared document ID metadata and keeps schema checks strict (0.6715ms)
+✔ DeepSeek JSON responses reach the native Pre-Coding Gate through HAMA and QA Lead without schema retries (1806.6849ms)
+ℹ {"transport":"loopback","requests":["intake","proposal","prd","design","qa","semantic"],"recoveryRequests":["design","design","design","qa","semantic"],"reportId":"engineering_consistency-9b7a4f0f-c","qaPlanId":"engineering_qa-39c6e76d-0","missionId":"msn-95d9b946","reusedBaseline":false,"hamaInvocations":[{"stage":"intake","model":"deepseek-flash","adapterId":"native-api","attempt":1,"outcome":"completed","schemaAccepted":true,"inputTokens":100,"outputTokens":40,"costUsd":0.00011},{"stage":"integrate","model":"deepseek-flash","adapterId":"native-api","attempt":1,"outcome":"completed","schemaAccepted":true,"inputTokens":100,"outputTokens":40,"costUsd":0.00011},{"stage":"prd","model":"deepseek-flash","adapterId":"native-api","attempt":1,"outcome":"completed","schemaAccepted":true,"inputTokens":100,"outputTokens":40,"costUsd":0.00011}],"modelInvocations":[{"sessionId":"sess-eb9c47b9-4","role":"lead","adapterId":"native-api","model":"deepseek-flash","attempt":1,"outcome":"completed","contextBytes":2456,"outputBytes":633,"inputTokens":100,"outputTokens":40,"costUsd":0.00011,"capability":"software_design"},{"sessionId":"sess-b53f4900-7","role":"qa_lead","adapterId":"native-api","model":"deepseek-flash","attempt":1,"outcome":"completed","contextBytes":3717,"outputBytes":731,"inputTokens":100,"outputTokens":40,"costUsd":0.00011,"capability":"qa_lead"},{"sessionId":"sess-03367654-8","role":"evaluator","adapterId":"native-api","model":"deepseek-flash","attempt":1,"outcome":"completed","contextBytes":11485,"outputBytes":15,"inputTokens":100,"outputTokens":40,"costUsd":0.00011,"capability":"consistency_semantic"}],"estimatedCostUsd":0.00066}
+✔ the native adapter sends one HTTP request for a text-only QA planning turn (363.4426ms)
+✔ the native adapter rejects pasted control characters and reports permanent connection errors without retries (394.1055ms)
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+✔ committed source anchors and a changed approval identify registration impact and planned regressions (1619.2628ms)
+ℹ {"source":"committed Python fixture","adapter":"mock","baseline":"REVIEW_REQUIRED","staticDrift":["Static source check could not locate parameter user_id in registration.py.","Static source check could not locate field user_id in registration.py."],"impact":"engineering_doc_change-impact-report-4551b216-1","developmentTasks":2,"regressionTasks":6}
+✔ required semantic check exhausts bounded retries and keeps Coding blocked (2014.5941ms)
+ℹ {"adapter":"mock","semanticCalls":6,"gate":"BLOCKED","codingStarted":false}
+✔ mocked live adapter output plans real Twin-Graph gates and a semantic conflict blocks Coding until revised (1405.5799ms)
+ℹ {"adapter":"mock","modelCalls":["lead","qa_lead","evaluator","lead","qa_lead","evaluator"],"firstGate":"FAIL","revisedGate":"PASS","staleApprovalHttp":409,"structuralBlockingFindings":8,"graphTestRoles":["generation","regression","gate","integration"]}
+✔ QA validation retries illegal dependency, respects config fallback and selects fixture frameworks (364.5941ms)
+warning: in the working copy of 'registration.py', LF will be replaced by CRLF the next time Git touches it
+✔ incremental Mission reports committed API drift before starting HAMA (683.167ms)
+ℹ {"model":"mock","phase":"baseline","decision":"REVIEW_REQUIRED","finding":{"category":"semantic","severity":"blocking","owner":"human","confidence":"high","evidenceRefs":["candidate/0/spec.md","source/repo-d9a5c7f2/registration.py"],"description":"The supplied design uses user_id and committed source uses account_id.","action":"Confirm the public interface before changing code or approving documentation.","id":"BASE-7"},"codeStarted":false}
+ℹ tests 13
+ℹ suites 0
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 1
+ℹ todo 0
+ℹ duration_ms 18999.0118

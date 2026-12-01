@@ -1,0 +1,18 @@
+✔ pytest executes a real test and reports line and branch coverage (2224.6283ms)
+✔ vitest runs real assertions, regression and coverage (5048.3104ms)
+✔ jest runs real assertions, regression and coverage (3229.877ms)
+✔ Historical hw2/basic tests execute on an isolated copy (1830.8834ms)
+✔ Historical hw2/advanced_project tests execute on an isolated copy (2757.1403ms)
+✔ Historical hw1/edge_cases tests execute on an isolated copy (1898.108ms)
+✔ Historical hw1/multi_module tests execute on an isolated copy (2057.9397ms)
+✔ Playwright catches and then verifies a repaired web form and saves screenshot and Trace (14863.0997ms)
+✔ Playwright joins real frontend and backend services, detects a contract regression and records artifacts (12842.6698ms)
+ℹ Playwright evidence saved in D:\软件工程与项目实践\Harnessless\.isolated\round3-browser\evidence\real-registration-ZIIzcw
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 47010.5663
