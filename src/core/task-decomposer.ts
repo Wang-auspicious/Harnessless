@@ -294,6 +294,10 @@ export interface DecomposeSpecOptions {
   readonly availableKernels?: readonly NativeKernelCard[];
   readonly roleRouting?: Partial<Readonly<Record<TaskNodeRole, KernelId>>>;
   readonly strictAvailableOnly?: boolean;
+  readonly confirmedDesign?: {
+    readonly reservedPaths: readonly string[];
+    readonly moduleDependencies: ReadonlyMap<string, readonly string[]>;
+  };
 }
 
 function slugify(value: string): string {
@@ -314,10 +318,11 @@ export function decomposeSpecToTasks(
     availableKernels,
     roleRouting,
     strictAvailableOnly = false,
+    confirmedDesign,
   } = options;
 
   const tasks: DecomposedTaskNode[] = [];
-  const usedScopes = new Set<string>();
+  const usedScopes = new Set(confirmedDesign?.reservedPaths);
 
   const claimNonOverlappingScope = (
     preferredScopes: readonly string[],
@@ -499,10 +504,17 @@ export function decomposeSpecToTasks(
         ];
 
   const implTaskIds: string[] = [];
+  const taskByModule = new Map<string, string>();
+  if (confirmedDesign) {
+    modules.forEach((m, i) => {
+      if (m.allowedPaths.length) taskByModule.set(m.moduleId, 'task-design-' + (i + 1) + '-' + slugify(m.moduleId));
+    });
+  }
   for (let i = 0; i < modules.length; i++) {
     const mod = modules[i]!;
+    if (confirmedDesign && !mod.allowedPaths.length) continue;
     const modSlug = slugify(mod.title || mod.moduleId);
-    const taskId = `task-impl-${i + 1}-${modSlug.slice(0, 14)}`;
+    const taskId = taskByModule.get(mod.moduleId) ?? `task-impl-${i + 1}-${modSlug.slice(0, 14)}`;
     const isUiOrDocs =
       UI_OR_DOCS_RE.test(mod.title) ||
       mod.allowedPaths.some(p => UI_OR_DOCS_RE.test(p));
@@ -527,7 +539,11 @@ export function decomposeSpecToTasks(
             ? `src/${modSlug.replace(/-/g, '_')}.py`
             : `src/${modSlug}.ts`;
 
-    const scope = claimNonOverlappingScope(mod.allowedPaths, stackFallbackPath);
+    const scope = confirmedDesign ? [...mod.allowedPaths] : claimNonOverlappingScope(mod.allowedPaths, stackFallbackPath);
+    const dependencies = (confirmedDesign?.moduleDependencies.get(mod.moduleId) ?? []).flatMap(id => {
+      const task = taskByModule.get(id);
+      return task ? [task] : [];
+    });
 
     const baseChecks =
       mod.verificationChecks.length > 0
@@ -549,7 +565,7 @@ export function decomposeSpecToTasks(
       description: `Build module "${mod.title}" (${mod.moduleId}) adhering to boundary contract:\n${mod.boundaryPseudocode}`,
       role: 'coder',
       assignedKernel,
-      dependsOn: [archTaskId],
+      dependsOn: [archTaskId, ...dependencies],
       fileScope: scope,
       acceptanceChecks: baseChecks,
       status: 'pending',
@@ -605,9 +621,11 @@ export function decomposeSpecToTasks(
     description: `Write automated acceptance tests covering ${modules.length} module(s) for stack "${repoStack}" and execute repository verification commands.`,
     role: 'tester',
     assignedKernel: testerKernel,
-    dependsOn: implTaskIds,
+    dependsOn: confirmedDesign ? [archTaskId, ...implTaskIds] : implTaskIds,
     fileScope: testScope,
-    acceptanceChecks: verifyCommands,
+    acceptanceChecks: confirmedDesign
+      ? [...new Set([...verifyCommands, ...modules.flatMap(m => m.verificationChecks)])]
+      : verifyCommands,
     status: 'pending',
     waveIndex: 2,
     worktreeBranch: null,

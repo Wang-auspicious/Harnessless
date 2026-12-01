@@ -1,0 +1,28 @@
+.software-design .hama-stack,
+.software-design.hama-stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.software-design label {
+  display: grid;
+  gap: 4px;
+}
+.software-design .hama-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.software-design pre {
+  max-height: 26rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.software-design .hama-muted {
+  color: var(--text-muted, inherit);
+}
+.software-design summary {
+  cursor: pointer;
+}

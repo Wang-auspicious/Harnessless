@@ -1,3 +1,8 @@
+import type {DesignService} from '../software-design/service.ts';
+import type {DesignGenerator} from '../software-design/generator.ts';
+import type {DesignReviewService} from '../software-design/reviews.ts';
+import {projectConfirmedDesign, type DesignHandoffService} from '../software-design/handoff.ts';
+import type {CreateDesignInput} from '../software-design/contracts.ts';
 /**
  * Authenticated loopback HTTP and multiplexed SSE server.
  * Protects all endpoints with a CSPRNG Bearer token and never blocks on
@@ -73,6 +78,13 @@ import {handleV4Route} from './v4-routes.ts';
 import {PtyTerminalHub} from './pty-hub.ts';
 import {YjsCollabHub} from './yjs-collab-hub.ts';
 
+interface SoftwareDesignServices {
+  readonly designs: DesignService;
+  readonly designGenerator: DesignGenerator;
+  readonly designReviews: DesignReviewService;
+  readonly designHandoffs: DesignHandoffService;
+}
+
 export class ForgeHttpServer {
   readonly sessionToken: string;
   private server: Server | null = null;
@@ -93,6 +105,7 @@ export class ForgeHttpServer {
   private readonly rooms: EngineeringRoomsService;
   private readonly hindsight?: HindsightEngine;
   private readonly hama?: HamaEngine;
+  private readonly softwareDesign?: SoftwareDesignServices;
   private readonly missions?: MissionOrchestrator;
   private readonly master?: MasterAgentEngine;
   private readonly worktreesRoot: string;
@@ -112,6 +125,7 @@ export class ForgeHttpServer {
     readonly rooms: EngineeringRoomsService;
     readonly hindsight?: HindsightEngine;
     readonly hama?: HamaEngine;
+    readonly softwareDesign?: SoftwareDesignServices;
     readonly missions?: MissionOrchestrator;
     readonly master?: MasterAgentEngine;
     readonly worktreesRoot: string;
@@ -130,6 +144,7 @@ export class ForgeHttpServer {
     this.rooms = deps.rooms;
     this.hindsight = deps.hindsight;
     this.hama = deps.hama;
+    this.softwareDesign = deps.softwareDesign;
     this.missions = deps.missions;
     this.master = deps.master;
     this.worktreesRoot = deps.worktreesRoot;
@@ -1659,6 +1674,90 @@ export class ForgeHttpServer {
         return;
       }
 
+      const handoff = /^\/api\/designs\/([\w-]+)\/revisions\/([1-9]\d*)\/handoff$/.exec(path);
+      if (handoff && method === 'POST' && this.softwareDesign) {
+        const body = asRecord(await this.readJsonBody(req));
+        const revision = this.softwareDesign.designReviews.read(handoff[1]!, Number(handoff[2]));
+        const result = this.softwareDesign.designHandoffs.handoff(revision, reqString(body, 'expectedHash', 64));
+        this.master?.suiteProjector.syncPlan(result.receipt.sessionId);
+        this.sendJson(res, result.created ? 201 : 200, result.receipt);
+        if (result.created) {
+          const session = this.store.v4.getSessionOrThrow(result.receipt.sessionId);
+          this.broadcast({type: 'v4.session.updated', session});
+          this.broadcast({type: 'v4.plan.updated', sessionId: session.id, plan: result.receipt.plan});
+        }
+        return;
+      }
+      if (this.softwareDesign?.designReviews) {
+        const pmInput = /^\/api\/designs\/([\w-]+)\/revisions\/([1-9]\d*)\/pm-input$/.exec(path);
+        if (method === 'GET' && pmInput) {
+          this.sendJson(res, 200, projectConfirmedDesign(this.softwareDesign?.designReviews.read(pmInput[1]!, Number(pmInput[2])), url.searchParams.get('expectedHash') ?? ''));
+          return;
+        }
+        const revisions = /^\/api\/designs\/([\w-]+)\/revisions$/.exec(path);
+        const revision = /^\/api\/designs\/([\w-]+)\/revisions\/([1-9]\d*)$/.exec(path);
+        const review = /^\/api\/designs\/([\w-]+)\/revisions\/([1-9]\d*)\/review$/.exec(path);
+        if (method === 'GET' && path === '/api/designs') {
+          this.sendJson(res, 200, this.softwareDesign?.designReviews.heads(url.searchParams.get('baselineId') ?? undefined)); return;
+        }
+        if (method === 'GET' && revisions) {
+          this.sendJson(res, 200, this.softwareDesign?.designReviews.list(revisions[1]!)); return;
+        }
+        if (method === 'GET' && revision) {
+          this.sendJson(res, 200, this.softwareDesign?.designReviews.read(revision[1]!, Number(revision[2]))); return;
+        }
+        if (method === 'POST' && review) {
+          this.sendJson(res, 200, this.softwareDesign?.designReviews.review(review[1]!, Number(review[2]), await this.readJsonBody(req))); return;
+        }
+        if (method === 'POST' && revisions) {
+          const body = asRecord(await this.readJsonBody(req));
+          if (body['parentRevision'] !== undefined) {
+            let generationId: string | undefined;
+            if (body['body'] === undefined && this.softwareDesign?.designGenerator) {
+              reqString(body, 'actor', 120);
+              reqString(body, 'reason', 6000);
+              const context = this.softwareDesign?.designReviews.generationContext(revisions[1]!, Number(body['parentRevision']), String(body['expectedHash']), body['sourceCommit']);
+              const generated = await this.softwareDesign?.designGenerator.generate(revisions[1]!, {expectedHash: context.input.contentSha256,
+                providerId: body['providerId'], model: body['model'], feedback: body['feedback'] ?? body['reason']}, context);
+              body['body'] = generated.body;
+              generationId = generated.generationId;
+            }
+            this.sendJson(res, 201, this.softwareDesign?.designReviews.revise(revisions[1]!, body, generationId));
+          }
+          else {
+            const generation = this.softwareDesign?.designGenerator?.list(revisions[1]!).find(g => g.generationId === body['generationId']);
+            if (!generation) throw new ForgeError('NOT_FOUND', '生成记录不存在', 404);
+            this.sendJson(res, 201, this.softwareDesign?.designReviews.createFromGeneration(generation, body));
+          }
+          return;
+        }
+      }
+      const generate = /^\/api\/designs\/([\w-]+)\/generate$/.exec(path);
+      const generations = /^\/api\/designs\/([\w-]+)\/generations$/.exec(path);
+      if (this.softwareDesign?.designGenerator && generate && method === 'POST') {
+        this.sendJson(res, 201, await this.softwareDesign?.designGenerator.generate(generate[1]!, await this.readJsonBody(req)));
+        return;
+      }
+      if (this.softwareDesign?.designGenerator && generations && method === 'GET') {
+        this.sendJson(res, 200, this.softwareDesign?.designGenerator.list(generations[1]!));
+        return;
+      }
+      if (this.softwareDesign?.designs) {
+        const workspace = /^\/api\/design-workspaces\/([\w-]+)$/.exec(path);
+        const design = /^\/api\/designs\/([\w-]+)$/.exec(path);
+        if (method === 'GET' && workspace) {
+          this.sendJson(res, 200, this.softwareDesign?.designs.inspectWorkspace(workspace[1]!));
+          return;
+        }
+        if (method === 'POST' && path === '/api/designs') {
+          this.sendJson(res, 201, this.softwareDesign?.designs.create(await this.readJsonBody(req) as CreateDesignInput));
+          return;
+        }
+        if (method === 'GET' && design) {
+          this.sendJson(res, 200, this.softwareDesign?.designs.read(design[1]!));
+          return;
+        }
+      }
       if (method === 'GET' && path === '/api/baselines') {
         const projectId = url.searchParams.get('projectId') || undefined;
         this.sendJson(res, 200, this.store.hama.listBaselines(projectId));
