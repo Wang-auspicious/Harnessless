@@ -24,7 +24,7 @@ import type {
   ISandboxProcessRunner,
 } from '../sandbox/contracts.ts';
 import type {ChiefToolContext, ChiefToolInput} from './chief-tool-contract.ts';
-import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {
   isFileInsideScope,
@@ -490,7 +490,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (
         !master.chiefBenchmarkRepoIds.has(repoId) ||
         !(
-          source.sourceSessionId === BOT_INBOX_SESSION_ID ||
+          isBotInboxConversation(source.sourceSessionId) ||
           (origin?.sessionKind === 'benchmark' && origin.repoId === repoId)
         )
       )

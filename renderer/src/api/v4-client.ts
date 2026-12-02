@@ -748,6 +748,23 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/post-receipts/${encodeURIComponent(requestId)}`,
     ),
 
+  changePostHistory: (
+    sessionId: string,
+    channelId: string,
+    postId: string,
+    action: 'fork' | 'rewind' | 'undo' | 'redo',
+    options: {expectedLastPostId?: string; markerId?: string},
+  ): Promise<{
+    readonly detail: V4SessionDetail;
+    readonly channelId: string;
+    readonly draft: string;
+    readonly draftAttachments?: readonly PostAttachment[];
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/channels/${encodeURIComponent(channelId)}/posts/${encodeURIComponent(postId)}/${action}`,
+      {method: 'POST', body: {...options, requestId: crypto.randomUUID()}},
+    ),
+
   postChannelMessage: (
     sessionId: string,
     body: {

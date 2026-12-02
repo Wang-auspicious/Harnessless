@@ -5,7 +5,7 @@ import type {
 } from '../sandbox/contracts.ts';
 import {WorktreeLockManager} from '../sandbox/worktree-lock.ts';
 import {
-  BOT_INBOX_SESSION_ID,
+  isBotInboxConversation,
   parseBotDelegation,
   type BotDelegationRequest,
 } from '../shared/bot-chat.ts';
@@ -275,7 +275,7 @@ export class CoordinatorBot {
       });
     const repo = store.getRepository(session.repoId);
     const workspaceSummary =
-      session.id === BOT_INBOX_SESSION_ID && request.kind === 'analysis'
+      isBotInboxConversation(session.id) && request.kind === 'analysis'
         ? workspaceProjectSummary(
             store,
             this.options.dataDir,

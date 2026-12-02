@@ -10,7 +10,7 @@ import {stat} from 'node:fs/promises';
 import {isAbsolute} from 'node:path';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {extractIntentKeywords} from '../core/codebase-probe.ts';
-import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import type {BotDocument} from '../shared/bot-workspace.ts';
 import type {CollabPostRecord, MasterSession} from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
@@ -274,7 +274,7 @@ export class ChiefSupervisor {
         if (hidden.has(key) && !visible.has(key) && !currentBenchmark)
           return null;
         if (
-          session.id !== BOT_INBOX_SESSION_ID &&
+          !isBotInboxConversation(session.id) &&
           ((session.sessionKind !== 'workspace' &&
             !(currentBenchmark && session.sessionKind === 'benchmark')) ||
             session.repoId !== repo.id ||
@@ -446,7 +446,7 @@ export class ChiefSupervisor {
           : ref;
       const history = this.store.db
         .prepare(
-          "SELECT author_kind AS role,content FROM v4_collab_posts WHERE session_id=? AND channel_id=? AND (parent_post_id IS ? OR id=?) AND model_label<>'Local Workspace Records' AND rowid<(SELECT rowid FROM v4_collab_posts WHERE id=?) ORDER BY rowid DESC LIMIT 8",
+          "SELECT author_kind AS role,content FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=? AND (parent_post_id IS ? OR id=?) AND model_label<>'Local Workspace Records' AND rowid<(SELECT rowid FROM v4_collab_posts WHERE id=?) ORDER BY rowid DESC LIMIT 8",
         )
         .all(
           session.id,

@@ -522,6 +522,7 @@ export interface V4BootstrapPayload {
 }
 
 export interface V4SessionDetail {
+  readonly historyMarkers?: readonly import('../../../src/shared/v4-types.ts').ChannelHistoryMarker[];
   readonly session: MasterSession;
   readonly messages: readonly MasterChatMessage[];
   readonly consensusLog: readonly ConsensusLogEntry[];

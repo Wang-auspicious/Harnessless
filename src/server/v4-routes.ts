@@ -16,6 +16,7 @@ import {
   discoverLocalClisAsync,
   type LocalCliId,
 } from '../engines/local-cli-discovery.ts';
+import {changeChannelHistory} from '../engines/channel-history.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
 import type {PtyTerminalHub} from './pty-hub.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
@@ -1381,6 +1382,53 @@ export async function handleV4Route(
         decodeURIComponent(collabReceiptMatch[1]!),
         collabReceiptMatch[2]!,
       ),
+    });
+    return true;
+  }
+  const historyAction =
+    /^\/api\/v4\/sessions\/([^/]+)\/channels\/([^/]+)\/posts\/([^/]+)\/(fork|rewind|undo|redo)$/.exec(
+      path,
+    );
+  if (method === 'POST' && historyAction) {
+    const sessionId = decodeURIComponent(historyAction[1]!);
+    const channelId = decodeURIComponent(historyAction[2]!);
+    const postId = decodeURIComponent(historyAction[3]!);
+    const action = historyAction[4] as 'fork' | 'rewind' | 'undo' | 'redo';
+    const body = asRecord(await helpers.readJsonBody(req));
+    if (
+      action !== 'fork' &&
+      master.collab.isChannelWriting(sessionId, channelId)
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the current response to finish.',
+        409,
+      );
+    }
+    const result = changeChannelHistory(master.getStore(), {
+      sessionId,
+      channelId,
+      postId,
+      action,
+      language: resolveRequestLanguage(req, body),
+      markerId:
+        action === 'undo' || action === 'redo'
+          ? reqString(body, 'markerId', 80)
+          : undefined,
+      expectedLastPostId:
+        action === 'rewind'
+          ? reqString(body, 'expectedLastPostId', 160)
+          : undefined,
+      requestId:
+        body.requestId === undefined
+          ? undefined
+          : reqString(body, 'requestId', 80),
+    });
+    helpers.sendJson(res, action === 'fork' ? 201 : 200, {
+      detail: master.getSessionDetail(result.sessionId),
+      channelId: result.channelId,
+      draft: result.draft,
+      draftAttachments: result.draftAttachments,
     });
     return true;
   }

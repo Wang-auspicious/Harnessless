@@ -72,7 +72,10 @@ import type {
 } from '../../../src/shared/twin-checkpoint-types.ts';
 import {CdsIcon} from '../components/v4/CdsIcon.tsx';
 import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
-import {MasterChatPane} from '../components/v4/MasterChatPane.tsx';
+import {
+  MasterChatPane,
+  type MasterChatPaneProps,
+} from '../components/v4/MasterChatPane.tsx';
 import {
   ChatDrafts,
   type ChannelSendIntent,
@@ -1800,6 +1803,87 @@ export function ForgeStudioApp({
     });
   };
 
+  const handlePostHistory: MasterChatPaneProps['onPostHistory'] = async (
+    action,
+    target,
+    expectedLastPostId,
+  ) => {
+    const source = detail?.session.id;
+    if (!source || selectedSession.current !== source) return false;
+    const version = selectionVersion.current;
+    return withChatBusy(async () => {
+      const postId = 'postId' in target ? target.postId : target.id;
+      const result = await v4Api.changePostHistory(
+        source,
+        target.channelId,
+        postId,
+        action,
+        {
+          expectedLastPostId,
+          markerId: 'markerId' in target ? target.markerId : undefined,
+        },
+      );
+      const destination = result.detail.session.id;
+      const channel = result.detail.channels?.find(
+        c => c.id === result.channelId,
+      );
+      const buffer = chatDrafts.forChannel(
+        destination,
+        channel?.slug ?? draftChannel,
+      );
+      if (action === 'undo') {
+        const restored = result.detail.posts?.find(p => p.id === postId);
+        if (restored)
+          buffer.update(current =>
+            current.text === restored.content &&
+            current.attachments.length === restored.attachments.length &&
+            current.attachments.every(
+              (attachment, index) =>
+                attachment.id === restored.attachments[index]?.id,
+            )
+              ? {...current, text: '', attachments: [], intent: undefined}
+              : current,
+          );
+      } else if (
+        action !== 'fork' ||
+        ('authorKind' in target && target.authorKind === 'human')
+      ) {
+        buffer.update(current => ({
+          text: result.draft,
+          attachments:
+            result.draftAttachments ??
+            ('attachments' in target ? target.attachments : []),
+          previousDrafts:
+            current.text || current.attachments.length
+              ? [
+                  ...current.previousDrafts,
+                  {text: current.text, attachments: current.attachments},
+                ]
+              : current.previousDrafts,
+        }));
+      }
+      chatDrafts.flush();
+      const location = chatDrafts.getLocation();
+      if (
+        version !== selectionVersion.current ||
+        location?.channel !== draftChannel ||
+        location.sessionId !== source
+      ) {
+        void loadBootstrap();
+        if (selectedSession.current === destination)
+          void loadSessionDetail(destination);
+        return;
+      }
+      if (action === 'fork') {
+        setActiveCenterTabId(`sess-${destination}`);
+        handleSelectSession(destination);
+      }
+      setActiveThreadRootId(null);
+      setActiveChannel(result.channelId);
+      applySessionDetail(result.detail);
+    });
+  };
+
   const handlePostMessage = async (input: {
     readonly channelId: string;
     readonly content: string;
@@ -2881,6 +2965,8 @@ export function ForgeStudioApp({
               onOpenSettings={openSettings}
               onSendTurn={handleSendTurn}
               onPostMessage={handlePostMessage}
+              onPostHistory={handlePostHistory}
+              historyMarkers={detail?.historyMarkers}
               onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
               onReactPost={handleReactPost}
               onToggleResolveThread={handleToggleResolveThread}

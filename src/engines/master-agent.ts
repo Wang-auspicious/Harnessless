@@ -42,9 +42,11 @@ import {
 } from 'node:path';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
 import type {PtyTerminalHub} from '../server/pty-hub.ts';
+import {listChannelHistoryMarkers} from './channel-history.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
   BOT_INBOX_SESSION_ID,
+  isBotInboxConversation,
   isWorkspaceProjectQuery,
 } from '../shared/bot-chat.ts';
 import {
@@ -769,7 +771,7 @@ export class MasterAgentEngine {
   }
 
   listSessions(): MasterSession[] {
-    return this.store.v4.listWorkspaceSessions();
+    return this.store.v4.listConversationSessions();
   }
 
   openBotInbox(language: 'en' | 'zh-CN' = 'zh-CN'): V4SessionDetail {
@@ -872,6 +874,7 @@ export class MasterAgentEngine {
       latestShip,
       collabFeed,
       hostedApps,
+      historyMarkers: listChannelHistoryMarkers(this.store, sessionId),
       channels,
       posts,
       collabDoc,
@@ -1564,7 +1567,7 @@ export class MasterAgentEngine {
       (!options?.action || options.action === 'chat') &&
       (!options?.targetKernel || options.targetKernel === 'master') &&
       isWorkspaceProjectQuery(trimmed);
-    if (sessionId === BOT_INBOX_SESSION_ID && !isWorkspaceQuery) {
+    if (isBotInboxConversation(sessionId) && !isWorkspaceQuery) {
       throw new ForgeError(
         'VALIDATION_ERROR',
         'Select a project before starting engineering work.',

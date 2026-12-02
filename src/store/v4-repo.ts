@@ -410,8 +410,22 @@ export class V4Repository {
 
   listWorkspaceSessions(): MasterSession[] {
     return uniqueWorkspacePaths(
-      this.listSessions('workspace'),
+      this.listSessions('workspace').filter(
+        s => !s.id.startsWith('v4fork-') && !s.id.startsWith('inbox-fork-'),
+      ),
       session => session.workspacePath,
+    );
+  }
+
+  listConversationSessions(): MasterSession[] {
+    const canonical = new Set(
+      this.listWorkspaceSessions().map(session => session.id),
+    );
+    return this.listSessions('workspace').filter(
+      session =>
+        canonical.has(session.id) ||
+        session.id.startsWith('v4fork-') ||
+        session.id.startsWith('inbox-fork-'),
     );
   }
 

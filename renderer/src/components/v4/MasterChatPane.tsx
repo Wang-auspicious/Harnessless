@@ -1,3 +1,4 @@
+import type {ChannelHistoryMarker} from '../../../../src/shared/v4-types.ts';
 import {
   useCallback,
   useEffect,
@@ -57,6 +58,7 @@ import type {
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {MessageActions} from './MessageActions.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
@@ -200,6 +202,12 @@ export interface MasterChatPaneProps {
       readonly action?:
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
+  ) => Promise<boolean>;
+  readonly historyMarkers?: readonly ChannelHistoryMarker[];
+  readonly onPostHistory: (
+    action: 'fork' | 'rewind' | 'undo' | 'redo',
+    target: CollabPostRecord | ChannelHistoryMarker,
+    expectedLastPostId?: string,
   ) => Promise<boolean>;
   readonly onPostMessage: (input: {
     readonly channelId: string;
@@ -525,6 +533,8 @@ export function MasterChatPane({
   onOpenSettings,
   onSendTurn,
   onPostMessage,
+  onPostHistory,
+  historyMarkers,
   onToggleResolveThread,
   onSelectPollOption,
   onRecoverWorkspaceQuery,
@@ -766,6 +776,9 @@ export function MasterChatPane({
       c => c.id === activeChannel || c.slug === activeChannel,
     ) ?? displayChannels[0];
 
+  const historyMarker = historyMarkers?.find(
+    marker => marker.channelId === currentChannel?.id,
+  );
   const channelTopPosts = useMemo(() => {
     const channelIdsMatch = new Set(
       [currentChannel?.id, currentChannel?.slug].filter(Boolean),
@@ -804,7 +817,10 @@ export function MasterChatPane({
   }, [posts]);
 
   const hasContent =
-    Boolean(session) && (channelTopPosts.length > 0 || messages.length > 0);
+    Boolean(session) &&
+    (channelTopPosts.length > 0 ||
+      messages.length > 0 ||
+      Boolean(historyMarker));
 
   useEffect(() => {
     const currentCount = channelTopPosts.length + messages.length;
@@ -3390,6 +3406,17 @@ export function MasterChatPane({
           >
             <button
               type="button"
+              disabled={busy || !channelTopPosts.length}
+              onClick={() => {
+                setThreadMenuOpen(false);
+                const last = channelTopPosts.at(-1);
+                if (last) void onPostHistory('fork', last);
+              }}
+            >
+              {t(language, '分叉会话', 'Fork')}
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 setThreadMenuOpen(false);
                 void onDemoRun();
@@ -3667,7 +3694,7 @@ export function MasterChatPane({
                 </div>
               ) : null}
 
-              {postsWithDates.length === 0 ? (
+              {postsWithDates.length === 0 && !historyMarker ? (
                 <SlackChannelWelcome
                   channelTitle={
                     session
@@ -3739,6 +3766,17 @@ export function MasterChatPane({
                     },
                   );
                   const isHuman = post.authorKind === 'human';
+                  const messageActions = (
+                    <MessageActions
+                      post={post}
+                      timeLabel={timeStr}
+                      language={language}
+                      busy={busy}
+                      lastPostId={channelTopPosts.at(-1)?.id}
+                      onHistory={onPostHistory}
+                      focusComposer={() => inputRef.current?.focus()}
+                    />
+                  );
                   const humanAtts = isHuman
                     ? post.attachments.filter(
                         att =>
@@ -3800,6 +3838,7 @@ export function MasterChatPane({
                               ))}
                             </div>
                           ) : null}
+                          {messageActions}
                         </article>
                       ) : (
                         <article
@@ -3870,7 +3909,6 @@ export function MasterChatPane({
                                 </span>
                               </span>
                             ) : null}
-                            <span>{timeStr}</span>
                             {post.threadStatus === 'resolved' ? (
                               <span className="sd-pill is-success">
                                 {t(language, '已确认', 'Resolved')}
@@ -4016,6 +4054,7 @@ export function MasterChatPane({
                               </span>
                             </button>
                           </div>
+                          {messageActions}
                         </article>
                       )}
                       {work && (
@@ -4045,6 +4084,30 @@ export function MasterChatPane({
                     </div>
                   );
                 })}
+
+              {historyMarker && (
+                <div className="history-marker" role="group">
+                  <span>
+                    {historyMarker.state === 'rewound'
+                      ? t(language, '已回退到这里', 'Rewound here')
+                      : t(language, '已撤销回退', 'Rewind undone')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void onPostHistory(
+                        historyMarker.state === 'rewound' ? 'undo' : 'redo',
+                        historyMarker,
+                      )
+                    }
+                  >
+                    {historyMarker.state === 'rewound'
+                      ? t(language, '撤销回退', 'Undo rewind')
+                      : t(language, '重新回退', 'Redo rewind')}
+                  </button>
+                </div>
+              )}
 
               {/* Collapsible Execution Traces */}
               {messages

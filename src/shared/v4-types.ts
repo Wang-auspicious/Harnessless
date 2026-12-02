@@ -548,7 +548,16 @@ export interface WorkspaceFileContent {
   readonly truncated: boolean;
 }
 
+export interface ChannelHistoryMarker {
+  readonly markerId: string;
+  readonly channelId: string;
+  readonly postId: string;
+  readonly state: 'rewound' | 'restored';
+  readonly expectedLastPostId: string | null;
+}
+
 export interface V4SessionDetail {
+  readonly historyMarkers?: readonly ChannelHistoryMarker[];
   readonly session: MasterSession;
   readonly messages: readonly MasterChatMessage[];
   readonly consensusLog: readonly ConsensusLogEntry[];

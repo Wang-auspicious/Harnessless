@@ -13,7 +13,7 @@ import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {
-  BOT_INBOX_SESSION_ID,
+  isBotInboxConversation,
   isQuotedOrDeferredFileEdit,
   isWorkspaceProjectsCommand,
   isWorkspaceProjectQuery,
@@ -1122,12 +1122,12 @@ export class RequirementsCollabEngine {
     const rows = channelId
       ? (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC, rowid ASC',
+            'SELECT * FROM v4_visible_channel_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId, channelId) as SqlRow[])
       : (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
+            'SELECT * FROM v4_visible_channel_posts WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId) as SqlRow[]);
 
@@ -2598,6 +2598,15 @@ export class RequirementsCollabEngine {
     );
   }
 
+  isChannelWriting(sessionId: string, channelId: string): boolean {
+    const inChannel = this.db.prepare(
+      'SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=?',
+    );
+    return [...this.activePosts.keys()].some(id =>
+      inChannel.get(id, sessionId, channelId),
+    );
+  }
+
   async postToChannel(
     sessionId: string,
     input: ChannelPostRequest,
@@ -2622,7 +2631,7 @@ export class RequirementsCollabEngine {
     const trimmed = input.content.trim();
     const benchmarkLocked = benchmarkModelLocked();
     const quickChatScope =
-      sessionId === BOT_INBOX_SESSION_ID || session.sessionKind === 'demo'
+      isBotInboxConversation(sessionId) || session.sessionKind === 'demo'
         ? input.quickChatScope
         : undefined;
     const canDelegate = !quickChatScope && !input.parentPostId;
@@ -2688,7 +2697,16 @@ export class RequirementsCollabEngine {
         humanPost: post,
       });
     const {requestId} = input;
-    if (requestId === undefined) return finish(createPost());
+    if (requestId === undefined) {
+      const post = createPost();
+      const pending = finish(post);
+      this.activePosts.set(post.id, pending);
+      try {
+        return await pending;
+      } finally {
+        this.activePosts.delete(post.id);
+      }
+    }
     if (!/^[a-z0-9][a-z0-9_-]{7,79}$/i.test(requestId)) {
       throw new ForgeError(
         'VALIDATION_ERROR',
@@ -2849,7 +2867,7 @@ export class RequirementsCollabEngine {
 
     if (
       delegation &&
-      sessionId === BOT_INBOX_SESSION_ID &&
+      isBotInboxConversation(sessionId) &&
       delegation.kind === 'write'
     ) {
       const summary = workspaceProjectSummary(
@@ -2885,7 +2903,7 @@ export class RequirementsCollabEngine {
 
     if (
       !quickChatScope &&
-      sessionId === BOT_INBOX_SESSION_ID &&
+      isBotInboxConversation(sessionId) &&
       trimmed.startsWith('/')
     ) {
       this.postAgentNotice(sessionId, {
@@ -2924,7 +2942,7 @@ export class RequirementsCollabEngine {
     );
 
     const addressedToChief =
-      sessionId === BOT_INBOX_SESSION_ID ||
+      isBotInboxConversation(sessionId) ||
       ((session.sessionKind === 'workspace' ||
         (benchmarkLocked && session.sessionKind === 'benchmark')) &&
         (matchedAgents.some(agent => agent.handle === 'coordinator') ||
@@ -2961,7 +2979,7 @@ export class RequirementsCollabEngine {
     if (quickChatScope && !coordinatorAgent) {
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
-    if (sessionId === BOT_INBOX_SESSION_ID && !coordinatorAgent) {
+    if (isBotInboxConversation(sessionId) && !coordinatorAgent) {
       this.postAgentNotice(sessionId, {
         channelId,
         parentPostId: input.parentPostId,
@@ -2976,7 +2994,7 @@ export class RequirementsCollabEngine {
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
     const targets: AgentPersonaRecord[] =
-      quickChatScope || benchmarkLocked || sessionId === BOT_INBOX_SESSION_ID
+      quickChatScope || benchmarkLocked || isBotInboxConversation(sessionId)
         ? coordinatorAgent
           ? [coordinatorAgent]
           : []
@@ -3579,7 +3597,7 @@ export class RequirementsCollabEngine {
         ? []
         : this.db
             .prepare(
-              `SELECT author_kind, author_name, author_id, model_label, content FROM v4_collab_posts
+              `SELECT author_kind, author_name, author_id, model_label, content FROM v4_visible_channel_posts
          WHERE session_id = ? AND channel_id = ?
            AND rowid < (SELECT rowid FROM v4_collab_posts WHERE id = ?)
            AND (parent_post_id IS ? OR id = ?)
@@ -3623,7 +3641,7 @@ export class RequirementsCollabEngine {
           : '';
 
       const isCoordinatorLive = agent.handle === 'coordinator';
-      const inBotInbox = sessionId === BOT_INBOX_SESSION_ID;
+      const inBotInbox = isBotInboxConversation(sessionId);
       const readOnlyContext = inBotInbox || Boolean(item.quickChatSource);
       const deferredEdit = isQuotedOrDeferredFileEdit(userTopic);
       const pageSource = item.quickChatSource
@@ -4344,7 +4362,7 @@ export class RequirementsCollabEngine {
     });
     const postRows = this.db
       .prepare(
-        "SELECT * FROM v4_collab_posts WHERE session_id IN (SELECT id FROM v4_master_sessions WHERE session_kind='workspace') ORDER BY created_at DESC LIMIT 12",
+        "SELECT * FROM v4_visible_channel_posts WHERE session_id IN (SELECT id FROM v4_master_sessions WHERE session_kind='workspace') ORDER BY created_at DESC LIMIT 12",
       )
       .all() as SqlRow[];
     const recentPosts = postRows.map(r => this.mapPostRow(r));
