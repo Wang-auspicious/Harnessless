@@ -211,24 +211,62 @@ export function ExecutionFlowCanvas({
     }
   };
 
+  const [flowMode, setFlowMode] = useState<'phase' | 'dispatch'>('phase');
   const hasPhaseContainers = Boolean(
     twinGraph && twinGraph.nodes.some(n => n.kind === 'phase'),
   );
-  if (hasPhaseContainers && twinGraph) {
+  if (hasPhaseContainers && twinGraph && flowMode === 'phase') {
     return (
-      <PhaseNestedTwinCanvas
-        graph={twinGraph}
-        sessionTitle={sessionTitle}
-        liveThreads={liveThreads}
-        consistencyStatus={consistencyStatus}
-        theme={theme}
-        language={language}
-        busy={busy}
-        onSelectLiveThread={onSelectLiveThread}
-        onRollbackCheckpoint={onRollbackCheckpoint}
-        onOpenDocs={onOpenDocs}
-        onOpenFullTwinGraph={onOpenFullTwinGraph}
-      />
+      <div style={{display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0}}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            padding: '6px 12px 0',
+            gap: 8,
+            flex: 'none',
+          }}
+        >
+          <div className="eflow-mode-switch" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="eflow-mode-tab is-active"
+              data-testid="flow-mode-phase"
+              onClick={() => setFlowMode('phase')}
+            >
+              {t(language, '阶段任务图', 'Phase DAG')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="eflow-mode-tab"
+              data-testid="flow-mode-dispatch"
+              onClick={() => setFlowMode('dispatch')}
+            >
+              {t(language, '线程派发图', 'Dispatch')}
+            </button>
+          </div>
+        </div>
+        <div style={{flex: 1, minHeight: 0}}>
+          <PhaseNestedTwinCanvas
+            graph={twinGraph}
+            sessionTitle={sessionTitle}
+            liveThreads={liveThreads}
+            consistencyStatus={consistencyStatus}
+            theme={theme}
+            language={language}
+            busy={busy}
+            onSelectLiveThread={onSelectLiveThread}
+            onRollbackCheckpoint={onRollbackCheckpoint}
+            onOpenDocs={onOpenDocs}
+            onOpenFullTwinGraph={onOpenFullTwinGraph}
+          />
+        </div>
+      </div>
     );
   }
 
@@ -236,6 +274,30 @@ export function ExecutionFlowCanvas({
     <div className="eflow-root" data-testid="execution-flow-canvas">
       {/* Top Canvas Header: xxx / xxxxx Drill-down Breadcrumb + Needs You + Gate */}
       <div className="eflow-topbar">
+        {hasPhaseContainers ? (
+          <div className="eflow-mode-switch" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={false}
+              className="eflow-mode-tab"
+              data-testid="flow-mode-phase"
+              onClick={() => setFlowMode('phase')}
+            >
+              {t(language, '阶段任务图', 'Phase DAG')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={true}
+              className="eflow-mode-tab is-active"
+              data-testid="flow-mode-dispatch"
+              onClick={() => setFlowMode('dispatch')}
+            >
+              {t(language, '线程派发图', 'Dispatch')}
+            </button>
+          </div>
+        ) : null}
         <div className="eflow-crumb-pill" data-testid="flow-level-breadcrumb">
           <button
             type="button"

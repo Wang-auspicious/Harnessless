@@ -1459,7 +1459,7 @@ export function BotWorkspaceCenterView({
       className={`bot-center bset-shell theme-${theme}`}
       data-testid="agents-studio-view"
     >
-      <div className="bset-layout">
+      <div className={`bset-layout ${centerMode === 'org' ? 'is-org-mode' : ''}`}>
         {/* Left Rail: Clean Monochrome Bot Roster */}
         <nav className="bset-roster" aria-label="Bots">
           <div className="bset-roster-head">
@@ -1673,7 +1673,8 @@ export function BotWorkspaceCenterView({
           )}
         </main>
 
-        {/* Right Panel: BotActivityPanel Mirror (Home Items & Chats + Watchdog) */}
+        {/* Right Panel: BotActivityPanel Mirror (shown in Bot Config mode) */}
+        {centerMode === 'settings' ? (
         <aside className="bset-activity" data-testid="bot-activity-panel">
           <div className="bset-activity-head">
             <div className="bset-seg" role="tablist">
@@ -1778,6 +1779,7 @@ export function BotWorkspaceCenterView({
             )}
           </div>
         </aside>
+        ) : null}
       </div>
 
       {/* Existing Modals (conditionally mounted) */}

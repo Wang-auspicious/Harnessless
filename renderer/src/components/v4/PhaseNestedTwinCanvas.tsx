@@ -338,13 +338,25 @@ export function PhaseNestedTwinCanvas({
 
     const edgeStyleProps = {
       style: {
-        stroke: theme === 'dark' ? '#818cf8' : '#4f46e5',
-        strokeWidth: 1.35,
-        strokeDasharray: '4 3',
+        stroke: theme === 'dark' ? '#60a5fa' : '#3b82f6',
+        strokeWidth: 1.6,
       },
+      labelStyle: {
+        fill: theme === 'dark' ? '#93c5fd' : '#475569',
+        fontSize: 10.5,
+        fontWeight: 500,
+      },
+      labelBgStyle: {
+        fill: theme === 'dark' ? '#17191e' : '#ffffff',
+        fillOpacity: 0.92,
+      },
+      labelBgPadding: [4, 2] as [number, number],
+      labelBgBorderRadius: 4,
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: theme === 'dark' ? '#818cf8' : '#4f46e5',
+        width: 14,
+        height: 14,
+        color: theme === 'dark' ? '#60a5fa' : '#3b82f6',
       },
     };
 
@@ -358,9 +370,9 @@ export function PhaseNestedTwinCanvas({
       );
       const isCollapsed = collapsedPhaseIds.has(phase.id);
       const rows = isCollapsed ? 0 : Math.ceil(Math.max(1, pTasks.length) / 4);
-      const naturalHeight = 44 + (isCollapsed ? 0 : rows * 62 + 18);
-      const estHeight = Math.max(164, naturalHeight);
-      const x = pIdx % 2 === 0 ? 24 : 132;
+      const naturalHeight = 56 + (isCollapsed ? 0 : rows * 66 + 20);
+      const estHeight = Math.max(176, naturalHeight);
+      const x = 28;
 
       nodesOut.push({
         id: phase.id,
@@ -384,6 +396,7 @@ export function PhaseNestedTwinCanvas({
           source: prevAnchorId,
           target: phase.id,
           type: 'smoothstep',
+          label: t(language, '推进', 'Next'),
           ...edgeStyleProps,
         });
       }
@@ -400,13 +413,13 @@ export function PhaseNestedTwinCanvas({
       );
 
       let tailId = phase.id;
-      const sideX = x + 634;
+      const sideX = x + 628;
 
       if (gateForPhase) {
         nodesOut.push({
           id: gateForPhase.id,
           type: 'govNode',
-          position: {x: sideX, y: currentY + 4},
+          position: {x: sideX, y: currentY + 6},
           data: {
             node: gateForPhase,
             selected: selectedNodeId === gateForPhase.id,
@@ -421,13 +434,14 @@ export function PhaseNestedTwinCanvas({
           target: gateForPhase.id,
           targetHandle: 'left',
           type: 'smoothstep',
+          label: t(language, '门禁', 'Gate'),
           ...edgeStyleProps,
         });
         tailId = gateForPhase.id;
       }
 
       if (decForPhase) {
-        const decY = currentY + Math.max(104, estHeight - 54);
+        const decY = currentY + Math.max(106, estHeight - 54);
         nodesOut.push({
           id: decForPhase.id,
           type: 'govNode',
@@ -444,13 +458,14 @@ export function PhaseNestedTwinCanvas({
           source: tailId,
           target: decForPhase.id,
           type: 'smoothstep',
+          label: t(language, '裁决', 'Review'),
           ...edgeStyleProps,
         });
         tailId = decForPhase.id;
       }
 
-      prevAnchorId = tailId;
-      currentY += estHeight + 62;
+      prevAnchorId = phase.id;
+      currentY += estHeight + 56;
     });
 
     return {rfNodes: nodesOut, rfEdges: edgesOut};
