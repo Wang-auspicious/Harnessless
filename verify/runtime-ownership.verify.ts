@@ -20,7 +20,7 @@ import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 
 test('runtime startup recovers closed scoped requests and preserves live owners, approvals, and worktree files', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'forgeops-runtime-recovery-'));
+  const dir = mkdtempSync(join(tmpdir(), 'harnessless-runtime-recovery-'));
   const dataDir = join(dir, 'data');
   const repo = join(dir, 'repo');
   mkdirSync(repo);
@@ -159,7 +159,7 @@ test('runtime startup recovers closed scoped requests and preserves live owners,
 });
 
 test('runtime ownership remains exclusive across processes and is released on process termination', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'forgeops-process-owner-'));
+  const dir = mkdtempSync(join(tmpdir(), 'harnessless-process-owner-'));
   const module = pathToFileURL(
     resolve(import.meta.dirname, '../src/server/runtime-ownership.ts'),
   ).href;

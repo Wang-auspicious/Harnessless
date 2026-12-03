@@ -100,4 +100,4 @@ node --experimental-strip-types verify/delivery-history.visual.mjs evidence/协�
 
 ## Status | 当前状态
 
-当前分支是 `fix/bot-workspace-recovery`。本轮工作聚焦于交付现场可读性、主 Agent 单入口、工作台表面、白板连线、Bot 状态表达和证据归档。任何验证结果都以仓库中的原始日志和截图为准；未通过或待复核项目会明确保留边界。
+当前分支是 `main`。本轮工作聚焦于交付现场可读性、主 Agent 单入口、工作台整体视觉、白板连线、Bot 状态表达和证据归档。任何验证结果都以仓库中的原始日志和截图为准；未通过或待复核项目会明确保留边界。

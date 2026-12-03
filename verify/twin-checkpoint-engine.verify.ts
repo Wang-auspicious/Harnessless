@@ -151,7 +151,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
   });
 
   it('persists a single explicit demo, Twin rollback revisions and Trust Ladder rules over HTTP', async () => {
-    process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+    process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
     const dir = mkdtempSync(join(tmpdir(), 'harnessless-superagent-verify-'));
     const runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
     await runtime.start();
@@ -249,7 +249,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
   });
 
   it('projects trustworthy checkpoints through HTTP, aggregates only project evidence, and preserves manual and legacy actions across SQLite restart', async () => {
-    process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+    process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
     const dir = mkdtempSync(join(tmpdir(), 'forge-checkpoint-truth-'));
     let runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
     const http = <T>(method: string, path: string, body?: unknown) =>

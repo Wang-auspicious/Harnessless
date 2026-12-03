@@ -66,8 +66,8 @@ test('concurrent explicit demo requests share a workspace and pruning preserves 
   const root = mkdtempSync(join(tmpdir(), 'forge-session-http-'));
   const dataDir = join(root, 'app');
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
-  const originalOffline = process.env.FORGEOPS_OFFLINE_DETERMINISTIC;
-  process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+  const originalOffline = process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
+  process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
   try {
     await runtime.start();
     const api = async <T>(path: string, method = 'GET'): Promise<T> => {
@@ -144,8 +144,8 @@ test('concurrent explicit demo requests share a workspace and pruning preserves 
   } finally {
     await runtime.stop();
     if (originalOffline === undefined)
-      delete process.env.FORGEOPS_OFFLINE_DETERMINISTIC;
-    else process.env.FORGEOPS_OFFLINE_DETERMINISTIC = originalOffline;
+      delete process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
+    else process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = originalOffline;
     rmSync(root, {recursive: true, force: true});
   }
 });

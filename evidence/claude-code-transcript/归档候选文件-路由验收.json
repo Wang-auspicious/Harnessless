@@ -1,0 +1,39 @@
+{
+  "commit": "c8ce1c6b9eb91d8330aeca1e0f177297da48ae0d",
+  "roots": {
+    "": 14,
+    "packages": 1,
+    "packages/jsoncrack-react": 11,
+    "packages/jsoncrack-react/src": 11,
+    "packages/jsoncrack-react/src/utils": 2,
+    "packages/jsoncrack-react/src/__tests__": 4
+  },
+  "files": [
+    {
+      "path": "packages/jsoncrack-react/src/utils/colorFormat.ts",
+      "lines": 12,
+      "bytes": 628,
+      "sha256": "2c9f3c33a4675987e198cc33f4708235724cb7df3e9c47fb87442a4ddcef5890"
+    },
+    {
+      "path": "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts",
+      "lines": 54,
+      "bytes": 1208,
+      "sha256": "f8aebb9856ef778053e3c2639c3ad56c2ce0ee3b5e93dc78812e6cb485be6280"
+    }
+  ],
+  "references": {
+    "packages/jsoncrack-react/src/utils/colorFormat.ts:3": {
+      "path": "packages/jsoncrack-react/src/utils/colorFormat.ts",
+      "line": 3
+    },
+    "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts#L4-L8": {
+      "path": "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts",
+      "line": 4,
+      "endLine": 8
+    },
+    "../forgeops.sqlite": null,
+    ".git/config": null,
+    "missing.file": null
+  }
+}

@@ -11,8 +11,8 @@ import type {InboxItemRecord} from '../src/shared/workspace-suite-types.ts';
 test('demo records stay in their session across reads, writes, restart and pruning', async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'forge-demo-suite-'));
   let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
-  const orig = process.env.FORGEOPS_OFFLINE_DETERMINISTIC;
-  process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+  const orig = process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
+  process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
   async function api<T>(
     path: string,
     body?: object,
@@ -104,8 +104,8 @@ test('demo records stay in their session across reads, writes, restart and pruni
     assert.deepEqual((await inbox()).items, [user]);
   } finally {
     await runtime.stop();
-    if (orig === undefined) delete process.env.FORGEOPS_OFFLINE_DETERMINISTIC;
-    else process.env.FORGEOPS_OFFLINE_DETERMINISTIC = orig;
+    if (orig === undefined) delete process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
+    else process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = orig;
     rmSync(dataDir, {recursive: true, force: true});
   }
 });

@@ -1,6 +1,6 @@
 {
   "gold_commit": "b74dce4cdbe35b5e5f66c06d9612b72f89028758",
-  "bundle_sha256": "2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26",
+  "bundle_sha256": "f0af40045f0f1ac02e8390dc686723ae3bc7faa799c4f4a821389a27268ce0cd",
   "go_version": "go version go1.27.0 windows/amd64",
   "gomaxprocs": 2,
   "samples_per_phase": 32,

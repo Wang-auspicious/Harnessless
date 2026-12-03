@@ -23,7 +23,7 @@ function latch(): {promise: Promise<void>; resolve: () => void} {
 }
 
 test('meeting API preserves authored turns and output links across retries and runtime restart', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-meeting-api-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-meeting-api-'));
   let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
   const request = async <T>(
     path: string,

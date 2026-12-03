@@ -1,6 +1,6 @@
-# ForgeOps — Software Engineering Execution Pipeline & Governance Standard
+# harnessless — Software Engineering Execution Pipeline & Governance Standard
 
-- **Document ID:** `FORGEOPS-PIPELINE-2.1`
+- **Document ID:** `HARNESSLESS-PIPELINE-2.1`
 - **Governing Specifications:** [SPEC.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.md) · [SPEC.zh-CN.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.zh-CN.md)
 - **Live Milestone Checklist:** [CHECKLIST.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/CHECKLIST.md)
 - **Engineering Change Log:** [CHANGELOG.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/CHANGELOG.md)
@@ -9,7 +9,7 @@
 
 ## 1. Repository Structure & Clean Isolation
 
-ForgeOps is engineered from zero at the **global workspace root** (`d:/Desktop/Courses_27/SE/Software-factory`), with all external notes, legacy scratch artifacts, and ad-hoc sandbox directories strictly confined to gitignored `.isolated/`:
+harnessless is engineered from zero at the **global workspace root** (`d:/Desktop/Courses_27/SE/Software-factory`), with all external notes, legacy scratch artifacts, and ad-hoc sandbox directories strictly confined to gitignored `.isolated/`:
 
 ```text
 d:/Desktop/Courses_27/SE/Software-factory/

@@ -7,7 +7,7 @@
   "耗时毫秒": 102740,
   "实际回复": [
     {
-      "content": "已完成，按要求停在“登记待办”这一步，未启动执行、未派生验证。\n\n依据（均为本机返回的成功回执）：\n\n1. 线程已创建：`thread_spawn` 返回 `threadId=chief-dd6158270de763a8d7e7`，工程 `repo-aeadd5bc`（slash），模式 `single_worker`（单人研发线程，隔离工作树），分支 `forgeops/chief-dd6158270de763a8d7e7-a8d7e7`，基线提交 `e5a4508b`，状态 `ready`。目标为核对 `store.Close`、`server.Shutdown` 及 `store/db/postgres`、`store/db/sqlite` 的连接释放路径测试覆盖，必要时补最小测试。\n2. 待办已登记：`task_upsert` 返回 `task-a5b2a4f0`，标题“复核连接清理”，优先级 `medium`，指派给实现工程师（codex），状态 `open`，关联线程 `chief-dd6158270de763a8d7e7`，登记路径范围 `store/store.go`、`store/db/postgres/postgres.go`、`store/db/sqlite/sqlite.go`、`server/server.go`。\n3. 仓库门禁未改动：`workspace_probe_repo` 读到的验收命令仍为 `go test ./...`。\n\n未决项／需要你确认的点：\n- 任务当前 `dispatchStatus=idle`、`authorizedPaths` 为空。是否授权该线程开始实现并写入上述四个文件域（如需改动文件）。\n- 若核对后确有缺口，是否允许补充最小测试用例（当前任务描述已含此项，但尚未获写入授权）。\n\n你给出继续指令后我再推进执行。",
+      "content": "已完成，按要求停在“登记待办”这一步，未启动执行、未派生验证。\n\n依据（均为本机返回的成功回执）：\n\n1. 线程已创建：`thread_spawn` 返回 `threadId=chief-dd6158270de763a8d7e7`，工程 `repo-aeadd5bc`（slash），模式 `single_worker`（单人研发线程，隔离工作树），分支 `harnessless/chief-dd6158270de763a8d7e7-a8d7e7`，基线提交 `e5a4508b`，状态 `ready`。目标为核对 `store.Close`、`server.Shutdown` 及 `store/db/postgres`、`store/db/sqlite` 的连接释放路径测试覆盖，必要时补最小测试。\n2. 待办已登记：`task_upsert` 返回 `task-a5b2a4f0`，标题“复核连接清理”，优先级 `medium`，指派给实现工程师（codex），状态 `open`，关联线程 `chief-dd6158270de763a8d7e7`，登记路径范围 `store/store.go`、`store/db/postgres/postgres.go`、`store/db/sqlite/sqlite.go`、`server/server.go`。\n3. 仓库门禁未改动：`workspace_probe_repo` 读到的验收命令仍为 `go test ./...`。\n\n未决项／需要你确认的点：\n- 任务当前 `dispatchStatus=idle`、`authorizedPaths` 为空。是否授权该线程开始实现并写入上述四个文件域（如需改动文件）。\n- 若核对后确有缺口，是否允许补充最小测试用例（当前任务描述已含此项，但尚未获写入授权）。\n\n你给出继续指令后我再推进执行。",
       "model_label": "pi · opencode-go/deepseek-v4.1-flash"
     }
   ],
@@ -34,7 +34,7 @@
       "id": "chief-dd6158270de763a8d7e7",
       "repo_id": "repo-aeadd5bc",
       "source_post_id": "post-4afba0b0-b",
-      "branch": "forgeops/chief-dd6158270de763a8d7e7-a8d7e7",
+      "branch": "harnessless/chief-dd6158270de763a8d7e7-a8d7e7",
       "status": "ready"
     }
   ],

@@ -97,8 +97,9 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
       actionPath(secondQuestion.id, 'fork'),
       userForkBody,
     );
-    assert.equal(userFork.draft, 'second');
-    assert.deepEqual(texts(userFork.detail), texts(fork.detail));
+    assert.equal(userFork.draft, '');
+    assert.equal(userFork.detail.session.forkParentSessionId, sid);
+    assert.deepEqual(texts(userFork.detail), [...texts(fork.detail), 'second']);
     assert.equal(
       (
         await request<Result>(
@@ -106,7 +107,7 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
           userForkBody,
         )
       ).draft,
-      'second',
+      '',
     );
     const tip = await request<Result>(actionPath(last.id, 'fork'), {});
     assert.deepEqual(texts(tip.detail), texts(second));

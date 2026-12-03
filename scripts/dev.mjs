@@ -26,18 +26,20 @@ if (existsSync(excalidrawFontsSrc) && !existsSync(publicExcalidrawFonts)) {
 
 await esbuild({
   entryPoints: [resolve(root, 'src/electron/main.ts')],
-  outfile: resolve(root, 'dist/electron/main.cjs'),
+  outfile: resolve(root, 'dist/dev-electron/main.cjs'),
   bundle: true,
   platform: 'node',
   target: 'node24',
   format: 'cjs',
   sourcemap: true,
-  external: ['electron', 'node:sqlite'],
+  define: {'import.meta.url': 'bundleUrl'},
+  banner: {js: "const bundleUrl = require('node:url').pathToFileURL(__filename).href;"},
+  external: ['electron', 'node:sqlite','bufferutil','utf-8-validate','@lydell/node-pty'],
 });
 
 await esbuild({
   entryPoints: [resolve(root, 'src/electron/preload.ts')],
-  outfile: resolve(root, 'dist/electron/preload.cjs'),
+  outfile: resolve(root, 'dist/dev-electron/preload.cjs'),
   bundle: true,
   platform: 'node',
   target: 'node24',
@@ -52,10 +54,12 @@ const vite = await createServer({
 await vite.listen();
 const devUrl = `http://127.0.0.1:${vite.config.server.port ?? 5178}`;
 
-const child = spawn(electronBin, [resolve(root, 'dist/electron/main.cjs')], {
+const env = {...process.env, HARNESSLESS_RENDERER_DEV_URL: devUrl};
+delete env.ELECTRON_RUN_AS_NODE;
+const child = spawn(electronBin, [resolve(root, 'dist/dev-electron/main.cjs'), ...process.argv.slice(2)], {
   cwd: root,
   stdio: 'inherit',
-  env: {...process.env, FORGEOPS_RENDERER_DEV_URL: devUrl},
+  env,
 });
 
 child.on('exit', async code => {

@@ -31,7 +31,7 @@ async function apiJson<T>(
 
 describe('Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard', () => {
   it('fans out 3 parallel threads with Morandi tints, keeps traces inside thread replies, records CollabBus handoffs, and durably resumes awaiting_human across restart', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'forgeops-swarm-verify-'));
+    const dir = mkdtempSync(join(tmpdir(), 'harnessless-swarm-verify-'));
     const runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
     await runtime.start();
     try {
@@ -188,7 +188,7 @@ describe('Modified AG2 Actor-Swarm Runtime & 3-Scope Versioned Blackboard', () =
   });
 
   it('enforces optimistic concurrency on Blackboard writes and rejects overlapping FileScopeLeases', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'forgeops-swarm-lock-'));
+    const dir = mkdtempSync(join(tmpdir(), 'harnessless-swarm-lock-'));
     const runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
     await runtime.start();
     try {

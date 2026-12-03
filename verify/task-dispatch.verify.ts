@@ -18,7 +18,7 @@ import type {
 } from '../src/shared/workspace-suite-types.ts';
 
 test('Task cards durably dispatch through a registered project and open the verified Git artifact', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-task-dispatch-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-task-dispatch-'));
   const dataDir = join(root, 'data');
   const repo = join(root, 'verified-task-repo');
   mkdirSync(repo);
@@ -183,7 +183,7 @@ test('Task cards durably dispatch through a registered project and open the veri
     const artifact = verified.dispatchRun?.artifact;
     assert.ok(artifact);
     assert.match(artifact.commitSha, /^[a-f0-9]{40,64}$/);
-    assert.match(artifact.branch, /^forgeops\//);
+    assert.match(artifact.branch, /^harnessless\//);
     assert.deepEqual(artifact.changedFiles, ['result.mjs']);
     assert.equal(artifact.verification.exitCode, 0);
     assert.equal(artifact.verification.command, 'npm test');

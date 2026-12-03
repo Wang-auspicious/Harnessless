@@ -72,8 +72,8 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
   });
 
   it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation', async t => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-req-collab-repo-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-req-collab-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-req-collab-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {
@@ -186,7 +186,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
           enabled: true,
           config: {
             webhookUrl: 'https://hooks.slack.com/services/T000/B000/XXX',
-            channel: '#forgeops-req',
+            channel: '#harnessless-req',
           },
         },
       );
@@ -596,8 +596,8 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
   });
 
   it('compiles >4-module PRDs with real non-goals, boundary matrix, NFR budget, UI contracts, and non-overlapping BoardNodes', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-spec-ir-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-spec-ir-repo-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-spec-ir-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-spec-ir-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {
@@ -725,8 +725,8 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
   });
 
   it('supports Google-Docs anchored comments, suggestions, queued steering batch apply, nested review council, and English demo seed', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-gdoc-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-gdoc-repo-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-gdoc-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-gdoc-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {
@@ -913,7 +913,7 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
   });
 
   it('synchronizes real Yjs CRDT WebSocket updates across authenticated clients and enforces WS auth', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-yjs-data-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-yjs-data-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {

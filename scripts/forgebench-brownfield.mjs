@@ -49,9 +49,9 @@ const run = values.resume
   ? resolve(values.resume)
   : await mkdtemp(join(staging, 'a-'));
 const dataDir = join(run, 'data');
-process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
-process.env.FORGEOPS_BENCHMARK_VERIFY_SECONDS = '900';
-process.env.FORGEOPS_BENCHMARK_MODEL_SECONDS = '900';
+process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+process.env.HARNESSLESS_BENCHMARK_VERIFY_SECONDS = '900';
+process.env.HARNESSLESS_BENCHMARK_MODEL_SECONDS = '900';
 process.env.GOMAXPROCS ??= '2';
 const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 const report = {

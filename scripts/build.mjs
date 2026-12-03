@@ -8,6 +8,7 @@ const root = resolve(import.meta.dirname, '..');
 
 await rm(resolve(root, 'dist'), {recursive: true, force: true});
 await mkdir(resolve(root, 'dist/electron'), {recursive: true});
+await mkdir(resolve(root, 'dist/cli'), {recursive: true});
 
 // Stage Excalidraw offline font assets before Vite builds so both dev & dist work offline under file://
 const excalidrawFontsSrc = resolve(
@@ -53,6 +54,20 @@ await esbuild({
   format: 'cjs',
   sourcemap: true,
   external: ['electron'],
+});
+
+await esbuild({
+  entryPoints: [resolve(root, 'src/cli/forge-orch.ts')],
+  outfile: resolve(root, 'dist/cli/forge-orch.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  banner: {
+    js: '#!/usr/bin/env node',
+  },
+  sourcemap: true,
+  external: ['node:sqlite'],
 });
 
 await viteBuild({

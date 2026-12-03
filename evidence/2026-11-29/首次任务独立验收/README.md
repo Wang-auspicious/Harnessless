@@ -39,7 +39,7 @@ $bundle = (Resolve-Path './工时小计.bundle').Path
 $repo = Join-Path $env:TEMP ('time-tally-' + [guid]::NewGuid().ToString('N'))
 git init --quiet $repo
 git -C $repo bundle verify $bundle
-git -C $repo fetch --quiet $bundle refs/heads/forgeops/sw-a8d7d2a2-d7d2a2:refs/heads/review
+git -C $repo fetch --quiet $bundle refs/heads/harnessless/sw-a8d7d2a2-d7d2a2:refs/heads/review
 git -C $repo switch --quiet review
 git -C $repo show HEAD:minutes.mjs
 npm --prefix $repo test

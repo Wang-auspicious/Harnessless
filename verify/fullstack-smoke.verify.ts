@@ -14,7 +14,7 @@ import {ForgeRuntime} from '../src/server/runtime.ts';
 
 describe('Full-Stack ForgeRuntime Control Plane & Twin-Graph E2E', () => {
   it('enforces Bearer auth, executes a Change through all QA checkpoints to G3-CERTIFIED, and preserves Hub on Archive', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-verify-e2e-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-verify-e2e-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: true});
 
     try {

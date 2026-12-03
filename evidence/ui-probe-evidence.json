@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T01:53:13.701Z",
+  "generatedAt": "2026-12-03T04:39:58.582Z",
   "chromePath": "chrome.exe",
   "gates": {
     "G7_runtimePurity": {
@@ -12,7 +12,7 @@
       "demoFeedRows": 9,
       "demoMarkdownBlocks": 9,
       "googleDocsVerified": true,
-      "zeroCjkAuditedViews": 25
+      "zeroCjkAuditedViews": 17
     },
     "interactiveChecks": {
       "languageRoundTrip": "ok",
@@ -34,39 +34,33 @@
           650
         ],
         "chat": {
-          "available": 644,
-          "center": 328,
+          "available": 852,
+          "center": 344,
           "inspector": true
         },
         "pages": [
           {
-            "page": "dashboard",
-            "available": 644,
-            "center": 636,
-            "inspector": false
-          },
-          {
             "page": "inbox",
-            "available": 644,
-            "center": 636,
-            "inspector": false
-          },
-          {
-            "page": "meetings",
-            "available": 644,
-            "center": 636,
+            "available": 696,
+            "center": 688,
             "inspector": false
           },
           {
             "page": "tasks",
-            "available": 644,
-            "center": 636,
+            "available": 696,
+            "center": 688,
+            "inspector": false
+          },
+          {
+            "page": "workflows",
+            "available": 696,
+            "center": 688,
             "inspector": false
           }
         ],
         "restored": {
-          "available": 644,
-          "center": 328,
+          "available": 852,
+          "center": 344,
           "inspector": true
         }
       },
@@ -105,19 +99,7 @@
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-dashboard",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
           "view": "nav-inbox",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-messages",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-meetings",
           "cjkOrOverleafLeaks": 0
         },
         {
@@ -125,27 +107,7 @@
           "cjkOrOverleafLeaks": 0
         },
         {
-          "view": "nav-notes",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-whiteboards",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-documents",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
           "view": "nav-workflows",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-memory",
-          "cjkOrOverleafLeaks": 0
-        },
-        {
-          "view": "nav-library",
           "cjkOrOverleafLeaks": 0
         },
         {
@@ -188,16 +150,16 @@
       "innerWidth": 1440,
       "horizontalOverflowPx": 0,
       "rootBgLum": 1,
-      "primaryContrast": 18.43,
+      "primaryContrast": 19.9,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
           "x": 8,
-          "y": 832,
-          "w": 209,
-          "h": 36
+          "y": 834,
+          "w": 141,
+          "h": 34
         }
       },
       "composerModel": {
@@ -205,10 +167,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 935.734375,
-          "y": 497,
-          "w": 174,
-          "h": 28
+          "x": 777.46875,
+          "y": 559.390625,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -216,8 +178,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 579.90625,
-          "y": 405,
+          "x": 557.90625,
+          "y": 471.390625,
           "w": 122,
           "h": 32
         }
@@ -225,7 +187,7 @@
       "postCardCount": 0,
       "feedRowCount": 0,
       "markdownCount": 0,
-      "svgCount": 2,
+      "svgCount": 3,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -234,7 +196,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -255,17 +217,17 @@
       "scrollWidth": 1440,
       "innerWidth": 1440,
       "horizontalOverflowPx": 0,
-      "rootBgLum": 0.0033,
-      "primaryContrast": 17.12,
+      "rootBgLum": 0.0031,
+      "primaryContrast": 18.96,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
           "x": 8,
-          "y": 832,
-          "w": 209,
-          "h": 36
+          "y": 834,
+          "w": 141,
+          "h": 34
         }
       },
       "composerModel": {
@@ -273,10 +235,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 935.734375,
-          "y": 497,
-          "w": 174,
-          "h": 28
+          "x": 777.46875,
+          "y": 559.390625,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -284,8 +246,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 579.90625,
-          "y": 405,
+          "x": 557.90625,
+          "y": 471.390625,
           "w": 122,
           "h": 32
         }
@@ -293,7 +255,7 @@
       "postCardCount": 0,
       "feedRowCount": 0,
       "markdownCount": 0,
-      "svgCount": 2,
+      "svgCount": 3,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -302,7 +264,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -324,16 +286,16 @@
       "innerWidth": 1280,
       "horizontalOverflowPx": 0,
       "rootBgLum": 1,
-      "primaryContrast": 18.43,
+      "primaryContrast": 19.9,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
           "x": 8,
-          "y": 652,
-          "w": 209,
-          "h": 36
+          "y": 654,
+          "w": 141,
+          "h": 34
         }
       },
       "composerModel": {
@@ -341,10 +303,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 855.734375,
-          "y": 407,
-          "w": 174,
-          "h": 28
+          "x": 697.46875,
+          "y": 469.390625,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -352,8 +314,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 499.90625,
-          "y": 315,
+          "x": 477.90625,
+          "y": 381.390625,
           "w": 122,
           "h": 32
         }
@@ -361,7 +323,7 @@
       "postCardCount": 0,
       "feedRowCount": 0,
       "markdownCount": 0,
-      "svgCount": 2,
+      "svgCount": 3,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -370,7 +332,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -391,17 +353,17 @@
       "scrollWidth": 1280,
       "innerWidth": 1280,
       "horizontalOverflowPx": 0,
-      "rootBgLum": 0.0033,
-      "primaryContrast": 17.12,
+      "rootBgLum": 0.0031,
+      "primaryContrast": 18.96,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
           "x": 8,
-          "y": 652,
-          "w": 209,
-          "h": 36
+          "y": 654,
+          "w": 141,
+          "h": 34
         }
       },
       "composerModel": {
@@ -409,10 +371,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 855.734375,
-          "y": 407,
-          "w": 174,
-          "h": 28
+          "x": 697.46875,
+          "y": 469.390625,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -420,8 +382,8 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 499.90625,
-          "y": 315,
+          "x": 477.90625,
+          "y": 381.390625,
           "w": 122,
           "h": 32
         }
@@ -429,7 +391,7 @@
       "postCardCount": 0,
       "feedRowCount": 0,
       "markdownCount": 0,
-      "svgCount": 2,
+      "svgCount": 3,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -438,7 +400,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -460,16 +422,16 @@
       "innerWidth": 1440,
       "horizontalOverflowPx": 0,
       "rootBgLum": 1,
-      "primaryContrast": 18.43,
+      "primaryContrast": 19.9,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 8,
-          "y": 832,
-          "w": 209,
-          "h": 36
+          "x": 7.5,
+          "y": 836,
+          "w": 32,
+          "h": 32
         }
       },
       "composerModel": {
@@ -477,10 +439,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 574.734375,
-          "y": 827,
-          "w": 174,
-          "h": 28
+          "x": 411.46875,
+          "y": 832,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -490,8 +452,8 @@
       },
       "postCardCount": 0,
       "feedRowCount": 11,
-      "markdownCount": 11,
-      "svgCount": 2,
+      "markdownCount": 12,
+      "svgCount": 5,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -500,7 +462,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -521,17 +483,17 @@
       "scrollWidth": 1440,
       "innerWidth": 1440,
       "horizontalOverflowPx": 0,
-      "rootBgLum": 0.0033,
-      "primaryContrast": 17.12,
+      "rootBgLum": 0.0031,
+      "primaryContrast": 18.96,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 8,
-          "y": 832,
-          "w": 209,
-          "h": 36
+          "x": 7.5,
+          "y": 836,
+          "w": 32,
+          "h": 32
         }
       },
       "composerModel": {
@@ -539,10 +501,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 574.734375,
-          "y": 827,
-          "w": 174,
-          "h": 28
+          "x": 411.46875,
+          "y": 832,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -552,8 +514,8 @@
       },
       "postCardCount": 0,
       "feedRowCount": 11,
-      "markdownCount": 11,
-      "svgCount": 2,
+      "markdownCount": 12,
+      "svgCount": 5,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -562,7 +524,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -584,16 +546,16 @@
       "innerWidth": 1280,
       "horizontalOverflowPx": 0,
       "rootBgLum": 1,
-      "primaryContrast": 18.43,
+      "primaryContrast": 19.9,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 8,
-          "y": 652,
-          "w": 209,
-          "h": 36
+          "x": 7.5,
+          "y": 656,
+          "w": 32,
+          "h": 32
         }
       },
       "composerModel": {
@@ -601,10 +563,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 455.140625,
-          "y": 647,
-          "w": 174,
-          "h": 28
+          "x": 278.46875,
+          "y": 652,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -614,8 +576,8 @@
       },
       "postCardCount": 0,
       "feedRowCount": 11,
-      "markdownCount": 11,
-      "svgCount": 2,
+      "markdownCount": 12,
+      "svgCount": 5,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -624,7 +586,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },
@@ -645,17 +607,17 @@
       "scrollWidth": 1280,
       "innerWidth": 1280,
       "horizontalOverflowPx": 0,
-      "rootBgLum": 0.0033,
-      "primaryContrast": 17.12,
+      "rootBgLum": 0.0031,
+      "primaryContrast": 18.96,
       "accountFooter": {
         "found": true,
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 8,
-          "y": 652,
-          "w": 209,
-          "h": 36
+          "x": 7.5,
+          "y": 656,
+          "w": 32,
+          "h": 32
         }
       },
       "composerModel": {
@@ -663,10 +625,10 @@
         "visible": true,
         "hitOk": true,
         "rect": {
-          "x": 455.140625,
-          "y": 647,
-          "w": 174,
-          "h": 28
+          "x": 278.46875,
+          "y": 652,
+          "w": 250.21875,
+          "h": 24
         }
       },
       "composerWorkspace": {
@@ -676,8 +638,8 @@
       },
       "postCardCount": 0,
       "feedRowCount": 11,
-      "markdownCount": 11,
-      "svgCount": 2,
+      "markdownCount": 12,
+      "svgCount": 5,
       "badSvgCount": 0,
       "badSvgs": [],
       "composerContextOverlap": {
@@ -686,7 +648,7 @@
         "pairs": []
       },
       "composerBottomOverlap": {
-        "checked": 3,
+        "checked": 0,
         "maxOverlapRatio": 0,
         "pairs": []
       },

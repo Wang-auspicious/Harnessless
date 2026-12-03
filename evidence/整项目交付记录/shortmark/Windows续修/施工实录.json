@@ -23,14 +23,14 @@
       "id": "post-2fd78605-d",
       "author_kind": "agent",
       "author_name": "chief-supervisor",
-      "content": "验证通过。提交 bc71e8f43d8b476e06d8d97becd8563c51a07b16 位于 forgeops/sw-50aca801-aca801，等待审查合并。改动文件：go.sum。验证命令：go list -mod=readonly -deps modernc.org/sqlite。",
+      "content": "验证通过。提交 bc71e8f43d8b476e06d8d97becd8563c51a07b16 位于 harnessless/sw-50aca801-aca801，等待审查合并。改动文件：go.sum。验证命令：go list -mod=readonly -deps modernc.org/sqlite。",
       "created_at": "2026-11-30T11:17:11.148Z"
     },
     {
       "id": "post-5420bd9c-d",
       "author_kind": "agent",
       "author_name": "工程总管",
-      "content": "已在 shortmark 工程完成单工人线程施工，并通过登记命令验证。\n\n- 工程：shortmark（repo-d408f3b0）\n- 线程：chief-20bb8fa4b2f679184645（单工人 sw-50aca801）\n- 基线固定候选：36be69422dc2038fd50fc158eb28687c77600197\n- 实际候选提交：bc71e8f43d8b476e06d8d97becd8563c51a07b16（分支 forgeops/sw-50aca801-aca801）\n- 改动文件：仅 go.sum（补入你给出的四条 SQLite 依赖散列，保留其余校验项与版本；未改 go.mod）\n- 验证命令：go list -mod=readonly -deps modernc.org/sqlite\n- 验证结果：exitCode 0，依赖图正常解析\n\n说明：该提交目前是隔离工作树上的已验证候选，尚未合并进基线分支，后续可按你的指示由独立审查合并。未伪造任何测试或指标。",
+      "content": "已在 shortmark 工程完成单工人线程施工，并通过登记命令验证。\n\n- 工程：shortmark（repo-d408f3b0）\n- 线程：chief-20bb8fa4b2f679184645（单工人 sw-50aca801）\n- 基线固定候选：36be69422dc2038fd50fc158eb28687c77600197\n- 实际候选提交：bc71e8f43d8b476e06d8d97becd8563c51a07b16（分支 harnessless/sw-50aca801-aca801）\n- 改动文件：仅 go.sum（补入你给出的四条 SQLite 依赖散列，保留其余校验项与版本；未改 go.mod）\n- 验证命令：go list -mod=readonly -deps modernc.org/sqlite\n- 验证结果：exitCode 0，依赖图正常解析\n\n说明：该提交目前是隔离工作树上的已验证候选，尚未合并进基线分支，后续可按你的指示由独立审查合并。未伪造任何测试或指标。",
       "created_at": "2026-11-30T11:17:20.352Z"
     }
   ],
@@ -41,7 +41,7 @@
         "nodeId": "base",
         "digest": "线程创建时的 Git HEAD",
         "commitSha": "36be69422dc2038fd50fc158eb28687c77600197",
-        "branch": "forgeops/chief-20bb8fa4b2f679184645-184645"
+        "branch": "harnessless/chief-20bb8fa4b2f679184645-184645"
       },
       "at": "2026-11-30T11:16:42.806Z"
     },
@@ -107,7 +107,7 @@
       "kind": "worker-progress",
       "data": {
         "workerId": "sw-50aca801",
-        "summary": "已创建隔离工作树，分支为 forgeops/sw-50aca801-aca801。基线为 36be69422dc2038fd50fc158eb28687c77600197，授权范围为 go.sum。"
+        "summary": "已创建隔离工作树，分支为 harnessless/sw-50aca801-aca801。基线为 36be69422dc2038fd50fc158eb28687c77600197，授权范围为 go.sum。"
       },
       "at": "2026-11-30T11:16:52.503Z"
     },
@@ -165,7 +165,7 @@
         "fileScope": [
           "go.sum"
         ],
-        "summary": "验证通过。提交 bc71e8f43d8b476e06d8d97becd8563c51a07b16 位于 forgeops/sw-50aca801-aca801，等待审查合并。改动文件：go.sum。验证命令：go list -mod=readonly -deps modernc.org/sqlite。",
+        "summary": "验证通过。提交 bc71e8f43d8b476e06d8d97becd8563c51a07b16 位于 harnessless/sw-50aca801-aca801，等待审查合并。改动文件：go.sum。验证命令：go list -mod=readonly -deps modernc.org/sqlite。",
         "model": "opencode-go/deepseek-v4.1-flash",
         "usage": {
           "input": 2138,
@@ -178,7 +178,7 @@
         },
         "artifact": {
           "builderAttestedModel": "opencode-go/deepseek-v4.1-flash",
-          "branch": "forgeops/sw-50aca801-aca801",
+          "branch": "harnessless/sw-50aca801-aca801",
           "commitSha": "bc71e8f43d8b476e06d8d97becd8563c51a07b16",
           "treeSha": "50dc6b5122807dfb1679b4055b4c6bcb2d62765d",
           "changedFiles": [
@@ -224,7 +224,7 @@
         "nodeId": "slice-a587fa072670",
         "digest": "实际 Worker 提交",
         "commitSha": "a587fa0726706e764332e86dda0fb9a80909c69c",
-        "branch": "forgeops/chief-20bb8fa4b2f679184645-184645"
+        "branch": "harnessless/chief-20bb8fa4b2f679184645-184645"
       },
       "at": "2026-11-30T11:17:12.320Z"
     }

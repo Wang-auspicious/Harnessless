@@ -1,6 +1,6 @@
-# ForgeOps v3.0 — Unified SDD Software Factory Kernel Specification
+# harnessless v3.0 — Unified SDD Software Factory Kernel Specification
 
-- **Document ID:** `FORGEOPS-SPEC-3.0`
+- **Document ID:** `HARNESSLESS-SPEC-3.0`
 - **Synchronized Chinese Edition:** [SPEC.zh-CN.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.zh-CN.md)
 - **Runtime Stack:** Electron 44 (Node.js 24+ built-in `node:sqlite` + FTS5) · React 19 · `@xyflow/react` 12 · TypeScript (`gts` Google Style)
 - **Repository Root:** `d:/Desktop/Courses_27/SE/Software-factory`
@@ -10,10 +10,10 @@
 ## 1. Product Positioning & Core SDD Axioms
 
 ### 1.1 Unified SDD-First Software Factory Kernel
-**ForgeOps v3.0** unifies requirement engineering, organizational cognitive memory, multi-repository orchestration, isolated Git worktree execution, and independent verification into a single **Specification-Driven Development (SDD) Control Plane**. Rather than forcing users to manage disconnected sub-apps or configure dozens of low-level knobs before starting, ForgeOps presents one coherent **Mission** lifecycle that adapts to task risk while exposing the exact decision, explanation, and control needed at the right moment.
+**harnessless v3.0** unifies requirement engineering, organizational cognitive memory, multi-repository orchestration, isolated Git worktree execution, and independent verification into a single **Specification-Driven Development (SDD) Control Plane**. Rather than forcing users to manage disconnected sub-apps or configure dozens of low-level knobs before starting, harnessless presents one coherent **Mission** lifecycle that adapts to task risk while exposing the exact decision, explanation, and control needed at the right moment.
 
 ### 1.2 Seven Governing Engineering Axioms
-1. **SDD-First Contract Authority (No Mandatory TDD):** Specifications (`Goal`, `Proposal`, `FR/NFR`, `AcceptanceCriteria`, `DomainTermEntry`, and `I/O Contracts`) are the authoritative contract. Every implementation slice, hard gate, and independent audit traces directly back to locked specification IDs. ForgeOps does not impose TDD Red-Green-Refactor cycles.
+1. **SDD-First Contract Authority (No Mandatory TDD):** Specifications (`Goal`, `Proposal`, `FR/NFR`, `AcceptanceCriteria`, `DomainTermEntry`, and `I/O Contracts`) are the authoritative contract. Every implementation slice, hard gate, and independent audit traces directly back to locked specification IDs. harnessless does not impose TDD Red-Green-Refactor cycles.
 2. **Strict `live` vs `simulation` Honesty:** Execution mode (`live` | `simulation`) is explicit and immutable per Mission. In `live` mode, missing credentials, unreachable CLIs, rate limits, or unparseable auditor output NEVER silently fake success or synthesize dummy files—they surface deterministically as `setup_required`, `env_fault`, `cooldown_hold`, or `GATE_FAILED`. `simulation` mode executes deterministic offline responders in an isolated namespace without ever polluting `live` baselines, memory, or telemetry.
 3. **Human Attention Conservation & Right-Time Projection:** Every control, notification, and field costs human cognitive budget. Healthy progress runs quietly; when human intervention is needed, `FocusProjection` surfaces one canonical, plain-language explanation, bound target hash, consequence previews for every option, and explicit legal runtime controls.
 4. **Execution Never Self-Certifies:** Worker agents never certify completion. Certification requires deterministic host **Hard Gates** (`exitCode === 0`), **Phase-Scoped `fileScope` Containment**, **DDD Terminology Drift Gates**, and independent read-only **JQA + SQA Audits** verified against every `must` acceptance criterion.
@@ -107,7 +107,7 @@ Users select one of three presets instead of configuring 20 low-level parameters
 - **`guided`** (Default): Maps to `permissionTier: 'supervised'`, pauses for human confirmation at `triage_confirm` (when escalated or multi-repo), `approval` (Proposal), `confirmation` (PRD), `plan_review` (if warnings/errors), `ghost_amendment`, and `delivery_approval`, while running intermediate build waves autonomously (`maxParallelSlots: 3`, `budgetUsdLimit: 25`).
 - **`strict_audit`**: Maps to `permissionTier: 'strict'`, requires explicit human sign-off at every HAMA gate, plan review, QA phase checkpoint decision, GhostNode amendment, and final delivery (`maxParallelSlots: 2`, `budgetUsdLimit: 40`).
 
-Every control exposed by ForgeOps is self-described via `CONTROL_SCHEMA_REGISTRY`:
+Every control exposed by harnessless is self-described via `CONTROL_SCHEMA_REGISTRY`:
 `{ key, group, label, plainExplanation, runtimeEffect, riskLevel, defaultByPreset, editableWhileRunning }`.
 Switching preset mid-run (`switch_preset`) updates policy for **future** gates and scheduling waves only, naturally drains excess concurrency without killing active workers, NEVER silently auto-approves an already-open human gate, and NEVER mutates immutable `executionMode`.
 
@@ -137,7 +137,7 @@ Computes a pure indexed SQLite snapshot (`< 10ms`, zero synchronous `git` calls)
 
 ## 5. Unified HAMA-Loop Requirements Engine (`src/requirements/`)
 
-Absorbed directly into ForgeOps's single SQLite database (`hama_runs`, `hama_artifacts`, `hama_comments`, `approved_baselines`) with zero fake document worktrees.
+Absorbed directly into harnessless's single SQLite database (`hama_runs`, `hama_artifacts`, `hama_comments`, `approved_baselines`) with zero fake document worktrees.
 
 ### 5.1 Seven-Stage Loop & Bounded Rework Algebra
 1. **`intake`**: Extracts structured brief, typed evidence (`user_fact | document_fact | agent_inference | assumption`), base requirements (`REQ-*`), clarifying questions (`critical: boolean`), and `dependency_map` with cycle detection. Grounds prompts in Hub `agent-wiki`, DDD terms, and `Hindsight.recall()`.
@@ -215,14 +215,14 @@ All memory lives inside SQLite WAL (`execution_mode` partitioned between `'live'
 - **Fencing & Atomic Deltas**: Every async worker slice, gate, and checkpoint verifies `change.executionEpoch === capturedEpoch` inside `store.atomic()`. Cost (`spent_usd`), premature stops, quality max, `GhostNode` splicing (`spliceGhostNodeAtomic`, never `DELETE FROM graph_nodes`), and append-only `change_epistemic_items` (`FailureForensicsCard` + handoff) all persist atomically.
 - **Phase-Barrier Rewind**:
   - Individual task failure inside a phase retries after `revertTaskScope(worktreePath, node.fileScope)` (leaves sibling parallel tasks untouched).
-  - Any `Restore` node or `manualRestoreToCheckpoint` acts as a **worktree barrier**: aborts active workers on that Change and awaits drain → increments `executionEpoch` → acquires repo common-git-dir lock → creates `refs/forgeops-backup/...` rescue ref and resets to `targetCommitSha` → rewinds ALL nodes downstream of `targetCheckpoint` (`computePhaseBarrierRewindSet`) so SQLite state never diverges from disk.
-- **Cross-Repo Two-Phase Delivery & Upstream Invalidation**: Changes stay on isolated `forgeops/*` branches until ALL Mission Changes certify AND pass zero-mutation `git merge-tree --write-tree` readiness. Upstream SHA changes automatically mark downstream Changes `stale_upstream`.
+  - Any `Restore` node or `manualRestoreToCheckpoint` acts as a **worktree barrier**: aborts active workers on that Change and awaits drain → increments `executionEpoch` → acquires repo common-git-dir lock → creates `refs/harnessless-backup/...` rescue ref and resets to `targetCommitSha` → rewinds ALL nodes downstream of `targetCheckpoint` (`computePhaseBarrierRewindSet`) so SQLite state never diverges from disk.
+- **Cross-Repo Two-Phase Delivery & Upstream Invalidation**: Changes stay on isolated `harnessless/*` branches until ALL Mission Changes certify AND pass zero-mutation `git merge-tree --write-tree` readiness. Upstream SHA changes automatically mark downstream Changes `stale_upstream`.
 - **Pre-Flight Budget Circuit Breaker**: Checks `spentUsd + reservedInFlightUsd + estimatedCallUsd <= budgetUsdLimit` inside `store.atomic()` prior to dispatching parallel waves.
 
 ### 7.3 Hardened Sandbox, Zero-Index Diff & Fail-Closed Certifier
 - **Zero-Index-Mutation `diffSinceCommit`**: Uses `git -c core.quotePath=false diff` + `ls-files --others --exclude-standard -z` + pure-Node untracked unified diff generation (with NUL-byte binary skipping & bounded size) — zero `.git/index` touches, zero temp index `ENOTDIR`/`EBUSY` failures on Windows worktrees, full CJK filename support.
 - **`resolveInside`**: Normalizes `\\?\`, rejects `\0`, `:`, NTFS ADS, Windows reserved device names, and any path segment stripping to `.git` (protecting worktree `.git` pointer files and submodule hooks).
-- **`WorktreeLockManager` & Clean `.git/config`**: Serializes mutating git ops per canonical `git --git-common-dir`; commits pass `-c user.name=ForgeOps -c user.email=forgeops@local` instead of mutating local repo config.
+- **`WorktreeLockManager` & Clean `.git/config`**: Serializes mutating git ops per canonical `git --git-common-dir`; commits pass `-c user.name=harnessless -c user.email=harnessless@local` instead of mutating local repo config.
 - **Windows `.cmd` Shim Unwrapping & Stdin Prompt Transport**: `SandboxProcessRunner` resolves npm `.cmd` targets directly to `node.exe <script>` (`shell: false`), rejecting metacharacters on raw `.bat` fallbacks. `cli-stream` delivers prompts >2KB over `stdinText`.
 - **Pure SDD Fail-Closed Certifier**: Diffs phase `selfcheck`/`gates` strictly against upstream `CP-(k-1)` using `isFileInsideScope`; sends File-Aware 32KB diff slices + randomized `<untrusted_diff nonce="...">` fences to JQA/SQA; validates strict per-AC verdicts via `schema-dsl.ts`; NEVER silently passes when `executionMode === 'live'`.
 - **Hash-Chained Event Journal & Evidence Bundle**: `mission_events` maintains a cryptographic hash chain verified offline by `verifyEvidenceBundle(exportEvidenceBundle(missionId))`.

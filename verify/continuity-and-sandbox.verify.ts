@@ -15,7 +15,7 @@ import {ForgeStore} from '../src/store/database.ts';
 
 describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {
   it('provisions isolated worktrees, blocks path traversal, and preserves rescue ref on rewind', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'forgeops-verify-sbx-'));
+    const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-sbx-'));
     const repoPath = join(tempRoot, 'service-repo');
     const wtRoot = join(tempRoot, 'worktrees');
     const runner = new SandboxProcessRunner();
@@ -84,7 +84,7 @@ describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {
       });
       assert.equal(rewound.restoredCommitSha, cp1.commitSha);
       assert.equal(existsSync(badFile), false);
-      assert.match(rewound.rescueRef, /^refs\/forgeops-backup\/chg-001\//);
+      assert.match(rewound.rescueRef, /^refs\/harnessless-backup\/chg-001\//);
 
       // Verify rescue ref actually exists in Git so zero work is ever permanently lost!
       const verifyRef = await runner.run({
@@ -99,7 +99,7 @@ describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {
   });
 
   it('authenticates per-attempt MCP bearer tokens and revokes access immediately after slice exit', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'forgeops-verify-mcp-'));
+    const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-mcp-'));
     const store = new ForgeStore(':memory:');
     const runner = new SandboxProcessRunner();
     const worktrees = new GitWorktreeManager(runner);

@@ -48,13 +48,21 @@ test('Chief receives ordinary Chinese via HTTP, feeds back validated receipts an
       language: 'zh-CN',
     });
     const goal = '查一下结算仓里与余额相关的代码，再记下金额必须保留两位小数。';
+    runtime.master.gateway.updateAgentBinding('agent-coordinator', {
+      bindingKind: 'cli_harness',
+      harnessId: 'codex',
+      modelId: 'gpt-6.2-sol',
+    });
+    const broadcasts = t.mock.method(runtime.httpServer, 'broadcast');
     const order: string[] = [];
     t.mock.method(
       runtime.master.chiefSupervisor,
       'askModel',
       async (req: LocalCliInvokeRequest) => {
-        assert.equal(req.cliId, 'pi');
-        assert.equal(req.model, BENCHMARK_PI_MODEL);
+        assert.equal(req.cliId, 'codex');
+        assert.equal(req.model, 'gpt-6.2-sol');
+        assert.equal(req.thinkingLevel, 'high');
+        req.onProgress?.('summary', '正在核对金额精度');
         assert.equal(req.enableTools, false);
         assert.ok(req.timeoutMs && req.timeoutMs <= 180000);
         const state = JSON.parse(req.userPrompt);
@@ -103,12 +111,24 @@ test('Chief receives ordinary Chinese via HTTP, feeds back validated receipts an
         return JSON.stringify({final: '已查到 balance.ts，并记录金额精度。'});
       },
     );
-    const input = {content: goal, language: 'zh-CN', requestId: randomUUID()};
+    const input = {
+      content: goal,
+      thinkingLevel: 'high',
+      language: 'zh-CN',
+      requestId: randomUUID(),
+    };
     const path = 'sessions/' + session.id + '/collab/posts';
     const send = () =>
       post<{post: CollabPostRecord; detail: V4SessionDetail}>(path, input);
     const [first, second] = await Promise.all([send(), send()]);
     assert.equal(first.post.id, second.post.id);
+    const events = broadcasts.mock.calls
+      .map(c => c.arguments[0])
+      .filter(e => e.type === 'v4.chief.status')
+      .map(e => e.status);
+    assert.ok(events.some(e => e.summary === '正在核对金额精度'));
+    assert.ok(events.every(e => !e.message.includes('/48')));
+    assert.equal(events.at(-1)?.phase, 'done');
     assert.deepEqual(order, [
       'workspace_list_projects',
       'workspace_probe_repo',
@@ -117,7 +137,7 @@ test('Chief receives ordinary Chinese via HTTP, feeds back validated receipts an
     assert.ok(
       first.detail.posts?.some(
         p =>
-          p.modelLabel === 'pi · ' + BENCHMARK_PI_MODEL &&
+          p.modelLabel === 'codex · gpt-6.2-sol' &&
           p.content.includes('已查到 balance.ts'),
       ),
     );
@@ -129,6 +149,7 @@ test('Chief receives ordinary Chinese via HTTP, feeds back validated receipts an
     const postedReceipt = first.detail.posts
       ?.flatMap(p => p.attachments)
       .find(a => a.id === 'chief-receipts-' + first.post.id);
+    assert.equal(postedReceipt?.reasoningSummary, '正在核对金额精度');
     assert.deepEqual(
       postedReceipt?.traceSteps?.map(step => step.label),
       order,
@@ -247,9 +268,9 @@ test('normal runs use the configured official CLI while locked runs use Pi and o
     dataDir: join(root, 'data'),
     seedDemoOnEmpty: false,
   });
-  const old = process.env.FORGEOPS_BENCHMARK_MODEL_LOCK;
+  const old = process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
   try {
-    delete process.env.FORGEOPS_BENCHMARK_MODEL_LOCK;
+    delete process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
     await runtime.start();
     const {session} = runtime.master.openBotInbox('zh-CN');
     const human = (
@@ -331,7 +352,7 @@ test('normal runs use the configured official CLI while locked runs use Pi and o
     );
     assert.match((await fallback.respond(sources[1]!)).modelLabel, /^pi · /);
     assert.deepEqual(tries, ['claude', 'pi']);
-    process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = 'pi@' + BENCHMARK_PI_MODEL;
+    process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + BENCHMARK_PI_MODEL;
     locked = true;
     const refs = [];
     for (const title of ['本轮允许', '未登记本轮']) {
@@ -380,8 +401,8 @@ test('normal runs use the configured official CLI while locked runs use Pi and o
     );
     assert.deepEqual(observed, [refs[0]!.repoId]);
   } finally {
-    if (old === undefined) delete process.env.FORGEOPS_BENCHMARK_MODEL_LOCK;
-    else process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = old;
+    if (old === undefined) delete process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
+    else process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = old;
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});
   }

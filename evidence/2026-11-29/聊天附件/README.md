@@ -8,7 +8,7 @@
 
 一次真实调用通过。回复逐字复述了核对词，并准确引用 `发版演练记录.md`。点击用户原帖中的文件卡，展开的原文与回复一致。桌面正常退出，产品将 Pi 返回的模型身份写入审计，唯一一次调用的 `actualModels` 为 `["opencode-go/deepseek-v4.1-flash"]`，结果 `ok`，该次调用用时 4.6 秒。[截图](./打包桌面-Pi真实回复与原文.png) · [模型审计](./打包桌面-Pi模型审计.json)
 
-复建时将固定基线导出到空目录，执行 `git apply --unidiff-zero 打包桌面-附件界面和服务.patch`，补丁的 SHA-256 为 `30446858ab1663a6a4b7568f4455b07b50aa52a1aef50b59c559bd71dcd734cb`。按锁文件准备依赖并运行 `npm run build`。在独立的 Windows Electron 发行目录的 `resources/app` 下放置 `dist`、`package.json` 和运行所需的 `node_modules/@lydell`。启动时启用现有桌面审计模式 `FORGEOPS_BENCHMARK_DESKTOP_VIEW=1` 和精确模型锁 `FORGEOPS_BENCHMARK_MODEL_LOCK=pi@opencode-go/deepseek-v4.1-flash`。
+复建时将固定基线导出到空目录，执行 `git apply --unidiff-zero 打包桌面-附件界面和服务.patch`，补丁的 SHA-256 为 `30446858ab1663a6a4b7568f4455b07b50aa52a1aef50b59c559bd71dcd734cb`。按锁文件准备依赖并运行 `npm run build`。在独立的 Windows Electron 发行目录的 `resources/app` 下放置 `dist`、`package.json` 和运行所需的 `node_modules/@lydell`。启动时启用现有桌面审计模式 `HARNESSLESS_BENCHMARK_DESKTOP_VIEW=1` 和精确模型锁 `HARNESSLESS_BENCHMARK_MODEL_LOCK=pi@opencode-go/deepseek-v4.1-flash`。
 
 ## Chromium 回归
 

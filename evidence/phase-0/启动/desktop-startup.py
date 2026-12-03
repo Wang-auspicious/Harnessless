@@ -122,9 +122,9 @@ def sample(number, diagnostic=False, entry_path=MAIN, audit=False):
     profile = scratch / 'profile'
     env = dict(os.environ)
     for key in tuple(env):
-        if key.startswith(('ELECTRON_', 'FORGEOPS_')) or key == 'NODE_OPTIONS':
+        if key.startswith(('ELECTRON_', 'HARNESSLESS_')) or key == 'NODE_OPTIONS':
             del env[key]
-    env['FORGEOPS_DATA_DIR'] = str(scratch / 'data')
+    env['HARNESSLESS_DATA_DIR'] = str(scratch / 'data')
     load = host_load()
     entry = entry_path
     marks = scratch / 'main-marks.json'
@@ -241,7 +241,7 @@ def sample(number, diagnostic=False, entry_path=MAIN, audit=False):
           domContentLoaded:performance.getEntriesByType('navigation')[0]?.domContentLoadedEventEnd})""")
         assert page['probe']['value'] == 'x' and page['probe']['trusted'], page
         boot = evaluate("""(async () => {
-          const bridge=window.forgeops;
+          const bridge=window.harnessless;
           const response=await fetch(bridge.apiBaseUrl+'/api/v4/bootstrap', {
             headers:{Authorization:'Bearer '+bridge.sessionToken}
           });
@@ -342,8 +342,8 @@ if __name__ == '__main__':
         main = Path(sys.argv[sys.argv.index('--close')+1]).resolve()
         with tempfile.TemporaryDirectory(prefix='forge-startup-close-') as temp:
             profile = Path(temp)/'profile'
-            env = {k:v for k,v in os.environ.items() if not k.startswith(('FORGEOPS_','ELECTRON_')) and k!='NODE_OPTIONS'}
-            env['FORGEOPS_DATA_DIR'] = str(Path(temp)/'data')
+            env = {k:v for k,v in os.environ.items() if not k.startswith(('HARNESSLESS_','ELECTRON_')) and k!='NODE_OPTIONS'}
+            env['HARNESSLESS_DATA_DIR'] = str(Path(temp)/'data')
             pids = set()
             posted = []
             def close_early(pid, cls, hwnd):

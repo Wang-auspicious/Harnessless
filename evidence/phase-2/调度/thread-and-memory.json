@@ -95,7 +95,7 @@
         "fileScope": [
           "a.txt"
         ],
-        "summary": "Verified commit 0bec89ddaaaa688039ed8c3818281170ea940f93 on forgeops/sw-fb12bdab-12bdab. Ready for review. Files: a.txt. Verification: npm test.",
+        "summary": "Verified commit 0bec89ddaaaa688039ed8c3818281170ea940f93 on harnessless/sw-fb12bdab-12bdab. Ready for review. Files: a.txt. Verification: npm test.",
         "model": "opencode-go/deepseek-v4.1-flash",
         "usage": {
           "input": 300,
@@ -107,7 +107,7 @@
           "contextWindow": null
         },
         "artifact": {
-          "branch": "forgeops/sw-fb12bdab-12bdab",
+          "branch": "harnessless/sw-fb12bdab-12bdab",
           "commitSha": "0bec89ddaaaa688039ed8c3818281170ea940f93",
           "treeSha": "e9148742237dfe04ec72960812c35177b6024e58",
           "changedFiles": [

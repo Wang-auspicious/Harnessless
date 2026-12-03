@@ -1,5 +1,5 @@
 {
-  "bundleSha256": "168afc08d7a77588e56046007183053f7ab688301804e3be722a5d0107ee008e",
+  "bundleSha256": "1e056a5fb8684b56fb74f323aa78f8159650f5244d5a27f302075c0c9836757c",
   "exit": 0,
   "changedFiles": [
     "minutes.mjs"

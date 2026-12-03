@@ -27,7 +27,7 @@
     "threadId": "sw-68b2dd4f",
     "productStatus": "failed",
     "progress": [
-      "已创建隔离工作树，分支为 forgeops/sw-68b2dd4f-b2dd4f。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
+      "已创建隔离工作树，分支为 harnessless/sw-68b2dd4f-b2dd4f。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
       "已请求实时模型为授权文件生成修改。",
       "已在隔离工作树应用修改，正在运行 go test -short -count=1 ./..."
     ],
@@ -49,9 +49,9 @@
   "exactOriginalHumanInput": true,
   "registeredVerifyCommand": "go test -short -count=1 ./...",
   "threadTranscript": [
-    "已创建隔离工作树，分支为 forgeops/sw-68b2dd4f-b2dd4f。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
+    "已创建隔离工作树，分支为 harnessless/sw-68b2dd4f-b2dd4f。基线为 b74dce4cdbe35b5e5f66c06d9612b72f89028758，授权范围为 armor/stream_chunks_test.go。",
     "已请求实时模型为授权文件生成修改。",
     "已在隔离工作树应用修改，正在运行 go test -short -count=1 ./...",
-    "验证失败。分支 forgeops/sw-68b2dd4f-b2dd4f，命令 go test -short -count=1 ./...，退出码 1，超时：否。\nFAIL\tfilippo.io/age/armor [setup failed]\nok  \tfilippo.io/age\t8.049s\nok  \tfilippo.io/age/agessh\t1.361s\nok  \tfilippo.io/age/cmd/age\t6.704s\n?   \tfilippo.io/age/cmd/age-inspect\t[no test files]\nok  \tfilippo.io/age/cmd/age-keygen\t0.581s\n?   \tfilippo.io/age/cmd/age-plugin-batchpass\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-pq\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-tag\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-tagpq\t[no test files]\nok  \tfilippo.io/age/internal/bech32\t0.177s\nok  \tfilippo.io/age/internal/format\t0.695s\nok  \tfilippo.io/age/internal/inspect\t0.189s\nok  \tfilippo.io/age/internal/stream\t3.822s\n?   \tfilippo.io/age/internal/term\t[no test files]\nok  \tfilippo.io/age/plugin\t0.165s\nok  \tfilippo.io/age/tag\t0.151s\n?   \tfilippo.io/age/tag/internal/age-plugin-tagtest\t[no test files]\n?   \tfilippo.io/age/tag/internal/tagtest\t[no test files]\nFAIL\n\n# filippo.io/age/armor\narmor\\stream_chunks_test.go:12:2: package software-factory/armor is not in std ($USERPROFILE\\scoop\\apps\\go\\current\\src\\software-factory\\armor)"
+    "验证失败。分支 harnessless/sw-68b2dd4f-b2dd4f，命令 go test -short -count=1 ./...，退出码 1，超时：否。\nFAIL\tfilippo.io/age/armor [setup failed]\nok  \tfilippo.io/age\t8.049s\nok  \tfilippo.io/age/agessh\t1.361s\nok  \tfilippo.io/age/cmd/age\t6.704s\n?   \tfilippo.io/age/cmd/age-inspect\t[no test files]\nok  \tfilippo.io/age/cmd/age-keygen\t0.581s\n?   \tfilippo.io/age/cmd/age-plugin-batchpass\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-pq\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-tag\t[no test files]\n?   \tfilippo.io/age/extra/age-plugin-tagpq\t[no test files]\nok  \tfilippo.io/age/internal/bech32\t0.177s\nok  \tfilippo.io/age/internal/format\t0.695s\nok  \tfilippo.io/age/internal/inspect\t0.189s\nok  \tfilippo.io/age/internal/stream\t3.822s\n?   \tfilippo.io/age/internal/term\t[no test files]\nok  \tfilippo.io/age/plugin\t0.165s\nok  \tfilippo.io/age/tag\t0.151s\n?   \tfilippo.io/age/tag/internal/age-plugin-tagtest\t[no test files]\n?   \tfilippo.io/age/tag/internal/tagtest\t[no test files]\nFAIL\n\n# filippo.io/age/armor\narmor\\stream_chunks_test.go:12:2: package software-factory/armor is not in std ($USERPROFILE\\scoop\\apps\\go\\current\\src\\software-factory\\armor)"
   ]
 }

@@ -129,8 +129,8 @@ describe('ChangePacket State Machine & Unified Typed Command Registry', () => {
   });
 
   it('enforces 3-tier Progressive Disclosure, human-only guards, idempotency, undo, TOCTOU approvals, atomic batches & HTTP routes', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-cmd-reg-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-cmd-reg-repo-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-cmd-reg-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-cmd-reg-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {

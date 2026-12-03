@@ -21,11 +21,11 @@ const dataDir = join(temp, 'data');
 await mkdir(dataDir);
 const db = new DatabaseSync(resolve(database), {readOnly: true});
 try {
-  await backup(db, join(dataDir, 'forgeops.sqlite'));
+  await backup(db, join(dataDir, 'harnessless.sqlite'));
 } finally {
   db.close();
 }
-process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
 const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 let proxy, browser, tab;
 const result = {

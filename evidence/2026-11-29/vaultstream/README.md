@@ -9,7 +9,7 @@ A 的独立互通包含原生 X25519 的二进制、Armor，普通 scrypt 口令
 
 ## 从空仓恢复 A 和 B
 
-[vaultstream-ab.bundle](vaultstream-ab.bundle) 包含从独立空仓基线 `6c49431b9ecc57a30eb8d5dd448c87eeef2f85ac` 开始的两版候选历史。A 是 B 的祖先。整个包的 SHA-256 为 `2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26`。
+[vaultstream-ab.bundle](vaultstream-ab.bundle) 包含从独立空仓基线 `6c49431b9ecc57a30eb8d5dd448c87eeef2f85ac` 开始的两版候选历史。A 是 B 的祖先。整个包的 SHA-256 为 `f0af40045f0f1ac02e8390dc686723ae3bc7faa799c4f4a821389a27268ce0cd`。
 
 在本目录用 PowerShell 7 执行下列命令。本机使用 Git、Go 1.27.0 和本地 Go 模块缓存。恢复脚本校验哈希，在操作系统临时目录新建空仓，恢复两版提交，离线复跑候选 `go test -count=1 ./...` 并编译 `vstream.exe` 和 `vstream-keygen.exe`。两版均完成临时身份生成、公钥导出、文件加密及逐字节解密验证。B 额外核对 `inspect --json` 的元数据。脚本在结束时删除本次验证生成的临时身份文件。[恢复脚本](restore.ps1) · [本机恢复回执](restore-result.json)
 

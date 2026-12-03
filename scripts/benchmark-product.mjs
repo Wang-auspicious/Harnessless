@@ -448,7 +448,7 @@ async function run() {
       const verified = await git(repo, [
         'for-each-ref',
         '--format=%(refname:short) %(objectname)',
-        `refs/heads/forgeops/${thread.threadId}*`,
+        `refs/heads/harnessless/${thread.threadId}*`,
       ]);
       const [branch, commit] = verified.split(' ');
       if (!branch || !/^[a-f0-9]{40,64}$/i.test(commit ?? ''))

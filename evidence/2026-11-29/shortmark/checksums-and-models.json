@@ -1,7 +1,7 @@
 {
   "pass-a": {
     "commit": "17b9f7483968de89e9a7802d9234bcb9607d2e34",
-    "branch": "forgeops/sw-86fe472d-fe472d",
+    "branch": "harnessless/sw-86fe472d-fe472d",
     "base": "90797e0aa3ba2cb808c98e49c8ed49c7a156fa78",
     "verify": "go test ./...",
     "model": [
@@ -25,7 +25,7 @@
   },
   "pass-b": {
     "commit": "af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec",
-    "branch": "forgeops/sw-aec8d7f6-c8d7f6",
+    "branch": "harnessless/sw-aec8d7f6-c8d7f6",
     "base": "a5095db3162e9ff237f5be529d4f3e89a5b72a65",
     "verify": "go test ./...",
     "model": [

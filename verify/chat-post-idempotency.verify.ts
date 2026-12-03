@@ -67,7 +67,7 @@ function client(address: {
 }
 
 test('one channel send reaches SQLite and its handler once, including ordinary and delegated work', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-message-receipt-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-message-receipt-'));
   const repo = join(root, 'repo');
   const dataDir = join(root, 'data');
   mkdirSync(repo);
@@ -280,7 +280,7 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
 });
 
 test('an interrupted accepted channel send reopens the original post after a real process restart', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-message-interrupt-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-message-interrupt-'));
   const dataDir = join(root, 'data');
   const script = `
     import {ForgeRuntime} from './src/server/runtime.ts';

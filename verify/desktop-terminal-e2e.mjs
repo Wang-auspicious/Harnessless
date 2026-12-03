@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url';
 
 const {console, fetch, performance} = globalThis;
 const require = createRequire(import.meta.url);
-const entry = process.env.FORGEOPS_TERMINAL_E2E_ENTRY;
+const entry = process.env.HARNESSLESS_TERMINAL_E2E_ENTRY;
 
 if (process.versions.electron && entry) {
   const {app} = require('electron');
@@ -35,23 +35,23 @@ if (process.versions.electron && entry) {
     'win32',
     'This desktop check requires Windows ConPTY',
   );
-  const fixture = await mkdtemp(join(tmpdir(), 'forgeops-desktop-terminal-'));
+  const fixture = await mkdtemp(join(tmpdir(), 'harnessless-desktop-terminal-'));
   const workspace = join(fixture, 'workspace');
   await mkdir(workspace);
   const env = {
     ...process.env,
-    FORGEOPS_DATA_DIR: join(fixture, 'data'),
-    FORGEOPS_TERMINAL_E2E_ENTRY: resolve(
+    HARNESSLESS_DATA_DIR: join(fixture, 'data'),
+    HARNESSLESS_TERMINAL_E2E_ENTRY: resolve(
       process.argv[2] ?? 'dist/electron/main.cjs',
     ),
-    FORGEOPS_OFFLINE_DETERMINISTIC: '1',
-    FORGEOPS_OFFLINE_VERIFY: '1',
-    FORGEOPS_SMOKE_EXIT: '0',
-    FORGEOPS_TERMINAL_E2E_STARTED: String(Date.now()),
-    FORGEOPS_TERMINAL_E2E_RESULT: join(fixture, 'result.json'),
+    HARNESSLESS_OFFLINE_DETERMINISTIC: '1',
+    HARNESSLESS_OFFLINE_VERIFY: '1',
+    HARNESSLESS_SMOKE_EXIT: '0',
+    HARNESSLESS_TERMINAL_E2E_STARTED: String(Date.now()),
+    HARNESSLESS_TERMINAL_E2E_RESULT: join(fixture, 'result.json'),
   };
   delete env.ELECTRON_RUN_AS_NODE;
-  delete env.FORGEOPS_RENDERER_DEV_URL;
+  delete env.HARNESSLESS_RENDERER_DEV_URL;
   const electron = spawn(
     require('electron'),
     [
@@ -72,7 +72,7 @@ if (process.versions.electron && entry) {
     assert.ok(result, 'Timed out waiting for the Electron terminal check');
     assert.equal(result[0], 0);
     const report = await readFile(
-      env.FORGEOPS_TERMINAL_E2E_RESULT,
+      env.HARNESSLESS_TERMINAL_E2E_RESULT,
       'utf8',
     ).catch(() => null);
     assert.ok(report, 'Electron closed before completing the terminal checks');
@@ -162,17 +162,17 @@ async function checkDesktop(window) {
 
   async function shellPid() {
     await command(
-      "[Console]::WriteLine(('FORGEOPS' + '-PID-') + $PID)",
-      'FORGEOPS-PID-',
+      "[Console]::WriteLine(('HARNESSLESS' + '-PID-') + $PID)",
+      'HARNESSLESS-PID-',
     );
     return waitFor(
       'PowerShell process ID',
-      async () => Number(/FORGEOPS-PID-(\d+)/.exec(await text())?.[1]) || null,
+      async () => Number(/HARNESSLESS-PID-(\d+)/.exec(await text())?.[1]) || null,
     );
   }
 
   async function snapshot(name) {
-    const directory = process.env.FORGEOPS_TERMINAL_EVIDENCE_DIR;
+    const directory = process.env.HARNESSLESS_TERMINAL_EVIDENCE_DIR;
     if (directory) {
       await mkdir(directory, {recursive: true});
       await writeFile(
@@ -186,7 +186,7 @@ async function checkDesktop(window) {
     evaluate('Boolean(' + selector(byTest('v4-composer-input')) + ')'),
   );
   const startupMs =
-    Date.now() - Number(process.env.FORGEOPS_TERMINAL_E2E_STARTED);
+    Date.now() - Number(process.env.HARNESSLESS_TERMINAL_E2E_STARTED);
   console.log('Desktop composer ready in ' + startupMs + 'ms');
   const a = await launch();
   console.log('First PowerShell prompt ready in ' + a.readyMs + 'ms');
@@ -281,7 +281,7 @@ async function checkDesktop(window) {
   await snapshot('terminal-resize');
 
   const bridge = await evaluate(
-    '({apiBaseUrl:window.forgeops.apiBaseUrl,sessionToken:window.forgeops.sessionToken})',
+    '({apiBaseUrl:window.harnessless.apiBaseUrl,sessionToken:window.harnessless.sessionToken})',
   );
   const list = async () =>
     (
@@ -377,8 +377,8 @@ async function checkDesktop(window) {
     after,
     visibleShellWindows,
   });
-  await writeFile(process.env.FORGEOPS_TERMINAL_E2E_RESULT, report);
-  const evidence = process.env.FORGEOPS_TERMINAL_EVIDENCE_DIR;
+  await writeFile(process.env.HARNESSLESS_TERMINAL_E2E_RESULT, report);
+  const evidence = process.env.HARNESSLESS_TERMINAL_EVIDENCE_DIR;
   if (evidence) await writeFile(join(evidence, 'result.json'), report);
   console.log(report);
   console.log(

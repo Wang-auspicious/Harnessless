@@ -65,7 +65,7 @@ test('conversation sends use ownership tokens across channels, Home and late rel
 });
 
 test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, and older ready groups', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-bot-parallel-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-bot-parallel-'));
   const app = new ForgeRuntime({
     dataDir: join(root, 'data'),
     seedDemoOnEmpty: false,
@@ -294,7 +294,7 @@ test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, a
 });
 
 test('restart preserves running and queued Bot requests without launching them again', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-queued-bot-restart-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-queued-bot-restart-'));
   const dataDir = join(root, 'data');
   const repo = join(root, 'repo');
   mkdirSync(repo);

@@ -1,4 +1,4 @@
-# SDLC-Studio (ForgeOps) Progress Report v5
+# SDLC-Studio (harnessless) Progress Report v5
 
 Date: 2026-11-24  
 Workspace: `d:\Desktop\Courses_27\SE\Software-factory`  
@@ -9,7 +9,7 @@ Baseline Commit: `4472fbe`
 ## 1. Phase 1 — Frontend Visual & Interaction Parity (1:1 Magic Pointer + Slack/Raft + Google Docs Workflow)
 
 ### Shell, Tokens, Account Menu & i18n
-- Removed card-wrapper framing (`.sd-post-card`), colored left borders, and terracotta (`--mp-clay`) primary button accents in favor of monochrome MP design tokens and fonts (`Anthropicons`, `Anthropic Sans`, `Anthropic Serif`, `Anthropic Mono`) in [`forgeops_bridge.css`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/styles/mp/forgeops_bridge.css).
+- Removed card-wrapper framing (`.sd-post-card`), colored left borders, and terracotta (`--mp-clay`) primary button accents in favor of monochrome MP design tokens and fonts (`Anthropicons`, `Anthropic Sans`, `Anthropic Serif`, `Anthropic Mono`) in [`harnessless_bridge.css`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/styles/mp/harnessless_bridge.css).
 - Rebuilt [`StudioSidebar.tsx`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/components/v4/StudioSidebar.tsx) `#account-footer`, `#account-menu`, and `#account-submenu` with live English/中文 switching (`mp:language:v1`), Settings (`general` / `models`), Usage (`dashboard`), Help, Changelog, and Shortcuts/Legacy/About controls using [`studioLocale.ts`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/components/v4/studioLocale.ts).
 - Updated [`TitleBar.tsx`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/components/v4/TitleBar.tsx) and [`SettingsModal.tsx`](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/components/v4/SettingsModal.tsx) to keep language/theme controls consistent.
 

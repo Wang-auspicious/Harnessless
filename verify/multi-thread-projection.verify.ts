@@ -54,7 +54,7 @@ function fixturePi(root: string) {
  if(!args.includes('rpc') && !args.includes('-p')){console.log('fixture');process.exit(0);}
  if(!['--no-tools','--no-context-files','--no-extensions'].every(f=>args.includes(f)))process.exit(3);
  function respond(request,rpc){
- const dir=process.env.FORGEOPS_PROJECTION_BARRIER;const start=Date.now();
+ const dir=process.env.HARNESSLESS_PROJECTION_BARRIER;const start=Date.now();
  fs.writeFileSync(path.join(dir,String(process.pid)+'.start'),JSON.stringify({pid:process.pid,start}));
  const timer=setInterval(()=>{
  if(Date.now()-start>35000){clearInterval(timer);process.exit(7);}
@@ -83,7 +83,7 @@ function fixturePi(root: string) {
   process.env.PATH = bin + delimiter + process.env.PATH;
   const barrier = join(root, 'barrier');
   mkdirSync(barrier);
-  process.env.FORGEOPS_PROJECTION_BARRIER = barrier;
+  process.env.HARNESSLESS_PROJECTION_BARRIER = barrier;
 }
 
 test(
@@ -95,12 +95,12 @@ test(
       'APPDATA',
       'LOCALAPPDATA',
       'PATH',
-      'FORGEOPS_PROJECTION_BARRIER',
-      'FORGEOPS_BENCHMARK_MODEL_LOCK',
+      'HARNESSLESS_PROJECTION_BARRIER',
+      'HARNESSLESS_BENCHMARK_MODEL_LOCK',
     ] as const;
     const orig = envKeys.map(k => process.env[k]);
-    const specFile = process.env.FORGEOPS_PROJECTION_SPEC;
-    const live = process.env.FORGEOPS_PROJECTION_LIVE === '1';
+    const specFile = process.env.HARNESSLESS_PROJECTION_SPEC;
+    const live = process.env.HARNESSLESS_PROJECTION_LIVE === '1';
     const spec: Config | undefined = specFile
       ? JSON.parse(readFileSync(resolve(specFile), 'utf8'))
       : undefined;
@@ -111,7 +111,7 @@ test(
     if (spec) assert.ok(spec.repositories.length === 3 && spec.goal.trim());
     const input = spec?.goal ?? fixtureGoal;
     if (!live) fixturePi(root);
-    process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+    process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
     const runtime = new ForgeRuntime({
       dataDir: join(root, 'data'),
       seedDemoOnEmpty: false,
@@ -448,8 +448,8 @@ test(
         ]),
         before,
       );
-      if (process.env.FORGEOPS_PROJECTION_EVIDENCE) {
-        const output = resolve(process.env.FORGEOPS_PROJECTION_EVIDENCE);
+      if (process.env.HARNESSLESS_PROJECTION_EVIDENCE) {
+        const output = resolve(process.env.HARNESSLESS_PROJECTION_EVIDENCE);
         mkdirSync(output, {recursive: true});
         writeFileSync(
           join(
@@ -494,7 +494,7 @@ test(
     } catch (error) {
       if (live) {
         const output = resolve(
-          process.env.FORGEOPS_PROJECTION_EVIDENCE || root,
+          process.env.HARNESSLESS_PROJECTION_EVIDENCE || root,
         );
         mkdirSync(output, {recursive: true});
         writeFileSync(

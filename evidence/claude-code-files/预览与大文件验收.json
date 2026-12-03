@@ -1,0 +1,36 @@
+{
+  "source": {
+    "bytes": 3388890,
+    "lines": 100001,
+    "requestedLine": 95000,
+    "domLines": 59,
+    "largestWorkerRequestChars": 13055
+  },
+  "pdf": {
+    "type": "IFRAME",
+    "builtinEnabled": true,
+    "frameProtocols": [
+      "http",
+      "blob",
+      "about"
+    ]
+  },
+  "mediaValidated": [
+    "BMP",
+    "WAV",
+    "WebM",
+    "SVG inert image"
+  ],
+  "authenticatedHttpRange": "206 bytes 0-4, %PDF-",
+  "textEncoding": [
+    "UTF-8",
+    "UTF-16 LE",
+    "Windows-1252"
+  ],
+  "sourceControls": [
+    "copy path",
+    "copy file contents",
+    "collapse all",
+    "filter unopened folders"
+  ]
+}

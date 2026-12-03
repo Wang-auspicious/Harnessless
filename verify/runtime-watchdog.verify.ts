@@ -53,7 +53,7 @@ test(
       '{"scripts":{"test":"node verify.mjs"}}',
     );
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
-    const saved = process.env.FORGEOPS_BENCHMARK_MODEL_LOCK;
+    const saved = process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
     const api = async (path: string, body: unknown = undefined) => {
       const response = await fetch(
         runtime.httpServer.apiBaseUrl + '/api/v4/' + path,
@@ -69,7 +69,7 @@ test(
       return {status: response.status, body: await response.json()};
     };
     try {
-      process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+      process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
       await runtime.start();
       const onboarded = await api('onboard-folder', {
         folderPath: folder,
@@ -213,8 +213,8 @@ test(
         ).status,
         409,
       );
-      if (process.env.FORGEOPS_WATCHDOG_EVIDENCE) {
-        const output = process.env.FORGEOPS_WATCHDOG_EVIDENCE;
+      if (process.env.HARNESSLESS_WATCHDOG_EVIDENCE) {
+        const output = process.env.HARNESSLESS_WATCHDOG_EVIDENCE;
         mkdirSync(output, {recursive: true});
         writeFileSync(
           join(output, '候选拒绝与原始签名.json'),
@@ -232,8 +232,8 @@ test(
         );
       }
     } finally {
-      if (saved === undefined) delete process.env.FORGEOPS_BENCHMARK_MODEL_LOCK;
-      else process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = saved;
+      if (saved === undefined) delete process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
+      else process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = saved;
       await runtime.stop();
       await rm(root, {
         recursive: true,

@@ -1,6 +1,6 @@
 # shortmark 洁净室产物复核
 
-同一个空仓经 ForgeOps REST 派工生成两份候选。实际唯一在线模型为 Pi 的 `opencode-go/deepseek-v4.1-flash`。Pass B 从已冻结的 Pass A 提交继续。
+同一个空仓经 harnessless REST 派工生成两份候选。实际唯一在线模型为 Pi 的 `opencode-go/deepseek-v4.1-flash`。Pass B 从已冻结的 Pass A 提交继续。
 
 | 检查点 | Bundle 分支 | Git SHA |
 | --- | --- | --- |

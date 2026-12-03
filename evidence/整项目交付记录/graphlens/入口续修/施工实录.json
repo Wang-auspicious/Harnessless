@@ -480,7 +480,7 @@
         "nodeId": "base",
         "digest": "线程创建时的 Git HEAD",
         "commitSha": "7de7406c8be58dfee4a10a648af9997d310bb81a",
-        "branch": "forgeops/chief-75099b909e35578323ea-8323ea"
+        "branch": "harnessless/chief-75099b909e35578323ea-8323ea"
       },
       "at": "2026-11-30T10:52:17.101Z"
     },

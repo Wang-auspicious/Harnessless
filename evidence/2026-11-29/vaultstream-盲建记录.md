@@ -14,7 +14,7 @@
 
 ## 洁净仓续跑
 
-新建 `run-IdofQP` 位于工厂仓外，`.git` 与 `forgeops.sqlite` 都独立。隔离空仓基线为 `6c49431b9ecc57a30eb8d5dd448c87eeef2f85ac`，仓库验证命令为 `go test ./...`。首轮需求 SHA-256 为 `a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5`。
+新建 `run-IdofQP` 位于工厂仓外，`.git` 与 `harnessless.sqlite` 都独立。隔离空仓基线为 `6c49431b9ecc57a30eb8d5dd448c87eeef2f85ac`，仓库验证命令为 `go test ./...`。首轮需求 SHA-256 为 `a9e1c124af1e9298cb4a1d02dc94e645fb3d9990e5474483917686b7b57b16e5`。
 
 | 尝试 | 产品结果 | 模型事件 |
 | --- | --- | --- |

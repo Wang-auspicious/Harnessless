@@ -28,13 +28,13 @@
     "threadId": "sw-cf03eba5",
     "productStatus": "done",
     "progress": [
-      "已创建隔离工作树，分支为 forgeops/sw-cf03eba5-03eba5。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
+      "已创建隔离工作树，分支为 harnessless/sw-cf03eba5-03eba5。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
       "已请求实时模型为授权文件生成修改。",
       "已在隔离工作树应用修改，正在运行 pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
       "仓库命令已结束（exit=0, timeout=false, durationMs=86605）。"
     ],
     "artifact": {
-      "branch": "forgeops/sw-cf03eba5-03eba5",
+      "branch": "harnessless/sw-cf03eba5-03eba5",
       "commit": "2cd420cbc9c484afe058edd28363ea861b71dd10",
       "files": [
         "packages/jsoncrack-react/src/__tests__/colorFormat.test.ts",
@@ -92,11 +92,11 @@
   "exactOriginalHumanInput": true,
   "registeredVerifyCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
   "threadTranscript": [
-    "已创建隔离工作树，分支为 forgeops/sw-cf03eba5-03eba5。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
+    "已创建隔离工作树，分支为 harnessless/sw-cf03eba5-03eba5。基线为 a46d0d0adb098e12e577a083e87ead7f61f90098，授权范围为 packages/jsoncrack-react/src/utils/colorFormat.ts, packages/jsoncrack-react/src/__tests__/colorFormat.test.ts。",
     "已请求实时模型为授权文件生成修改。",
     "已在隔离工作树应用修改，正在运行 pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run",
     "仓库命令已结束（exit=0, timeout=false, durationMs=86605）。",
-    "验证通过。提交 2cd420cbc9c484afe058edd28363ea861b71dd10 位于 forgeops/sw-cf03eba5-03eba5，等待审查合并。改动文件：packages/jsoncrack-react/src/__tests__/colorFormat.test.ts, packages/jsoncrack-react/src/utils/colorFormat.ts。验证命令：pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run。"
+    "验证通过。提交 2cd420cbc9c484afe058edd28363ea861b71dd10 位于 harnessless/sw-cf03eba5-03eba5，等待审查合并。改动文件：packages/jsoncrack-react/src/__tests__/colorFormat.test.ts, packages/jsoncrack-react/src/utils/colorFormat.ts。验证命令：pnpm install --offline --frozen-lockfile && pnpm --filter jsoncrack-react exec vitest run。"
   ],
   "storedArtifact": {
     "commit": "2cd420cbc9c484afe058edd28363ea861b71dd10",

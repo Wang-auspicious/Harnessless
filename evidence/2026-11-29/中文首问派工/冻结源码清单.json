@@ -39,7 +39,7 @@
     },
     {
       "sha256": "5d818b4e8e4ba05509cd2467f85684e8b9360cc0384eb40574b50d0a6b4184e9",
-      "path": "renderer/src/styles/mp/forgeops_bridge.css"
+      "path": "renderer/src/styles/mp/harnessless_bridge.css"
     },
     {
       "sha256": "49ecbf50742241889332ff16f2c83bac28f8e92958d7e0e62c79c05346194cd8",
