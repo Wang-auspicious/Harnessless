@@ -1,25 +1,15 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
-import type {
-  DiscoveredLocalCli,
-  LocalCliId,
-} from '../../../../src/engines/local-cli-discovery.ts';
-import type {PtyTerminalRecord} from '../../../../src/server/pty-hub.ts';
+import type {DiscoveredLocalCli} from '../../../../src/engines/local-cli-discovery.ts';
 import {clampVisualName} from '../../../../src/shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
-export type CenterWorkspaceTab =
-  | {
-      readonly kind: 'session';
-      readonly id: string;
-      readonly sessionId: string;
-      readonly title: string;
-    }
-  | {
-      readonly kind: 'terminal';
-      readonly id: string;
-      readonly terminal: PtyTerminalRecord;
-    };
+export type CenterWorkspaceTab = {
+  readonly kind: 'session';
+  readonly id: string;
+  readonly sessionId: string;
+  readonly title: string;
+};
 
 export interface TitleBarProps {
   readonly quickChatHost?: (element: HTMLSpanElement | null) => void;
@@ -46,10 +36,6 @@ export interface TitleBarProps {
   readonly detectedClis?: readonly DiscoveredLocalCli[];
   readonly onSelectCenterTab?: (tabId: string) => void;
   readonly onCloseCenterTab?: (tabId: string) => void;
-  readonly onLaunchCliTerminal?: (
-    cliId: LocalCliId | 'shell',
-    opts?: {readonly model?: string; readonly title?: string},
-  ) => void;
   readonly onOpenInspectorTab?: (
     tab: 'code' | 'thread' | 'doc' | 'verify',
   ) => void;
@@ -84,7 +70,6 @@ export function TitleBar({
   detectedClis = [],
   onSelectCenterTab,
   onCloseCenterTab,
-  onLaunchCliTerminal,
   onOpenInspectorTab,
   onOpenLoops,
   loopsActive = false,
@@ -123,10 +108,6 @@ export function TitleBar({
     window.addEventListener('mousedown', onDocDown);
     return () => window.removeEventListener('mousedown', onDocDown);
   }, [menuOpen, launcherOpen]);
-
-  const availablePtyClis = detectedClis.filter(
-    c => c.available && c.supportsInteractivePty,
-  );
 
   const toggleLauncher = (): void => {
     if (!launcherOpen && launcherBtnRef.current) {
@@ -328,14 +309,8 @@ export function TitleBar({
       >
         {openTabs.map(tab => {
           const isActive = activeCenterTabId === tab.id;
-          const isTerminal = tab.kind === 'terminal';
-          const rawLabel = isTerminal ? tab.terminal.title : tab.title;
-          const label = clampVisualName(rawLabel);
-          const dotClass = isTerminal
-            ? tab.terminal.status === 'running'
-              ? 'is-running'
-              : 'is-done'
-            : 'is-coordinator';
+          const label = clampVisualName(tab.title);
+          const dotClass = 'is-coordinator';
           return (
             <div
               key={tab.id}
@@ -382,8 +357,8 @@ export function TitleBar({
             data-testid="hrd-tab-add-btn"
             title={t(
               language,
-              '多开新会话或本机 CLI 原生终端',
-              'Open new session or native CLI terminal tab',
+              '新建需求协同会话标签页',
+              'Open new session tab',
             )}
             aria-label="Open new tab"
             aria-expanded={launcherOpen}
@@ -414,52 +389,6 @@ export function TitleBar({
                 </span>
                 <span className="hrd-tab-launcher-model">Chat</span>
               </button>
-
-              {onLaunchCliTerminal ? (
-                <>
-                  <div className="hrd-tab-launcher-section">
-                    {t(
-                      language,
-                      `已自动检测本机 CLI (${availablePtyClis.length})`,
-                      `Auto-Detected Local CLIs (${availablePtyClis.length})`,
-                    )}
-                  </div>
-                  {availablePtyClis.map(cli => (
-                    <button
-                      key={cli.id}
-                      type="button"
-                      className="hrd-tab-launcher-item"
-                      data-testid={`hrd-launch-cli-${cli.id}`}
-                      onClick={() => {
-                        setLauncherOpen(false);
-                        onLaunchCliTerminal(cli.id, {
-                          model: cli.fastModel,
-                          title: `${cli.id} · ${cli.fastModel.split('/').pop() ?? cli.fastModel}`,
-                        });
-                      }}
-                    >
-                      <span>{cli.label}</span>
-                      <span className="hrd-tab-launcher-model">
-                        {cli.fastModel.split('/').pop() ?? cli.fastModel}
-                      </span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="hrd-tab-launcher-item"
-                    data-testid="hrd-launch-cli-shell"
-                    onClick={() => {
-                      setLauncherOpen(false);
-                      onLaunchCliTerminal('shell', {
-                        title: t(language, '本地终端', 'Local Shell'),
-                      });
-                    }}
-                  >
-                    <span>{t(language, '本地 Shell 终端', 'Local Shell')}</span>
-                    <span className="hrd-tab-launcher-model">ConPTY</span>
-                  </button>
-                </>
-              ) : null}
             </div>
           ) : null}
         </div>
@@ -480,23 +409,6 @@ export function TitleBar({
           onClick={onToggleInspector}
         >
           <CdsIcon name="SidebarRight" size="small" />
-        </button>
-
-        <button
-          type="button"
-          className="mp-toolbar-button"
-          data-testid="titlebar-terminal-btn"
-          aria-label={t(language, '终端', 'Terminal')}
-          title={t(language, '打开本地终端 / CLI', 'Terminal')}
-          onClick={() => {
-            if (onLaunchCliTerminal) {
-              onLaunchCliTerminal('shell', {
-                title: t(language, '本地终端', 'Terminal'),
-              });
-            }
-          }}
-        >
-          <CdsIcon name="CommandLinePrompt" size="small" />
         </button>
 
         <button

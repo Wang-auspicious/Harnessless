@@ -2439,10 +2439,6 @@ function MasterChatContent({
             }
             onToggleTab('doc');
           }}
-          onOpenTerminal={() => {
-            if (onOpenTerminal) onOpenTerminal();
-            else onToggleTab('code');
-          }}
         />
 
         {threadMenuOpen ? (

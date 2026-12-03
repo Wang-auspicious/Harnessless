@@ -4913,8 +4913,8 @@ body.studio
 }
 
 body.studio .mp-shell[data-inspector='open'][data-pane-fill='true'] {
-  grid-template-columns: var(--mp-sidebar-width, 232px) minmax(0, 1fr) !important;
-  grid-template-rows: 30px 36px minmax(0, 1fr) 24px !important;
+  grid-template-columns: var(--mp-sidebar-seat, 232px) minmax(0, 1fr) !important;
+  grid-template-rows: var(--mp-window-bar, 38px) minmax(0, 1fr) var(--hrd-status-h, 24px) !important;
 }
 
 body.studio
@@ -4932,10 +4932,17 @@ body.studio
   .mp-shell[data-inspector='open'][data-pane-fill='true']
   .mp-inspector {
   grid-column: 2 !important;
-  grid-row: 3 !important;
+  grid-row: 2 !important;
   width: auto !important;
+  max-width: none !important;
   min-width: 0 !important;
-  margin: 6px var(--hrd-island-gap, 8px) var(--hrd-island-bottom-gap, 8px) 0 !important;
+  margin: 0 var(--hrd-island-gap, 8px) var(--hrd-island-bottom-gap, 8px) 0 !important;
+}
+
+body.studio
+  .mp-shell[data-inspector='open'][data-pane-fill='true']
+  .mp-inspector-resize-handle {
+  display: none !important;
 }
 
 /* Multi-Workspace Unified 3-Level Projects & Threads Tree in Left Sidebar */

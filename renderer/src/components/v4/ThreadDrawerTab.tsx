@@ -122,7 +122,6 @@ export interface ThreadDrawerTabProps {
     readonly onBackToParent: () => void;
     readonly onToggleFlow: () => void;
     readonly onToggleDocs: () => void;
-    readonly onOpenTerminal: () => void;
   };
 }
 
@@ -834,7 +833,6 @@ function ThreadConversation({
               onClickParent={breadcrumbContext.onBackToParent}
               onToggleFlow={breadcrumbContext.onToggleFlow}
               onToggleDocs={breadcrumbContext.onToggleDocs}
-              onOpenTerminal={breadcrumbContext.onOpenTerminal}
               onSteerAction={
                 onSteerLiveThread ? action => void sendSteer(action) : undefined
               }

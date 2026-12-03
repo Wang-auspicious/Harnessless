@@ -25,7 +25,6 @@ import type {
 } from '../shared/twin-checkpoint-types.ts';
 import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
-import type {PtyTerminalHub} from '../server/pty-hub.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
@@ -71,15 +70,10 @@ export interface ChiefThreadToolContext {
   readonly runner: ISandboxProcessRunner;
   readonly worktrees: IGitWorktreeManager;
   readonly dataDir: string;
-  readonly getPtyHub: () => PtyTerminalHub | undefined;
   readonly invocationSource: ChiefToolContext;
 }
 
 const initialized = new WeakSet<ForgeStore>();
-const pendingTerminals = new WeakMap<
-  ForgeStore,
-  Map<string, Promise<string>>
->();
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   store.db.exec(`
@@ -673,55 +667,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     master.suiteProjector.syncThread(id);
     publishThreadSnapshot(store, master, id);
   }
-  async function ensureTerminal(thread: Thread): Promise<string> {
-    const hub = ctx.getPtyHub();
-    if (!hub)
-      throw new ForgeError(
-        'ADAPTER_UNAVAILABLE',
-        '原生 PTY 服务尚未就绪。',
-        503,
-      );
-    if (
-      thread.terminalId &&
-      hub.getTerminal(thread.terminalId)?.status === 'running'
-    )
-      return thread.terminalId;
-    let pending = pendingTerminals.get(store);
-    if (!pending) {
-      pending = new Map();
-      pendingTerminals.set(store, pending);
-    }
-    const opening = pending.get(thread.id);
-    if (opening) return opening;
-    const launch = async () => {
-      await checkout(thread);
-      const options = {
-        title: thread.title,
-        cwd: thread.worktreePath,
-        sessionId: thread.sessionId,
-        threadId: thread.id,
-      };
-      const logPath = join(ctx.dataDir, 'chief-logs', thread.id + '.log');
-      let terminal;
-      if (benchmarkModelLocked()) {
-        mkdirSync(join(ctx.dataDir, 'chief-logs'), {recursive: true});
-        appendFileSync(logPath, now() + ' terminal-attached\n', 'utf8');
-        terminal = await hub.createThreadMonitor({...options, logPath});
-      } else terminal = await hub.createThreadTerminal(options);
-      sql
-        .prepare(
-          'UPDATE chief_threads SET terminal_id=?,updated_at=? WHERE id=?',
-        )
-        .run(terminal.id, now(), thread.id);
-      return terminal.id;
-    };
-    const result = launch();
-    pending.set(thread.id, result);
-    try {
-      return await result;
-    } finally {
-      pending.delete(thread.id);
-    }
+  async function ensureTerminal(thread: Thread): Promise<void> {
+    await checkout(thread);
   }
   async function claimed<T>(
     thread: Thread,
@@ -2152,12 +2099,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
         return get(id);
       }
-      if (!ctx.getPtyHub())
-        throw new ForgeError(
-          'ADAPTER_UNAVAILABLE',
-          '原生 PTY 服务尚未就绪。',
-          503,
-        );
       if (
         relative(await git.root(repo.localPath), realpathSync(repo.localPath))
       )
@@ -2289,9 +2230,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const ownedWorkerIds = new Set(started.map(r => r.data.workerId));
           return {
             ...t,
-            terminal: t.terminalId
-              ? (ctx.getPtyHub()?.getTerminal(t.terminalId) ?? null)
-              : null,
+            terminal: null,
             checkpoints: history(t.id, 'checkpoint').map(r => r.data),
             lastGate: history(t.id, 'gate').at(-1)?.data ?? null,
             contextBudgetPct:

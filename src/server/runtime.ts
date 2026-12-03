@@ -315,7 +315,6 @@ export class ForgeRuntime {
     this.master = new MasterAgentEngine({
       guestBackend: options.guestBackend,
       hindsight: this.hindsight,
-      getPtyHub: () => this.httpServer.ptyHub,
       store: this.store,
       orchestration: this.orchestration,
       worktrees: this.worktrees,
@@ -388,7 +387,6 @@ export class ForgeRuntime {
       runner: this.runner,
       worktrees: this.worktrees,
       dataDir: this.dataDir,
-      getPtyHub: this.master.getChiefPtyHub,
     }).catch(() => undefined);
     this.master.chiefHeartbeat.start();
     if (benchmarkModelLocked()) return;

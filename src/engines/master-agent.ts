@@ -41,7 +41,6 @@ import {
   sep,
 } from 'node:path';
 import type {IAgentAdapterHub} from '../adapters/contracts.ts';
-import type {PtyTerminalHub} from '../server/pty-hub.ts';
 import {listChannelHistoryMarkers} from './channel-history.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
@@ -143,7 +142,6 @@ import {OrchestrationStore} from '../orchestration/index.ts';
 export interface MasterAgentEngineOptions {
   readonly guestBackend?: ProductGuestBackend;
   readonly hindsight?: HindsightEngine;
-  readonly getPtyHub?: () => PtyTerminalHub;
   readonly store: ForgeStore;
   readonly orchestration?: OrchestrationStore;
   readonly worktrees: IGitWorktreeManager;
@@ -586,12 +584,10 @@ export class MasterAgentEngine {
 
   readonly guestBackend?: ProductGuestBackend;
   readonly checkpointHindsight?: HindsightEngine;
-  readonly getChiefPtyHub: () => PtyTerminalHub | undefined;
 
   constructor(options: MasterAgentEngineOptions) {
     this.guestBackend = options.guestBackend;
     this.checkpointHindsight = options.hindsight;
-    this.getChiefPtyHub = options.getPtyHub ?? (() => undefined);
     this.store = options.store;
     this.worktrees = options.worktrees;
     this.runner = options.runner;

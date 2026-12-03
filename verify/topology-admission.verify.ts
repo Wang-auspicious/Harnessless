@@ -59,7 +59,6 @@ test('the production thread entry audits Wave 0 rejection, projects its Twin dec
       runner: runtime.runner,
       worktrees: runtime.worktrees,
       dataDir: runtime.dataDir,
-      getPtyHub: runtime.master.getChiefPtyHub,
       invocationSource: {
         sourcePostId: posted.post.id,
         sourceSessionId: session.id,

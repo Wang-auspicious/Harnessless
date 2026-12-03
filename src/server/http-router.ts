@@ -91,7 +91,6 @@ import type {V4SseEvent} from '../shared/v4-types.ts';
 import type {EngineeringRoomsService} from './rooms-service.ts';
 import type {HostSecretVault} from './secret-vault.ts';
 import {handleV4Route} from './v4-routes.ts';
-import {PtyTerminalHub} from './pty-hub.ts';
 import {YjsCollabHub} from './yjs-collab-hub.ts';
 
 interface SoftwareDesignServices {
@@ -126,7 +125,6 @@ export class ForgeHttpServer {
   private readonly master?: MasterAgentEngine;
   private readonly worktreesRoot: string;
   private readonly yjsHub: YjsCollabHub;
-  readonly ptyHub: PtyTerminalHub;
 
   constructor(deps: {
     readonly store: ForgeStore;
@@ -175,7 +173,6 @@ export class ForgeHttpServer {
       collab.startDocumentEdit = (...args) =>
         this.yjsHub.beginAgentEdit(...args);
     }
-    this.ptyHub = new PtyTerminalHub();
   }
 
   get apiBaseUrl(): string {
@@ -203,8 +200,7 @@ export class ForgeHttpServer {
         return;
       }
       const yjsMatch = /^\/ws\/yjs\/([^/?]+)$/.exec(parsed.pathname);
-      const ptyMatch = /^\/ws\/pty\/([^/?]+)$/.exec(parsed.pathname);
-      if (!yjsMatch && !ptyMatch) {
+      if (!yjsMatch) {
         socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
         socket.destroy();
         return;
@@ -214,12 +210,7 @@ export class ForgeHttpServer {
         socket.destroy();
         return;
       }
-      if (ptyMatch) {
-        const terminalId = decodeURIComponent(ptyMatch[1]!);
-        this.ptyHub.handleUpgrade(req, socket, head, terminalId);
-        return;
-      }
-      const roomKey = decodeURIComponent(yjsMatch![1]!);
+      const roomKey = decodeURIComponent(yjsMatch[1]!);
       try {
         this.yjsHub.handleUpgrade(req, socket, head, roomKey);
       } catch {
@@ -265,7 +256,6 @@ export class ForgeHttpServer {
     }
     this.sseClients.clear();
     this.yjsHub.close();
-    this.ptyHub.close();
     if (!this.server) {
       return;
     }
@@ -388,7 +378,6 @@ export class ForgeHttpServer {
         const handled = await handleV4Route(req, res, url, this.master, {
           readJsonBody: r => this.readJsonBody(r),
           sendJson: (r, code, payload) => this.sendJson(r, code, payload),
-          ptyHub: this.ptyHub,
         });
         if (handled) {
           return;

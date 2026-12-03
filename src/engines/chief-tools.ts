@@ -159,7 +159,6 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     const effectiveBrand = (id: string) => bot(id).vendorBrand as VendorBrandId;
     const th = createChiefThreadHandlers({
       ...base,
-      getPtyHub: () => master.getChiefPtyHub(),
       invocationSource: ctx,
     });
     const handlers: {
