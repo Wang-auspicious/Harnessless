@@ -2,7 +2,7 @@ import {readdirSync} from 'node:fs';
 import {basename, extname, isAbsolute, join, relative} from 'node:path';
 import {extractIntentKeywords} from '../core/codebase-probe.ts';
 import type {ForgeStore} from '../store/database.ts';
-import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import {validFileScope} from './scoped-bot-edit.ts';
 
 type TaskInput = Parameters<ForgeStore['suite']['createTask']>[0];
@@ -73,7 +73,7 @@ export function registeredTaskProject(
     !isAbsolute(repo.localPath) ||
     !isAbsolute(session.workspacePath) ||
     relative(repo.localPath, session.workspacePath) ||
-    session.id === BOT_INBOX_SESSION_ID
+    isBotInboxConversation(session.id)
   )
     return null;
   return {session, repo};
@@ -140,7 +140,7 @@ export function createWorkspaceTask(
   }
   const goal = [input.title, input.description].filter(Boolean).join(' ');
   let sessionId = linkedSession || input.sessionId;
-  if (!sessionId || sessionId === BOT_INBOX_SESSION_ID) {
+  if (!sessionId || isBotInboxConversation(sessionId)) {
     const projects = store.v4.listWorkspaceSessions();
     sessionId = projects.length === 1 ? projects[0]!.id : null;
     if (projects.length > 1) {

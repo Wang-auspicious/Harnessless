@@ -1,3 +1,5 @@
+import {ProviderCommentary} from './provider-commentary.ts';
+import {FileToolReceipts} from './file-tool-receipts.ts';
 /**
  * Magpie-Inspired Zero-Config Local CLI & Model Discovery + Direct Native Invocation.
  *
@@ -8,7 +10,12 @@
  * hardcoded model names.
  */
 
-import {execFile, spawn} from 'node:child_process';
+import {invokeCodexDecision} from './codex-decision.ts';
+import {WebFetchReceipts} from './web-fetch-receipts.ts';
+import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
+import {ClaudePlanStream, readProviderPlan} from './conversation-plan.ts';
+import type {ConversationPlanItem, ShellToolTrace} from '../shared/v4-types.ts';
+import {execFile, execFileSync, spawn} from 'node:child_process';
 import {
   existsSync,
   mkdtempSync,
@@ -27,6 +34,7 @@ import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
   recordBenchmarkPiResult,
+  providerFailureCategory,
 } from './benchmark-model-lock.ts';
 
 export type LocalCliId =
@@ -79,12 +87,26 @@ export interface LocalCliRegistrySnapshot {
 }
 
 export interface CliToolTraceItem {
+  readonly callId?: string;
+  readonly fileRead?: import('../shared/conversation-files.ts').ConversationFileRead;
+  readonly toolInput?: Readonly<Record<string, unknown>>;
+  readonly webFetch?: import('../shared/web-fetch-input.ts').WebFetchInput;
+  readonly fileChange?: import('../shared/conversation-files.ts').ConversationFileChange;
+  readonly publication?: import('../shared/conversation-files.ts').PublishedArtifactReceipt;
+  readonly artifactOpen?: import('../shared/conversation-files.ts').PublishedArtifactReceipt;
+  readonly shell?: ShellToolTrace;
   readonly toolName: string;
   readonly summary: string;
   readonly ok: boolean;
 }
 
 export interface LocalCliInvokeRequest {
+  readonly onWebFetch?: (call: import('./web-fetch-receipts.ts').WebFetchCall) => void;
+  readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
+  readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
+  readonly signal?: AbortSignal;
+  readonly onCommentary?: (id: string, text: string) => void;
+  readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
   readonly requirePinnedPi?: true;
   readonly cliId: LocalCliId;
   readonly model?: string;
@@ -95,7 +117,8 @@ export interface LocalCliInvokeRequest {
   readonly enableTools?: boolean;
   readonly strictToolFree?: boolean;
   readonly requireProviderEvidence?: true;
-  readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
+  readonly thinkingLevel?:
+    'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 }
 
 export interface PiTokenUsage {
@@ -169,6 +192,7 @@ const CLI_DEFINITIONS: readonly CliDefinition[] = [
     authNote:
       'Reads ~/.codex/{config.toml,models_cache.json} (official Codex login)',
     extraWindowsPaths: () => [
+      ...windowsCodexDesktopPaths(),
       join(process.env['APPDATA'] ?? '', 'npm', 'codex.cmd'),
     ],
     npmEntryRelative: ['node_modules', '@openai', 'codex', 'bin', 'codex.js'],
@@ -391,6 +415,53 @@ function unwrapWindowsDirectExeShim(candidate: string): string {
   return candidate;
 }
 
+let installedCodexPath: string | null | undefined;
+function windowsCodexDesktopPaths(): string[] {
+  if (process.platform !== 'win32') return [];
+  const runtime = process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  if (runtime && existsSync(runtime)) return [runtime];
+  if (installedCodexPath === undefined) {
+    installedCodexPath = null;
+    const packages =
+      'HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages';
+    const registry = join(
+      process.env.SystemRoot ?? 'C:\\Windows',
+      'System32',
+      'reg.exe',
+    );
+    const query = (args: string[]) =>
+      execFileSync(registry, ['query', ...args], {
+        windowsHide: true,
+        encoding: 'utf8',
+        timeout: 1500,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    try {
+      const keys = query([packages])
+        .split(/\r?\n/)
+        .map(row => row.trim())
+        .filter(row =>
+          /\\OpenAI\.Codex_[\d.]+_[^\\]+__2p2nqsd0c76g0$/i.test(row),
+        );
+      keys.sort((a, b) => b.localeCompare(a, 'en', {numeric: true}));
+      for (const key of keys) {
+        const root = /REG_SZ\s+(.+)/
+          .exec(query([key, '/v', 'PackageRootFolder']))?.[1]
+          ?.trim();
+        if (!root) continue;
+        const candidate = join(root, 'app', 'resources', 'codex.exe');
+        if (existsSync(candidate)) {
+          installedCodexPath = candidate;
+          break;
+        }
+      }
+    } catch {
+      /* Standalone CLI installations are resolved from PATH. */
+    }
+  }
+  return installedCodexPath ? [installedCodexPath] : [];
+}
+
 function resolveOnPath(
   command: string,
   extraWindowsPaths: readonly string[],
@@ -410,7 +481,7 @@ function resolveOnPath(
         }
       }
     }
-    if (firstCmdFallback) {
+    if (firstCmdFallback && command !== 'codex') {
       return firstCmdFallback;
     }
   }
@@ -439,6 +510,8 @@ function resolveDirectNodeEntry(
   def: CliDefinition,
   resolvedPath: string | null,
 ): string | null {
+  if (def.id === 'codex' && resolvedPath && /\.exe$/i.test(resolvedPath))
+    return null;
   // Dynamically resolve npm `.cmd` shim target on Windows (e.g. `%dp0%\node_modules\...\cli.js`)
   if (
     process.platform === 'win32' &&
@@ -744,14 +817,34 @@ function discoverAgyModelsAsync(
     return Promise.resolve([]);
   }
   return new Promise(resolvePromise => {
-    execFile(
-      exePath,
-      ['models'],
-      {encoding: 'utf8', timeout: 8_000, windowsHide: true},
-      (_err, stdout) => {
-        resolvePromise(parseAgyModelsOutput(`${stdout ?? ''}`));
-      },
-    );
+    let settled = false;
+    let buf = '';
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const child = spawn(exePath, ['models'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      if (idleTimer) clearTimeout(idleTimer);
+      clearTimeout(hardTimer);
+      try {
+        child.kill();
+      } catch {}
+      resolvePromise(parseAgyModelsOutput(buf));
+    };
+    const hardTimer = setTimeout(finish, 20_000);
+    child.stdout?.setEncoding('utf8');
+    child.stdout?.on('data', (chunk: string) => {
+      buf += chunk;
+      if (parseAgyModelsOutput(buf).length >= 5) {
+        if (idleTimer) clearTimeout(idleTimer);
+        idleTimer = setTimeout(finish, 350);
+      }
+    });
+    child.on('error', finish);
+    child.on('close', finish);
   });
 }
 
@@ -1299,7 +1392,7 @@ export async function discoverLocalClisAsync(
 
   const run = (async (): Promise<LocalCliRegistrySnapshot> => {
     const skipSubprobes =
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
       Boolean(process.env['NODE_TEST_CONTEXT']);
     const piMeta = readPiLocalMetadata();
 
@@ -1430,7 +1523,7 @@ export function discoverLocalClis(
   }
 
   const skipSubprobes =
-    process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+    process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
     Boolean(process.env['NODE_TEST_CONTEXT']);
   const piMeta = readPiLocalMetadata();
   const loopbackStatus = new Map<string, boolean>();
@@ -1503,6 +1596,7 @@ function sanitizeAssistantText(raw: string): string {
 export function parsePiJsonlOutput(stdout: string): {
   readonly usage: PiTokenUsage | null;
   readonly text: string;
+  readonly failure?: string;
   readonly thinking: string;
   readonly toolTraces: readonly CliToolTraceItem[];
 } {
@@ -1513,7 +1607,10 @@ export function parsePiJsonlOutput(stdout: string): {
   let streamedText = '';
   let streamedThinking = '';
   let lastFinalAssistantText = '';
+  let failure: string | undefined;
   const traces: CliToolTraceItem[] = [];
+  const shellCalls = new ShellToolCalls();
+  const fileReceipts = new FileToolReceipts();
 
   for (const rawLine of stdout.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -1525,6 +1622,7 @@ export function parsePiJsonlOutput(stdout: string): {
       continue;
     }
 
+    shellCalls.observe(evt);
     const evtType = typeof evt['type'] === 'string' ? evt['type'] : '';
 
     if (evtType === 'message_update') {
@@ -1542,6 +1640,13 @@ export function parsePiJsonlOutput(stdout: string): {
       }
     } else if (evtType === 'message_end' || evtType === 'turn_end') {
       const msg = evt['message'] as Record<string, unknown> | undefined;
+      if (
+        msg?.role === 'assistant' &&
+        (msg.stopReason === 'error' || msg.stopReason === 'aborted')
+      )
+        failure = providerFailureCategory(
+          String(msg.errorMessage ?? msg.stopReason),
+        );
       if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
         const raw = msg.usage;
         if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
@@ -1590,22 +1695,30 @@ export function parsePiJsonlOutput(stdout: string): {
           lastFinalAssistantText = joined;
         }
       }
+    } else if (evtType === 'tool_execution_start' && typeof evt.toolCallId === 'string' && typeof evt.toolName === 'string') {
+      const raw = evt.args && typeof evt.args === 'object' ? evt.args as Record<string,unknown> : {};
+      const canonical:Record<string,string> = {read:'Read',write:'Write',edit:'Edit',bash:'Bash'};
+      const name = canonical[evt.toolName] ?? evt.toolName;
+      const input = ['Read','Edit','Write'].includes(name)
+        ? {...raw,file_path:raw.file_path ?? raw.path,old_string:raw.old_string ?? raw.oldText,new_string:raw.new_string ?? raw.newText}
+        : raw;
+      fileReceipts.observe({type:'assistant',message:{content:[{type:'tool_use',name,id:evt.toolCallId,input}]}});
     } else if (evtType === 'tool_execution_end') {
       const toolName =
         typeof evt['toolName'] === 'string' ? evt['toolName'] : 'tool';
       const isError = Boolean(evt['isError']);
       let summary = '';
       const result = evt['result'] as Record<string, unknown> | undefined;
-      if (result && Array.isArray(result['content'])) {
-        const firstText = (
-          result['content'] as Array<Record<string, unknown>>
-        ).find(b => b['type'] === 'text' && typeof b['text'] === 'string');
-        if (firstText && typeof firstText['text'] === 'string') {
-          summary = firstText['text'].replace(/\s+/g, ' ').trim().slice(0, 140);
-        }
-      }
+      const content = result && Array.isArray(result.content) ? result.content : [];
+      if (content.length) summary = content.flatMap(block => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n').slice(0,120000);
+      const callId=typeof evt.toolCallId === 'string' ? evt.toolCallId : undefined;
+      fileReceipts.observe({type:'user',message:{content:[{type:'tool_result',tool_use_id:callId,is_error:isError,content}]}});
+      const file = callId ? fileReceipts.traces.get(callId) : undefined;
       traces.push({
+        ...file,
+        callId,
         toolName,
+        shell: shellCalls.calls.get(String(evt.toolCallId))?.shell,
         summary: summary || (isError ? 'tool error' : 'completed'),
         ok: !isError,
       });
@@ -1636,6 +1749,7 @@ export function parsePiJsonlOutput(stdout: string): {
   return {
     usage,
     text: sanitizeAssistantText(finalRaw),
+    ...(failure ? {failure} : {}),
     thinking: streamedThinking.trim(),
     toolTraces: traces,
   };
@@ -1838,6 +1952,14 @@ async function invokeLocalCliUnchecked(
       exitCode: null,
       timedOut: false,
     };
+  if (req.cliId === 'codex' && req.strictToolFree) {
+    return invokeCodexDecision(
+      cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath,
+      cli.directNodeEntry ? [cli.directNodeEntry] : [],
+      req,
+      model,
+    );
+  }
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${req.userPrompt.trim()}`
     : req.userPrompt.trim();
@@ -1849,16 +1971,19 @@ async function invokeLocalCliUnchecked(
   let stdinText: string | null = null;
   let tempDir: string | null = null;
   let outputFile: string | null = null;
+  const streamClaudePlan =
+    req.cliId === 'claude' && Boolean(req.onPlan || req.onShellCalls || req.onWebFetch || req.enableTools) && !req.strictToolFree;
+  const streamCodexPlan = req.cliId === 'codex' && Boolean(req.onPlan || req.onShellCalls || req.enableTools);
 
   if (req.cliId === 'pi') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     args.push('--no-extensions', '--no-session', '--mode', 'json');
     if (req.enableTools) {
       args.push('--tools', 'read,bash,edit,write');
-      args.push('--thinking', req.thinkingLevel ?? 'low');
+      args.push('--thinking', req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel ?? 'low');
     } else {
       args.push('--no-context-files', '--no-tools');
-      args.push('--thinking', req.thinkingLevel ?? 'off');
+      args.push('--thinking', req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel ?? 'off');
     }
     if (model) {
       const {provider, modelId} = splitProviderAndModel(model);
@@ -1889,8 +2014,38 @@ async function invokeLocalCliUnchecked(
     exe = cli.resolvedPath;
     args = [];
     if (model) args.push('--model', model);
+    if (
+      req.thinkingLevel &&
+      req.thinkingLevel !== 'off' &&
+      req.thinkingLevel !== 'minimal'
+    ) {
+      args.push('--effort', req.thinkingLevel);
+    }
+    if (req.strictToolFree) {
+      tempDir = mkdtempSync(join(tmpdir(), 'forge-agy-'));
+      cwd = tempDir;
+      args.push(
+        '--mode',
+        'plan',
+        '--sandbox',
+        '--settings',
+        JSON.stringify({
+          permissions: {deny: ['command(*)', 'write(*)', 'edit(*)']},
+        }),
+      );
+    } else {
+      if (req.enableTools) {
+        args.push(
+          '--mode',
+          'auto',
+          '--dangerously-skip-permissions',
+          '--add-dir',
+          cwd,
+        );
+      }
+      args.push('--disable-slash-commands');
+    }
     args.push(
-      '--disable-slash-commands',
       '--output-format',
       'text',
       '-p',
@@ -1901,10 +2056,11 @@ async function invokeLocalCliUnchecked(
     outputFile = join(tempDir, 'last-msg.txt');
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     args.push('exec');
+    if (streamCodexPlan) args.push('--json');
     if (model) args.push('-m', model);
     args.push(
       '-c',
-      'model_reasoning_effort="low"',
+      `model_reasoning_effort="${req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel === 'off' ? 'minimal' : req.thinkingLevel ?? 'low'}"`,
       '-c',
       'notify=[]',
       '--ephemeral',
@@ -1946,6 +2102,11 @@ async function invokeLocalCliUnchecked(
   } else if (req.cliId === 'claude') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     if (model) args.push('--model', model);
+    if (req.thinkingLevel && req.thinkingLevel !== 'off' && req.thinkingLevel !== 'minimal') {
+      args.push('--effort', req.thinkingLevel);
+    }
+    if (streamClaudePlan)
+      args.push('--output-format', 'stream-json', '--verbose');
     if (req.strictToolFree) {
       tempDir = mkdtempSync(join(tmpdir(), 'forge-claude-'));
       cwd = tempDir;
@@ -1969,6 +2130,7 @@ async function invokeLocalCliUnchecked(
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
+      signal: req.signal,
       shell:
         !cli.directNodeEntry &&
         process.platform === 'win32' &&
@@ -1978,20 +2140,79 @@ async function invokeLocalCliUnchecked(
     let stdout = '';
     let stderr = '';
     let settled = false;
+    let claudeResult = '';
+    let partial = '';
+    const shellCalls = new ShellToolCalls(req.onShellCalls);
+    const fileReceipts = new FileToolReceipts();
+    const webFetchReceipts = new WebFetchReceipts(req.onWebFetch);
+    const claudeToolOrder = new Set<string>();
+    const commentary = new ProviderCommentary(req.onCommentary);
+    const claudePlan = new ClaudePlanStream();
+    const observeLine = (line: string) => {
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (!event || typeof event !== 'object') return;
+      commentary.observe(event);
+      shellCalls.observe(event);
+      fileReceipts.observe(event);
+      if (streamClaudePlan) {
+        webFetchReceipts.observe(event);
+        if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+          for (const block of event.message.content) {
+            if (block?.type === 'tool_use' && typeof block.id === 'string') claudeToolOrder.add(block.id);
+          }
+        }
+      }
+      if (streamClaudePlan && event?.type === 'result') {
+        if (!event.is_error && typeof event.result === 'string')
+          claudeResult = event.result;
+        return;
+      }
+      if (streamClaudePlan && req.onPlan) {
+        const plan = claudePlan.observe(event);
+        if (plan) req.onPlan(plan);
+      } else if (streamCodexPlan && event?.item?.type === 'todo_list' &&
+          event.type !== 'item.failed' && !event.error && event.item.status !== 'failed') {
+        const plan = readProviderPlan(event.item.items);
+        if (plan) req.onPlan?.(plan);
+      } else if (req.cliId === 'pi' && event?.type === 'message_update') {
+        const update = event.assistantMessageEvent;
+        if (update?.type === 'text_delta' && typeof update.delta === 'string') {
+          req.onProgress?.('text', update.delta);
+        }
+      }
+    };
 
     const finish = (code: number | null, timedOut: boolean): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
 
-      let finalText = outputFile ? '' : stdout.trim();
+      if (partial) observeLine(partial);
+      let finalText = streamClaudePlan
+        ? claudeResult
+        : outputFile
+          ? ''
+          : stdout.trim();
       let usage: PiTokenUsage | null = null;
       let thinking: string | undefined;
-      let toolTraces: readonly CliToolTraceItem[] | undefined;
+      let toolTraces: readonly CliToolTraceItem[] | undefined = shellCalls.calls.size ? [...shellCalls.calls.values()].map(call=>({toolName:call.toolName,shell:call.shell,summary:call.shell.description || '',ok:call.state === 'done'})) : undefined;
 
       if (req.cliId === 'pi' && stdout.includes('"type"')) {
         const parsed = parsePiJsonlOutput(stdout);
-        finalText = parsed.text;
+        let cleaned = parsed.failure ? '' : parsed.text;
+        if (!req.enableTools && cleaned) {
+          cleaned = cleaned.replace(/<[｜|]+DSML[｜|]+[\s\S]*$/g, '').trim();
+          if (!cleaned) {
+            stderr = stderr || 'Model emitted raw DSML tool markup while tools were disabled';
+          }
+        }
+        finalText = cleaned;
+        if (parsed.failure) stderr = parsed.failure;
         usage = parsed.usage;
         thinking = parsed.thinking || undefined;
         toolTraces =
@@ -2028,10 +2249,18 @@ async function invokeLocalCliUnchecked(
           finalText = '';
         }
       }
+      if(fileReceipts.traces.size)toolTraces=[...(toolTraces??[]),...fileReceipts.traces.values()];
+      if (streamClaudePlan && (fileReceipts.traces.size || webFetchReceipts.traces.size)) {
+        const byId = new Map<string,CliToolTraceItem>([...fileReceipts.traces,...webFetchReceipts.traces]);
+        for (const [id,call] of shellCalls.calls) {
+          byId.set(id,{callId:id,toolName:call.toolName,shell:call.shell,summary:call.shell.description || '',ok:call.state === 'done'});
+        }
+        toolTraces = Array.from(claudeToolOrder, id => byId.get(id)).filter((trace): trace is CliToolTraceItem => Boolean(trace));
+      }
       captureOutput?.(stdout);
       resolvePromise({
         ...(observedModel ? {attestedModel: observedModel} : {}),
-        ok: code === 0 && !timedOut && Boolean(finalText),
+        ok: code === 0 && !timedOut && (Boolean(finalText) || Boolean(toolTraces?.some(trace=>trace.publication || trace.artifactOpen))),
         cliId: req.cliId,
         model,
         text: finalText,
@@ -2061,6 +2290,15 @@ async function invokeLocalCliUnchecked(
     });
     child.stdout.on('data', chunk => {
       stdout += String(chunk);
+      if (
+        streamClaudePlan ||
+        streamCodexPlan ||
+        ((req.onProgress || req.onShellCalls) && req.cliId === 'pi')
+      ) {
+        const lines = (partial + chunk).split('\n');
+        partial = lines.pop() ?? '';
+        for (const line of lines) observeLine(line);
+      }
     });
     child.stderr.on('data', chunk => {
       stderr += String(chunk);

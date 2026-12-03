@@ -1560,9 +1560,9 @@ export function runSchemaMigrations(db: DatabaseSync): void {
 
 export const DEFAULT_CONSTITUTION: SoulConstitution = {
   version: 1,
-  title: 'ForgeOps Enterprise Engineering Soul Constitution',
+  title: 'harnessless Enterprise Engineering Soul Constitution',
   markdown: [
-    '# ForgeOps Constitutional Mandates',
+    '# harnessless Constitutional Mandates',
     '1. **Human Attention Conservation:** Surface only actionable decisions (1 structured question at a time) or review-ready deliverables.',
     '2. **DDD Ubiquitous Language:** Strictly use canonical identifiers registered in the Bounded Context glossary; never introduce forbidden synonyms.',
     '3. **Zero Self-Grading:** Task slices complete only when deterministic Hard Gates (`exitCode === 0`) and independent QA Audits pass.',
@@ -1740,7 +1740,7 @@ export const BUILTIN_ADAPTER_MANIFESTS: readonly AgentAdapterManifest[] = [
   },
   {
     id: 'native-api',
-    label: 'ForgeOps Native API Runner',
+    label: 'harnessless Native API Runner',
     specialty: 'Zero-CLI Direct Commercial API Tool-Loop & Infra Steward',
     sovereignSoul:
       'Built-in deterministic workspace agent with path-confined file/git tools and fail-closed QA evaluation.',

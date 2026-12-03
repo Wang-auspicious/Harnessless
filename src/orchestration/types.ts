@@ -1,0 +1,226 @@
+export const ORCH_MESSAGE_TYPES = [
+  'status',
+  'dispatch',
+  'worker_done',
+  'merge_ready',
+  'escalation',
+  'handoff',
+  'decision_gate',
+  'question',
+  'heartbeat',
+] as const;
+
+export type OrchMessageType = (typeof ORCH_MESSAGE_TYPES)[number];
+
+export type OrchMessagePriority = 'normal' | 'high' | 'urgent';
+
+export type OrchTaskStatus =
+  'pending' | 'ready' | 'dispatched' | 'completed' | 'failed' | 'blocked';
+
+export type OrchDispatchStatus =
+  'pending' | 'dispatched' | 'completed' | 'failed' | 'circuit_broken';
+
+export type OrchDeliveryStatus = 'outstanding' | 'acknowledged' | 'fenced';
+
+export type OrchQuestionStatus = 'pending' | 'answered' | 'closed';
+
+export type OrchRunStatus = 'active' | 'completed' | 'failed' | 'paused';
+
+export type WorkerReportOutcome = 'succeeded' | 'failed';
+
+export type ProviderKey =
+  | 'codex'
+  | 'claude-code'
+  | 'gemini-cli'
+  | 'opencode'
+  | 'pi'
+  | 'deepseek'
+  | 'native-api';
+
+export const DEFAULT_PROMPT_CACHE_TTL_MS: Readonly<
+  Record<ProviderKey, number>
+> = {
+  'claude-code': 5 * 60 * 1000,
+  codex: 10 * 60 * 1000,
+  'gemini-cli': 60 * 60 * 1000,
+  opencode: 5 * 60 * 1000,
+  pi: 5 * 60 * 1000,
+  deepseek: 10 * 60 * 1000,
+  'native-api': 5 * 60 * 1000,
+};
+
+export type WorkerReportRejectionCode =
+  | 'unknown_task'
+  | 'unknown_dispatch'
+  | 'task_dispatch_mismatch'
+  | 'capability_invalid'
+  | 'inactive_dispatch'
+  | 'stale_dispatch';
+
+export type WorkerReportSettlement =
+  | {
+      readonly action: 'settled';
+      readonly outcome: WorkerReportOutcome;
+      readonly duplicate: boolean;
+      readonly promotedTaskIds: readonly string[];
+    }
+  | {
+      readonly action: 'rejected';
+      readonly code: WorkerReportRejectionCode;
+      readonly reason: string;
+    };
+
+export interface OrchRunRecord {
+  readonly id: string;
+  readonly sessionId: string | null;
+  readonly objective: string;
+  readonly coordinatorBotId: string;
+  readonly coordinatorHandle: string;
+  readonly consumerGeneration: number;
+  readonly status: OrchRunStatus;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface OrchTaskRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly parentTaskId: string | null;
+  readonly title: string;
+  readonly spec: string;
+  readonly status: OrchTaskStatus;
+  readonly deps: readonly string[];
+  readonly assignedProvider: ProviderKey | null;
+  readonly result: Record<string, unknown> | null;
+  readonly createdAt: string;
+  readonly completedAt: string | null;
+}
+
+export interface OrchDispatchRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly taskId: string;
+  readonly attemptNumber: number;
+  readonly providerKey: ProviderKey;
+  readonly assigneeHandle: string;
+  readonly worktreePath: string | null;
+  readonly capabilityHash: string | null;
+  readonly capabilityRevokedAt: string | null;
+  readonly status: OrchDispatchStatus;
+  readonly failureCount: number;
+  readonly lastFailure: string | null;
+  readonly dispatchedAt: string | null;
+  readonly lastHeartbeatAt: string | null;
+  readonly completedAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface OrchMessageRecord {
+  readonly sequence: number;
+  readonly id: string;
+  readonly runId: string;
+  readonly fromHandle: string;
+  readonly toHandle: string;
+  readonly type: OrchMessageType;
+  readonly priority: OrchMessagePriority;
+  readonly subject: string;
+  readonly body: string;
+  readonly threadId: string | null;
+  readonly payload: Record<string, unknown> | null;
+  readonly read: boolean;
+  readonly deliveredAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface OrchDeliveryRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly consumerGeneration: number;
+  readonly messageIds: readonly string[];
+  readonly messages: readonly OrchMessageRecord[];
+  readonly status: OrchDeliveryStatus;
+  readonly createdAt: string;
+  readonly acknowledgedAt: string | null;
+}
+
+export interface OrchQuestionRecord {
+  readonly messageId: string;
+  readonly runId: string;
+  readonly dispatchId: string;
+  readonly askerHandle: string;
+  readonly question: string;
+  readonly options: readonly string[];
+  readonly status: OrchQuestionStatus;
+  readonly answerMessageId: string | null;
+  readonly answerBody: string | null;
+  readonly answeredByGeneration: number | null;
+  readonly createdAt: string;
+  readonly answeredAt: string | null;
+  readonly closedAt: string | null;
+}
+
+export interface AppThreadTurnRecord {
+  readonly appThreadId: string;
+  readonly turnSeq: number;
+  readonly role: 'user' | 'assistant' | 'system';
+  readonly providerKey: ProviderKey | null;
+  readonly botId: string | null;
+  readonly dispatchId: string | null;
+  readonly postId: string | null;
+  readonly content: string;
+  readonly summary: string;
+  readonly createdAt: string;
+}
+
+export interface ProviderThreadBinding {
+  readonly appThreadId: string;
+  readonly providerKey: ProviderKey;
+  readonly nativeSessionId: string | null;
+  readonly resumeCursor: unknown;
+  readonly lastSyncedTurnSeq: number;
+  readonly promptCacheTtlMs: number;
+  readonly lastActiveAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ContextHandoffPlan {
+  readonly appThreadId: string;
+  readonly targetProvider: ProviderKey;
+  readonly mode: 'reuse_warm' | 'reuse_cold' | 'bootstrap';
+  readonly nativeSessionId: string | null;
+  readonly resumeCursor: unknown;
+  readonly lastSyncedTurnSeq: number;
+  readonly latestTurnSeq: number;
+  readonly cacheWarm: boolean;
+  readonly cacheRemainingMs: number;
+  readonly deltaTurns: readonly AppThreadTurnRecord[];
+  readonly promptDeltaText: string;
+}
+
+export interface BotDelegationSpan {
+  readonly providerKey: ProviderKey;
+  readonly startTurn: number;
+  readonly endTurn: number;
+  readonly agentLabel: string;
+  readonly dispatchIds: readonly string[];
+}
+
+export interface OrchDispatchOutboxPayload {
+  readonly runId: string;
+  readonly taskId: string;
+  readonly dispatchId: string;
+  readonly providerKey: ProviderKey;
+  readonly assigneeHandle: string;
+  readonly worktreePath: string | null;
+  readonly preamble: string;
+  readonly appThreadId: string | null;
+}
+
+export interface OrchRunSnapshot {
+  readonly run: OrchRunRecord;
+  readonly tasks: readonly OrchTaskRecord[];
+  readonly dispatches: readonly OrchDispatchRecord[];
+  readonly pendingQuestions: readonly OrchQuestionRecord[];
+  readonly unreadMessageCount: number;
+  readonly delegationSpans: readonly BotDelegationSpan[];
+}

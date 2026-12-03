@@ -2,12 +2,58 @@ import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename} from 'node:path';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
 import {listChiefThreads} from '../engines/chief-thread-tools.ts';
+import {resolveBotBridgeForHost} from '../engines/bot-bridge.ts';
 import {botDocumentName, type BotSettings} from '../engines/bot-workspace.ts';
 import {discoverLocalClisAsync} from '../engines/local-cli-discovery.ts';
+import {
+  BOT_ITEMS_STALE_OPTIONS,
+  BOT_PERMISSION_MODES,
+  normalizeBotAvatarColor,
+  normalizeBotAvatarOutfit,
+  parseBotAvatar,
+  type BotItemAsk,
+  type BotItemLinkKind,
+  type BotItemPriority,
+  type BotItemStatus,
+  type BotItemsStaleSetting,
+  type BotPermissionMode,
+  type BotScheduleConfig,
+} from '../shared/bot-system.ts';
+import {BOT_TEMPLATE_SKILLS} from '../shared/bot-templates.ts';
 import type {BotControlView, BotThreadView} from '../shared/bot-workspace.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {asRecord, reqString} from '../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
+
+function optionalSchedule(raw: unknown): BotScheduleConfig | undefined {
+  if (raw === undefined) return undefined;
+  const obj = asRecord(raw, 'schedule');
+  const every =
+    typeof obj.everyMinutes === 'number' && Number.isFinite(obj.everyMinutes)
+      ? Math.max(1, Math.min(10080, Math.round(obj.everyMinutes)))
+      : 60;
+  return {
+    enabled: Boolean(obj.enabled),
+    everyMinutes: every,
+    cronLabel:
+      typeof obj.cronLabel === 'string'
+        ? obj.cronLabel.slice(0, 64)
+        : undefined,
+    lastRunAt: typeof obj.lastRunAt === 'string' ? obj.lastRunAt : null,
+    nextRunAt: typeof obj.nextRunAt === 'string' ? obj.nextRunAt : null,
+    lastStatus:
+      obj.lastStatus === 'ok' ||
+      obj.lastStatus === 'idle' ||
+      obj.lastStatus === 'paused' ||
+      obj.lastStatus === 'error'
+        ? obj.lastStatus
+        : undefined,
+    lastSummary:
+      typeof obj.lastSummary === 'string'
+        ? obj.lastSummary.slice(0, 240)
+        : null,
+  };
+}
 
 async function settings(
   body: Record<string, unknown>,
@@ -74,13 +120,126 @@ async function settings(
       throw new ForgeError('VALIDATION_ERROR', 'Invalid bot status');
     values.status = body.status;
   }
+  if (body.avatar !== undefined) {
+    if (body.avatar === null) {
+      values.avatar = null;
+    } else if (typeof body.avatar === 'string' && parseBotAvatar(body.avatar)) {
+      values.avatar = body.avatar.trim();
+    } else {
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid bot avatar format');
+    }
+  }
+  if (body.avatarColor !== undefined) {
+    if (body.avatarColor === null) {
+      values.avatarColor = null;
+    } else {
+      const color = normalizeBotAvatarColor(body.avatarColor);
+      if (!color)
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Invalid avatar background color',
+        );
+      values.avatarColor = color;
+    }
+  }
+  if (body.avatarOutfit !== undefined) {
+    if (body.avatarOutfit === null || body.avatarOutfit === '') {
+      values.avatarOutfit = null;
+    } else {
+      const outfit = normalizeBotAvatarOutfit(body.avatarOutfit);
+      if (!outfit)
+        throw new ForgeError('VALIDATION_ERROR', 'Invalid bot avatar outfit');
+      values.avatarOutfit = outfit;
+    }
+  }
+  for (const field of ['purpose', 'watches', 'does', 'reports'] as const) {
+    if (body[field] !== undefined) {
+      if (typeof body[field] !== 'string')
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          `Expected string for ${field}`,
+        );
+      values[field] = body[field].slice(0, 600);
+    }
+  }
+  if (body.permissionMode !== undefined) {
+    if (
+      typeof body.permissionMode !== 'string' ||
+      !BOT_PERMISSION_MODES.includes(body.permissionMode as BotPermissionMode)
+    ) {
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid permission mode');
+    }
+    values.permissionMode = body.permissionMode as BotPermissionMode;
+  }
+  if (body.lookAround !== undefined) {
+    values.lookAround = optionalSchedule(body.lookAround);
+  }
+  if (body.tidyUp !== undefined) {
+    values.tidyUp = optionalSchedule(body.tidyUp);
+  }
+  if (body.itemsStaleDays !== undefined) {
+    if (
+      !BOT_ITEMS_STALE_OPTIONS.includes(
+        body.itemsStaleDays as BotItemsStaleSetting,
+      )
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid itemsStaleDays setting',
+      );
+    }
+    values.itemsStaleDays = body.itemsStaleDays as BotItemsStaleSetting;
+  }
+  if (body.skillIds !== undefined) {
+    if (
+      !Array.isArray(body.skillIds) ||
+      !body.skillIds.every(s => typeof s === 'string')
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Expected skillIds string array',
+      );
+    }
+    values.skillIds = body.skillIds
+      .map(s => s.trim())
+      .filter(Boolean)
+      .slice(0, 32);
+  }
+  if (body.whoCanAsk !== undefined) {
+    if (body.whoCanAsk !== 'only_you' && body.whoCanAsk !== 'team_and_bots') {
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid whoCanAsk policy');
+    }
+    values.whoCanAsk = body.whoCanAsk;
+  }
+  if (body.notifications !== undefined) {
+    const n = asRecord(body.notifications, 'notifications');
+    values.notifications = {
+      needsYou: Boolean(n.needsYou),
+      completed: Boolean(n.completed),
+      stale: Boolean(n.stale),
+    };
+  }
   return values;
 }
 
-function control(master: MasterAgentEngine, botId: string): BotControlView {
+function control(
+  master: MasterAgentEngine,
+  botId: string,
+): BotControlView & {
+  bridgeCounts: Record<
+    string,
+    {
+      readonly items: number;
+      readonly needsYou: number;
+      readonly activeWork: number;
+    }
+  >;
+} {
   const bots = master.botWorkspaces.list();
   master.botWorkspaces.get(botId);
   const store = master.getStore();
+  const bridge = resolveBotBridgeForHost(store.db, master.botWorkspaces);
+  const countsMap = bridge.countsByBot();
   const sessions = master
     .listSessions()
     .filter(s => s.sessionKind === 'workspace');
@@ -163,14 +322,25 @@ function control(master: MasterAgentEngine, botId: string): BotControlView {
   }
   const visible = (id: string) =>
     rows.filter(r => id === 'chief-supervisor' || r.owners.includes(id));
+  const bridgeCounts: Record<
+    string,
+    {items: number; needsYou: number; activeWork: number}
+  > = {};
+  for (const [k, v] of countsMap.entries()) {
+    bridgeCounts[k] = v;
+  }
   return {
     bots: bots.map(m => ({
       ...m,
       skills: master.botWorkspaces.listSkills(m.id).length,
-      activeThreads: visible(m.id).length,
+      activeThreads: Math.max(
+        visible(m.id).length,
+        countsMap.get(m.id)?.activeWork ?? 0,
+      ),
     })),
     heartbeat: master.chiefHeartbeat.status(),
     threads: visible(botId).map(({owners: _, ...r}) => r),
+    bridgeCounts,
   };
 }
 
@@ -188,25 +358,41 @@ export async function handleBotWorkspaceRoute(
     .map(decodeURIComponent);
   const [id, action, file, verb] = sub;
   const store = master.botWorkspaces;
+  const hostStore = master.getStore();
+  const bridge = resolveBotBridgeForHost(hostStore.db, store);
   const send = (data: unknown, status = 200) => {
     h.sendJson(res, status, data);
     return true;
   };
   const body = async () => asRecord(await h.readJsonBody(req));
-  if (id === 'templates' && sub.length === 1 && req.method === 'GET')
-    return send({templates: store.templates()});
-  if (!id && req.method === 'GET') return send({bots: store.list()});
+
+  if (
+    (id === 'templates' || id === 'catalog') &&
+    sub.length === 1 &&
+    req.method === 'GET'
+  ) {
+    return send({
+      templates: store.templates(),
+      fullTemplates: store.fullTemplates(),
+      skills: BOT_TEMPLATE_SKILLS,
+    });
+  }
+  if (!id && req.method === 'GET') {
+    const counts = bridge.countsByBot();
+    const bridgeCounts: Record<
+      string,
+      {items: number; needsYou: number; activeWork: number}
+    > = {};
+    for (const [k, v] of counts.entries()) bridgeCounts[k] = v;
+    return send({bots: store.list(), bridgeCounts});
+  }
   if (!id && req.method === 'POST') {
     const b = await body();
-    return send(
-      {
-        bot: store.create(
-          reqString(b, 'templateId', 64),
-          await settings(b, true),
-        ),
-      },
-      201,
+    const bot = store.create(
+      reqString(b, 'templateId', 64),
+      await settings(b, true),
     );
+    return send({bot}, 201);
   }
   if (id === 'state' && sub.length === 1 && req.method === 'GET')
     return send(
@@ -227,7 +413,11 @@ export async function handleBotWorkspaceRoute(
   }
   if (id && !action) {
     if (req.method === 'GET')
-      return send({bot: store.get(id), skills: store.listSkills(id)});
+      return send({
+        bot: store.get(id),
+        skills: store.listSkills(id),
+        availableSkills: BOT_TEMPLATE_SKILLS,
+      });
     if (req.method === 'PATCH')
       return send({bot: store.update(id, await settings(await body(), false))});
     if (req.method === 'DELETE') {
@@ -237,6 +427,11 @@ export async function handleBotWorkspaceRoute(
   }
   if (id && action === 'search' && sub.length === 2 && req.method === 'GET')
     return send({results: store.search(id, url.searchParams.get('q') ?? '')});
+  if (id && action === 'look-now' && sub.length === 2 && req.method === 'POST')
+    return send({bot: store.runLookNow(id)});
+  if (id && action === 'tidy-now' && sub.length === 2 && req.method === 'POST')
+    return send({bot: store.runTidyNow(id)});
+
   if (id && action === 'documents' && file && sub.length <= 4) {
     const name = botDocumentName(file);
     if (req.method === 'GET' && !verb) return send(store.document(id, name));
@@ -267,5 +462,400 @@ export async function handleBotWorkspaceRoute(
       );
     }
   }
+
+  // Avatar APIs
+  if (id && action === 'avatar' && sub.length === 2) {
+    const bot = store.get(id);
+    if (req.method === 'GET') {
+      const uploaded = store.readAvatarPng(id);
+      return send({
+        avatar: bot.avatar ?? null,
+        avatarColor: bot.avatarColor ?? null,
+        avatarOutfit: bot.avatarOutfit ?? null,
+        avatarRevision: bot.avatarRevision ?? 0,
+        avatarRevisionEpoch: bot.avatarRevisionEpoch ?? null,
+        hasUpload: Boolean(uploaded),
+        dataUrl: uploaded?.dataUrl ?? null,
+      });
+    }
+    if (req.method === 'POST') {
+      const b = await body();
+      const act = typeof b.action === 'string' ? b.action : 'update';
+      if (act === 'upload') {
+        const pngBase64 = reqString(b, 'pngBase64', 4 * 1024 * 1024);
+        const updated = store.saveAvatarPng(id, pngBase64, {
+          expectedRevision:
+            typeof b.expectedRevision === 'number'
+              ? b.expectedRevision
+              : undefined,
+          expectedEpoch:
+            typeof b.expectedEpoch === 'string' ? b.expectedEpoch : undefined,
+          avatarColor:
+            typeof b.avatarColor === 'string' ? b.avatarColor : undefined,
+        });
+        const uploaded = store.readAvatarPng(id);
+        return send({bot: updated, dataUrl: uploaded?.dataUrl ?? null});
+      }
+      if (act === 'revert') {
+        const updated = store.revertAvatar(id);
+        const uploaded = store.readAvatarPng(id);
+        return send({bot: updated, dataUrl: uploaded?.dataUrl ?? null});
+      }
+      if (act === 'clear') {
+        return send({bot: store.clearUploadedAvatar(id), dataUrl: null});
+      }
+      const patch = await settings(b, false);
+      return send({bot: store.update(id, patch)});
+    }
+  }
+
+  // Activity & Bridge APIs
+  if (id && action === 'activity' && sub.length === 2 && req.method === 'GET') {
+    return send(
+      bridge.buildBotActivitySnapshot({
+        bots: store,
+        botId: id,
+        hostStore,
+        pendingProposal: store.pendingSoulProposal(id),
+      }),
+    );
+  }
+
+  if (id && action === 'runtime-context' && sub.length === 2) {
+    if (req.method === 'GET') {
+      return send(store.assembleRuntimeContext(id));
+    }
+    if (req.method === 'POST') {
+      const b = await body();
+      return send(
+        store.assembleRuntimeContext(id, {
+          threadId: typeof b.threadId === 'string' ? b.threadId : undefined,
+          threadTitle:
+            typeof b.threadTitle === 'string' ? b.threadTitle : undefined,
+          itemUid: typeof b.itemUid === 'string' ? b.itemUid : undefined,
+          extraGoal: typeof b.extraGoal === 'string' ? b.extraGoal : undefined,
+        }),
+      );
+    }
+  }
+
+  // SOUL proposals
+  if (id && action === 'soul') {
+    if (file === 'proposals' && req.method === 'GET') {
+      return send({proposals: store.listSoulProposals(id)});
+    }
+    if (file === 'propose' && req.method === 'POST') {
+      const b = await body();
+      const proposal = store.proposeSoulRevision(
+        id,
+        reqString(b, 'proposedContent', 256 * 1024),
+        typeof b.rationale === 'string' ? b.rationale : '',
+        b.proposer === 'chief' || b.proposer === 'user' ? b.proposer : 'bot',
+      );
+      return send({proposal}, 201);
+    }
+    if (file === 'resolve' && req.method === 'POST') {
+      const b = await body();
+      const propAction = b.action === 'reject' ? 'reject' : 'approve';
+      return send(
+        store.resolveSoulProposal(
+          id,
+          reqString(b, 'proposalId', 100),
+          propAction,
+          typeof b.resolvedBy === 'string' ? b.resolvedBy : 'user',
+          Boolean(b.force),
+        ),
+      );
+    }
+  }
+
+  // Structured Memory APIs
+  if (id && action === 'memory' && sub.length === 2) {
+    if (req.method === 'GET') {
+      return send(store.getMemoryState(id));
+    }
+    if (req.method === 'POST') {
+      const b = await body();
+      if (b.action === 'add_fact') {
+        return send(
+          store.addMemoryFact(
+            id,
+            reqString(b, 'text', 2000),
+            typeof b.expectedRevision === 'string'
+              ? b.expectedRevision
+              : undefined,
+          ),
+        );
+      }
+      if (b.action === 'forget_fact') {
+        if (typeof b.lineNumber !== 'number') {
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            'Expected numeric lineNumber',
+          );
+        }
+        return send(
+          store.forgetMemoryFact(
+            id,
+            b.lineNumber,
+            typeof b.reason === 'string' ? b.reason : undefined,
+          ),
+        );
+      }
+      if (b.action === 'save_topic') {
+        return send(
+          store.saveMemoryTopic(
+            id,
+            reqString(b, 'fileName', 100),
+            reqString(b, 'content', 256 * 1024),
+          ),
+        );
+      }
+      throw new ForgeError('VALIDATION_ERROR', 'Unknown memory action');
+    }
+  }
+
+  // Skills management
+  if (id && action === 'skills') {
+    if (!file && req.method === 'GET') {
+      const installed = store.listSkills(id);
+      return send({
+        skills: installed,
+        details: installed.map(name => ({
+          id: name,
+          content: store.readSkill(id, name) ?? '',
+        })),
+        catalog: BOT_TEMPLATE_SKILLS,
+      });
+    }
+    if (file && req.method === 'PUT') {
+      const b = await body();
+      const preset = BOT_TEMPLATE_SKILLS.find(s => s.id === file);
+      const content =
+        typeof b.content === 'string' && b.content.trim()
+          ? b.content
+          : (preset?.content ?? `# SKILL: ${file}\n`);
+      const name = store.writeSkill(id, file, content);
+      return send({skill: name, skills: store.listSkills(id)});
+    }
+    if (file && req.method === 'DELETE') {
+      store.removeSkill(id, file);
+      return send({removed: file, skills: store.listSkills(id)});
+    }
+  }
+
+  // Deliverables / Items APIs
+  if (id && action === 'items') {
+    store.get(id);
+    if (!file && req.method === 'GET') {
+      const st = url.searchParams.get('status') as
+        BotItemStatus | 'active' | 'all' | null;
+      return send({items: bridge.listItems(id, st ?? 'all')});
+    }
+    if (!file && req.method === 'POST') {
+      const b = await body();
+      const askRaw =
+        b.ask && typeof b.ask === 'object' && !Array.isArray(b.ask)
+          ? (b.ask as Record<string, unknown>)
+          : null;
+      const ask: BotItemAsk | null =
+        askRaw && typeof askRaw.question === 'string'
+          ? {
+              question: askRaw.question,
+              options: Array.isArray(askRaw.options)
+                ? askRaw.options.filter(
+                    (o): o is string => typeof o === 'string',
+                  )
+                : undefined,
+              recommended:
+                typeof askRaw.recommended === 'string'
+                  ? askRaw.recommended
+                  : undefined,
+            }
+          : null;
+      const soulDoc = store.document(id, 'SOUL.md');
+      const item = bridge.createItem({
+        botId: id,
+        title: reqString(b, 'title', 200),
+        description: typeof b.description === 'string' ? b.description : '',
+        doneMeans: typeof b.doneMeans === 'string' ? b.doneMeans : '',
+        status:
+          typeof b.status === 'string'
+            ? (b.status as BotItemStatus)
+            : 'planned',
+        priority:
+          typeof b.priority === 'string'
+            ? (b.priority as BotItemPriority)
+            : 'medium',
+        ask,
+        tags: Array.isArray(b.tags)
+          ? b.tags.filter((t): t is string => typeof t === 'string')
+          : [],
+        createdBy: typeof b.createdBy === 'string' ? b.createdBy : 'user',
+        soulRevision: soulDoc.revision,
+      });
+      return send({item}, 201);
+    }
+    if (file && !verb && req.method === 'GET') {
+      return send(bridge.getItem(id, file));
+    }
+    if (file && verb === 'status' && req.method === 'POST') {
+      const b = await body();
+      const askRaw =
+        b.ask && typeof b.ask === 'object' && !Array.isArray(b.ask)
+          ? (b.ask as Record<string, unknown>)
+          : null;
+      const ask: BotItemAsk | null | undefined =
+        b.ask === null
+          ? null
+          : askRaw && typeof askRaw.question === 'string'
+            ? {
+                question: askRaw.question,
+                options: Array.isArray(askRaw.options)
+                  ? askRaw.options.filter(
+                      (o): o is string => typeof o === 'string',
+                    )
+                  : undefined,
+                recommended:
+                  typeof askRaw.recommended === 'string'
+                    ? askRaw.recommended
+                    : undefined,
+              }
+            : undefined;
+      return send({
+        item: bridge.setItemStatus({
+          botId: id,
+          uid: file,
+          status: reqString(b, 'status', 32) as BotItemStatus,
+          note: typeof b.note === 'string' ? b.note : undefined,
+          ask,
+          actorKind:
+            b.actorKind === 'bot' || b.actorKind === 'chief'
+              ? b.actorKind
+              : 'user',
+          actorId: typeof b.actorId === 'string' ? b.actorId : 'user',
+          actorName: typeof b.actorName === 'string' ? b.actorName : 'User',
+        }),
+      });
+    }
+    if (file && verb === 'comment' && req.method === 'POST') {
+      const b = await body();
+      return send(
+        bridge.commentItem({
+          botId: id,
+          uid: file,
+          body: reqString(b, 'body', 8000),
+          actorKind: b.actorKind === 'bot' ? 'bot' : 'user',
+          actorId: typeof b.actorId === 'string' ? b.actorId : 'user',
+          actorName: typeof b.actorName === 'string' ? b.actorName : 'User',
+        }),
+      );
+    }
+    if (file && verb === 'answer' && req.method === 'POST') {
+      const b = await body();
+      return send({
+        item: bridge.answerItemQuestion({
+          botId: id,
+          uid: file,
+          answerText: reqString(b, 'answerText', 4000),
+          nextStatus:
+            typeof b.nextStatus === 'string'
+              ? (b.nextStatus as BotItemStatus)
+              : 'working',
+          actorName: typeof b.actorName === 'string' ? b.actorName : 'User',
+        }),
+      });
+    }
+    if (file && verb === 'snooze' && req.method === 'POST') {
+      const b = await body();
+      return send({
+        item: bridge.snoozeItem({
+          botId: id,
+          uid: file,
+          until: typeof b.until === 'string' && b.until ? b.until : null,
+        }),
+      });
+    }
+    if (file && verb === 'link' && req.method === 'POST') {
+      const b = await body();
+      return send({
+        item: bridge.linkItem({
+          botId: id,
+          uid: file,
+          kind: reqString(b, 'kind', 32) as BotItemLinkKind,
+          refId: reqString(b, 'refId', 200),
+          title: reqString(b, 'title', 200),
+          href: typeof b.href === 'string' ? b.href : undefined,
+        }),
+      });
+    }
+  }
+
+  // Handover workspace/thread to this bot
+  if (
+    id &&
+    action === 'handover' &&
+    sub.length === 2 &&
+    req.method === 'POST'
+  ) {
+    const b = await body();
+    const resData = await bridge.handOverWork({
+      bots: store,
+      targetBotId: id,
+      source: (typeof b.source === 'string' ? b.source : 'session') as
+        'chief_thread' | 'swarm_thread' | 'session' | 'automation' | 'wait',
+      externalId: reqString(b, 'externalId', 200),
+      title: typeof b.title === 'string' ? b.title : 'Workspace Handover',
+      repoId: typeof b.repoId === 'string' ? b.repoId : undefined,
+      sessionId: typeof b.sessionId === 'string' ? b.sessionId : undefined,
+      branch: typeof b.branch === 'string' ? b.branch : undefined,
+      worktreePath:
+        typeof b.worktreePath === 'string' ? b.worktreePath : undefined,
+      goal: typeof b.goal === 'string' ? b.goal : undefined,
+      itemUid: typeof b.itemUid === 'string' ? b.itemUid : undefined,
+      hostStore,
+    });
+    return send(resData);
+  }
+
+  // Dispatch new tracked thread from this bot bound to active SOUL.md revision
+  if (
+    id &&
+    action === 'dispatch' &&
+    sub.length === 2 &&
+    req.method === 'POST'
+  ) {
+    const b = await body();
+    const dispatched = bridge.dispatchThreadFromBot({
+      bots: store,
+      botId: id,
+      title: reqString(b, 'title', 200),
+      goal: reqString(b, 'goal', 4000),
+      repoId: typeof b.repoId === 'string' ? b.repoId : undefined,
+      sessionId: typeof b.sessionId === 'string' ? b.sessionId : undefined,
+      itemUid: typeof b.itemUid === 'string' ? b.itemUid : undefined,
+      threadKind:
+        b.threadKind === 'conversation' ||
+        b.threadKind === 'research' ||
+        b.threadKind === 'engineering'
+          ? b.threadKind
+          : 'bot_task',
+      hostStore,
+    });
+    return send(dispatched, 201);
+  }
+
+  // Suggestions dismiss
+  if (
+    id &&
+    action === 'suggestions' &&
+    file &&
+    verb === 'dismiss' &&
+    req.method === 'POST'
+  ) {
+    bridge.dismissSuggestion(id, file);
+    return send({dismissed: file});
+  }
+
   throw new ForgeError('NOT_FOUND', 'Unknown bot workspace route', 404);
 }

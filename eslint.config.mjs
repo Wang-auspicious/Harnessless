@@ -4,7 +4,7 @@ export default [
   {
     ignores: [
       '.isolated/**',
-      '.forgeops/**',
+      '.harnessless/**',
       'build/**',
       'dist/**',
       'dist-renderer/**',

@@ -1,0 +1,193 @@
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-block-start: 4px;
+  opacity: 0;
+  color: var(--ws-ink-muted, var(--mp-text-muted));
+  transition: opacity 60ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.history-actions[data-align='user'] {
+  justify-content: flex-end;
+}
+article:hover > .history-actions {
+  opacity: 1;
+  transition-duration: 120ms;
+  transition-delay: 100ms;
+}
+
+.history-actions:has(:focus-visible),
+.history-actions:has(dialog[open]) {
+  opacity: 1;
+  transition-duration: 0s;
+  transition-delay: 0s;
+}
+.history-action-time,
+.history-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  color: inherit;
+}
+.history-action-time {
+  font-size: 12px;
+  gap: 4px;
+  padding-inline: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.history-action {
+  width: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+}
+.history-action:hover {
+  color: var(--ws-ink, var(--mp-text));
+  background: var(--ws-surface-hover, var(--mp-hover));
+}
+.history-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.history-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(420px, calc(100vw - 32px));
+  color: var(--ws-ink, var(--mp-text));
+  background: var(--mp-panel, Canvas);
+  border: 1px solid var(--ws-border, var(--mp-border));
+  border-radius: 14px;
+  box-shadow: 0 16px 60px #0003;
+  text-align: start;
+}
+.history-dialog::backdrop {
+  background: #0005;
+}
+.history-dialog-content {
+  padding: 20px;
+}
+.history-dialog-content h2 {
+  font-size: 17px;
+  margin: 0 0 12px;
+}
+.history-dialog-content p {
+  font-size: 14px;
+  line-height: 1.5;
+}
+.history-dialog-content blockquote {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid currentColor;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.history-dialog-content footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.history-dialog-content footer button {
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.history-confirm {
+  color: var(--mp-panel, Canvas);
+  background: var(--ws-ink, var(--mp-text));
+}
+@media (hover: none) {
+  .history-actions {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  article:hover > .history-actions,
+  .history-actions {
+    transition-delay: 0s;
+    transition-duration: 0s;
+  }
+}
+
+.history-tip {
+  position: relative;
+  display: inline-flex;
+}
+.history-tip-popup {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(240px, 60vw);
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #252523;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: start;
+  pointer-events: none;
+  visibility: hidden;
+  transition: visibility 0s linear 200ms;
+}
+.history-actions[data-align='assistant']
+  .history-tip:first-child
+  .history-tip-popup {
+  left: 0;
+  transform: none;
+}
+.history-actions[data-align='user']
+  .history-tip:last-of-type
+  .history-tip-popup {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+.history-tip-popup small {
+  display: block;
+  margin-top: 3px;
+  font-size: inherit;
+  font-weight: 400;
+}
+.history-tip:hover .history-tip-popup,
+.history-tip:has(:focus-visible) .history-tip-popup {
+  visibility: visible;
+  transition-delay: 300ms;
+}
+.history-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.history-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-block: 8px;
+  color: var(--ws-ink-muted, var(--mp-text-muted));
+  font-size: 12px;
+}
+.history-marker button {
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

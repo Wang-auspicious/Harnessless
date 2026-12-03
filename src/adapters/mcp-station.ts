@@ -1,7 +1,7 @@
 /**
  * Scoped `forge_station` Loopback HTTP MCP Server (`127.0.0.1:0/mcp`).
  * Authenticates per-attempt bearer tokens and exposes the 7 governed
- * ForgeOps contract, artifact, memory, human-escalation, amendment, and
+ * harnessless contract, artifact, memory, human-escalation, amendment, and
  * epistemic submission tools over JSON-RPC 2.0.
  */
 
@@ -140,7 +140,7 @@ const MCP_TOOL_DEFINITIONS = [
   {
     name: 'forge_report_progress',
     description:
-      'Report structured milestone progress back to the ForgeOps execution engine.',
+      'Report structured milestone progress back to the harnessless execution engine.',
     inputSchema: {
       type: 'object',
       properties: {

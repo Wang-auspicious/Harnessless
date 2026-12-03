@@ -213,12 +213,12 @@ export async function certifyScopedCandidate(input: {
             if (probe && ok) {
               const line = result.stdout
                 .split(/\r?\n/)
-                .filter(s => s.startsWith('FORGEOPS_GATE '))
+                .filter(s => s.startsWith('HARNESSLESS_GATE '))
                 .at(-1);
               let record: Record<string, unknown> | undefined;
               try {
                 if (line)
-                  record = JSON.parse(line.slice('FORGEOPS_GATE '.length));
+                  record = JSON.parse(line.slice('HARNESSLESS_GATE '.length));
               } catch {
                 // 探针会把缺失或无法解析的配置记录为未验证。
               }
@@ -376,8 +376,8 @@ export async function certifyScopedCandidate(input: {
                     args: ['run', script],
                     cwd: baseline,
                     extraEnv: {
-                      FORGEOPS_CANDIDATE_ROOT: cwd,
-                      FORGEOPS_CANDIDATE_SHA: identity.commitSha,
+                      HARNESSLESS_CANDIDATE_ROOT: cwd,
+                      HARNESSLESS_CANDIDATE_SHA: identity.commitSha,
                     },
                     blockedCommandPatterns: blockedCmds,
                     timeoutMs: 180000,

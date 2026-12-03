@@ -1,4 +1,7 @@
 import {scopesOverlap} from '../core/glob-scope.ts';
+import {planAttachment} from './conversation-plan.ts';
+import {shellAttachment, type ShellCall} from './shell-tool-trace.ts';
+import {webFetchAttachment, type WebFetchCall} from './web-fetch-receipts.ts';
 /**
  * Modified AG2 Actor-Swarm Runtime (TypeScript-native):
  * - Parallel multi-thread fan-out orchestrated by a single PM Lead
@@ -27,10 +30,14 @@ import type {
   TaskMilestoneItem,
   TaskPhaseId,
 } from '../shared/swarm-types.ts';
+import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import type {
   KernelId,
+  ConversationPlanItem,
   NativeRuntimeBridge,
   PostAttachment,
+  UnifiedThreadProjection,
+  UnifiedThreadStatus,
   V4SseEvent,
 } from '../shared/v4-types.ts';
 import type {ForgeStore} from '../store/database.ts';
@@ -56,6 +63,9 @@ interface BotThreadExecution {
     thread: SwarmThreadRecord,
     goal: string,
     spec: DispatchSwarmThreadInput,
+    onPlan: (items: readonly ConversationPlanItem[]) => void,
+    onShellCalls: (calls: readonly ShellCall[]) => void,
+    onWebFetch: (call: WebFetchCall) => void,
   ): Promise<BotThreadResult>;
 }
 
@@ -155,6 +165,71 @@ export class SwarmRuntime {
         post: latest,
       });
     }
+  }
+
+  private emitThreadUpdate(thread: SwarmThreadRecord): void {
+    const sess = this.store.v4.getSession(thread.sessionId);
+    const repo = sess?.repoId ? this.store.getRepository(sess.repoId) : null;
+    const botId =
+      thread.activeAgentId || thread.subagents[0] || 'agent-coordinator';
+    const agent = this.gateway
+      .listAgents()
+      .find(a => a.id === botId || a.handle === botId);
+    const status: UnifiedThreadStatus =
+      thread.status === 'awaiting_human'
+        ? 'awaiting_human'
+        : thread.status === 'failed'
+          ? 'failed'
+          : thread.status === 'done'
+            ? 'done'
+            : thread.status === 'queued'
+              ? 'queued'
+              : 'running';
+    const projected: UnifiedThreadProjection = {
+      threadId: thread.threadId,
+      source: 'swarm',
+      threadKind: thread.fileScope.length > 0 ? 'engineering' : 'bot_task',
+      sessionId: thread.sessionId,
+      sourceSessionId: thread.sessionId,
+      sourcePostId: thread.sourcePostId ?? thread.rootPostId,
+      rootPostId: thread.rootPostId,
+      repoId: sess?.repoId ?? '',
+      repoLabel:
+        repo?.name ||
+        (thread.sessionId === BOT_INBOX_SESSION_ID
+          ? 'Harnessless Bot'
+          : sess?.title || ''),
+      botId,
+      botName: agent?.displayName ?? botId,
+      vendorBrand: agent?.harnessId ?? agent?.avatarKey ?? 'master',
+      modelLabel: agent?.modelId || agent?.harnessId || 'gateway',
+      title: thread.title,
+      goal: thread.summary,
+      mode: thread.phaseId,
+      priority: 'medium',
+      status,
+      activeTool: status === 'running' ? thread.phaseId : null,
+      activeOperation: status === 'running' ? thread.phaseId : null,
+      lastSummary: thread.summary,
+      error: status === 'failed' ? thread.summary : null,
+      branch: null,
+      worktreePath: sess?.workspacePath ?? null,
+      terminalId: null,
+      parentThreadId: null,
+      colorToken: thread.colorToken,
+      eventCount: 1,
+      unread:
+        status === 'done' || status === 'failed' || status === 'awaiting_human',
+      isStalled: false,
+      heartbeatAt: thread.updatedAt,
+      updatedAt: thread.updatedAt,
+      createdAt: thread.createdAt,
+    };
+    this.publish({
+      type: 'v4.thread.updated',
+      sessionId: thread.sessionId,
+      thread: projected,
+    });
   }
 
   private mapAgentToKernel(agentId: string): KernelId {
@@ -689,6 +764,66 @@ export class SwarmRuntime {
       .run(content, JSON.stringify(attachments), nowIso(), postId);
   }
 
+  /** Keep the current snapshot in one existing reply across SSE and replay. */
+  private threadPlanUpdates(thread: SwarmThreadRecord, channelId: string) {
+    const planId = 'plan-' + randomUUID();
+    const postId = 'post-' + planId;
+    let published = false;
+    return (items: readonly ConversationPlanItem[]) => {
+      if (!published && items.length === 0) return;
+      published = true;
+      const attachment = planAttachment(planId, items);
+      const post = this.collab.postAgentNotice(thread.sessionId, {
+        id: postId, channelId, parentPostId: thread.rootPostId,
+        authorId: thread.activeAgentId, content: '', attachments: [attachment],
+      });
+      this.publish({
+        type: 'v4.thread.event', sessionId: thread.sessionId,
+        event: {
+          id: postId + ':' + planId, threadId: thread.threadId,
+          kind: 'plan-updated', summary: attachment.title, data: {items, postId, planId},
+          createdAt: post.updatedAt,
+        },
+      });
+    };
+  }
+
+  private threadShellUpdates(thread: SwarmThreadRecord, channelId: string) {
+    const postId = 'post-shell-' + randomUUID();
+    let previous = new Map<string, ShellCall>();
+    return (calls: readonly ShellCall[]) => {
+      if (!calls.length && !previous.size) return;
+      const post = this.collab.postAgentNotice(thread.sessionId, {
+        id:postId, channelId, parentPostId:thread.rootPostId, authorId:thread.activeAgentId,
+        content:'', attachments:[shellAttachment(postId,calls)],
+      });
+      for (const call of calls) {
+        if (previous.get(call.id) === call) continue;
+        this.publish({type:'v4.thread.event',sessionId:thread.sessionId,event:{
+          id:postId+':'+call.id,threadId:thread.threadId,kind:'tool-call',
+          summary:call.toolName,data:{toolName:call.toolName,shell:call.shell,status:call.state},createdAt:post.updatedAt,
+        }});
+      }
+      previous = new Map(calls.map(call=>[call.id,call]));
+    };
+  }
+
+  private threadWebFetch(thread: SwarmThreadRecord, channelId: string) {
+    const turnId=randomUUID();
+    return (call:WebFetchCall) => {
+      const postId='post-fetch-'+turnId+'-'+call.id;
+      const post=this.collab.postAgentNotice(thread.sessionId, {
+        id:postId,channelId,parentPostId:thread.rootPostId,authorId:thread.activeAgentId,
+        content:'',attachments:[webFetchAttachment(call)],
+      });
+      this.publish({type:'v4.thread.event',sessionId:thread.sessionId,event:{
+        id:postId+':'+call.id,threadId:thread.threadId,kind:'tool-call',
+        summary:'WebFetch',data:{callId:call.id,toolName:'WebFetch',webFetch:call.input,
+          output:call.output,status:call.status},createdAt:post.updatedAt,
+      }});
+    };
+  }
+
   private updateThreadRecord(
     threadId: string,
     patch: Partial<{
@@ -732,7 +867,7 @@ export class SwarmRuntime {
         now,
         threadId,
       );
-    return {
+    const updated: SwarmThreadRecord = {
       ...current,
       status: nextStatus,
       activeAgentId: nextAgent,
@@ -741,6 +876,8 @@ export class SwarmRuntime {
       summary: nextSummary,
       updatedAt: now,
     };
+    this.emitThreadUpdate(updated);
+    return updated;
   }
 
   /**
@@ -910,6 +1047,7 @@ export class SwarmRuntime {
       }
 
       const thread = this.getThread(threadId)!;
+      this.emitThreadUpdate(thread);
       created.push({thread, spec});
     }
 
@@ -967,7 +1105,7 @@ export class SwarmRuntime {
     };
     let result: BotThreadResult;
     try {
-      result = await execution.run(thread, spec.goal, spec);
+      result = await execution.run(thread, spec.goal, spec, this.threadPlanUpdates(thread, channelId), this.threadShellUpdates(thread, channelId), this.threadWebFetch(thread, channelId));
     } catch {
       result = {
         status: 'failed',
@@ -1032,6 +1170,9 @@ export class SwarmRuntime {
 
     // Step 1: Scout / Architect grounds inside Thread replies (NEVER pollutes main feed)
     const scoutInv = await this.gateway.invokeAgentModel({
+      onPlan: this.threadPlanUpdates(thread, channelId),
+      onShellCalls: this.threadShellUpdates(thread, channelId),
+      onWebFetch: this.threadWebFetch(thread, channelId),
       agentId: scoutId,
       allowCli,
       userPrompt: isEn
@@ -1070,7 +1211,7 @@ export class SwarmRuntime {
           title: isEn
             ? 'Grounded scope & contracts'
             : '已读取黑板约束与目录边界',
-          traceMode: 'plan',
+          traceMode: 'compact',
           traceStatus: 'done',
           traceSteps: [
             {
@@ -1164,6 +1305,7 @@ export class SwarmRuntime {
    */
   async resumeThread(input: {
     readonly threadId: string;
+    readonly composerRun?: import('../shared/v4-types.ts').ConversationRunOptions;
     readonly decision: 'approve' | 'reject';
     readonly note?: string;
     readonly isEn?: boolean;
@@ -1248,6 +1390,8 @@ export class SwarmRuntime {
       this.getThread(thread.threadId)!,
       channelId,
       isEn,
+      undefined,
+      input.composerRun,
     );
     this.emitRefresh(thread.sessionId);
     return finished;
@@ -1258,6 +1402,7 @@ export class SwarmRuntime {
     channelId: string,
     isEn: boolean,
     allowCli?: boolean,
+    composerRun?: import('../shared/v4-types.ts').ConversationRunOptions,
   ): Promise<SwarmThreadRecord> {
     const builderId = thread.subagents[1] ?? 'agent-engineer';
     const rawReviewerId = thread.subagents[2] ?? 'agent-reviewer';
@@ -1280,6 +1425,10 @@ export class SwarmRuntime {
 
     // Step 2: Builder implements inside isolated worktree / scope
     const builderInv = await this.gateway.invokeAgentModel({
+      composerRun,
+      onPlan: this.threadPlanUpdates(thread, channelId),
+      onShellCalls: this.threadShellUpdates(thread, channelId),
+      onWebFetch: this.threadWebFetch(thread, channelId),
       agentId: builderId,
       allowCli,
       userPrompt: isEn
@@ -1349,6 +1498,10 @@ export class SwarmRuntime {
 
     // Step 3: Independent Reviewer verifies in fresh context
     const revInv = await this.gateway.invokeAgentModel({
+      composerRun,
+      onPlan: this.threadPlanUpdates(thread, channelId),
+      onShellCalls: this.threadShellUpdates(thread, channelId),
+      onWebFetch: this.threadWebFetch(thread, channelId),
       agentId: reviewerId,
       allowCli,
       userPrompt: isEn

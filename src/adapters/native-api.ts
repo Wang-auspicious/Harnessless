@@ -199,12 +199,12 @@ function executeConfinedTool(
           };
         }
         if (
-          canonicalRel === '.forgeops' ||
-          canonicalRel.startsWith('.forgeops/')
+          canonicalRel === '.harnessless' ||
+          canonicalRel.startsWith('.harnessless/')
         ) {
           return {
             output:
-              'POLICY_DENIED: Workers cannot write inside host-reserved .forgeops/',
+              'POLICY_DENIED: Workers cannot write inside host-reserved .harnessless/',
             isError: true,
           };
         }

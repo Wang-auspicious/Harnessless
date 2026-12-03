@@ -3,11 +3,11 @@
  * Boots `ForgeRuntime` on loopback, enforces hardened WebPreferences
  * (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`),
  * native frameless DirectUI titlebar overlay, window-bounds persistence,
- * single-instance lock, external URL quarantine, and `FORGEOPS_SMOKE_EXIT=1`.
+ * single-instance lock, external URL quarantine, and `HARNESSLESS_SMOKE_EXIT=1`.
  */
 
 import {spawn} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, join, resolve} from 'node:path';
 import process from 'node:process';
@@ -15,6 +15,8 @@ import {pathToFileURL} from 'node:url';
 import {
   app,
   BrowserWindow,
+  clipboard,
+  ClipboardItem,
   dialog,
   ipcMain,
   safeStorage,
@@ -24,6 +26,7 @@ import {
 } from 'electron';
 import {discoverLocalClisAsync} from '../engines/local-cli-discovery.ts';
 import {ForgeRuntime} from '../server/runtime.ts';
+import {desktopDataDirectory,runtimeNamespace} from '../server/runtime-ownership.ts';
 import {registerElectronSafeStorage} from '../server/secret-vault.ts';
 
 interface PersistedWindowBounds {
@@ -38,9 +41,9 @@ let runtime: ForgeRuntime | null = null;
 let runtimeStarted: Promise<void> | undefined;
 let mainWindow: BrowserWindow | null = null;
 
-const isSmoke = process.env['FORGEOPS_SMOKE_EXIT'] === '1';
-const smokeScreenshotPath = process.env['FORGEOPS_SMOKE_SCREENSHOT'] ?? '';
-const showOnSmoke = process.env['FORGEOPS_SMOKE_SHOW'] === '1';
+const isSmoke = process.env['HARNESSLESS_SMOKE_EXIT'] === '1';
+const smokeScreenshotPath = process.env['HARNESSLESS_SMOKE_SCREENSHOT'] ?? '';
+const showOnSmoke = process.env['HARNESSLESS_SMOKE_SHOW'] === '1';
 const MIN_WINDOW_WIDTH = 720;
 const MIN_WINDOW_HEIGHT = 600;
 
@@ -205,25 +208,32 @@ async function stopRuntimeQuietly(): Promise<void> {
 
 async function bootstrapDesktop(): Promise<void> {
   const dataDir =
-    process.env['FORGEOPS_DATA_DIR'] ??
-    join(app.getPath('userData'), 'forgeops-v2.2');
+    process.env['HARNESSLESS_DATA_DIR'] ??
+    desktopDataDirectory(app.getPath('userData'));
   mkdirSync(dataDir, {recursive: true});
   const boundsPath = join(dataDir, 'window-bounds.json');
 
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => {
-    cb(false);
-  });
-
   registerElectronSafeStorage(safeStorage);
 
-  const devUrl = process.env['FORGEOPS_RENDERER_DEV_URL'];
+  const devUrl = process.env['HARNESSLESS_RENDERER_DEV_URL'];
   const htmlPath = resolve(__dirname, '../renderer/index.html');
   const allowedFileUrl = pathToFileURL(htmlPath).href;
   const allowedDevOrigin = devUrl ? new URL(devUrl).origin : null;
   const useWinOverlay = process.platform === 'win32' && !isSmoke;
-  const chatDraftScopes = new WeakMap<Electron.WebContents, string>();
+  const isMac = process.platform === 'darwin';
+  const chatDraftScope = createHash('sha256')
+    .update(resolve(dataDir))
+    .digest('hex');
 
-  ipcMain.on('forgeops:get-bridge-config', async ev => {
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => {
+    const isClipboardWrite = perm === 'clipboard-sanitized-write';
+    const trusted =
+      wc === mainWindow?.webContents &&
+      isTrustedSenderFrame(wc.mainFrame, allowedFileUrl, allowedDevOrigin);
+    cb(isClipboardWrite && trusted);
+  });
+
+  ipcMain.on('harnessless:get-bridge-config', async ev => {
     try {
       await runtimeStarted;
     } catch {
@@ -237,17 +247,55 @@ async function bootstrapDesktop(): Promise<void> {
       ev.returnValue = null;
       return;
     }
-    const chatDraftScope = chatDraftScopes.get(ev.sender) ?? randomUUID();
-    chatDraftScopes.set(ev.sender, chatDraftScope);
     ev.returnValue = {
       apiBaseUrl: runtime.httpServer.apiBaseUrl,
       sessionToken: runtime.httpServer.sessionToken,
       chatDraftScope,
+      storageNamespace: runtimeNamespace(dataDir),
       hasNativeTitlebarOverlay: useWinOverlay,
+      platform: process.platform,
     };
   });
 
-  ipcMain.handle('forgeops:pick-directory', async ev => {
+  ipcMain.handle(
+    'harnessless:copy-message',
+    async (ev, text: unknown, html: unknown) => {
+      if (
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(
+          ev.senderFrame,
+          allowedFileUrl,
+          allowedDevOrigin,
+        ) ||
+        typeof text !== 'string' ||
+        (html !== undefined && typeof html !== 'string')
+      ) {
+        return false;
+      }
+      try {
+        if (typeof html === 'string' && html) {
+          try {
+            await clipboard.write([
+              new ClipboardItem({
+                'text/plain': text,
+                'text/html': html,
+              }),
+            ]);
+            return true;
+          } catch {
+            // Fall back to plain text clipboard write below.
+          }
+        }
+        await clipboard.writeText(text);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+
+  ipcMain.handle('harnessless:pick-directory', async ev => {
     if (
       !mainWindow ||
       !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
@@ -263,7 +311,7 @@ async function bootstrapDesktop(): Promise<void> {
     return res.filePaths[0] ?? null;
   });
 
-  ipcMain.handle('forgeops:open-external', async (ev, rawUrl: unknown) => {
+  ipcMain.handle('harnessless:open-external', async (ev, rawUrl: unknown) => {
     if (
       !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin) ||
       typeof rawUrl !== 'string' ||
@@ -275,7 +323,7 @@ async function bootstrapDesktop(): Promise<void> {
     return true;
   });
 
-  ipcMain.handle('forgeops:open-path', async (ev, rawPath: unknown) => {
+  ipcMain.handle('harnessless:open-path', async (ev, rawPath: unknown) => {
     if (
       !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
     ) {
@@ -289,7 +337,7 @@ async function bootstrapDesktop(): Promise<void> {
     return err === '';
   });
 
-  ipcMain.handle('forgeops:open-in-editor', async (ev, rawPath: unknown) => {
+  ipcMain.handle('harnessless:open-in-editor', async (ev, rawPath: unknown) => {
     if (
       !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
     ) {
@@ -308,7 +356,7 @@ async function bootstrapDesktop(): Promise<void> {
   });
 
   ipcMain.handle(
-    'forgeops:set-window-theme',
+    'harnessless:set-window-theme',
     (ev, rawTheme: unknown): boolean => {
       if (
         !mainWindow ||
@@ -317,14 +365,14 @@ async function bootstrapDesktop(): Promise<void> {
         return false;
       }
       const dark = rawTheme === 'dark';
-      mainWindow.setBackgroundColor(dark ? '#0B0B0A' : '#FFFFFF');
+      mainWindow.setBackgroundColor(dark ? '#0F0F10' : '#FAFAFA');
       if (
         useWinOverlay &&
         typeof mainWindow.setTitleBarOverlay === 'function'
       ) {
         mainWindow.setTitleBarOverlay({
-          color: dark ? '#0B0B0A' : '#FFFFFF',
-          symbolColor: dark ? '#ECEBE7' : '#3D3D3A',
+          color: '#00000000',
+          symbolColor: dark ? '#C2C0B6' : '#3D3D3A',
           height: 36,
         });
       }
@@ -343,19 +391,24 @@ async function bootstrapDesktop(): Promise<void> {
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
     show: !isSmoke || showOnSmoke,
-    title: 'SDLC-Studio — ForgeOps Collaborative IDE',
-    backgroundColor: '#FFFFFF',
+    title: 'SDLC-Studio — harnessless Collaborative IDE',
+    backgroundColor: '#FAFAFA',
     autoHideMenuBar: true,
     ...(useWinOverlay
       ? {
           titleBarStyle: 'hidden',
           titleBarOverlay: {
-            color: '#FFFFFF',
+            color: '#00000000',
             symbolColor: '#3D3D3A',
             height: 36,
           },
         }
-      : {}),
+      : isMac
+        ? {
+            titleBarStyle: 'hidden',
+            trafficLightPosition: {x: 14, y: 12},
+          }
+        : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -414,14 +467,15 @@ async function bootstrapDesktop(): Promise<void> {
     });
   }
 
-  const smokeHash = isSmoke
-    ? (process.env['FORGEOPS_SMOKE_HASH'] ?? '').trim().replace(/^#/, '')
-    : process.argv.includes('--delivery')
+  const requestedSession=process.argv.find(arg => /^--session=[a-z0-9_-]+$/i.test(arg))?.slice('--session='.length);
+  const startupHash = isSmoke
+    ? (process.env['HARNESSLESS_SMOKE_HASH'] ?? '').trim().replace(/^#/, '')
+    : requestedSession ? 'chat/'+requestedSession : process.argv.includes('--delivery')
       ? 'delivery'
       : '';
   const pageLoaded = devUrl
-    ? mainWindow.loadURL(smokeHash ? `${devUrl}#${smokeHash}` : devUrl)
-    : mainWindow.loadFile(htmlPath, smokeHash ? {hash: smokeHash} : undefined);
+    ? mainWindow.loadURL(startupHash ? `${devUrl}#${startupHash}` : devUrl)
+    : mainWindow.loadFile(htmlPath, startupHash ? {hash: startupHash} : undefined);
   // Start the loopback runtime while Chromium creates its renderer. The preload
   // IPC receives the authenticated URL only after the listener is ready.
   runtimeStarted = (async () => {
@@ -438,7 +492,7 @@ async function bootstrapDesktop(): Promise<void> {
   if (windowClosing) return;
 
   // Defer background CLI catalog & environment probes until after first paint
-  // (Orca startup pattern: never compete with initial BrowserWindow render).
+  // so startup never competes with initial BrowserWindow rendering.
   if (!isSmoke) {
     setTimeout(() => {
       void discoverLocalClisAsync(true).catch(() => undefined);
@@ -453,20 +507,20 @@ async function bootstrapDesktop(): Promise<void> {
       'smoke-dashboard':
         '[data-testid="engineering-dashboard-view"] [data-testid^="dashboard-tab-"]',
       'smoke-triage': '[data-testid="v4-view-triage"]',
-      'smoke-doc': '[data-testid="gdocs-toolbar"]',
+      'smoke-doc': '[data-testid="workspace-file-browser"]',
       'smoke-thread': '[data-testid="v4-thread-tab"]',
       'smoke-verify': '[data-testid="v4-verify-tab"]',
       'smoke-board': '[data-testid="v4-excalidraw-board"]',
       'smoke-workspace': '[data-testid="v4-excalidraw-board"]',
     };
-    const scenario = Object.hasOwn(surfaces, smokeHash)
-      ? smokeHash
+    const scenario = Object.hasOwn(surfaces, startupHash)
+      ? startupHash
       : 'smoke-home';
     const smokeDelayMs = Math.max(
       500,
       Math.min(
         15_000,
-        Number.parseInt(process.env['FORGEOPS_SMOKE_DELAY_MS'] ?? '2000', 10) ||
+        Number.parseInt(process.env['HARNESSLESS_SMOKE_DELAY_MS'] ?? '2000', 10) ||
           2000,
       ),
     );
@@ -486,14 +540,14 @@ async function bootstrapDesktop(): Promise<void> {
           const loadedFonts = (await mainWindow?.webContents.executeJavaScript(
             'Array.from(new Set(Array.from(document.fonts).filter(f => f.status === "loaded").map(f => f.family))).join(",")',
           )) as string;
-          process.stdout.write(`[forgeops:smoke] fonts=${loadedFonts}\n`);
+          process.stdout.write(`[harnessless:smoke] fonts=${loadedFonts}\n`);
           if (smokeScreenshotPath && mainWindow) {
             mkdirSync(dirname(smokeScreenshotPath), {recursive: true});
             const image = await mainWindow.webContents.capturePage();
             writeFileSync(smokeScreenshotPath, image.toPNG());
           }
           process.stdout.write(
-            `FORGEOPS_ELECTRON_SMOKE_OK:${ok}:${scenario}\n`,
+            `HARNESSLESS_ELECTRON_SMOKE_OK:${ok}:${scenario}\n`,
           );
           if (!ok) {
             await stopRuntimeQuietly();
@@ -502,7 +556,7 @@ async function bootstrapDesktop(): Promise<void> {
           }
         } catch {
           process.stdout.write(
-            `FORGEOPS_ELECTRON_SMOKE_OK:false:${scenario}\n`,
+            `HARNESSLESS_ELECTRON_SMOKE_OK:false:${scenario}\n`,
           );
           await stopRuntimeQuietly();
           app.exit(2);

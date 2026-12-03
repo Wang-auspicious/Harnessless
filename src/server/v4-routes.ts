@@ -1,4 +1,13 @@
+import {browserFilePreview, browserFileReference, searchWorkspaceFiles, streamWorkspaceAsset, workspaceEntries, workspaceFileScope} from './workspace-browser.ts';
 import {handleBotWorkspaceRoute} from './bot-workspace-routes.ts';
+import {handleOrchestrationRoute} from './orchestration-routes.ts';
+import {
+  checkOpenSpecConsistency,
+  listOpenSpecChanges,
+  resolveOpenSpecRoot,
+  scaffoldOpenSpecChange,
+} from '../core/openspec-manager.ts';
+import {runDeployedRuntimeVerification} from '../engines/e2e-runtime-verifier.ts';
 import {
   listDeliveryArchives,
   readDeliveryArchive,
@@ -10,13 +19,22 @@ import {
 import {execFile} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {resolve as resolvePath} from 'node:path';
+import {basename,resolve as resolvePath} from 'node:path';
 import {promisify} from 'node:util';
 import {
   discoverLocalClisAsync,
   type LocalCliId,
 } from '../engines/local-cli-discovery.ts';
+import {changeThreadMessageHistory} from '../engines/thread-message-history.ts';
+import {changeChannelHistory} from '../engines/channel-history.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
+import {getChiefThread} from '../engines/chief-thread-tools.ts';
+import {
+  getUnifiedThread,
+  getUnifiedThreadEvents,
+  publishThreadEvent,
+  listUnifiedThreads,
+} from '../engines/thread-projection.ts';
 import type {PtyTerminalHub} from './pty-hub.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../shared/errors.ts';
@@ -29,6 +47,7 @@ import type {
   CommandDomain,
 } from '../shared/command-types.ts';
 import type {
+  ConversationRunOptions,
   AgentBindingKind,
   AgentRoleKey,
   ArtifactPinStatus,
@@ -59,6 +78,32 @@ export interface V4RouteHelpers {
     payload: unknown,
   ) => void;
   readonly ptyHub?: PtyTerminalHub;
+}
+
+function parseComposerRun(raw: unknown): ConversationRunOptions | undefined {
+  if (raw === undefined) return undefined;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ForgeError('VALIDATION_ERROR', 'Invalid composer settings', 400);
+  const input = raw as Record<string, unknown>;
+  const options = {} as { -readonly [K in keyof ConversationRunOptions]: ConversationRunOptions[K] };
+  for (const key of ['model','providerId'] as const) {
+    if (input[key] !== undefined) options[key] = reqString(input, key, 240);
+  }
+  const {cliId, mode, thinkingLevel} = input;
+  if (cliId !== undefined) {
+    if (typeof cliId !== 'string' || !['agy','codex','pi','claude','gemini','cursor','opencode','kimi','hermes'].includes(cliId))
+      throw new ForgeError('VALIDATION_ERROR', 'Unknown CLI selection', 400);
+    options.cliId = cliId as NonNullable<ConversationRunOptions['cliId']>;
+  }
+  if (mode !== undefined) {
+    if (mode !== 'auto' && mode !== 'live' && mode !== 'local') throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
+    options.mode = mode;
+  }
+  if (thinkingLevel !== undefined) {
+    if (thinkingLevel !== 'low' && thinkingLevel !== 'medium' && thinkingLevel !== 'high' && thinkingLevel !== 'xhigh' && thinkingLevel !== 'max') throw new ForgeError('VALIDATION_ERROR', 'Invalid reasoning effort', 400);
+    options.thinkingLevel = thinkingLevel;
+  }
+  if ((options.cliId && options.providerId) || (options.providerId && !options.model)) throw new ForgeError('VALIDATION_ERROR', 'Choose a single model connection', 400);
+  return options;
 }
 
 const VALID_MODES: readonly MasterSessionMode[] = ['solo', 'team'];
@@ -153,6 +198,11 @@ export async function handleV4Route(
   helpers: V4RouteHelpers,
 ): Promise<boolean> {
   const path = url.pathname;
+  if (req.method === 'GET' && path === '/api/v4/composer/skills') {
+    const {composerSkills} = await import('./composer-skills.ts');
+    helpers.sendJson(res, 200, {skills: await composerSkills()});
+    return true;
+  }
   if (!path.startsWith('/api/v4')) {
     return false;
   }
@@ -176,6 +226,11 @@ export async function handleV4Route(
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
   if (path === '/api/v4/bots' || path.startsWith('/api/v4/bots/'))
     return handleBotWorkspaceRoute(req, res, url, master, helpers);
+  if (
+    path === '/api/v4/orchestration' ||
+    path.startsWith('/api/v4/orchestration/')
+  )
+    return handleOrchestrationRoute(req, res, url, master, helpers);
   if (
     await master.withWorkspaceSuite(
       url.searchParams.get('suiteSessionId'),
@@ -278,6 +333,71 @@ export async function handleV4Route(
             archiveMatch[1]!,
           ),
     });
+    return true;
+  }
+
+  const resolveOpenSpecWorkspaceRoot = (): string => {
+    const archiveParent = resolvePath(master.deliveryArchiveRoot, '..');
+    if (existsSync(resolveOpenSpecRoot(archiveParent))) return archiveParent;
+    return process.cwd();
+  };
+
+  if (method === 'GET' && path === '/api/v4/openspec/changes') {
+    helpers.sendJson(res, 200, {
+      changes: listOpenSpecChanges(resolveOpenSpecWorkspaceRoot()),
+    });
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/openspec/changes') {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const root = resolveOpenSpecWorkspaceRoot();
+    const created = scaffoldOpenSpecChange({
+      workspaceRoot: root,
+      changeId: reqString(body, 'changeId', 120),
+      title: reqString(body, 'title', 240),
+      problemStatement: reqString(body, 'problemStatement', 4000),
+      env: reqString(body, 'env', 240),
+      scopeMode:
+        body['scopeMode'] === 'greenfield' ? 'greenfield' : 'incremental',
+      deployCommand:
+        typeof body['deployCommand'] === 'string'
+          ? body['deployCommand']
+          : undefined,
+      probeCommands: Array.isArray(body['probeCommands'])
+        ? body['probeCommands'].filter(
+            (v): v is string => typeof v === 'string' && v.trim().length > 0,
+          )
+        : undefined,
+    });
+    helpers.sendJson(res, 201, created);
+    return true;
+  }
+
+  const openSpecCheckMatch =
+    /^\/api\/v4\/openspec\/changes\/([a-z0-9-_]+)\/check$/.exec(path);
+  if (method === 'GET' && openSpecCheckMatch) {
+    const changeDir = resolvePath(
+      resolveOpenSpecRoot(resolveOpenSpecWorkspaceRoot()),
+      openSpecCheckMatch[1]!,
+    );
+    helpers.sendJson(res, 200, {report: checkOpenSpecConsistency(changeDir)});
+    return true;
+  }
+
+  const openSpecVerifyMatch =
+    /^\/api\/v4\/openspec\/changes\/([a-z0-9-_]+)\/verify-runtime$/.exec(path);
+  if (method === 'POST' && openSpecVerifyMatch) {
+    const root = resolveOpenSpecWorkspaceRoot();
+    const changeDir = resolvePath(
+      resolveOpenSpecRoot(root),
+      openSpecVerifyMatch[1]!,
+    );
+    const report = await runDeployedRuntimeVerification({
+      changeDir,
+      workDir: root,
+    });
+    helpers.sendJson(res, 200, {report});
     return true;
   }
 
@@ -939,6 +1059,36 @@ export async function handleV4Route(
     return true;
   }
 
+  const chatFilesMatch=/^\/api\/v4\/sessions\/([^/]+)\/conversation-files$/.exec(path);
+  if(chatFilesMatch && (method==='POST'||method==='GET')){
+    const sessionId=decodeURIComponent(chatFilesMatch[1]!);
+    const session=master.getStore().v4.getSession(sessionId);
+    if(!session)throw new ForgeError('NOT_FOUND','找不到会话。',404);
+    const threadId=url.searchParams.get('thread');
+    const thread=threadId ? getUnifiedThread(master.getStore(),master,threadId) : undefined;
+    if(threadId && (!thread || (thread.sessionId!==sessionId && thread.sourceSessionId!==sessionId)))throw new ForgeError('NOT_FOUND','找不到此会话的线程。',404);
+    const sessionWorkspace = session.workspacePath && session.workspacePath!=='.' ? session.workspacePath :
+      (session.repoId && master.getStore().getRepository(session.repoId)?.localPath) || '';
+    const scope=await workspaceFileScope(master.getStore(),sessionWorkspace,thread ?? undefined);
+    if(method==='GET'){
+      const target=url.searchParams.get('path') ?? '', view=url.searchParams.get('view');
+      if (view==='root') helpers.sendJson(res,200,{name:basename(scope.root) || scope.root});
+      else if (view==='tree') helpers.sendJson(res,200,await workspaceEntries(scope,target));
+      else if (view==='search') helpers.sendJson(res,200,await searchWorkspaceFiles(scope,url.searchParams.get('q')??''));
+      else if (view==='asset') await streamWorkspaceAsset(scope,target,req.headers.range,res);
+      else {
+        const preview=await browserFilePreview(scope,target);
+        if (!view && preview.kind!=='text') throw new ForgeError('VALIDATION_ERROR','此文件无法以文本方式预览。',400);
+        helpers.sendJson(res,200,preview);
+      }
+    }else{
+      const {references}=asRecord(await helpers.readJsonBody(req));
+      if(!Array.isArray(references)||references.length>64||!references.every(ref=>typeof ref==='string'&&ref.length<=1024))throw new ForgeError('VALIDATION_ERROR','Invalid file references',400);
+      const hits=await Promise.all(references.map(async raw=>[raw,await browserFileReference(scope,raw)]));
+      helpers.sendJson(res,200,Object.fromEntries(hits));
+    }
+    return true;
+  }
   const filesMatch = /^\/api\/v4\/sessions\/([^/]+)\/files$/.exec(path);
   if (method === 'GET' && filesMatch) {
     const sessionId = decodeURIComponent(filesMatch[1]!);
@@ -1384,6 +1534,53 @@ export async function handleV4Route(
     });
     return true;
   }
+  const historyAction =
+    /^\/api\/v4\/sessions\/([^/]+)\/channels\/([^/]+)\/posts\/([^/]+)\/(fork|rewind|undo|redo)$/.exec(
+      path,
+    );
+  if (method === 'POST' && historyAction) {
+    const sessionId = decodeURIComponent(historyAction[1]!);
+    const channelId = decodeURIComponent(historyAction[2]!);
+    const postId = decodeURIComponent(historyAction[3]!);
+    const action = historyAction[4] as 'fork' | 'rewind' | 'undo' | 'redo';
+    const body = asRecord(await helpers.readJsonBody(req));
+    if (
+      action !== 'fork' &&
+      master.collab.isChannelWriting(sessionId, channelId)
+    ) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Wait for the current response to finish.',
+        409,
+      );
+    }
+    const result = changeChannelHistory(master.getStore(), {
+      sessionId,
+      channelId,
+      postId,
+      action,
+      language: resolveRequestLanguage(req, body),
+      markerId:
+        action === 'undo' || action === 'redo'
+          ? reqString(body, 'markerId', 80)
+          : undefined,
+      expectedLastPostId:
+        action === 'rewind'
+          ? reqString(body, 'expectedLastPostId', 160)
+          : undefined,
+      requestId:
+        body.requestId === undefined
+          ? undefined
+          : reqString(body, 'requestId', 80),
+    });
+    helpers.sendJson(res, action === 'fork' ? 201 : 200, {
+      detail: master.getSessionDetail(result.sessionId),
+      channelId: result.channelId,
+      draft: result.draft,
+      draftAttachments: result.draftAttachments,
+    });
+    return true;
+  }
   const collabPostsMatch = /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts$/.exec(
     path,
   );
@@ -1399,27 +1596,69 @@ export async function handleV4Route(
     }
     if (method === 'POST') {
       const body = asRecord(await helpers.readJsonBody(req));
-      const resData = await master.collab.postToChannel(sessionId, {
-        channelId: optString(body, 'channelId', '', 120) || undefined,
-        requestId:
-          body['requestId'] === undefined
-            ? undefined
-            : reqString(body, 'requestId', 80),
-        content: optString(body, 'content', '', 8000),
-        parentPostId:
-          body['parentPostId'] === null
-            ? null
-            : optString(body, 'parentPostId', '', 120) || undefined,
-        authorName: optString(body, 'authorName', '', 80) || undefined,
-        attachments: Array.isArray(body['attachments'])
-          ? (body['attachments'] as readonly PostAttachment[])
-          : undefined,
-        language: resolveRequestLanguage(req, body),
-      });
-      helpers.sendJson(res, 201, {
-        ...resData,
-        detail: master.getSessionDetail(sessionId),
-      });
+      const level = body['thinkingLevel'];
+      if (
+        level !== undefined &&
+        level !== 'low' &&
+        level !== 'medium' &&
+        level !== 'high' &&
+        level !== 'xhigh' &&
+        level !== 'max'
+      )
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Invalid reasoning effort',
+          400,
+        );
+      let keepAlive: ReturnType<typeof setInterval> | undefined;
+      const stopKeepAlive = () => clearInterval(keepAlive);
+      res.once('close', stopKeepAlive);
+      try {
+        const resData = await master.collab.postToChannel(sessionId, {
+          thinkingLevel: level,
+          composerRun: parseComposerRun(body.composerRun),
+          onAccepted: () => {
+            // Long-running turns can exceed HTTP clients' idle timeout. Whitespace is valid before the JSON response.
+            keepAlive = setInterval(() => {
+              if (res.destroyed || res.writableEnded) return;
+              if (!res.headersSent)
+                res.writeHead(201, {
+                  'Content-Type': 'application/json; charset=utf-8',
+                  'Cache-Control': 'no-store',
+                });
+              res.write(' ');
+            }, 15000);
+            keepAlive.unref();
+          },
+          channelId: optString(body, 'channelId', '', 120) || undefined,
+          requestId:
+            body['requestId'] === undefined
+              ? undefined
+              : reqString(body, 'requestId', 80),
+          content: optString(body, 'content', '', 8000),
+          parentPostId:
+            body['parentPostId'] === null
+              ? null
+              : optString(body, 'parentPostId', '', 120) || undefined,
+          authorName: optString(body, 'authorName', '', 80) || undefined,
+          attachments: Array.isArray(body['attachments'])
+            ? (body['attachments'] as readonly PostAttachment[])
+            : undefined,
+          language: resolveRequestLanguage(req, body),
+        });
+        const response = {
+          ...resData,
+          detail: master.getSessionDetail(sessionId),
+        };
+        if (res.headersSent) res.end(JSON.stringify(response));
+        else helpers.sendJson(res, 201, response);
+      } catch (error) {
+        if (!res.headersSent) throw error;
+        res.destroy();
+      } finally {
+        stopKeepAlive();
+        res.off('close', stopKeepAlive);
+      }
       return true;
     }
   }
@@ -2167,6 +2406,168 @@ export async function handleV4Route(
       snapshot: master.swarm.getSnapshot(sessionId),
     });
     return true;
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* Unified Live Threads (Chief + Swarm) & Real-Time Thread Streams          */
+  /* ------------------------------------------------------------------------ */
+  if (method === 'GET' && path === '/api/v4/threads') {
+    const sessionId = url.searchParams.get('sessionId') ?? undefined;
+    helpers.sendJson(res, 200, {
+      threads: listUnifiedThreads(master.getStore(), master, sessionId),
+    });
+    return true;
+  }
+
+  const threadHistory = /^\/api\/v4\/sessions\/([^/]+)\/threads\/([^/]+)\/messages\/([^/]+)\/(rewind|fork)$/.exec(path);
+  if (method === 'POST' && threadHistory) {
+    const body = asRecord(await helpers.readJsonBody(req));
+    const [,sid,tid,mid,action] = threadHistory;
+    const result = changeThreadMessageHistory(master,{sessionId:decodeURIComponent(sid!),threadId:decodeURIComponent(tid!),
+      anchor:decodeURIComponent(mid!),action:action as 'fork'|'rewind',
+      expectedLastPostId:action==='rewind'?reqString(body,'expectedLastPostId',240):undefined,
+      requestId:body.requestId===undefined?undefined:reqString(body,'requestId',80)});
+    helpers.sendJson(res,200,{...result,detail:master.getSessionDetail(result.sessionId)});
+    return true;
+  }
+  const threadEventsMatch = /^\/api\/v4\/threads\/([^/]+)\/events$/.exec(path);
+  if (method === 'GET' && threadEventsMatch) {
+    const threadId = decodeURIComponent(threadEventsMatch[1]!);
+    const result = getUnifiedThreadEvents(master.getStore(), master, threadId);
+    if (!result) {
+      throw new ForgeError('NOT_FOUND', `Unknown thread: ${threadId}`, 404);
+    }
+    helpers.sendJson(res, 200, result);
+    return true;
+  }
+
+  const threadSteerMatch = /^\/api\/v4\/threads\/([^/]+)\/steer$/.exec(path);
+  if (method === 'POST' && threadSteerMatch) {
+    const threadId = decodeURIComponent(threadSteerMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const composerRun = parseComposerRun(body.composerRun);
+    if (composerRun?.mode === 'local') {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        '派发线程需要真实执行回执，请选择 Auto 或 Live。',
+        400,
+      );
+    }
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const actionRaw = optString(body, 'action', 'continue', 32);
+    if (!['continue', 'pause', 'retry'].includes(actionRaw)) {
+      throw new ForgeError('VALIDATION_ERROR', 'Unknown thread action', 400);
+    }
+    const action = actionRaw === 'pause' ? 'pause' : 'continue';
+    const instruction = optString(
+      body,
+      'instruction',
+      action === 'pause' ? '暂停当前线程' : '继续执行并汇报最新状态',
+      6000,
+    );
+    const store = master.getStore();
+    const chiefThread = getChiefThread(store, threadId);
+    if (chiefThread) {
+      const sourceSessionId =
+        chiefThread.sourceSessionId || chiefThread.sessionId;
+      const sourcePostId =
+        chiefThread.sourcePostId ||
+        (
+          store.db
+            .prepare(
+              "SELECT id FROM v4_collab_posts WHERE session_id=? AND author_kind='human' ORDER BY rowid DESC LIMIT 1",
+            )
+            .get(sourceSessionId) as {id?: string} | undefined
+        )?.id;
+      if (!sourcePostId) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          '找不到可用于授权该线程调度的人类消息来源。',
+          400,
+        );
+      }
+      const result = await master.chiefTools.execute(
+        'thread_steer',
+        {threadId, action, instruction},
+        {
+          composerRun,
+          sourceSessionId,
+          sourcePostId,
+          channelId:
+            chiefThread.channelId ||
+            master.swarm.getPrimaryChannelId(sourceSessionId),
+          language: lang,
+          readOnly: false,
+          authorizedRepoIds: chiefThread.repoId ? [chiefThread.repoId] : [],
+          botId: chiefThread.botId,
+          callId: `manual-steer-${threadId}-${Date.now()}`,
+        },
+      );
+      helpers.sendJson(res, 200, {
+        thread: getUnifiedThread(store, master, threadId),
+        result,
+      });
+      return true;
+    }
+    const swarmThread = master.swarm.getThread(threadId);
+    if (swarmThread) {
+      if (
+        actionRaw === 'continue' &&
+        typeof body.instruction === 'string' &&
+        body.instruction.trim()
+      ) {
+        const rootPost = store.db
+          .prepare(
+            'SELECT channel_id FROM v4_collab_posts WHERE id=? AND session_id=?',
+          )
+          .get(swarmThread.rootPostId, swarmThread.sessionId);
+        if (!rootPost)
+          throw new ForgeError(
+            'NOT_FOUND',
+            '找不到派发线程的对话根消息。',
+            404,
+          );
+        const before = new Set(
+          getUnifiedThreadEvents(store, master, threadId)?.events.map(event =>
+            String(event.id),
+          ),
+        );
+        await master.collab.postToChannel(swarmThread.sessionId, {
+          channelId: String(rootPost.channel_id),
+          parentPostId: swarmThread.rootPostId,
+          content: instruction,
+          language: lang,
+          composerRun,
+        });
+        const latest = getUnifiedThreadEvents(store, master, threadId);
+        for (const event of latest?.events ?? []) {
+          if (!before.has(String(event.id)))
+            publishThreadEvent(master, swarmThread.sessionId, event);
+        }
+        helpers.sendJson(res, 200, {thread: latest?.thread ?? swarmThread});
+        return true;
+      }
+      if (action === 'pause')
+        throw new ForgeError(
+          'CONFLICT',
+          '此类线程需要通过执行门禁暂停或继续。',
+          409,
+        );
+
+      await master.swarm.resumeThread({
+        threadId,
+        decision: 'approve',
+        composerRun,
+        note: instruction,
+        isEn: lang === 'en',
+      });
+      helpers.sendJson(res, 200, {
+        thread: getUnifiedThread(store, master, threadId),
+        snapshot: master.swarm.getSnapshot(swarmThread.sessionId),
+      });
+      return true;
+    }
+    throw new ForgeError('NOT_FOUND', `Unknown thread: ${threadId}`, 404);
   }
 
   /* ------------------------------------------------------------------------ */

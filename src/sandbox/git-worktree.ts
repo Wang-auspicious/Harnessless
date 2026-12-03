@@ -119,7 +119,7 @@ export function worktreeBranchName(
   changeId?: string,
 ): string {
   const suffix = changeId ? `-${sanitizeRefSegment(changeId).slice(-6)}` : '';
-  return `forgeops/${sanitizeRefSegment(changeCode)}${suffix}`;
+  return `harnessless/${sanitizeRefSegment(changeCode)}${suffix}`;
 }
 
 function countFileLinesStreamed(filePath: string): {
@@ -398,7 +398,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
       if (entries.length === 0) {
         writeFileSync(
           join(repoPath, '.gitkeep'),
-          '# ForgeOps repository\n',
+          '# harnessless repository\n',
           'utf8',
         );
       }
@@ -407,9 +407,9 @@ export class GitWorktreeManager implements IGitWorktreeManager {
 
       const commitRes = await this.runGit(repoPath, [
         '-c',
-        'user.name=ForgeOps',
+        'user.name=harnessless',
         '-c',
-        'user.email=forgeops@local',
+        'user.email=harnessless@local',
         'commit',
         '--allow-empty',
         '-m',
@@ -533,9 +533,9 @@ export class GitWorktreeManager implements IGitWorktreeManager {
 
         const commitRes = await this.runGit(input.worktreePath, [
           '-c',
-          'user.name=ForgeOps',
+          'user.name=harnessless',
           '-c',
-          'user.email=forgeops@local',
+          'user.email=harnessless@local',
           'commit',
           '--allow-empty',
           '-m',
@@ -558,7 +558,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         const shortSha = commitSha.slice(0, 8);
         const cleanChange = sanitizeRefSegment(input.changeCode);
         const cleanNode = sanitizeRefSegment(input.nodeCode);
-        const gitTag = `forgeops/${cleanChange}/${cleanNode}-${shortSha}`;
+        const gitTag = `harnessless/${cleanChange}/${cleanNode}-${shortSha}`;
 
         await this.runGit(input.worktreePath, ['tag', '-f', gitTag, commitSha]);
 
@@ -581,7 +581,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
       this.runner,
       async () => {
         const cleanChange = sanitizeRefSegment(input.changeCode);
-        const rescueRef = `refs/forgeops-backup/${cleanChange}/${Date.now()}`;
+        const rescueRef = `refs/harnessless-backup/${cleanChange}/${Date.now()}`;
 
         const refRes = await this.runGit(input.worktreePath, [
           'update-ref',

@@ -36,6 +36,10 @@ export function isWorkspaceProjectQuery(text: string): boolean {
 }
 export const BOT_INBOX_SESSION_ID = 'engineering-bot-inbox';
 
+export function isBotInboxConversation(id: string): boolean {
+  return id === BOT_INBOX_SESSION_ID || id.startsWith('inbox-fork-');
+}
+
 export function scopedEditResumePrefix(
   threadId: string,
   paths: readonly string[],

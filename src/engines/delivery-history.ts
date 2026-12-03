@@ -131,8 +131,12 @@ export async function readLiveDelivery(
       ...r,
       result: JSON.parse(String(result_json ?? 'null')),
     }));
+  const sessionCounts = new Map<string, number>();
+  for (const t of threads) {
+    sessionCounts.set(t.sessionId, (sessionCounts.get(t.sessionId) ?? 0) + 1);
+  }
   const projects = await Promise.all(
-    threads.map(async t => {
+    threads.map(async (t, idx) => {
       const events = db
         .prepare(
           'SELECT id,kind,created_at AS at,data_json FROM chief_thread_events WHERE thread_id=? ORDER BY id',
@@ -189,9 +193,15 @@ export async function readLiveDelivery(
           elements: JSON.parse(String(elements_json)),
           entities: JSON.parse(String(embedded_entities_json)),
         }));
+      const sessionTitle =
+        store.v4.getSession(t.sessionId)?.title?.trim() ?? '';
+      const sharedSession = (sessionCounts.get(t.sessionId) ?? 0) > 1;
+      const cleanName = sharedSession
+        ? t.title?.trim() || `${sessionTitle || '线程'} #${idx + 1}`
+        : sessionTitle || t.title?.trim() || `线程 #${idx + 1}`;
       return {
         id: t.id,
-        name: store.v4.getSession(t.sessionId)?.title ?? t.title,
+        name: cleanName,
         goal: t.goal,
         base: t.baseCommit,
         events,

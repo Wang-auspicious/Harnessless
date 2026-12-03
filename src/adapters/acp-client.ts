@@ -100,7 +100,7 @@ function buildAcpRpcRequests(req: AgentInvocationRequest): string {
     method: 'initialize',
     params: {
       protocolVersion: '2025-03-26',
-      clientInfo: {name: 'ForgeOps', version: '2.1.0'},
+      clientInfo: {name: 'harnessless', version: '2.1.0'},
       capabilities: {
         fs: {
           readTextFile: true,
@@ -178,15 +178,15 @@ export async function runAcpSession(
       )
     : rawArgs;
   const extraEnv: Record<string, string> = {
-    FORGEOPS_SESSION_ID: req.sessionId,
-    FORGEOPS_PERMISSION_TIER: effectiveTier,
-    FORGEOPS_READ_ONLY: req.readOnly ? '1' : '0',
+    HARNESSLESS_SESSION_ID: req.sessionId,
+    HARNESSLESS_PERMISSION_TIER: effectiveTier,
+    HARNESSLESS_READ_ONLY: req.readOnly ? '1' : '0',
   };
   if (req.mcpEndpointUrl) {
-    extraEnv['FORGEOPS_MCP_URL'] = req.mcpEndpointUrl;
+    extraEnv['HARNESSLESS_MCP_URL'] = req.mcpEndpointUrl;
   }
   if (req.mcpAttemptToken) {
-    extraEnv['FORGEOPS_MCP_TOKEN'] = req.mcpAttemptToken;
+    extraEnv['HARNESSLESS_MCP_TOKEN'] = req.mcpAttemptToken;
   }
 
   const assistantChunks: string[] = [];

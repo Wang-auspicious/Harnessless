@@ -170,8 +170,8 @@ export class EngineeringRoomsService {
       roomId: room.id,
       threadId: thread.id,
       authorKind: 'system',
-      authorId: 'forgeops',
-      authorLabel: 'ForgeOps Control Plane',
+      authorId: 'harnessless',
+      authorLabel: 'harnessless Control Plane',
       bodyMarkdown: `Promoted thread consensus into **${change.code}: ${change.title}** on isolated branch \`${change.gitBranch}\`.`,
     });
     this.publish({type: 'room.message', roomId: room.id, message: sysMsg});
@@ -299,8 +299,8 @@ export class EngineeringRoomsService {
         roomId,
         threadId,
         authorKind: 'system',
-        authorId: 'forgeops_degraded',
-        authorLabel: 'ForgeOps Control Plane (Degraded Live Notice)',
+        authorId: 'harnessless_degraded',
+        authorLabel: 'harnessless Control Plane (Degraded Live Notice)',
         bodyMarkdown: [
           `### Live Agent Reply Unavailable (${scenario})`,
           `- **Reason:** ${failureDiagnostic || 'No live API key or healthy external CLI agent configured.'}`,

@@ -347,7 +347,7 @@ export class CompletionCertifier {
     if (node.fileScope.length > 0 && diff.changedFiles.length > 0) {
       const outOfScope = diff.changedFiles.filter(
         file =>
-          !file.startsWith('.forgeops/') &&
+          !file.startsWith('.harnessless/') &&
           !isFileInsideScope(file, node.fileScope),
       );
       if (outOfScope.length > 0) {

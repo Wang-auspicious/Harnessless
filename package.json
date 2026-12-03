@@ -1,10 +1,14 @@
 {
-  "name": "forgeops",
+  "name": "harnessless",
   "version": "2.1.0",
   "private": true,
   "type": "module",
-  "description": "ForgeOps — Enterprise Software Engineering Meta-Harness & Multi-Repo Control Plane",
+  "description": "harnessless — Enterprise Software Engineering Meta-Harness & Multi-Repo Control Plane",
   "main": "dist/electron/main.cjs",
+  "bin": {
+    "harnessless-orch": "./dist/cli/forge-orch.mjs",
+    "forge-orch": "./dist/cli/forge-orch.mjs"
+  },
   "engines": {
     "node": ">=24"
   },

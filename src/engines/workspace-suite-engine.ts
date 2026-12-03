@@ -51,7 +51,7 @@ interface MeetingModels {
 const localMeetingModels: MeetingModels = {
   async discover() {
     if (
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
       process.env['NODE_TEST_CONTEXT']
     )
       return [];

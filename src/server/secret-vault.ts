@@ -41,7 +41,7 @@ const ENV_FALLBACK_BY_PROVIDER: Readonly<Record<string, string>> = {
 
 function readOpencodeAuthKey(): string | null {
   if (
-    process.env['FORGEOPS_OFFLINE_VERIFY'] === '1' ||
+    process.env['HARNESSLESS_OFFLINE_VERIFY'] === '1' ||
     process.env['ORCH_OFFLINE_VERIFY'] === '1'
   ) {
     return null;

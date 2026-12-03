@@ -1,10 +1,13 @@
 import {createHash} from 'node:crypto';
 import type {BenchmarkModelEvidence} from './benchmark-model-lock.ts';
 import type {ForgeStore} from '../store/database.ts';
+import type {ConversationPlanItem,ConversationActivity} from '../shared/v4-types.ts';
 
 export const chiefTextHash = (text: string) =>
   createHash('sha256').update(text).digest('hex');
 export interface ChiefObservation {
+  target?: string;
+  displayOutput?: string;
   references?: readonly Record<string, string>[];
   tool: string;
   callId?: string;
@@ -28,6 +31,8 @@ export interface PendingChiefCall {
   step: number;
 }
 export interface ChiefProgress {
+  activity?: ConversationActivity[];
+  planItems?: readonly ConversationPlanItem[];
   sourceHash: string;
   steps: number;
   boundaries: {throughStep: number; completedTools: number}[];
@@ -38,7 +43,7 @@ export interface ChiefProgress {
   decisions: ChiefDecisionReceipt[];
   pending: PendingChiefCall | null;
   pendingBatch?: PendingChiefCall[];
-  answer: {modelLabel: string; content: string} | null;
+  answer: {modelLabel: string; content: string; summary?: string} | null;
   stopped: string | null;
 }
 

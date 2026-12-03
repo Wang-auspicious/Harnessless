@@ -60,6 +60,7 @@ function nowIso(): string {
 function mapSession(row: SqlRow): MasterSession {
   return {
     id: str(row, 'id'),
+    forkParentSessionId: typeof row.fork_parent === 'string' ? row.fork_parent : undefined,
     title: str(row, 'title'),
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,
@@ -381,7 +382,7 @@ export class V4Repository {
 
   getSession(id: string): MasterSession | null {
     const row = this.ctx.db
-      .prepare('SELECT * FROM v4_master_sessions WHERE id = ?')
+      .prepare('SELECT s.*, f.source_session_id AS fork_parent FROM v4_master_sessions s LEFT JOIN v4_conversation_forks f ON f.session_id=s.id WHERE s.id = ?')
       .get(id) as SqlRow | undefined;
     return row ? mapSession(row) : null;
   }
@@ -401,8 +402,8 @@ export class V4Repository {
   listSessions(kind?: MasterSession['sessionKind']): MasterSession[] {
     const rows = this.ctx.db
       .prepare(
-        `SELECT * FROM v4_master_sessions
-      ${kind ? 'WHERE session_kind = ?' : ''} ORDER BY updated_at DESC, id`,
+        `SELECT s.*, f.source_session_id AS fork_parent FROM v4_master_sessions s LEFT JOIN v4_conversation_forks f ON f.session_id=s.id
+      ${kind ? 'WHERE session_kind = ?' : ''} ORDER BY updated_at DESC, s.id`,
       )
       .all(...(kind ? [kind] : [])) as SqlRow[];
     return rows.map(mapSession);
@@ -410,8 +411,22 @@ export class V4Repository {
 
   listWorkspaceSessions(): MasterSession[] {
     return uniqueWorkspacePaths(
-      this.listSessions('workspace'),
+      this.listSessions('workspace').filter(
+        s => !s.id.startsWith('v4fork-') && !s.id.startsWith('inbox-fork-'),
+      ),
       session => session.workspacePath,
+    );
+  }
+
+  listConversationSessions(): MasterSession[] {
+    const canonical = new Set(
+      this.listWorkspaceSessions().map(session => session.id),
+    );
+    return this.listSessions('workspace').filter(
+      session =>
+        canonical.has(session.id) ||
+        session.id.startsWith('v4fork-') ||
+        session.id.startsWith('inbox-fork-'),
     );
   }
 

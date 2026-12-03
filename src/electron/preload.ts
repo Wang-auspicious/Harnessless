@@ -11,27 +11,32 @@ interface BridgeConfigPayload {
   readonly apiBaseUrl?: string;
   readonly sessionToken?: string;
   readonly chatDraftScope?: string;
+  readonly storageNamespace?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
+  readonly platform?: string;
 }
 
 const config = ipcRenderer.sendSync(
-  'forgeops:get-bridge-config',
+  'harnessless:get-bridge-config',
 ) as BridgeConfigPayload | null;
 
 const bridge: ForgePreloadBridge = {
   apiBaseUrl: config?.apiBaseUrl ?? '',
   sessionToken: config?.sessionToken ?? '',
   chatDraftScope: config?.chatDraftScope,
+  storageNamespace: config?.storageNamespace,
   hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
-  pickDirectory: () => ipcRenderer.invoke('forgeops:pick-directory'),
+  platform: config?.platform,
+  copyMessage: (text, html) => ipcRenderer.invoke('harnessless:copy-message', text, html),
+  pickDirectory: () => ipcRenderer.invoke('harnessless:pick-directory'),
   openExternal: (url: string) =>
-    ipcRenderer.invoke('forgeops:open-external', url),
+    ipcRenderer.invoke('harnessless:open-external', url),
   openPath: (targetPath: string) =>
-    ipcRenderer.invoke('forgeops:open-path', targetPath),
+    ipcRenderer.invoke('harnessless:open-path', targetPath),
   openInEditor: (targetPath: string) =>
-    ipcRenderer.invoke('forgeops:open-in-editor', targetPath),
+    ipcRenderer.invoke('harnessless:open-in-editor', targetPath),
   setWindowTheme: (theme: 'light' | 'dark') =>
-    ipcRenderer.invoke('forgeops:set-window-theme', theme),
+    ipcRenderer.invoke('harnessless:set-window-theme', theme),
 };
 
-contextBridge.exposeInMainWorld('forgeops', bridge);
+contextBridge.exposeInMainWorld('harnessless', bridge);

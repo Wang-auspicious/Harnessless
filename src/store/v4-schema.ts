@@ -6,6 +6,7 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
+import {initOrchestrationSchema} from '../orchestration/schema.ts';
 import {isDemoWorkspacePath} from './workspace-path.ts';
 import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
@@ -288,6 +289,49 @@ export function initV4Schema(db: DatabaseSync): void {
 
     CREATE INDEX IF NOT EXISTS idx_v4_collab_posts_session
       ON v4_collab_posts(session_id, channel_id, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS v4_rewind_markers (
+      marker_id TEXT PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL,
+      post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
+      state TEXT NOT NULL CHECK (state IN ('rewound','restored')),
+      UNIQUE(session_id, channel_id)
+    );
+    CREATE TABLE IF NOT EXISTS v4_rewind_segments (
+      marker_id TEXT NOT NULL REFERENCES v4_rewind_markers(marker_id) ON DELETE CASCADE,
+      post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
+      PRIMARY KEY(marker_id, post_id)
+    );
+    CREATE TRIGGER IF NOT EXISTS retire_rewind_on_send AFTER INSERT ON v4_collab_posts BEGIN
+      DELETE FROM v4_rewind_markers WHERE session_id=NEW.session_id AND channel_id=NEW.channel_id;
+    END;
+    CREATE TABLE IF NOT EXISTS v4_rewound_posts (
+      post_id TEXT PRIMARY KEY REFERENCES v4_collab_posts(id) ON DELETE CASCADE
+    );
+    CREATE VIEW IF NOT EXISTS v4_visible_channel_posts AS
+      SELECT p.rowid AS rowid, p.* FROM v4_collab_posts p
+      WHERE NOT EXISTS (SELECT 1 FROM v4_rewound_posts r WHERE r.post_id=p.id)
+        AND NOT EXISTS (SELECT 1 FROM v4_rewound_posts r WHERE r.post_id=p.parent_post_id);
+    CREATE TABLE IF NOT EXISTS v4_conversation_forks (
+      session_id TEXT PRIMARY KEY REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+      channel_id TEXT NOT NULL,
+      source_session_id TEXT NOT NULL,
+      source_channel_id TEXT NOT NULL,
+      source_post_id TEXT NOT NULL,
+      request_id TEXT,
+      UNIQUE(source_session_id, request_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS v4_post_run_options (
+      post_id TEXT PRIMARY KEY REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
+      options_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS v4_thread_hidden_events (
+      thread_id TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      PRIMARY KEY(thread_id,event_id)
+    );
 
     CREATE TABLE IF NOT EXISTS v4_collab_post_requests (
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
@@ -606,4 +650,5 @@ export function initV4Schema(db: DatabaseSync): void {
     }
   }
   initWorkspaceSuiteSchema(db);
+  initOrchestrationSchema(db);
 }

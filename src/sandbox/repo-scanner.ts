@@ -27,7 +27,7 @@ const SKIP_DIRS = new Set([
   '.next',
   'coverage',
   'target',
-  '.forgeops',
+  '.harnessless',
   '.isolated',
   '__pycache__',
   '.venv',

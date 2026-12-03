@@ -437,7 +437,10 @@ export interface ForgePreloadBridge {
   readonly apiBaseUrl: string;
   readonly sessionToken: string;
   readonly chatDraftScope?: string;
+  readonly storageNamespace?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
+  readonly platform?: string;
+  copyMessage?(text: string, html?: string): Promise<boolean>;
   pickDirectory(): Promise<string | null>;
   openExternal?(url: string): Promise<boolean>;
   openPath?(targetPath: string): Promise<boolean>;

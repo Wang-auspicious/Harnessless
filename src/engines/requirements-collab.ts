@@ -1,3 +1,9 @@
+import type {ConversationActivity} from '../shared/v4-types.ts';
+import {chiefToolOutput} from './chief-tool-display.ts';
+import type {ChatReasoningEffort, ConversationRunOptions} from '../shared/v4-types.ts';
+import {planAttachment} from './conversation-plan.ts';
+import {shellAttachment} from './shell-tool-trace.ts';
+import {webFetchAttachment, type WebFetchCall} from './web-fetch-receipts.ts';
 /**
  * Multi-Human & Multi-Agent Requirements Collaboration Engine:
  * - Durable Channels, X/Slack-Style Posts, Focused Threads, Reactions & Rich Media
@@ -13,7 +19,7 @@ import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {
-  BOT_INBOX_SESSION_ID,
+  isBotInboxConversation,
   isQuotedOrDeferredFileEdit,
   isWorkspaceProjectsCommand,
   isWorkspaceProjectQuery,
@@ -65,7 +71,7 @@ import {
   historicalCoordinatorFailure,
   locateHistoricalQueries,
 } from './historical-workspace-query.ts';
-import type {ModelGatewayEngine} from './model-gateway.ts';
+import {kernelIdToCliId, type ModelGatewayEngine} from './model-gateway.ts';
 import {quickChatAttachment} from './quick-chat-context.ts';
 import {
   ChiefTransportUnavailable,
@@ -848,6 +854,9 @@ function extractUiContracts(
 }
 
 interface ChannelPostRequest {
+  readonly composerRun?: ConversationRunOptions;
+  readonly onAccepted?: () => void;
+  readonly thinkingLevel?: ChatReasoningEffort;
   readonly channelId?: string;
   readonly content: string;
   readonly attachments?: readonly PostAttachment[];
@@ -1122,16 +1131,25 @@ export class RequirementsCollabEngine {
     const rows = channelId
       ? (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC, rowid ASC',
+            'SELECT * FROM v4_visible_channel_posts WHERE session_id = ? AND channel_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId, channelId) as SqlRow[])
       : (this.db
           .prepare(
-            'SELECT * FROM v4_collab_posts WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
+            'SELECT * FROM v4_visible_channel_posts WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
           )
           .all(sessionId) as SqlRow[]);
 
-    const mapped = rows.map(r => this.mapPostRow(r));
+    const readers = new Map<string, string[]>();
+    for (const entry of this.db.prepare(`SELECT DISTINCT post_id, target_agent_name FROM v4_collab_unread_queue
+      WHERE session_id=? AND status IN ('processing','done')`).all(sessionId)) {
+      const id = String(entry.post_id);
+      const names = readers.get(id) ?? [];
+      names.push(String(entry.target_agent_name));
+      readers.set(id, names);
+    }
+    const hidden = new Set(this.db.prepare('SELECT DISTINCT h.event_id FROM v4_thread_hidden_events h JOIN v4_collab_posts p ON p.id=h.event_id WHERE p.session_id=?').all(sessionId).map(r => String(r.event_id)));
+    const mapped = rows.map(r => ({...this.mapPostRow(r), hiddenInThread:hidden.has(String(r.id)), readBy: readers.get(String(r.id))}));
     const historicalQueries = locateHistoricalQueries(mapped);
     const existing = historicalQueries.size
       ? new Set(mapped.map(post => post.id))
@@ -1159,7 +1177,7 @@ export class RequirementsCollabEngine {
       }
     >();
     for (const p of allPosts) {
-      if (!p.parentPostId) continue;
+      if (!p.parentPostId || p.hiddenInThread) continue;
       const cur = replyStats.get(p.parentPostId) ?? {
         count: 0,
         avatars: new Set<string>(),
@@ -1191,6 +1209,18 @@ export class RequirementsCollabEngine {
       str(r, 'model_label'),
       content,
     );
+    let attachments = parseJson<PostAttachment[]>(str(r,'attachments_json'),[]);
+    if (attachments.some(att=>att.id.startsWith('chief-receipts-') && att.traceSteps?.some(step=>/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(step.detail ?? '')))) {
+      const row = this.db.prepare('SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=? AND session_id=? AND channel_id=?')
+        .get(str(r,'id').replace(/^chief-reply-/,''),str(r,'session_id'),str(r,'channel_id'));
+      const journal = parseJson<{observations?: {callId?:string; result?:string}[]}>(String(row?.progress_json ?? ''),{});
+      const notes = new Map(journal.observations?.map(note=>[note.callId,note]));
+      attachments = attachments.map(att=>att.id.startsWith('chief-receipts-') ? {...att, traceSteps:att.traceSteps?.map(step=>{
+        if (!/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(step.detail ?? '')) return step;
+        const saved = notes.get(step.id)?.result;
+        return {...step,detail:saved ? chiefToolOutput(parseJson<unknown>(saved,null)) : undefined};
+      })} : att);
+    }
     return {
       id: str(r, 'id'),
       sessionId: str(r, 'session_id'),
@@ -1208,7 +1238,7 @@ export class RequirementsCollabEngine {
           : '这条历史消息当时没有收到模型回复。'
         : content,
       ...(failed ? {historicalFailure: {}} : {}),
-      attachments: parseJson<PostAttachment[]>(str(r, 'attachments_json'), []),
+      attachments,
       mentions: parseJson<string[]>(str(r, 'mentions_json'), []),
       reactions: parseJson<PostReaction[]>(str(r, 'reactions_json'), []),
       threadStatus: statusRaw === 'resolved' ? 'resolved' : 'open',
@@ -1245,6 +1275,7 @@ export class RequirementsCollabEngine {
   }
   private insertPost(input: {
     readonly id?: string;
+    readonly updateOnRetry?: boolean;
     readonly sessionId: string;
     readonly channelId: string;
     readonly parentPostId?: string | null;
@@ -1269,7 +1300,13 @@ export class RequirementsCollabEngine {
       .prepare(
         `INSERT INTO v4_collab_posts
          (id, session_id, channel_id, parent_post_id, author_id, author_name, author_kind, author_avatar, author_color, model_label, content, attachments_json, mentions_json, reactions_json, thread_status, resolved_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'open', NULL, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', 'open', NULL, ?, ?)
+         ${
+           input.updateOnRetry
+             ? `ON CONFLICT(id) DO UPDATE SET model_label=excluded.model_label, content=excluded.content,
+           mentions_json=excluded.mentions_json, attachments_json=excluded.attachments_json, updated_at=excluded.updated_at`
+             : ''
+         }`,
       )
       .run(
         id,
@@ -1365,6 +1402,8 @@ export class RequirementsCollabEngine {
   postAgentNotice(
     sessionId: string,
     input: {
+      readonly id?: string;
+      readonly replyToSourceId?: string;
       readonly content: string;
       readonly channelId?: string;
       readonly parentPostId?: string | null;
@@ -1390,6 +1429,10 @@ export class RequirementsCollabEngine {
     return this.insertPost({
       sessionId,
       channelId: resolvedChannel,
+      ...(input.id ? {id: input.id, updateOnRetry: true} : {}),
+      ...(input.replyToSourceId
+        ? {id: 'chief-reply-' + input.replyToSourceId, updateOnRetry: true}
+        : {}),
       parentPostId: input.parentPostId ?? null,
       authorId: input.authorId ?? 'agent-coordinator',
       authorName: input.authorName ?? 'Coordinator',
@@ -2598,6 +2641,15 @@ export class RequirementsCollabEngine {
     );
   }
 
+  isChannelWriting(sessionId: string, channelId: string): boolean {
+    const inChannel = this.db.prepare(
+      'SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=?',
+    );
+    return [...this.activePosts.keys()].some(id =>
+      inChannel.get(id, sessionId, channelId),
+    );
+  }
+
   async postToChannel(
     sessionId: string,
     input: ChannelPostRequest,
@@ -2622,12 +2674,12 @@ export class RequirementsCollabEngine {
     const trimmed = input.content.trim();
     const benchmarkLocked = benchmarkModelLocked();
     const quickChatScope =
-      sessionId === BOT_INBOX_SESSION_ID || session.sessionKind === 'demo'
+      isBotInboxConversation(sessionId) || session.sessionKind === 'demo'
         ? input.quickChatScope
         : undefined;
     const canDelegate = !quickChatScope && !input.parentPostId;
     const delegation = canDelegate ? parseBotDelegation(trimmed) : null;
-    const createPost = () => {
+    const createPost = () => this.store.atomic(() => {
       if (
         !quickChatScope &&
         benchmarkLocked &&
@@ -2643,7 +2695,7 @@ export class RequirementsCollabEngine {
           400,
         );
       }
-      return this.insertPost({
+      const created = this.insertPost({
         sessionId,
         channelId,
         parentPostId: input.parentPostId ?? null,
@@ -2675,7 +2727,9 @@ export class RequirementsCollabEngine {
                 attachment?.kind !== 'workspace_project',
             ),
       });
-    };
+      if (input.composerRun) this.db.prepare('INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)').run(created.id, JSON.stringify(input.composerRun));
+      return created;
+    });
     const finish = (post: CollabPostRecord) =>
       this.finishChannelPost(input, {
         session,
@@ -2688,7 +2742,16 @@ export class RequirementsCollabEngine {
         humanPost: post,
       });
     const {requestId} = input;
-    if (requestId === undefined) return finish(createPost());
+    if (requestId === undefined) {
+      const post = createPost();
+      const pending = finish(post);
+      this.activePosts.set(post.id, pending);
+      try {
+        return await pending;
+      } finally {
+        this.activePosts.delete(post.id);
+      }
+    }
     if (!/^[a-z0-9][a-z0-9_-]{7,79}$/i.test(requestId)) {
       throw new ForgeError(
         'VALIDATION_ERROR',
@@ -2702,6 +2765,8 @@ export class RequirementsCollabEngine {
       content: input.content,
       attachments: input.attachments ?? [],
       author: input.authorName ?? null,
+      ...(input.thinkingLevel ? {thinkingLevel: input.thinkingLevel} : {}),
+      ...(input.composerRun ? {composerRun:input.composerRun} : {}),
       allowCli: input.allowCli ?? null,
       quickChatSource: quickChatScope ?? null,
     });
@@ -2735,6 +2800,7 @@ export class RequirementsCollabEngine {
       return {kind: 'new' as const, post};
     });
     const {post} = accepted;
+    input.onAccepted?.();
     if (accepted.kind === 'existing') {
       return (
         this.activePosts.get(post.id) ?? {
@@ -2849,7 +2915,7 @@ export class RequirementsCollabEngine {
 
     if (
       delegation &&
-      sessionId === BOT_INBOX_SESSION_ID &&
+      isBotInboxConversation(sessionId) &&
       delegation.kind === 'write'
     ) {
       const summary = workspaceProjectSummary(
@@ -2883,35 +2949,51 @@ export class RequirementsCollabEngine {
       };
     }
 
-    if (
-      !quickChatScope &&
-      sessionId === BOT_INBOX_SESSION_ID &&
-      trimmed.startsWith('/')
-    ) {
-      this.postAgentNotice(sessionId, {
-        channelId,
-        modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
-        content: isEn
-          ? 'Use `/projects` to list active projects, or select a project to continue engineering work.'
-          : '发送 `/projects` 查看正在推进的项目，或选择一个项目继续工程工作。',
-      });
-      return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
-    }
-
     const cmdMatch = /^\/([a-zA-Z_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
     if (cmdMatch && !quickChatScope) {
       const cmd = cmdMatch[1]!.toLowerCase();
       const arg = (cmdMatch[2] ?? '').trim();
-      const spawnedCount = await this.handleSlashCommand({
-        sessionId,
-        channelId,
-        rootPostId: input.parentPostId ?? humanPost.id,
-        cmd,
-        arg,
-        sessionTitle: session.title,
-        isEn,
-      });
-      return {post: humanPost, triggeredCommand: cmd, spawnedCount};
+
+      if (cmd === 'projects') {
+        const summary = workspaceProjectSummary(
+          this.store,
+          this.dataDir,
+          isEn ? 'en' : 'zh-CN',
+        );
+        this.postAgentNotice(sessionId, {
+          channelId,
+          modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+          content: describeWorkspaceProjects(
+            this.store,
+            this.dataDir,
+            isEn ? 'en' : 'zh-CN',
+            'conversation',
+          ),
+          attachments: workspaceProjectAttachments(summary, humanPost.id),
+        });
+        return {post: humanPost, triggeredCommand: 'projects', spawnedCount: 1};
+      }
+
+      const knownSlash = new Set([
+        'prd',
+        'spec',
+        'whiteboard',
+        'mockup',
+        'review',
+        'schedule',
+      ]);
+      if (knownSlash.has(cmd)) {
+        const spawnedCount = await this.handleSlashCommand({
+          sessionId,
+          channelId,
+          rootPostId: input.parentPostId ?? humanPost.id,
+          cmd,
+          arg,
+          sessionTitle: session.title,
+          isEn,
+        });
+        return {post: humanPost, triggeredCommand: cmd, spawnedCount};
+      }
     }
 
     // Parse @mentions or auto-route based on channel & discussion topic
@@ -2924,20 +3006,20 @@ export class RequirementsCollabEngine {
     );
 
     const addressedToChief =
-      sessionId === BOT_INBOX_SESSION_ID ||
+      isBotInboxConversation(sessionId) ||
       ((session.sessionKind === 'workspace' ||
         (benchmarkLocked && session.sessionKind === 'benchmark')) &&
         (matchedAgents.some(agent => agent.handle === 'coordinator') ||
           (!input.parentPostId &&
             !matchedAgents.length &&
             channelId.endsWith('-requirements'))));
-    if (addressedToChief && !quickChatScope && !trimmed.startsWith('/')) {
+    if (addressedToChief && !quickChatScope) {
       this.enqueueUnread({
         sessionId,
         channelId,
         postId: humanPost.id,
         targetAgentId: 'chief-supervisor',
-        targetAgentName: isEn ? 'Chief Supervisor' : '工程总管',
+        targetAgentName: isEn ? 'Harnessless Bot' : 'Harnessless Bot',
         fromAuthor: humanPost.authorName,
         summary: trimmed.slice(0, 140),
       });
@@ -2946,6 +3028,7 @@ export class RequirementsCollabEngine {
         humanPost.id,
         isEn,
         input.allowCli,
+        input.thinkingLevel,
       );
       return {post: humanPost, triggeredCommand: null, spawnedCount};
     }
@@ -2953,7 +3036,7 @@ export class RequirementsCollabEngine {
     const isDeterministicMode =
       !benchmarkLocked &&
       (input.allowCli === false ||
-        process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+        process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
         Boolean(process.env['NODE_TEST_CONTEXT']) ||
         process.argv.includes('--test'));
 
@@ -2961,7 +3044,7 @@ export class RequirementsCollabEngine {
     if (quickChatScope && !coordinatorAgent) {
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
-    if (sessionId === BOT_INBOX_SESSION_ID && !coordinatorAgent) {
+    if (isBotInboxConversation(sessionId) && !coordinatorAgent) {
       this.postAgentNotice(sessionId, {
         channelId,
         parentPostId: input.parentPostId,
@@ -2976,7 +3059,7 @@ export class RequirementsCollabEngine {
       return {post: humanPost, triggeredCommand: null, spawnedCount: 0};
     }
     const targets: AgentPersonaRecord[] =
-      quickChatScope || benchmarkLocked || sessionId === BOT_INBOX_SESSION_ID
+      quickChatScope || benchmarkLocked || isBotInboxConversation(sessionId)
         ? coordinatorAgent
           ? [coordinatorAgent]
           : []
@@ -3392,43 +3475,106 @@ export class RequirementsCollabEngine {
     queueId: string,
     isEn: boolean,
     allowCli?: boolean,
+    thinkingLevel?: ChannelPostRequest['thinkingLevel'],
   ) {
     const language = isEn ? 'en' : 'zh-CN';
     const origin = {
+      replyToSourceId: post.id,
       channelId: post.channelId,
       parentPostId: post.parentPostId,
-      authorName: isEn ? 'Chief Supervisor' : '工程总管',
+      authorName: isEn ? 'Harnessless Bot' : 'Harnessless Bot',
     };
+    const storedRun = this.db.prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?').get(post.id);
+    const run = storedRun ? parseJson<ConversationRunOptions>(String(storedRun.options_json), {}) : undefined;
+    const mode = run?.mode ?? session.executionMode;
+    if (mode === 'local' && !benchmarkModelLocked()) {
+      const summary = workspaceProjectSummary(this.store, this.dataDir, language);
+      this.store.atomic(() => {
+        this.postAgentNotice(session.id, {...origin, modelLabel: 'Local · workspace snapshot',
+          content: (isEn ? 'Offline workspace snapshot' : '本地离线工作区快照') + '\n\n' + summary.text,
+          attachments: workspaceProjectAttachments(summary, post.id)});
+        this.db.prepare("UPDATE v4_collab_unread_queue SET status='done', processed_at=? WHERE id=?").run(nowIso(), queueId);
+      });
+      return 1;
+    }
     try {
       if (allowCli === false)
         throw new ChiefTransportUnavailable('当前请求已关闭本地模型调用。');
-      const reply = await this.chief.respond({session, post, language});
+      const defaultAgent = this.resolveAgent('coordinator');
+      const agent = run?.providerId && defaultAgent ? {...defaultAgent, bindingKind: 'provider_model' as const, providerId: run.providerId, modelId: run.model ?? null} : defaultAgent;
+      const cliId = run?.cliId ?? (agent?.bindingKind === 'cli_harness' ? kernelIdToCliId(agent.harnessId) : null);
+      if (
+        !benchmarkModelLocked() &&
+        agent?.bindingKind === 'cli_harness' &&
+        !cliId
+      )
+        throw new ChiefTransportUnavailable(
+          '当前选择的 CLI 无可用模型适配器。',
+        );
+      const reply = await this.chief.respond({
+        session,
+        post,
+        language,
+        thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
+        binding:
+          !run?.cliId && agent && agent.bindingKind !== 'cli_harness'
+            ? {
+                kind: 'provider',
+                invoke: async (systemPrompt, userPrompt) => {
+                  const result = await this.gateway.invokeAgentModel({
+                    agentId: agent.id,
+                    boundProviderAgent: agent,
+                    composerRun: run,
+                    systemPrompt,
+                    userPrompt,
+                    allowCli: false,
+                    enableTools: false,
+                    thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
+                  });
+                  if (!result.text || result.mode !== 'live-api')
+                    throw new ChiefTransportUnavailable(
+                      result.error ||
+                        agent.resolvedModelLabel + ' 未返回答复。',
+                    );
+                  return {text: result.text, modelLabel: result.modelLabel};
+                },
+              }
+            : cliId
+              ? {kind: 'cli', cliId, model: run?.model ?? (run?.cliId ? null : agent?.modelId ?? null)}
+              : undefined,
+      });
       this.store.atomic(() => {
         if (!this.chief.journal.replyId(post.id)) {
           const answer = this.postAgentNotice(session.id, {
             ...origin,
             modelLabel: reply.modelLabel,
             content: reply.content,
-            attachments: reply.tools.length
-              ? [
-                  {
-                    id: 'chief-receipts-' + post.id,
-                    kind: 'tool_trace',
-                    title: isEn ? 'Chief tool receipts' : '总管工具回执',
-                    traceMode: 'compact',
-                    traceStatus: 'done',
-                    traceSteps: reply.tools.map((note, index) => ({
-                      id: note.callId ?? 'chief-rejected-' + index,
-                      kind: 'tool',
-                      label: note.tool,
-                      detail: note.ok
-                        ? (isEn ? 'Completed · ' : '已执行 · ') +
-                          note.callId?.slice(0, 12)
-                        : note.result,
-                    })),
-                  },
-                ]
-              : [],
+            attachments: [
+              ...(reply.planItems !== undefined
+                ? [planAttachment('chief-plan-' + post.id, reply.planItems)]
+                : []),
+              ...(reply.tools.length || reply.summary || reply.activity?.length
+                ? [
+                    {
+                      id: 'chief-receipts-' + post.id,
+                      reasoningSummary: reply.summary,
+                      activity:reply.activity,
+                      kind: 'tool_trace',
+                      title: isEn ? 'Chief tool receipts' : '总管工具回执',
+                      traceMode: 'compact',
+                      traceStatus: 'done',
+                      traceSteps: reply.tools.map((note, index) => ({
+                        id: note.callId ?? 'chief-rejected-' + index,
+                        kind: 'tool',
+                        label: note.tool,
+                        status: note.ok ? 'done' : 'failed',
+                        target: note.target,
+                        detail: note.ok ? note.displayOutput : note.result,
+                      })),
+                    } satisfies PostAttachment,
+                  ]
+                : []),
+            ],
           });
           this.chief.journal.bindReply(post.id, answer.id);
         }
@@ -3442,7 +3588,7 @@ export class RequirementsCollabEngine {
     } catch (error) {
       this.store.atomic(() => {
         if (
-          error instanceof ChiefTransportUnavailable &&
+          error instanceof ChiefTransportUnavailable && mode !== 'live' && !run?.cliId && !run?.providerId &&
           !benchmarkModelLocked() &&
           !post.attachments.length &&
           isWorkspaceProjectQuery(post.content)
@@ -3466,9 +3612,7 @@ export class RequirementsCollabEngine {
           this.postAgentNotice(session.id, {
             ...origin,
             modelLabel: isEn ? 'Model request failed' : '模型调用失败',
-            content: isEn
-              ? 'Chief stopped: ' + reason
-              : '总管已停止。' + reason,
+            content: reason,
           });
           this.db
             .prepare(
@@ -3490,14 +3634,16 @@ export class RequirementsCollabEngine {
     sourcePostId?: string,
     explicitIsEn?: boolean,
     allowCli?: boolean,
+    thinkingLevel?: ChannelPostRequest['thinkingLevel'],
   ): Promise<number> {
     const isEn = explicitIsEn ?? this.isSessionEnglish(sessionId);
     const queued = this.db
       .prepare(
         `SELECT q.id, q.channel_id, q.post_id, q.target_agent_id, q.summary,
-                p.parent_post_id, p.content, p.attachments_json
+                p.parent_post_id, p.content, p.attachments_json, run.options_json AS composer_options
          FROM v4_collab_unread_queue q
          LEFT JOIN v4_collab_posts p ON p.id = q.post_id AND p.session_id = q.session_id
+         LEFT JOIN v4_post_run_options run ON run.post_id = q.post_id
          WHERE q.session_id = ? AND q.status = 'queued' AND (? IS NULL OR q.post_id = ?)
          ORDER BY q.created_at ASC, q.rowid ASC LIMIT ?`,
       )
@@ -3517,6 +3663,7 @@ export class RequirementsCollabEngine {
           id: str(row, 'id'),
           channelId: str(row, 'channel_id'),
           postId,
+          composerRun:row.composer_options ? parseJson<ConversationRunOptions>(String(row.composer_options), {}) : undefined,
           targetAgentId: str(row, 'target_agent_id'),
           parentPostId: nullableStr(row, 'parent_post_id'),
           content: str(row, 'content') || str(row, 'summary'),
@@ -3559,6 +3706,7 @@ export class RequirementsCollabEngine {
             item.id,
             isEn,
             allowCli,
+            thinkingLevel,
           );
         else
           this.db
@@ -3579,10 +3727,11 @@ export class RequirementsCollabEngine {
         ? []
         : this.db
             .prepare(
-              `SELECT author_kind, author_name, author_id, model_label, content FROM v4_collab_posts
+              `SELECT author_kind, author_name, author_id, model_label, content FROM v4_visible_channel_posts
          WHERE session_id = ? AND channel_id = ?
            AND rowid < (SELECT rowid FROM v4_collab_posts WHERE id = ?)
            AND (parent_post_id IS ? OR id = ?)
+           AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM v4_thread_hidden_events hidden WHERE hidden.event_id=v4_visible_channel_posts.id))
            AND model_label <> ?
            AND NOT EXISTS (
              SELECT 1 FROM json_each(attachments_json)
@@ -3594,6 +3743,7 @@ export class RequirementsCollabEngine {
               sessionId,
               item.channelId,
               item.postId,
+              item.parentPostId,
               item.parentPostId,
               item.parentPostId,
               WORKSPACE_PROJECT_SUMMARY_SOURCE,
@@ -3623,7 +3773,7 @@ export class RequirementsCollabEngine {
           : '';
 
       const isCoordinatorLive = agent.handle === 'coordinator';
-      const inBotInbox = sessionId === BOT_INBOX_SESSION_ID;
+      const inBotInbox = isBotInboxConversation(sessionId);
       const readOnlyContext = inBotInbox || Boolean(item.quickChatSource);
       const deferredEdit = isQuotedOrDeferredFileEdit(userTopic);
       const pageSource = item.quickChatSource
@@ -3678,9 +3828,65 @@ export class RequirementsCollabEngine {
         : isCoordinatorLive
           ? coordinatorSystemPrompt
           : agent.systemPrompt;
+      const planPostId = 'plan-reply-' + item.id;
+      let livePlan: PostAttachment | undefined;
+      const fetchCalls = new Map<string, WebFetchCall>();
+      const fetchAttachments = () => Array.from(fetchCalls.values(), webFetchAttachment);
+      const activity:ConversationActivity[]=[];
+      const setBlock=(next:ConversationActivity)=>{
+        const index=activity.findIndex(b=>b.id===next.id);
+        if(index<0)activity.push(next);else activity[index]=next;
+      };
+      const commentaryAttachment=():PostAttachment[]=>fetchCalls.size || activity.some(b=>b.kind==='commentary')
+        ? [{id:'activity-'+item.id,kind:'tool_trace',title:'Activity',activity:activity.slice()}]:[];
+      let liveTools: PostAttachment | undefined;
+      let published = false;
+      const planReply = {
+        id: planPostId,
+        updateOnRetry: true,
+        sessionId,
+        channelId: item.channelId,
+        parentPostId: item.parentPostId,
+        authorId: agent.id,
+        authorName: agentName,
+        authorKind: 'agent' as const,
+        authorAvatar: agent.avatarKey,
+        authorColor: agent.accentColor,
+      };
+      const emitProgress = () => {
+        published = true;
+        this.insertPost({...planReply, modelLabel:agent.resolvedModelLabel, content:'',
+          attachments:[...commentaryAttachment(),...(livePlan ? [livePlan] : []), ...(liveTools ? [liveTools] : []),...fetchAttachments()]});
+      };
       const inv = await this.gateway
         .invokeAgentModel({
           agentId: agent.id,
+          onWebFetch: call => {
+            fetchCalls.set(call.id,call);
+            setBlock({kind:'tool',id:call.id,tool:'WebFetch',status:call.status==='running'?'started':call.status==='failed'?'failed':'completed'});
+            emitProgress();
+          },
+          onCommentary: (id,text) => {
+            setBlock({kind:'commentary',id:'text-'+id,text:text.slice(0,65536)});
+            emitProgress();
+          },
+          onShellCalls: calls => {
+            for(const call of calls)setBlock({kind:'tool',id:call.id,tool:call.toolName,status:call.state==='running'?'started':call.state==='done'?'completed':'failed'});
+            if (!calls.length && liveTools?.traceSteps) {
+              const cleared = new Set(liveTools.traceSteps.map(step => step.id));
+              for (let i=activity.length-1;i>=0;i--) if (cleared.has(activity[i]!.id)) activity.splice(i,1);
+            }
+
+            if (!published && !calls.length) return;
+            liveTools = calls.length ? shellAttachment('tools-'+item.id,calls) : undefined;
+            emitProgress();
+          },
+          composerRun: item.composerRun,
+          onPlan: items => {
+            if (!livePlan && !items.length) return;
+            livePlan = planAttachment('plan-' + item.id, items);
+            emitProgress();
+          },
           systemPrompt: [
             deferredEdit
               ? 'Answer the discussion only. The file operation in the message is quoted or deferred. No execution is authorized in this turn.'
@@ -3698,32 +3904,33 @@ export class RequirementsCollabEngine {
           cwd: readOnlyContext || deferredEdit ? undefined : workspaceCwd,
           enableTools: !readOnlyContext && !deferredEdit,
           toolFree: readOnlyContext || deferredEdit,
-          thinkingLevel: 'low',
+          thinkingLevel: item.composerRun?.thinkingLevel ?? thinkingLevel ?? 'low',
           allowCli,
         })
-        .catch(() => ({
+        .catch((error: unknown) => ({
           mode: 'local-deterministic' as const,
           modelLabel: agent.resolvedModelLabel,
           text: null,
-          error: isEn ? 'Model request failed' : '模型调用失败',
+          error: error instanceof Error ? error.message : isEn ? 'Model request failed' : '模型调用失败',
           toolTraces: undefined,
         }));
 
       const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';
-      const liveRequested =
+      const liveRequested = item.composerRun?.mode !== 'local' && (item.composerRun?.mode === 'live' || Boolean(item.composerRun?.cliId || item.composerRun?.providerId) ||
         benchmarkModelLocked() ||
         (allowCli ??
           !(
-            process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+            process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
             process.env['NODE_TEST_CONTEXT'] ||
             process.argv.includes('--test')
-          ));
+          )));
       if (
         (liveRequested || item.quickChatSource) &&
-        (!isLiveResponse || !inv.text?.trim())
+        (!isLiveResponse || (!inv.text?.trim() && !inv.toolTraces?.some(trace=>trace.publication || trace.artifactOpen)))
       ) {
         this.store.atomic(() => {
           this.insertPost({
+            ...(published ? planReply : {}),
             sessionId,
             channelId: item.channelId,
             parentPostId: item.parentPostId,
@@ -3733,9 +3940,11 @@ export class RequirementsCollabEngine {
             authorAvatar: agent.avatarKey,
             authorColor: agent.accentColor,
             modelLabel: isEn ? 'Model request failed' : '模型调用失败',
-            attachments: item.quickChatSource
-              ? [item.quickChatSource]
-              : undefined,
+            attachments: [
+              ...commentaryAttachment(), ...fetchAttachments(),
+              ...(livePlan ? [livePlan] : []),
+              ...(item.quickChatSource ? [item.quickChatSource] : []),
+            ],
             content: item.quickChatSource
               ? isEn
                 ? 'No model reply was received. Retry in Quick Chat.'
@@ -3757,26 +3966,43 @@ export class RequirementsCollabEngine {
         const attachments: PostAttachment[] = item.quickChatSource
           ? [item.quickChatSource]
           : [];
+        if (livePlan) attachments.push(livePlan);
+        if (liveTools) attachments.push(liveTools);
+        attachments.push(...fetchAttachments());
+        attachments.push(...commentaryAttachment());
 
-        if (inv.toolTraces && inv.toolTraces.length > 0) {
+        for (const trace of inv.toolTraces??[]) if(trace.publication) attachments.push({
+          id:'artifact-'+trace.publication.id+'-'+trace.callId,kind:'file',title:trace.publication.title,publication:trace.publication,
+        });
+        const traces = inv.toolTraces?.filter(trace=>(!liveTools||!trace.shell) &&
+          !(trace.webFetch && trace.callId && fetchCalls.has(trace.callId)));
+        if (traces && traces.length > 0) {
           attachments.push({
             id: `att-trace-${randomUUID().slice(0, 6)}`,
             kind: 'tool_trace',
             title: isEn
-              ? `Ran ${inv.toolTraces.length} ${inv.toolTraces.length === 1 ? 'tool' : 'tools'}`
-              : `已执行 ${inv.toolTraces.length} 个工具调用`,
+              ? `Ran ${traces.length} ${traces.length === 1 ? 'tool' : 'tools'}`
+              : `已执行 ${traces.length} 个工具调用`,
             traceMode: 'compact',
             traceStatus: 'done',
-            traceSteps: inv.toolTraces.map((tr, idx) => ({
-              id: `st-live-${idx}-${randomUUID().slice(0, 4)}`,
-              label: `${tr.toolName}${tr.ok ? '' : ' (error)'}`,
+            traceSteps: traces.map((tr, idx) => ({
+              shell: tr.shell,
+              webFetch: tr.webFetch,
+              fileChange:tr.fileChange, fileRead:tr.fileRead, toolInput:tr.toolInput,
+              publication:tr.publication,
+              artifactOpen:tr.artifactOpen,
+              status: tr.ok ? 'done' : 'failed',
+              id: tr.callId ?? `st-live-${idx}-${randomUUID().slice(0, 4)}`,
+              label: tr.toolName,
               kind: tr.toolName === 'read' ? 'search' : 'tool',
               detail: tr.summary,
             })),
           });
         }
 
-        if (inBotInbox && !isLiveResponse) {
+        if (!replyContent && inv.toolTraces?.some(trace=>trace.publication || trace.artifactOpen)) {
+          replyContent='';
+        } else if (inBotInbox && !isLiveResponse) {
           replyContent = workspaceFacts;
         } else if (isCoordinatorLive) {
           replyContent =
@@ -3942,6 +4168,7 @@ export class RequirementsCollabEngine {
         }
 
         const createdPost = this.insertPost({
+          ...(published ? planReply : {}),
           sessionId,
           channelId: item.channelId,
           parentPostId: item.parentPostId,
@@ -4344,7 +4571,7 @@ export class RequirementsCollabEngine {
     });
     const postRows = this.db
       .prepare(
-        "SELECT * FROM v4_collab_posts WHERE session_id IN (SELECT id FROM v4_master_sessions WHERE session_kind='workspace') ORDER BY created_at DESC LIMIT 12",
+        "SELECT * FROM v4_visible_channel_posts WHERE session_id IN (SELECT id FROM v4_master_sessions WHERE session_kind='workspace') ORDER BY created_at DESC LIMIT 12",
       )
       .all() as SqlRow[];
     const recentPosts = postRows.map(r => this.mapPostRow(r));

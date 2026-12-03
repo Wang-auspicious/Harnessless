@@ -29,7 +29,7 @@ import type {
 } from '../shared/workspace-suite-types.ts';
 import {createWorkspaceTask} from './task-context.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
-import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import {isDemoWorkspacePath} from '../store/workspace-path.ts';
 import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
 
@@ -119,7 +119,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         return false;
       const measured = master.chiefBenchmarkRepoIds.has(repo.id);
       if (
-        ctx.sourceSessionId !== BOT_INBOX_SESSION_ID &&
+        !isBotInboxConversation(ctx.sourceSessionId) &&
         (sourceSession?.repoId !== repo.id ||
           !(
             sourceSession.sessionKind === 'workspace' ||
@@ -134,7 +134,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           session =>
             (session.sessionKind === 'workspace' ||
               (measured && session.sessionKind === 'benchmark')) &&
-            session.id !== BOT_INBOX_SESSION_ID,
+            !isBotInboxConversation(session.id),
         )
       );
     });
@@ -533,7 +533,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           master.collab.postAgentNotice(ctx.sourceSessionId, {
             channelId: ctx.channelId,
             parentPostId: ctx.sourcePostId,
-            authorName: '工程总管',
+            authorName: 'Harnessless Bot',
             modelLabel: '待决事项',
             content:
               a.question +
