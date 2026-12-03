@@ -2176,34 +2176,9 @@ span.mp-chat-diff-path {
   opacity: 1 !important;
 }
 
-@keyframes cds-shimmer-text-shine {
-  0% {
-    background-position: 100% 0;
-  }
-
-  100% {
-    background-position: -100% 0;
-  }
-}
-
-.cds-shimmer-text {
-  background-image: linear-gradient(
-    90deg,
-    currentColor 0%,
-    color-mix(in srgb, currentColor 45%, var(--mp-shimmer-peak, #ffffff)) 50%,
-    currentColor 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: cds-shimmer-text-shine 3s linear infinite;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .epitaxy-thinking-shimmer,
-  .mp-chat-turn-status[data-thinking='true'] .mp-chat-turn-status-label,
-  .cds-shimmer-text {
+  .mp-chat-turn-status[data-thinking='true'] .mp-chat-turn-status-label {
     animation: none;
     will-change: auto;
   }

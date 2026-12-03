@@ -1,19 +1,25 @@
+import {useChapterPin} from './TranscriptChapters.tsx';
 import {useEffect, useId, useRef, useState, type ReactNode} from 'react';
 import type {CollabPostRecord} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './message-actions.css';
 
-interface MessageActionsProps {
-  post: CollabPostRecord;
+export type ActionMessage = Pick<
+  CollabPostRecord,
+  'sessionId' | 'id' | 'authorKind' | 'createdAt' | 'content' | 'readBy'
+>;
+interface MessageActionsProps<T extends ActionMessage> {
+  post: T;
   timeLabel: string;
   language: StudioLang;
   busy: boolean;
   lastPostId?: string;
   onHistory: (
-    action: 'rewind' | 'fork',
-    post: CollabPostRecord,
+    action: 'rewind' | 'fork' | 'edit',
+    post: T,
     lastPostId?: string,
+    editText?: string,
   ) => Promise<boolean>;
   focusComposer: () => void;
 }
@@ -30,27 +36,66 @@ function ActionTip({
   return (
     <span className="history-tip">
       {children}
-      <span role="tooltip" className="history-tip-popup">
-        {title}
+      <span
+        role="tooltip"
+        className="history-tip-popup"
+        data-multiline={detail ? 'true' : undefined}
+      >
+        <span className="history-tip-title">{title}</span>
         {detail && <small>{detail}</small>}
       </span>
     </span>
   );
 }
 
-export function MessageActions({
+export function MessageActions<T extends ActionMessage>({
   post,
   timeLabel,
   language,
   busy,
   lastPostId,
-  onHistory,
+  onHistory: performHistory,
   focusComposer,
-}: MessageActionsProps) {
+}: MessageActionsProps<T>) {
+  const [historyError, setHistoryError] = useState('');
+  const onHistory: MessageActionsProps<T>['onHistory'] = async (...args) => {
+    setHistoryError('');
+    try {
+      const ok = await performHistory(...args);
+      if (!ok)
+        setHistoryError(
+          t(
+            language,
+            '操作未完成，请查看最新消息后重试。',
+            'Review the latest messages and retry.',
+          ),
+        );
+      return ok;
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : String(error));
+      return false;
+    }
+  };
   const human = post.authorKind === 'human';
+  const chapter=useChapterPin(post.id,post.content);
+  const [showReceipt, setShowReceipt] = useState(false);
+  const read = Boolean(post.readBy?.length);
+  const receiptLabel = read
+    ? t(language, '已读', 'Read')
+    : t(language, '已送达', 'Delivered');
+  const receiptId = useId();
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>(
     'idle',
   );
+  const editKey = `harnessless.message-edit.${post.sessionId}.${post.id}`;
+  const [edit, setEdit] = useState<string | null>(() =>
+    sessionStorage.getItem(editKey),
+  );
+  function changeEdit(value: string | null) {
+    setEdit(value);
+    if (value === null) sessionStorage.removeItem(editKey);
+    else sessionStorage.setItem(editKey, value);
+  }
   const copyRequest = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -84,13 +129,18 @@ export function MessageActions({
     const text = post.content.trim();
     const rendered = button
       .closest('article')
-      ?.querySelector('.mp-chat-markdown')
+      ?.querySelector(
+        '.mp-chat-answer .mp-chat-markdown, .mp-chat-bubble .mp-chat-markdown, .mp-chat-assistant-body > .mp-chat-markdown',
+      )
       ?.cloneNode(true);
     const fragment = rendered instanceof HTMLElement ? rendered : null;
     fragment?.querySelectorAll('button').forEach(button => button.remove());
     const html = fragment?.innerHTML;
     try {
-      if (
+      if (window.harnessless?.copyMessage) {
+        if (!(await window.harnessless.copyMessage(text, html)))
+          throw new Error('Clipboard write declined');
+      } else if (
         html &&
         typeof ClipboardItem !== 'undefined' &&
         navigator.clipboard?.write
@@ -158,17 +208,117 @@ export function MessageActions({
   const time = (
     <span className="history-action-time">
       {human && (
-        <span title={t(language, '已送达', 'Delivered')}>
-          <CdsIcon name="CheckDouble" size="xs" />
+        <span className="history-receipt">
+          <button
+            type="button"
+            className="history-action"
+            data-read={read}
+            aria-label={receiptLabel}
+            aria-expanded={showReceipt}
+            aria-controls={showReceipt ? receiptId : undefined}
+            title={receiptLabel}
+            onClick={() => setShowReceipt(open => !open)}
+            onBlur={() => setShowReceipt(false)}
+            onKeyDown={event => {
+              if (event.key === 'Escape') setShowReceipt(false);
+            }}
+          >
+            <CdsIcon name={read ? 'CheckDouble' : 'Check'} size="small" />
+          </button>
+          {showReceipt && (
+            <span
+              id={receiptId}
+              role="status"
+              className="history-receipt-detail"
+            >
+              {read
+                ? receiptLabel + ' · ' + post.readBy!.join('、')
+                : t(
+                    language,
+                    '已送达，等待接收方处理',
+                    'Delivered · awaiting recipient',
+                  )}
+            </span>
+          )}
         </span>
       )}
-      <time title={fullTime} dateTime={post.createdAt} aria-label={fullTime}>
-        {label}
-      </time>
+      <ActionTip title={fullTime}>
+        <time dateTime={post.createdAt} aria-label={fullTime}>
+          {label}
+        </time>
+      </ActionTip>
     </span>
   );
   return (
-    <div className="history-actions" data-align={human ? 'user' : 'assistant'}>
+    <div className="history-actions" data-chapter-anchor={post.id} data-align={human ? 'user' : 'assistant'}>
+      {historyError && (
+        <span className="history-error" role="alert">
+          {historyError}
+        </span>
+      )}
+      {edit !== null && (
+        <form
+          className="history-inline-edit"
+          onSubmit={async event => {
+            event.preventDefault();
+            if (busy || !edit.trim()) return;
+            if (
+              await onHistory(
+                'edit',
+                post,
+                expectedTail.current ?? lastPostId,
+                edit,
+              )
+            )
+              changeEdit(null);
+          }}
+        >
+          <textarea
+            aria-label={t(language, '编辑消息正文', 'Edit message text')}
+            autoFocus
+            value={edit}
+            onChange={e => changeEdit(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                changeEdit(null);
+              } else if (
+                e.key === 'Enter' &&
+                (e.metaKey || e.ctrlKey) &&
+                !e.nativeEvent.isComposing &&
+                !busy &&
+                edit.trim()
+              ) {
+                e.preventDefault();
+                void onHistory(
+                  'edit',
+                  post,
+                  expectedTail.current ?? lastPostId,
+                  edit,
+                ).then(ok => {
+                  if (ok) changeEdit(null);
+                });
+              }
+            }}
+          />
+          <footer>
+            <button
+              type="button"
+              className="history-inline-edit-cancel"
+              onClick={() => changeEdit(null)}
+            >
+              {t(language, '取消', 'Cancel')}
+            </button>
+            <button
+              type="submit"
+              className="history-inline-edit-save"
+              disabled={busy || !edit.trim()}
+            >
+              {t(language, '保存并发送', 'Save and send')}
+            </button>
+          </footer>
+        </form>
+      )}
       {human && time}
       <ActionTip title={copyState === 'copied' ? successLabel : copyLabel}>
         <button
@@ -181,7 +331,10 @@ export function MessageActions({
               : t(language, '复制回复', 'Copy reply')
           }
         >
-          <CdsIcon name={copyState === 'copied' ? 'Check' : 'Copy'} size="xs" />
+          <CdsIcon
+            name={copyState === 'copied' ? 'Check' : 'Copy'}
+            size="small"
+          />
         </button>
       </ActionTip>
       <span
@@ -197,6 +350,29 @@ export function MessageActions({
             : ''}
       </span>
       {human && (
+        <ActionTip
+          title={t(language, '编辑', 'Edit')}
+          detail={t(
+            language,
+            '回退到这里，然后发送编辑后的消息。',
+            'Rewinds to here, then sends your edit.',
+          )}
+        >
+          <button
+            type="button"
+            className="history-action"
+            disabled={busy}
+            aria-label={t(language, '编辑消息', 'Edit message')}
+            onClick={() => {
+              expectedTail.current = lastPostId;
+              changeEdit(post.content);
+            }}
+          >
+            <CdsIcon name="Edit" size="small" />
+          </button>
+        </ActionTip>
+      )}
+      {human && (
         <ActionTip title={rewindLabel} detail={rewindDetail}>
           <button
             type="button"
@@ -208,7 +384,7 @@ export function MessageActions({
               dialog.current?.showModal();
             }}
           >
-            <CdsIcon name="ArrowCounterClockwise" size="xs" />
+            <CdsIcon name="ArrowCounterClockwise" size="small" />
           </button>
         </ActionTip>
       )}
@@ -220,9 +396,14 @@ export function MessageActions({
           aria-label={forkLabel}
           onClick={() => void onHistory('fork', post)}
         >
-          <CdsIcon name="ArrowSplitRight" size="xs" />
+          <CdsIcon name="ArrowSplitRight" size="small" />
         </button>
       </ActionTip>
+      {!human && chapter.available && <ActionTip title={chapter.pinned ? t(language,'取消固定章节','Unpin chapter') : t(language,'固定为章节','Pin as chapter')}>
+        <button type="button" className="history-action" aria-pressed={chapter.pinned}
+          aria-label={chapter.pinned ? t(language,'取消固定章节','Unpin chapter') : t(language,'固定为章节','Pin as chapter')} onClick={chapter.toggle}>
+          <CdsIcon name={chapter.pinned?'PinFilled':'Pin'} size="small"/>
+        </button></ActionTip>}
       {!human && time}
       {human && (
         <dialog

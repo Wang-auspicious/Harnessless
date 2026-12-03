@@ -1,6 +1,5 @@
-// Ported 1:1 from Magic Pointer electron/renderer/chat_markdown.ts
+// Markdown renderer with inline syntax highlighting, math, and workspace references.
 import {ChatHighlight} from './chatHighlight.ts';
-
 export const ChatMarkdown = (() => {
   interface ShimNode {
     tagName: string;
@@ -207,23 +206,6 @@ export const ChatMarkdown = (() => {
     return null;
   }
 
-  function decodeFileHref(raw: string): string {
-    const stripped = raw
-      .trim()
-      .replace(/^file:\/\//i, '')
-      .replace(/#.*$/, '');
-    let decoded = stripped;
-    try {
-      decoded = decodeURIComponent(stripped);
-    } catch {
-      decoded = stripped;
-    }
-    if (/^\/[a-zA-Z]:[\\/]/.test(decoded)) {
-      decoded = decoded.slice(1);
-    }
-    return decoded;
-  }
-
   function safeImageSource(raw: string): string | null {
     const value = raw.trim();
     if (/^(https?:\/\/|file:\/\/)/i.test(value)) {
@@ -257,25 +239,19 @@ export const ChatMarkdown = (() => {
 
   type InlineMatch = {index: number; length: number; nodes: MdChild[]};
 
-  const FILE_EXT_RE =
-    /\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|java|kt|swift|c|cc|cpp|h|hpp|cs|rb|php|sh|ps1|bat|cmd|css|scss|less|html|htm|xml|json|yaml|yml|toml|ini|md|mdx|txt|sql|vue|svelte|graphql|proto|lock|env|cfg|conf|log)$/i;
+  const fileSuffix = /\.[\p{L}\d][\p{L}\d_+-]{0,15}$/u;
+  const namedFile = /^(?:Dockerfile|Makefile|Gemfile|Jenkinsfile|Rakefile|Procfile|CMakeLists\.txt|README|LICENSE|CHANGELOG|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig|\.env(?:\.[\w-]+)?)$/i;
 
   function looksLikeFilePathCode(raw: string): boolean {
-    const trimmed = raw.trim();
-    if (
-      !trimmed ||
-      trimmed.length > 220 ||
-      /[\s=<>|"'`]/.test(trimmed) ||
-      /^https?:\/\//i.test(trimmed)
-    ) {
-      return false;
-    }
-    const stripped = trimmed.replace(/:\d+(?:-\d+)?(?::\d+)?$/, '');
-    if (!FILE_EXT_RE.test(stripped)) {
-      return false;
-    }
-    return /[\\/]/.test(stripped) || /:\d+/.test(trimmed);
+    const value = raw.trim().replace(/(?:#L[1-9]\d*(?:-L?[1-9]\d*)?|:[1-9]\d*(?::\d+|-\d+)?)$/i, '');
+    if (!value || value.length > 1024 || /[\r\n=<>"'`*?|]/.test(value) || /^(?:[a-z][\w+.-]*:\/\/|\/\/)/i.test(value)) return false;
+    const basename = value.split(/[/\\]/).at(-1) ?? '';
+    return fileSuffix.test(basename) || namedFile.test(basename);
   }
+
+  // ASCII paths can directly follow Chinese prose. Quoted and Markdown paths also
+  // support spaces and non-Latin directory names, with the filesystem as authority.
+  const plainFile = /(?<![\w/.:@\\~-])((?:[A-Za-z]:[/\\]|\.{1,2}[/\\]|\/?)(?:[\w.@+~-]+[/\\])*(?:[\w@+~-][\w.@+~-]*\.[A-Za-z][A-Za-z0-9_+-]{0,14}|\.(?:gitignore|gitattributes|editorconfig|env)|Dockerfile|Makefile|README|LICENSE|CODEOWNERS)(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\w/\\-]|\.[\w])/u;
 
   function firstInline(text: string): InlineMatch | null {
     const candidates: InlineMatch[] = [];
@@ -289,21 +265,23 @@ export const ChatMarkdown = (() => {
     if (match) {
       const codeText = match[1] ?? '';
       const isFile = looksLikeFilePathCode(codeText);
-      add(match, [
-        h(
-          'code',
-          isFile
-            ? {
-                class: 'mp-chat-file-pill',
-                'data-mp-file-ref': codeText.trim(),
-                role: 'button',
-                tabindex: '0',
-                title: codeText.trim(),
-              }
-            : {},
-          codeText,
-        ),
-      ]);
+      if (isFile) {
+        const cleanRef = codeText.trim();
+        add(match, [h('code', {'data-mp-file-ref':cleanRef, 'data-auto-file-label':'true'}, cleanRef)]);
+      } else {
+        add(match, [h('code', {}, codeText)]);
+      }
+    }
+
+    const bareFile = plainFile.exec(text);
+    if (bareFile) add(bareFile, [h('span', {'data-mp-file-ref': bareFile[1]!, 'data-auto-file-label':'true'}, bareFile[1]!)]);
+    // A Unicode path without delimiters can run into surrounding prose. Accept full
+    // tokens at punctuation/whitespace boundaries; the workspace still confirms them.
+    const unicodeFile = /(?<![\p{L}\p{N}_/.:@\\~-])((?:[\p{L}\p{N}_.@+~-]+[/\\])*[\p{L}\p{N}_.@+~-]+\.[A-Za-z][A-Za-z0-9_+-]{0,14}(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\p{L}\p{N}_/\\-])/u.exec(text);
+    if (unicodeFile && /[^\x00-\x7f]/.test(unicodeFile[1]!) &&
+      !(bareFile && unicodeFile[1]!.endsWith(bareFile[1]!) &&
+        /^[\p{Script=Han}]+$/u.test(unicodeFile[1]!.slice(0,-bareFile[1]!.length)) && !/^[/\\]/.test(bareFile[1]!))) {
+      add(unicodeFile,[h('span',{'data-mp-file-ref':unicodeFile[1]!,'data-auto-file-label':'true'},unicodeFile[1]!)]);
     }
 
     // Escaped literal \$ -> '$'
@@ -400,7 +378,7 @@ export const ChatMarkdown = (() => {
       const linkTitle = ((match[3] ?? '') || '').trim().toLowerCase();
       if (/^artifact:([^\s#?]+)/i.test(target)) {
         const artifactId = (
-          target.replace(/^artifact:/i, '').split(/[?#]/)[0] ?? ''
+          target.replace(/^artifact:(?:\/\/)?/i, '').split(/[?#]/)[0] ?? ''
         ).trim();
         add(match, [
           h(
@@ -415,22 +393,8 @@ export const ChatMarkdown = (() => {
             ...inlineNodes(match[1] ?? ''),
           ),
         ]);
-      } else if (/^file:\/\//i.test(target)) {
-        const filePath = decodeFileHref(target);
-        add(match, [
-          h(
-            'button',
-            {
-              type: 'button',
-              class: 'mp-chat-artifact-link mp-chat-file-link',
-              'data-mp-chat-act': 'open-file',
-              'data-file-path': filePath,
-              'data-file-absolute-path': filePath,
-              title: filePath,
-            },
-            ...inlineNodes(match[1] ?? ''),
-          ),
-        ]);
+      } else if (/^file:\/\//i.test(target) || looksLikeFilePathCode(target.replace(/#L(\d+)(?:-L?(\d+))?$/i, ':$1'))) {
+        add(match,[h('span',{'data-mp-file-ref':target},...inlineNodes(match[1]??''))]);
       } else {
         const href = safeHref(target);
         const isCite = linkTitle === 'cite' || linkTitle === 'citation';

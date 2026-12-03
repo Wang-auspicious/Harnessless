@@ -1,4 +1,4 @@
-/* ForgeOps v2.2 — DirectUI Light Design System (Anthropic Serif + 思源宋体) */
+/* harnessless v2.2 — DirectUI Light Design System (Anthropic Serif + 思源宋体) */
 
 @font-face {
   font-family: 'Anthropic Serif';
@@ -23,7 +23,7 @@
 }
 
 @font-face {
-  font-family: 'ForgeOps Han Serif';
+  font-family: 'harnessless Han Serif';
   src:
     local('Source Han Serif SC'),
     local('Source Han Serif CN'),
@@ -78,7 +78,7 @@
 
   --font-sans:
     'Anthropic Serif',
-    'ForgeOps Han Serif',
+    'harnessless Han Serif',
     'Source Han Serif SC',
     'Source Han Serif CN',
     'Noto Serif SC',
@@ -106,7 +106,7 @@
 }
 
 /* Legacy Expert DirectUI Scope (isolated from MP Studio body.studio) */
-.legacy-forgeops-shell {
+.legacy-harnessless-shell {
   margin: 0;
   padding: 0;
   width: 100%;
@@ -125,44 +125,44 @@
   font-feature-settings: 'kern' 1, 'liga' 1;
 }
 
-.legacy-forgeops-shell button,
-.legacy-forgeops-shell select,
-.legacy-forgeops-shell input,
-.legacy-forgeops-shell textarea,
-.legacy-forgeops-shell optgroup,
-.legacy-forgeops-shell option {
+.legacy-harnessless-shell button,
+.legacy-harnessless-shell select,
+.legacy-harnessless-shell input,
+.legacy-harnessless-shell textarea,
+.legacy-harnessless-shell optgroup,
+.legacy-harnessless-shell option {
   font-family: var(--font-sans);
 }
 
 /* Explicit Selectable Regions Only (Code, Diffs, Logs, Paths, Inputs) */
-.legacy-forgeops-shell input,
-.legacy-forgeops-shell textarea,
-.legacy-forgeops-shell pre,
-.legacy-forgeops-shell code,
-.legacy-forgeops-shell .selectable {
+.legacy-harnessless-shell input,
+.legacy-harnessless-shell textarea,
+.legacy-harnessless-shell pre,
+.legacy-harnessless-shell code,
+.legacy-harnessless-shell .selectable {
   user-select: text;
   -webkit-user-select: text;
   cursor: text;
 }
 
-.legacy-forgeops-shell ::selection {
+.legacy-harnessless-shell ::selection {
   background: rgba(79, 70, 229, 0.15);
   color: #1e1b4b;
 }
 
 /* Custom Subtle Light Scrollbars */
-.legacy-forgeops-shell ::-webkit-scrollbar {
+.legacy-harnessless-shell ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-.legacy-forgeops-shell ::-webkit-scrollbar-track {
+.legacy-harnessless-shell ::-webkit-scrollbar-track {
   background: transparent;
 }
-.legacy-forgeops-shell ::-webkit-scrollbar-thumb {
+.legacy-harnessless-shell ::-webkit-scrollbar-thumb {
   background: #cbd5e1;
   border-radius: 999px;
 }
-.legacy-forgeops-shell ::-webkit-scrollbar-thumb:hover {
+.legacy-harnessless-shell ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
 

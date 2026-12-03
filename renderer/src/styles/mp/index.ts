@@ -1,4 +1,4 @@
-/* Ordered exact Magic Pointer / Claude Desktop 4.23118 CSS cascade */
+/* Ordered workspace stylesheet cascade */
 import './cds_tokens.css';
 import './cds_icons.css';
 import './theme_tokens.css';
@@ -14,9 +14,9 @@ import './project_workspace.css';
 import './sidebar_menus.css';
 import './right_workspace.css';
 import './model_connections.css';
-import './forgeops_bridge.css';
-import './google_docs.css';
+import './harnessless_bridge.css';
 import './slack_conversation.css';
 import './herdr_islands.css';
 import './claude_desktop_cds.css';
 import './accordee_yoji_theme.css';
+import './workspace_visual_system.css';
