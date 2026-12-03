@@ -152,6 +152,15 @@ async function settings(
       values.avatarOutfit = outfit;
     }
   }
+  if (body.reportsTo !== undefined) {
+    if (body.reportsTo === null || body.reportsTo === '') {
+      values.reportsTo = null;
+    } else if (typeof body.reportsTo === 'string') {
+      values.reportsTo = body.reportsTo.trim().slice(0, 64);
+    } else {
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid reportsTo value');
+    }
+  }
   for (const field of ['purpose', 'watches', 'does', 'reports'] as const) {
     if (body[field] !== undefined) {
       if (typeof body[field] !== 'string')
@@ -282,6 +291,7 @@ function control(
       rows.push({
         ...metrics,
         id: th.id,
+        botId: th.botId,
         title: th.title,
         branch: th.branch,
         worktreePath: th.worktreePath,
@@ -297,6 +307,7 @@ function control(
       rows.push({
         ...metrics,
         id: th.threadId,
+        botId: th.activeAgentId || 'chief-supervisor',
         title: th.title,
         branch: null,
         worktreePath: s.workspacePath,
@@ -310,6 +321,7 @@ function control(
       rows.push({
         ...metrics,
         id: s.id,
+        botId: 'chief-supervisor',
         title: s.title,
         branch: running[0]?.worktreeBranch ?? null,
         worktreePath: running[0]?.worktreePath ?? s.workspacePath,

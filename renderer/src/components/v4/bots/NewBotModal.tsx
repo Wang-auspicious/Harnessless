@@ -25,6 +25,7 @@ import {
 import {botApi} from './botApi.ts';
 
 const CORE_SPECIALIST_IDS = new Set([
+  'pm-analyst',
   'architect-lead',
   'core-builder',
   'independent-critic',
@@ -48,6 +49,7 @@ export function NewBotModal({
   readonly initialPrefill?: {
     readonly name?: string;
     readonly purpose?: string;
+    readonly reportsTo?: string | null;
   };
   readonly coreTemplates: ReadonlyArray<{
     readonly id: string;
@@ -246,6 +248,7 @@ export function NewBotModal({
           : avatarVal.avatar,
         avatarColor: avatarVal.avatarColor,
         avatarOutfit: avatarVal.avatarOutfit,
+        reportsTo: initialPrefill?.reportsTo ?? selectedCatalog?.reportsTo ?? 'chief-supervisor',
         purpose: purpose.trim(),
         watches: watches.trim(),
         does: does.trim(),

@@ -69,6 +69,7 @@ export interface CreateBotPayload {
   readonly vendorBrand: string;
   readonly maxConcurrency: number;
   readonly status?: 'enabled' | 'paused';
+  readonly reportsTo?: string | null;
   readonly avatar?: string | null;
   readonly avatarColor?: string | null;
   readonly avatarOutfit?: BotAvatarOutfit | null;

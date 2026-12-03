@@ -31,7 +31,7 @@ export const BOT_DOCUMENTS = [
   'TOOLS.md',
 ] as const;
 export type BotDocument = (typeof BOT_DOCUMENTS)[number];
-export type BotKind = 'chief' | 'architect' | 'builder' | 'critic' | 'qa';
+export type BotKind = 'chief' | 'pm' | 'architect' | 'builder' | 'critic' | 'qa';
 export type BotWhoCanAsk = 'only_you' | 'team_and_bots';
 
 export interface BotNotificationSettings {
@@ -54,6 +54,8 @@ export interface BotManifest {
   createdAt: string;
   updatedAt: string;
   category?: BotTemplateCategory;
+  /** Hierarchy parent: 'user' (top human lead) or a supervising bot ID (e.g. 'chief-supervisor', 'pm-analyst'). */
+  reportsTo?: string | null;
   avatar?: string | null;
   avatarColor?: string | null;
   avatarOutfit?: BotAvatarOutfit | null;
@@ -84,6 +86,7 @@ export interface BotRevision {
 }
 export interface BotThreadView {
   id: string;
+  botId?: string | null;
   worktreePath: string;
   terminalId: string | null;
   mode: string | null;
