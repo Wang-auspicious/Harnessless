@@ -1,5 +1,5 @@
 /**
- * Typed domain errors and exhaustiveness guard for ForgeOps boundaries.
+ * Typed domain errors and exhaustiveness guard for harnessless boundaries.
  */
 
 export type ForgeErrorCode =

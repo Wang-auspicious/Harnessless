@@ -1,0 +1,695 @@
+import {readFileChange} from '../shared/conversation-files.ts';
+import {orderedThreadReplies} from '../shared/thread-conversation.ts';
+import {archivedThreadFileScope, restoreArchivedToolDetails} from '../server/archived-thread-files.ts';
+import {basename} from 'node:path';
+import {readTracePlan} from './conversation-plan.ts';
+import type {ForgeStore} from '../store/database.ts';
+import type {MasterAgentEngine} from './master-agent.ts';
+import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
+import type {
+  UnifiedThreadEventItem,
+  UnifiedThreadKind,
+  UnifiedThreadProjection,
+  UnifiedThreadStatus,
+} from '../shared/v4-types.ts';
+import type {SwarmThreadRecord} from '../shared/swarm-types.ts';
+
+const TINTS: readonly UnifiedThreadProjection['colorToken'][] = [
+  'sage',
+  'mist',
+  'sand',
+  'lavender',
+];
+
+const STALL_MS = 120_000;
+
+function pickTint(key: string): UnifiedThreadProjection['colorToken'] {
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return TINTS[hash % TINTS.length] ?? 'sage';
+}
+
+function safeJson(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'string' || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function resolveBotIdentity(
+  master: MasterAgentEngine,
+  botId: string,
+  fallbackModel: string,
+): {botName: string; vendorBrand: string; modelLabel: string} {
+  try {
+    const bot = master.botWorkspaces.get(botId);
+    const model = bot.model.trim()
+      ? `${bot.primaryCli} · ${bot.model}`
+      : bot.primaryCli;
+    return {
+      botName: bot.name,
+      vendorBrand: bot.vendorBrand || 'master',
+      modelLabel: fallbackModel || model,
+    };
+  } catch {
+    const agent = master.gateway
+      .listAgents()
+      .find(a => a.id === botId || a.handle === botId);
+    if (agent) {
+      return {
+        botName: agent.displayName,
+        vendorBrand: agent.harnessId ?? agent.avatarKey ?? 'master',
+        modelLabel:
+          fallbackModel || agent.modelId || agent.harnessId || 'gateway',
+      };
+    }
+    return {
+      botName: botId === 'chief-supervisor' ? 'Harnessless Bot' : botId,
+      vendorBrand: 'master',
+      modelLabel: fallbackModel || 'chief',
+    };
+  }
+}
+
+function summarizeChiefEvent(
+  kind: string,
+  data: Record<string, unknown>,
+): string {
+  if (typeof data.summary === 'string' && data.summary.trim()) {
+    return data.summary.trim();
+  }
+  if (typeof data.text === 'string' && data.text.trim()) {
+    return data.text.trim();
+  }
+  if (typeof data.message === 'string' && data.message.trim()) {
+    return data.message.trim();
+  }
+  if (typeof data.error === 'string' && data.error.trim()) {
+    return data.error.trim();
+  }
+  if (typeof data.digest === 'string' && data.digest.trim()) {
+    return data.digest.trim();
+  }
+  if (typeof data.instruction === 'string' && data.instruction.trim()) {
+    return data.instruction.trim();
+  }
+  switch (kind) {
+    case 'worker-start':
+      return typeof data.title === 'string'
+        ? `启动执行：${data.title}`
+        : '开始执行工作线程';
+    case 'worker-end':
+      return '工作线程已完成本轮响应';
+    case 'worker-failed':
+      return '工作线程执行失败';
+    case 'checkpoint':
+      return typeof data.nodeId === 'string'
+        ? `检查点 ${data.nodeId}`
+        : '记录检查点';
+    case 'gate':
+      return data.passed ? '验收门禁通过' : '验收门禁未通过';
+    case 'stalled':
+      return '检测到线程无新输出，已触发巡检';
+    default:
+      return kind;
+  }
+}
+
+function mapChiefStatus(
+  rawStatus: string,
+  operation: string | null,
+  activeTool: string | null,
+  isStalled: boolean,
+): UnifiedThreadStatus {
+  if (isStalled) return 'stalled';
+  if (rawStatus === 'running') {
+    if (activeTool === 'monitor' || operation === 'monitor')
+      return 'monitoring';
+    return 'running';
+  }
+  if (
+    rawStatus === 'queued' ||
+    rawStatus === 'starting' ||
+    rawStatus === 'ready' ||
+    rawStatus === 'done' ||
+    rawStatus === 'failed' ||
+    rawStatus === 'paused' ||
+    rawStatus === 'awaiting_human' ||
+    rawStatus === 'waiting' ||
+    rawStatus === 'interrupted'
+  ) {
+    return rawStatus;
+  }
+  return 'ready';
+}
+
+function statusSortRank(status: UnifiedThreadStatus): number {
+  switch (status) {
+    case 'running':
+      return 0;
+    case 'starting':
+      return 1;
+    case 'monitoring':
+      return 2;
+    case 'stalled':
+      return 3;
+    case 'awaiting_human':
+    case 'waiting':
+      return 4;
+    case 'queued':
+      return 5;
+    case 'failed':
+      return 6;
+    case 'ready':
+      return 7;
+    case 'paused':
+    case 'interrupted':
+      return 8;
+    case 'done':
+      return 9;
+  }
+}
+
+function ensureChiefTablesReadable(store: ForgeStore): boolean {
+  const row = store.db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_threads'",
+    )
+    .get();
+  return Boolean(row);
+}
+
+function projectChiefRow(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  row: Record<string, unknown>,
+  nowMs = Date.now(),
+): UnifiedThreadProjection {
+  const id = String(row.id);
+  const sessionId = String(row.session_id);
+  const sourceSessionId = String(row.source_session_id || sessionId);
+  const repoId = String(row.repo_id ?? '');
+  const botId = String(row.bot_id || 'chief-supervisor');
+  const rawModelLabel = String(row.model_label ?? '');
+  const identity = resolveBotIdentity(master, botId, rawModelLabel);
+  const repo = repoId ? store.getRepository(repoId) : null;
+  const sess = store.v4.getSession(sessionId);
+  const repoLabel =
+    repo?.name ||
+    (sessionId === BOT_INBOX_SESSION_ID
+      ? 'Harnessless Bot'
+      : sess?.title ||
+        (row.worktree_path ? basename(String(row.worktree_path)) : 'Bot 协同'));
+
+  const stats = store.db
+    .prepare(
+      'SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at FROM chief_thread_events WHERE thread_id=?',
+    )
+    .get(id) as {cnt?: number; last_at?: string | null} | undefined;
+  const latestEventRow = store.db
+    .prepare(
+      'SELECT kind, data_json, created_at FROM chief_thread_events WHERE thread_id=? ORDER BY id DESC LIMIT 1',
+    )
+    .get(id) as
+    {kind?: string; data_json?: string; created_at?: string} | undefined;
+  const latestData = safeJson(latestEventRow?.data_json);
+
+  const hasHbTable = Boolean(
+    store.db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chief_heartbeat_threads'",
+      )
+      .get(),
+  );
+  const hbRow = hasHbTable
+    ? (store.db
+        .prepare(
+          'SELECT last_progress, last_signal FROM chief_heartbeat_threads WHERE id=?',
+        )
+        .get(id) as {last_progress?: string; last_signal?: string} | undefined)
+    : undefined;
+
+  const updatedAt = String(row.updated_at);
+  const createdAt = String(row.created_at || updatedAt);
+  const heartbeatAt =
+    hbRow?.last_progress || latestEventRow?.created_at || updatedAt;
+  const rawStatus = String(row.status);
+  const operation = typeof row.operation === 'string' ? row.operation : null;
+  const activeTool =
+    typeof row.active_tool === 'string' && row.active_tool
+      ? row.active_tool
+      : operation;
+  const parsedHeartbeat = Date.parse(heartbeatAt);
+  const isStalled =
+    ['running', 'starting'].includes(rawStatus) &&
+    Number.isFinite(parsedHeartbeat) &&
+    nowMs - parsedHeartbeat > STALL_MS;
+  const status = mapChiefStatus(rawStatus, operation, activeTool, isStalled);
+
+  const threadKindRaw = String(row.thread_kind || '');
+  const threadKind: UnifiedThreadKind =
+    threadKindRaw === 'bot_task' ||
+    threadKindRaw === 'research' ||
+    threadKindRaw === 'conversation' ||
+    threadKindRaw === 'engineering'
+      ? threadKindRaw
+      : repoId
+        ? 'engineering'
+        : 'bot_task';
+
+  const errorText = typeof row.error === 'string' ? row.error : null;
+  const storedSummary =
+    typeof row.last_summary === 'string' ? row.last_summary.trim() : '';
+  const eventSummary = latestEventRow?.kind
+    ? summarizeChiefEvent(String(latestEventRow.kind), latestData)
+    : '';
+  const lastSummary =
+    storedSummary ||
+    errorText ||
+    eventSummary ||
+    String(row.goal ?? '').slice(0, 160);
+
+  return {
+    threadId: id,
+    source: 'chief',
+    threadKind,
+    sessionId,
+    sourceSessionId,
+    sourcePostId: String(row.source_post_id || ''),
+    rootPostId: null,
+    repoId,
+    repoLabel,
+    botId,
+    botName: identity.botName,
+    vendorBrand: identity.vendorBrand,
+    modelLabel: identity.modelLabel,
+    title: String(row.title),
+    goal: String(row.goal),
+    mode: String(row.mode || 'auto'),
+    priority:
+      row.priority === 'urgent' ||
+      row.priority === 'high' ||
+      row.priority === 'low'
+        ? row.priority
+        : 'medium',
+    status,
+    activeTool,
+    activeOperation: operation,
+    lastSummary,
+    error: errorText,
+    branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
+    worktreePath:
+      typeof row.worktree_path === 'string' && row.worktree_path
+        ? row.worktree_path
+        : null,
+    terminalId: typeof row.terminal_id === 'string' ? row.terminal_id : null,
+    parentThreadId:
+      typeof row.parent_thread_id === 'string' && row.parent_thread_id
+        ? row.parent_thread_id
+        : null,
+    colorToken: pickTint(botId + ':' + id),
+    eventCount: Number(stats?.cnt ?? 0),
+    unread:
+      status === 'done' || status === 'failed' || status === 'awaiting_human',
+    isStalled,
+    heartbeatAt,
+    updatedAt,
+    createdAt,
+  };
+}
+
+function projectSwarmRow(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  th: SwarmThreadRecord,
+  parentChiefId: string | null,
+): UnifiedThreadProjection {
+  const sess = store.v4.getSession(th.sessionId);
+  const repo = sess?.repoId ? store.getRepository(sess.repoId) : null;
+  const botId = th.activeAgentId || th.subagents[0] || 'agent-coordinator';
+  const identity = resolveBotIdentity(master, botId, '');
+  const status: UnifiedThreadStatus =
+    th.status === 'awaiting_human'
+      ? 'awaiting_human'
+      : th.status === 'failed'
+        ? 'failed'
+        : th.status === 'done'
+          ? 'done'
+          : th.status === 'queued'
+            ? 'queued'
+            : 'running';
+  let goalText = '';
+  if (th.rootPostId) {
+    const rootRow = store.db
+      .prepare('SELECT content FROM v4_collab_posts WHERE id=? LIMIT 1')
+      .get(th.rootPostId) as {content?: string} | undefined;
+    if (rootRow?.content) {
+      goalText = String(rootRow.content)
+        .replace(
+          /^已派发(?:只读分析|线程|任务)[「「][^」」]+[」」][。.:：\s]*/u,
+          '',
+        )
+        .replace(
+          /^Dispatched\s+(?:read-only\s+)?(?:thread|analysis)\s+["“][^"”]+["”][.:\s]*/i,
+          '',
+        )
+        .replace(/^在你的工作树中执行[:：]\s*/u, '')
+        .trim();
+    }
+  }
+  return {
+    threadId: th.threadId,
+    source: 'swarm',
+    threadKind: th.fileScope.length > 0 ? 'engineering' : 'bot_task',
+    sessionId: th.sessionId,
+    sourceSessionId: th.sessionId,
+    sourcePostId: th.sourcePostId ?? th.rootPostId,
+    rootPostId: th.rootPostId,
+    repoId: sess?.repoId ?? '',
+    repoLabel:
+      repo?.name ||
+      (th.sessionId === BOT_INBOX_SESSION_ID ? 'Harnessless Bot' : sess?.title || ''),
+    botId,
+    botName: identity.botName,
+    vendorBrand: identity.vendorBrand,
+    modelLabel: identity.modelLabel,
+    title: th.title,
+    goal: goalText,
+    mode: th.phaseId,
+    priority: 'medium',
+    status,
+    activeTool: status === 'running' ? th.phaseId : null,
+    activeOperation: status === 'running' ? th.phaseId : null,
+    lastSummary: th.summary,
+    error: status === 'failed' ? th.summary : null,
+    branch: null,
+    worktreePath: sess?.workspacePath ?? null,
+    terminalId: null,
+    parentThreadId: parentChiefId,
+    colorToken: th.colorToken,
+    eventCount: 1,
+    unread:
+      status === 'done' || status === 'failed' || status === 'awaiting_human',
+    isStalled: false,
+    heartbeatAt: th.updatedAt,
+    updatedAt: th.updatedAt,
+    createdAt: th.createdAt,
+  };
+}
+
+export function getUnifiedThread(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  threadId: string,
+): UnifiedThreadProjection | null {
+  if (ensureChiefTablesReadable(store)) {
+    const row = store.db
+      .prepare('SELECT * FROM chief_threads WHERE id=?')
+      .get(threadId) as Record<string, unknown> | undefined;
+    if (row) return projectChiefRow(store, master, row);
+  }
+  const swarm = master.swarm.getThread(threadId);
+  if (swarm) return projectSwarmRow(store, master, swarm, null);
+  return null;
+}
+
+export function listUnifiedThreads(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  sessionId?: string,
+): UnifiedThreadProjection[] {
+  const results: UnifiedThreadProjection[] = [];
+  const childWorkerToChief = new Map<string, string>();
+  const nowMs = Date.now();
+
+  if (ensureChiefTablesReadable(store)) {
+    const rows = (
+      sessionId
+        ? store.db
+            .prepare(
+              'SELECT * FROM chief_threads WHERE session_id=? OR source_session_id=? ORDER BY updated_at DESC, id',
+            )
+            .all(sessionId, sessionId)
+        : store.db
+            .prepare('SELECT * FROM chief_threads ORDER BY updated_at DESC, id')
+            .all()
+    ) as Record<string, unknown>[];
+
+    for (const row of rows) {
+      results.push(projectChiefRow(store, master, row, nowMs));
+    }
+
+    const links = store.db
+      .prepare(
+        "SELECT thread_id, json_extract(data_json, '$.workerId') AS wid FROM chief_thread_events WHERE kind='worker-start'",
+      )
+      .all() as {thread_id?: string; wid?: string}[];
+    for (const link of links) {
+      if (link.thread_id && link.wid) {
+        childWorkerToChief.set(String(link.wid), String(link.thread_id));
+      }
+    }
+  }
+
+  const sessions = sessionId ? [{id: sessionId}] : store.v4.listSessions();
+  const seen = new Set(results.map(r => r.threadId));
+  for (const s of sessions) {
+    for (const sw of master.swarm.listThreads(s.id)) {
+      if (seen.has(sw.threadId)) continue;
+      const parentChiefId = childWorkerToChief.get(sw.threadId) ?? null;
+      // Avoid cluttering standalone list when a chief worker has identical title and no distinct sub-info
+      results.push(projectSwarmRow(store, master, sw, parentChiefId));
+      seen.add(sw.threadId);
+    }
+  }
+
+  return results.sort(
+    (a, b) =>
+      statusSortRank(a.status) - statusSortRank(b.status) ||
+      b.updatedAt.localeCompare(a.updatedAt) ||
+      a.threadId.localeCompare(b.threadId),
+  );
+}
+
+function readThreadEventLog(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  threadId: string,
+): {thread: UnifiedThreadProjection; events: UnifiedThreadEventItem[]} | null {
+  const thread = getUnifiedThread(store, master, threadId);
+  if (!thread) return null;
+
+  if (thread.source === 'chief' && ensureChiefTablesReadable(store)) {
+    const rows = store.db
+      .prepare(
+        'SELECT id, thread_id, kind, data_json, created_at FROM chief_thread_events WHERE thread_id=? ORDER BY id ASC',
+      )
+      .all(threadId) as Record<string, unknown>[];
+    const events: UnifiedThreadEventItem[] = rows.map(r => {
+      const kind = String(r.kind);
+      const data = safeJson(r.data_json);
+      return {
+        id: Number(r.id),
+        threadId,
+        kind,
+        summary: summarizeChiefEvent(kind, data),
+        data,
+        createdAt: String(r.created_at),
+      };
+    });
+    const archived = events.some(event => event.kind === 'tool-call' && event.data.path) && archivedThreadFileScope(store, thread);
+    return {thread, events:orderedThreadReplies(archived ? restoreArchivedToolDetails(archived, events) : events)};
+  }
+
+  const posts = store.db
+    .prepare(
+      'SELECT id, author_name, author_kind, model_label, content, attachments_json, created_at, updated_at FROM v4_collab_posts WHERE session_id=? AND (id=? OR parent_post_id=?) ORDER BY rowid ASC',
+    )
+    .all(thread.sessionId, thread.rootPostId, thread.rootPostId) as Record<
+    string,
+    unknown
+  >[];
+  const events: UnifiedThreadEventItem[] = [];
+  for (const p of posts) {
+    const postId = String(p.id);
+    const content = String(p.content ?? '');
+    const createdAt = String(p.created_at ?? '');
+    const isRootDispatch =
+      postId === thread.rootPostId && String(p.author_kind) !== 'human';
+    let parsedAtts: Array<Record<string, unknown>> = [];
+    if (typeof p.attachments_json === 'string' && p.attachments_json.trim()) {
+      try {
+        const raw = JSON.parse(p.attachments_json);
+        if (Array.isArray(raw)) parsedAtts = raw;
+      } catch {
+        parsedAtts = [];
+      }
+    }
+    const traceEvents = new Map<string, UnifiedThreadEventItem>();
+    for (const att of parsedAtts) {
+      if (att.kind === 'tool_trace' && Array.isArray(att.traceSteps)) {
+        const items = readTracePlan(att);
+        if (items) {
+          events.push({
+            id: postId + ':' + att.id, threadId, kind: 'plan-updated',
+            summary: String(att.title ?? ''), data: {items, postId, planId: att.id},
+            createdAt: String(p.updated_at ?? createdAt),
+          });
+          continue;
+        }
+        for (const step of att.traceSteps as Array<Record<string, unknown>>) {
+          const stepId = String(step.id ?? `${postId}-step`);
+          const change = readFileChange(step.fileChange);
+          const stepLabel = String(step.label ?? '');
+          const stepDetail = String(step.detail ?? '');
+          const stepKind = String(step.kind ?? 'tool');
+          const sources = Array.isArray(step.sources)
+            ? (step.sources as Array<Record<string, unknown>>)
+            : [];
+          const firstPath =
+            typeof sources[0]?.path === 'string'
+              ? String(sources[0].path)
+              : typeof sources[0]?.label === 'string'
+                ? String(sources[0].label)
+                : undefined;
+          traceEvents.set(stepId, {
+            id: `${postId}:${stepId}`,
+            threadId,
+            kind:
+              stepKind === 'thinking' || stepKind === 'reasoning'
+                ? 'thinking'
+                : 'tool-call',
+            summary: stepLabel || stepDetail.slice(0, 140),
+            data: {
+              callId: stepId,
+              ...(change ? {fileChange:change,path:change.path,output:change.patch,diffAdd:change.added,diffDel:change.removed} : {}),
+              ...(step.publication ? {publication:step.publication} : {}),
+              ...(step.artifactOpen ? {artifactOpen:step.artifactOpen} : {}),
+              ...(step.staged !== undefined ? {staged:step.staged} : {}),
+              toolName: stepLabel, fileRead:step.fileRead, fileEvidence:step.fileEvidence, toolInput:step.toolInput,
+              webFetch: step.webFetch,
+              ...(step.webFetch ? {output:step.detail} : {}),
+              shell: step.shell,
+              ...(!change ? {path: typeof step.target === 'string' ? step.target : firstPath} : {}),
+              text: stepDetail,
+              status: String(step.status ?? 'done'),
+            },
+            createdAt: step.shell || step.webFetch ? String(p.updated_at ?? createdAt) : createdAt,
+          });
+        }
+      }
+    }
+    const activity = parsedAtts.find(att => att.kind === 'tool_trace' && Array.isArray(att.activity))?.activity;
+    if (Array.isArray(activity)) {
+      for (const block of activity) {
+        if (!block || typeof block.id !== 'string') continue;
+        if (block.kind === 'tool') {
+          const trace = traceEvents.get(block.id);
+          if (trace) {
+            events.push(trace);
+            traceEvents.delete(block.id);
+          } else if (typeof block.tool === 'string') {
+            events.push({id: postId + ':' + block.id, threadId, kind: 'tool-call', summary: block.tool,
+              data: {callId:block.id, toolName: block.tool, status: block.status, path: block.target, detail: block.detail}, createdAt});
+          }
+        } else if ((block.kind === 'commentary' || block.kind === 'summary') && typeof block.text === 'string') {
+          events.push({id: postId + ':' + block.id, threadId,
+            kind: block.kind === 'commentary' ? 'assistant-message' : 'thinking',
+            summary: block.text.slice(0, 140), data: {text: block.text, phase: block.kind}, createdAt});
+        }
+      }
+    }
+    events.push(...traceEvents.values());
+    if (isRootDispatch) {
+      const cleanedPrompt = content
+        .replace(
+          /^已派发(?:只读分析|线程|任务)[「「][^」」]+[」」][。.:：\s]*/u,
+          '',
+        )
+        .replace(
+          /^Dispatched\s+(?:read-only\s+)?(?:thread|analysis)\s+["“][^"”]+["”][.:\s]*/i,
+          '',
+        )
+        .replace(/^在你的工作树中执行[:：]\s*/u, '')
+        .trim();
+      events.push({
+        id: postId,
+        threadId,
+        kind: 'instruction',
+        summary: cleanedPrompt.slice(0, 240),
+        data: {
+          authorName: String(p.author_name),
+          model: String(p.model_label),
+          instruction: cleanedPrompt,
+          text: cleanedPrompt,
+        },
+        createdAt,
+      });
+    } else if (content.trim() || parsedAtts.some(att=>att.kind==='file'||att.kind==='html_mockup'||att.kind==='markdown_doc') || !parsedAtts.some(att => att.traceMode === 'plan')) {
+      events.push({
+        id: postId,
+        threadId,
+        kind:
+          String(p.author_kind) === 'human'
+            ? 'user_message'
+            : 'assistant-message',
+        summary: content.slice(0, 240),
+        data: {
+          authorName: String(p.author_name),
+          model: String(p.model_label),
+          attachments:parsedAtts.filter(att=>att.kind==='html_mockup'||att.kind==='markdown_doc'||att.kind==='file'),
+          text: content,
+        },
+        createdAt,
+      });
+    }
+  }
+  return {thread, events};
+}
+
+export function getUnifiedThreadEvents(store: ForgeStore, master: MasterAgentEngine, threadId: string) {
+  const stream = readThreadEventLog(store, master, threadId);
+  if (!stream) return null;
+  const {thread, events} = stream;
+  if (thread.goal && !events.some(e => e.kind === 'instruction' && (!e.data.action || e.data.action === 'spawn'))) {
+    events.unshift({id:'thread-prompt', threadId, kind:'instruction', summary:thread.goal,
+      data:{instruction:thread.goal, action:'spawn'}, createdAt:thread.createdAt});
+  }
+  const hidden = store.db.prepare('SELECT event_id FROM v4_thread_hidden_events WHERE thread_id=?').all(threadId);
+  const hiddenEventIds = hidden.map(row => String(row.event_id));
+  const blocked = new Set(hiddenEventIds);
+  return {thread, events:events.filter(event => !blocked.has(String(event.id))), hiddenEventIds};
+}
+
+export function publishThreadSnapshot(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  threadId: string,
+): void {
+  const thread = getUnifiedThread(store, master, threadId);
+  if (!thread) return;
+  master.publish({
+    type: 'v4.thread.updated',
+    sessionId: thread.sessionId,
+    thread,
+  });
+}
+
+export function publishThreadEvent(
+  master: MasterAgentEngine,
+  sessionId: string,
+  event: UnifiedThreadEventItem,
+): void {
+  master.publish({
+    type: 'v4.thread.event',
+    sessionId,
+    event,
+  });
+}

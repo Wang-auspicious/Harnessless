@@ -24,7 +24,9 @@ export function quickChatAttachment(
           meetings: suite.listMeetings().length,
           openTasks: suite.listTasks().filter(task => task.status !== 'done')
             .length,
-          unreadInbox: suite.listInbox().filter(item => !item.read).length,
+          unreadInbox: suite
+            .listInbox()
+            .filter(item => !item.read && !item.resolved).length,
         };
       break;
     case 'attention': {

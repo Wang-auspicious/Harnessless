@@ -6,6 +6,7 @@
  */
 
 import type {DatabaseSync} from 'node:sqlite';
+import {initOrchestrationSchema} from '../orchestration/schema.ts';
 import {isDemoWorkspacePath} from './workspace-path.ts';
 import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 
@@ -320,6 +321,16 @@ export function initV4Schema(db: DatabaseSync): void {
       source_post_id TEXT NOT NULL,
       request_id TEXT,
       UNIQUE(source_session_id, request_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS v4_post_run_options (
+      post_id TEXT PRIMARY KEY REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
+      options_json TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS v4_thread_hidden_events (
+      thread_id TEXT NOT NULL,
+      event_id TEXT NOT NULL,
+      PRIMARY KEY(thread_id,event_id)
     );
 
     CREATE TABLE IF NOT EXISTS v4_collab_post_requests (
@@ -639,4 +650,5 @@ export function initV4Schema(db: DatabaseSync): void {
     }
   }
   initWorkspaceSuiteSchema(db);
+  initOrchestrationSchema(db);
 }

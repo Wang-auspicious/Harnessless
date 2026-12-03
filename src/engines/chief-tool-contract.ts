@@ -56,16 +56,38 @@ export const chiefToolSchemas = {
   }),
   thread_spawn: dslObject(
     {
-      repoId: dslIdentifier,
+      repoId: dslOptional(dslIdentifier),
+      sessionId: dslOptional(dslIdentifier),
+      botId: dslOptional(dslIdentifier),
+      threadKind: dslOptional(
+        dslChoice('engineering', 'bot_task', 'research', 'conversation'),
+      ),
+      slot: dslOptional(dslString(80, 1)),
       title,
       goal,
-      mode,
+      mode: dslOptional(mode),
       targetFiles: dslOptional(paths),
       priority: dslOptional(dslChoice('urgent', 'high', 'medium', 'low')),
+      autoStart: dslOptional(dslBoolean),
     },
-    ['targetFiles', 'priority'],
+    [
+      'repoId',
+      'sessionId',
+      'botId',
+      'threadKind',
+      'slot',
+      'mode',
+      'targetFiles',
+      'priority',
+      'autoStart',
+    ],
   ),
-  thread_list_status: dslObject({}),
+  thread_list_status: dslObject(
+    {
+      sessionId: dslOptional(dslIdentifier),
+    },
+    ['sessionId'],
+  ),
   thread_steer: dslObject(
     {
       threadId: dslIdentifier,
@@ -80,7 +102,7 @@ export const chiefToolSchemas = {
   thread_fanout_subagents: dslObject(
     {
       threadId: dslIdentifier,
-      subtasks: dslArray(subtask, 2, 4),
+      subtasks: dslArray(subtask, 1, 12),
       routing: dslOptional(routing),
     },
     ['routing'],
@@ -193,6 +215,7 @@ export type ChiefToolInput<K extends ChiefToolName> = Validated<
 >;
 
 export interface ChiefToolContext {
+  readonly composerRun?: import('../shared/v4-types.ts').ConversationRunOptions;
   readonly sourceSessionId: string;
   readonly sourcePostId: string;
   readonly channelId: string;

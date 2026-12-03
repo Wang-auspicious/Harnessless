@@ -37,7 +37,7 @@ import {
   benchmarkModelLocked,
   readBenchmarkModelEvidence,
 } from '../engines/benchmark-model-lock.ts';
-import {acquireRuntimeOwnership} from './runtime-ownership.ts';
+import {acquireRuntimeOwnership, runtimeNamespace} from './runtime-ownership.ts';
 import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../requirements/hama-engine.ts';
 import {GitWorktreeManager, SandboxProcessRunner} from '../sandbox/index.ts';
@@ -52,6 +52,7 @@ import type {
   V4SseEvent,
 } from '../shared/v4-types.ts';
 import {ForgeStore} from '../store/database.ts';
+import {OrchestrationStore} from '../orchestration/index.ts';
 import {ForgeHttpServer} from './http-router.ts';
 import {EngineeringRoomsService} from './rooms-service.ts';
 import {HostSecretVault} from './secret-vault.ts';
@@ -127,6 +128,7 @@ export class ForgeRuntime {
   readonly steward: InfraStewardEngine;
   readonly dreaming: DreamingEngine;
   readonly continuity: ContinuityEngine;
+  readonly orchestration: OrchestrationStore;
   readonly outboxWorker: OutboxWorker;
   readonly missions: MissionOrchestrator;
   readonly master: MasterAgentEngine;
@@ -147,7 +149,7 @@ export class ForgeRuntime {
     this.worktreesRoot = join(this.dataDir, 'worktrees');
     mkdirSync(this.worktreesRoot, {recursive: true});
 
-    this.store = new ForgeStore(join(this.dataDir, 'forgeops.sqlite'));
+    this.store = new ForgeStore(join(this.dataDir, runtimeNamespace(this.dataDir)+'.sqlite'));
     this.vault = new HostSecretVault(join(this.dataDir, 'secrets.vault.json'));
     this.runner = new SandboxProcessRunner();
     this.worktrees = new GitWorktreeManager(this.runner);
@@ -219,10 +221,14 @@ export class ForgeRuntime {
       },
       publish,
     });
+    this.orchestration = new OrchestrationStore(this.store.db, {
+      onOutboxEnqueued: () => this.outboxWorker.wake(),
+    });
     this.outboxWorker = new OutboxWorker({
       store: this.store,
       hindsight: this.hindsight,
       steward: this.steward,
+      orchestration: this.orchestration,
       publish,
       signal: this.rootAbortController.signal,
     });
@@ -311,6 +317,7 @@ export class ForgeRuntime {
       hindsight: this.hindsight,
       getPtyHub: () => this.httpServer.ptyHub,
       store: this.store,
+      orchestration: this.orchestration,
       worktrees: this.worktrees,
       runner: this.runner,
       adapters: this.adapters,
@@ -494,7 +501,7 @@ export class ForgeRuntime {
       this.shuttingDown ||
       this.rootAbortController.signal.aborted ||
       benchmarkModelLocked() ||
-      process.env['FORGEOPS_OFFLINE_VERIFY'] === '1'
+      process.env['HARNESSLESS_OFFLINE_VERIFY'] === '1'
     ) {
       return null;
     }
@@ -599,7 +606,7 @@ export class ForgeRuntime {
       this.shuttingDown ||
       this.rootAbortController.signal.aborted ||
       benchmarkModelLocked() ||
-      process.env['FORGEOPS_OFFLINE_VERIFY'] === '1'
+      process.env['HARNESSLESS_OFFLINE_VERIFY'] === '1'
     ) {
       return null;
     }

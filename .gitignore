@@ -11,7 +11,7 @@
 *.tsbuildinfo
 
 # Runtime state & local databases
-/.forgeops/
+/.harnessless/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal

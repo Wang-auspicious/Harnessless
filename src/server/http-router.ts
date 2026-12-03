@@ -317,7 +317,7 @@ export class ForgeHttpServer {
     }
     res.setHeader(
       'Access-Control-Allow-Headers',
-      'Authorization, Content-Type',
+      'Authorization, Content-Type, X-Forge-Language',
     );
     res.setHeader(
       'Access-Control-Allow-Methods',
@@ -343,7 +343,7 @@ export class ForgeHttpServer {
     if (!this.isAuthenticated(req, url)) {
       this.sendJson(res, 401, {
         code: 'UNAUTHORIZED',
-        message: 'Valid ForgeOps Bearer session token required.',
+        message: 'Valid harnessless Bearer session token required.',
       });
       return;
     }

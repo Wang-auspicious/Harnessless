@@ -533,7 +533,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           master.collab.postAgentNotice(ctx.sourceSessionId, {
             channelId: ctx.channelId,
             parentPostId: ctx.sourcePostId,
-            authorName: '工程总管',
+            authorName: 'Harnessless Bot',
             modelLabel: '待决事项',
             content:
               a.question +

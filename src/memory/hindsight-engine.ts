@@ -1655,7 +1655,7 @@ export class HindsightEngine {
         const isForgeCommit =
           /^(?:checkpoint\(|handover\(|chore: initialize repository)/i.test(
             subj,
-          ) || c.author.trim().toLowerCase() === 'forgeops';
+          ) || c.author.trim().toLowerCase() === 'harnessless';
         return !isForgeCommit;
       });
 
@@ -1699,7 +1699,7 @@ export class HindsightEngine {
       for (const c of externalCommits) {
         const isRevert = /^(?:revert\b|回滚|回退)/i.test(c.subject.trim());
         const isHotfix =
-          /\b(?:CHG-\d+|forgeops\/)\b/i.test(c.subject) &&
+          /\b(?:CHG-\d+|harnessless\/)\b/i.test(c.subject) &&
           /\b(?:fix|hotfix)\b|修/i.test(c.subject);
         if (!isRevert && !isHotfix) continue;
 

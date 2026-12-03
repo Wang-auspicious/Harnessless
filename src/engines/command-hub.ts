@@ -1000,6 +1000,33 @@ export class UpstreamCommandHub {
             ctx.sessionId,
             item.id,
           );
+        try {
+          if (nextStatus === 'decided' || nextStatus === 'deferred') {
+            const chosenLabel =
+              item.options.find(o => o.id === chosen)?.label ??
+              (nextStatus === 'deferred' ? '已延后' : '已决定');
+            const note = rationale
+              ? `已在 Bot 主对话处理 · ${chosenLabel}（${rationale.slice(0, 120)}）`
+              : `已在 Bot 主对话处理 · ${chosenLabel}`;
+            this.db
+              .prepare(
+                `UPDATE v4_inbox_items
+                 SET read = 1, resolved = 1, resolution_note = ?
+                 WHERE entity_type = 'decision' AND entity_id = ? AND resolved = 0`,
+              )
+              .run(note, item.id);
+          } else if (nextStatus === 'open') {
+            this.db
+              .prepare(
+                `UPDATE v4_inbox_items
+                 SET resolved = 0, resolution_note = NULL
+                 WHERE entity_type = 'decision' AND entity_id = ?`,
+              )
+              .run(item.id);
+          }
+        } catch {
+          // Minimal test databases may not initialize v4_inbox_items.
+        }
         return {
           output: this.getDecisionOrThrow(ctx.sessionId, item.id),
           newRevision: nextRev,

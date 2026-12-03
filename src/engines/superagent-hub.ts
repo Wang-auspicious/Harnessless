@@ -33,6 +33,7 @@ import type {ForgeStore} from '../store/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {projectChiefTwinGraph} from './chief-thread-tools.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
+import {listUnifiedThreads} from './thread-projection.ts';
 
 function basenameShort(p: string): string {
   const parts = p.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -387,6 +388,7 @@ export class SuperAgentHub {
       this.db,
       sessions.map(session => session.id),
     );
+    const allUnifiedThreads = listUnifiedThreads(this.store, this.master);
 
     for (const session of sessions) {
       const twin = this.getTwinGraph(session.id, language);
@@ -539,8 +541,45 @@ export class SuperAgentHub {
         }
       }
 
+      const sessionThreads = allUnifiedThreads.filter(
+        th => th.sessionId === session.id || th.sourceSessionId === session.id,
+      );
+      const mergedThreads = [
+        ...sessionThreads.map(th => ({
+          threadId: th.threadId,
+          rootPostId: th.rootPostId ?? th.sourcePostId,
+          title: th.title,
+          status: th.status,
+          colorToken: th.colorToken,
+          activeAgentId: th.botId,
+          summary: th.lastSummary,
+          source: th.source,
+          threadKind: th.threadKind,
+          botId: th.botId,
+          botName: th.botName,
+          vendorBrand: th.vendorBrand,
+          modelLabel: th.modelLabel,
+          activeTool: th.activeTool,
+          isStalled: th.isStalled,
+          heartbeatAt: th.heartbeatAt,
+          eventCount: th.eventCount,
+          parentThreadId: th.parentThreadId,
+        })),
+        ...swarm.threads
+          .filter(sw => !sessionThreads.some(t => t.threadId === sw.threadId))
+          .map(th => ({
+            threadId: th.threadId,
+            rootPostId: th.rootPostId,
+            title: th.title,
+            status: th.status,
+            colorToken: th.colorToken,
+            activeAgentId: th.activeAgentId,
+            summary: th.summary,
+          })),
+      ];
+
       if (twin.source === 'project') {
-        totalSubThreads += swarm.threads.length;
+        totalSubThreads += mergedThreads.length;
         totalPassedCheckpoints += twin.passedCheckpoints;
         totalRollbacks += twin.rollbackHistory.length;
       }
@@ -554,17 +593,9 @@ export class SuperAgentHub {
         totalCheckpoints: twin.totalCheckpoints,
         passedCheckpoints: twin.passedCheckpoints,
         contextStabilityScore: twin.contextStabilityScore,
-        activeThreadCount: swarm.threads.length,
+        activeThreadCount: mergedThreads.length,
         needsYouCount: sessionNeeds,
-        threads: swarm.threads.map(th => ({
-          threadId: th.threadId,
-          rootPostId: th.rootPostId,
-          title: th.title,
-          status: th.status,
-          colorToken: th.colorToken,
-          activeAgentId: th.activeAgentId,
-          summary: th.summary,
-        })),
+        threads: mergedThreads,
         updatedAt: session.updatedAt,
         source: twin.source,
       });
@@ -647,13 +678,27 @@ export class SuperAgentHub {
     return {
       needsYou,
       workflows,
+      threads: allUnifiedThreads,
       memoryItems: sortedMemory,
       proactiveRules: this.listProactiveRules(language),
       stats24h: {
         activeWorkflows: projects.filter(
           workflow => workflow.stage !== 'delivered',
         ).length,
-        activeSubThreads: totalSubThreads,
+        activeSubThreads: Math.max(
+          totalSubThreads,
+          allUnifiedThreads.filter(t =>
+            [
+              'running',
+              'starting',
+              'monitoring',
+              'waiting',
+              'awaiting_human',
+              'queued',
+              'stalled',
+            ].includes(t.status),
+          ).length,
+        ),
         checkpointsPassed: totalPassedCheckpoints,
         rollbacks: totalRollbacks,
         healthyExecutors: 0,

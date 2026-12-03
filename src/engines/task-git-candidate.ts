@@ -186,9 +186,9 @@ export class TaskGitCandidate {
     const commit = (
       await this.git(input.repositoryRoot, [
         '-c',
-        'user.name=ForgeOps',
+        'user.name=harnessless',
         '-c',
-        'user.email=forgeops@local',
+        'user.email=harnessless@local',
         '-c',
         'commit.gpgsign=false',
         'commit-tree',

@@ -11,7 +11,13 @@
  *   long-horizon stability, and enables clean checkpoint rollback with Ghost revisions.
  */
 
-import type {KernelId, MasterStage} from './v4-types.ts';
+import type {
+  KernelId,
+  MasterStage,
+  UnifiedThreadKind,
+  UnifiedThreadProjection,
+  UnifiedThreadStatus,
+} from './v4-types.ts';
 import type {MorandiTint, SwarmThreadStatus} from './swarm-types.ts';
 
 export type TwinExecutionModel = 'single-executor-checkpoints';
@@ -158,10 +164,21 @@ export interface ParallelSubThreadDigest {
   readonly threadId: string;
   readonly rootPostId: string;
   readonly title: string;
-  readonly status: SwarmThreadStatus;
+  readonly status: SwarmThreadStatus | UnifiedThreadStatus;
   readonly colorToken: MorandiTint;
   readonly activeAgentId: string;
   readonly summary: string;
+  readonly source?: 'chief' | 'swarm';
+  readonly threadKind?: UnifiedThreadKind;
+  readonly botId?: string;
+  readonly botName?: string;
+  readonly vendorBrand?: string;
+  readonly modelLabel?: string;
+  readonly activeTool?: string | null;
+  readonly isStalled?: boolean;
+  readonly heartbeatAt?: string;
+  readonly eventCount?: number;
+  readonly parentThreadId?: string | null;
 }
 
 export interface ParallelWorkflowSummary {
@@ -207,6 +224,7 @@ export interface ProactiveRuleRecord {
 export interface SuperAgentOverviewPayload {
   readonly needsYou: readonly SuperAgentAttentionItem[];
   readonly workflows: readonly ParallelWorkflowSummary[];
+  readonly threads?: readonly UnifiedThreadProjection[];
   readonly memoryItems: readonly WorkspaceMemoryItem[];
   readonly proactiveRules: readonly ProactiveRuleRecord[];
   readonly stats24h: {

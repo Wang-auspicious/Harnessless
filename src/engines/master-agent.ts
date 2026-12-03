@@ -138,12 +138,14 @@ import {SwarmRuntime} from './swarm-runtime.ts';
 import {UpstreamCommandHub} from './command-hub.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
+import {OrchestrationStore} from '../orchestration/index.ts';
 
 export interface MasterAgentEngineOptions {
   readonly guestBackend?: ProductGuestBackend;
   readonly hindsight?: HindsightEngine;
   readonly getPtyHub?: () => PtyTerminalHub;
   readonly store: ForgeStore;
+  readonly orchestration?: OrchestrationStore;
   readonly worktrees: IGitWorktreeManager;
   readonly runner: ISandboxProcessRunner;
   readonly adapters: IAgentAdapterHub;
@@ -163,7 +165,7 @@ const SKIP_WALK_DIRS = new Set([
   'out',
   '.next',
   'coverage',
-  '.forgeops',
+  '.harnessless',
   '.isolated',
 ]);
 
@@ -485,7 +487,7 @@ export class MasterAgentEngine {
   private readonly adapters: IAgentAdapterHub;
   private readonly worktreesRoot: string;
   private readonly dataDir: string;
-  private readonly publish: (event: V4SseEvent) => void;
+  readonly publish: (event: V4SseEvent) => void;
   private readonly collabBridge?: NativeRuntimeBridge;
   readonly gateway: ModelGatewayEngine;
   readonly collab: RequirementsCollabEngine;
@@ -494,6 +496,7 @@ export class MasterAgentEngine {
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
   readonly botWorkspaces: BotWorkspaceStore;
+  readonly orchestration: OrchestrationStore;
   readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
   get chiefBenchmarkRepoIds(): ReadonlySet<string> {
@@ -599,6 +602,8 @@ export class MasterAgentEngine {
     this.dataDir = options.dataDir;
     this.deliveryArchiveRoot = join(this.dataDir, 'deliveries');
     this.botWorkspaces = new BotWorkspaceStore(this.dataDir);
+    this.orchestration =
+      options.orchestration ?? new OrchestrationStore(this.store.db);
     this.chiefTools = createChiefTools({
       master: this,
       store: options.store,
@@ -616,6 +621,7 @@ export class MasterAgentEngine {
         benchmarkRepos: this.chiefBenchmarkRepoIds,
         invoke: options.guestBackend?.invokeChief,
         runRemainingMs: options.guestBackend?.profile.remainingMs,
+        publish: event => this.publish(event),
       },
     );
     this.suiteProjector = new SuiteAutoProjector(
@@ -877,6 +883,7 @@ export class MasterAgentEngine {
       historyMarkers: listChannelHistoryMarkers(this.store, sessionId),
       channels,
       posts,
+      delegationSpans: this.orchestration.getDelegationSpans(sessionId),
       collabDoc,
       unreadQueue,
       schedules,
@@ -1697,7 +1704,7 @@ export class MasterAgentEngine {
     const isDeterministicMode =
       !benchmarkLocked &&
       (Boolean(options?.skipLiveModel) ||
-        process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+        process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
         Boolean(process.env['NODE_TEST_CONTEXT']) ||
         process.argv.includes('--test'));
     if (
@@ -1721,6 +1728,8 @@ export class MasterAgentEngine {
         const traceItems: TraceSummaryItem[] | undefined =
           inv.toolTraces && inv.toolTraces.length > 0
             ? inv.toolTraces.map(tr => ({
+                shell: tr.shell,
+                webFetch: tr.webFetch,
                 verb: tr.toolName,
                 object: tr.summary.slice(0, 64),
                 outcome: tr.ok ? 'ok' : 'error',
@@ -2781,7 +2790,7 @@ export class MasterAgentEngine {
     worktreePath: string,
     specIR: SpecIRContract,
   ): Promise<string> {
-    if (process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1') {
+    if (process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1') {
       throw new ForgeError(
         'GATE_FAILED',
         'Live task execution is unavailable offline. Select local mode to generate demo artifacts.',
@@ -3383,7 +3392,7 @@ export class MasterAgentEngine {
               this.worktreesRoot,
               changeCode,
             ),
-            branchName: `refs/forgeops/v4/tasks/${changeCode}`,
+            branchName: `refs/harnessless/v4/tasks/${changeCode}`,
           };
           await this.taskGit.checkout(
             repositoryRoot,

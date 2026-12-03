@@ -17,6 +17,7 @@ import {
   invokeLocalCli,
   pickBestCallableCliModel,
   type CliToolTraceItem,
+  type LocalCliInvokeRequest,
   type LocalCliId,
   type LocalCliInvokeResult,
 } from './local-cli-discovery.ts';
@@ -305,7 +306,7 @@ function cliIdToKernelId(cliId: LocalCliId): KernelId {
   return 'master';
 }
 
-function kernelIdToCliId(harnessId: string | null): LocalCliId | null {
+export function kernelIdToCliId(harnessId: string | null): LocalCliId | null {
   if (!harnessId) return null;
   const map: Partial<Record<string, LocalCliId>> = {
     agy: 'agy',
@@ -1625,6 +1626,12 @@ export class ModelGatewayEngine {
    * masquerading as a live external model when no key or CLI is configured.
    */
   async invokeAgentModel(input: {
+    readonly onWebFetch?: LocalCliInvokeRequest['onWebFetch'];
+    readonly onCommentary?: LocalCliInvokeRequest['onCommentary'];
+    readonly onResponseText?: (text: string) => void;
+    readonly onShellCalls?: LocalCliInvokeRequest['onShellCalls'];
+    readonly composerRun?: import('../shared/v4-types.ts').ConversationRunOptions;
+    readonly onPlan?: LocalCliInvokeRequest['onPlan'];
     readonly agentId: string;
     readonly userPrompt: string;
     readonly systemPrompt?: string;
@@ -1632,16 +1639,24 @@ export class ModelGatewayEngine {
     readonly cwd?: string;
     readonly enableTools?: boolean;
     readonly toolFree?: boolean;
-    readonly thinkingLevel?: 'off' | 'minimal' | 'low' | 'medium' | 'high';
+    readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
+    readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
     readonly modelOverride?: string;
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
+    const run = input.composerRun;
+    if (run?.mode === 'local' && !locked) return {
+      mode: 'local-deterministic', modelLabel: '本地规则引擎', providerName: null, text: null,
+    };
+    const thinkingLevel = run?.thinkingLevel ?? input.thinkingLevel;
     const allAgents = this.listAgents();
     const agent =
+      input.boundProviderAgent ??
       allAgents.find(
         a => a.id === input.agentId || a.handle === input.agentId,
-      ) ?? allAgents[0];
+      ) ??
+      allAgents[0];
     const coordinator = allAgents.find(a => a.id === 'agent-coordinator');
     if (!agent) {
       if (locked)
@@ -1673,7 +1688,7 @@ export class ModelGatewayEngine {
         userPrompt: maskedText,
         cwd: input.cwd,
         enableTools: false,
-        thinkingLevel: input.thinkingLevel,
+        thinkingLevel,
         timeoutMs: benchmarkTimeoutMs('model'),
       });
       if (!result.ok || !result.text) {
@@ -1693,9 +1708,9 @@ export class ModelGatewayEngine {
     }
 
     // Live local CLI invocation is enabled by default in real runtime; unit tests
-    // under `node --test` or FORGEOPS_OFFLINE_DETERMINISTIC=1 stay fast & offline.
+    // under `node --test` or HARNESSLESS_OFFLINE_DETERMINISTIC=1 stay fast & offline.
     const isTestRunner =
-      process.env['FORGEOPS_OFFLINE_DETERMINISTIC'] === '1' ||
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
       Boolean(process.env['NODE_TEST_CONTEXT']) ||
       process.argv.includes('--test');
     const allowLiveCli = input.allowCli ?? !isTestRunner;
@@ -1707,10 +1722,14 @@ export class ModelGatewayEngine {
       cliId: LocalCliId,
       model: string | undefined,
     ): Promise<ModelInvocationResult | null> => {
-      if (input.toolFree && cliId !== 'pi') return null;
       const key = JSON.stringify([cliId, model ?? '']);
       if (attempted.has(key)) return null;
       attempted.add(key);
+      const publishPlan = input.onPlan;
+      let publishedPlan = false;
+      let responseText = "";
+      let nextTextAt = 0;
+      let publishedShell = false;
       const result = await invokeLocalCli({
         cliId,
         model,
@@ -1720,12 +1739,39 @@ export class ModelGatewayEngine {
         ...(input.toolFree && cliId === 'pi' && model === BENCHMARK_PI_MODEL
           ? {requirePinnedPi: true}
           : {}),
+        strictToolFree: input.toolFree,
+        onWebFetch: input.onWebFetch,
+        onCommentary: input.onCommentary && ((id,text) => {
+          responseText='';
+          nextTextAt=0;
+          input.onCommentary?.(id,restorePrivacyMask(text,tokenMap));
+        }),
+        onProgress: input.onResponseText && ((kind, delta) => {
+          if (kind !== 'text') return;
+          responseText = (responseText + delta).slice(0,65536);
+          if (Date.now() < nextTextAt) return;
+          input.onResponseText?.(restorePrivacyMask(responseText, tokenMap));
+          nextTextAt = Date.now() + 80;
+        }),
+        onShellCalls:input.onShellCalls && (calls => {
+          publishedShell = calls.length > 0;
+          input.onShellCalls!(calls);
+        }),
+        onPlan: publishPlan && (items => {
+          publishedPlan = items.length > 0;
+          publishPlan(items.map(item => ({
+            ...item, content: restorePrivacyMask(item.content, tokenMap),
+          })));
+        }),
         enableTools: input.toolFree ? false : input.enableTools,
-        thinkingLevel: input.thinkingLevel,
+        thinkingLevel,
         timeoutMs: input.enableTools ? 120_000 : 75_000,
       });
       attempted.add(JSON.stringify([cliId, result.model]));
-      if (!result.ok || !result.text) {
+      if (!result.ok || (!result.text && !result.toolTraces?.some(trace=>trace.publication || trace.artifactOpen))) {
+        if (responseText) input.onResponseText?.('');
+        if (publishedPlan) publishPlan?.([]);
+        if (publishedShell) input.onShellCalls?.([]);
         lastError = cliFailure(result);
         return null;
       }
@@ -1740,9 +1786,16 @@ export class ModelGatewayEngine {
       };
     };
 
-    if (allowLiveCli && input.cliOverride) {
-      const response = await tryCli(input.cliOverride, input.modelOverride);
+    const chosenCli = run?.providerId ? undefined : run?.cliId ?? input.cliOverride;
+    if (run?.cliId && !allowLiveCli) {
+      throw new ForgeError('ADAPTER_UNAVAILABLE','当前运行环境已关闭所选 CLI。',503);
+    }
+    if (allowLiveCli && chosenCli) {
+      const response = await tryCli(chosenCli, run?.model ?? input.modelOverride);
       if (response) return response;
+      if (run?.cliId || run?.mode === 'live') {
+        throw new ForgeError('ADAPTER_UNAVAILABLE', lastError || '所选 CLI 没有返回结果。', 503);
+      }
     }
 
     const effectiveCliAgent =
@@ -1751,7 +1804,11 @@ export class ModelGatewayEngine {
         : coordinator?.bindingKind === 'cli_harness' && coordinator.harnessId
           ? coordinator
           : null;
-    if (allowLiveCli && effectiveCliAgent?.harnessId) {
+    if (
+      !input.boundProviderAgent && !run?.providerId &&
+      allowLiveCli &&
+      effectiveCliAgent?.harnessId
+    ) {
       const cliId = kernelIdToCliId(effectiveCliAgent.harnessId);
       if (cliId) {
         const response = await tryCli(
@@ -1759,11 +1816,19 @@ export class ModelGatewayEngine {
           effectiveCliAgent.modelId ?? undefined,
         );
         if (response) return response;
+        if (input.toolFree && effectiveCliAgent.modelId)
+          return {
+            mode: 'local-deterministic',
+            text: null,
+            providerName: cliId,
+            modelLabel: cliId + ' · ' + effectiveCliAgent.modelId,
+            error: lastError,
+          };
       }
     }
 
     // 2. Try HTTP API providers with Magpie-style key/group failover
-    const targets = this.resolveOrderedTargets(agent, maskedText.length);
+    const targets = run?.providerId && run.model ? [{providerId:run.providerId, modelId:run.model}] : this.resolveOrderedTargets(agent, maskedText.length);
     const allProviderRows = this.db
       .prepare('SELECT * FROM v4_model_providers WHERE enabled = 1')
       .all() as SqlRow[];
@@ -1794,6 +1859,8 @@ export class ModelGatewayEngine {
             keyEntry.rawKey,
             systemPrompt,
             maskedText,
+            provider.models.some(m => m.id === target.modelId && m.supportsReasoning) &&
+              ['openai','openrouter','openai-compatible'].includes(provider.kind) ? run?.thinkingLevel : undefined,
           );
           if (text) {
             return {
@@ -1811,7 +1878,7 @@ export class ModelGatewayEngine {
 
     // 3. Zero-config auto-fallback strictly using real discovered local CLIs
     // (never hardcoded stale model names; respects user's real Pi/Codex/Agy/OpenCode defaults).
-    if (allowLiveCli) {
+    if (!input.boundProviderAgent && !run?.providerId && allowLiveCli) {
       const detected = discoverLocalClis().clis.filter(
         c =>
           c.available &&
@@ -1837,6 +1904,9 @@ export class ModelGatewayEngine {
       }
     }
 
+    if (run?.providerId || run?.mode === 'live') {
+      throw new ForgeError('ADAPTER_UNAVAILABLE', lastError || '所选服务商没有返回结果。', 503);
+    }
     return {
       mode: 'local-deterministic',
       modelLabel: lastError
@@ -1854,6 +1924,7 @@ export class ModelGatewayEngine {
     apiKey: string,
     systemPrompt: string,
     userPrompt: string,
+    effort?: import('../shared/v4-types.ts').ChatReasoningEffort,
   ): Promise<string | null> {
     const base = provider.baseUrl.replace(/\/+$/, '');
     if (provider.kind === 'anthropic') {
@@ -1920,8 +1991,7 @@ export class ModelGatewayEngine {
       },
       body: JSON.stringify({
         model: modelId,
-        temperature: 0.3,
-        max_tokens: 1200,
+        ...(effort ? {reasoning_effort: effort === 'max' ? 'xhigh' : effort, max_completion_tokens:1200} : {temperature:0.3,max_tokens:1200}),
         messages: [
           {role: 'system', content: systemPrompt},
           {role: 'user', content: userPrompt},

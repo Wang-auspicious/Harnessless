@@ -325,7 +325,7 @@ export class MissionOrchestrator {
     if (!hub) {
       const rootPath = req.repoPaths?.[0] ?? process.cwd();
       hub = this.store.createHub({
-        name: basename(rootPath) || 'ForgeOps Hub',
+        name: basename(rootPath) || 'harnessless Hub',
         rootPath,
         description: req.rawIntent.slice(0, 200),
         permissionTier: policy.permissionTier,
@@ -2975,7 +2975,7 @@ export class MissionOrchestrator {
         return true;
       }
     }
-    if (process.env['FORGEOPS_OFFLINE_VERIFY'] === '1') {
+    if (process.env['HARNESSLESS_OFFLINE_VERIFY'] === '1') {
       return false;
     }
     const preferred = mission.configOverrides.leadAdapterId;

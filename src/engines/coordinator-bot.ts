@@ -453,8 +453,9 @@ export class CoordinatorBot {
           botExecution: {
             kind: 'write',
             sourcePostId: post.id,
-            run: thread =>
+            run: (thread, _goal, _spec, onPlan, onShellCalls, onWebFetch) =>
               executeScopedBotEdit({
+                onPlan, onShellCalls, onWebFetch,
                 gateway,
                 runner,
                 worktrees,
@@ -545,7 +546,7 @@ export class CoordinatorBot {
       botExecution: {
         kind: 'analysis',
         sourcePostId: post.id,
-        run: async (thread, taskGoal): Promise<BotThreadResult> => {
+        run: async (thread, taskGoal, _spec, onPlan, onShellCalls, onWebFetch): Promise<BotThreadResult> => {
           const agent = candidates.find(
             candidate => candidate.id === thread.activeAgentId,
           );
@@ -561,6 +562,7 @@ export class CoordinatorBot {
                 : '已发起实时模型调用。',
             });
             const outcome = await gateway.invokeAgentModel({
+              onPlan, onShellCalls, onWebFetch,
               agentId: agent.id,
               allowCli,
               toolFree: true,

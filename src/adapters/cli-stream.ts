@@ -108,7 +108,7 @@ export function buildCliInvocationArgs(req: AgentInvocationRequest): {
       if (mcpAttemptToken) {
         args.push(
           '-c',
-          'mcp_servers.forge_station.bearer_token_env_var="FORGEOPS_MCP_TOKEN"',
+          'mcp_servers.forge_station.bearer_token_env_var="HARNESSLESS_MCP_TOKEN"',
         );
       }
     }
@@ -439,16 +439,16 @@ export async function runCliStreamSession(
 
   const {args, stdinText} = buildCliInvocationArgs(req);
   const extraEnv: Record<string, string> = {
-    FORGEOPS_SESSION_ID: req.sessionId,
-    FORGEOPS_MODEL: req.model || req.adapter.defaultModel,
-    FORGEOPS_PERMISSION_TIER: req.readOnly ? 'strict' : req.permissionTier,
-    FORGEOPS_READ_ONLY: req.readOnly ? '1' : '0',
+    HARNESSLESS_SESSION_ID: req.sessionId,
+    HARNESSLESS_MODEL: req.model || req.adapter.defaultModel,
+    HARNESSLESS_PERMISSION_TIER: req.readOnly ? 'strict' : req.permissionTier,
+    HARNESSLESS_READ_ONLY: req.readOnly ? '1' : '0',
   };
   if (req.mcpEndpointUrl) {
-    extraEnv['FORGEOPS_MCP_URL'] = req.mcpEndpointUrl;
+    extraEnv['HARNESSLESS_MCP_URL'] = req.mcpEndpointUrl;
   }
   if (req.mcpAttemptToken) {
-    extraEnv['FORGEOPS_MCP_TOKEN'] = req.mcpAttemptToken;
+    extraEnv['HARNESSLESS_MCP_TOKEN'] = req.mcpAttemptToken;
   }
 
   const assistantParts: string[] = [];

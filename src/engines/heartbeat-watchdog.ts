@@ -2,6 +2,10 @@ import {needsContextCompression, stalledWorker} from './runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
+import {
+  publishThreadEvent,
+  publishThreadSnapshot,
+} from './thread-projection.ts';
 import type {ForgeStore} from '../store/database.ts';
 
 interface Observation {
@@ -202,6 +206,17 @@ export class HeartbeatWatchdog {
           timeoutSeconds * 1000;
       const failed = t.status === 'failed' && h.last_signal === 'failed';
       if (!failed && !overdue) continue;
+      if (overdue) {
+        publishThreadSnapshot(this.store, this.master, t.id);
+        publishThreadEvent(this.master, t.sessionId, {
+          id: 'hb-' + Date.now(),
+          threadId: t.id,
+          kind: 'stalled',
+          summary: `线程已超过 ${timeoutSeconds}s 无新进展，巡检正在介入`,
+          data: {timeoutSeconds, lastProgress: h.last_progress},
+          createdAt: now(),
+        });
+      }
       const token = [
         h.fingerprint || 'stalled',
         h.last_progress,

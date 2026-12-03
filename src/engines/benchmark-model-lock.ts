@@ -5,12 +5,12 @@ import process from 'node:process';
 import {ForgeError} from '../shared/errors.ts';
 
 export const BENCHMARK_PI_MODEL = 'opencode-go/deepseek-v4.1-flash';
-export const BENCHMARK_MODEL_LOCK_ENV = 'FORGEOPS_BENCHMARK_MODEL_LOCK';
+export const BENCHMARK_MODEL_LOCK_ENV = 'HARNESSLESS_BENCHMARK_MODEL_LOCK';
 export const BENCHMARK_MODEL_LOCK_VALUE = `pi@${BENCHMARK_PI_MODEL}`;
 
-export const BENCHMARK_MODEL_SECONDS_ENV = 'FORGEOPS_BENCHMARK_MODEL_SECONDS';
-export const BENCHMARK_VERIFY_SECONDS_ENV = 'FORGEOPS_BENCHMARK_VERIFY_SECONDS';
-export const BENCHMARK_DESKTOP_VIEW_ENV = 'FORGEOPS_BENCHMARK_DESKTOP_VIEW';
+export const BENCHMARK_MODEL_SECONDS_ENV = 'HARNESSLESS_BENCHMARK_MODEL_SECONDS';
+export const BENCHMARK_VERIFY_SECONDS_ENV = 'HARNESSLESS_BENCHMARK_VERIFY_SECONDS';
+export const BENCHMARK_DESKTOP_VIEW_ENV = 'HARNESSLESS_BENCHMARK_DESKTOP_VIEW';
 
 export function benchmarkDesktopView(): boolean {
   return (
@@ -171,7 +171,7 @@ export function assertBenchmarkLocalModel(
 
 // Only persist a category. Providers can include request bodies and credentials
 // in error descriptions, so raw model events never belong in the journal.
-function providerFailureCategory(message: string): string {
+export function providerFailureCategory(message: string): string {
   if (
     /429|quota|rate.?limit|usage.limit|余额|额度|too many requests|insufficient.credit/i.test(
       message,

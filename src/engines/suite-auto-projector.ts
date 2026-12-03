@@ -545,7 +545,7 @@ export class SuiteAutoProjector {
           title: '执行拓扑决策 · ' + title,
           docFormat: 'markdown',
           contentMarkdown: block,
-          authorName: '工程总管',
+          authorName: 'Harnessless Bot',
           vendorBrand: 'master',
           tags: ['线程投影'],
         });
@@ -683,7 +683,7 @@ export class SuiteAutoProjector {
           this.store.suite.createMemory({
             id: memoryId,
             sessionId: thread.sessionId,
-            agentName: '工程总管',
+            agentName: 'Harnessless Bot',
             vendorBrand: 'master',
             kind: 'checkpoint',
             title: '验收通过 · ' + title,

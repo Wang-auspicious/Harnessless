@@ -38,13 +38,10 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
   const {sessionId, channelId, postId, action} = input;
   const db = store.db;
   return store.atomic(() => {
-    const source = store.v4.getSessionOrThrow(sessionId);
     if (action === 'fork' && input.requestId) {
       const receipt = db
         .prepare(
-          `SELECT f.*, p.author_kind,p.attachments_json, CASE WHEN p.author_kind='human' THEN p.content ELSE '' END AS draft
-           FROM v4_conversation_forks f JOIN v4_collab_posts p ON p.id=f.source_post_id
-           WHERE f.source_session_id=? AND f.request_id=?`,
+          'SELECT * FROM v4_conversation_forks WHERE source_session_id=? AND request_id=?',
         )
         .get(sessionId, input.requestId);
       if (receipt) {
@@ -61,14 +58,8 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
         return {
           sessionId: String(receipt.session_id),
           channelId: String(receipt.channel_id),
-          draft: String(receipt.draft),
-          draftAttachments:
-            receipt.author_kind === 'human'
-              ? parseJson<PostAttachment[]>(
-                  String(receipt.attachments_json),
-                  [],
-                )
-              : [],
+          draft: '',
+          draftAttachments: [],
         };
       }
     }
@@ -181,17 +172,87 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
       };
     }
 
+    return forkConversation(store, input, (forkId, forkChannelId) => {
+      // Include the selected user message. For any assistant message
+      // in a turn, include all of that turn's output, up to the next user prompt.
+      const isUser = anchor.author_kind === 'human';
+      const boundary = isUser
+        ? anchor
+        : db
+            .prepare(
+              `SELECT created_at,rowid FROM v4_visible_channel_posts
+      WHERE session_id=? AND channel_id=? AND parent_post_id IS NULL AND author_kind='human' AND (created_at,rowid) > (?,?)
+      ORDER BY created_at,rowid LIMIT 1`,
+            )
+            .get(sessionId, channelId, ...cutoff);
+      const prefix = db
+        .prepare(
+          `SELECT id,parent_post_id FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=?
+      ${boundary ? (isUser ? 'AND (created_at,rowid) <= (?,?)' : 'AND (created_at,rowid) < (?,?)') : ''} ORDER BY created_at,rowid`,
+        )
+        .all(
+          sessionId,
+          channelId,
+          ...(boundary
+            ? [String(boundary.created_at), Number(boundary.rowid)]
+            : []),
+        );
+      const ids = new Map(prefix.map(row => [String(row.id), randomUUID()]));
+      const copy =
+        db.prepare(`INSERT INTO v4_collab_posts (id,session_id,channel_id,parent_post_id,author_id,author_name,author_kind,author_avatar,author_color,model_label,content,attachments_json,mentions_json,reactions_json,thread_status,resolved_by,created_at,updated_at)
+      SELECT ?,?,?,?,author_id,author_name,author_kind,author_avatar,author_color,model_label,content,attachments_json,mentions_json,reactions_json,thread_status,resolved_by,created_at,updated_at FROM v4_collab_posts WHERE id=?`);
+      for (const row of prefix) {
+        const id = String(row.id);
+        const parent =
+          row.parent_post_id === null
+            ? null
+            : ids.get(String(row.parent_post_id));
+        if (parent === undefined) continue;
+        copy.run(ids.get(id)!, forkId, forkChannelId, parent, id);
+      }
+    });
+  });
+}
+
+export function forkConversation(
+  store: ForgeStore,
+  input: Pick<
+    HistoryAction,
+    'sessionId' | 'channelId' | 'postId' | 'requestId'
+  >,
+  copyPrefix: (destination: string, channel: string) => void,
+  title?: string,
+) {
+  const {sessionId, channelId, postId} = input;
+  const db = store.db;
+  return store.atomic(() => {
+    const source = store.v4.getSessionOrThrow(sessionId);
     const channel = db
       .prepare('SELECT * FROM v4_collab_channels WHERE session_id=? AND id=?')
       .get(sessionId, channelId);
     if (!channel)
       throw new ForgeError('NOT_FOUND', 'Channel no longer exists', 404);
+    const baseTitle = (title || source.title).replace(
+      /(?: \(fork(?: \d+)?\)|（分叉）)$/i,
+      '',
+    );
+    const existingForkTitles = new Set(
+      db
+        .prepare('SELECT title FROM v4_master_sessions')
+        .all()
+        .map(row => String(row.title)),
+    );
+    let forkTitle = `${baseTitle} (fork)`;
+    if (existingForkTitles.has(forkTitle)) {
+      let idx = 2;
+      while (existingForkTitles.has(`${baseTitle} (fork ${idx})`)) {
+        idx += 1;
+      }
+      forkTitle = `${baseTitle} (fork ${idx})`;
+    }
     const fork = store.v4.createSession({
       id: `${isBotInboxConversation(sessionId) ? 'inbox-fork' : 'v4fork'}-${randomUUID()}`,
-      title:
-        input.language === 'en'
-          ? `${source.title} (fork)`
-          : `${source.title}（分叉）`,
+      title: forkTitle,
       mode: source.mode,
       executionMode: source.executionMode,
       workspacePath: source.workspacePath,
@@ -203,43 +264,7 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
     db.prepare(
       'INSERT INTO v4_collab_channels (id,session_id,slug,title,description,created_at) SELECT ?,?,slug,title,description,created_at FROM v4_collab_channels WHERE id=?',
     ).run(forkChannelId, fork.id, channelId);
-    // A user message becomes the first editable draft. For any assistant message
-    // in a turn, include all of that turn's output, up to the next user prompt.
-    const isUser = anchor.author_kind === 'human';
-    const boundary = isUser
-      ? anchor
-      : db
-          .prepare(
-            `SELECT created_at,rowid FROM v4_visible_channel_posts
-      WHERE session_id=? AND channel_id=? AND parent_post_id IS NULL AND author_kind='human' AND (created_at,rowid) > (?,?)
-      ORDER BY created_at,rowid LIMIT 1`,
-          )
-          .get(sessionId, channelId, ...cutoff);
-    const prefix = db
-      .prepare(
-        `SELECT id,parent_post_id FROM v4_visible_channel_posts WHERE session_id=? AND channel_id=?
-      ${boundary ? 'AND (created_at,rowid) < (?,?)' : ''} ORDER BY created_at,rowid`,
-      )
-      .all(
-        sessionId,
-        channelId,
-        ...(boundary
-          ? [String(boundary.created_at), Number(boundary.rowid)]
-          : []),
-      );
-    const ids = new Map(prefix.map(row => [String(row.id), randomUUID()]));
-    const copy =
-      db.prepare(`INSERT INTO v4_collab_posts (id,session_id,channel_id,parent_post_id,author_id,author_name,author_kind,author_avatar,author_color,model_label,content,attachments_json,mentions_json,reactions_json,thread_status,resolved_by,created_at,updated_at)
-      SELECT ?,?,?,?,author_id,author_name,author_kind,author_avatar,author_color,model_label,content,attachments_json,mentions_json,reactions_json,thread_status,resolved_by,created_at,updated_at FROM v4_collab_posts WHERE id=?`);
-    for (const row of prefix) {
-      const id = String(row.id);
-      const parent =
-        row.parent_post_id === null
-          ? null
-          : ids.get(String(row.parent_post_id));
-      if (parent === undefined) continue;
-      copy.run(ids.get(id)!, fork.id, forkChannelId, parent, id);
-    }
+    copyPrefix(fork.id, forkChannelId);
     db.prepare(
       'INSERT INTO v4_conversation_forks (session_id,channel_id,source_session_id,source_channel_id,source_post_id,request_id) VALUES (?,?,?,?,?,?)',
     ).run(
@@ -253,10 +278,8 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
     return {
       sessionId: fork.id,
       channelId: forkChannelId,
-      draft: isUser ? String(anchor.content) : '',
-      draftAttachments: isUser
-        ? parseJson<PostAttachment[]>(String(anchor.attachments_json), [])
-        : [],
+      draft: '',
+      draftAttachments: [],
     };
   });
 }

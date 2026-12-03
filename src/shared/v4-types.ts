@@ -21,6 +21,7 @@ export type MasterStage =
   'intent' | 'spec' | 'tasks' | 'executing' | 'review' | 'delivered';
 
 export interface MasterSession {
+  readonly forkParentSessionId?: string;
   readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
   readonly title: string;
@@ -94,6 +95,12 @@ export interface CollabEventMeta {
 }
 
 export interface TraceSummaryItem {
+  readonly fileChange?: import('./conversation-files.ts').ConversationFileChange;
+  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileRead?: import('./conversation-files.ts').ConversationFileRead;
+  readonly toolInput?: Readonly<Record<string, unknown>>;
+  readonly webFetch?: import('./web-fetch-input.ts').WebFetchInput;
+  readonly shell?: ShellToolTrace;
   readonly verb: string;
   readonly object: string;
   readonly outcome: string;
@@ -575,6 +582,7 @@ export interface V4SessionDetail {
   readonly collabDoc?: CollabDocSnapshot;
   readonly unreadQueue?: readonly UnreadQueueItem[];
   readonly schedules?: readonly ScheduledTriggerRecord[];
+  readonly delegationSpans?: readonly import('../orchestration/types.ts').BotDelegationSpan[];
 }
 
 export interface V4BootstrapPayload {
@@ -701,7 +709,146 @@ export type V4SseEvent =
       readonly type: 'v4.command.updated';
       readonly sessionId: string;
       readonly commandId: string;
+    }
+  | {
+      readonly type: 'v4.chief.status';
+      readonly sessionId: string;
+      readonly status: ChiefTurnLiveState;
+    }
+  | {
+      readonly type: 'v4.chief.tool';
+      readonly sessionId: string;
+      readonly event: ChiefToolLiveEvent;
+    }
+  | {
+      readonly type: 'v4.thread.updated';
+      readonly sessionId: string;
+      readonly thread: UnifiedThreadProjection;
+    }
+  | {
+      readonly type: 'v4.thread.event';
+      readonly sessionId: string;
+      readonly event: UnifiedThreadEventItem;
     };
+
+export type UnifiedThreadStatus =
+  | 'queued'
+  | 'starting'
+  | 'running'
+  | 'monitoring'
+  | 'waiting'
+  | 'awaiting_human'
+  | 'ready'
+  | 'done'
+  | 'failed'
+  | 'interrupted'
+  | 'paused'
+  | 'stalled';
+
+export type UnifiedThreadKind =
+  'engineering' | 'bot_task' | 'research' | 'conversation';
+
+export interface UnifiedThreadProjection {
+  readonly threadId: string;
+  readonly source: 'chief' | 'swarm';
+  readonly threadKind: UnifiedThreadKind;
+  readonly sessionId: string;
+  readonly sourceSessionId: string;
+  readonly sourcePostId: string;
+  readonly rootPostId: string | null;
+  readonly repoId: string;
+  readonly repoLabel: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly vendorBrand: string;
+  readonly modelLabel: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly mode: string;
+  readonly priority: 'urgent' | 'high' | 'medium' | 'low';
+  readonly status: UnifiedThreadStatus;
+  readonly activeTool: string | null;
+  readonly activeOperation: string | null;
+  readonly lastSummary: string;
+  readonly error: string | null;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly terminalId: string | null;
+  readonly parentThreadId: string | null;
+  readonly colorToken: 'sage' | 'mist' | 'sand' | 'lavender';
+  readonly eventCount: number;
+  readonly unread: boolean;
+  readonly isStalled: boolean;
+  readonly heartbeatAt: string;
+  readonly updatedAt: string;
+  readonly createdAt: string;
+}
+
+export interface UnifiedThreadEventItem {
+  readonly id: number | string;
+  readonly threadId: string;
+  readonly kind: string;
+  readonly summary: string;
+  readonly data: Record<string, unknown>;
+  readonly createdAt: string;
+}
+
+export type ChatReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+export interface ConversationRunOptions {
+  readonly cliId?: import('../engines/local-cli-discovery.ts').LocalCliId;
+  readonly model?: string;
+  readonly providerId?: string;
+  readonly thinkingLevel?: ChatReasoningEffort;
+  readonly mode?: 'auto' | 'live' | 'local';
+}
+
+export type ConversationActivity =
+  | {kind: 'summary' | 'commentary'; id: string; text: string}
+  | {kind: 'tool'; id: string; tool: string; status: 'started' | 'completed' | 'failed'; target?:string; detail?: string};
+
+export interface ChiefTurnLiveState {
+  readonly activity?: readonly ConversationActivity[];
+  readonly planItems?: readonly ConversationPlanItem[];
+  readonly summary?: string;
+  readonly responseText?: string;
+  readonly sessionId: string;
+  readonly postId: string;
+  readonly channelId: string;
+  readonly phase:
+    | 'planning'
+    | 'thinking'
+    | 'tool_running'
+    | 'waiting_workers'
+    | 'stalled'
+    | 'done'
+    | 'failed';
+  readonly step: number;
+  readonly maxSteps: number;
+  readonly activeTool: string | null;
+  readonly toolSummary: string | null;
+  readonly activeWorkers: number;
+  readonly completedTools: number;
+  readonly elapsedMs: number;
+  readonly heartbeatAt: string;
+  readonly message: string;
+  readonly error?: string;
+}
+
+export interface ChiefToolLiveEvent {
+  readonly target?: string;
+  readonly output?: string;
+  readonly sessionId: string;
+  readonly postId: string;
+  readonly callId: string;
+  readonly tool: string;
+  readonly status: 'started' | 'completed' | 'failed';
+  readonly summary: string;
+  readonly durationMs?: number;
+  readonly threadIds?: readonly string[];
+  readonly ok?: boolean;
+  readonly timestamp: string;
+}
 
 // ============================================================================
 // Magpie-Inspired Model Gateway, Routing Groups, Profiles & Agent Roster
@@ -890,12 +1037,36 @@ export interface SlackTraceSourceRef {
 }
 
 export interface SlackTraceStep {
+  readonly publication?: import('./conversation-files.ts').PublishedArtifactReceipt;
+  readonly artifactOpen?: import('./conversation-files.ts').PublishedArtifactReceipt;
+  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileRead?: import('./conversation-files.ts').ConversationFileRead;
+  readonly toolInput?: Readonly<Record<string, unknown>>;
+  readonly webFetch?: import('./web-fetch-input.ts').WebFetchInput;
+  readonly target?: string;
+  readonly fileChange?: import('./conversation-files.ts').ConversationFileChange;
+  readonly shell?: ShellToolTrace;
   readonly id: string;
   readonly label: string;
   readonly kind?: 'thinking' | 'search' | 'tool' | 'calendar' | 'doc';
   readonly detail?: string;
-  readonly status?: 'running' | 'done';
+  readonly status?: 'pending' | 'running' | 'done' | 'failed';
   readonly sources?: readonly SlackTraceSourceRef[];
+}
+
+export interface ShellToolTrace {
+  readonly command: string;
+  readonly description?: string;
+  readonly output?: string;
+  readonly exitCode?: number;
+  readonly truncated?: boolean;
+  readonly toolUseResult?: {readonly gitOperation?: unknown; readonly returnCodeInterpretation?: string};
+  readonly runInBackground?: boolean;
+}
+
+export interface ConversationPlanItem {
+  readonly content: string;
+  readonly status: 'pending' | 'in_progress' | 'completed';
 }
 
 export interface MeetingAttendeeRef {
@@ -907,6 +1078,7 @@ export interface MeetingAttendeeRef {
 }
 
 export interface PostAttachment {
+  readonly publication?: import('../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly id: string;
   readonly kind: PostAttachmentKind;
   readonly title: string;
@@ -935,6 +1107,8 @@ export interface PostAttachment {
   readonly meetingStatus?: 'live' | 'converged' | 'scheduled';
   readonly attendees?: readonly MeetingAttendeeRef[];
   readonly summaryPoints?: readonly string[];
+  readonly reasoningSummary?: string;
+  readonly activity?: readonly ConversationActivity[];
   readonly traceMode?: 'compact' | 'plan';
   readonly traceStatus?: 'running' | 'done';
   readonly traceSteps?: readonly SlackTraceStep[];
@@ -981,6 +1155,8 @@ export interface PostReaction {
 }
 
 export interface CollabPostRecord {
+  readonly hiddenInThread?: boolean;
+  readonly readBy?: readonly string[];
   readonly historicalFailure?: {
     readonly sourceQueryId?: string;
     readonly answerId?: string;

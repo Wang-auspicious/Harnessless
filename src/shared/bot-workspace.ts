@@ -1,10 +1,25 @@
 import type {LocalCliId} from '../engines/local-cli-discovery.ts';
+import type {
+  BotAvatarOutfit,
+  BotItemsStaleSetting,
+  BotPermissionMode,
+  BotScheduleConfig,
+  BotTemplateCategory,
+} from './bot-system.ts';
+
+export * from './bot-system.ts';
 
 /** Official CLI adapters with a restricted, host-controlled tool calling mode. */
 export function supportsChiefToolCalling(
   cli: string,
-): cli is 'pi' | 'claude' | 'gemini' {
-  return cli === 'pi' || cli === 'claude' || cli === 'gemini';
+): cli is 'pi' | 'claude' | 'gemini' | 'codex' | 'agy' {
+  return (
+    cli === 'codex' ||
+    cli === 'pi' ||
+    cli === 'claude' ||
+    cli === 'gemini' ||
+    cli === 'agy'
+  );
 }
 
 export const BOT_DOCUMENTS = [
@@ -17,6 +32,14 @@ export const BOT_DOCUMENTS = [
 ] as const;
 export type BotDocument = (typeof BOT_DOCUMENTS)[number];
 export type BotKind = 'chief' | 'architect' | 'builder' | 'critic' | 'qa';
+export type BotWhoCanAsk = 'only_you' | 'team_and_bots';
+
+export interface BotNotificationSettings {
+  readonly needsYou: boolean;
+  readonly completed: boolean;
+  readonly stale: boolean;
+}
+
 export interface BotManifest {
   id: string;
   name: string;
@@ -30,6 +53,29 @@ export interface BotManifest {
   status: 'enabled' | 'paused';
   createdAt: string;
   updatedAt: string;
+  category?: BotTemplateCategory;
+  avatar?: string | null;
+  avatarColor?: string | null;
+  avatarOutfit?: BotAvatarOutfit | null;
+  avatarRevision?: number;
+  avatarRevisionEpoch?: string | null;
+  purpose?: string;
+  watches?: string;
+  does?: string;
+  reports?: string;
+  permissionMode?: BotPermissionMode;
+  lookAround?: BotScheduleConfig;
+  tidyUp?: BotScheduleConfig;
+  itemsStaleDays?: BotItemsStaleSetting;
+  skillIds?: string[];
+  whoCanAsk?: BotWhoCanAsk;
+  notifications?: BotNotificationSettings;
+  homePath?: string;
+  soulRevision?: string;
+  soulSpecialty?: string;
+  identityRevision?: string;
+  agentsRevision?: string;
+  pausedAt?: string | null;
 }
 export interface BotRevision {
   id: string;
