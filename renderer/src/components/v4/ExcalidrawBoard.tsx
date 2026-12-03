@@ -620,7 +620,7 @@ export function ExcalidrawBoard({
     };
   }, []);
 
-  const storageKey = `forgeops.v61.excalidraw.scene.${sessionId}`;
+  const storageKey = `harnessless.v61.excalidraw.scene.${sessionId}`;
 
   const initialElements = useMemo(() => {
     const {skeletons} = buildSkeletons(board, false, language);

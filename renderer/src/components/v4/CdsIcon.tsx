@@ -1,9 +1,4 @@
-import {
-  useId,
-  type CSSProperties,
-  type ReactElement,
-  type ReactNode,
-} from 'react';
+import {useId, type CSSProperties, type ReactElement} from 'react';
 import {
   CDS_ANIMATION_AXES,
   CDS_SIZE_SPECS,
@@ -11,7 +6,7 @@ import {
   cdsOpticalWeight,
   type CdsIconSize,
 } from './cds-icons-data.ts';
-import fileIconSet from './file-type-icons.json';
+import {ClaudeFileIcon} from './ClaudeFileIcon.tsx';
 
 export interface CdsIconProps {
   readonly name: string;
@@ -160,153 +155,6 @@ export function StarburstMark({
   );
 }
 
-type RawFileIconNode = [string, Record<string, string>, RawFileIconNode[]?];
-
-interface ParsedFileIconSet {
-  readonly defaultIcon: string;
-  readonly fileNames: Readonly<Record<string, string>>;
-  readonly fileExtensions: Readonly<Record<string, string>>;
-  readonly icons: Readonly<Record<string, string>>;
-  readonly palette: Readonly<Record<string, readonly [string, string]>>;
-}
-
-const typedFileIcons = fileIconSet as unknown as ParsedFileIconSet;
-const parsedNodesCache = new Map<string, readonly RawFileIconNode[]>();
-
-const CATEGORY_CDS_ICON: Readonly<Record<string, string>> = {
-  Archive: 'Archive',
-  Code: 'Code',
-  Database: 'Database',
-  Globe: 'Globe',
-  Image: 'Image',
-  Note: 'Note',
-  Scroll: 'Scroll',
-  Slides: 'Slides',
-  Spreadsheet: 'Spreadsheet',
-};
-
-const CODE_EXTENSIONS = new Set(
-  (
-    'js.jsx.gs.ts.tsx.py.rb.go.rs.c.cpp.h.hpp.java.kt.swift.sh.bash.zsh.json.yaml.yml.toml.xml.html.css.scss.sql.graphql.proto.lua.r.' +
-    'cs.vue.pl.php.htm.xhtml.' +
-    'python.javascript.typescript.csharp.rust.ruby.kotlin.dart.scala.perl.elixir.haskell.clojure.groovy.less.plaintext'
-  ).split('.'),
-);
-
-function fallbackCategory(name: string): string | undefined {
-  const extension = name.includes('.') ? (name.split('.').pop() ?? '') : '';
-  if (name.includes('SKILL.md') || ['skill', 'plugin'].includes(extension)) {
-    return 'Scroll';
-  }
-  if (['md', 'markdown'].includes(extension)) {
-    return 'Note';
-  }
-  if (['html', 'htm', 'xhtml'].includes(extension)) {
-    return 'Globe';
-  }
-  if (
-    ['zip', 'tar', 'gz', 'bz2', 'xz', '7z', 'rar', 'tgz'].includes(extension)
-  ) {
-    return 'Archive';
-  }
-  if (['ppt', 'pptx'].includes(extension)) {
-    return 'Slides';
-  }
-  if (['jsonl', 'parquet', 'db', 'sqlite', 'sqlite3'].includes(extension)) {
-    return 'Database';
-  }
-  if (['csv', 'tsv', 'xls', 'xlsx'].includes(extension)) {
-    return 'Spreadsheet';
-  }
-  if (CODE_EXTENSIONS.has(extension)) {
-    return 'Code';
-  }
-  if (
-    [
-      'ico',
-      'svg',
-      'png',
-      'jpg',
-      'jpeg',
-      'gif',
-      'bmp',
-      'webp',
-      'mermaid',
-      'mmd',
-    ].includes(extension)
-  ) {
-    return 'Image';
-  }
-  return undefined;
-}
-
-function resolveColorToken(raw: string): string {
-  if (!raw.startsWith('$')) {
-    return raw;
-  }
-  const pair = typedFileIcons.palette[raw.slice(1)];
-  if (!pair) {
-    return 'currentColor';
-  }
-  return `light-dark(${pair[0]}, ${pair[1]})`;
-}
-
-function renderSvgNode(node: RawFileIconNode, key: number): ReactNode {
-  const [tag, attrs, children] = node;
-  const reactProps: Record<string, string | number> = {};
-  for (const [attr, val] of Object.entries(attrs)) {
-    const resolved =
-      attr === 'fill' || attr === 'stroke' ? resolveColorToken(val) : val;
-    if (attr === 'fill-rule') {
-      reactProps['fillRule'] = resolved;
-    } else if (attr === 'clip-rule') {
-      reactProps['clipRule'] = resolved;
-    } else if (attr === 'stroke-width') {
-      reactProps['strokeWidth'] = resolved;
-    } else if (attr === 'stroke-linecap') {
-      reactProps['strokeLinecap'] = resolved;
-    } else if (attr === 'stroke-linejoin') {
-      reactProps['strokeLinejoin'] = resolved;
-    } else {
-      reactProps[attr] = resolved;
-    }
-  }
-  const childElements = children?.map((c, idx) => renderSvgNode(c, idx));
-  if (tag === 'path') {
-    return (
-      <path key={key} {...reactProps}>
-        {childElements}
-      </path>
-    );
-  }
-  if (tag === 'circle') {
-    return (
-      <circle key={key} {...reactProps}>
-        {childElements}
-      </circle>
-    );
-  }
-  if (tag === 'rect') {
-    return (
-      <rect key={key} {...reactProps}>
-        {childElements}
-      </rect>
-    );
-  }
-  if (tag === 'polygon') {
-    return (
-      <polygon key={key} {...reactProps}>
-        {childElements}
-      </polygon>
-    );
-  }
-  return (
-    <g key={key} {...reactProps}>
-      {childElements}
-    </g>
-  );
-}
-
 export interface FileTypeIconProps {
   readonly filename: string;
   readonly size?: number;
@@ -316,56 +164,5 @@ export function FileTypeIcon({
   filename,
   size = 14,
 }: FileTypeIconProps): ReactElement {
-  const baseName = filename.replace(/\\/g, '/').split('/').pop() ?? filename;
-  const lower = baseName.toLowerCase();
-  let iconId = Object.hasOwn(typedFileIcons.fileNames, lower)
-    ? (typedFileIcons.fileNames[lower] ?? '')
-    : '';
-  for (
-    let dot = lower.indexOf('.');
-    !iconId && dot !== -1;
-    dot = lower.indexOf('.', dot + 1)
-  ) {
-    const ext = lower.slice(dot + 1);
-    if (Object.hasOwn(typedFileIcons.fileExtensions, ext)) {
-      iconId = typedFileIcons.fileExtensions[ext] ?? '';
-    }
-  }
-
-  if (!iconId) {
-    const category = fallbackCategory(
-      baseName.includes('SKILL.md') ? baseName : lower,
-    );
-    if (category && CATEGORY_CDS_ICON[category]) {
-      return (
-        <CdsIcon
-          name={CATEGORY_CDS_ICON[category]}
-          size={size <= 13 ? 'xs' : 'small'}
-        />
-      );
-    }
-  }
-
-  const finalId = iconId || typedFileIcons.defaultIcon;
-  let nodes = parsedNodesCache.get(finalId);
-  if (!nodes) {
-    const rawJson =
-      typedFileIcons.icons[finalId] ?? typedFileIcons.icons['default'];
-    nodes = rawJson ? (JSON.parse(rawJson) as RawFileIconNode[]) : [];
-    parsedNodesCache.set(finalId, nodes);
-  }
-
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      width={size}
-      height={size}
-      fill="none"
-      stroke="none"
-      aria-hidden="true"
-      style={{flex: 'none'}}
-    >
-      {nodes.map((node, idx) => renderSvgNode(node, idx))}
-    </svg>
-  );
+  return <ClaudeFileIcon path={filename} size={size} />;
 }

@@ -1,31 +1,107 @@
-import {useState, type ReactElement} from 'react';
+import {postToolActivity} from './post-tool-activity.ts';
+import {useEffect} from 'react';
+import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
+import {useTranscriptView} from './transcript-view.ts';
+import {readFileOutput} from '../../../../src/shared/conversation-files.ts';
+import {ConversationFiles,ConversationFileReceipts,fileReceipt} from './ConversationFileReceipts.tsx';
+import {appendToolFiles, artifactToolAttachment, editFromTool, postTurnTails, receiptForTool, toolBlocks, type TurnFiles} from './turn-file-activity.ts';
+import type {PostAttachment} from '../../api/v4-types.ts';
+import {buildComposerModels} from './composer-models.ts';
+import {
+  ConversationTurn,
+  ConversationTail,
+  ConversationTranscript,
+} from './ConversationTurn.tsx';
+import {MessageActions, type ActionMessage} from './MessageActions.tsx';
+import {orderedThreadReplies, threadMessage} from '../../../../src/shared/thread-conversation.ts';
+import {readWebFetchInput} from '../../../../src/shared/web-fetch-input.ts';
+import {useRef} from 'react';
+import {ThreadComposer} from './ThreadComposer.tsx';
+import {
+  useComposerRun,
+  hasCliEffort,
+  contextUsage,
+} from './ConversationComposer.tsx';
+import type {ConversationRunOptions} from '../../../../src/shared/v4-types.ts';
+import type {DiscoveredLocalCli} from '../../../../src/engines/local-cli-discovery.ts';
+import {readProviderPlan} from '../../../../src/engines/conversation-plan.ts';
+import type {ConversationPlanItem} from '../../../../src/shared/v4-types.ts';
+import {PlanStreamCard, planFromPost, chiefPlanPhase, threadPlanPhase, queuedPlanPhase, type PlanPhase} from './PlanStreamCard.tsx';
+import type {UnreadQueueItem} from '../../api/v4-types.ts';
+import type {ChatDrafts} from './chat-drafts.ts';
+import {
+  Fragment,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
 import type {
   AgentPersonaRecord,
+  ChiefTurnLiveState,
   CollabPostRecord,
+  UnifiedThreadEventItem,
+  UnifiedThreadProjection,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
-import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
+import {
+  AgentBrandIcon,
+  resolveBrandForAgent,
+  type AgentBrandId,
+} from './AgentAvatar.tsx';
 import {BotCandidateReview} from './BotCandidateReview.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
-import {MpMarkdown} from './MpMarkdown.tsx';
-import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
-import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import {
-  resolveSourceTab,
-  SlackPromptSuggestions,
-  SlackToolTrace,
-} from './SlackAgentParts.tsx';
-import {localizeAgentName, t, type StudioLang} from './studioLocale.ts';
+  ClaudeLiveTurnFooter,
+  ClaudeThinkingCard,
+  TurnActivityBlocks,
+  type StreamToolCallItem,
+} from './ClaudeStreamCards.tsx';
+import {MpMarkdown} from './MpMarkdown.tsx';
+import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
+import {
+  localizeAgentName,
+  localizeThreadTitle,
+  t,
+  type StudioLang,
+} from './studioLocale.ts';
 
 export interface ThreadDrawerTabProps {
+  readonly draftBuffer: ReturnType<ChatDrafts['forChannel']>;
   readonly rootPost: CollabPostRecord | null;
+  readonly onThreadHistory?: (
+    sessionId: string,
+    threadId: string,
+    postId: string,
+    action: 'rewind' | 'fork',
+    tail?: string,
+  ) => Promise<boolean>;
   readonly replies: readonly CollabPostRecord[];
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly onSelectLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly focusedLiveThread?: UnifiedThreadProjection | null;
+  readonly chiefLiveState?: ChiefTurnLiveState | null;
+  readonly unreadQueue?: readonly UnreadQueueItem[];
+  readonly focusedThreadEvents?: readonly UnifiedThreadEventItem[];
+  readonly detectedClis?: readonly DiscoveredLocalCli[];
+  readonly gateway?: import('../../api/v4-types.ts').GatewaySnapshot | null;
+  readonly kernels?: readonly import('../../api/v4-types.ts').NativeKernelCard[];
+  readonly onSteerLiveThread?: (
+    threadId: string,
+    action: 'continue' | 'pause' | 'retry',
+    instruction?: string,
+    composerRun?: ConversationRunOptions,
+  ) => Promise<void>;
   readonly agents: readonly AgentPersonaRecord[];
   readonly channelTitle?: string;
   readonly theme: 'light' | 'dark';
   readonly language?: StudioLang;
   readonly busy: boolean;
-  readonly onReplyThread: (parentPostId: string, text: string) => Promise<void>;
+  readonly onReplyThread: (
+    parentPostId: string,
+    text: string,
+    composerRun?: ConversationRunOptions,
+  ) => Promise<boolean>;
   readonly onToggleResolve: (
     postId: string,
     nextStatus: 'open' | 'resolved',
@@ -34,383 +110,1058 @@ export interface ThreadDrawerTabProps {
   readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onOpenTab: (
     tab: WorkspaceTabId,
-    extra?: {readonly blockId?: string},
+    extra?: {readonly blockId?: string; readonly threadId?: string},
   ) => void;
+  readonly breadcrumbContext?: {
+    readonly projectName?: string | null;
+    readonly parentTitle?: string | null;
+    readonly inspectorOpen: boolean;
+    readonly activeTab: WorkspaceTabId;
+    readonly onBackToParent: () => void;
+    readonly onToggleFlow: () => void;
+    readonly onToggleDocs: () => void;
+    readonly onOpenTerminal: () => void;
+  };
 }
 
-export function ThreadDrawerTab({
+function resolveLiveBrand(vendorBrand?: string, botId?: string): AgentBrandId {
+  const b = (vendorBrand || '').toLowerCase();
+  if (
+    b === 'claude' ||
+    b === 'codex' ||
+    b === 'gemini' ||
+    b === 'deepseek' ||
+    b === 'pi' ||
+    b === 'opencode' ||
+    b === 'qwen'
+  ) {
+    return b as AgentBrandId;
+  }
+  return resolveBrandForAgent({avatarKey: botId || 'pi'});
+}
+
+function isRunningThreadStatus(status: string): boolean {
+  return (
+    status === 'running' ||
+    status === 'starting' ||
+    status === 'queued' ||
+    status === 'monitoring' ||
+    status === 'waiting' ||
+    status === 'awaiting_human' ||
+    status === 'stalled'
+  );
+}
+
+function isThinkingEvent(ev: UnifiedThreadEventItem): boolean {
+  const kind = (ev.kind || '').toLowerCase();
+  return (
+    kind === 'thinking' ||
+    kind === 'thought' ||
+    kind === 'reasoning' ||
+    kind === 'assistant-thinking'
+  );
+}
+
+function isGenuineToolEvent(ev: UnifiedThreadEventItem): boolean {
+  const kind = (ev.kind || '').toLowerCase();
+  const summary = (ev.summary || '').trim().toLowerCase();
+  if (
+    ev.data.tool === 'model_invoke' || ev.data.toolName === 'model_invoke' ||
+    kind === 'checkpoint' ||
+    kind === 'topology' ||
+    kind === 'workers-admitted' ||
+    kind === 'instruction' ||
+    kind === 'worker-start' ||
+    kind === 'started' ||
+    kind === 'queued' ||
+    kind === 'heartbeat' ||
+    kind === 'status' ||
+    kind === 'mode' ||
+    summary === 'persistent-worker' ||
+    summary.startsWith('启动执行:') ||
+    summary.startsWith('启动执行：') ||
+    summary.startsWith('在你的工作树中执行:') ||
+    summary.startsWith('在你的工作树中执行：')
+  ) {
+    return false;
+  }
+  return (
+    kind === 'tool' ||
+    kind === 'tool-call' ||
+    kind === 'tool_call' ||
+    kind === 'tool-start' ||
+    kind === 'tool_start' ||
+    kind === 'tool-end' ||
+    kind === 'tool_end' ||
+    kind === 'tool-result' ||
+    kind === 'tool_result' ||
+    kind === 'command' ||
+    kind === 'bash' ||
+    kind === 'read' ||
+    kind === 'edit' ||
+    kind === 'write' ||
+    kind === 'search' ||
+    kind === 'gate' ||
+    kind === 'verify' ||
+    kind === 'failed' ||
+    kind === 'stalled' ||
+    typeof ev.data?.['command'] === 'string' ||
+    typeof ev.data?.['toolName'] === 'string' ||
+    typeof ev.data?.['tool'] === 'string'
+  );
+}
+
+function formatThreadRightStatus(
+  th: UnifiedThreadProjection,
+  language: StudioLang,
+): {readonly text: string; readonly isDanger: boolean} {
+  if (th.status === 'failed' || th.status === 'stalled') {
+    return {text: t(language, '失败', 'Failed'), isDanger: true};
+  }
+  if (th.status === 'paused') {
+    return {text: t(language, '已停止', 'Stopped'), isDanger: false};
+  }
+  const startMs = Date.parse(th.createdAt);
+  const endMs = Date.parse(th.updatedAt);
+  const elapsedMs =
+    Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs
+      ? endMs - startMs
+      : 0;
+  if (elapsedMs >= 1000) {
+    const sec = Math.floor(elapsedMs / 1000);
+    if (sec >= 60) {
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return {
+        text: `${m}m ${String(s).padStart(2, '0')}s`,
+        isDanger: false,
+      };
+    }
+    return {text: `${sec}s`, isDanger: false};
+  }
+  if (isRunningThreadStatus(th.status)) {
+    return {text: t(language, '运行中', 'Running'), isDanger: false};
+  }
+  return {text: t(language, '已完成', 'Done'), isDanger: false};
+}
+
+function eventFiles(event?:UnifiedThreadEventItem):PostAttachment[] {
+  return event && Array.isArray(event.data.attachments) ? event.data.attachments.filter((att):att is PostAttachment =>
+    att && typeof att==='object' && typeof att.id==='string' && typeof att.title==='string' && Boolean(fileReceipt(att))) : [];
+}
+export function ThreadDrawerTab(props:ThreadDrawerTabProps):ReactElement {
+  const attachments=useMemo(()=>[...(props.rootPost?[props.rootPost]:[]),...props.replies].filter(p=>p.authorKind!=='human').flatMap(p=>p.attachments)
+    .concat((props.focusedThreadEvents??[]).flatMap(eventFiles)),[props.rootPost,props.replies,props.focusedThreadEvents]);
+  const thread=props.focusedLiveThread;
+  return <ConversationFiles key={thread?.threadId??props.rootPost?.id} sessionId={thread?.sessionId??props.rootPost?.sessionId} threadId={thread?.threadId} attachments={attachments} language={props.language??'zh-CN'}><ThreadConversation {...props}/></ConversationFiles>;
+}
+function ThreadConversation({
   rootPost,
+  onThreadHistory,
+  draftBuffer,
   replies,
-  agents,
-  channelTitle,
+  liveThreads = [],
+  onSelectLiveThread,
+  focusedLiveThread = null,
+  focusedThreadEvents = [],
+  chiefLiveState,
+  unreadQueue = [],
+  onSteerLiveThread,
+  detectedClis,
+  gateway,
+  kernels,
   theme,
   language = 'zh-CN',
   busy,
   onReplyThread,
-  onToggleResolve,
-  onReact,
-  onRecoverWorkspaceQuery,
   onOpenTab,
+  breadcrumbContext,
 }: ThreadDrawerTabProps): ReactElement {
-  const [replyText, setReplyText] = useState('');
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const menuHeader = useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if (!viewMenuOpen) return;
+    const dismiss=(event:PointerEvent)=>{if(!menuHeader.current?.contains(event.target as Node))setViewMenuOpen(false);};
+    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewMenuOpen(false);};
+    document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);
+    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);};
+  },[viewMenuOpen]);
+  const transcriptView = useTranscriptView();
+  const {text} = useSyncExternalStore(draftBuffer.subscribe, draftBuffer.read);
+  const setText = (value: string) =>
+    draftBuffer.update(draft => ({...draft, text: value}));
+  const models = useMemo(
+    () => buildComposerModels(detectedClis, gateway, kernels),
+    [detectedClis, gateway, kernels],
+  );
+  const [run, updateRun] = useComposerRun(
+    'thread:' + (focusedLiveThread?.threadId ?? rootPost?.id ?? 'none'),
+  );
+  const nextRun: ConversationRunOptions = {
+    mode: 'auto',
+    ...run,
+    thinkingLevel: hasCliEffort(run.cliId)
+      ? (run.thinkingLevel ?? 'high')
+      : undefined,
+  };
+  const [steerError, setSteerError] = useState('');
+  const [steering, setSteering] = useState(false);
+  const [finishedOpen, setFinishedOpen] = useState(true);
 
-  if (!rootPost) {
+  const sendSteer = async (
+    action: 'continue' | 'pause' | 'retry',
+    customInstruction?: string,
+  ): Promise<void> => {
+    if (!focusedLiveThread || !onSteerLiveThread || steering) return;
+    setSteering(true);
+    setSteerError('');
+    try {
+      await onSteerLiveThread(
+        focusedLiveThread.threadId,
+        action,
+        customInstruction?.trim() || undefined,
+        action === 'pause' ? undefined : nextRun,
+      );
+      if (customInstruction)
+        draftBuffer.update(draft =>
+          draft.text === customInstruction ? {...draft, text: ''} : draft,
+        );
+    } catch (error) {
+      setSteerError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSteering(false);
+    }
+  };
+
+  const viewport = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
+  const pane = useRef<HTMLDivElement>(null);
+  const focusComposer = () =>
+    pane.current
+      ?.querySelector<HTMLTextAreaElement>('textarea.mpw-input')
+      ?.focus();
+  const renderMessage = (
+    post: ActionMessage,
+    tail: string,
+    body: ReactElement,
+    testId?: string,
+    files?: TurnFiles,
+  ) => {
+    const storedFiles=[rootPost,...replies].find(p=>p?.id===post.id)?.attachments ?? [];
+    const projectedFiles=eventFiles(focusedThreadEvents.find(event=>String(event.id)===post.id));
+    const attachments=post.authorKind==='human'?[]:[...new Map([...storedFiles,...projectedFiles].map(att=>[att.id,att])).values()];
+    const scope = focusedLiveThread?.threadId ?? rootPost?.id;
+    const actions = (
+      <MessageActions
+        post={post}
+        lastPostId={tail}
+        busy={busy || steering}
+        language={language}
+        timeLabel={new Date(post.createdAt).toLocaleTimeString(language, {
+          hour: '2-digit',
+          minute: '2-digit',
+        })}
+        focusComposer={focusComposer}
+        onHistory={async (action, target, expectedTail, editText) => {
+          if (!scope || !onThreadHistory) return false;
+          if (
+            !(await onThreadHistory(
+              target.sessionId,
+              scope,
+              target.id,
+              action === 'edit' ? 'rewind' : action,
+              expectedTail,
+            ))
+          )
+            return false;
+          if (action === 'fork') return true;
+          const nextText = editText ?? target.content;
+          setText(nextText);
+          if (action === 'edit') {
+            if (focusedLiveThread && onSteerLiveThread)
+              await sendSteer('continue', nextText);
+            else if (
+              rootPost &&
+              (await onReplyThread(rootPost.id, nextText, nextRun))
+            ) {
+              draftBuffer.update(draft =>
+                draft.text === nextText ? {...draft, text: ''} : draft,
+              );
+            } else return false;
+          }
+          return true;
+        }}
+      />
+    );
     return (
-      <div className="sd-pane">
-        <p className="mp-inspector-empty">
-          {t(
-            language,
-            '点击中间讨论流中任意消息下的「回复线程」，即可在此进行聚焦子线程推敲。',
-            'Select any message thread from the channel stream to collaborate here.',
-          )}
-        </p>
+      <ConversationTurn
+        key={post.id}
+        human={post.authorKind === 'human'}
+        actions={actions}
+        testId={testId}
+      >
+        {body}
+        <ConversationFileReceipts attachments={attachments} {...files} settled={Boolean(files)}/>
+      </ConversationTurn>
+    );
+  };
+
+  /* ---- Unified Conversation View for Any Focused Live Thread ---- */
+  const replyTurn = chiefLiveState && rootPost?.sessionId === chiefLiveState.sessionId &&
+    (rootPost.id === chiefLiveState.postId || replies.some(reply => reply.id === chiefLiveState.postId))
+    ? chiefLiveState : null;
+
+  if (focusedLiveThread) {
+    const th = focusedLiveThread;
+    const isRunning =
+      th.status === 'running' ||
+      th.status === 'starting' ||
+      th.status === 'monitoring';
+
+    const threadEvents = orderedThreadReplies(focusedThreadEvents.filter(
+      event => event.threadId === th.threadId,
+    ));
+    const instructionEv = threadEvents.find(
+      ev => threadMessage(ev)?.authorKind === 'human',
+    );
+    const messagesById = new Map<string, ActionMessage>();
+    let lastHuman: ActionMessage | null = null;
+    for (const event of threadEvents) {
+      const message = threadMessage(event);
+      if (message) {
+        const saved = replies.find(post => post.id === message.id);
+        const item = {
+          ...message,
+          sessionId: th.sessionId,
+          readBy: saved?.readBy,
+        };
+        messagesById.set(message.id, item);
+        if (message.authorKind === 'human') lastHuman = item;
+      }
+      if (
+        lastHuman &&
+        (event.kind === 'worker-start' || message?.authorKind === 'agent')
+      ) {
+        messagesById.set(lastHuman.id, {
+          ...lastHuman,
+          readBy: lastHuman.readBy?.length
+            ? lastHuman.readBy
+            : [String(event.data.botName || th.botName)],
+        });
+        lastHuman = null;
+      }
+    }
+    const initialPost = instructionEv
+      ? messagesById.get(String(instructionEv.id))
+      : undefined;
+    const promptInstruction = initialPost?.content ?? '';
+    const tailId = Array.from(messagesById.keys()).at(-1) ?? '';
+    const seenTools = new Map<string, {run:StreamToolCallItem[]; index:number}>();
+    type StreamEntry =
+      | {id: string; kind: 'summary'; text: string}
+      | {id: string; kind: 'user' | 'assistant'; text: string}
+      | {id: string; kind: 'files'; attachments:PostAttachment[]}
+      | {id: string; kind: 'tools'; tools: StreamToolCallItem[]}
+      | {
+          id: string;
+          kind: 'plan';
+          items: readonly ConversationPlanItem[];
+          turnKey: string;
+          owner: string;
+        };
+    const conversationMessages: StreamEntry[] = [];
+    const planPositions = new Map<string, number>();
+    const finished = new Set<string>();
+    const addTool = (item: StreamToolCallItem) => {
+      const key = turnKey + ':' + (item.callId || item.id);
+      const seen = seenTools.get(key);
+      if (seen) {
+        const prior = seen.run[seen.index]!;
+        if (prior.state !== 'done' || item.state === 'done') seen.run[seen.index] = {...prior,...item};
+        return;
+      }
+      const last = conversationMessages.at(-1);
+      const run = last?.kind === 'tools' ? last.tools : [];
+      if (!run.length) conversationMessages.push({id:'tools-' + item.id, kind:'tools', tools:run});
+      seenTools.set(key,{run,index:run.length});
+      run.push(item);
+    };
+    let turnKey = th.threadId;
+    const currentPlans = new Map<string,string>();
+    const workerEnds = new Map<string,PlanPhase>();
+    const upsertPlan = (
+      key: string,
+      items: readonly ConversationPlanItem[],
+      owner = 'thread',
+      ownerTurn = turnKey,
+    ) => {
+      const index = planPositions.get(key) ?? conversationMessages.length;
+      const prior = conversationMessages[index];
+      const sourceTurn = prior?.kind === 'plan' ? prior.turnKey : ownerTurn;
+      const scopedOwner = sourceTurn + ':' + owner;
+      currentPlans.set(scopedOwner, 'plan-' + key);
+      planPositions.set(key, index);
+      conversationMessages[index] = {
+        id: 'plan-' + key,
+        kind: 'plan',
+        items,
+        turnKey: sourceTurn,
+        owner: scopedOwner,
+      };
+    };
+    const seenMessageKeys = new Set<string>();
+
+    const pushUniqueMessage = (
+      id: string,
+      kind: 'user' | 'assistant',
+      rawText: string,
+    ): void => {
+      let cleaned = rawText.trim();
+      const thinkMatch = cleaned.match(/<think>([\s\S]*?)<\/think>/i);
+      if (thinkMatch?.[1]?.trim()) {
+        if (transcriptView !== 'normal') conversationMessages.push({id:'summary-'+id,kind:'summary',text:thinkMatch[1].trim()});
+        cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+      }
+      if (!cleaned) return;
+      // Never re-render the initial dispatch boilerplate as an assistant reply
+      if (
+        kind === 'assistant' &&
+        (cleaned.startsWith('已派发只读分析「') ||
+          cleaned.startsWith('已派发线程「') ||
+          cleaned === promptInstruction)
+      ) {
+        return;
+      }
+      const normKey = id;
+      if (seenMessageKeys.has(normKey)) return;
+      seenMessageKeys.add(normKey);
+      conversationMessages.push({id, kind, text: cleaned});
+      if (kind === 'user') turnKey = id;
+    };
+
+    for (const ev of threadEvents) {
+      if (ev === instructionEv) continue;
+      const owner = typeof ev.data.workerId === 'string' ? ev.data.workerId : 'thread';
+      const scopedOwner = turnKey + ':' + owner;
+      if (ev.kind === 'worker-start') {
+        finished.delete(turnKey);
+        workerEnds.delete(scopedOwner);
+        currentPlans.delete(scopedOwner);
+      }
+      if (ev.kind === 'worker-end' || ev.kind === 'completed') workerEnds.set(scopedOwner, 'settled');
+      if (ev.kind === 'worker-end' || ev.kind === 'completed' ||
+          ((ev.kind === 'assistant-message' || ev.kind === 'bot_reply') && ev.data.partial !== true && ev.data.phase !== 'commentary'))
+        finished.add(turnKey);
+      if (ev.kind === 'worker-failed' || ev.kind === 'interrupted') workerEnds.set(scopedOwner, 'interrupted');
+      if (ev.kind === 'instruction' && threadMessage(ev)) {
+        pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content);
+        continue;
+      }
+      if (ev.kind === 'plan-updated') {
+        const items = readProviderPlan(ev.data.items);
+        if (items)
+          upsertPlan(
+            String(ev.data.postId ?? turnKey + ':' + (ev.data.workerId ?? '')),
+            items, owner,
+          );
+        continue;
+      }
+      const richText =
+        typeof ev.data?.['text'] === 'string'
+          ? String(ev.data['text']).trim()
+          : typeof ev.data?.['reply'] === 'string'
+            ? String(ev.data['reply']).trim()
+            : '';
+
+      if (isThinkingEvent(ev)) {
+        const thought = richText || ev.summary;
+        if (thought.trim() && transcriptView !== 'normal') conversationMessages.push({id:'summary-'+ev.id,kind:'summary',text:thought.trim()});
+      } else if (
+        ev.kind === 'worker-end' ||
+        ev.kind === 'assistant-message' ||
+        ev.kind === 'bot_reply' ||
+        ev.kind === 'completed'
+      ) {
+        const body = threadMessage(ev)?.content ?? '';
+        if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
+        else if(eventFiles(ev).length)conversationMessages.push({id:String(ev.id),kind:'files',attachments:eventFiles(ev)});
+      } else if (ev.kind === 'steer' || ev.kind === 'user_message') {
+        const body = threadMessage(ev)?.content ?? '';
+        if (body) pushUniqueMessage(String(ev.id), 'user', body);
+      } else if (isGenuineToolEvent(ev)) {
+        finished.delete(turnKey);
+        const cmd =
+          typeof ev.data?.['command'] === 'string'
+            ? String(ev.data['command'])
+            : undefined;
+        const target =
+          typeof ev.data?.['path'] === 'string'
+            ? String(ev.data['path'])
+            : undefined;
+        const toolName =
+          typeof ev.data?.['toolName'] === 'string'
+            ? String(ev.data['toolName'])
+            : typeof ev.data?.['tool'] === 'string'
+              ? String(ev.data['tool'])
+              : ev.summary || ev.kind;
+        const rawOutput =
+          typeof ev.data?.['output'] === 'string'
+            ? String(ev.data['output'])
+            : typeof ev.data?.['detail'] === 'string'
+              ? String(ev.data['detail'])
+              : richText || undefined;
+        const diffAdd =
+          typeof ev.data?.['diffAdd'] === 'number'
+            ? Number(ev.data['diffAdd'])
+            : undefined;
+        const diffDel =
+          typeof ev.data?.['diffDel'] === 'number'
+            ? Number(ev.data['diffDel'])
+            : undefined;
+        const itemId = String(ev.id);
+        {
+          const callId = typeof ev.data.callId === 'string' ? ev.data.callId : typeof ev.data.toolCallId === 'string' ? ev.data.toolCallId : itemId;
+          const published = artifactToolAttachment(ev.data.publication,callId);
+          const opened = artifactToolAttachment(ev.data.artifactOpen,callId);
+          const failed = ev.kind === 'failed' || ev.kind === 'stalled' || ev.data.status === 'failed' || ev.data.ok === false || ev.data.isError === true;
+          const running = ev.data.status === 'started' || ev.data.status === 'running' || ev.kind === 'tool-start' || ev.kind === 'tool_start';
+          const fileChange = failed || running ? undefined : editFromTool(toolName,ev.data);
+          addTool({
+            id: itemId,
+            callId,
+            name: toolName,
+            fileChange,
+            artifact:failed || running ? undefined : receiptForTool(published,opened),
+            publication:failed || running ? undefined : published,
+            fileEvidence:ev.data.fileEvidence === 'archived-base' || ev.data.fileEvidence === 'archived-diff' ? ev.data.fileEvidence : undefined,
+            fileRead:readFileOutput(ev.data.fileRead),
+            input: readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
+              ((ev.data.toolInput ?? ev.data.input) && typeof (ev.data.toolInput ?? ev.data.input) === 'object' ? (ev.data.toolInput ?? ev.data.input) as Record<string,unknown> : undefined),
+            target:
+              fileChange?.path || target ||
+              (ev.summary && ev.summary !== toolName && ev.summary !== ev.kind ? ev.summary : undefined),
+            output: fileChange?.patch ?? rawOutput,
+            ...(ev.data.shell &&
+            typeof ev.data.shell === 'object' &&
+            'command' in ev.data.shell &&
+            typeof ev.data.shell.command === 'string'
+              ? (ev.data
+                  .shell as import('../../../../src/shared/v4-types.ts').ShellToolTrace)
+              : {
+                  command: cmd,
+                  description:
+                    typeof ev.data.description === 'string'
+                      ? ev.data.description
+                      : undefined,
+                }),
+            addedLines: fileChange?.added ?? diffAdd,
+            removedLines: fileChange?.removed ?? diffDel,
+            state: failed ? 'failed' : running ? 'busy' : 'done',
+          });
+        }
+      }
+    }
+
+    // Merge persisted reply tool traces & any reply messages not already in focusedThreadEvents (deduplicated!)
+    if (rootPost && replies.length > 0) {
+      for (const r of replies) {
+        if (r.hiddenInThread) continue;
+        if (!messagesById.has(r.id)) messagesById.set(r.id, r);
+        const plan = planFromPost(r);
+        if (plan && !planPositions.has(r.id)) {
+          const owner = threadEvents.filter(ev => ev !== instructionEv && ev.createdAt <= r.createdAt &&
+            threadMessage(ev)?.authorKind === 'human').at(-1);
+          upsertPlan(r.id, plan, 'thread', owner ? String(owner.id) : th.threadId);
+        }
+        // The event projection already contains every tool in a projected post.
+        if (!threadEvents.some(e => String(e.id) === r.id))
+          for (const step of postToolActivity(r).items) addTool(step);
+        if (r.content) {
+          pushUniqueMessage(
+            r.id,
+            r.authorKind === 'human' ? 'user' : 'assistant',
+            r.content,
+          );
+        }
+      }
+    }
+
+    const visibleEntries = conversationMessages;
+    const tails = new Map<string,TurnFiles>();
+    let fileTurn = th.threadId;
+    let fileTail = '';
+    let turnFiles:TurnFiles = {edits:[],publications:[]};
+    const finishFiles = () => {
+      if (fileTail && turnFiles.edits.length && finished.has(fileTurn) && (fileTurn !== turnKey || !isRunning))
+        tails.set(fileTail,turnFiles);
+    };
+    for (const entry of visibleEntries) {
+      if (entry.kind === 'user') {
+        finishFiles();
+        fileTurn = entry.id;
+        fileTail = '';
+        turnFiles = {edits:[],publications:[]};
+      } else {
+        fileTail = entry.id;
+        if (entry.kind === 'tools') {
+          for (const block of toolBlocks(entry.tools)) {
+            if (block.kind === 'tools') appendToolFiles(turnFiles,block.items);
+            else if (block.kind === 'artifact') appendToolFiles(turnFiles,[block.item]);
+          }
+        }
+      }
+    }
+    finishFiles();
+    const startEvent = [...threadEvents]
+      .reverse()
+      .find(
+        event => event.kind === 'instruction' || event.kind === 'user_message',
+      );
+    const elapsedSec = Math.max(
+      0,
+      Math.floor(
+        (Date.now() - Date.parse(startEvent?.createdAt ?? th.createdAt)) / 1000,
+      ),
+    );
+    const busyStep = [...visibleEntries]
+      .reverse()
+      .flatMap(entry => (entry.kind === 'tools' ? entry.tools : []))
+      .find(item => item.state === 'busy');
+    const thinking =
+      th.activeTool === 'model_invoke' || th.activeOperation === 'bot-turn';
+    const activityLabel =
+      busyStep?.description ||
+      (thinking
+        ? t(language, '正在思考…', 'Thinking…')
+        : t(language, '正在执行…', 'Working…'));
+
+    const previousPlan = conversationMessages.filter(entry => entry.kind === 'plan').at(-1);
+    const stalePlan = isRunning && !th.error && previousPlan?.kind === 'plan' &&
+      previousPlan.turnKey !== turnKey ? previousPlan.items : undefined;
+    return (
+      <div ref={pane} className="mp-subagent-pane" data-testid="v4-thread-tab">
+        {breadcrumbContext ? (
+          <header ref={menuHeader} className="mpw-header code-thread-header">
+            <InteractiveBreadcrumbBar
+              projectName={
+                breadcrumbContext.projectName || th.repoLabel || null
+              }
+              parentTitle={breadcrumbContext.parentTitle}
+              currentTitle={localizeThreadTitle(th.title, language)}
+              menuOpen={viewMenuOpen} onToggleTitleMenu={()=>setViewMenuOpen(v=>!v)}
+              statusTone={
+                isRunning
+                  ? 'running'
+                  : th.status === 'done'
+                    ? 'done'
+                    : th.status === 'paused'
+                      ? 'paused'
+                      : th.status === 'awaiting_human' ||
+                          th.status === 'stalled'
+                        ? 'attention'
+                        : th.status === 'failed' || th.status === 'interrupted'
+                          ? 'failed'
+                          : 'idle'
+              }
+              statusLabel={
+                isRunning
+                  ? t(language, '运行中', 'Running')
+                  : th.status === 'done'
+                    ? t(language, '已完成', 'Done')
+                    : th.status === 'paused'
+                      ? t(language, '已停止', 'Paused')
+                      : th.status === 'awaiting_human'
+                        ? t(language, '等待拍板', 'Needs input')
+                        : t(language, '就绪', 'Ready')
+              }
+              statusDetail={[
+                th.botName ? `${th.botName}` : '',
+                th.branch ? `branch ${th.branch}` : '',
+                th.lastSummary || '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              inspectorOpen={breadcrumbContext.inspectorOpen}
+              activeTab={breadcrumbContext.activeTab}
+              language={language}
+              onClickProject={breadcrumbContext.onToggleDocs}
+              onClickParent={breadcrumbContext.onBackToParent}
+              onToggleFlow={breadcrumbContext.onToggleFlow}
+              onToggleDocs={breadcrumbContext.onToggleDocs}
+              onOpenTerminal={breadcrumbContext.onOpenTerminal}
+              onSteerAction={
+                onSteerLiveThread ? action => void sendSteer(action) : undefined
+              }
+            />
+            {viewMenuOpen && <div className="code-thread-view-menu" role="menu" aria-label={t(language,'对话显示','Transcript view')}>
+              <TranscriptViewMenu language={language} onClose={()=>setViewMenuOpen(false)}/></div>}
+          </header>
+        ) : null}
+        <div
+          ref={viewport}
+          className="mp-subagent-stream"
+          data-testid="live-thread-drawer"
+        >
+          <ConversationTranscript scope={th.threadId} data-testid="live-thread-events-list">
+            {initialPost &&
+              renderMessage(
+                initialPost,
+                tailId,
+                <MpMarkdown
+                  text={promptInstruction}
+                />,
+                'live-thread-instruction',
+              )}
+
+            {visibleEntries.length > 0 ? (
+              <div
+                className="chat-transcript-entries"
+                data-testid="v4-thread-replay-list"
+              >
+                {visibleEntries.map(msg => <Fragment key={msg.id}>{
+                  msg.kind === 'files' ? <ConversationFileReceipts attachments={msg.attachments} {...tails.get(msg.id)} settled={tails.has(msg.id)}/> : msg.kind === 'summary' ? <ClaudeThinkingCard key={msg.id} thinkingText={msg.text} isStreaming={isRunning && msg === visibleEntries.at(-1)} language={language}/> : msg.kind === 'tools' ? (
+                    <TurnActivityBlocks
+                      key={msg.id}
+                      items={msg.tools}
+                      language={language}
+                    />
+                  ) : msg.kind === 'plan' ? (
+                    <PlanStreamCard
+                      key={msg.id}
+                      planId={msg.id}
+                      items={msg.items}
+                      language={language}
+                      phase={msg.turnKey !== turnKey || currentPlans.get(msg.owner) !== msg.id
+                        ? 'settled' : workerEnds.get(msg.owner) ?? threadPlanPhase(th)}
+                    />
+                  ) : messagesById.has(msg.id) ? (
+                    renderMessage(
+                      messagesById.get(msg.id)!,
+                      tailId,
+                      <MpMarkdown
+                        text={msg.text}
+                      />,
+                      msg.kind === 'user'
+                        ? 'live-thread-event-steer'
+                        : 'live-thread-event-worker-end',
+                      tails.get(msg.id),
+                    )
+                  ) : (
+                    <div key={msg.id} className="mp-chat-assistant-body">
+                      <MpMarkdown text={msg.text} />
+                    </div>
+                  )}
+                  {tails.has(msg.id) && msg.kind !== 'files' && !messagesById.has(msg.id) &&
+                    <ConversationFileReceipts attachments={[]} {...tails.get(msg.id)} settled/>}
+                </Fragment>)}
+              </div>
+            ) : null}
+
+            {stalePlan && <PlanStreamCard planId={'stale-' + turnKey} items={stalePlan} language={language} phase="stale" />}
+            {isRunning && !th.error ? (
+              <ClaudeLiveTurnFooter
+                label={activityLabel}
+                activity={thinking ? 'think' : 'default'}
+                elapsedSec={elapsedSec}
+                language={language}
+              />
+            ) : null}
+
+            {th.error ? (
+              <div className="mp-subagent-stopped-note" role="alert">
+                {th.error}
+              </div>
+            ) : visibleEntries.length === 0 && !isRunning ? (
+              <div className="mp-subagent-stopped-note">
+                {t(
+                  language,
+                  '暂无输出 — 任务已停止',
+                  'No result — task stopped',
+                )}
+              </div>
+            ) : null}
+            <div ref={end} className="chat-end-sentinel" />
+          </ConversationTranscript>
+        </div>
+        <ConversationTail
+          viewport={viewport}
+          end={end}
+          streaming={isRunning}
+          language={language}
+          scope={th.threadId}
+        />
+
+        {/* Unified Bottom Composer (1:1 identical to Main Chat Composer) */}
+        {steerError && (
+          <div className="mp-subagent-stopped-note" role="alert">
+            {steerError}
+          </div>
+        )}
+        {onSteerLiveThread ? (
+          <ThreadComposer
+            key={th.threadId}
+            theme={theme} connectors={gateway?.connectors} messageChars={focusedThreadEvents.reduce((n,event)=>n+event.summary.length,0)}
+            usage={focusedThreadEvents
+              .map(event => contextUsage(event.data?.usage))
+              .filter(Boolean)
+              .at(-1)}
+            value={text}
+            setValue={setText}
+            disabled={steering || busy}
+            language={language}
+            modelLabel={
+              th.modelLabel ||
+              th.botName ||
+              t(language, '默认模型', 'Default model')
+            }
+            models={models}
+            run={run}
+            update={updateRun}
+            submit={() => void sendSteer('continue', text)}
+            stop={
+              isRunning && th.source === 'chief'
+                ? () => void sendSteer('pause')
+                : undefined
+            }
+          />
+        ) : null}
       </div>
     );
   }
 
-  const swarmAtt = rootPost.attachments.find(a => a.kind === 'swarm_thread');
-  const meetingAtt = rootPost.attachments.find(a => a.kind === 'meeting_card');
-
-  const sendReply = (): void => {
-    const trimmed = replyText.trim();
-    if (!trimmed || busy) return;
-    setReplyText('');
-    void onReplyThread(rootPost.id, trimmed);
-  };
-
-  const renderFlatEntry = (
-    entry: CollabPostRecord,
-    isRoot: boolean,
-  ): ReactElement => {
-    const timeStr = new Date(entry.createdAt).toLocaleTimeString(
-      language === 'en' ? 'en-US' : 'zh-CN',
-      {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: language === 'en',
-      },
+  /* ---- Background Tasks List View ---- */
+  if (!rootPost) {
+    const runningList = liveThreads.filter(th =>
+      isRunningThreadStatus(th.status),
     );
-    const visibleReactions = entry.reactions.filter(r => r.count > 0);
-    const traceAtts = entry.attachments.filter(a => a.kind === 'tool_trace');
-    const promptAtts = entry.attachments.filter(
-      a => a.kind === 'prompt_suggestions',
+    const finishedList = liveThreads.filter(
+      th => !isRunningThreadStatus(th.status),
     );
-    const bodyAtts = entry.attachments.filter(
-      a =>
-        a.kind !== 'tool_trace' &&
-        a.kind !== 'prompt_suggestions' &&
-        a.kind !== 'meeting_card' &&
-        a.kind !== 'swarm_thread',
-    );
-    return (
-      <div
-        key={entry.id}
-        data-testid={`collab-post-${entry.id}`}
-        className="sd-feed-row"
-        style={{
-          paddingInline: 14,
-        }}
-      >
-        <div className="sd-feed-avatar-col">
-          <span className="sl-avatar-frame">
-            <AgentBrandIcon
-              kernelId={
-                entry.authorKind === 'human'
-                  ? 'human'
-                  : resolveBrandForAgent({avatarKey: entry.authorAvatar})
-              }
-              theme={theme}
-              size={isRoot ? 36 : 32}
-              framed
-            />
-          </span>
-        </div>
-        <div className="sd-feed-content-col">
-          <div className="sd-msg-head">
-            <strong className="sd-msg-author">
-              {localizeAgentName(
-                {id: entry.authorId, displayName: entry.authorName},
-                language,
-              )}
-            </strong>
-            {entry.authorKind === 'agent' ? (
-              <span className="sd-slack-agent-badge">AGENT</span>
-            ) : null}
-            <span className="sd-msg-time">{timeStr}</span>
-          </div>
 
-          <HistoricalQueryAction
-            post={entry}
-            language={language}
-            busy={busy}
-            onRecover={onRecoverWorkspaceQuery}
-          />
-          {traceAtts.map(att => (
-            <SlackToolTrace
-              key={att.id}
-              title={att.title}
-              mode={att.traceMode ?? 'compact'}
-              status={att.traceStatus ?? 'done'}
-              steps={att.traceSteps ?? []}
-              language={language}
-              onOpenSource={src =>
-                onOpenTab(resolveSourceTab(src), {blockId: src.blockId})
-              }
-            />
-          ))}
-
-          <MpMarkdown
-            text={entry.content}
-            onMentionClick={handle => {
-              const clean = handle.startsWith('@') ? handle : `@${handle}`;
-              setReplyText(prev =>
-                prev.includes(clean)
-                  ? prev
-                  : prev.trim()
-                    ? `${prev.trim()} ${clean} `
-                    : `${clean} `,
-              );
-            }}
-          />
-
-          {bodyAtts.length > 0 ? (
-            <div className="sd-feed-attachments">
-              {bodyAtts.map(att => (
-                <RichMediaAttachment
-                  key={att.id}
-                  postId={entry.id}
-                  attachment={att}
-                  busy={busy}
-                  language={language}
-                  onOpenTab={onOpenTab}
-                />
-              ))}
-            </div>
-          ) : null}
-
-          {promptAtts.map(att => (
-            <SlackPromptSuggestions
-              key={att.id}
-              lead={att.promptLead ?? att.title}
-              prompts={att.promptChoices ?? []}
-              disabled={busy}
-              onSelectPrompt={prompt => {
-                setReplyText('');
-                void onReplyThread(rootPost.id, prompt);
-              }}
-            />
-          ))}
-
-          <div
-            className={`sd-post-actions-bar ${visibleReactions.length === 0 ? 'is-quiet-empty' : ''}`}
-          >
-            {visibleReactions.map(existing => (
-              <button
-                key={existing.emoji}
-                type="button"
-                className={`sd-reaction-chip ${existing.byViewer ? 'is-on' : ''}`}
-                onClick={() => void onReact(entry.id, existing.emoji)}
-              >
-                <span>{existing.emoji}</span>
-                <span>{existing.count}</span>
-              </button>
-            ))}
-            <button
-              type="button"
-              className="sd-reaction-chip"
-              title={t(language, '添加表态', 'Add reaction')}
-              onClick={() => void onReact(entry.id, '🎉')}
-            >
-              <span>+</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
-  return (
-    <div
-      className="sd-pane"
-      style={{height: '100%', paddingBottom: 12}}
-      data-testid="v4-thread-tab"
-    >
-      <div
-        className="sd-pane-head"
-        style={{paddingBottom: 8, borderBottom: '1px solid var(--mp-rule)'}}
-      >
-        <div className="sd-pane-title-group">
-          <h3 style={{display: 'flex', alignItems: 'center', gap: 7}}>
-            {swarmAtt?.swarmColor ? (
-              <span
-                className={`sl-morandi-dot is-${swarmAtt.swarmColor}`}
-                aria-hidden="true"
-              />
-            ) : null}
-            <span>
-              {swarmAtt?.title ||
-                meetingAtt?.meetingTitle ||
-                meetingAtt?.title ||
-                t(language, '讨论线程', 'Thread')}
-            </span>
-          </h3>
+    if (liveThreads.length === 0) {
+      return (
+        <div className="mp-bgtasks-empty" data-testid="v4-thread-tab">
+          <CdsIcon name="AgentsSimple" size="large" />
           <p>
-            {replies.length} {t(language, '条执行记录', 'turns')}
-            {swarmAtt?.swarmFileScope && swarmAtt.swarmFileScope.length > 0
-              ? ` · ${swarmAtt.swarmFileScope[0]}`
-              : channelTitle
-                ? ` · ${channelTitle}`
-                : ''}
+            {t(
+              language,
+              '后台运行的线程与子 Agent 任务会显示在这里。',
+              'Background tasks appear here.',
+            )}
           </p>
         </div>
+      );
+    }
 
-        <button
-          type="button"
-          className={`sd-btn ${rootPost.threadStatus === 'resolved' ? '' : 'is-primary'}`}
-          disabled={busy}
-          onClick={() =>
-            void onToggleResolve(
-              rootPost.id,
-              rootPost.threadStatus === 'resolved' ? 'open' : 'resolved',
-            )
-          }
-        >
-          <CdsIcon name="Check" size="xs" />
-          <span>
-            {rootPost.threadStatus === 'resolved'
-              ? t(language, '重新打开', 'Reopen')
-              : t(language, '标记解决', 'Resolve')}
-          </span>
-        </button>
-      </div>
-
-      {/* Scrollable flat Slack thread / meeting replay */}
-      <div
-        style={{
-          flex: '1 1 auto',
-          minHeight: 0,
-          overflow: 'auto',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 4,
-        }}
-        data-testid="v4-thread-replay-list"
-      >
-        {rootPost.authorKind === 'agent' &&
-          swarmAtt?.swarmCandidateAvailable &&
-          swarmAtt.swarmThreadId && (
-            <BotCandidateReview
-              key={swarmAtt.swarmThreadId}
-              sessionId={rootPost.sessionId}
-              threadId={swarmAtt.swarmThreadId}
-              language={language}
-            />
-          )}
-        {meetingAtt ? (
-          <div className="sd-meeting-replay-banner">
-            <div className="sd-meeting-replay-head">
-              <strong>{meetingAtt.meetingTitle || meetingAtt.title}</strong>
-              {meetingAtt.meetingTime ? (
-                <span>
-                  {meetingAtt.meetingTime}
-                  {meetingAtt.meetingDuration
-                    ? ` · ${meetingAtt.meetingDuration}`
-                    : ''}
-                </span>
-              ) : null}
+    return (
+      <div className="mp-bgtasks-scroll" data-testid="v4-thread-tab">
+        {runningList.length > 0 ? (
+          <section className="mp-bgtasks-section">
+            <h4 className="mp-bgtasks-heading">
+              <span>{t(language, '运行中', 'Running')}</span>
+              <span className="mp-bgtasks-count">{runningList.length}</span>
+            </h4>
+            <div className="mp-bgtasks-list">
+              {runningList.map(th => {
+                const displayBot = th.botName
+                  ? localizeAgentName(
+                      {id: th.botId, displayName: th.botName},
+                      language,
+                    )
+                  : undefined;
+                const title = localizeThreadTitle(
+                  th.title,
+                  language,
+                  displayBot,
+                );
+                const st = formatThreadRightStatus(th, language);
+                return (
+                  <button
+                    key={th.threadId}
+                    type="button"
+                    className="mp-bgtask-row"
+                    data-testid={`bgtask-row-${th.threadId}`}
+                    onClick={() => onSelectLiveThread?.(th)}
+                  >
+                    <span className="mp-bgtask-title-wrap">
+                      <span className="mp-bgtask-title">{title}</span>
+                      <CdsIcon
+                        name="CaretRight"
+                        size="xs"
+                        className="mp-bgtask-chev"
+                      />
+                    </span>
+                    <span
+                      className={`mp-bgtask-status ${st.isDanger ? 'is-danger' : ''}`}
+                    >
+                      {st.text}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            {meetingAtt.summaryPoints && meetingAtt.summaryPoints.length > 0 ? (
-              <ul
-                className="sd-meeting-summary-list"
-                style={{margin: '6px 0 0'}}
-              >
-                {meetingAtt.summaryPoints.map((pt, idx) => (
-                  <li key={idx}>{pt}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
+          </section>
         ) : null}
-        {renderFlatEntry(rootPost, true)}
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            margin: '4px 8px',
-            color: 'var(--mp-text-muted)',
-            fontSize: 11.5,
-          }}
-        >
-          <span>
-            {replies.length} {t(language, '条回复', 'replies')}
-          </span>
-          <span style={{flex: 1, height: 1, background: 'var(--mp-rule)'}} />
-        </div>
-
-        {replies.map(r => renderFlatEntry(r, false))}
-      </div>
-
-      {/* Compact Slack-style Thread Reply Composer */}
-      <div
-        style={{
-          flex: 'none',
-          border: '1px solid var(--mp-rule)',
-          borderRadius: 10,
-          background: 'var(--mp-panel)',
-          padding: 8,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6,
-        }}
-      >
-        <div className="sd-toolbar-row">
-          {agents.slice(0, 5).map(ag => (
+        {finishedList.length > 0 ? (
+          <section className="mp-bgtasks-section">
             <button
-              key={ag.id}
               type="button"
-              className="sd-btn"
-              style={{height: 22, fontSize: 11, padding: '0 7px'}}
-              onClick={() =>
-                setReplyText(prev =>
-                  prev.trim()
-                    ? `${prev.trim()} @${ag.handle} `
-                    : `@${ag.handle} `,
-                )
-              }
+              className="mp-bgtasks-heading is-collapsible"
+              aria-expanded={finishedOpen}
+              onClick={() => setFinishedOpen(v => !v)}
             >
-              @{ag.handle}
+              <span
+                className={`mp-bgtasks-caret ${finishedOpen ? 'is-open' : ''}`}
+                aria-hidden="true"
+              >
+                <CdsIcon name="CaretRight" size="xs" />
+              </span>
+              <span>{t(language, '已完成', 'Finished')}</span>
+              <span className="mp-bgtasks-count">{finishedList.length}</span>
             </button>
-          ))}
-        </div>
-        <div className="sd-toolbar-row">
-          <input
-            type="text"
-            className="sd-input"
-            style={{flex: 1}}
-            value={replyText}
-            onChange={e => setReplyText(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') sendReply();
-            }}
-            placeholder={t(
-              language,
-              '回复线程，可 @pm / @architect / @reviewer…',
-              'Reply… (@pm, @architect, @reviewer)',
-            )}
-          />
-          <button
-            type="button"
-            className="sd-btn is-primary"
-            disabled={busy || !replyText.trim()}
-            onClick={sendReply}
-          >
-            <CdsIcon name="ArrowReturn" size="xs" />
-            <span>{t(language, '发送', 'Reply')}</span>
-          </button>
-        </div>
+
+            {finishedOpen ? (
+              <div className="mp-bgtasks-list">
+                {finishedList.map(th => {
+                  const displayBot = th.botName
+                    ? localizeAgentName(
+                        {id: th.botId, displayName: th.botName},
+                        language,
+                      )
+                    : undefined;
+                  const title = localizeThreadTitle(
+                    th.title,
+                    language,
+                    displayBot,
+                  );
+                  const st = formatThreadRightStatus(th, language);
+                  return (
+                    <button
+                      key={th.threadId}
+                      type="button"
+                      className="mp-bgtask-row"
+                      data-testid={`bgtask-row-${th.threadId}`}
+                      onClick={() => onSelectLiveThread?.(th)}
+                    >
+                      <span className="mp-bgtask-title-wrap">
+                        <span className="mp-bgtask-title">{title}</span>
+                        <CdsIcon
+                          name="CaretRight"
+                          size="xs"
+                          className="mp-bgtask-chev"
+                        />
+                      </span>
+                      <span
+                        className={`mp-bgtask-status ${st.isDanger ? 'is-danger' : ''}`}
+                      >
+                        {st.text}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </section>
+        ) : null}
       </div>
+    );
+  }
+
+  /* ---- Persisted Thread Fallback (Unified 1:1 Conversation Style — ZERO legacy Slack chrome) ---- */
+  const swarmAtt = rootPost.attachments.find(a => a.kind === 'swarm_thread');
+
+  const sendReply = (): void => {
+    const trimmed = text.trim();
+    if (!trimmed || busy) return;
+    void onReplyThread(rootPost.id, trimmed, nextRun).then(ok => {
+      if (ok)
+        draftBuffer.update(draft =>
+          draft.text === text ? {...draft, text: ''} : draft,
+        );
+    });
+  };
+
+  const historyPosts = [rootPost,...replies].filter(post => !post.hiddenInThread);
+  const activeIds = new Set(unreadQueue.filter(q => q.status !== 'done').map(q => q.postId));
+  if (replyTurn && replyTurn.phase !== 'done' && replyTurn.phase !== 'failed') activeIds.add(replyTurn.postId);
+  const historyFiles = postTurnTails(historyPosts,postToolActivity,activeIds,transcriptView !== 'normal');
+  return (
+    <div ref={pane} className="mp-subagent-pane" data-testid="v4-thread-tab">
+      <div ref={viewport} className="mp-subagent-stream">
+        <ConversationTranscript scope={rootPost.id} data-testid="v4-thread-replay-list">
+          {rootPost.authorKind === 'agent' &&
+            swarmAtt?.swarmCandidateAvailable &&
+            swarmAtt.swarmThreadId && (
+              <BotCandidateReview
+                key={swarmAtt.swarmThreadId}
+                sessionId={rootPost.sessionId}
+                threadId={swarmAtt.swarmThreadId}
+                language={language}
+              />
+            )}
+
+          {historyPosts
+            .map(post => {
+              const tail =
+                [rootPost, ...replies]
+                  .filter(p => !p.hiddenInThread && p.content.trim())
+                  .at(-1)?.id ?? post.id;
+              const {items:tools, activity, summary} = postToolActivity(post);
+              const plan = planFromPost(post);
+              if (!post.content.trim() && !tools.length && !activity?.length && !summary && !post.attachments.some(fileReceipt)) {
+                return plan ? <PlanStreamCard key={post.id} planId={post.id} items={plan}
+                  language={language} phase={queuedPlanPhase(post, unreadQueue)} /> : null;
+              }
+              return renderMessage(
+                post,
+                tail,
+                <>
+                  <TurnActivityBlocks items={tools} activity={activity} summary={summary} language={language}/>
+                {plan && (
+                    <PlanStreamCard
+                      planId={post.id}
+                      items={plan}
+                      language={language}
+                      phase={queuedPlanPhase(post, unreadQueue)}
+                    />
+                  )}
+                  {post.content && (
+                    <MpMarkdown
+                      text={post.content}
+                    />
+                  )}
+                </>,
+                undefined, historyFiles.get(post.id),
+              );
+            })}
+          <PlanStreamCard planId={'chief-reply-' + (replyTurn?.postId ?? replies.filter(reply => reply.authorKind === 'human').at(-1)?.id ?? rootPost.id)}
+            items={replyTurn?.planItems} language={language} phase={chiefPlanPhase(replyTurn)} />
+          <div ref={end} className="chat-end-sentinel" />
+        </ConversationTranscript>
+      </div>
+      <ConversationTail
+        viewport={viewport}
+        end={end}
+        streaming={chiefPlanPhase(replyTurn) === 'working'}
+        language={language}
+        scope={rootPost.id}
+      />
+
+      {/* Unified Bottom Composer (1:1 identical to Main Chat Composer) */}
+      <ThreadComposer
+        theme={theme} connectors={gateway?.connectors} messageChars={historyPosts.reduce((n,post)=>n+post.content.length,0)}
+        value={text}
+        setValue={setText}
+        submit={sendReply}
+        disabled={busy}
+        language={language}
+        modelLabel={t(language, '默认模型', 'Default model')}
+        models={models}
+        run={run}
+        update={updateRun}
+        isReply
+      />
     </div>
   );
 }

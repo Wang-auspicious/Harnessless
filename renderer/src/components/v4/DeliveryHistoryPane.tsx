@@ -2,6 +2,12 @@ import {createPortal} from 'react-dom';
 import {lazy, Suspense, useEffect, useState} from 'react';
 import {v4Fetch} from '../../api/v4-client.ts';
 import type {WhiteboardRecord} from '../../../../src/shared/workspace-suite-types.ts';
+import {AgentBrandIcon, type AgentBrandId} from './AgentAvatar.tsx';
+import {StarburstMark} from './CdsIcon.tsx';
+import {
+  ClaudeToolActivityStack,
+  type StreamToolCallItem,
+} from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import './delivery-history.css';
 const Canvas = lazy(() => import('./FrameworkCanvas.tsx'));
@@ -112,15 +118,128 @@ const names: Record<string, string> = {
   'review-required': '等待审校',
   'workers-admitted': '工人已就绪',
 };
+function extractBalancedJsonObject(raw: string): string | null {
+  if (!raw.startsWith('{')) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth += 1;
+    } else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return raw.slice(0, i + 1);
+      }
+    }
+  }
+  return null;
+}
+
+function parseEmbeddedJson(text: string): {
+  lead: string;
+  json: Record<string, unknown> | null;
+} {
+  const tryParseObj = (raw: string): Record<string, unknown> | null => {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  };
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{')) {
+    const balanced = extractBalancedJsonObject(trimmed);
+    const direct = tryParseObj(balanced ?? trimmed);
+    if (direct) return {lead: '', json: direct};
+  }
+  const idx = text.search(/\n\s*\{/);
+  if (idx >= 0) {
+    const braceStart = text.indexOf('{', idx);
+    const tail = text.slice(braceStart).trim();
+    const balanced = extractBalancedJsonObject(tail);
+    if (balanced) {
+      const parsed = tryParseObj(balanced);
+      if (parsed) {
+        return {lead: text.slice(0, idx).trim(), json: parsed};
+      }
+    }
+    const parsed = tryParseObj(tail);
+    if (parsed) {
+      return {lead: text.slice(0, idx).trim(), json: parsed};
+    }
+  }
+  return {lead: '', json: null};
+}
+
+function summarizePayloadChips(
+  obj: Record<string, unknown>,
+): Array<{key: string; val: string}> {
+  const chips: Array<{key: string; val: string}> = [];
+  for (const [k, v] of Object.entries(obj)) {
+    if (chips.length >= 4) break;
+    if (v === null || v === undefined) continue;
+    if (
+      typeof v === 'string' ||
+      typeof v === 'number' ||
+      typeof v === 'boolean'
+    ) {
+      const str = String(v);
+      chips.push({key: k, val: str.length > 26 ? `${str.slice(0, 24)}…` : str});
+    }
+  }
+  return chips;
+}
+
 function Text({text}: {text: string}) {
-  const looksLikeStructuredPayload = /^\s*[[{]/.test(text);
+  const embedded = parseEmbeddedJson(text);
+  const looksLikeStructuredPayload = /^\s*[[{]/.test(text) || embedded.json;
+  if (embedded.json) {
+    const chips = summarizePayloadChips(embedded.json);
+    return (
+      <>
+        {embedded.lead ? <MpMarkdown text={embedded.lead} /> : null}
+        {chips.length > 0 ? (
+          <div className="delivery-payload-chips">
+            {chips.map(c => (
+              <span key={c.key} className="delivery-payload-chip">
+                <b>{c.key}</b>
+                <span>{c.val}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <details className="yj-fold">
+          <summary>查看结构化上下文（{text.length} 字符）</summary>
+          <pre>{text}</pre>
+        </details>
+      </>
+    );
+  }
   return text.length > 1150 || looksLikeStructuredPayload ? (
     <>
       <div className="delivery-message-preview">
         {looksLikeStructuredPayload ? (
           <span className="delivery-payload-chip">结构化上下文</span>
         ) : (
-          <MpMarkdown text={text.slice(0, 260) + '…'} />
+          <MpMarkdown text={text.slice(0, 320) + '…'} />
         )}
       </div>
       <details className="yj-fold">
@@ -169,22 +288,55 @@ function speakerKind(
   if (value.includes('工人') || value.includes('worker')) return 'worker';
   return 'chief';
 }
-function SpeakerAvatar({speaker}: {speaker: string}) {
+function resolveSpeakerBrand(
+  speaker: string,
+  model?: string,
+): AgentBrandId | 'prismatic' {
+  const raw = `${speaker} ${model ?? ''}`.toLowerCase();
+  if (speakerKind(speaker) === 'human') return 'human';
+  if (raw.includes('claude')) return 'claude-code';
+  if (raw.includes('codex') || raw.includes('openai') || raw.includes('gpt'))
+    return 'codex';
+  if (raw.includes('gemini')) return 'gemini';
+  if (raw.includes('deepseek')) return 'deepseek';
+  if (raw.includes('qwen')) return 'qwen';
+  if (raw.includes('opencode')) return 'opencode';
+  if (raw.includes('cursor')) return 'cursor';
+  if (raw.includes('pi·') || raw.startsWith('pi ') || raw.includes('pi-'))
+    return 'pi';
+  if (raw.includes('agy') || raw.includes('antigravity')) return 'agy';
+  return 'prismatic';
+}
+function SpeakerAvatar({
+  speaker,
+  model,
+  theme,
+}: {
+  speaker: string;
+  model?: string;
+  theme: 'dark' | 'light';
+}) {
   const kind = speakerKind(speaker);
-  const labels = {
-    human: '我',
-    chief: '总',
-    architect: '架',
-    reviewer: '验',
-    worker: '工',
-  };
+  const brand = resolveSpeakerBrand(speaker, model);
   return (
     <span className={`delivery-avatar is-${kind}`} aria-hidden="true">
-      {labels[kind]}
+      {brand === 'prismatic' ? (
+        <StarburstMark size={17} prismatic />
+      ) : brand === 'human' ? (
+        <span className="delivery-human-orb" />
+      ) : (
+        <AgentBrandIcon kernelId={brand} theme={theme} size={17} />
+      )}
     </span>
   );
 }
-function Messages({items}: {items: Message[]}) {
+function Messages({
+  items,
+  theme = 'light',
+}: {
+  items: Message[];
+  theme?: 'dark' | 'light';
+}) {
   return (
     <div className="delivery-message-list">
       {items.map((m, i) => {
@@ -195,7 +347,7 @@ function Messages({items}: {items: Message[]}) {
             data-role={kind}
             key={m.id + '-' + i}
           >
-            <SpeakerAvatar speaker={m.speaker} />
+            <SpeakerAvatar speaker={m.speaker} model={m.model} theme={theme} />
             <div className="delivery-statement-content">
               <header>
                 <b>{m.speaker}</b>
@@ -210,6 +362,97 @@ function Messages({items}: {items: Message[]}) {
     </div>
   );
 }
+function ProcessStageFlow({
+  p,
+  index,
+  onJumpSection,
+}: {
+  p: Project;
+  index: number;
+  onJumpSection: (s: Section) => void;
+}) {
+  const phasePrefix = `P${index + 1}`;
+  const stages: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    state: 'passed' | 'active' | 'pending';
+    target: Section;
+  }> = [
+    {
+      id: `${phasePrefix}-01`,
+      label: '需求与派工',
+      detail: `${p.messages.length} 条记录`,
+      state:
+        p.messages.length > 0 || p.events.length > 0 ? 'passed' : 'pending',
+      target: '记录',
+    },
+    {
+      id: `${phasePrefix}-02`,
+      label: '多 Agent 会议',
+      detail: `${p.meetings.length} 场会议`,
+      state: p.meetings.length > 0 ? 'passed' : 'pending',
+      target: '会议',
+    },
+    {
+      id: `${phasePrefix}-03`,
+      label: '规格与白板',
+      detail: `${p.documents.length} 文档 · ${p.boards.length} 白板`,
+      state:
+        p.documents.length > 0 || p.boards.length > 0 ? 'passed' : 'pending',
+      target: p.documents.length > 0 ? '项目文档' : '白板',
+    },
+    {
+      id: `${phasePrefix}-04`,
+      label: '独立验收',
+      detail: p.evidence.已验证
+        ? '已验证'
+        : (p.receipts?.length ?? 0) > 0
+          ? `${p.receipts?.length ?? 0} 回执`
+          : '待验证',
+      state: p.evidence.已验证
+        ? 'passed'
+        : (p.receipts?.length ?? 0) > 0
+          ? 'active'
+          : 'pending',
+      target: '代码与验收',
+    },
+  ];
+  const doneCount = stages.filter(s => s.state === 'passed').length;
+  const pct = Math.round((doneCount / stages.length) * 100);
+  return (
+    <div className="delivery-twin-strip" aria-label={`${p.name} 阶段任务分解`}>
+      <div className="delivery-twin-head">
+        <span className="delivery-twin-code">{phasePrefix}</span>
+        <strong>{p.name}</strong>
+        <span className="delivery-twin-progress-text">
+          {doneCount}/{stages.length} 阶段
+        </span>
+      </div>
+      <div className="delivery-twin-bar">
+        <div style={{width: `${pct}%`}} />
+      </div>
+      <div className="delivery-twin-nodes">
+        {stages.map(stage => (
+          <button
+            key={stage.id}
+            type="button"
+            className={`delivery-twin-node is-${stage.state}`}
+            onClick={() => onJumpSection(stage.target)}
+          >
+            <span className="delivery-twin-node-top">
+              <i className="delivery-twin-dot" />
+              <code>{stage.id}</code>
+            </span>
+            <b>{stage.label}</b>
+            <small>{stage.detail}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ProjectRecord({
   p,
   section,
@@ -236,7 +479,7 @@ function ProjectRecord({
               <span>{m.title}</span>
               <span className="delivery-count-badge">{m.turns.length}</span>
             </summary>
-            <Messages items={m.turns} />
+            <Messages items={m.turns} theme={theme} />
           </details>
         ))}
       </>
@@ -419,7 +662,7 @@ function ProjectRecord({
             )}
             <details>
               <summary>这次续修的工人对话与工具往返</summary>
-              <Messages items={a.messages} />
+              <Messages items={a.messages} theme={theme} />
             </details>
             <details>
               <summary>这次续修的完整代码差异</summary>
@@ -500,7 +743,7 @@ function ProjectRecord({
   return (
     <>
       <h4>{p.goal}</h4>
-      <Messages items={items} />
+      <Messages items={items} theme={theme} />
     </>
   );
 }
@@ -571,7 +814,10 @@ export default function DeliveryHistoryPane({
         createPortal(
           <div className="delivery-reading delivery-transcript">
             <h3>{selected ? selected.name + ' · 派工与回复' : '工程总管'}</h3>
-            <Messages items={selected ? selected.messages : record.messages} />
+            <Messages
+              items={selected ? selected.messages : record.messages}
+              theme={theme}
+            />
             {selected && (
               <details open>
                 <summary>执行过程与会议发言</summary>
@@ -682,7 +928,7 @@ export default function DeliveryHistoryPane({
                   : project?.evidence.已验证;
               return (
                 <button
-                  key={label}
+                  key={key || '__all'}
                   type="button"
                   aria-pressed={scope === key}
                   onClick={() => setScope(key!)}
@@ -726,29 +972,54 @@ export default function DeliveryHistoryPane({
           {section === '记录' && !scope && (
             <>
               <h3>总管对话</h3>
-              <Messages items={record.messages} />
-              <details>
-                <summary>总管工具调用 · {record.tools.length} 条</summary>
-                {record.tools.map(t => (
-                  <details key={t.id}>
-                    <summary>
-                      {t.name} · {t.state}
-                    </summary>
-                    <time>{fmt(t.at)}</time>
-                    <pre>{JSON.stringify(t.result, null, 2)}</pre>
-                  </details>
-                ))}
-              </details>
+              <Messages items={record.messages} theme={theme} />
+              {record.tools.length > 0 ? (
+                <ClaudeToolActivityStack
+                  language="zh-CN"
+                  items={record.tools.map((tl): StreamToolCallItem => ({
+                    id: tl.id,
+                    name: tl.name,
+                    target: fmt(tl.at),
+                    output: JSON.stringify(tl.result, null, 2),
+                    state:
+                      tl.state === 'failed' || tl.state === 'error'
+                        ? 'failed'
+                        : tl.state === 'running'
+                          ? 'busy'
+                          : 'done',
+                  }))}
+                />
+              ) : null}
             </>
           )}
-          {record.projects
-            .filter(p => !scope || p.id === scope)
-            .map(p => (
-              <div key={p.id}>
-                <h3>{p.name}</h3>
+          {(() => {
+            const visibleProjects = record.projects.filter(
+              p => !scope || p.id === scope,
+            );
+            const hasSectionData = (p: Project): boolean => {
+              if (section === '会议') return p.meetings.length > 0;
+              if (section === '项目文档') return p.documents.length > 0;
+              if (section === '白板') return p.boards.length > 0;
+              return true;
+            };
+            const populatedProjects =
+              visibleProjects.length > 1
+                ? visibleProjects.filter(hasSectionData)
+                : visibleProjects;
+            if (populatedProjects.length === 0) {
+              return (
+                <p className="delivery-empty-note">
+                  当前视图暂无{section}记录，可点击上方阶段节点切换查看。
+                </p>
+              );
+            }
+            return populatedProjects.map((p, idx) => (
+              <div key={p.id} className="delivery-project-block">
+                <ProcessStageFlow p={p} index={idx} onJumpSection={choose} />
                 <ProjectRecord p={p} section={section} theme={theme} />
               </div>
-            ))}
+            ));
+          })()}
         </>
       )}
     </section>

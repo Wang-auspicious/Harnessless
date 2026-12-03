@@ -4,6 +4,7 @@ import type {
   LocalCliId,
 } from '../../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../../src/server/pty-hub.ts';
+import {clampVisualName} from '../../../../src/shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
@@ -49,6 +50,13 @@ export interface TitleBarProps {
     cliId: LocalCliId | 'shell',
     opts?: {readonly model?: string; readonly title?: string},
   ) => void;
+  readonly onOpenInspectorTab?: (
+    tab: 'code' | 'thread' | 'doc' | 'verify',
+  ) => void;
+  readonly onOpenLoops?: () => void;
+  readonly loopsActive?: boolean;
+  readonly activeInspectorTab?: string | null;
+  readonly liveThreadsCount?: number;
 }
 
 export function TitleBar({
@@ -77,6 +85,11 @@ export function TitleBar({
   onSelectCenterTab,
   onCloseCenterTab,
   onLaunchCliTerminal,
+  onOpenInspectorTab,
+  onOpenLoops,
+  loopsActive = false,
+  activeInspectorTab = null,
+  liveThreadsCount = 0,
 }: TitleBarProps): ReactElement {
   const [menuOpen, setMenuOpen] = useState(false);
   const [launcherOpen, setLauncherOpen] = useState(false);
@@ -132,7 +145,7 @@ export function TitleBar({
       id="window-titlebar"
       data-testid="v4-titlebar"
     >
-      {/* Preserve ALL existing Magic Pointer leading dynamic icons untouched */}
+      {/* Preserve leading dynamic navigation controls untouched */}
       <div className="mp-window-titlebar-leading" ref={menuRef}>
         <button
           type="button"
@@ -316,7 +329,8 @@ export function TitleBar({
         {openTabs.map(tab => {
           const isActive = activeCenterTabId === tab.id;
           const isTerminal = tab.kind === 'terminal';
-          const label = isTerminal ? tab.terminal.title : tab.title;
+          const rawLabel = isTerminal ? tab.terminal.title : tab.title;
+          const label = clampVisualName(rawLabel);
           const dotClass = isTerminal
             ? tab.terminal.status === 'running'
               ? 'is-running'
@@ -451,34 +465,106 @@ export function TitleBar({
         </div>
       </nav>
 
-      <div className="hrd-titlebar-trailing">
-        <span ref={quickChatHost} className="suite-quick-chat-slot" />
+      <div className="hrd-titlebar-trailing mp-claude-titlebar-icons">
         <button
           type="button"
-          className="mp-toolbar-button"
-          aria-label={
-            inspectorOpen ? 'Close workspace island' : 'Open workspace island'
-          }
+          className={`mp-toolbar-button ${inspectorOpen ? 'is-on' : ''}`}
+          data-testid="titlebar-pane-toggle"
+          aria-label={inspectorOpen ? 'Hide right panel' : 'Show right panel'}
           title={
             inspectorOpen
-              ? t(language, '收起右侧工作区', 'Hide right island')
-              : t(language, '展开右侧工作区', 'Show right island')
+              ? t(language, '收起右侧面板', 'Hide side panel')
+              : t(language, '展开右侧面板', 'Show side panel')
           }
           aria-pressed={inspectorOpen}
           onClick={onToggleInspector}
         >
-          <CdsIcon name="Sidebar" size="small" />
+          <CdsIcon name="SidebarRight" size="small" />
         </button>
 
         <button
           type="button"
-          className="hrd-find-btn"
-          title={t(language, '全局搜索 (Ctrl+K)', 'Find (Ctrl+K)')}
+          className="mp-toolbar-button"
+          data-testid="titlebar-terminal-btn"
+          aria-label={t(language, '终端', 'Terminal')}
+          title={t(language, '打开本地终端 / CLI', 'Terminal')}
+          onClick={() => {
+            if (onLaunchCliTerminal) {
+              onLaunchCliTerminal('shell', {
+                title: t(language, '本地终端', 'Terminal'),
+              });
+            }
+          }}
+        >
+          <CdsIcon name="CommandLinePrompt" size="small" />
+        </button>
+
+        <button
+          type="button"
+          className={`mp-toolbar-button ${inspectorOpen && activeInspectorTab === 'code' ? 'is-on' : ''}`}
+          data-testid="titlebar-changes-btn"
+          aria-label={t(language, '代码变更', 'Changes')}
+          title={t(language, '代码变更与差异', 'Changes')}
+          onClick={() => onOpenInspectorTab?.('code')}
+        >
+          <CdsIcon name="ChangesPlusMinus" size="small" />
+        </button>
+
+        <button
+          type="button"
+          className={`mp-toolbar-button mp-toolbar-with-dot ${inspectorOpen && activeInspectorTab === 'thread' ? 'is-on' : ''}`}
+          data-testid="titlebar-tasks-btn"
+          aria-label={t(language, '后台线程与任务', 'Background tasks')}
+          title={t(
+            language,
+            `后台线程 (${liveThreadsCount})`,
+            `Background tasks (${liveThreadsCount})`,
+          )}
+          onClick={() => onOpenInspectorTab?.('thread')}
+        >
+          <CdsIcon name="AgentsSimple" size="small" />
+          {liveThreadsCount > 0 ? (
+            <span className="mp-toolbar-count-dot" aria-hidden="true" />
+          ) : null}
+        </button>
+
+        <button
+          type="button"
+          className={`mp-toolbar-button ${loopsActive ? 'is-on' : ''}`}
+          data-testid="titlebar-preview-btn"
+          aria-label={t(language, '自动化流程 (Loops)', 'Automation Loops')}
+          title={t(language, '打开自动化流程主页面 (Loops)', 'Open Loops main page')}
+          onClick={() => {
+            if (onOpenLoops) {
+              onOpenLoops();
+            } else {
+              onOpenInspectorTab?.('verify');
+            }
+          }}
+        >
+          <CdsIcon name="Play" size="small" />
+        </button>
+
+        <button
+          type="button"
+          className={`mp-toolbar-button ${inspectorOpen && activeInspectorTab === 'doc' ? 'is-on' : ''}`}
+          data-testid="titlebar-files-btn"
+          aria-label={t(language, '文件与文档', 'Files & Docs')}
+          title={t(language, '文件与文档', 'Files & Docs')}
+          onClick={() => onOpenInspectorTab?.('doc')}
+        >
+          <CdsIcon name="Folder" size="small" />
+        </button>
+
+        <button
+          type="button"
+          className="mp-toolbar-button"
+          data-testid="titlebar-more-btn"
+          aria-label={t(language, '搜索与更多操作', 'Search & More')}
+          title={t(language, '全局搜索 (Ctrl+K)', 'Find & More (Ctrl+K)')}
           onClick={onOpenSearch}
         >
-          <CdsIcon name="Search" size="xs" />
-          <span>{t(language, '查找', 'Find')}</span>
-          <kbd>Ctrl+K</kbd>
+          <CdsIcon name="DotsHorizontal" size="small" />
         </button>
       </div>
 

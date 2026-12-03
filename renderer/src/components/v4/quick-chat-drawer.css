@@ -6,6 +6,13 @@
   flex: none;
   -webkit-app-region: no-drag;
 }
+.suite-quick-chat-slot button,
+.suite-quick-chat-slot a,
+.suite-quick-chat-slot input,
+.suite-quick-chat-slot select,
+.suite-quick-chat-slot [role='button'] {
+  -webkit-app-region: no-drag;
+}
 .suite-quick-actions,
 .quick-chat-controls,
 .quick-chat-heading {

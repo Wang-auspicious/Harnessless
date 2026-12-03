@@ -130,7 +130,7 @@ export function AgentFactoryView(props: {
             ),
           sovereignSoul:
             agSoul.trim() ||
-            `You are ${agLabel.trim()}, a specialized software engineering agent at ForgeOps.`,
+            `You are ${agLabel.trim()}, a specialized software engineering agent at harnessless.`,
           transport: agTransport,
           command: agCommand.trim(),
           baseArgs: [],

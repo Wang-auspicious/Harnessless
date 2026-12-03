@@ -28,6 +28,20 @@ const AGENT_NAME_MAP: Readonly<
   苏简: {zh: '设计师', en: 'Designer'},
   陈序: {zh: '工程 Bot', en: 'Coordinator'},
   技术审校短会: {zh: '审校线程', en: 'Review Thread'},
+  'chief-supervisor': {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  chief: {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  master: {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  'architect-lead': {zh: '架构 Bot', en: 'Architect Bot'},
+  'core-builder': {zh: '构建 Bot', en: 'Builder Bot'},
+  'independent-critic': {zh: '审校 Bot', en: 'Reviewer Bot'},
+  'qa-visual-verifier': {zh: 'QA Bot', en: 'QA Bot'},
+  工程总管: {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  'Forge Bot': {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  'Master Chief': {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  'Engineering Chief': {zh: 'Harnessless Bot', en: 'Harnessless Bot'},
+  架构主官: {zh: '架构 Bot', en: 'Architect Bot'},
+  核心构建官: {zh: '构建 Bot', en: 'Builder Bot'},
+  可视化与QA验证官: {zh: 'QA Bot', en: 'QA Bot'},
   '你 (研发负责人)': {zh: '你', en: 'You'},
   你: {zh: '你', en: 'You'},
 };
@@ -314,4 +328,28 @@ export function formatBytes(bytes?: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function localizeThreadTitle(
+  title: string,
+  lang: StudioLang,
+  botLabel?: string,
+): string {
+  if (lang === 'zh-CN') return title;
+  const known = AGENT_NAME_MAP[title];
+  if (known) return known.en;
+  if (/[\u4e00-\u9fff]/.test(title)) {
+    const cleanBot =
+      botLabel && !/[\u4e00-\u9fff]/.test(botLabel) ? botLabel : '';
+    return cleanBot ? `${cleanBot} Thread` : 'Worker Thread';
+  }
+  return title;
+}
+
+export function localizeThreadDetail(text: string, lang: StudioLang): string {
+  if (lang === 'zh-CN' || !text) return text;
+  if (/[\u4e00-\u9fff]/.test(text)) {
+    return '';
+  }
+  return text;
 }

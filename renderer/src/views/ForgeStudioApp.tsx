@@ -1,3 +1,6 @@
+import {workspaceFileEvent, type WorkspaceFileRequest} from '../components/v4/workspace-file-navigation.ts';
+import type {ChatReasoningEffort, ConversationRunOptions} from '../../../src/shared/v4-types.ts';
+import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
 import {
   lazy,
   Suspense,
@@ -10,7 +13,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
-import {v4Api, V4ApiError} from '../api/v4-client.ts';
+import {v4Api} from '../api/v4-client.ts';
 import {
   isQuickChatPage,
   isQuickChatRecordPage,
@@ -22,6 +25,8 @@ import {
 import type {
   AgentBindingKind,
   BoardSceneDoc,
+  ChiefToolLiveEvent,
+  ChiefTurnLiveState,
   DashboardSummaryPayload,
   GatewaySnapshot,
   HostedAppCard,
@@ -32,11 +37,12 @@ import type {
   PostAttachment,
   ProviderPresetKind,
   RoutingStrategy,
-  SessionExecutionMode,
   SessionMode,
   ShipReviewFinding,
   TaskMutation,
   TaskNodeRole,
+  UnifiedThreadEventItem,
+  UnifiedThreadProjection,
   V4SessionDetail,
   WorkspaceTabId,
 } from '../api/v4-types.ts';
@@ -46,18 +52,13 @@ import type {
 } from '../../../src/engines/local-cli-discovery.ts';
 import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
 import type {WorkspaceProjectReference} from '../../../src/shared/v4-types.ts';
-import {
-  BOT_INBOX_SESSION_ID,
-  isWorkspaceProjectQuery,
-  parseBotDelegation,
-} from '../../../src/shared/bot-chat.ts';
+import {BOT_INBOX_SESSION_ID} from '../../../src/shared/bot-chat.ts';
 import type {
   DecisionLedgerItem,
   PendingApprovalRecord,
 } from '../../../src/shared/command-types.ts';
 import {
   FormalDecisionAnswer,
-  FormalDecisionCreate,
   FormalDecisionList,
 } from '../components/v4/FormalDecision.tsx';
 import type {
@@ -70,7 +71,7 @@ import type {
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
 } from '../../../src/shared/twin-checkpoint-types.ts';
-import {CdsIcon} from '../components/v4/CdsIcon.tsx';
+import {CdsIcon, StarburstMark} from '../components/v4/CdsIcon.tsx';
 import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
 import {
   MasterChatPane,
@@ -81,7 +82,6 @@ import {
   type ChannelSendIntent,
 } from '../components/v4/chat-drafts.ts';
 import {WorkspaceMain} from '../components/v4/QuickChatToolbarSlot.tsx';
-import {QuickChatDrawer} from '../components/v4/QuickChatDrawer.tsx';
 import {
   DEFAULT_PREFERENCES,
   SettingsModal,
@@ -98,10 +98,15 @@ import {ThemesModal} from '../components/v4/ThemesModal.tsx';
 import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
 import {
+  fetchInbox,
   fetchThemePrefs,
   saveThemePrefs,
+  updateInboxItem,
 } from '../api/workspace-suite-client.ts';
-import type {WorkspaceThemePrefs} from '../../../src/shared/workspace-suite-types.ts';
+import type {
+  InboxItemRecord,
+  WorkspaceThemePrefs,
+} from '../../../src/shared/workspace-suite-types.ts';
 import {CHANGELOG_DOCS} from '../i18n.ts';
 import '../styles/mp/index.ts';
 
@@ -110,6 +115,11 @@ import '../styles/mp/index.ts';
 const AppLibraryView = lazy(() =>
   import('../components/v4/AppLibraryView.tsx').then(m => ({
     default: m.AppLibraryView,
+  })),
+);
+const ThreadMatrixView = lazy(() =>
+  import('../components/v4/ThreadMatrixView.tsx').then(m => ({
+    default: m.ThreadMatrixView,
   })),
 );
 const EngineeringDashboardView = lazy(() =>
@@ -286,7 +296,7 @@ function localizeTriageTopics(
 
 function readInitialTheme(): 'light' | 'dark' {
   try {
-    const saved = window.localStorage.getItem('forgeops.v4.theme');
+    const saved = window.localStorage.getItem('harnessless.v4.theme');
     if (saved === 'dark' || saved === 'light') {
       return saved;
     }
@@ -303,7 +313,7 @@ function readPreferences(): StudioPreferences {
     if (mpLang === 'en' || mpLang === 'zh-CN') {
       lang = mpLang;
     }
-    const raw = window.localStorage.getItem('forgeops.v4.prefs');
+    const raw = window.localStorage.getItem('harnessless.v4.prefs');
     if (raw) {
       return {
         ...DEFAULT_PREFERENCES,
@@ -319,7 +329,7 @@ function readPreferences(): StudioPreferences {
 
 function readTriageTopics(): readonly TriageTopic[] {
   try {
-    const raw = window.localStorage.getItem('forgeops.v4.triage.topics');
+    const raw = window.localStorage.getItem('harnessless.v4.triage.topics');
     if (raw) {
       const parsed = JSON.parse(raw) as TriageTopic[];
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -363,6 +373,7 @@ export function ForgeStudioApp({
   const [preferences, setPreferences] =
     useState<StudioPreferences>(readPreferences);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [railManualExpanded, setRailManualExpanded] = useState(false);
   const [activeNav, setActiveNav] = useState<SidebarNavView>(
     () => readSuiteRecordLink()?.page ?? readQuickChatPageLink() ?? 'chat',
   );
@@ -459,26 +470,34 @@ export function ForgeStudioApp({
   const newProjectRequest = useRef<string | null>(null);
   const selectionVersion = useRef(0);
   const detailRequest = useRef(0);
+  const threadEventsRequest = useRef(0);
   const bootstrapRequest = useRef(0);
   const [chatDrafts] = useState(() => {
-    const scope = window.forgeops?.chatDraftScope;
+    const scope = window.harnessless?.chatDraftScope;
     if (scope) {
       try {
         return new ChatDrafts({
-          data: window.sessionStorage,
-          key: `forgeops.chat-drafts.${scope}`,
+          data: window.localStorage,
+          key: `harnessless.chat-drafts.${scope}`,
         });
       } catch {
         // Continue editing if Chromium has disabled the window's storage.
       }
     }
-    return new ChatDrafts();
+    try {
+      return new ChatDrafts({
+        data: window.sessionStorage,
+        key: 'harnessless.browser.chat-drafts',
+      });
+    } catch {
+      return new ChatDrafts();
+    }
   });
   useEffect(() => {
     window.addEventListener('pagehide', chatDrafts.flush);
     const reload = (event: KeyboardEvent): void => {
       if (
-        !window.forgeops?.chatDraftScope ||
+        !window.harnessless?.chatDraftScope ||
         event.isComposing ||
         event.repeat ||
         event.altKey ||
@@ -520,6 +539,9 @@ export function ForgeStudioApp({
   );
   const [superagentOverview, setSuperagentOverview] =
     useState<SuperAgentOverviewPayload | null>(null);
+  const [inlineInboxItems, setInlineInboxItems] = useState<
+    readonly InboxItemRecord[]
+  >([]);
   const [focusedDecision, setFocusedDecision] =
     useState<DecisionLedgerItem | null>(null);
   const lastDecisionReplyFocus = useRef<string | null>(null);
@@ -527,10 +549,36 @@ export function ForgeStudioApp({
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [paneDock, setPaneDock] = useState<'left' | 'right' | 'top' | 'bottom'>(
+    'right',
+  );
+  const [paneFill, setPaneFill] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('doc');
+  const [loopsResetKey, setLoopsResetKey] = useState(0);
   const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(
     null,
   );
+  const [liveThreads, setLiveThreads] = useState<
+    readonly UnifiedThreadProjection[]
+  >([]);
+  const [sidebarThread, setSidebarThread] = useState(false);
+  const [focusedLiveThreadId, setFocusedLiveThreadId] = useState<string | null>(
+    null,
+  );
+  const focusedLiveThreadIdRef = useRef<string | null>(null);
+  focusedLiveThreadIdRef.current = focusedLiveThreadId;
+  const [focusedThreadEvents, setFocusedThreadEvents] = useState<
+    readonly UnifiedThreadEventItem[]
+  >([]);
+  const [liveTurns, setLiveTurns] = useState<
+    Record<string, ChiefTurnLiveState>
+  >({});
+  const chiefLiveState = activeSessionId
+    ? (liveTurns[activeSessionId] ?? null)
+    : null;
+  const [chiefToolEvents, setChiefToolEvents] = useState<
+    readonly ChiefToolLiveEvent[]
+  >([]);
   const [focusedDocBlockId, setFocusedDocBlockId] = useState<string | null>(
     null,
   );
@@ -560,9 +608,13 @@ export function ForgeStudioApp({
 
   const setActiveSessionId = useCallback((id: string | null) => {
     selectionVersion.current++;
+    setSidebarThread(false);
     if (id === null) newProjectRequest.current = null;
     if (selectedSession.current === id) return;
     selectedSession.current = id;
+    setDetail(null);
+    setFocusedLiveThreadId(null);
+    setFocusedThreadEvents([]);
     detailRequest.current++;
     setPendingCommandApprovals([]);
     setSwarmSnapshot(null);
@@ -588,7 +640,7 @@ export function ForgeStudioApp({
     document.documentElement.dataset['theme'] = theme;
     document.documentElement.dataset['mode'] = theme;
     document.body.toggleAttribute('data-ds-dark-theme', theme === 'dark');
-    void window.forgeops?.setWindowTheme?.(theme);
+    void window.harnessless?.setWindowTheme?.(theme);
   }, [theme]);
 
   useEffect(() => {
@@ -628,7 +680,7 @@ export function ForgeStudioApp({
               : patch.appearance;
           setTheme(resolvedMode);
           try {
-            window.localStorage.setItem('forgeops.v4.theme', resolvedMode);
+            window.localStorage.setItem('harnessless.v4.theme', resolvedMode);
           } catch {
             // Ignore storage errors.
           }
@@ -653,7 +705,7 @@ export function ForgeStudioApp({
     setTriageTopics(next);
     try {
       window.localStorage.setItem(
-        'forgeops.v4.triage.topics',
+        'harnessless.v4.triage.topics',
         JSON.stringify(next),
       );
     } catch {
@@ -768,9 +820,11 @@ export function ForgeStudioApp({
   const loadBootstrap = useCallback(async () => {
     const request = ++bootstrapRequest.current;
     try {
-      const [boot, ov] = await Promise.all([
+      const [boot, ov, threadList, inboxData] = await Promise.all([
         v4Api.getBootstrap(),
         v4Api.getSuperAgentOverview().catch(() => null),
+        v4Api.listThreads().catch(() => null),
+        fetchInbox().catch(() => null),
       ]);
       if (request !== bootstrapRequest.current) return;
       setSessions(boot.sessions);
@@ -781,8 +835,13 @@ export function ForgeStudioApp({
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       if (ov) setSuperagentOverview(ov);
+      if (threadList) setLiveThreads(threadList.threads);
+      if (inboxData) setInlineInboxItems(inboxData.items);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
-        const lastChat = chatDrafts.getLocation();
+        const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(window.location.hash)?.[1];
+        const lastChat = requested && boot.sessions.some(session => session.id === requested)
+          ? {sessionId:requested,channel:'requirements'} : chatDrafts.getLocation();
+        if (requested) window.history.replaceState(null,'',window.location.pathname+window.location.search);
         if (
           lastChat &&
           (lastChat.sessionId === null ||
@@ -884,8 +943,43 @@ export function ForgeStudioApp({
             }
           }
         }
-        const ov = await v4Api.getSuperAgentOverview().catch(() => null);
+        const [ov, inboxRes] = await Promise.all([
+          v4Api.getSuperAgentOverview().catch(() => null),
+          fetchInbox().catch(() => null),
+        ]);
         if (ov) setSuperagentOverview(ov);
+        if (inboxRes) {
+          const matchingIds = inboxRes.items
+            .filter(
+              inb =>
+                !inb.resolved &&
+                ((item.decision?.id &&
+                  inb.entityType === 'decision' &&
+                  inb.entityId === item.decision.id) ||
+                  (item.threadId && inb.sourceLabel === item.threadId)),
+            )
+            .map(inb => inb.id);
+          if (matchingIds.length > 0) {
+            const note = t(
+              preferences.language,
+              '已在 Bot 主对话处理',
+              'Handled in Bot chat',
+            );
+            await Promise.all(
+              matchingIds.map(id =>
+                updateInboxItem(id, {
+                  read: true,
+                  resolved: true,
+                  resolutionNote: note,
+                }).catch(() => null),
+              ),
+            );
+            const refreshed = await fetchInbox().catch(() => null);
+            if (refreshed) setInlineInboxItems(refreshed.items);
+          } else {
+            setInlineInboxItems(inboxRes.items);
+          }
+        }
         if (activeSessionId === item.sessionId) {
           await loadSessionDetail(item.sessionId);
         }
@@ -896,6 +990,25 @@ export function ForgeStudioApp({
       }
     },
     [activeSessionId, preferences.language, loadSessionDetail],
+  );
+
+  const handleResolveInboxItemInChat = useCallback(
+    async (item: InboxItemRecord, note?: string): Promise<void> => {
+      const resolutionNote =
+        note ??
+        t(preferences.language, '已在 Bot 主对话处理', 'Handled in Bot chat');
+      const res = await updateInboxItem(item.id, {
+        read: true,
+        resolved: true,
+        resolutionNote,
+      });
+      setInlineInboxItems(prev =>
+        prev.map(cur => (cur.id === res.item.id ? res.item : cur)),
+      );
+      const ov = await v4Api.getSuperAgentOverview().catch(() => null);
+      if (ov) setSuperagentOverview(ov);
+    },
+    [preferences.language],
   );
 
   useEffect(() => {
@@ -1045,8 +1158,100 @@ export function ForgeStudioApp({
         refreshing = false;
       }
     };
+    const threadSortRank = (
+      status: UnifiedThreadProjection['status'],
+    ): number => {
+      switch (status) {
+        case 'awaiting_human':
+        case 'waiting':
+          return 0;
+        case 'stalled':
+          return 1;
+        case 'failed':
+          return 2;
+        case 'running':
+        case 'starting':
+        case 'monitoring':
+          return 3;
+        case 'queued':
+        case 'paused':
+          return 4;
+        default:
+          return 5;
+      }
+    };
     const unsubscribe = v4Api.subscribeEvents(ev => {
       if (!ev.type.startsWith('v4.')) return;
+      if (ev.type === 'v4.chief.status' && ev.status) {
+        const nextStatus = ev.status;
+        setLiveTurns(prev => {
+          if (nextStatus.phase !== 'done' && nextStatus.phase !== 'failed')
+            return {...prev, [nextStatus.sessionId]: nextStatus};
+          if (prev[nextStatus.sessionId]?.postId !== nextStatus.postId)
+            return prev;
+          const next = {...prev};
+          delete next[nextStatus.sessionId];
+          return next;
+        });
+        if (nextStatus.phase === 'done' || nextStatus.phase === 'failed') {
+          queued = true;
+          needsDetail ||= Boolean(
+            activeSessionId &&
+            (!ev.sessionId || ev.sessionId === activeSessionId),
+          );
+          void refresh();
+        }
+        return;
+      }
+      if (ev.type === 'v4.chief.tool' && ev.event && 'callId' in ev.event) {
+        const toolEv = ev.event;
+        setChiefToolEvents(prev => {
+          const next = prev.slice();
+          const idx = next.findIndex(item => item.callId === toolEv.callId);
+          if (idx >= 0) next[idx] = toolEv;
+          else next.push(toolEv);
+          return next.slice(-24);
+        });
+        return;
+      }
+      if (ev.type === 'v4.thread.updated' && ev.thread) {
+        const updated = ev.thread;
+        setLiveThreads(prev => {
+          const next = prev.slice();
+          const idx = next.findIndex(
+            item => item.threadId === updated.threadId,
+          );
+          if (idx >= 0) next[idx] = updated;
+          else next.unshift(updated);
+          next.sort(
+            (a, b) =>
+              threadSortRank(a.status) - threadSortRank(b.status) ||
+              b.updatedAt.localeCompare(a.updatedAt),
+          );
+          return next;
+        });
+        return;
+      }
+      if (ev.type === 'v4.thread.event' && ev.event && 'threadId' in ev.event) {
+        const threadEv = ev.event;
+        if (focusedLiveThreadIdRef.current === threadEv.threadId) {
+          setFocusedThreadEvents(prev => {
+            const index = prev.findIndex(
+              item =>
+                item.threadId === threadEv.threadId &&
+                String(item.id) === String(threadEv.id),
+            );
+            if (index < 0) return [...prev, threadEv];
+            if (
+              !['plan-updated','tool-call','assistant-message'].includes(threadEv.kind) ||
+              prev[index]!.createdAt > threadEv.createdAt
+            )
+              return prev;
+            return prev.map((item, i) => (i === index ? threadEv : item));
+          });
+        }
+        return;
+      }
       queued = true;
       needsDetail ||= Boolean(
         activeSessionId && (!ev.sessionId || ev.sessionId === activeSessionId),
@@ -1126,7 +1331,7 @@ export function ForgeStudioApp({
   const changeTheme = (next: 'light' | 'dark'): void => {
     setTheme(next);
     try {
-      window.localStorage.setItem('forgeops.v4.theme', next);
+      window.localStorage.setItem('harnessless.v4.theme', next);
     } catch {
       // Ignore storage errors.
     }
@@ -1140,7 +1345,7 @@ export function ForgeStudioApp({
     setPreferences(prev => {
       const next = {...prev, ...patch};
       try {
-        window.localStorage.setItem('forgeops.v4.prefs', JSON.stringify(next));
+        window.localStorage.setItem('harnessless.v4.prefs', JSON.stringify(next));
       } catch {
         // Ignore storage errors.
       }
@@ -1182,6 +1387,96 @@ export function ForgeStudioApp({
     return true;
   };
 
+  const loadFocusedThreadEvents = useCallback(async (threadId: string) => {
+    const request = ++threadEventsRequest.current;
+    try {
+      const res = await v4Api.getThreadEvents(threadId);
+      if (request !== threadEventsRequest.current) return;
+      if (focusedLiveThreadIdRef.current === threadId) {
+        setFocusedThreadEvents(live => {
+          const history = new Map(
+            res.events.map(event => [String(event.id), event]),
+          );
+          for (const event of live) {
+            if (event.threadId !== threadId || res.hiddenEventIds?.includes(String(event.id))) continue;
+            const stored = history.get(String(event.id));
+            if (
+              !stored ||
+              (['plan-updated','tool-call','assistant-message'].includes(event.kind) &&
+                (event.createdAt > stored.createdAt || (event.createdAt === stored.createdAt && stored.data.partial === true && event.data.partial !== true)))
+            ) {
+              history.set(String(event.id), event);
+            }
+          }
+          return [...history.values()];
+        });
+      }
+      setLiveThreads(prev => {
+        const next = prev.slice();
+        const idx = next.findIndex(
+          item => item.threadId === res.thread.threadId,
+        );
+        if (idx >= 0) next[idx] = res.thread;
+        else next.unshift(res.thread);
+        return next;
+      });
+    } catch {
+      // Ignore transient errors while thread is initializing.
+    }
+  }, []);
+
+  const handleOpenLiveThread = useCallback(
+    (thread: UnifiedThreadProjection) => {
+      setActiveThreadRootId(thread.rootPostId ?? null);
+      focusedLiveThreadIdRef.current = thread.threadId;
+      setFocusedLiveThreadId(thread.threadId);
+      setFocusedThreadEvents([]);
+      setActiveNav('chat');
+      setActiveTab('thread');
+      setInspectorOpen(true);
+      void loadFocusedThreadEvents(thread.threadId);
+    },
+    [loadFocusedThreadEvents],
+  );
+
+  const handleSteerLiveThread = useCallback(
+    async (
+      threadId: string,
+      action: 'continue' | 'pause' | 'retry',
+      instruction?: string,
+      composerRun?: ConversationRunOptions,
+    ) => {
+      const res = await v4Api.steerThread(threadId, {
+        composerRun,
+        action,
+        instruction,
+        language: preferences.language,
+      });
+      if (res.thread) {
+        const updated = res.thread;
+        setLiveThreads(prev => {
+          const next = prev.slice();
+          const idx = next.findIndex(
+            item => item.threadId === updated.threadId,
+          );
+          if (idx >= 0) next[idx] = updated;
+          else next.unshift(updated);
+          return next;
+        });
+      }
+      await loadFocusedThreadEvents(threadId);
+    },
+    [preferences.language, loadFocusedThreadEvents],
+  );
+
+  const focusedLiveThread = useMemo(
+    () =>
+      focusedLiveThreadId
+        ? (liveThreads.find(th => th.threadId === focusedLiveThreadId) ?? null)
+        : null,
+    [focusedLiveThreadId, liveThreads],
+  );
+
   const openInspectorTab = (
     tab: WorkspaceTabId,
     extra?: {
@@ -1196,6 +1491,19 @@ export function ForgeStudioApp({
     }
     if (extra?.threadId) {
       setActiveThreadRootId(extra.threadId);
+      const matchingLive = liveThreads.find(
+        th =>
+          th.threadId === extra.threadId || th.rootPostId === extra.threadId,
+      );
+      if (matchingLive) {
+        if (focusedLiveThreadIdRef.current !== matchingLive.threadId)
+          setFocusedThreadEvents([]);
+        focusedLiveThreadIdRef.current = matchingLive.threadId;
+        setFocusedLiveThreadId(matchingLive.threadId);
+        void loadFocusedThreadEvents(matchingLive.threadId);
+      } else {
+        setFocusedLiveThreadId(null);
+      }
     }
     if (extra?.memberId) {
       setActiveProfileMemberId(extra.memberId);
@@ -1299,8 +1607,8 @@ export function ForgeStudioApp({
   };
 
   const handleOpenFolderPrompt = async (): Promise<void> => {
-    if (window.forgeops?.pickDirectory) {
-      const picked = await window.forgeops.pickDirectory();
+    if (window.harnessless?.pickDirectory) {
+      const picked = await window.harnessless.pickDirectory();
       if (picked) {
         await handleOnboardFolder(picked);
         return;
@@ -1327,12 +1635,14 @@ export function ForgeStudioApp({
     });
   };
 
+  const matchingDetail = detail?.session.id === activeSessionId ? detail : null;
   const draftChannel =
     (
-      detail?.channels?.find(
+      matchingDetail?.channels?.find(
         c => c.id === activeChannel || c.slug === activeChannel,
-      ) ?? detail?.channels?.[0]
-    )?.slug ?? activeChannel;
+      ) ?? matchingDetail?.channels?.[0]
+    )?.slug ??
+    (activeChannel.startsWith('ch-') ? 'requirements' : activeChannel);
   const currentDraftBuffer = chatDrafts.forChannel(
     activeSessionId,
     draftChannel,
@@ -1400,6 +1710,7 @@ export function ForgeStudioApp({
     const send = chatDrafts.beginSend(activeSessionId);
     if (!send) return false;
     owner.update(draft => ({...draft, sendError: undefined}));
+
     try {
       await fn(sessionId => {
         if (!send.transfer(sessionId)) {
@@ -1447,13 +1758,12 @@ export function ForgeStudioApp({
       let sid = selectedSession.current;
       if (!sid) {
         const version = ++selectionVersion.current;
-        const readOnlyQuery =
-          (!opts?.action || opts.action === 'chat') &&
-          (!opts?.targetKernel || opts.targetKernel === 'master') &&
-          isWorkspaceProjectQuery(text);
-        const session = readOnlyQuery
-          ? await v4Api.openBotInbox(language)
-          : await startHomeProject(text);
+        const requiresEngineeringSession = Boolean(
+          opts?.action && opts.action !== 'chat',
+        );
+        const session = requiresEngineeringSession
+          ? await startHomeProject(text)
+          : await v4Api.openBotInbox(language);
         sid = session.session.id;
         claim(sid);
         enterCreatedConversation(session, version);
@@ -1552,18 +1862,6 @@ export function ForgeStudioApp({
             ),
         );
       }
-      await loadSessionDetail(detail.session.id);
-    });
-  };
-
-  const handleToggleExecutionMode = async (
-    executionMode: SessionExecutionMode,
-  ): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      await v4Api.patchSession(detail.session.id, {executionMode});
       await loadSessionDetail(detail.session.id);
     });
   };
@@ -1807,6 +2105,7 @@ export function ForgeStudioApp({
     action,
     target,
     expectedLastPostId,
+    editText,
   ) => {
     const source = detail?.session.id;
     if (!source || selectedSession.current !== source) return false;
@@ -1817,7 +2116,7 @@ export function ForgeStudioApp({
         source,
         target.channelId,
         postId,
-        action,
+        action === 'edit' ? 'rewind' : action,
         {
           expectedLastPostId,
           markerId: 'markerId' in target ? target.markerId : undefined,
@@ -1844,12 +2143,9 @@ export function ForgeStudioApp({
               ? {...current, text: '', attachments: [], intent: undefined}
               : current,
           );
-      } else if (
-        action !== 'fork' ||
-        ('authorKind' in target && target.authorKind === 'human')
-      ) {
+      } else if (action !== 'fork') {
         buffer.update(current => ({
-          text: result.draft,
+          text: editText ?? result.draft,
           attachments:
             result.draftAttachments ??
             ('attachments' in target ? target.attachments : []),
@@ -1881,10 +2177,27 @@ export function ForgeStudioApp({
       setActiveThreadRootId(null);
       setActiveChannel(result.channelId);
       applySessionDetail(result.detail);
+      if (action === 'edit' && editText !== undefined) {
+        const intent = {
+          id: crypto.randomUUID(),
+          destination: {sessionId: destination, channelId: result.channelId},
+        };
+        buffer.update(current => ({...current, intent}));
+        const posted = await v4Api.postChannelMessage(destination, {
+          channelId: result.channelId,
+          requestId: intent.id,
+          content: editText,
+          attachments: result.draftAttachments,
+        });
+        buffer.clearReceived(intent.id);
+        applySessionDetail(posted.detail);
+      }
     });
   };
 
   const handlePostMessage = async (input: {
+    readonly thinkingLevel?: ChatReasoningEffort;
+    readonly composerRun?: ConversationRunOptions;
     readonly channelId: string;
     readonly content: string;
     readonly intent: ChannelSendIntent;
@@ -1898,13 +2211,7 @@ export function ForgeStudioApp({
         : input.channelId;
       if (!sid) {
         const version = ++selectionVersion.current;
-        const startsInBotInbox =
-          (!input.attachments?.length &&
-            isWorkspaceProjectQuery(input.content)) ||
-          Boolean(parseBotDelegation(input.content));
-        const created = startsInBotInbox
-          ? await v4Api.openBotInbox(language)
-          : await startHomeProject(input.content);
+        const created = await v4Api.openBotInbox(language);
         sid = created.session.id;
         claim(sid);
         enterCreatedConversation(created, version);
@@ -1921,11 +2228,13 @@ export function ForgeStudioApp({
         .postChannelMessage(sid, {
           channelId: resolvedChannelId,
           requestId: input.intent.id,
+          thinkingLevel: input.thinkingLevel,
+          composerRun: input.composerRun,
           content: input.content,
           attachments: input.attachments,
         })
-        .catch(error => {
-          if (error instanceof V4ApiError && error.status === 413) {
+        .catch((error: unknown) => {
+          if ((error as {status?: number} | null)?.status === 413) {
             throw new Error(
               t(
                 language,
@@ -1955,15 +2264,40 @@ export function ForgeStudioApp({
     });
   };
 
+  const handleThreadHistory = async (sessionId:string, threadId:string, postId:string, action:'rewind'|'fork', tail?:string) => {
+    const version = selectionVersion.current;
+    let reason = '';
+    const ok = await withBusy(async () => {
+      const result = await v4Api.changeThreadHistory(sessionId,threadId,postId,action,tail);
+      if (selectionVersion.current !== version) return;
+      if (action === 'fork') {
+        await loadBootstrap();
+        setActiveCenterTabId('sess-'+result.sessionId);
+        handleSelectSession(result.sessionId);
+        setActiveChannel(result.channelId);
+        applySessionDetail(result.detail);
+      } else {
+        if (selectedSession.current === sessionId) applySessionDetail(result.detail);
+        if (focusedLiveThreadIdRef.current === threadId) await loadFocusedThreadEvents(threadId);
+      }
+    }, message => {reason = message;});
+    if (!ok && reason) throw new Error(reason);
+    return ok;
+  };
+
   const handleReplyThread = async (
     parentPostId: string,
     text: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
+    composerRun?: ConversationRunOptions,
+  ): Promise<boolean> => {
+    if (!detail) return false;
+    return withBusy(async () => {
       const res = await v4Api.postChannelMessage(detail.session.id, {
-        channelId: activeChannel,
+        channelId:
+          detail.posts?.find(post => post.id === parentPostId)?.channelId ??
+          activeChannel,
         parentPostId,
+        composerRun,
         content: text,
       });
       if (applySessionDetail(res.detail)) setActiveThreadRootId(parentPostId);
@@ -2117,15 +2451,6 @@ export function ForgeStudioApp({
         attachmentId,
         htmlContent,
       );
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleDrainUnread = async (sessionId?: string): Promise<void> => {
-    const sid = sessionId ?? detail?.session.id ?? activeSessionId;
-    if (!sid) return;
-    await withBusy(async () => {
-      const res = await v4Api.drainUnreadQueue(sid);
       applySessionDetail(res.detail);
     });
   };
@@ -2336,6 +2661,7 @@ export function ForgeStudioApp({
   };
 
   const handleSelectNav = (nav: SidebarNavView): void => {
+    setSidebarThread(false);
     setActiveNav(nav);
     pushHistory({nav, sessionId: activeSessionId});
   };
@@ -2357,6 +2683,9 @@ export function ForgeStudioApp({
 
   const handleSelectSession = (sessionId: string): void => {
     setActiveNav('chat');
+    setSidebarThread(false);
+    setFocusedLiveThreadId(null);
+    setActiveThreadRootId(null);
     setActiveSessionId(sessionId);
     pushHistory({nav: 'chat', sessionId});
   };
@@ -2480,8 +2809,6 @@ export function ForgeStudioApp({
     }
   };
 
-  const tasks = detail?.activePlan?.tasks ?? [];
-  const completedTasks = tasks.filter(t => t.status === 'completed').length;
   const openTriageCount =
     triageTopics.filter(t => t.status !== 'resolved').length +
     (detail?.pins.filter(p => p.status !== 'resolved').length ?? 0);
@@ -2506,9 +2833,6 @@ export function ForgeStudioApp({
     0;
   const activeProfileName =
     gateway?.profiles.find(p => p.active)?.name ?? 'Gateway';
-  const coordinatorAgent =
-    gateway?.agents.find(a => a.roleKey === 'coordinator') ??
-    gateway?.agents[0];
   const language: StudioLang = preferences.language;
 
   const allSwarmThreads = swarmSnapshot?.threads ?? [];
@@ -2712,7 +3036,33 @@ export function ForgeStudioApp({
     {added: 0, removed: 0},
   );
 
+  const fileScopeKey=(activeSessionId??'')+':'+(sidebarThread?focusedLiveThreadId??'':'');
+  const [fileNavigation,setFileNavigation]=useState<{scope:string; request:WorkspaceFileRequest}>();
+  useEffect(()=>{
+    const navigate=(event:Event)=>{
+      if (!(event instanceof CustomEvent)) return;
+      const request:WorkspaceFileRequest=event.detail;
+      if (!request?.sessionId || !request.path || (request.sessionId!==activeSessionId && request.sessionId!==focusedLiveThread?.sessionId && request.sessionId!==focusedLiveThread?.sourceSessionId)) return;
+      event.preventDefault();
+      setFileNavigation({scope:fileScopeKey,request});
+      setActiveNav('chat');setActiveTab('doc');setInspectorOpen(true);
+    };
+    window.addEventListener(workspaceFileEvent,navigate);
+    return ()=>window.removeEventListener(workspaceFileEvent,navigate);
+  },[activeSessionId,focusedLiveThread?.sessionId,focusedLiveThread?.sourceSessionId,fileScopeKey]);
+  const fileRequest=fileNavigation?.scope===fileScopeKey?fileNavigation.request:undefined;
   const inspectorVisible = activeNav === 'chat' && inspectorOpen;
+  const effectiveRailMode =
+    !sidebarCollapsed &&
+    !railManualExpanded &&
+    inspectorVisible &&
+    (activeTab === 'dag' || activeTab === 'doc' || activeTab === 'board');
+
+  const desktopPlatform =
+    window.harnessless?.platform ??
+    (typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+      ? 'darwin'
+      : 'win32');
 
   return (
     <div
@@ -2720,16 +3070,27 @@ export function ForgeStudioApp({
       id="shell"
       data-suite-session={activeSessionId ?? undefined}
       data-view={activeNav === 'chat' ? 'chat' : 'projects'}
-      data-sidebar={sidebarCollapsed ? 'collapsed' : 'expanded'}
+      data-sidebar={
+        sidebarCollapsed ? 'collapsed' : effectiveRailMode ? 'rail' : 'expanded'
+      }
       data-inspector={inspectorVisible ? 'open' : 'closed'}
+      data-pane-dock={paneDock}
+      data-pane-fill={inspectorVisible && paneFill ? 'true' : undefined}
       data-pane-dragging={isDraggingSplitter ? 'true' : undefined}
       data-theme={theme}
+      data-platform={desktopPlatform}
       data-testid="sdlc-studio-v4-root"
     >
       <TitleBar
         quickChatHost={setTitleQuickHost}
-        sidebarCollapsed={sidebarCollapsed}
-        onToggleSidebar={() => setSidebarCollapsed(prev => !prev)}
+        sidebarCollapsed={sidebarCollapsed || effectiveRailMode}
+        onToggleSidebar={() => {
+          if (effectiveRailMode) {
+            setRailManualExpanded(true);
+            return;
+          }
+          setSidebarCollapsed(prev => !prev);
+        }}
         onOpenSearch={() => setSearchOpen(prev => !prev)}
         canGoBack={navCursor > 0}
         canGoForward={navCursor < navHistory.length - 1}
@@ -2747,7 +3108,7 @@ export function ForgeStudioApp({
         language={language}
         onOpenSettings={() => openSettings('general')}
         onSwitchToLegacy={onSwitchToLegacy}
-        hasNativeOverlay={Boolean(window.forgeops?.hasNativeTitlebarOverlay)}
+        hasNativeOverlay={Boolean(window.harnessless?.hasNativeTitlebarOverlay)}
         openTabs={openTabs}
         activeCenterTabId={activeNav === 'chat' ? activeCenterTabId : null}
         detectedClis={detectedClis}
@@ -2756,6 +3117,19 @@ export function ForgeStudioApp({
         onLaunchCliTerminal={(cliId, opts) => {
           void handleLaunchCliTerminal(cliId, opts);
         }}
+        onOpenInspectorTab={tab => {
+          if (tab === 'thread') {
+            setFocusedLiveThreadId(null);
+          }
+          openInspectorTab(tab);
+        }}
+        loopsActive={activeNav === 'workflows'}
+        onOpenLoops={() => {
+          setLoopsResetKey(k => k + 1);
+          handleSelectNav('workflows');
+        }}
+        activeInspectorTab={activeTab}
+        liveThreadsCount={liveThreads.length}
       />
 
       <StudioSidebar
@@ -2766,6 +3140,9 @@ export function ForgeStudioApp({
         onSelectNav={nav => {
           if (nav === 'chat' && activeSessionId) {
             setActiveCenterTabId(`sess-${activeSessionId}`);
+          }
+          if (nav === 'workflows') {
+            setLoopsResetKey(k => k + 1);
           }
           handleSelectNav(nav);
         }}
@@ -2785,6 +3162,18 @@ export function ForgeStudioApp({
             setActiveCenterTabId(`sess-${activeSessionId}`);
           }
           openInspectorTab('thread', {threadId: rootPostId});
+          setSidebarThread(true);
+          setInspectorOpen(false);
+        }}
+        liveThreads={liveThreads}
+        activeLiveThreadId={focusedLiveThreadId}
+        onOpenLiveThread={thread => {
+          if (selectedSession.current !== thread.sessionId)
+            setActiveSessionId(thread.sessionId);
+          setActiveCenterTabId(`sess-${thread.sessionId}`);
+          handleOpenLiveThread(thread);
+          setSidebarThread(true);
+          setInspectorOpen(false);
         }}
         detectedClis={detectedClis}
         onLaunchCliTerminal={(cliId, opts) => {
@@ -2824,6 +3213,13 @@ export function ForgeStudioApp({
         busy={busy}
         superagentOverview={superagentOverview}
         onOpenSearch={() => setSearchOpen(true)}
+        onOpenProjectDocs={() => {
+          setActiveNav('chat');
+          setRailManualExpanded(false);
+          openInspectorTab('doc');
+        }}
+        railMode={effectiveRailMode}
+        onToggleRail={() => setRailManualExpanded(prev => !prev)}
         onLoadDemo={handleDemoRun}
       />
 
@@ -2835,18 +3231,6 @@ export function ForgeStudioApp({
         }
         setQuickChatHost={setPageQuickHost}
       >
-        {activeNav === 'chat' &&
-        detail &&
-        detail.session.id !== BOT_INBOX_SESSION_ID &&
-        activeSessionId !== focusedDecision?.sessionId ? (
-          <FormalDecisionCreate
-            key={detail.session.id}
-            sessionId={detail.session.id}
-            posts={detail.posts ?? []}
-            language={language}
-            onChange={loadBootstrap}
-          />
-        ) : null}
         {activeNav === 'chat' && activeSessionId ? (
           focusedDecision?.sessionId === activeSessionId ? (
             <FormalDecisionAnswer
@@ -2897,11 +3281,11 @@ export function ForgeStudioApp({
               <div className="delivery-chat-heading">
                 <div className="delivery-chat-title">
                   <span className="delivery-chat-avatar" aria-hidden="true">
-                    总
+                    <StarburstMark size={18} prismatic />
                   </span>
                   <div>
                     <strong>交付对话</strong>
-                    <span>真实运行归档 · 工程总管</span>
+                    <span>真实运行归档 · Harnessless Bot</span>
                   </div>
                 </div>
                 <button type="button" onClick={() => setInspectorOpen(false)}>
@@ -2910,6 +3294,74 @@ export function ForgeStudioApp({
               </div>
               <div id="delivery-conversation" />
             </section>
+          ) : activeNav === 'chat' &&
+            sidebarThread &&
+            (activeThreadRootId || focusedLiveThreadId) ? (
+            <ThreadDrawerTab
+              unreadQueue={detail?.unreadQueue}
+              key={focusedLiveThreadId ?? activeThreadRootId}
+              draftBuffer={chatDrafts.forChannel(
+                activeSessionId,
+                `thread:${focusedLiveThreadId ?? activeThreadRootId}`,
+              )}
+              rootPost={
+                detail?.posts?.find(post => post.id === activeThreadRootId) ??
+                null
+              }
+              replies={
+                detail?.posts?.filter(
+                  post =>
+                    post.parentPostId === activeThreadRootId &&
+                    activeThreadRootId !== null,
+                ) ?? []
+              }
+              focusedLiveThread={focusedLiveThread}
+              focusedThreadEvents={focusedThreadEvents}
+              chiefLiveState={chiefLiveState}
+              onSteerLiveThread={handleSteerLiveThread} detectedClis={detectedClis} gateway={gateway} kernels={kernels}
+              agents={gateway?.agents ?? []}
+              theme={theme}
+              language={language}
+              busy={busy}
+              onReplyThread={handleReplyThread}
+              onThreadHistory={handleThreadHistory}
+              onOpenTab={openInspectorTab}
+              onReact={handleReactPost}
+              onToggleResolve={handleToggleResolveThread}
+              breadcrumbContext={{
+                projectName:
+                  detail?.session.workspacePath
+                    ?.trim()
+                    .replace(/[\\/]+$/, '')
+                    .split(/[\\/]/)
+                    .pop() ||
+                  focusedLiveThread?.repoLabel ||
+                  null,
+                parentTitle:
+                  detail?.session.title ||
+                  t(language, 'Bot 编排任务', 'Bot orchestration'),
+                inspectorOpen: inspectorVisible,
+                activeTab,
+                onBackToParent: () => {
+                  setSidebarThread(false);
+                  setFocusedLiveThreadId(null);
+                  setActiveThreadRootId(null);
+                },
+                onToggleFlow: () => {
+                  setRailManualExpanded(false);
+                  toggleInspectorTab('dag');
+                },
+                onToggleDocs: () => {
+                  setRailManualExpanded(false);
+                  toggleInspectorTab('doc');
+                },
+                onOpenTerminal: () => {
+                  void handleLaunchCliTerminal('shell', {
+                    title: focusedLiveThread?.title ?? 'Terminal',
+                  });
+                },
+              }}
+            />
           ) : activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
             'chat' ? (
             <MasterChatPane
@@ -2918,6 +3370,7 @@ export function ForgeStudioApp({
               specRevision={detail?.specIR.revision ?? 0}
               messages={detail?.messages ?? []}
               posts={detail?.posts ?? []}
+              delegationSpans={detail?.delegationSpans}
               channels={detail?.channels ?? []}
               agents={gateway?.agents ?? []}
               collabDoc={detail?.collabDoc}
@@ -2932,12 +3385,19 @@ export function ForgeStudioApp({
               pendingCommandApprovals={pendingCommandApprovals}
               onResolveCommandApproval={handleResolveCommandApproval}
               swarmSnapshot={swarmSnapshot}
+              chiefLiveState={chiefLiveState}
+              chiefToolEvents={chiefToolEvents}
+              liveThreads={liveThreads}
+              onOpenLiveThread={handleOpenLiveThread}
+              onOpenTerminal={() => {
+                void handleLaunchCliTerminal('shell', {
+                  title: detail?.session.title ?? 'Terminal',
+                });
+              }}
               onLaunchThreadTerminal={handleLaunchThreadTerminal}
               onResumeSwarmThread={handleResumeSwarmThread}
               onDispatchSwarmThread={handleDispatchSwarmThread}
               sessionCount={sessions.length}
-              taskCount={tasks.length}
-              completedTaskCount={completedTasks}
               pendingApprovalsCount={pendingApprovalsCount}
               inspectorOpen={inspectorOpen}
               activeTab={activeTab}
@@ -2955,10 +3415,6 @@ export function ForgeStudioApp({
               onOpenFolderPrompt={handleOpenFolderPrompt}
               onSelectWorkspaceFolder={handleOnboardFolder}
               onClearWorkspaceFolder={handleNewSession}
-              onSelectCoordinatorModel={async patch => {
-                if (!coordinatorAgent) return;
-                await handleUpdateAgentBinding(coordinatorAgent.id, patch);
-              }}
               onSelectChannel={handleSelectChannel}
               onToggleTab={toggleInspectorTab}
               onOpenTab={openInspectorTab}
@@ -2974,14 +3430,21 @@ export function ForgeStudioApp({
               onSaveMockupHtml={handleSaveMockupHtml}
               onSubmitGrilling={handleSubmitGrilling}
               onRerunQuantize={handleRunQuantize}
-              onToggleExecutionMode={handleToggleExecutionMode}
-              onDrainUnreadQueue={() => handleDrainUnread()}
               onApplyQueuedComments={handleApplyQueuedComments}
               onToggleCommentQueue={(blockId, commentId) =>
                 handleUpdateDocComment(blockId, commentId, 'toggle_queue')
               }
               twinGraph={twinGraph}
               superagentOverview={superagentOverview}
+              inlineInboxItems={inlineInboxItems}
+              onResolveSuperagent={(item, optId) =>
+                handleResolveAttention(
+                  item,
+                  optId === 'reject' ? 'reject' : 'approve',
+                )
+              }
+              onOpenFormalDecision={handleOpenFormalDecision}
+              onResolveInboxItem={handleResolveInboxItemInChat}
               onOpenTwinPage={() => handleSelectNav('twin')}
               onOpenAttentionPage={() => handleSelectNav('attention')}
               onAdvanceTwin={handleAdvanceTwin}
@@ -3021,6 +3484,7 @@ export function ForgeStudioApp({
               language={language}
               theme={theme}
               onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
+              onOpenModelSettings={() => openSettings('models')}
               onTwin={sid => {
                 setActiveSessionId(sid);
                 void loadSessionDetail(sid);
@@ -3077,6 +3541,9 @@ export function ForgeStudioApp({
               }
               onQuickChatRecordChange={quickSelection.attention}
               superagentItems={superagentOverview?.needsYou ?? []}
+              liveThreads={liveThreads}
+              sessions={sessions}
+              onInboxItemsChange={setInlineInboxItems}
               language={language}
               theme={theme}
               busy={busy}
@@ -3112,6 +3579,29 @@ export function ForgeStudioApp({
               onOpenPage={page => handleSelectNav(page)}
               onBackToChat={() => setActiveNav('chat')}
             />
+          ) : activeNav === 'matrix' ? (
+            <ThreadMatrixView
+              language={language}
+              theme={theme}
+              swarmThreads={swarmSnapshot?.threads ?? []}
+              sessions={sessions}
+              activeSessionId={activeSessionId}
+              onSelectSession={sid => {
+                setActiveNav('chat');
+                setActiveCenterTabId(`sess-${sid}`);
+                void handleSelectSession(sid);
+              }}
+              onOpenSwarmThread={tid => {
+                const match = (swarmSnapshot?.threads ?? []).find(
+                  th => th.threadId === tid,
+                );
+                setActiveNav('chat');
+                openInspectorTab('thread', {
+                  threadId: match?.rootPostId ?? tid,
+                });
+              }}
+              onBackToChat={() => setActiveNav('chat')}
+            />
           ) : activeNav === 'meetings' ? (
             <EngineeringMeetingsView
               onQuickChatRecordChange={quickSelection.meetings}
@@ -3134,6 +3624,14 @@ export function ForgeStudioApp({
               taskId={
                 suiteRecord?.page === 'tasks' ? suiteRecord.id : undefined
               }
+              liveThreads={liveThreads}
+              onOpenInbox={() => setActiveNav('attention')}
+              onOpenTaskFlow={sid => {
+                setActiveSessionId(sid);
+                void loadSessionDetail(sid);
+                setActiveNav('chat');
+                openInspectorTab('dag');
+              }}
               onOpenMeeting={id => openSuiteRecord('meetings', id)}
               onBackToChat={() => setActiveNav('chat')}
             />
@@ -3177,6 +3675,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'workflows' ? (
             <EngineeringWorkflowsView
+              resetKey={loopsResetKey}
               language={language}
               theme={theme}
               onBackToChat={() => setActiveNav('chat')}
@@ -3308,34 +3807,6 @@ export function ForgeStudioApp({
         </Suspense>
       </WorkspaceMain>
 
-      <QuickChatDrawer
-        triggerHost={pageQuickHost ?? titleQuickHost}
-        scope={
-          isQuickChatPage(activeNav)
-            ? {page: activeNav, recordId: quickRecords[activeNav]?.id}
-            : null
-        }
-        sourceTitle={
-          isQuickChatPage(activeNav)
-            ? (quickRecords[activeNav]?.title ??
-              quickChatPageLabel(activeNav, language))
-            : ''
-        }
-        language={language}
-        onAsk={async (scope, content, requestId) => {
-          const reply = await v4Api.askQuickChat(
-            scope,
-            content,
-            requestId,
-            activeSessionId,
-          );
-          if (selectedSession.current === BOT_INBOX_SESSION_ID)
-            void loadSessionDetail(BOT_INBOX_SESSION_ID);
-          return reply;
-        }}
-        onOpenBot={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
-      />
-
       <ThemesModal
         open={themesOpen}
         prefs={themePrefs}
@@ -3354,11 +3825,48 @@ export function ForgeStudioApp({
       {inspectorVisible ? (
         <Suspense fallback={null}>
           <RightWorkspacePane
+            fileRequest={fileRequest}
+            fileSessionId={fileRequest?.sessionId ?? (sidebarThread?focusedLiveThread?.sessionId:undefined) ?? activeSessionId ?? undefined}
+            fileThreadId={fileRequest ? fileRequest.threadId : (sidebarThread?focusedLiveThread?.threadId:undefined)}
             isOpen={inspectorVisible}
             widthPx={rightWidthPx}
             isDragging={isDraggingSplitter}
+            paneDock={paneDock}
+            paneFill={paneFill}
+            onPaneDockChange={next => {
+              setPaneDock(next);
+              setPaneFill(false);
+            }}
+            onPaneFillChange={next => setPaneFill(next)}
+            onPaneSplit={() => {
+              setPaneFill(false);
+              if (paneDock === 'top' || paneDock === 'bottom') {
+                setPaneDock('right');
+              }
+              const avail = Math.max(
+                640,
+                window.innerWidth - (sidebarCollapsed ? 16 : 244),
+              );
+              setRightWidthPx(Math.round(avail / 2));
+            }}
+            onOpenNewWindow={() => {
+              const url = new URL(window.location.href);
+              if (activeSessionId) {
+                url.searchParams.set('session', activeSessionId);
+              }
+              if (focusedLiveThreadId) {
+                url.searchParams.set('thread', focusedLiveThreadId);
+              }
+              url.searchParams.set('tab', activeTab);
+              url.searchParams.set('popout', '1');
+              window.open(url.toString(), '_blank', 'width=980,height=780');
+            }}
             onStartResize={handleSplitterMouseDown}
-            onClose={() => setInspectorOpen(false)}
+            onClose={() => {
+              setPaneFill(false);
+              setInspectorOpen(false);
+              setRailManualExpanded(false);
+            }}
             activeTab={activeTab}
             activeChannel={activeChannel}
             activeProfileMemberId={activeProfileMemberId}
@@ -3369,7 +3877,18 @@ export function ForgeStudioApp({
             onOpenSettings={() => openSettings('models')}
             detail={detail}
             agents={gateway?.agents ?? []}
+            chatDrafts={chatDrafts}
             activeThreadRootId={activeThreadRootId}
+            liveThreads={liveThreads}
+            focusedLiveThread={focusedLiveThread}
+            focusedThreadEvents={focusedThreadEvents}
+            chiefLiveState={chiefLiveState}
+            onSelectLiveThread={handleOpenLiveThread}
+            onClearFocusedLiveThread={() => {
+              setFocusedLiveThreadId(null);
+              setActiveThreadRootId(null);
+            }}
+            onSteerLiveThread={handleSteerLiveThread} detectedClis={detectedClis} gateway={gateway}
             focusedDocBlockId={focusedDocBlockId}
             kernels={kernels}
             roleRouting={roleRouting}
@@ -3386,6 +3905,7 @@ export function ForgeStudioApp({
             onRunNestedCouncil={handleRunNestedCouncil}
             onCompilePrdToSpec={handleCompilePrdToSpec}
             onReplyThread={handleReplyThread}
+              onThreadHistory={handleThreadHistory}
             onToggleResolveThread={handleToggleResolveThread}
             onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
             onReactPost={handleReactPost}
@@ -3406,6 +3926,9 @@ export function ForgeStudioApp({
             onProbeKernels={handleProbeKernels}
             onUpdateRouting={handleUpdateRouting}
             onPostCollab={handlePostCollab}
+            twinGraph={twinGraph}
+            onRollbackTwin={handleRollbackTwin}
+            onOpenFullTwinGraph={() => handleSelectNav('twin')}
           />
         </Suspense>
       ) : null}
@@ -3769,7 +4292,7 @@ export function ForgeStudioApp({
                       ? language === 'en'
                         ? 'Multi-Agent Workflow Guide'
                         : '多人多智能体协同指引'
-                      : 'SDLC-Studio · ForgeOps v5'}
+                      : 'SDLC-Studio · harnessless v5'}
               </strong>
               <button
                 type="button"
@@ -3919,7 +4442,7 @@ export function ForgeStudioApp({
                 }}
               >
                 <p style={{margin: '0 0 6px'}}>
-                  SDLC-Studio · ForgeOps Enterprise Multi-Agent Collaborative
+                  SDLC-Studio · harnessless Enterprise Multi-Agent Collaborative
                   IDE
                 </p>
                 <p style={{margin: 0, color: 'var(--mp-text-muted)'}}>

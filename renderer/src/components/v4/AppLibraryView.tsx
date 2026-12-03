@@ -95,38 +95,61 @@ export function AppLibraryView({
   return (
     <section className="suite-page" data-testid="app-library-view">
       <header className="suite-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+        <div className="ws-page-title-group">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="ws-back-icon-btn"
+            title={t(language, '返回主对话', 'Back to Master Agent')}
             onClick={onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
+            <CdsIcon name="CommandLinePrompt" size="small" />
           </button>
-          <strong style={{fontSize: 15}}>
-            {t(
-              language,
-              '应用与 MCP 集成市场 App Library',
-              'App Library & Local CLIs',
-            )}
-          </strong>
+          <h1>{t(language, '应用与 MCP 市场', 'App Library')}</h1>
         </div>
 
-        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+        <div className="suite-quick-actions">
           <QuickChatToolbarSlot />
-          <input
-            type="search"
-            className="suite-input"
-            placeholder={t(
-              language,
-              '搜索 GitHub、Linear、MCP、CLI…',
-              'Search apps, MCPs, CLIs…',
-            )}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            style={{width: 220}}
-          />
+        </div>
+      </header>
+
+      <div className="suite-subbar">
+        <div className="ws-subbar-tabs">
+          <button
+            type="button"
+            className={`suite-tab-btn ${category === 'all' ? 'is-active' : ''}`}
+            onClick={() => setCategory('all')}
+          >
+            <span>{t(language, '全部应用', 'All apps')}</span>
+            <span className="ws-tab-count">
+              {apps.length + detectedClis.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`suite-tab-btn ${category === 'cli' ? 'is-active' : ''}`}
+            onClick={() => setCategory('cli')}
+          >
+            <span>{t(language, '本机 CLI', 'Local CLIs')}</span>
+            <span className="ws-tab-count">
+              {detectedClis.filter(c => c.available).length}
+            </span>
+          </button>
+          <span className="ws-subbar-stat">
+            {t(language, '已连接', 'Connected')}{' '}
+            {apps.filter(a => a.connected).length}
+          </span>
+        </div>
+
+        <div className="ws-subbar-right">
+          <label className="wb-search ws-subbar-search">
+            <CdsIcon name="Search" size="xs" />
+            <input
+              type="search"
+              placeholder={t(language, '搜索应用或 CLI…', 'Search apps…')}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+            />
+          </label>
           <button
             type="button"
             className="cds-btn is-sm"
@@ -134,127 +157,63 @@ export function AppLibraryView({
               onLaunchCliTerminal('shell', {title: 'Workspace Shell'})
             }
           >
-            {t(language, '打开原生终端', 'Open Shell')}
+            {t(language, '原生终端', 'Open Shell')}
           </button>
           <button
             type="button"
             className="cds-btn is-sm"
             onClick={() => onOpenSettings('connectors')}
           >
-            {t(language, '高级连接设置', 'Connector Settings')}
+            {t(language, '连接设置', 'Settings')}
           </button>
         </div>
-      </header>
+      </div>
 
-      <div className="suite-subbar">
-        <div style={{display: 'flex', gap: 4, flexWrap: 'wrap'}}>
+      <div className="suite-body ws-apps-body">
+        <div className="ws-pill-filter-row">
           {CATEGORIES.map(c => (
             <button
               key={c.id}
               type="button"
-              className={`suite-tab-btn ${category === c.id ? 'is-active' : ''}`}
+              className={`ws-pill-chip ${category === c.id ? 'is-active' : ''}`}
               onClick={() => setCategory(c.id)}
             >
               {language === 'zh-CN' ? c.zh : c.en}
             </button>
           ))}
         </div>
-        <span style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
-          {apps.filter(a => a.connected).length}{' '}
-          {t(language, '个已连接', 'connected')} ·{' '}
-          {detectedClis.filter(c => c.available).length}{' '}
-          {t(language, '个本机 CLI 就绪', 'local CLIs detected')}
-        </span>
-      </div>
 
-      <div
-        className="suite-body"
-        style={{display: 'flex', flexDirection: 'column', gap: 20}}
-      >
-        {/* Detected Native Local CLIs (Zero-config ConPTY launch) */}
         {category === 'all' || category === 'cli' ? (
           <div>
-            <div style={{fontSize: 12.5, fontWeight: 600, marginBottom: 10}}>
-              {t(
-                language,
-                '本机已发现模型 CLI（点击直接拉起原生 ConPTY 终端）',
-                'Detected Local Model CLIs (1-Click ConPTY Launch)',
-              )}
+            <div className="ws-section-kicker">
+              {t(language, '本机模型 CLI', 'Local Model CLIs')}
             </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))',
-                gap: 12,
-              }}
-            >
+            <div className="ws-apps-grid">
               {detectedClis.map(cli => (
-                <div
-                  key={cli.id}
-                  className="suite-card"
-                  style={{
-                    padding: 14,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 9,
-                  }}
-                >
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <div
-                      style={{display: 'flex', alignItems: 'center', gap: 8}}
-                    >
-                      <AgentBrandIcon
-                        kernelId={normalizeVendorBrand(cli.id)}
-                        theme={theme}
-                        size={20}
-                      />
-                      <div>
-                        <div style={{fontSize: 13, fontWeight: 600}}>
-                          {cli.label}
-                        </div>
-                        <div
-                          style={{
-                            fontSize: 10.5,
-                            fontFamily: 'var(--mp-font-mono)',
-                            color: 'var(--cds-ink-muted)',
-                          }}
-                        >
-                          {cli.defaultModel || cli.command}
-                        </div>
-                      </div>
+                <div key={cli.id} className="ws-app-card">
+                  <div className="ws-app-card-top">
+                    <div className="ws-app-card-ident">
+                      <span className="ws-app-icon-box">
+                        <AgentBrandIcon
+                          kernelId={normalizeVendorBrand(cli.id)}
+                          theme={theme}
+                          size={19}
+                        />
+                      </span>
+                      <strong className="ws-app-name">{cli.label}</strong>
+                      <span
+                        className={`suite-pill ${cli.available && cli.authReady ? 'is-ok' : cli.available ? 'is-warn' : ''}`}
+                      >
+                        {cli.available && cli.authReady
+                          ? t(language, '已就绪', 'Ready')
+                          : cli.available
+                            ? t(language, '已安装', 'Installed')
+                            : t(language, '未安装', 'Missing')}
+                      </span>
                     </div>
-                    <span
-                      className={`suite-pill ${cli.available && cli.authReady ? 'is-ok' : cli.available ? 'is-warn' : ''}`}
-                    >
-                      {cli.available && cli.authReady
-                        ? t(language, '已就绪', 'Ready')
-                        : cli.available
-                          ? t(language, '已安装', 'Installed')
-                          : t(language, '未安装', 'Missing')}
-                    </span>
-                  </div>
-                  <div
-                    style={{fontSize: 11.5, color: 'var(--cds-ink-secondary)'}}
-                  >
-                    {cli.authNote || cli.resolvedPath || cli.command}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'flex-end',
-                      marginTop: 'auto',
-                    }}
-                  >
                     <button
                       type="button"
-                      className={`cds-btn is-sm ${cli.available ? 'is-primary' : ''}`}
+                      className={`ws-app-action-btn ${cli.available ? 'is-connected' : ''}`}
                       disabled={!cli.available}
                       onClick={() =>
                         onLaunchCliTerminal(cli.id, {
@@ -263,8 +222,14 @@ export function AppLibraryView({
                         })
                       }
                     >
-                      {t(language, '打开 ConPTY 终端', 'Launch Terminal')}
+                      {t(language, '终端', 'Launch')}
                     </button>
+                  </div>
+                  <div className="ws-app-card-sub">
+                    {cli.defaultModel || cli.command}
+                  </div>
+                  <div className="ws-app-card-desc">
+                    {cli.authNote || cli.resolvedPath || cli.command}
                   </div>
                 </div>
               ))}
@@ -272,129 +237,47 @@ export function AppLibraryView({
           </div>
         ) : null}
 
-        {/* Accordee-style App & MCP Marketplace Cards */}
         <div>
-          <div style={{fontSize: 12.5, fontWeight: 600, marginBottom: 10}}>
-            {t(
-              language,
-              '研发工具与 MCP 连接器',
-              'Engineering Integrations & MCP Servers',
-            )}
+          <div className="ws-section-kicker">
+            {t(language, '研发工具与 MCP 连接器', 'Integrations & MCP')}
           </div>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))',
-              gap: 12,
-            }}
-          >
+          <div className="ws-apps-grid">
             {filteredApps.map(app => (
-              <div
-                key={app.id}
-                className="suite-card"
-                style={{
-                  padding: 15,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{display: 'flex', alignItems: 'center', gap: 9}}>
-                    <span
-                      style={{
-                        width: 32,
-                        height: 32,
-                        borderRadius: 9,
-                        border: '1px solid var(--cds-hairline)',
-                        background: 'var(--cds-surface-0)',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
+              <div key={app.id} className="ws-app-card">
+                <div className="ws-app-card-top">
+                  <div className="ws-app-card-ident">
+                    <span className="ws-app-icon-box">
                       {APP_BRAND_SET.has(app.iconKey) ? (
                         <AppBrandIcon
                           app={app.iconKey as AppBrandId}
                           theme={theme}
-                          size={18}
+                          size={19}
                         />
                       ) : (
                         <AgentBrandIcon
                           kernelId={normalizeVendorBrand(app.iconKey)}
                           theme={theme}
-                          size={18}
+                          size={19}
                         />
                       )}
                     </span>
-                    <div>
-                      <div style={{fontSize: 13.2, fontWeight: 600}}>
-                        {app.name}
-                      </div>
-                      <div
-                        style={{fontSize: 10.5, color: 'var(--cds-ink-muted)'}}
-                      >
-                        {app.category.toUpperCase()}
-                      </div>
-                    </div>
+                    <strong className="ws-app-name">{app.name}</strong>
+                    {app.essential ? (
+                      <span className="suite-pill">Essential</span>
+                    ) : null}
                   </div>
-                  {app.essential ? (
-                    <span className="suite-pill">Essential</span>
-                  ) : null}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--cds-ink-secondary)',
-                    lineHeight: 1.5,
-                  }}
-                >
-                  {app.description}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: 11,
-                    color: 'var(--cds-ink-muted)',
-                    fontFamily: 'var(--mp-font-mono)',
-                  }}
-                >
-                  {app.configSummary}
-                </div>
-
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    marginTop: 'auto',
-                    paddingTop: 8,
-                    borderTop: '1px solid var(--cds-hairline)',
-                  }}
-                >
-                  <span
-                    className={`suite-pill ${app.connected ? 'is-ok' : ''}`}
-                  >
-                    {app.statusText}
-                  </span>
                   <button
                     type="button"
-                    className={`cds-btn is-sm ${app.connected ? '' : 'is-primary'}`}
+                    className={`ws-app-action-btn ${app.connected ? 'is-connected' : ''}`}
                     onClick={() => void handleToggleApp(app)}
                   >
                     {app.connected
-                      ? t(language, '断开连接', 'Disconnect')
-                      : t(language, '立即连接', 'Connect')}
+                      ? t(language, '✓ 已连接', '✓ Connected')
+                      : t(language, '连接', 'Connect')}
                   </button>
                 </div>
+                <div className="ws-app-card-sub">{app.configSummary}</div>
+                <div className="ws-app-card-desc">{app.description}</div>
               </div>
             ))}
           </div>

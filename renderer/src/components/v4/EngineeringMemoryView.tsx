@@ -95,60 +95,31 @@ export function EngineeringMemoryView({
     await loadMemories();
   };
 
+  const pinnedMemories = memories.filter(m => m.pinned);
+  const recentMemories = memories.filter(m => !m.pinned);
+
   return (
     <section className="suite-page" data-testid="engineering-memory-view">
       <header className="suite-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+        <div className="ws-page-title-group">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="ws-back-icon-btn"
+            title={t(language, '返回主对话', 'Back to Master Agent')}
             onClick={onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
+            <CdsIcon name="Scroll" size="small" />
           </button>
-          <strong style={{fontSize: 15}}>
-            {t(
-              language,
-              '模型厂商工程记忆库 Memory',
-              'Vendor-Agent Engineering Memory',
-            )}
-          </strong>
+          <h1>{t(language, '厂商记忆库', 'Memory')}</h1>
         </div>
 
-        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+        <div className="suite-quick-actions">
           <QuickChatToolbarSlot />
-          <input
-            type="search"
-            className="suite-input"
-            placeholder={t(
-              language,
-              '检索规则、架构决策或复盘记忆…',
-              'Search engineering memories…',
-            )}
-            value={query}
-            onChange={e => setQuery(e.target.value)}
-            style={{width: 220}}
-          />
-          <button
-            type="button"
-            className="cds-btn is-sm"
-            onClick={() => void handlePrune()}
-          >
-            {t(language, '清理未固定记忆', 'Prune Unpinned')}
-          </button>
-          <button
-            type="button"
-            className="cds-btn is-sm is-primary"
-            onClick={() => setShowCreate(v => !v)}
-          >
-            + {t(language, '记录新规则/记忆', 'Add Memory')}
-          </button>
         </div>
       </header>
 
       <div className="suite-subbar">
-        <div style={{display: 'flex', gap: 5, flexWrap: 'wrap'}}>
+        <div className="ws-subbar-tabs">
           {VENDORS.map(v => (
             <button
               key={v}
@@ -165,15 +136,41 @@ export function EngineeringMemoryView({
               ) : null}
               <span>
                 {v === 'all'
-                  ? t(language, '全部厂商', 'All Vendors')
+                  ? t(language, '全部', 'All')
                   : vendorDisplayName(normalizeVendorBrand(v))}
               </span>
+              {v === 'all' ? (
+                <span className="ws-tab-count">{memories.length}</span>
+              ) : null}
             </button>
           ))}
         </div>
-        <span style={{fontSize: 11.5, color: 'var(--cds-ink-muted)'}}>
-          {memories.length} {t(language, '条记忆', 'memories')}
-        </span>
+
+        <div className="ws-subbar-right">
+          <label className="wb-search ws-subbar-search">
+            <CdsIcon name="Search" size="xs" />
+            <input
+              type="search"
+              placeholder={t(language, '搜索记忆…', 'Search memories…')}
+              value={query}
+              onChange={e => setQuery(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={() => void handlePrune()}
+          >
+            {t(language, '清理', 'Prune')}
+          </button>
+          <button
+            type="button"
+            className="cds-btn is-sm is-primary"
+            onClick={() => setShowCreate(v => !v)}
+          >
+            + {t(language, '新增记忆', 'Add Memory')}
+          </button>
+        </div>
       </div>
 
       {showCreate ? (
@@ -240,100 +237,76 @@ export function EngineeringMemoryView({
         </div>
       ) : null}
 
-      <div className="suite-body">
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
-            gap: 14,
-          }}
-        >
-          {memories.map(m => (
-            <div
-              key={m.id}
-              className="suite-card"
-              style={{
-                padding: 15,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 9,
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <span
-                  style={{display: 'inline-flex', alignItems: 'center', gap: 7}}
-                >
-                  <AgentBrandIcon
-                    kernelId={normalizeVendorBrand(m.vendorBrand)}
-                    theme={theme}
-                    size={18}
-                  />
-                  <strong style={{fontSize: 12.5}}>{m.agentName}</strong>
-                </span>
-                <div style={{display: 'flex', gap: 5}}>
-                  <span className={`suite-pill ${m.pinned ? 'is-info' : ''}`}>
-                    {m.pinned ? '📌 Pinned' : m.kind}
-                  </span>
+      <div className="suite-body ws-memory-body">
+        {memories.length === 0 ? (
+          <div className="ws-sheet-empty">
+            {t(
+              language,
+              '当前筛选下没有记忆记录。',
+              'No memories match this filter.',
+            )}
+          </div>
+        ) : (
+          [
+            {
+              key: 'pinned',
+              label: t(language, '已固定规则', 'Pinned'),
+              items: pinnedMemories,
+            },
+            {
+              key: 'recent',
+              label: t(language, '近期沉淀', 'Recent'),
+              items: recentMemories,
+            },
+          ]
+            .filter(group => group.items.length > 0)
+            .map(group => (
+              <div key={group.key} className="ws-memory-group">
+                <div className="ws-memory-group-head">
+                  <span>{group.label}</span>
+                  <span>{group.items.length}</span>
+                </div>
+                <div className="ws-flat-group-card">
+                  {group.items.map(m => (
+                    <div key={m.id} className="ws-flat-group-row">
+                      <span className="ws-agent-circle-avatar is-sm">
+                        <AgentBrandIcon
+                          kernelId={normalizeVendorBrand(m.vendorBrand)}
+                          theme={theme}
+                          size={15}
+                        />
+                      </span>
+                      <div className="ws-memory-row-copy">
+                        <div className="ws-memory-row-title">{m.title}</div>
+                        <div className="ws-memory-row-summary">{m.summary}</div>
+                      </div>
+                      <div className="ws-memory-row-meta">
+                        <span className="suite-pill">
+                          {m.agentName} · {m.retentionDays}d
+                        </span>
+                        <button
+                          type="button"
+                          className="cds-btn is-sm"
+                          onClick={() => void handleTogglePin(m)}
+                        >
+                          {m.pinned
+                            ? t(language, '取消固定', 'Unpin')
+                            : t(language, '固定', 'Pin')}
+                        </button>
+                        <button
+                          type="button"
+                          className="cds-btn is-sm"
+                          onClick={() => void handleDelete(m.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-
-              <div style={{fontSize: 13.5, fontWeight: 600}}>{m.title}</div>
-              <div
-                style={{
-                  fontSize: 12.2,
-                  color: 'var(--cds-ink-secondary)',
-                  lineHeight: 1.55,
-                }}
-              >
-                {m.summary}
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginTop: 'auto',
-                  paddingTop: 6,
-                  borderTop: '1px solid var(--cds-hairline)',
-                }}
-              >
-                <span style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}>
-                  {t(
-                    language,
-                    `保留 ${m.retentionDays} 天`,
-                    `${m.retentionDays}d retention`,
-                  )}
-                </span>
-                <div style={{display: 'flex', gap: 6}}>
-                  <button
-                    type="button"
-                    className="cds-btn is-sm"
-                    onClick={() => void handleTogglePin(m)}
-                  >
-                    {m.pinned
-                      ? t(language, '取消固定', 'Unpin')
-                      : t(language, '固定规则', 'Pin Rule')}
-                  </button>
-                  <button
-                    type="button"
-                    className="cds-btn is-sm"
-                    onClick={() => void handleDelete(m.id)}
-                  >
-                    {t(language, '删除', 'Delete')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))
+        )}
       </div>
     </section>
   );

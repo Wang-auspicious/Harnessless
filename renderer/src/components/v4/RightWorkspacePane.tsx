@@ -1,6 +1,12 @@
+import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
+import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
+import type {ConversationRunOptions} from '../../../../src/shared/v4-types.ts';
+import type {DiscoveredLocalCli} from '../../../../src/engines/local-cli-discovery.ts';
+import type {ChatDrafts} from './chat-drafts.ts';
 import {
   lazy,
   Suspense,
+  useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
@@ -8,38 +14,61 @@ import {
 import type {
   AgentPersonaRecord,
   BoardSceneDoc,
+  ChiefTurnLiveState,
   CollabPostRecord,
   KernelId,
   NativeKernelCard,
   ShipReviewFinding,
   TaskMutation,
   TaskNodeRole,
+  UnifiedThreadEventItem,
+  UnifiedThreadProjection,
   V4SessionDetail,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
+import {
+  ClaudePaneArrangeMenu,
+  type PaneDockPosition,
+} from './ClaudeUiPrimitives.tsx';
 import {CodeDiffTab} from './CodeDiffTab.tsx';
-import {DagCheckpointTab} from './DagCheckpointTab.tsx';
+import type {TwinWorkflowGraph} from '../../../../src/shared/twin-checkpoint-types.ts';
 import {MediaPreviewTab} from './MediaPreviewTab.tsx';
 import {MemberProfileTab} from './MemberProfileTab.tsx';
 import {MountedKernelsTab} from './MountedKernelsTab.tsx';
 import {TasksPlanTab} from './TasksPlanTab.tsx';
-import {ThreadDrawerTab} from './ThreadDrawerTab.tsx';
+import {ThreadDrawerTab,type ThreadDrawerTabProps} from './ThreadDrawerTab.tsx';
 import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
-import {t, type StudioLang} from './studioLocale.ts';
+import {
+  localizeAgentName,
+  localizeThreadTitle,
+  t,
+  type StudioLang,
+} from './studioLocale.ts';
 
 const BoardSpecTab = lazy(() =>
   import('./BoardSpecTab.tsx').then(m => ({default: m.BoardSpecTab})),
 );
-const CollabDocPane = lazy(() =>
-  import('./CollabDocPane.tsx').then(m => ({default: m.CollabDocPane})),
-);
 const DeliveryHistoryPane = lazy(() => import('./DeliveryHistoryPane.tsx'));
-
+const ExecutionFlowCanvas = lazy(() =>
+  import('./ExecutionFlowCanvas.tsx').then(m => ({
+    default: m.ExecutionFlowCanvas,
+  })),
+);
 export interface RightWorkspacePaneProps {
+  readonly chatDrafts: ChatDrafts;
+  readonly fileSessionId?: string;
+  readonly fileThreadId?: string;
+  readonly fileRequest?: WorkspaceFileRequest;
   readonly isOpen: boolean;
   readonly widthPx: number;
   readonly isDragging: boolean;
+  readonly paneDock?: PaneDockPosition;
+  readonly paneFill?: boolean;
+  readonly onPaneDockChange?: (dock: PaneDockPosition) => void;
+  readonly onPaneFillChange?: (fill: boolean) => void;
+  readonly onPaneSplit?: () => void;
+  readonly onOpenNewWindow?: () => void;
   readonly onStartResize: (e: ReactMouseEvent<HTMLDivElement>) => void;
   readonly onClose: () => void;
   readonly activeTab: WorkspaceTabId;
@@ -60,6 +89,20 @@ export interface RightWorkspacePaneProps {
   readonly detail: V4SessionDetail | null;
   readonly agents: readonly AgentPersonaRecord[];
   readonly activeThreadRootId: string | null;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly focusedLiveThread?: UnifiedThreadProjection | null;
+  readonly chiefLiveState?: ChiefTurnLiveState | null;
+  readonly focusedThreadEvents?: readonly UnifiedThreadEventItem[];
+  readonly onSelectLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onClearFocusedLiveThread?: () => void;
+  readonly detectedClis?: readonly DiscoveredLocalCli[];
+  readonly gateway?: import('../../api/v4-types.ts').GatewaySnapshot | null;
+  readonly onSteerLiveThread?: (
+    threadId: string,
+    action: 'continue' | 'pause' | 'retry',
+    instruction?: string,
+    composerRun?: ConversationRunOptions,
+  ) => Promise<void>;
   readonly focusedDocBlockId: string | null;
   readonly kernels: readonly NativeKernelCard[];
   readonly roleRouting: Record<TaskNodeRole, KernelId>;
@@ -90,7 +133,12 @@ export interface RightWorkspacePaneProps {
   ) => Promise<void>;
   readonly onRunNestedCouncil?: (focusBlockId?: string) => Promise<void>;
   readonly onCompilePrdToSpec: () => Promise<void>;
-  readonly onReplyThread: (parentPostId: string, text: string) => Promise<void>;
+  readonly onThreadHistory?: ThreadDrawerTabProps['onThreadHistory'];
+  readonly onReplyThread: (
+    parentPostId: string,
+    text: string,
+    composerRun?: ConversationRunOptions,
+  ) => Promise<boolean>;
   readonly onToggleResolveThread: (
     postId: string,
     nextStatus: 'open' | 'resolved',
@@ -142,14 +190,24 @@ export interface RightWorkspacePaneProps {
     readonly audienceScope: string;
     readonly content: string;
   }) => Promise<void>;
+  readonly twinGraph?: TwinWorkflowGraph | null;
+  readonly onRollbackTwin?: (nodeId: string, reason: string) => Promise<void>;
+  readonly onOpenFullTwinGraph?: () => void;
 }
 
 const EMPTY_BOARD: BoardSceneDoc = {nodes: [], edges: [], revision: 0};
 
 export function RightWorkspacePane({
+  fileSessionId, fileThreadId, fileRequest,
   isOpen,
   widthPx,
   isDragging,
+  paneDock: controlledDock,
+  paneFill: controlledFill,
+  onPaneDockChange,
+  onPaneFillChange,
+  onPaneSplit,
+  onOpenNewWindow,
   onStartResize,
   onClose,
   activeTab,
@@ -163,6 +221,15 @@ export function RightWorkspacePane({
   detail,
   agents,
   activeThreadRootId,
+  liveThreads = [],
+  focusedLiveThread = null,
+  focusedThreadEvents = [],
+  chiefLiveState,
+  onSelectLiveThread,
+  onClearFocusedLiveThread,
+  onSteerLiveThread,
+  detectedClis,
+  gateway,
   focusedDocBlockId,
   kernels,
   roleRouting,
@@ -177,6 +244,8 @@ export function RightWorkspacePane({
   onRunNestedCouncil,
   onCompilePrdToSpec,
   onReplyThread,
+  onThreadHistory,
+  chatDrafts,
   onToggleResolveThread,
   onReactPost,
   onRecoverWorkspaceQuery,
@@ -197,14 +266,11 @@ export function RightWorkspacePane({
   onProbeKernels,
   onUpdateRouting,
   onPostCollab,
+  twinGraph = null,
+  onRollbackTwin,
+  onOpenFullTwinGraph,
 }: RightWorkspacePaneProps): ReactElement {
   const posts = detail?.posts ?? [];
-  const openDocCommentsCount =
-    detail?.collabDoc?.blocks.reduce(
-      (sum, blk) =>
-        sum + blk.comments.filter(c => (c.status ?? 'open') === 'open').length,
-      0,
-    ) ?? 0;
   const diffCount = detail?.diffs.length ?? 0;
   const pinCount =
     detail?.pins.filter(p => p.status !== 'resolved').length ?? 0;
@@ -212,15 +278,15 @@ export function RightWorkspacePane({
     detail?.activePlan?.tasks.find(t => t.role === 'coder')?.assignedKernel ??
     roleRouting.coder;
 
-  // Locate selected thread root or first post that has replies
+  // Locate explicitly selected thread root; when Background Tasks exist and no
+  // discussion post is explicitly targeted, keep rootPost null so the Claude
+  // Background tasks list (View A) displays cleanly.
   const topPosts = posts.filter(p => !p.parentPostId);
-  const rootPost: CollabPostRecord | null =
-    (activeThreadRootId
-      ? topPosts.find(p => p.id === activeThreadRootId)
-      : null) ??
-    topPosts.find(p => (p.replyCount ?? 0) > 0) ??
-    topPosts[topPosts.length - 1] ??
-    null;
+  const rootPost: CollabPostRecord | null = activeThreadRootId
+    ? (topPosts.find(p => p.id === activeThreadRootId) ?? null)
+    : liveThreads.length > 0
+      ? null
+      : (topPosts.find(p => (p.replyCount ?? 0) > 0) ?? null);
   const threadReplies = rootPost
     ? posts.filter(p => p.parentPostId === rootPost.id)
     : [];
@@ -238,8 +304,7 @@ export function RightWorkspacePane({
   }[] = [
     {
       id: 'doc',
-      label: t(language, '文档', 'Design Doc'),
-      badge: openDocCommentsCount || undefined,
+      label: t(language, '文件', 'Files'),
     },
     {
       id: 'board',
@@ -282,13 +347,54 @@ export function RightWorkspacePane({
       ? posts.find(p => p.authorId === activeProfileMemberId)
       : undefined;
 
+  const [localExpanded, setLocalExpanded] = useState(false);
+  const [localDock, setLocalDock] = useState<PaneDockPosition>('right');
+  const [hideFinishedTasks, setHideFinishedTasks] = useState(false);
+  const paneDock = controlledDock ?? localDock;
+  const paneExpanded = controlledFill ?? localExpanded;
+  const handleDockChange = (next: PaneDockPosition): void => {
+    setLocalDock(next);
+    setLocalExpanded(false);
+    onPaneDockChange?.(next);
+    onPaneFillChange?.(false);
+  };
+  const handleToggleExpand = (next: boolean): void => {
+    setLocalExpanded(next);
+    onPaneFillChange?.(next);
+    if (!next) {
+      onPaneSplit?.();
+    }
+  };
+
+  const focusedThreadTitle = focusedLiveThread
+    ? localizeThreadTitle(
+        focusedLiveThread.title,
+        language,
+        focusedLiveThread.botName
+          ? localizeAgentName(
+              {
+                id: focusedLiveThread.botId,
+                displayName: focusedLiveThread.botName,
+              },
+              language,
+            )
+          : undefined,
+      )
+    : null;
+
+  const isThreadPane = activeTab === 'thread';
+  const effectiveWidth = paneExpanded
+    ? Math.max(widthPx, Math.min(760, Math.round(window.innerWidth * 0.56)))
+    : widthPx;
+
   return (
     <aside
-      className="mp-inspector"
+      className={`mp-inspector ${paneExpanded ? 'is-expanded' : ''}`}
       id="workspace-inspector"
       hidden={!isOpen}
-      style={{'--mp-inspector-width': `${widthPx}px`} as CSSProperties}
+      style={{'--mp-inspector-width': `${effectiveWidth}px`} as CSSProperties}
       data-testid="v4-right-workspace"
+      data-dock={paneDock}
     >
       <div
         className="mp-inspector-resize-handle"
@@ -299,25 +405,42 @@ export function RightWorkspacePane({
         onMouseDown={onStartResize}
       />
 
-      <header className="mp-inspector-header">
-        {isContextualView ? (
+      {activeTab !== 'doc' && <header className="mp-inspector-header is-claude-pane-header">
+        {isThreadPane ? (
+          <div className="mp-pane-title-bar">
+            {focusedLiveThread && focusedThreadTitle ? (
+              <button
+                type="button"
+                className="mp-pane-back-btn"
+                data-testid="pane-thread-back"
+                title={t(
+                  language,
+                  '返回后台线程列表',
+                  'Back to background tasks',
+                )}
+                onClick={() => onClearFocusedLiveThread?.()}
+              >
+                <CdsIcon name="CaretLeft" size="xs" />
+                <span className="mp-pane-back-title">{focusedThreadTitle}</span>
+              </button>
+            ) : (
+              <span className="mp-pane-heading">
+                {t(language, '后台线程', 'Background tasks')}
+              </span>
+            )}
+          </div>
+        ) : isContextualView ? (
           <div className="sd-inspector-context-bar">
             <button
               type="button"
-              className="sd-btn"
-              style={{height: 24, padding: '0 8px', fontSize: 12}}
+              className="mp-pane-back-btn"
               onClick={() =>
                 onSelectTab(activeTab === 'verify' ? 'code' : 'doc')
               }
             >
-              <CdsIcon name="ArrowLeft" size="xs" />
-              <span>
-                {activeTab === 'verify'
-                  ? t(language, '返回变更', 'Back to changes')
-                  : t(language, '返回文档', 'Design Doc')}
-              </span>
+              <CdsIcon name="CaretLeft" size="xs" />
+              <span className="mp-pane-back-title">{contextualTitle}</span>
             </button>
-            <strong style={{fontSize: 13}}>{contextualTitle}</strong>
           </div>
         ) : (
           <div
@@ -357,54 +480,87 @@ export function RightWorkspacePane({
         )}
 
         <div className="mp-inspector-actions">
+          {isThreadPane && !focusedLiveThread ? (
+            <button
+              type="button"
+              className="mp-toolbar-button"
+              data-testid="pane-clear-finished"
+              aria-label={t(language, '清除已完成任务', 'Clear finished tasks')}
+              title={
+                hideFinishedTasks
+                  ? t(language, '显示已完成任务', 'Show finished tasks')
+                  : t(language, '清除已完成任务', 'Clear finished tasks')
+              }
+              onClick={() => setHideFinishedTasks(v => !v)}
+            >
+              <CdsIcon name="Trash" size="small" />
+            </button>
+          ) : null}
+
+          <ClaudePaneArrangeMenu
+            dock={paneDock}
+            expanded={paneExpanded}
+            language={language}
+            onDockChange={handleDockChange}
+            onToggleExpand={handleToggleExpand}
+            onOpenNewWindow={() => {
+              if (onOpenNewWindow) {
+                onOpenNewWindow();
+              } else {
+                window.open(window.location.href, '_blank');
+              }
+            }}
+          />
+
           <button
             type="button"
             className="mp-toolbar-button"
+            data-testid="pane-view-close"
             aria-label="Close workspace panel"
-            title={t(language, '关闭右侧面板', 'Close panel')}
+            title={t(language, '关闭面板', 'Close')}
             onClick={onClose}
           >
             <CdsIcon name="X" size="small" />
           </button>
         </div>
-      </header>
+      </header>}
 
       <section className="mp-inspector-panel">
         <Suspense fallback={null}>
           {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
-          {activeTab === 'doc' ? (
-            detail ? (
-              <CollabDocPane
-                doc={detail.collabDoc}
-                specIR={detail.specIR}
-                agents={agents}
-                focusedBlockId={focusedDocBlockId}
-                language={language}
-                busy={busy}
-                onSaveBlock={onSaveDocBlock}
-                onAddComment={onAddDocComment}
-                onUpdateComment={onUpdateDocComment}
-                onApplyQueuedComments={onApplyQueuedComments}
-                onRunNestedCouncil={onRunNestedCouncil}
-                onCompileSpec={onCompilePrdToSpec}
-                onOpenBoard={() => onSelectTab('board')}
-                onOpenTasks={() => onSelectTab('tasks')}
-              />
-            ) : (
-              <p className="mp-inspector-empty">
-                {t(
-                  language,
-                  '新建或打开会话后，可在此进行实时多人 / 多智能体 PRD 共编并生成结构化 Spec。',
-                  'Start or select a session to co-edit PRD and compile Spec IR.',
-                )}
-              </p>
-            )
-          ) : null}
-
+          {activeTab === 'doc' && <WorkspaceFileBrowser key={(fileSessionId??detail?.session.id??'')+':'+(fileThreadId??'')}
+            sessionId={fileSessionId??detail?.session.id} threadId={fileThreadId} request={fileRequest}
+            rootLabel={focusedLiveThread?.repoLabel || detail?.session.workspacePath?.split(/[\\/]/).filter(Boolean).at(-1) || detail?.session.title}
+            paneExpanded={paneExpanded} onPaneExpand={handleToggleExpand}
+            language={language} dark={theme==='dark'} onClose={onClose}/>}
           {activeTab === 'thread' ? (
             <ThreadDrawerTab
+              unreadQueue={detail?.unreadQueue}
+              draftBuffer={chatDrafts.forChannel(
+                focusedLiveThread?.sessionId ?? rootPost?.sessionId ?? null,
+                `thread:${focusedLiveThread?.threadId ?? rootPost?.id ?? ''}`,
+              )}
               rootPost={rootPost}
               replies={threadReplies}
+              liveThreads={
+                hideFinishedTasks
+                  ? liveThreads.filter(
+                      th =>
+                        th.status === 'running' ||
+                        th.status === 'starting' ||
+                        th.status === 'queued' ||
+                        th.status === 'monitoring' ||
+                        th.status === 'waiting' ||
+                        th.status === 'awaiting_human' ||
+                        th.status === 'stalled',
+                    )
+                  : liveThreads
+              }
+              onSelectLiveThread={onSelectLiveThread}
+              focusedLiveThread={focusedLiveThread}
+              focusedThreadEvents={focusedThreadEvents}
+              chiefLiveState={chiefLiveState}
+              onSteerLiveThread={onSteerLiveThread} detectedClis={detectedClis} gateway={gateway} kernels={kernels}
               agents={agents}
               channelTitle={
                 activeChannelObj
@@ -417,6 +573,7 @@ export function RightWorkspacePane({
               language={language}
               busy={busy}
               onReplyThread={onReplyThread}
+              onThreadHistory={onThreadHistory}
               onToggleResolve={onToggleResolveThread}
               onReact={onReactPost}
               onRecoverWorkspaceQuery={onRecoverWorkspaceQuery}
@@ -534,11 +691,33 @@ export function RightWorkspacePane({
           ) : null}
 
           {activeTab === 'dag' ? (
-            <DagCheckpointTab
-              plan={detail?.activePlan ?? null}
+            <ExecutionFlowCanvas
+              sessionTitle={
+                detail?.session.title ||
+                t(language, '执行总览', 'Execution Overview')
+              }
+              liveThreads={liveThreads.filter(
+                th =>
+                  detail &&
+                  (th.sessionId === detail.session.id ||
+                    th.sourceSessionId === detail.session.id),
+              )}
+              activePlan={detail?.activePlan ?? null}
+              twinGraph={twinGraph}
+              theme={theme}
               language={language}
               busy={busy}
+              onSelectLiveThread={onSelectLiveThread}
+              onRollbackCheckpoint={
+                onRollbackTwin
+                  ? async cpId => {
+                      await onRollbackTwin(cpId, 'Rollback from Flow canvas');
+                    }
+                  : undefined
+              }
               onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
+              onOpenDocs={() => onSelectTab('doc')}
+              onOpenFullTwinGraph={onOpenFullTwinGraph}
             />
           ) : null}
 

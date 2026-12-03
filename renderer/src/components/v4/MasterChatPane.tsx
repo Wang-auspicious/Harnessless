@@ -1,5 +1,19 @@
+import {SLASH_COMMANDS} from './composer-commands.ts';
+import {ComposerAddMenu, composerCommands, useComposerSkills} from './ComposerAddMenu.tsx';
+import {ComposerRunControls} from './ComposerRunControls.tsx';
+import {anchorAboveRect, popupPosToStyle, type AnchoredPopupPos} from './composer-popup.ts';
+import {postToolActivity} from './post-tool-activity.ts';
+import {ConversationFiles,ConversationFileReceipts,fileReceipt} from './ConversationFileReceipts.tsx';
+import {postTurnTails} from './turn-file-activity.ts';
+import {useTranscriptView} from './transcript-view.ts';
+import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
+import {buildComposerModels} from './composer-models.ts';
+import {ComposerInput, ComposerContext, ComposerSeat, useComposerRun, hasCliEffort} from './ConversationComposer.tsx';
+import type {ConversationRunOptions} from '../../../../src/shared/v4-types.ts';
+import type {ChatReasoningEffort} from '../../../../src/shared/v4-types.ts';
 import type {ChannelHistoryMarker} from '../../../../src/shared/v4-types.ts';
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -9,21 +23,17 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type SetStateAction,
 } from 'react';
 import {v4Api} from '../../api/v4-client.ts';
-import {BOT_INBOX_SESSION_ID} from '../../../../src/shared/bot-chat.ts';
 import type {ChannelSendIntent, ChatDrafts} from './chat-drafts.ts';
-import {
-  exceedsAttachmentBudget,
-  readComposerAttachment,
-} from './composer-attachments.ts';
 import type {
-  AgentBindingKind,
   AgentPersonaRecord,
   ArtifactPin,
+  BotDelegationSpan,
+  ChiefToolLiveEvent,
+  ChiefTurnLiveState,
   CollabChannelRecord,
   CollabDocSnapshot,
   CollabFeedItem,
@@ -34,16 +44,14 @@ import type {
   MasterSession,
   NativeKernelCard,
   PostAttachment,
-  SessionExecutionMode,
-  TraceProgressItem,
   TurnDiffSnapshot,
+  UnifiedThreadProjection,
   UnreadQueueItem,
   WorkspaceGitInfo,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
 import type {
   DiscoveredLocalCli,
-  LocalCliId,
 } from '../../../../src/engines/local-cli-discovery.ts';
 import type {PendingApprovalRecord} from '../../../../src/shared/command-types.ts';
 import type {
@@ -56,8 +64,11 @@ import type {
   TaskPhaseId,
 } from '../../../../src/shared/swarm-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
+import {AgentAvatarStack} from './AgentAvatarStack.tsx';
+import {BotAvatar} from './bots/BotAvatar.tsx';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {ConversationTurn, ConversationTail, ConversationTranscript} from './ConversationTurn.tsx';
 import {MessageActions} from './MessageActions.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
@@ -65,15 +76,47 @@ import type {SettingsPageId} from './SettingsModal.tsx';
 import {
   SlackChannelWelcome,
   SlackInlineApprovalRow,
-  SlackToolTrace,
 } from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
+import {
+  ChiefTurnActivity,
+  TurnActivityBlocks,
+  ClaudeToolActivityStack,
+  type StreamToolCallItem,
+} from './ClaudeStreamCards.tsx';
+import {
+  ACTIVE_STYLE_STORAGE_KEY,
+  BUILTIN_OUTPUT_STYLES,
+  loadCustomOutputStyles,
+  saveCustomOutputStyle,
+  type OutputStyleId,
+  type OutputStylePreset,
+} from './ClaudeUiPrimitives.tsx';
 import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
+import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
+import {
+  PlanStreamCard,
+  planFromPost,
+  chiefPlanPhase,
+  queuedPlanPhase,
+} from './PlanStreamCard.tsx';
+import {
+  BotInlineTriageCard,
+  type BotSettledTriageReceipt,
+} from './BotInlineTriageCard.tsx';
+import {
+  cleanInboxTitle,
+  isRoutineWorkerReceipt,
+  stripMarkdownToSummary,
+} from './triageInboxModel.ts';
+import type {InboxItemRecord} from '../../../../src/shared/workspace-suite-types.ts';
+import type {SuperAgentAttentionItem} from '../../../../src/shared/twin-checkpoint-types.ts';
 import {
   BotProjectReferences,
   type OpenProjectReference,
 } from './BotProjectReferences.tsx';
 import {
+  BOT_INBOX_SESSION_ID,
   scopedEditResumePrefix,
   scopedEditRevalidationCommand,
 } from '../../../../src/shared/bot-chat.ts';
@@ -90,50 +133,13 @@ import {
 } from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
 
-export type EffortLevelValue = 'low' | 'medium' | 'high' | 'max';
-
-const EFFORT_LEVELS: readonly {
-  readonly value: EffortLevelValue;
-  readonly label: string;
-  readonly description: string;
-}[] = [
-  {value: 'low', label: 'Low', description: 'Fast direct response'},
-  {value: 'medium', label: 'Medium', description: 'Balanced reasoning'},
-  {value: 'high', label: 'High', description: 'Deep engineering analysis'},
-  {value: 'max', label: 'Extra', description: 'Maximum verification budget'},
-];
-
-const MODEL_PIN_LIMIT = 6;
-const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v2';
-const EFFORT_STORAGE_KEY = 'mp:composer:effort:v1';
-
-function mapLocalCliToKernelId(cliId: LocalCliId): KernelId {
-  if (cliId === 'claude') return 'claude-code';
-  if (cliId === 'gemini') return 'gemini-cli';
-  if (cliId === 'codex') return 'codex';
-  if (cliId === 'pi') return 'pi';
-  if (cliId === 'opencode') return 'opencode';
-  return 'master';
-}
-
-interface ModelCatalogEntry {
-  readonly key: string;
-  readonly id: string;
-  readonly label: string;
-  readonly provider: string;
-  readonly bindingKind: AgentBindingKind;
-  readonly providerId?: string;
-  readonly modelId?: string;
-  readonly harnessId?: KernelId;
-  readonly contextWindow: number;
-}
-
 export interface MasterChatPaneProps {
   readonly draftBuffer: ReturnType<ChatDrafts['forChannel']>;
   readonly session: MasterSession | null;
   readonly specRevision?: number;
   readonly messages: readonly MasterChatMessage[];
   readonly posts: readonly CollabPostRecord[];
+  readonly delegationSpans?: readonly BotDelegationSpan[];
   readonly channels: readonly CollabChannelRecord[];
   readonly agents: readonly AgentPersonaRecord[];
   readonly collabDoc?: CollabDocSnapshot;
@@ -159,8 +165,6 @@ export interface MasterChatPaneProps {
     readonly fileScope: readonly string[];
   }) => Promise<void>;
   readonly sessionCount: number;
-  readonly taskCount: number;
-  readonly completedTaskCount: number;
   readonly pendingApprovalsCount: number;
   readonly inspectorOpen: boolean;
   readonly activeTab: WorkspaceTabId;
@@ -178,12 +182,6 @@ export interface MasterChatPaneProps {
   readonly onOpenFolderPrompt: () => Promise<void>;
   readonly onSelectWorkspaceFolder?: (folderPath: string) => Promise<void>;
   readonly onClearWorkspaceFolder?: () => void;
-  readonly onSelectCoordinatorModel?: (patch: {
-    readonly bindingKind: AgentBindingKind;
-    readonly providerId?: string | null;
-    readonly modelId?: string | null;
-    readonly harnessId?: KernelId | null;
-  }) => Promise<void>;
   readonly onSelectChannel: (channelId: string) => void;
   readonly onToggleTab: (tab: WorkspaceTabId) => void;
   readonly onOpenTab: (
@@ -205,11 +203,14 @@ export interface MasterChatPaneProps {
   ) => Promise<boolean>;
   readonly historyMarkers?: readonly ChannelHistoryMarker[];
   readonly onPostHistory: (
-    action: 'fork' | 'rewind' | 'undo' | 'redo',
+    action: 'fork' | 'rewind' | 'undo' | 'redo' | 'edit',
     target: CollabPostRecord | ChannelHistoryMarker,
     expectedLastPostId?: string,
+    editText?: string,
   ) => Promise<boolean>;
   readonly onPostMessage: (input: {
+    readonly thinkingLevel?: ChatReasoningEffort;
+    readonly composerRun?: ConversationRunOptions;
     readonly channelId: string;
     readonly content: string;
     readonly intent: ChannelSendIntent;
@@ -238,8 +239,6 @@ export interface MasterChatPaneProps {
     freezeSpec: boolean,
   ) => Promise<void>;
   readonly onRerunQuantize: () => Promise<void>;
-  readonly onToggleExecutionMode: (mode: SessionExecutionMode) => Promise<void>;
-  readonly onDrainUnreadQueue: () => Promise<void>;
   readonly onApplyQueuedComments?: (
     prompt?: string,
     commentIds?: readonly string[],
@@ -254,123 +253,28 @@ export interface MasterChatPaneProps {
   ) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
+  readonly inlineInboxItems?: readonly InboxItemRecord[];
+  readonly onResolveSuperagent?: (
+    item: SuperAgentAttentionItem,
+    optionId: string,
+  ) => Promise<void>;
+  readonly onOpenFormalDecision?: (item: SuperAgentAttentionItem) => void;
+  readonly onResolveInboxItem?: (
+    item: InboxItemRecord,
+    note?: string,
+  ) => Promise<void>;
   readonly onOpenTwinPage?: () => void;
   readonly onOpenAttentionPage?: () => void;
   readonly onAdvanceTwin?: () => Promise<void>;
   readonly onSelectSessionId?: (sessionId: string) => void;
   readonly onOpenProjectReference?: OpenProjectReference;
   readonly focusPostId?: string;
+  readonly chiefLiveState?: ChiefTurnLiveState | null;
+  readonly chiefToolEvents?: readonly ChiefToolLiveEvent[];
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onOpenTerminal?: () => void;
 }
-
-const SLASH_COMMANDS: readonly {
-  readonly cmd: string;
-  readonly descZh: string;
-  readonly descEn: string;
-  readonly route: 'collab' | 'turn';
-  readonly turnAction?: 'decompose' | 'execute' | 'ship';
-  readonly openTab?: WorkspaceTabId;
-  readonly template: string;
-  readonly templateEn?: string;
-}[] = [
-  {
-    cmd: '/projects',
-    descZh: '查看工作区里正在推进的项目',
-    descEn: 'List active projects in this workspace',
-    route: 'collab',
-    template: '/projects',
-  },
-  {
-    cmd: '/delegate',
-    descZh: '给 Bot 一个目标，由它分工并汇总结果',
-    descEn: 'Give the bot a goal to split among specialists',
-    route: 'collab',
-    template: '/delegate ',
-  },
-  {
-    cmd: '/delegate-edit',
-    descZh: '让 Bot 修改指定文件并运行项目验证',
-    descEn: 'Have the bot edit specific files and run project checks',
-    route: 'collab',
-    template: '/delegate-edit ',
-  },
-  {
-    cmd: '/prd',
-    descZh: '唤醒产品分析官与协调人补充并修订 Design Doc 共编文档',
-    descEn: 'Collaborate on live Design Doc (PRD)',
-    route: 'collab',
-    openTab: 'doc',
-    template: '/prd ',
-  },
-  {
-    cmd: '/spec',
-    descZh: '从当前 Design Doc 实时编译生成结构化 Spec 契约并同步白板',
-    descEn: 'Compile Design Doc into Spec IR and sync whiteboard',
-    route: 'collab',
-    openTab: 'doc',
-    template: '/spec 从当前 Design Doc 同步结构化 Spec',
-    templateEn: '/spec Compile Design Doc into Spec IR',
-  },
-  {
-    cmd: '/whiteboard',
-    descZh: '召唤系统架构师在右侧白板绘制系统边界与模块拓扑',
-    descEn: 'Update system boundaries on Excalidraw board',
-    route: 'collab',
-    openTab: 'board',
-    template: '/whiteboard ',
-  },
-  {
-    cmd: '/mockup',
-    descZh: '召唤 UI 原型师生成可直接预览与编辑源码的 HTML 交互界面',
-    descEn: 'Generate editable interactive HTML UI prototype',
-    route: 'collab',
-    openTab: 'preview',
-    template: '/mockup ',
-  },
-  {
-    cmd: '/review',
-    descZh: '召集独立审校官评审当前需求歧义与架构边界风险',
-    descEn: 'Run multi-agent Design Doc & architecture review',
-    route: 'collab',
-    openTab: 'doc',
-    template: '/review 请核对当前 Design Doc 与架构风险',
-    templateEn: '/review Audit current Design Doc & architectural boundaries',
-  },
-  {
-    cmd: '/schedule',
-    descZh: '创建周期巡检任务，定时追踪未关闭讨论与文档变更',
-    descEn: 'Schedule recurring workspace hygiene check',
-    route: 'collab',
-    template: '/schedule 每2小时 巡检未决评论与文档一致性',
-    templateEn: '/schedule Every2h Review open comments & Design Doc drift',
-  },
-  {
-    cmd: '/decompose',
-    descZh: '基于已确认 Spec 拆解多内核并行研发任务树',
-    descEn: 'Decompose Spec IR into parallel worktree waves',
-    route: 'turn',
-    turnAction: 'decompose',
-    openTab: 'tasks',
-    template: '/decompose',
-  },
-  {
-    cmd: '/execute',
-    descZh: '为各并行任务分配独立工作树并触发多智能体编码',
-    descEn: 'Execute task waves in isolated git worktrees',
-    route: 'turn',
-    turnAction: 'execute',
-    openTab: 'code',
-    template: '/execute',
-  },
-  {
-    cmd: '/ship',
-    descZh: '触发编码与审校分离的交叉验收并生成验收报告',
-    descEn: 'Run independent Ship verification gates',
-    route: 'turn',
-    turnAction: 'ship',
-    openTab: 'verify',
-    template: '/ship',
-  },
-];
 
 function repoShortName(pathStr?: string): string {
   if (!pathStr || pathStr === '.') {
@@ -402,90 +306,6 @@ function extractStandaloneUrls(text: string): readonly string[] {
   return Array.from(found);
 }
 
-interface AnchoredPopupPos {
-  readonly left: number;
-  readonly top?: number;
-  readonly bottom?: number;
-}
-
-function anchorAboveRect(
-  triggerEl: HTMLElement | null,
-  estWidth: number,
-  estHeight: number,
-  alignRight = false,
-): AnchoredPopupPos {
-  if (!triggerEl) {
-    return {left: 16, bottom: 48};
-  }
-  const rect = triggerEl.getBoundingClientRect();
-  const margin = 10;
-  const rawLeft = alignRight ? rect.right - estWidth : rect.left;
-  const left = Math.max(
-    margin,
-    Math.min(rawLeft, window.innerWidth - estWidth - margin),
-  );
-  // Anchor bottom-edge directly 6px above the clicked trigger button (exact
-  // Magic Pointer behavior: grows straight up from the bottom control row).
-  if (rect.top >= Math.min(180, estHeight + 48)) {
-    return {
-      left: Math.round(left),
-      bottom: Math.max(8, Math.round(window.innerHeight - rect.top + 6)),
-    };
-  }
-  return {
-    left: Math.round(left),
-    top: Math.round(
-      Math.min(
-        rect.bottom + 6,
-        Math.max(42, window.innerHeight - estHeight - margin),
-      ),
-    ),
-  };
-}
-
-function popupPosToStyle(pos: AnchoredPopupPos): React.CSSProperties {
-  if (pos.bottom !== undefined) {
-    return {left: pos.left, bottom: pos.bottom, top: 'auto'};
-  }
-  return {left: pos.left, top: pos.top ?? 200};
-}
-
-function TraceDisclosure({
-  items,
-  summary,
-  language,
-}: {
-  readonly items: readonly TraceProgressItem[];
-  readonly summary: string;
-  readonly language: StudioLang;
-}): ReactElement {
-  const doneCount = items.filter(i => i.status === 'done').length;
-  const allDone = items.length > 0 && doneCount === items.length;
-  const title = allDone
-    ? t(
-        language,
-        `已执行 ${items.length} 个工具步骤`,
-        `Ran ${items.length} ${items.length === 1 ? 'tool' : 'tools'}`,
-      )
-    : summary || t(language, '正在执行协同任务', 'Running tools');
-
-  return (
-    <SlackToolTrace
-      title={title}
-      mode="plan"
-      status={allDone ? 'done' : 'running'}
-      language={language}
-      steps={items.map((item, idx) => ({
-        id: `${item.verb}-${idx}`,
-        label: `${item.verb} · ${item.object}`,
-        kind: 'tool',
-        status: item.status === 'done' ? 'done' : 'running',
-        detail: `${item.outcome}${item.kernelId ? ` (${kernelLabel(item.kernelId)})` : ''}${item.detail ? ` — ${item.detail}` : ''}`,
-      }))}
-    />
-  );
-}
-
 type ComposerPopupId =
   | 'workspace'
   | 'branch'
@@ -495,14 +315,124 @@ type ComposerPopupId =
   | 'permission'
   | 'model'
   | 'effort'
-  | 'usage'
   | null;
 
-export function MasterChatPane({
+function isBotOrchestratorPost(post: CollabPostRecord): boolean {
+  return (
+    post.authorId === 'chief-supervisor' ||
+    post.authorId === 'chief' ||
+    post.authorId === 'master' ||
+    post.authorId === 'agent-coordinator' ||
+    post.authorName === '工程总管' ||
+    post.authorName === 'Forge Bot' ||
+    post.authorName === 'Harnessless Bot' ||
+    post.authorName === 'Master Chief'
+  );
+}
+
+function inferProviderKeyFromText(
+  raw: string | null | undefined,
+): BotDelegationSpan['providerKey'] | null {
+  const s = (raw ?? '').toLowerCase();
+  if (!s) return null;
+  if (s.includes('codex') || s.includes('openai') || s.includes('gpt-'))
+    return 'codex';
+  if (s.includes('claude') || s.includes('anthropic')) return 'claude-code';
+  if (s.includes('gemini')) return 'gemini-cli';
+  if (s.includes('opencode')) return 'opencode';
+  if (s.includes('deepseek')) return 'deepseek';
+  if (s === 'pi' || s.includes('pi-')) return 'pi';
+  return null;
+}
+
+function providerLabelForKey(key: BotDelegationSpan['providerKey']): string {
+  switch (key) {
+    case 'codex':
+      return 'Codex';
+    case 'claude-code':
+      return 'Claude Code';
+    case 'gemini-cli':
+      return 'Gemini CLI';
+    case 'opencode':
+      return 'OpenCode';
+    case 'deepseek':
+      return 'DeepSeek';
+    case 'pi':
+      return 'Pi';
+    default:
+      return 'Native API';
+  }
+}
+
+function deriveDelegationSpansForPost(
+  post: CollabPostRecord,
+  sessionDelegationSpans: readonly BotDelegationSpan[],
+  swarmThreads: readonly SwarmThreadRecord[],
+  isLatestBotPost: boolean,
+): readonly BotDelegationSpan[] {
+  if (!isBotOrchestratorPost(post)) return [];
+  if (sessionDelegationSpans.length > 0 && isLatestBotPost) {
+    return sessionDelegationSpans;
+  }
+  const linkedThreads = swarmThreads.filter(
+    th =>
+      th.rootPostId === post.id ||
+      (post.parentPostId && th.sourcePostId === post.parentPostId),
+  );
+  const spans: Array<{
+    providerKey: BotDelegationSpan['providerKey'];
+    startTurn: number;
+    endTurn: number;
+    agentLabel: string;
+    dispatchIds: string[];
+  }> = [];
+  let round = 0;
+  for (const th of linkedThreads) {
+    const provider = inferProviderKeyFromText(
+      `${th.activeAgentId} ${th.subagents.join(' ')}`,
+    );
+    if (!provider) continue;
+    round += 1;
+    const prev = spans[spans.length - 1];
+    if (prev && prev.providerKey === provider) {
+      prev.endTurn = round;
+      prev.dispatchIds.push(th.threadId);
+    } else {
+      spans.push({
+        providerKey: provider,
+        startTurn: round,
+        endTurn: round,
+        agentLabel: providerLabelForKey(provider),
+        dispatchIds: [th.threadId],
+      });
+    }
+  }
+  if (spans.length > 0) return spans;
+  const fallbackProvider = inferProviderKeyFromText(post.modelLabel);
+  if (fallbackProvider) {
+    return [
+      {
+        providerKey: fallbackProvider,
+        startTurn: 1,
+        endTurn: 1,
+        agentLabel: providerLabelForKey(fallbackProvider),
+        dispatchIds: [],
+      },
+    ];
+  }
+  return [];
+}
+
+export function MasterChatPane(props:MasterChatPaneProps):ReactElement {
+  const receipts=useMemo(()=>props.posts.filter(post=>post.authorKind!=='human').flatMap(post=>post.attachments),[props.posts]);
+  return <ConversationFiles key={props.session?.id} sessionId={props.session?.id} attachments={receipts} language={props.language??'zh-CN'}><MasterChatContent {...props}/></ConversationFiles>;
+}
+function MasterChatContent({
   draftBuffer,
   session,
   messages,
   posts,
+  delegationSpans = [],
   channels,
   agents,
   collabDoc,
@@ -528,30 +458,35 @@ export function MasterChatPane({
   onOpenFolderPrompt,
   onSelectWorkspaceFolder,
   onClearWorkspaceFolder,
-  onSelectCoordinatorModel,
+  onToggleTab,
   onOpenTab,
   onOpenSettings,
   onSendTurn,
   onPostMessage,
   onPostHistory,
   historyMarkers,
-  onToggleResolveThread,
   onSelectPollOption,
   onRecoverWorkspaceQuery,
   onSaveMockupHtml,
-  onToggleExecutionMode,
-  onDrainUnreadQueue,
   onApplyQueuedComments,
   onToggleCommentQueue,
   onResolveCommandApproval,
   twinGraph,
   superagentOverview,
+  inlineInboxItems = [],
+  onResolveSuperagent,
+  onOpenFormalDecision,
+  onResolveInboxItem,
   onOpenTwinPage,
   onOpenAttentionPage,
   onAdvanceTwin,
-  onSelectSessionId,
   onOpenProjectReference,
   focusPostId,
+  chiefLiveState = null,
+  chiefToolEvents = [],
+  liveThreads = [],
+  onOpenLiveThread,
+  onOpenTerminal,
 }: MasterChatPaneProps): ReactElement {
   const composerDraft = useSyncExternalStore(
     draftBuffer.subscribe,
@@ -566,7 +501,6 @@ export function MasterChatPane({
   const {
     text: draft,
     attachments: pendingAttachments,
-    readingAttachments,
     previousDrafts,
     intent,
   } = composerDraft;
@@ -608,45 +542,102 @@ export function MasterChatPane({
     bottom: 84,
   });
   const [slashFilter, setSlashFilter] = useState('');
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [skillsOnly, setSkillsOnly] = useState(false);
+  type ComposerTokenItem = {
+    readonly id: string;
+    readonly kind: 'command' | 'mention' | 'ref';
+    readonly raw: string;
+    readonly label: string;
+    readonly icon: string;
+  };
+  const tokensByDraftRef = useRef(
+    new WeakMap<
+      MasterChatPaneProps['draftBuffer'],
+      readonly ComposerTokenItem[]
+    >(),
+  );
+  const [, bumpComposerTokens] = useState(0);
+  const composerTokens = tokensByDraftRef.current.get(draftBuffer) ?? [];
+  const setComposerTokens = useCallback(
+    (
+      next:
+        | readonly ComposerTokenItem[]
+        | ((
+            prev: readonly ComposerTokenItem[],
+          ) => readonly ComposerTokenItem[]),
+    ) => {
+      const prev = tokensByDraftRef.current.get(draftBuffer) ?? [];
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      tokensByDraftRef.current.set(draftBuffer, resolved);
+      bumpComposerTokens(v => v + 1);
+    },
+    [draftBuffer],
+  );
   const [branchFilter, setBranchFilter] = useState('');
-  const [modelMoreOpen, setModelMoreOpen] = useState(false);
-  const [usageDetailsOpen, setUsageDetailsOpen] = useState(false);
-  const [effort, setEffort] = useState<EffortLevelValue>(() => {
-    try {
-      const saved = window.localStorage.getItem(EFFORT_STORAGE_KEY);
-      if (
-        saved === 'low' ||
-        saved === 'medium' ||
-        saved === 'high' ||
-        saved === 'max'
-      ) {
-        return saved;
-      }
-    } catch {
-      // Ignore storage read errors.
-    }
-    return 'high';
-  });
-  const [pinnedModelKeys, setPinnedModelKeys] = useState<string[]>(() => {
-    try {
-      const raw = window.localStorage.getItem(PINNED_MODELS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-          return parsed.filter((x): x is string => typeof x === 'string');
-        }
-      }
-    } catch {
-      // Ignore storage read errors.
-    }
-    return [];
-  });
-
+  const [runOptions, setRunOptions] = useComposerRun('chat:' + (session?.id ?? 'new') + ':' + activeChannel);
+  const thinkingLevel = runOptions.thinkingLevel ?? 'high';
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
+  const [sessionSubmenu, setSessionSubmenu] = useState<
+    'open-in' | 'transcript' | 'output-style' | null
+  >(null);
+  const [outputStyle, setOutputStyle] = useState<OutputStyleId>(() => {
+    try {
+      return window.localStorage.getItem(ACTIVE_STYLE_STORAGE_KEY) || 'default';
+    } catch {
+      return 'default';
+    }
+  });
+  const [customStyles, setCustomStyles] = useState<OutputStylePreset[]>(() =>
+    loadCustomOutputStyles(),
+  );
+  const [newStyleModalOpen, setNewStyleModalOpen] = useState(false);
+  const [newStyleName, setNewStyleName] = useState('');
+  const [newStyleDesc, setNewStyleDesc] = useState('');
   const [selectedPhaseFilter] = useState<TaskPhaseId | null>(null);
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [additionalFolders, setAdditionalFolders] = useState<string[]>([]);
   const [gitInfo, setGitInfo] = useState<WorkspaceGitInfo | null>(null);
+  const [settledTriageReceipts, setSettledTriageReceipts] = useState<
+    readonly BotSettledTriageReceipt[]
+  >([]);
+  const settledSessionRef = useRef<string | null>(session?.id ?? null);
+  useEffect(() => {
+    const nextId = session?.id ?? null;
+    if (settledSessionRef.current !== nextId) {
+      settledSessionRef.current = nextId;
+      setSettledTriageReceipts([]);
+    }
+  }, [session?.id]);
+
+  const inlineSuperagentItems = useMemo(() => {
+    const items = superagentOverview?.needsYou ?? [];
+    if (!session?.id) return [];
+    const isBotHub = session.id === BOT_INBOX_SESSION_ID;
+    return items.filter(item => isBotHub || item.sessionId === session.id);
+  }, [superagentOverview?.needsYou, session?.id]);
+
+  const inlineActionableInboxItems = useMemo(() => {
+    if (!session?.id || inlineInboxItems.length === 0) return [];
+    const isBotHub = session.id === BOT_INBOX_SESSION_ID;
+    const decisionIdsInAttention = new Set(
+      inlineSuperagentItems
+        .map(item => item.decision?.id)
+        .filter((id): id is string => Boolean(id)),
+    );
+    return inlineInboxItems.filter(item => {
+      if (item.resolved || isRoutineWorkerReceipt(item)) return false;
+      if (
+        item.entityType === 'decision' &&
+        item.entityId &&
+        decisionIdsInAttention.has(item.entityId)
+      ) {
+        return false;
+      }
+      if (isBotHub) return true;
+      return item.sessionId === session.id;
+    });
+  }, [inlineInboxItems, inlineSuperagentItems, session?.id]);
 
   const [pendingCommentsExpanded, setPendingCommentsExpanded] = useState(false);
   const [linkInputOpen, setLinkInputOpen] = useState(false);
@@ -670,7 +661,71 @@ export function MasterChatPane({
     readonly string[]
   >([]);
 
+  const [selectionBar, setSelectionBar] = useState<{
+    readonly text: string;
+    readonly left: number;
+    readonly top: number;
+  } | null>(null);
+
   const streamViewportRef = useRef<HTMLDivElement | null>(null);
+
+  const quoteIntoComposer = useCallback(
+    (rawText: string) => {
+      const cleaned = rawText.trim();
+      if (!cleaned) return;
+      const snippet =
+        cleaned.length > 420 ? `${cleaned.slice(0, 420)}…` : cleaned;
+      const quoted = snippet
+        .split(/\r?\n/)
+        .map(line => `> ${line}`)
+        .join('\n');
+      setDraft(prev =>
+        prev.trim() ? `${prev.trim()}\n\n${quoted}\n\n` : `${quoted}\n\n`,
+      );
+      window.requestAnimationFrame(() => inputRef.current?.focus());
+    },
+    [setDraft],
+  );
+
+  useEffect(() => {
+    const updateSelectionBar = () => {
+      const container = streamViewportRef.current;
+      const sel = window.getSelection();
+      if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        setSelectionBar(null);
+        return;
+      }
+      const text = sel.toString().trim();
+      if (text.length < 2) {
+        setSelectionBar(null);
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      if (!container.contains(range.commonAncestorContainer)) {
+        setSelectionBar(null);
+        return;
+      }
+      const rect = range.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setSelectionBar(null);
+        return;
+      }
+      const centerX = rect.left + rect.width / 2;
+      const left = Math.max(88, Math.min(window.innerWidth - 88, centerX));
+      const top = Math.max(48, rect.top - 42);
+      setSelectionBar({text, left, top});
+    };
+    const onMouseUp = () => window.setTimeout(updateSelectionBar, 0);
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setSelectionBar(null);
+    };
+    document.addEventListener('mouseup', onMouseUp);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mouseup', onMouseUp);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, []);
   const lastFocusedPost = useRef<string | undefined>(undefined);
   const streamEndRef = useRef<HTMLDivElement | null>(null);
   const isNearBottomRef = useRef(true);
@@ -685,21 +740,6 @@ export function MasterChatPane({
   const branchBtnRef = useRef<HTMLButtonElement | null>(null);
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const mentionBtnRef = useRef<HTMLButtonElement | null>(null);
-  const permBtnRef = useRef<HTMLButtonElement | null>(null);
-  const modelBtnRef = useRef<HTMLButtonElement | null>(null);
-  const modelMenuRef = useRef<HTMLDivElement>(null);
-  const modelOpeningFocus = useRef<'current' | 'first' | 'last'>('current');
-  const effortBtnRef = useRef<HTMLButtonElement | null>(null);
-  const contextBtnRef = useRef<HTMLButtonElement | null>(null);
-
-  // Sync textarea auto-height smoothly
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(168, Math.max(28, el.scrollHeight))}px`;
-  }, [draft]);
-
   const workspaceBot = session?.id === BOT_INBOX_SESSION_ID;
   const gitRequest = useRef(0);
   const refreshGitInfo = useCallback(async () => {
@@ -816,6 +856,24 @@ export function MasterChatPane({
     return map;
   }, [posts]);
 
+  const sessionThreads = liveThreads.filter(
+    th =>
+      session &&
+      (th.sessionId === session.id || th.sourceSessionId === session.id),
+  );
+  const matchingTurn =
+    chiefLiveState &&
+    session?.id === chiefLiveState.sessionId &&
+    currentChannel?.id === chiefLiveState.channelId &&
+    !posts.some(post => post.id === chiefLiveState.postId && post.parentPostId)
+      ? chiefLiveState
+      : null;
+  const activeTurn =
+    matchingTurn &&
+    matchingTurn.phase !== 'done' &&
+    matchingTurn.phase !== 'failed'
+      ? matchingTurn
+      : null;
   const hasContent =
     Boolean(session) &&
     (channelTopPosts.length > 0 ||
@@ -829,7 +887,7 @@ export function MasterChatPane({
     const initialLoad = prevCount === 0 && currentCount > 0;
     prevPostCountRef.current = currentCount;
     if (!hasContent || !grew) return;
-    // Claude Desktop 150ms scroll-pinning cooldown: never steal viewport after manual scroll
+    // 150ms scroll-pinning cooldown: never steal viewport after manual scroll
     if (
       !sentDrafts.current.has(draftBuffer) &&
       performance.now() - lastUserScrollAtRef.current <= 150
@@ -911,8 +969,6 @@ export function MasterChatPane({
         !composerRef.current.contains(e.target as Node)
       ) {
         setActivePopup(null);
-        setUsageDetailsOpen(false);
-        setModelMoreOpen(false);
       }
       if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
         setThreadMenuOpen(false);
@@ -921,8 +977,6 @@ export function MasterChatPane({
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         setActivePopup(null);
-        setUsageDetailsOpen(false);
-        setModelMoreOpen(false);
         setThreadMenuOpen(false);
         setLightbox(null);
       } else if (
@@ -952,340 +1006,99 @@ export function MasterChatPane({
   ): void => {
     if (activePopup === id) {
       setActivePopup(null);
-      setUsageDetailsOpen(false);
-      setModelMoreOpen(false);
       return;
     }
     setPopupPos(anchorAboveRect(trigger, estWidth, estHeight, alignRight));
     setActivePopup(id);
-    if (id !== 'usage') setUsageDetailsOpen(false);
-    if (id !== 'model') setModelMoreOpen(false);
   };
-
-  const modelOptions = (): HTMLButtonElement[] =>
-    Array.from(
-      modelMenuRef.current?.querySelectorAll<HTMLButtonElement>(
-        '[role="option"]',
-      ) ?? [],
-    );
-
-  useEffect(() => {
-    if (activePopup !== 'model') return;
-    const options = modelOptions();
-    const target =
-      modelOpeningFocus.current === 'last'
-        ? options.at(-1)
-        : modelOpeningFocus.current === 'first'
-          ? options[0]
-          : (options.find(
-              option => option.getAttribute('aria-selected') === 'true',
-            ) ?? options[0]);
-    (
-      target ?? modelMenuRef.current?.querySelector<HTMLButtonElement>('button')
-    )?.focus();
-    modelOpeningFocus.current = 'current';
-  }, [activePopup]);
-
-  function closeModelMenu(): void {
-    setActivePopup(null);
-    setModelMoreOpen(false);
-    modelBtnRef.current?.focus();
-  }
-
-  function onModelKeyDown(event: ReactKeyboardEvent<HTMLDivElement>): void {
-    if (
-      event.nativeEvent.isComposing ||
-      event.nativeEvent.keyCode === 229 ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
-    )
-      return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      closeModelMenu();
-      return;
-    }
-    const options = modelOptions();
-    if (/^[1-9]$/.test(event.key)) {
-      const target = options.find(
-        option => option.getAttribute('aria-keyshortcuts') === event.key,
-      );
-      if (target) {
-        event.preventDefault();
-        target.click();
-      }
-      return;
-    }
-    if (
-      !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) ||
-      !options.length
-    )
-      return;
-    const current = options.findIndex(
-      option => option === document.activeElement,
-    );
-    const index =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? options.length - 1
-          : event.key === 'ArrowDown'
-            ? (current + 1) % options.length
-            : current <= 0
-              ? options.length - 1
-              : current - 1;
-    event.preventDefault();
-    options[index]?.focus();
-  }
 
   const coordinator =
     agents.find(a => a.roleKey === 'coordinator') ?? agents[0];
 
-  // Build full model catalog from real Magpie-grade local CLI discovery first, then configured HTTP providers
-  const modelCatalog = useMemo<readonly ModelCatalogEntry[]>(() => {
-    const list: ModelCatalogEntry[] = [];
-    const seenKeys = new Set<string>();
-    const cliOrder: readonly LocalCliId[] = [
-      'pi',
-      'codex',
-      'agy',
-      'claude',
-      'opencode',
-      'gemini',
-    ];
-    for (const cliId of cliOrder) {
-      const cli = (detectedClis ?? []).find(
-        c => c.id === cliId && c.available && c.supportsHeadlessPrint,
-      );
-      if (!cli) continue;
-      const harnessId = mapLocalCliToKernelId(cli.id);
-      const liveModels = cli.models.filter(
-        m => m.reachable !== false && m.authReady !== false,
-      );
-      for (const m of liveModels.slice(0, 20)) {
-        const key = `cli::${cli.id}::${m.id}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        const rawLabel = m.label || m.id;
-        const parenMatch = /^(.+?)\s*\(([^)]+)\)$/.exec(rawLabel);
-        const shortLabel = parenMatch?.[1]?.trim() || rawLabel;
-        const subProv = parenMatch?.[2]?.trim() || '';
-        const cliShort =
-          cli.id === 'pi'
-            ? 'Pi'
-            : cli.id === 'codex'
-              ? 'Codex'
-              : cli.id === 'claude'
-                ? 'Claude'
-                : cli.id === 'agy'
-                  ? 'Agy'
-                  : cli.id === 'opencode'
-                    ? 'OpenCode'
-                    : 'Gemini';
-        const compactProvider = subProv ? `${cliShort} · ${subProv}` : cliShort;
-        list.push({
-          key,
-          id: m.id,
-          label: shortLabel,
-          provider: compactProvider,
-          bindingKind: 'cli_harness',
-          harnessId,
-          modelId: m.id,
-          contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
-        });
-      }
-    }
-    for (const p of gateway?.providers ?? []) {
-      const hasConfiguredKey =
-        p.kind === 'ollama' || p.apiKeys.some(k => k.enabled);
-      if (!hasConfiguredKey) continue;
-      for (const m of p.models) {
-        const key = `${p.id}::${m.id}`;
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        list.push({
-          key,
-          id: m.id,
-          label: m.label || m.id,
-          provider: p.name,
-          bindingKind: 'provider_model',
-          providerId: p.id,
-          modelId: m.id,
-          contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
-        });
-      }
-    }
-    if (list.length === 0) {
-      for (const k of kernels) {
-        if (k.kernelId === 'master') continue;
-        list.push({
-          key: `cli::${k.kernelId}`,
-          id: k.kernelId,
-          label: k.displayName,
-          provider: k.status === 'ready' ? 'CLI Ready' : 'CLI',
-          bindingKind: 'cli_harness',
-          harnessId: k.kernelId,
-          contextWindow: 200_000,
-        });
-      }
-    }
-    return list;
-  }, [detectedClis, gateway, kernels]);
-
-  const effectivePinnedEntries = useMemo<readonly ModelCatalogEntry[]>(() => {
-    const byKey = new Map(modelCatalog.map(m => [m.key, m]));
-    const resolved: ModelCatalogEntry[] = [];
-    for (const k of pinnedModelKeys) {
-      const entry = byKey.get(k);
-      if (entry && resolved.length < MODEL_PIN_LIMIT) {
-        resolved.push(entry);
-      }
-    }
-    for (const entry of modelCatalog) {
-      if (resolved.length >= MODEL_PIN_LIMIT) break;
-      if (!resolved.some(r => r.key === entry.key)) {
-        resolved.push(entry);
-      }
-    }
-    return resolved;
-  }, [modelCatalog, pinnedModelKeys]);
-
-  const togglePinModel = (key: string): void => {
-    setPinnedModelKeys(prev => {
-      const base =
-        prev.length > 0 ? prev : effectivePinnedEntries.map(e => e.key);
-      const exists = base.includes(key);
-      const next = exists
-        ? base.filter(k => k !== key)
-        : base.length < MODEL_PIN_LIMIT
-          ? [...base, key]
-          : base;
-      try {
-        window.localStorage.setItem(
-          PINNED_MODELS_STORAGE_KEY,
-          JSON.stringify(next),
-        );
-      } catch {
-        // Ignore quota errors.
-      }
-      return next;
-    });
-  };
-
-  // Context window meter math (exact MP CSS tokens --mp-context-progress, data-empty, data-level)
-  const tokenBreakdown = useMemo(() => {
-    const systemTokens = session ? 3200 : 0;
-    const msgChars =
-      posts.reduce((sum, p) => sum + p.content.length, 0) +
-      messages.reduce((sum, m) => sum + m.content.length, 0);
-    const docChars =
-      collabDoc?.blocks.reduce((sum, b) => sum + b.markdown.length, 0) ?? 0;
-    const attachmentTokens = posts.reduce(
-      (sum, p) => sum + p.attachments.length * 420,
-      0,
-    );
-    const messageTokens = Math.round(msgChars / 3.2);
-    const memoryTokens = Math.round(docChars / 3.2);
-    const contextTokens =
-      systemTokens + messageTokens + memoryTokens + attachmentTokens;
-    const contextWindow = 200_000;
-    const autocompactBuffer = Math.round(contextWindow * 0.2);
-    const freeSpace = Math.max(
-      0,
-      contextWindow - contextTokens - autocompactBuffer,
-    );
-    const ratio = contextWindow > 0 ? (contextTokens / contextWindow) * 100 : 0;
-    const progress = Math.max(0, Math.min(100, Math.round(ratio)));
-    const level =
-      progress >= 90
-        ? 'critical'
-        : progress >= 75
-          ? 'high'
-          : progress >= 35
-            ? 'mid'
-            : 'low';
-    return {
-      systemTokens,
-      messageTokens,
-      memoryTokens,
-      attachmentTokens,
-      contextTokens,
-      contextWindow,
-      autocompactBuffer,
-      freeSpace,
-      ratio,
-      progress,
-      level,
-    };
-  }, [session, posts, messages, collabDoc]);
-
-  const attachmentBudgetError = t(
-    language,
-    '附件总大小不能超过 1.5 MB，请移除部分附件或选择较小的文件。',
-    'Attachments total more than 1.5 MB. Remove some attachments or choose smaller files.',
+  const modelCatalog = useMemo(
+    () => buildComposerModels(detectedClis, gateway, kernels),
+    [detectedClis, gateway, kernels],
   );
-  const showAttachmentBudgetError = (): void => {
-    setComposerDraft(current => ({
-      ...current,
-      sendError: attachmentBudgetError,
-    }));
-  };
 
-  const tryAddAttachment = (attachment: PostAttachment): boolean => {
-    const attachments = [...draftBuffer.read().attachments, attachment];
-    if (exceedsAttachmentBudget(attachments)) return false;
-    setPendingAttachments(attachments);
-    return true;
-  };
-
-  const attachFiles = async (fileList: FileList | null): Promise<void> => {
-    if (!fileList?.length) return;
-    const files = Array.from(fileList);
-    setActivePopup(null);
-    setComposerDraft(current => ({
-      ...current,
-      readingAttachments: (current.readingAttachments ?? 0) + 1,
-      sendError: current.readingAttachments ? current.sendError : undefined,
-    }));
-    const errors: string[] = [];
-    const truncatedLabel = t(language, '已截断', 'Truncated');
-    for (const file of files) {
-      try {
-        const attachment = await readComposerAttachment(file, truncatedLabel);
-        if (!attachment || !tryAddAttachment(attachment)) {
-          errors.push(`${file.name} · ${attachmentBudgetError}`);
-        }
-      } catch {
-        errors.push(
-          t(
-            language,
-            `无法读取附件“${file.name}”，请重新选择文件。`,
-            `Could not read attachment “${file.name}”. Select the file again.`,
-          ),
+  const activeEntry = modelCatalog.find(entry => runOptions.cliId || runOptions.providerId
+    ? entry.cliId === runOptions.cliId && entry.providerId === runOptions.providerId && entry.modelId === runOptions.model
+    : entry.modelId === coordinator?.modelId && (entry.providerId ? entry.providerId === coordinator?.providerId : entry.harnessId === coordinator?.harnessId));
+  const activeCli = activeEntry?.cliId ?? runOptions.cliId ?? (coordinator?.bindingKind === 'cli_harness' ? coordinator.harnessId : undefined);
+  const canSetEffort = activeEntry?.providerId ? activeEntry.supportsEffort : hasCliEffort(activeCli ?? undefined);
+  const attachFiles = (fileList: FileList | null): void => {
+    if (!fileList || fileList.length === 0) return;
+    Array.from(fileList).forEach(file => {
+      const isImage = file.type.startsWith('image/');
+      const isVideo = file.type.startsWith('video/');
+      const isText =
+        file.type.startsWith('text/') ||
+        /\.(md|txt|json|ts|tsx|js|jsx|go|py|yaml|yml|toml|csv|css|html)$/i.test(
+          file.name,
         );
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (!result) return;
+        if (isImage) {
+          setPendingAttachments(prev => [
+            ...prev,
+            {
+              id: `att-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'image',
+              title: file.name,
+              fileName: file.name,
+              mimeType: file.type,
+              fileSizeBytes: file.size,
+              url: result,
+            },
+          ]);
+        } else if (isVideo) {
+          setPendingAttachments(prev => [
+            ...prev,
+            {
+              id: `att-vid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'video',
+              title: file.name,
+              fileName: file.name,
+              mimeType: file.type,
+              fileSizeBytes: file.size,
+              url: result,
+            },
+          ]);
+        } else {
+          setPendingAttachments(prev => [
+            ...prev,
+            {
+              id: `att-file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              kind: 'file',
+              title: file.name,
+              fileName: file.name,
+              mimeType: file.type || 'application/octet-stream',
+              fileSizeBytes: file.size,
+              markdownContent: isText ? result.slice(0, 16_000) : undefined,
+              url: isText ? undefined : result,
+            },
+          ]);
+        }
+      };
+      if (isText && !isImage && !isVideo) {
+        reader.readAsText(file);
+      } else {
+        reader.readAsDataURL(file);
       }
-    }
-    setComposerDraft(current => ({
-      ...current,
-      readingAttachments: (current.readingAttachments ?? 1) - 1 || undefined,
-      sendError: errors.length
-        ? [current.sendError, ...errors].filter(Boolean).join('\n')
-        : current.sendError,
-    }));
+    });
+    setActivePopup(null);
   };
 
   const handleFileInputChange = (e: ChangeEvent<HTMLInputElement>): void => {
-    void attachFiles(e.target.files);
+    attachFiles(e.target.files);
     e.target.value = '';
   };
 
   const handleDrop = (e: DragEvent<HTMLDivElement>): void => {
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       e.preventDefault();
-      void attachFiles(e.dataTransfer.files);
+      attachFiles(e.dataTransfer.files);
     }
   };
 
@@ -1293,7 +1106,7 @@ export function MasterChatPane({
     const items = e.clipboardData?.files;
     if (items && items.length > 0) {
       e.preventDefault();
-      void attachFiles(items);
+      attachFiles(items);
     }
   };
 
@@ -1322,26 +1135,25 @@ export function MasterChatPane({
         return;
       }
     }
-    if (
-      !tryAddAttachment({
+    setPendingAttachments(prev => [
+      ...prev,
+      {
         id: `att-link-${Date.now()}`,
         kind: 'link_preview',
         title: meta.title,
         subtitle: meta.subtitle,
         url: meta.url,
         domain: meta.domain,
-      })
-    ) {
-      showAttachmentBudgetError();
-      return;
-    }
+      },
+    ]);
     setLinkUrlDraft('');
     setLinkInputOpen(false);
   };
 
   const attachDraftMockup = (): void => {
-    if (
-      !tryAddAttachment({
+    setPendingAttachments(prev => [
+      ...prev,
+      {
         id: `att-html-${Date.now()}`,
         kind: 'html_mockup',
         title:
@@ -1349,17 +1161,21 @@ export function MasterChatPane({
           t(language, '交互原型草稿.html', 'interactive-prototype.html'),
         subtitle: t(language, '实时交互 HTML 草稿', 'Interactive HTML mockup'),
         htmlContent: mockupHtmlDraft,
-      })
-    ) {
-      showAttachmentBudgetError();
-      return;
-    }
+      },
+    ]);
     setMockupInputOpen(false);
     setActivePopup(null);
   };
 
   const handleSubmit = async (applyCommentsOnly = false): Promise<void> => {
-    const trimmed = draft.trim();
+    const tokenPrefix = composerTokens
+      .map(tok => tok.raw)
+      .join(' ')
+      .trim();
+    const trimmed = [tokenPrefix, draft.trim()]
+      .filter(Boolean)
+      .join(' ')
+      .trim();
     const submitComments =
       queuedComments.length > 0 &&
       (applyCommentsOnly ||
@@ -1368,7 +1184,6 @@ export function MasterChatPane({
         : undefined;
     if (
       busy ||
-      draftBuffer.read().readingAttachments ||
       submittingDrafts.current.has(draftBuffer) ||
       (!trimmed && pendingAttachments.length === 0 && !submitComments)
     ) {
@@ -1376,7 +1191,7 @@ export function MasterChatPane({
     }
 
     const submitted = {
-      text: draft,
+      text: trimmed,
       attachments: submitComments ? [] : pendingAttachments,
       intent: submitComments
         ? undefined
@@ -1391,6 +1206,7 @@ export function MasterChatPane({
     );
     submittingDrafts.current.add(draftBuffer);
     inputRef.current?.focus({preventScroll: true});
+    setComposerTokens([]);
     setComposerDraft(current => ({
       ...current,
       text: '',
@@ -1460,10 +1276,6 @@ export function MasterChatPane({
 
     const channelId = currentChannel?.id ?? activeChannel;
     if (sendIntent.payload) {
-      if (exceedsAttachmentBudget(sendIntent.payload.attachments ?? [])) {
-        showAttachmentBudgetError();
-        return false;
-      }
       return onPostMessage({
         channelId,
         intent: sendIntent,
@@ -1496,11 +1308,9 @@ export function MasterChatPane({
     }
 
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
-    if (exceedsAttachmentBudget(combinedAttachments)) {
-      showAttachmentBudgetError();
-      return false;
-    }
     sendIntent.payload = {
+      composerRun: {...runOptions, mode: executionMode, thinkingLevel: canSetEffort ? thinkingLevel : undefined},
+      thinkingLevel: canSetEffort ? thinkingLevel : undefined,
       content:
         trimmed ||
         (combinedAttachments.length > 0
@@ -1539,29 +1349,96 @@ export function MasterChatPane({
     inputRef.current?.focus();
   };
 
+  const commitComposerToken = (token: {
+    readonly kind: 'command' | 'mention' | 'ref';
+    readonly raw: string;
+    readonly label: string;
+    readonly icon: string;
+  }): void => {
+    setComposerTokens(prev => {
+      if (token.kind === 'command') {
+        const rest = prev.filter(t => t.kind !== 'command');
+        return [{...token, id: `cmd-${token.raw}`}, ...rest];
+      }
+      if (prev.some(t => t.raw === token.raw)) return prev;
+      return [
+        ...prev,
+        {...token, id: `${token.kind}-${token.raw}-${Date.now()}`},
+      ];
+    });
+  };
+
   const handleDraftChange = (val: string): void => {
+    setSlashIndex(0);
+    if (!val.startsWith('/') || val === '/') setSkillsOnly(false);
+    if (val.toLowerCase() === '/skills ') {selectSlash('/skills'); return;}
+    // Auto-commit "/command " when user hits space after a known slash command
+    const spaceCmd = /^(\/[a-zA-Z_-]+)\s+([\s\S]*)$/.exec(val);
+    if (spaceCmd) {
+      const matched = SLASH_COMMANDS.find(
+        c => c.cmd.toLowerCase() === spaceCmd[1]!.toLowerCase(),
+      );
+      if (matched) {
+        commitComposerToken({
+          kind: 'command',
+          raw: matched.cmd,
+          label: matched.cmd,
+          icon: matched.cmd === '/whiteboard' ? 'Edit' : 'Sparkle',
+        });
+        setDraft(spaceCmd[2] ?? '');
+        setSlashFilter('');
+        if (activePopup === 'slash') setActivePopup(null);
+        return;
+      }
+    }
+
     setDraft(val);
-    if (val.startsWith('/')) {
-      setPopupPos(anchorAboveRect(addBtnRef.current, 320, 260));
+    // Only show slash menu while typing the initial /command with NO whitespace
+    if (val.startsWith('/') && !/\s/.test(val)) {
+      const cardEl = addBtnRef.current?.closest(
+        '.mpw-card',
+      ) as HTMLElement | null;
+      setPopupPos(anchorAboveRect(cardEl ?? addBtnRef.current, 360, 260));
       setActivePopup('slash');
-      setSlashFilter(val.slice(1).split(/\s+/)[0]?.toLowerCase() ?? '');
+      setSlashFilter(val.slice(1).toLowerCase());
+      return;
     } else if (activePopup === 'slash') {
       setActivePopup(null);
+      setSlashFilter('');
     }
+
+    // Mention popup: active only when trailing token starts with @ and has no space
     const lastWord = val.split(/\s+/).pop() ?? '';
-    if (lastWord.startsWith('@') && !val.startsWith('/')) {
-      setPopupPos(anchorAboveRect(mentionBtnRef.current, 280, 240));
+    if (lastWord.startsWith('@') && lastWord.length >= 1 && !/\s$/.test(val)) {
+      const cardEl = addBtnRef.current?.closest(
+        '.mpw-card',
+      ) as HTMLElement | null;
+      setPopupPos(anchorAboveRect(cardEl ?? addBtnRef.current, 280, 240));
       setActivePopup('mention');
-    } else if (!val.endsWith('@') && activePopup === 'mention') {
+    } else if (activePopup === 'mention') {
       setActivePopup(null);
     }
   };
 
-  const filteredSlash = SLASH_COMMANDS.filter(
-    c =>
-      (!workspaceBot || c.cmd === '/projects' || c.cmd === '/delegate') &&
-      (!slashFilter || c.cmd.slice(1).includes(slashFilter)),
-  );
+  const skills = useComposerSkills(activePopup === 'slash' || activePopup === 'attach');
+  const filteredSlash = composerCommands(skills, slashFilter, skillsOnly);
+  function selectSlash(cmd: string) {
+    setSlashIndex(0);
+    setSlashFilter('');
+    if (cmd === '/skills') {
+      setSkillsOnly(true);
+      setActivePopup('slash');
+      setDraft('/');
+    } else {
+      commitComposerToken({kind:'command',raw:cmd,label:cmd,icon:cmd === '/whiteboard' ? 'Edit' : 'Sparkle'});
+      if (/^\/[^\s]*$/.test(draft)) setDraft('');
+      setActivePopup(null);
+    }
+    inputRef.current?.focus();
+  }
+  useEffect(() => {
+    if (activePopup === 'slash') composerRef.current?.querySelector('.mpw-slash-row[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+  }, [activePopup, slashIndex]);
 
   const recentFolderList = useMemo(() => {
     const seen = new Set<string>();
@@ -1593,26 +1470,28 @@ export function MasterChatPane({
       b.toLowerCase().includes(branchFilter.trim().toLowerCase()),
   );
 
-  const executionMode: SessionExecutionMode = session?.executionMode ?? 'auto';
-  const executionLabel =
-    executionMode === 'live'
-      ? t(language, '实时 CLI', 'Live CLI')
-      : executionMode === 'local'
-        ? t(language, '仅本地规则', 'Sandbox')
-        : t(language, '自动协同', 'Auto');
-
-  const queuedUnreadCount = unreadQueue.filter(
-    q => q.status === 'queued',
-  ).length;
-  const effortMeta =
-    EFFORT_LEVELS.find(e => e.value === effort) ?? EFFORT_LEVELS[2]!;
-  const effortIndex = EFFORT_LEVELS.findIndex(e => e.value === effort);
+  const contextEstimate = useMemo(() => ({
+    messages: Math.round((posts.reduce((n, post) => n + post.content.length, 0) + messages.reduce((n, message) => n + message.content.length, 0)) / 3.2),
+    documents: Math.round((collabDoc?.blocks.reduce((n, block) => n + block.markdown.length, 0) ?? 0) / 3.2),
+    attachments: posts.reduce((n, post) => n + post.attachments.length * 420, 0),
+    system: session ? 3200 : 0,
+  }), [posts, messages, collabDoc, session]);
+  const executionMode = runOptions.mode ?? session?.executionMode ?? 'auto';
 
   const botWork = useMemo(
     () => groupBotWork(posts, swarmSnapshot?.threads ?? []),
     [posts, swarmSnapshot],
   );
 
+  const chiefPlans = new Map(
+    channelTopPosts.flatMap(post => {
+      const snapshot = post.id.startsWith('chief-reply-') ? planFromPost(post) : null;
+      return snapshot === null ? [] : [[post.id.slice('chief-reply-'.length), snapshot] as const];
+    }),
+  );
+  const lastUserPost = channelTopPosts.filter(post => post.authorKind === 'human').at(-1)?.id;
+  const priorPlan = activeTurn && activeTurn.postId === lastUserPost && activeTurn.planItems === undefined
+    ? [...chiefPlans.entries()].filter(([id]) => id !== activeTurn.postId).at(-1)?.[1] : undefined;
   const postsWithDates = useMemo(() => {
     const out: {
       readonly key: string;
@@ -1635,37 +1514,15 @@ export function MasterChatPane({
     }
     return out;
   }, [channelTopPosts, language, botWork]);
-
-  const errorBanner = errorText ? (
-    <div
-      style={{
-        width: 'min(748px, calc(100% - 32px))',
-        margin: '10px auto 0',
-        padding: '9px 14px',
-        borderRadius: 12,
-        border: '1px solid var(--cds-hairline-strong)',
-        background: 'var(--cds-surface-2)',
-        color: 'var(--cds-ink)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: 10,
-        fontSize: 12.5,
-      }}
-      role="alert"
-    >
-      <span style={{whiteSpace: 'pre-line', overflowWrap: 'anywhere'}}>
-        {errorText}
-      </span>
-      <button type="button" className="cds-btn is-sm" onClick={onDismissError}>
-        {t(language, '关闭', 'Dismiss')}
-      </button>
-    </div>
-  ) : null;
+  const showThinking = useTranscriptView() !== 'normal';
+  const fileTails = useMemo(() => {
+    const activeIds = new Set(unreadQueue.filter(q => q.status !== 'done').map(q => q.postId));
+    if (activeTurn) activeIds.add(activeTurn.postId);
+    return postTurnTails(postsWithDates.map(entry => entry.post), postToolActivity, activeIds, showThinking);
+  }, [postsWithDates, unreadQueue, activeTurn, showThinking]);
 
   const composerSeat = (
-    <div
-      className="mpw-composer-seat"
+    <ComposerSeat
       ref={composerRef}
       onDragOver={e => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -1674,8 +1531,6 @@ export function MasterChatPane({
       }}
       onDrop={handleDrop}
     >
-      <div className="mpw-composer-stack">
-        {composerDraft.sendError ? errorBanner : null}
         {composerDraft.recoveryLimited ? (
           <div className="mp-pending-comments-bar" role="status">
             {t(
@@ -1743,7 +1598,7 @@ export function MasterChatPane({
                   type="button"
                   className="sd-btn is-primary"
                   style={{height: 24, fontSize: 11.5}}
-                  disabled={busy || Boolean(readingAttachments)}
+                  disabled={busy}
                   data-testid="composer-apply-comments-btn"
                   onClick={() => void handleSubmit(true)}
                 >
@@ -2153,8 +2008,8 @@ export function MasterChatPane({
             aria-label="Add another folder"
             title={t(language, '添加额外关联目录', 'Add another folder')}
             onClick={() => {
-              if (window.forgeops?.pickDirectory) {
-                void window.forgeops.pickDirectory().then(picked => {
+              if (window.harnessless?.pickDirectory) {
+                void window.harnessless.pickDirectory().then(picked => {
                   if (picked && !additionalFolders.includes(picked)) {
                     setAdditionalFolders(prev => [...prev, picked]);
                   }
@@ -2168,9 +2023,9 @@ export function MasterChatPane({
           </button>
         </div>
 
-        {/* 1:1 Claude Desktop / Magic Pointer Composer Card */}
+        {/* Unified Pill Composer + External Footer Row */}
         <form
-          className="mpw-input-form mp-compact-composer"
+          className="mpw-input-form mp-compact-composer mp-claude-composer"
           id="composer-form"
           onSubmit={e => {
             e.preventDefault();
@@ -2178,55 +2033,194 @@ export function MasterChatPane({
           }}
         >
           <div className="mpw-input-root">
-            <div className="mpw-card">
-              <div className="mpw-scroll">
-                <div className="mpw-input-line">
-                  <div
-                    className="mpw-grow"
-                    style={{minWidth: 0, flex: '1 1 0%', overflow: 'hidden'}}
-                  >
-                    <textarea
-                      ref={inputRef}
-                      data-testid="v4-composer-input"
-                      className="mpw-input"
-                      rows={1}
-                      maxLength={12000}
-                      value={draft}
-                      onChange={e => handleDraftChange(e.target.value)}
-                      onPaste={handlePaste}
-                      onKeyDown={e => {
-                        const native = e.nativeEvent as KeyboardEvent;
-                        if (
-                          e.key === 'Enter' &&
-                          !e.shiftKey &&
-                          !native.isComposing &&
-                          native.keyCode !== 229
-                        ) {
-                          e.preventDefault();
-                          void handleSubmit();
-                        }
-                      }}
-                      placeholder={
-                        hasContent
-                          ? t(
-                              language,
-                              '给主 Agent 发消息，或输入 / 命令',
-                              'Message Master Agent, or type /',
-                            )
-                          : t(
-                              language,
-                              '今天想推进什么软件目标？',
-                              'What would you like to build today?',
-                            )
-                      }
-                      aria-label="Message input"
-                    />
-                  </div>
+            <div className="mpw-card is-claude-pill">
+              {pendingAttachments.length > 0 ? (
+                <div
+                  className="mp-composer-attachments"
+                  id="composer-attachments"
+                  aria-label="Attachments"
+                >
+                  {pendingAttachments.map(att => {
+                    const isImage = att.kind === 'image' && Boolean(att.url);
+                    const fileName = att.fileName ?? att.title;
+                    const extMatch = fileName.match(/\.([a-z0-9]{1,8})$/i);
+                    const badgeLabel =
+                      extMatch?.[1]?.toUpperCase() ??
+                      (att.kind === 'video'
+                        ? 'VIDEO'
+                        : att.kind === 'link_preview'
+                          ? 'LINK'
+                          : att.kind === 'html_mockup'
+                            ? 'HTML'
+                            : 'FILE');
+                    const sizeText =
+                      typeof att.fileSizeBytes === 'number' &&
+                      att.fileSizeBytes > 0
+                        ? att.fileSizeBytes >= 1024 * 1024
+                          ? `${(att.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                          : att.fileSizeBytes >= 1024
+                            ? `${Math.max(1, Math.round(att.fileSizeBytes / 1024))} KB`
+                            : `${att.fileSizeBytes} B`
+                        : (att.domain ?? att.subtitle ?? '');
 
+                    return (
+                      <span
+                        key={att.id}
+                        className={`mchip ${isImage ? 'is-img' : 'is-file'}`}
+                      >
+                        {isImage ? (
+                          <img src={att.url} alt={att.title} />
+                        ) : (
+                          <span className="mchip-file-body">
+                            <span className="mchip-file-meta">
+                              <span
+                                className="mchip-file-name"
+                                title={att.title}
+                              >
+                                {att.title}
+                              </span>
+                              {sizeText ? (
+                                <span className="mchip-file-sub">
+                                  {sizeText}
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="mchip-file-badge">
+                              {att.kind === 'file' ? (
+                                <FileTypeIcon filename={fileName} size={12} />
+                              ) : att.kind === 'video' ? (
+                                <CdsIcon name="Play" size="xs" />
+                              ) : att.kind === 'link_preview' ? (
+                                <CdsIcon name="Globe" size="xs" />
+                              ) : (
+                                <CdsIcon name="CodeBlock" size="xs" />
+                              )}
+                              <span>{badgeLabel}</span>
+                            </span>
+                          </span>
+                        )}
+                        <small title={att.title}>{att.title}</small>
+                        <button
+                          type="button"
+                          className="mchip-x"
+                          aria-label={t(
+                            language,
+                            `移除附件 ${att.title}`,
+                            `Remove ${att.title}`,
+                          )}
+                          title={t(language, '移除附件', 'Remove attachment')}
+                          onClick={() =>
+                            setPendingAttachments(prev =>
+                              prev.filter(x => x.id !== att.id),
+                            )
+                          }
+                        >
+                          <CdsIcon name="X" size="xs" />
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
+              <ComposerInput
+                add={
+                  <button
+                    ref={addBtnRef}
+                    type="button"
+                    className="mpw-add is-claude-plus"
+                    id="composer-add"
+                    aria-label="Add attachment"
+                    aria-haspopup="menu"
+                    aria-expanded={activePopup === 'attach'}
+                    title={t(
+                      language,
+                      '添加文件、图片、文件夹、斜杠命令或插件',
+                      'Add files, folder, commands, connectors, or plugins',
+                    )}
+                    onClick={() =>
+                      openAnchoredPopup('attach', addBtnRef.current, 236, 210)
+                    }
+                  >
+                    <CdsIcon name="Add" size="small" />
+                  </button>
+                }
+                tokens={composerTokens.map(tok => (
+                  <button
+                    key={tok.id}
+                    type="button"
+                    className={`mp-composer-token-chip is-${tok.kind}`}
+                    data-testid={`composer-token-${tok.kind}`}
+                    title={t(language, '点击移除标签', 'Click to remove token')}
+                    onClick={() => {
+                      setComposerTokens(prev =>
+                        prev.filter(item => item.id !== tok.id),
+                      );
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <CdsIcon name={tok.icon} size="xs" />
+                    <span>{tok.label}</span>
+                  </button>
+                ))}
+                field={{
+                  ref: inputRef,
+                  'data-testid': 'v4-composer-input',
+
+                  maxLength: 12000,
+                  value: draft,
+                  onChange: e => handleDraftChange(e.target.value),
+                  onPaste: handlePaste,
+                  onKeyDown: e => {
+                    const native = e.nativeEvent as KeyboardEvent;
+                    if (
+                      e.key === 'Backspace' &&
+                      draft === '' &&
+                      composerTokens.length > 0
+                    ) {
+                      e.preventDefault();
+                      setComposerTokens(prev => prev.slice(0, -1));
+                      return;
+                    }
+                    if (activePopup === 'slash' && !native.isComposing && native.keyCode !== 229 && filteredSlash.length) {
+                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        setSlashIndex(i => (i + (e.key === 'ArrowDown' ? 1 : filteredSlash.length-1)) % filteredSlash.length);
+                        return;
+                      }
+                      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                        e.preventDefault(); selectSlash((filteredSlash[slashIndex] ?? filteredSlash[0]!).cmd); return;
+                      }
+                    }
+                    if (e.key === 'Escape' && activePopup) {
+                      e.preventDefault();
+                      setActivePopup(null);
+                      return;
+                    }
+                    if (
+                      e.key === 'Enter' &&
+                      !e.shiftKey &&
+                      !native.isComposing &&
+                      native.keyCode !== 229
+                    ) {
+                      e.preventDefault();
+                      void handleSubmit();
+                    }
+                  },
+                  placeholder:
+                    composerTokens.length > 0
+                      ? t(language, '继续输入内容…', 'Continue typing…')
+                      : t(
+                          language,
+                          '输入 / 使用命令，或直接发消息',
+                          'Type / for commands',
+                        ),
+                  'aria-label': 'Message input',
+                }}
+                submit={
                   <button
                     type="submit"
                     data-testid="v4-send-btn"
-                    className={`mpw-primary ${busy ? 'is-stop' : ''}`}
+                    className={`mpw-primary ${busy ? 'is-stop' : ''} ${draft.trim() || composerTokens.length > 0 || pendingAttachments.length > 0 ? 'is-ready' : 'is-quiet'}`}
                     title={
                       busy
                         ? t(language, '处理中…', 'Running…')
@@ -2235,8 +2229,8 @@ export function MasterChatPane({
                     aria-label={busy ? 'Running' : 'Send'}
                     disabled={
                       busy ||
-                      Boolean(readingAttachments) ||
                       (!draft.trim() &&
+                        composerTokens.length === 0 &&
                         pendingAttachments.length === 0 &&
                         !(queuedComments.length > 0 && onApplyQueuedComments))
                     }
@@ -2247,1048 +2241,135 @@ export function MasterChatPane({
                       strong={!busy}
                     />
                   </button>
+                }
+              />
+            </div>
+
+            {activePopup === 'attach' && <ComposerAddMenu language={language} placement={popupPos} skills={skills} connectors={gateway?.connectors}
+              onFiles={() => {setActivePopup(null); fileInputRef.current?.click();}}
+              onFolder={async () => {
+                setActivePopup(null);
+                const path = await window.harnessless?.pickDirectory();
+                if (path) commitComposerToken({kind:'ref', raw:path, label:repoShortName(path), icon:'Folder'});
+                inputRef.current?.focus();
+              }}
+              onSlash={() => {setSkillsOnly(false);setSlashIndex(0);setSlashFilter(''); setPopupPos(anchorAboveRect(addBtnRef.current,360,260)); setActivePopup('slash'); inputRef.current?.focus();}}
+              onSelect={raw => {commitComposerToken({kind:raw.startsWith('/') ? 'command' : 'ref', raw, label:raw, icon:'Sparkle'}); setActivePopup(null); inputRef.current?.focus();}}
+              onManageConnectors={() => {setActivePopup(null); onOpenSettings('connectors');}}
+            />}
+            {activePopup === 'slash' ? (
+              <div
+                className="mpw-add-menu mpw-slash-menu"
+                id="composer-add-menu"
+                role="listbox"
+                style={popupPosToStyle(popupPos)}
+              >
+                <div className="mpw-slash-rows" id="composer-slash-rows">
+                  {filteredSlash.length === 0 ? (
+                    <div className="mpw-slash-empty">
+                      {t(language, '无匹配命令', 'No matching commands')}
+                    </div>
+                  ) : (
+                    filteredSlash.map((item, index) => (
+                      <button
+                        key={item.cmd}
+                        type="button"
+                        className="mpw-slash-row"
+                        role="option" aria-selected={index===slashIndex}
+                        onClick={() => selectSlash(item.cmd)}
+                      >
+                        <span className="mpw-slash-text">
+                          <span className="mpw-slash-name">{item.cmd}</span>
+                          <small>
+                            {language === 'en' ? item.descEn : item.descZh}
+                          </small>
+                        </span>
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
+            ) : null}
 
-              {/* Pending Attachments INSIDE .mpw-card (1:1 MP DOM position) */}
-              {pendingAttachments.length > 0 ? (
-                <div
-                  className="mp-composer-attachments"
-                  id="composer-attachments"
-                  aria-label="Attachments"
-                >
-                  {pendingAttachments.map(att => (
-                    <span
-                      key={att.id}
-                      className={`mchip ${att.kind === 'image' ? 'is-img' : ''}`}
-                    >
-                      {att.kind === 'image' && att.url ? (
-                        <img src={att.url} alt={att.title} />
-                      ) : att.kind === 'file' ? (
-                        <FileTypeIcon
-                          filename={att.fileName ?? att.title}
-                          size={14}
-                        />
-                      ) : att.kind === 'video' ? (
-                        <CdsIcon name="Play" size="xs" />
-                      ) : att.kind === 'link_preview' ? (
-                        <CdsIcon name="Globe" size="xs" />
-                      ) : (
-                        <CdsIcon name="CodeBlock" size="xs" />
-                      )}
-                      <small title={att.title}>{att.title}</small>
-                      {att.kind === 'file' && att.subtitle ? (
-                        <span style={{flexShrink: 0}}>{att.subtitle}</span>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="mchip-x"
-                        aria-label="Remove attachment"
-                        onClick={() =>
-                          setPendingAttachments(prev =>
-                            prev.filter(x => x.id !== att.id),
-                          )
-                        }
-                      >
-                        <CdsIcon name="X" size="xs" />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
-
-              <div className="mpw-row">
-                <div className="mpw-tools">
+            {activePopup === 'mention' ? (
+              <div
+                className="mpw-model-menu"
+                role="listbox"
+                aria-label="Mention team member"
+                style={{
+                  ...popupPosToStyle(popupPos),
+                  minWidth: 270,
+                }}
+              >
+                {agents.map(agent => (
                   <button
-                    ref={addBtnRef}
+                    key={agent.id}
                     type="button"
-                    className="mpw-add"
-                    id="composer-add"
-                    aria-label="Add attachment"
-                    aria-haspopup="menu"
-                    aria-expanded={activePopup === 'attach'}
-                    title={t(
-                      language,
-                      '添加图片、视频、文件、链接或指令',
-                      'Add files, media, links, or commands',
-                    )}
-                    onClick={() =>
-                      openAnchoredPopup('attach', addBtnRef.current, 232, 210)
-                    }
-                  >
-                    <CdsIcon name="Add" size="small" />
-                  </button>
-
-                  {activePopup === 'attach' ? (
-                    <div
-                      className="mp-compact-menu"
-                      id="composer-attach-menu"
-                      role="menu"
-                      aria-label="Add"
-                      style={popupPosToStyle(popupPos)}
-                    >
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          fileInputRef.current?.click();
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="Attachment" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(
-                            language,
-                            '添加文件、图片或视频',
-                            'Add files, photos or videos',
-                          )}
-                        </span>
-                        <kbd>Ctrl+U</kbd>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          setLinkInputOpen(true);
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="Globe" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(language, '附加网址 / 链接', 'Attach URL / link')}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          setMockupInputOpen(true);
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="CodeBlock" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(
-                            language,
-                            '附加 HTML 交互原型',
-                            'Attach HTML prototype',
-                          )}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          void onOpenFolderPrompt();
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="Folder" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(language, '接入工程目录…', 'Add folder…')}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setSlashFilter('');
-                          setPopupPos(
-                            anchorAboveRect(addBtnRef.current, 320, 260),
-                          );
-                          setActivePopup('slash');
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="Scroll" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(language, '斜杠工作流指令', 'Slash commands')}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="mp-compact-menu-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          onOpenSettings('connectors');
-                        }}
-                      >
-                        <span className="mp-menu-icon">
-                          <CdsIcon name="Connectors" size="small" />
-                        </span>
-                        <span className="mp-compact-menu-label">
-                          {t(language, '外部连接器', 'Add connectors')}
-                        </span>
-                      </button>
-                    </div>
-                  ) : null}
-
-                  {activePopup === 'slash' ? (
-                    <div
-                      className="mpw-add-menu mpw-slash-menu"
-                      id="composer-add-menu"
-                      role="menu"
-                      style={popupPosToStyle(popupPos)}
-                    >
-                      <input
-                        type="search"
-                        id="composer-slash-search"
-                        autoFocus
-                        value={slashFilter}
-                        onChange={e => setSlashFilter(e.target.value)}
-                        placeholder={t(
-                          language,
-                          '筛选指令 (/prd /spec /ship…)',
-                          'Search commands…',
-                        )}
-                      />
-                      <div className="mpw-slash-rows" id="composer-slash-rows">
-                        {filteredSlash.map(item => (
-                          <button
-                            key={item.cmd}
-                            type="button"
-                            className="mpw-slash-row"
-                            onClick={() => {
-                              setActivePopup(null);
-                              setSlashFilter('');
-                              setDraft(
-                                language === 'en' && item.templateEn
-                                  ? item.templateEn
-                                  : item.template,
-                              );
-                              inputRef.current?.focus();
-                            }}
-                          >
-                            <span className="mpw-slash-text">
-                              <span className="mpw-slash-name">{item.cmd}</span>
-                              <small>
-                                {language === 'en' ? item.descEn : item.descZh}
-                              </small>
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-
-                  <button
-                    ref={mentionBtnRef}
-                    type="button"
-                    className="mpw-add mp-composer-secondary"
-                    id="composer-mention"
-                    aria-label="Mention teammate"
-                    title={t(language, '@ 召唤团队角色', 'Mention teammate')}
-                    aria-expanded={activePopup === 'mention'}
-                    onClick={() =>
-                      openAnchoredPopup(
-                        'mention',
-                        mentionBtnRef.current,
-                        280,
-                        240,
-                      )
-                    }
-                  >
-                    <CdsIcon name="Mention" size="small" />
-                  </button>
-
-                  {activePopup === 'mention' ? (
-                    <div
-                      className="mpw-model-menu"
-                      role="listbox"
-                      aria-label="Mention team member"
-                      style={{
-                        ...popupPosToStyle(popupPos),
-                        minWidth: 270,
-                      }}
-                    >
-                      {agents.map(agent => (
-                        <button
-                          key={agent.id}
-                          type="button"
-                          className="mpw-model-row"
-                          onClick={() => {
-                            setActivePopup(null);
-                            setDraft(prev => {
-                              const cleaned = prev.endsWith('@')
-                                ? prev.slice(0, -1)
-                                : prev;
-                              return cleaned.trim()
-                                ? `${cleaned.trim()} @${agent.handle} `
-                                : `@${agent.handle} `;
-                            });
-                            inputRef.current?.focus();
-                          }}
-                        >
-                          <span className="mpw-model-name">
-                            <AgentBrandIcon
-                              kernelId={resolveBrandForAgent({
-                                avatarKey: agent.avatarKey,
-                                bindingKind: agent.bindingKind,
-                                providerId: agent.providerId,
-                                harnessId: agent.harnessId,
-                              })}
-                              theme={theme}
-                              size={15}
-                            />
-                            <span className="mpw-model-label">
-                              {localizeAgentName(agent, language)} (@
-                              {agent.handle})
-                            </span>
-                          </span>
-                          <span className="mpw-model-source">
-                            {localizeResolvedModelLabel(
-                              agent.resolvedModelLabel,
-                              language,
-                            )}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <button
-                    ref={permBtnRef}
-                    type="button"
-                    className="mpw-perm mp-permission-seat"
-                    id="composer-permission"
-                    aria-haspopup="listbox"
-                    aria-expanded={activePopup === 'permission'}
-                    title={t(
-                      language,
-                      '切换执行策略模式',
-                      'Agent permissions for this turn',
-                    )}
-                    onClick={() =>
-                      openAnchoredPopup(
-                        'permission',
-                        permBtnRef.current,
-                        220,
-                        136,
-                      )
-                    }
-                  >
-                    <CdsIcon
-                      name="CaretDownSmall"
-                      size="xs"
-                      className="mpw-perm-chev"
-                    />
-                    <span className="mpw-perm-label">{executionLabel}</span>
-                  </button>
-
-                  {activePopup === 'permission' ? (
-                    <div
-                      className="mpw-perm-menu mp-permission-menu-seat"
-                      id="composer-permission-menu"
-                      role="listbox"
-                      style={popupPosToStyle(popupPos)}
-                    >
-                      {(
-                        [
-                          {
-                            id: 'auto',
-                            label: t(language, '自动协同 (Auto)', 'Auto'),
-                            desc: t(
-                              language,
-                              '优先真实接入，本地自动兜底',
-                              'Route automatically',
-                            ),
-                          },
-                          {
-                            id: 'live',
-                            label: t(language, '实时 CLI (Live)', 'Live CLI'),
-                            desc: t(
-                              language,
-                              '严格使用真实 API / CLI 内核',
-                              'Strict live provider/CLI',
-                            ),
-                          },
-                          {
-                            id: 'local',
-                            label: t(
-                              language,
-                              '本地沙箱 (Sandbox)',
-                              'Sandbox only',
-                            ),
-                            desc: t(
-                              language,
-                              '离线确定性本地推演',
-                              'Offline deterministic mode',
-                            ),
-                          },
-                        ] as const
-                      ).map(opt => {
-                        const isActive = executionMode === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="option"
-                            aria-selected={isActive}
-                            className={`mpw-perm-row ${isActive ? 'is-active' : ''}`}
-                            onClick={() => {
-                              setActivePopup(null);
-                              void onToggleExecutionMode(opt.id);
-                            }}
-                          >
-                            <span className="mpw-perm-row-text">
-                              <span className="mpw-perm-action">
-                                {opt.label}
-                              </span>
-                              <small>{opt.desc}</small>
-                            </span>
-                            <span className="mpw-perm-trail">
-                              {isActive ? (
-                                <span className="mpw-perm-check">
-                                  <CdsIcon name="Check" size="xs" />
-                                </span>
-                              ) : null}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Trailing 1:1 MP Model Picker + Effort Slider + Context Ring */}
-                <div className="mpw-trailing">
-                  <button
-                    ref={modelBtnRef}
-                    type="button"
-                    className="mpw-perm mpw-model"
-                    id="composer-model"
-                    aria-haspopup="listbox"
-                    aria-controls={
-                      activePopup === 'model'
-                        ? 'composer-model-menu'
-                        : undefined
-                    }
-                    aria-expanded={activePopup === 'model'}
-                    onKeyDown={event => {
-                      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
-                        return;
-                      event.preventDefault();
-                      const edge = event.key === 'ArrowDown' ? 'first' : 'last';
-                      if (activePopup === 'model') {
-                        const options = modelOptions();
-                        (edge === 'first'
-                          ? options[0]
-                          : options.at(-1)
-                        )?.focus();
-                        return;
-                      }
-                      modelOpeningFocus.current = edge;
-                      openAnchoredPopup(
-                        'model',
-                        modelBtnRef.current,
-                        304,
-                        260,
-                        true,
+                    className="mpw-model-row"
+                    onClick={() => {
+                      setActivePopup(null);
+                      commitComposerToken({
+                        kind: 'mention',
+                        raw: `@${agent.handle}`,
+                        label: `@${agent.handle}`,
+                        icon: 'Agent',
+                      });
+                      setDraft(prev =>
+                        prev.replace(/(?:^|\s)@[^\s]*$/, '').trim(),
                       );
+                      inputRef.current?.focus();
                     }}
-                    title={t(
-                      language,
-                      '切换协调模型或查看供应商配置',
-                      'Switch model or configure providers',
-                    )}
-                    onClick={() =>
-                      openAnchoredPopup(
-                        'model',
-                        modelBtnRef.current,
-                        304,
-                        260,
-                        true,
-                      )
-                    }
                   >
-                    {coordinator ? (
+                    <span className="mpw-model-name">
                       <AgentBrandIcon
                         kernelId={resolveBrandForAgent({
-                          avatarKey: coordinator.avatarKey,
-                          bindingKind: coordinator.bindingKind,
-                          providerId: coordinator.providerId,
-                          harnessId: coordinator.harnessId,
+                          avatarKey: agent.avatarKey,
+                          bindingKind: agent.bindingKind,
+                          providerId: agent.providerId,
+                          harnessId: agent.harnessId,
                         })}
                         theme={theme}
-                        size={14}
+                        size={15}
                       />
-                    ) : null}
-                    <span className="mpw-perm-label" id="composer-model-label">
-                      {coordinator?.resolvedModelLabel
-                        ? localizeResolvedModelLabel(
-                            coordinator.resolvedModelLabel,
-                            language,
-                          )
-                        : t(language, '默认模型', 'Default model')}
+                      <span className="mpw-model-label">
+                        {localizeAgentName(agent, language)} (@{agent.handle})
+                      </span>
                     </span>
-                    <CdsIcon
-                      name="CaretDownSmall"
-                      size="xs"
-                      className="mpw-perm-chev"
-                    />
-                  </button>
-
-                  {activePopup === 'model' ? (
-                    <div
-                      ref={modelMenuRef}
-                      className="mpw-model-menu"
-                      id="composer-model-menu"
-                      role="listbox"
-                      aria-label="Model catalog"
-                      onKeyDown={onModelKeyDown}
-                      style={{
-                        ...popupPosToStyle(popupPos),
-                        overflow: 'visible',
-                      }}
-                    >
-                      {effectivePinnedEntries.length === 0 ? (
-                        <div className="mpw-model-note">
-                          {t(
-                            language,
-                            '暂无已启用模型，请在设置中添加供应商。',
-                            'No models available. Configure providers in Settings.',
-                          )}
-                        </div>
-                      ) : (
-                        effectivePinnedEntries.map((entry, idx) => {
-                          const isCurrent =
-                            coordinator?.bindingKind === entry.bindingKind &&
-                            (entry.bindingKind === 'cli_harness'
-                              ? coordinator?.harnessId === entry.harnessId &&
-                                (!entry.modelId ||
-                                  coordinator?.modelId === entry.modelId)
-                              : coordinator?.providerId === entry.providerId &&
-                                coordinator?.modelId === entry.modelId);
-                          const brandId = resolveBrandForAgent({
-                            bindingKind: entry.bindingKind,
-                            providerId: entry.providerId,
-                            harnessId: entry.harnessId,
-                          });
-                          return (
-                            <button
-                              key={entry.key}
-                              type="button"
-                              role="option"
-                              aria-selected={isCurrent}
-                              aria-keyshortcuts={
-                                !isCurrent && idx < 9
-                                  ? String(idx + 1)
-                                  : undefined
-                              }
-                              className={`mpw-model-row ${isCurrent ? 'is-active' : ''}`}
-                              onClick={() => {
-                                closeModelMenu();
-                                if (onSelectCoordinatorModel) {
-                                  void onSelectCoordinatorModel({
-                                    bindingKind: entry.bindingKind,
-                                    providerId: entry.providerId ?? null,
-                                    modelId: entry.modelId ?? null,
-                                    harnessId: entry.harnessId ?? null,
-                                  });
-                                }
-                              }}
-                            >
-                              <span className="mpw-model-name">
-                                <AgentBrandIcon
-                                  kernelId={brandId}
-                                  theme={theme}
-                                  size={14}
-                                />
-                                <span
-                                  className="mpw-model-label"
-                                  title={entry.label}
-                                >
-                                  {entry.label}
-                                </span>
-                                <span
-                                  className="mpw-model-source"
-                                  title={entry.provider}
-                                >
-                                  {entry.provider}
-                                </span>
-                              </span>
-                              {isCurrent ? (
-                                <span className="mpw-perm-check">
-                                  <CdsIcon name="Check" size="xs" />
-                                </span>
-                              ) : idx < 9 ? (
-                                <kbd className="mpw-model-key">{idx + 1}</kbd>
-                              ) : null}
-                            </button>
-                          );
-                        })
+                    <span className="mpw-model-source">
+                      {localizeResolvedModelLabel(
+                        agent.resolvedModelLabel,
+                        language,
                       )}
-
-                      <hr className="mpw-model-divider" />
-
-                      <button
-                        type="button"
-                        className="mpw-model-row mpw-model-more"
-                        aria-expanded={modelMoreOpen}
-                        onClick={() => setModelMoreOpen(prev => !prev)}
-                      >
-                        <span className="mpw-model-name">
-                          {t(language, '更多模型 (Pin)', 'More models')}
-                        </span>
-                        <span className="mpw-model-chevron">
-                          <CdsIcon name="CaretRight" size="small" />
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        className="mpw-model-row"
-                        onClick={() => {
-                          setActivePopup(null);
-                          onOpenSettings('models');
-                        }}
-                      >
-                        <span className="mpw-model-name">
-                          {t(
-                            language,
-                            '角色路由与供应商管理…',
-                            'Configure providers & roles…',
-                          )}
-                        </span>
-                        <CdsIcon name="Settings" size="xs" />
-                      </button>
-
-                      {modelMoreOpen ? (
-                        <div
-                          className="mpw-model-menu mpw-model-more-panel"
-                          role="group"
-                          aria-label="More models"
-                          style={{
-                            left:
-                              popupPos.left + 282 + 312 <= window.innerWidth
-                                ? popupPos.left + 282
-                                : Math.max(12, popupPos.left - 320),
-                            ...(popupPos.bottom !== undefined
-                              ? {bottom: popupPos.bottom, top: 'auto'}
-                              : {
-                                  top: Math.max(42, (popupPos.top ?? 200) - 40),
-                                }),
-                          }}
-                        >
-                          {modelCatalog.map(entry => {
-                            const pinned = effectivePinnedEntries.some(
-                              p => p.key === entry.key,
-                            );
-                            const brandId = resolveBrandForAgent({
-                              bindingKind: entry.bindingKind,
-                              providerId: entry.providerId,
-                              harnessId: entry.harnessId,
-                            });
-                            return (
-                              <button
-                                key={entry.key}
-                                type="button"
-                                role="menuitemcheckbox"
-                                aria-checked={pinned}
-                                className="mpw-model-pin-row"
-                                onClick={() => togglePinModel(entry.key)}
-                              >
-                                <span className="mpw-model-pin-box">
-                                  {pinned ? (
-                                    <CdsIcon name="Check" size="xs" />
-                                  ) : null}
-                                </span>
-                                <span className="mpw-model-name">
-                                  <AgentBrandIcon
-                                    kernelId={brandId}
-                                    theme={theme}
-                                    size={14}
-                                  />
-                                  <span
-                                    className="mpw-model-label"
-                                    title={entry.label}
-                                  >
-                                    {entry.label}
-                                  </span>
-                                  <span
-                                    className="mpw-model-source"
-                                    title={entry.provider}
-                                  >
-                                    {entry.provider}
-                                  </span>
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  <button
-                    ref={effortBtnRef}
-                    type="button"
-                    className="mpw-add mp-composer-secondary"
-                    id="composer-effort"
-                    aria-label={`Reasoning effort: ${effortMeta.label}`}
-                    aria-haspopup="listbox"
-                    aria-expanded={activePopup === 'effort'}
-                    title={`Reasoning effort: ${effortMeta.label}`}
-                    onClick={() =>
-                      openAnchoredPopup(
-                        'effort',
-                        effortBtnRef.current,
-                        236,
-                        108,
-                        true,
-                      )
-                    }
-                  >
-                    <span id="composer-effort-label">{effortMeta.label}</span>
+                    </span>
                   </button>
-
-                  {activePopup === 'effort' ? (
-                    <div
-                      className="mpw-perm-menu mp-effort-menu"
-                      id="composer-effort-menu"
-                      role="dialog"
-                      aria-label="Reasoning effort"
-                      style={{
-                        ...popupPosToStyle(popupPos),
-                        padding: '10px 12px',
-                      }}
-                    >
-                      <div className="mp-effort-head">
-                        <span className="mp-effort-head-label">Effort</span>
-                        <strong className="mp-effort-head-value">
-                          {effortMeta.label}
-                        </strong>
-                        <span
-                          className="mp-effort-help"
-                          title={effortMeta.description}
-                        >
-                          <CdsIcon name="Help" size="xs" />
-                        </span>
-                      </div>
-                      <div className="mp-effort-body">
-                        <div className="mp-effort-scale">
-                          <span>Faster</span>
-                          <span>Smarter</span>
-                        </div>
-                        <div
-                          className="mp-effort-track"
-                          role="slider"
-                          tabIndex={0}
-                          aria-label="Reasoning effort"
-                          aria-valuemin={1}
-                          aria-valuemax={EFFORT_LEVELS.length}
-                          aria-valuenow={effortIndex + 1}
-                          aria-valuetext={effortMeta.label}
-                          onClick={e => {
-                            const rect =
-                              e.currentTarget.getBoundingClientRect();
-                            const usable = rect.width - 16;
-                            const ratio =
-                              usable > 0
-                                ? (e.clientX - rect.left - 8) / usable
-                                : 0;
-                            const idx = Math.max(
-                              0,
-                              Math.min(
-                                EFFORT_LEVELS.length - 1,
-                                Math.round(ratio * (EFFORT_LEVELS.length - 1)),
-                              ),
-                            );
-                            const nextVal = EFFORT_LEVELS[idx]!.value;
-                            setEffort(nextVal);
-                            try {
-                              window.localStorage.setItem(
-                                EFFORT_STORAGE_KEY,
-                                nextVal,
-                              );
-                            } catch {
-                              // Ignore storage errors.
-                            }
-                          }}
-                          onKeyDown={e => {
-                            const delta =
-                              e.key === 'ArrowLeft'
-                                ? -1
-                                : e.key === 'ArrowRight'
-                                  ? 1
-                                  : 0;
-                            if (!delta) return;
-                            e.preventDefault();
-                            const idx = Math.max(
-                              0,
-                              Math.min(
-                                EFFORT_LEVELS.length - 1,
-                                effortIndex + delta,
-                              ),
-                            );
-                            const nextVal = EFFORT_LEVELS[idx]!.value;
-                            setEffort(nextVal);
-                          }}
-                        >
-                          <div
-                            className="mp-effort-fill"
-                            style={{
-                              width: `calc(var(--mp-effort-inset) + ${effortIndex / (EFFORT_LEVELS.length - 1)} * (100% - 2 * var(--mp-effort-inset)))`,
-                            }}
-                          />
-                          <div
-                            className="mp-effort-thumb"
-                            style={{
-                              left: `calc(var(--mp-effort-inset) + ${effortIndex / (EFFORT_LEVELS.length - 1)} * (100% - 2 * var(--mp-effort-inset)))`,
-                            }}
-                          />
-                          {EFFORT_LEVELS.map((lvl, idx) => (
-                            <i
-                              key={lvl.value}
-                              className="mp-effort-tick"
-                              style={{
-                                left: `calc(10px + ${idx / (EFFORT_LEVELS.length - 1)} * (100% - 20px))`,
-                              }}
-                            />
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {/* 1:1 MP Context Ring using --mp-context-progress + Usage Popover + Breakdown */}
-                  <button
-                    ref={contextBtnRef}
-                    type="button"
-                    className="mpw-ring"
-                    id="composer-context"
-                    aria-label="Context usage"
-                    aria-haspopup="dialog"
-                    aria-expanded={activePopup === 'usage'}
-                    title={`Context ${tokenBreakdown.contextTokens.toLocaleString()} / ${tokenBreakdown.contextWindow.toLocaleString()} tokens`}
-                    data-empty={tokenBreakdown.progress <= 0 ? 'true' : 'false'}
-                    data-level={tokenBreakdown.level}
-                    style={
-                      {
-                        '--mp-context-progress': String(
-                          tokenBreakdown.progress,
-                        ),
-                      } as React.CSSProperties
-                    }
-                    onClick={() =>
-                      openAnchoredPopup(
-                        'usage',
-                        contextBtnRef.current,
-                        300,
-                        86,
-                        true,
-                      )
-                    }
-                  >
-                    <svg
-                      viewBox="0 0 20 20"
-                      width="15"
-                      height="15"
-                      aria-hidden="true"
-                    >
-                      <circle
-                        className="mp-context-track"
-                        cx="10"
-                        cy="10"
-                        r="6.75"
-                        pathLength="100"
-                      />
-                      <circle
-                        className="mp-context-value"
-                        cx="10"
-                        cy="10"
-                        r="6.75"
-                        pathLength="100"
-                      />
-                    </svg>
-                  </button>
-
-                  {activePopup === 'usage' ? (
-                    <div
-                      className="mp-usage-popover"
-                      id="composer-usage-popover"
-                      role="dialog"
-                      aria-label="Model usage for this session"
-                      style={popupPosToStyle(popupPos)}
-                    >
-                      <button
-                        type="button"
-                        className="mp-usage-head"
-                        aria-expanded={usageDetailsOpen}
-                        aria-controls="composer-usage-breakdown"
-                        onClick={() => setUsageDetailsOpen(prev => !prev)}
-                      >
-                        <span className="mp-usage-head-label">
-                          Context window
-                        </span>
-                        <span className="mp-usage-head-value">
-                          {compactTokenCount(tokenBreakdown.contextTokens)} /{' '}
-                          {compactTokenCount(tokenBreakdown.contextWindow)} (
-                          {Math.round(tokenBreakdown.ratio)}%)
-                        </span>
-                        <CdsIcon
-                          name="CaretRight"
-                          size="xs"
-                          className="mp-usage-chev"
-                        />
-                      </button>
-
-                      <div className="mp-usage-bar">
-                        <span
-                          className="mp-usage-seg is-system"
-                          data-kind="system"
-                          style={{
-                            width: `${(tokenBreakdown.systemTokens / tokenBreakdown.contextWindow) * 100}%`,
-                          }}
-                        />
-                        <span
-                          className="mp-usage-seg is-messages"
-                          data-kind="messages"
-                          style={{
-                            width: `${(tokenBreakdown.messageTokens / tokenBreakdown.contextWindow) * 100}%`,
-                          }}
-                        />
-                        <span
-                          className="mp-usage-seg is-memory"
-                          data-kind="memory"
-                          style={{
-                            width: `${(tokenBreakdown.memoryTokens / tokenBreakdown.contextWindow) * 100}%`,
-                          }}
-                        />
-                        <span
-                          className="mp-usage-seg is-tools"
-                          data-kind="tools"
-                          style={{
-                            width: `${(tokenBreakdown.attachmentTokens / tokenBreakdown.contextWindow) * 100}%`,
-                          }}
-                        />
-                        <span
-                          className="mp-usage-seg is-spacer"
-                          style={{flex: '1 1 auto'}}
-                        />
-                        <span
-                          className="mp-usage-seg is-autocompact"
-                          data-kind="autocompact"
-                          style={{
-                            width: `${(tokenBreakdown.autocompactBuffer / tokenBreakdown.contextWindow) * 100}%`,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-
-                  {activePopup === 'usage' && usageDetailsOpen ? (
-                    <div
-                      className="mp-usage-popover mp-usage-breakdown"
-                      id="composer-usage-breakdown"
-                      role="dialog"
-                      aria-label="Context window breakdown"
-                      style={{
-                        left: Math.max(12, popupPos.left - 312),
-                        ...(popupPos.bottom !== undefined
-                          ? {bottom: popupPos.bottom, top: 'auto'}
-                          : {top: Math.max(42, (popupPos.top ?? 200) - 140)}),
-                      }}
-                    >
-                      <div className="mp-usage-head">
-                        <span>Context window</span>
-                        <span className="mp-usage-head-value">
-                          {compactTokenCount(tokenBreakdown.contextTokens)} /{' '}
-                          {compactTokenCount(tokenBreakdown.contextWindow)}
-                        </span>
-                      </div>
-                      {(
-                        [
-                          {
-                            kind: 'system',
-                            label: 'System & Spec IR',
-                            value: tokenBreakdown.systemTokens,
-                          },
-                          {
-                            kind: 'messages',
-                            label: 'Channel messages',
-                            value: tokenBreakdown.messageTokens,
-                          },
-                          {
-                            kind: 'memory',
-                            label: 'Live Design Doc',
-                            value: tokenBreakdown.memoryTokens,
-                          },
-                          {
-                            kind: 'tools',
-                            label: 'Attachments & files',
-                            value: tokenBreakdown.attachmentTokens,
-                          },
-                          {
-                            kind: 'autocompact',
-                            label: 'Autocompact buffer',
-                            value: tokenBreakdown.autocompactBuffer,
-                          },
-                          {
-                            kind: 'available',
-                            label: 'Free space',
-                            value: tokenBreakdown.freeSpace,
-                          },
-                        ] as const
-                      ).map(row => {
-                        const pct = (
-                          (row.value / tokenBreakdown.contextWindow) *
-                          100
-                        ).toFixed(1);
-                        return (
-                          <div
-                            key={row.kind}
-                            className="mp-usage-row mp-usage-context-row"
-                            data-kind={row.kind}
-                          >
-                            <span className="mp-usage-row-label">
-                              <span
-                                className="mp-usage-swatch"
-                                data-kind={row.kind}
-                              />
-                              <span>{row.label}</span>
-                            </span>
-                            <span className="mp-usage-row-value">
-                              <span>{compactTokenCount(row.value)}</span>
-                              <span className="mp-usage-row-pct">{pct}%</span>
-                            </span>
-                          </div>
-                        );
-                      })}
-                      <div className="mp-usage-divider" />
-                      <div className="mp-usage-section">
-                        <span className="mp-usage-section-label">
-                          {t(
-                            language,
-                            '点击上下文环即可在右侧查看 Design Doc',
-                            'Click Design Doc tab to edit Spec context',
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
+                ))}
               </div>
+            ) : null}
+
+            {/* Clean Right-Aligned External Footer Bar (1:1 Image 4) */}
+            <div className="mpw-claude-footer">
+              <button
+                ref={mentionBtnRef}
+                type="button"
+                className="mpw-mention-anchor-hidden"
+                id="composer-mention"
+                aria-hidden="true"
+                tabIndex={-1}
+                onClick={() =>
+                  openAnchoredPopup('mention', mentionBtnRef.current, 280, 240)
+                }
+              />
+
+              <div style={{display:'contents'}} onPointerDownCapture={()=>{if (activePopup) setActivePopup(null);}}>
+              <ComposerRunControls language={language} theme={theme} modelCatalog={modelCatalog} coordinator={coordinator}
+                runOptions={runOptions} setRunOptions={setRunOptions} executionMode={executionMode} activeEntry={activeEntry}
+                canSetEffort={canSetEffort} onOpenSettings={() => onOpenSettings('models')}
+                context={<ComposerContext language={language} estimate={contextEstimate} limit={activeEntry?.contextWindow} />}
+              /></div>
             </div>
           </div>
         </form>
-      </div>
-    </div>
+    </ComposerSeat>
   );
 
   return (
@@ -3300,211 +2381,408 @@ export function MasterChatPane({
       data-testid="v4-master-chat"
     >
       <header className="mpw-header" ref={headerRef}>
-        <div className="mpw-title-row">
-          <div className="mpw-title-cluster">
-            <b className="mpw-title" id="chat-title">
-              {session
-                ? localizeSessionTitle(session.title, language)
-                : t(language, '新建研发流程', 'New workflow')}
-            </b>
-            {activeFolderLabel && !/^sdlc-v4-demo-/i.test(activeFolderLabel) ? (
-              <span className="mp-chat-project">
-                <span>{activeFolderLabel}</span>
-              </span>
-            ) : null}
-          </div>
-
-          <div className="mpw-header-actions">
-            {(superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0 &&
-            onOpenAttentionPage ? (
-              <button
-                type="button"
-                className="cds-header-pill is-attention"
-                data-testid="header-needs-you-pill"
-                onClick={onOpenAttentionPage}
-              >
-                <span className="cds-attention-dot" aria-hidden="true" />
-                <span>
-                  {t(
-                    language,
-                    `${superagentOverview?.stats24h.totalNeedsYou ?? 0} 项待拍板`,
-                    `${superagentOverview?.stats24h.totalNeedsYou ?? 0} need you`,
-                  )}
-                </span>
-              </button>
-            ) : null}
-
-            {twinGraph && !workspaceBot && onOpenTwinPage ? (
-              <button
-                type="button"
-                className="cds-header-pill"
-                data-testid="header-twin-graph-pill"
-                onClick={onOpenTwinPage}
-                title={t(
+        <InteractiveBreadcrumbBar
+          projectName={activeFolderLabel}
+          currentTitle={
+            session
+              ? localizeSessionTitle(session.title, language)
+              : t(language, '新建研发流程', 'New workflow')
+          }
+          statusTone={
+            busy || Boolean(activeTurn)
+              ? 'running'
+              : (superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0
+                ? 'attention'
+                : hasContent
+                  ? 'done'
+                  : 'idle'
+          }
+          statusLabel={
+            busy || Boolean(activeTurn)
+              ? t(language, '运行中', 'Running')
+              : (superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0
+                ? t(language, '等待拍板', 'Needs input')
+                : t(language, '就绪', 'Ready')
+          }
+          statusDetail={
+            sessionThreads.length > 0
+              ? t(
                   language,
-                  '查看 PM 细粒度单 Worker 双生检查点图',
-                  'Inspect single-executor Twin Checkpoint Graph',
-                )}
-              >
-                <span>
-                  {t(language, '双生图', 'Twin Graph')}{' '}
-                  {twinGraph.totalCheckpoints > 0
-                    ? `${twinGraph.passedCheckpoints}/${twinGraph.totalCheckpoints}`
-                    : t(language, '待拆解', 'No plan')}
-                </span>
-              </button>
-            ) : null}
-
-            {collabDoc && !workspaceBot ? (
-              <button
-                type="button"
-                className={`cds-header-pill ${inspectorOpen && (activeTab === 'doc' || activeTab === 'board' || activeTab === 'code') ? 'is-active' : ''}`}
-                data-testid="v4-open-doc-btn"
-                onClick={() => onOpenTab('doc')}
-              >
-                <span>{t(language, '协作文档', 'Design Doc')}</span>
-              </button>
-            ) : null}
-
-            {queuedUnreadCount > 0 ? (
-              <button
-                type="button"
-                className="cds-header-pill"
-                disabled={busy}
-                onClick={() => void onDrainUnreadQueue()}
-              >
-                <span>
-                  {t(
-                    language,
-                    `队列 ${queuedUnreadCount}`,
-                    `Queue ${queuedUnreadCount}`,
-                  )}
-                </span>
-              </button>
-            ) : null}
-
-            <button
-              type="button"
-              className={`mp-thread-action ${threadMenuOpen ? 'is-on' : ''}`}
-              id="thread-more"
-              aria-label="More options"
-              title={t(language, '更多操作', 'More options')}
-              aria-haspopup="menu"
-              aria-expanded={threadMenuOpen}
-              onClick={() => setThreadMenuOpen(prev => !prev)}
-            >
-              <CdsIcon name="DotsVertical" size="small" />
-            </button>
-          </div>
-        </div>
+                  `${sessionThreads.length} 条关联执行线程`,
+                  `${sessionThreads.length} linked threads`,
+                )
+              : undefined
+          }
+          needsYouCount={superagentOverview?.stats24h.totalNeedsYou ?? 0}
+          inspectorOpen={inspectorOpen}
+          activeTab={activeTab}
+          menuOpen={threadMenuOpen}
+          language={language}
+          onClickProject={() => onToggleTab('doc')}
+          onToggleTitleMenu={() => setThreadMenuOpen(prev => !prev)}
+          onOpenNeedsYou={onOpenAttentionPage}
+          onOpenFullTwinGraph={
+            twinGraph && !workspaceBot && onOpenTwinPage
+              ? onOpenTwinPage
+              : undefined
+          }
+          onToggleFlow={() => onToggleTab('dag')}
+          onToggleDocs={() => {
+            if (
+              inspectorOpen &&
+              activeTab === 'doc' &&
+              !document.getElementById('workspace-inspector')
+            ) {
+              onOpenTab('doc');
+              return;
+            }
+            onToggleTab('doc');
+          }}
+          onOpenTerminal={() => {
+            if (onOpenTerminal) onOpenTerminal();
+            else onToggleTab('code');
+          }}
+        />
 
         {threadMenuOpen ? (
           <div
-            className="mp-thread-menu"
+            className="mp-thread-menu is-claude-session-menu"
+            data-testid="session-title-menu"
             role="menu"
-            style={{top: 44, right: 16}}
+            style={{top: 44, left: 16}}
           >
             <button
               type="button"
-              disabled={busy || !channelTopPosts.length}
+              className={`mp-session-menu-row ${sessionSubmenu === 'open-in' ? 'is-open' : ''}`}
+              onMouseEnter={() => setSessionSubmenu('open-in')}
+              onClick={() =>
+                setSessionSubmenu(s => (s === 'open-in' ? null : 'open-in'))
+              }
+            >
+              <span>{t(language, '打开方式', 'Open in')}</span>
+              <CdsIcon name="CaretRight" size="xs" />
+            </button>
+
+            <hr className="mpw-model-divider" />
+
+            <button
+              type="button"
+              className="mp-session-menu-row"
+              onMouseEnter={() => setSessionSubmenu(null)}
               onClick={() => {
                 setThreadMenuOpen(false);
+                setSessionSubmenu(null);
+                void onOpenFolderPrompt();
+              }}
+            >
+              <span>{t(language, '重命名', 'Rename')}</span>
+              <kbd>R</kbd>
+            </button>
+
+            <button
+              type="button"
+              className="mp-session-menu-row"
+              disabled={busy || !channelTopPosts.length}
+              onMouseEnter={() => setSessionSubmenu(null)}
+              onClick={() => {
+                setThreadMenuOpen(false);
+                setSessionSubmenu(null);
                 const last = channelTopPosts.at(-1);
                 if (last) void onPostHistory('fork', last);
               }}
             >
-              {t(language, '分叉会话', 'Fork')}
+              <span>{t(language, '分叉会话', 'Fork')}</span>
+              <kbd>F</kbd>
             </button>
+
+            <hr className="mpw-model-divider" />
+
             <button
               type="button"
-              onClick={() => {
-                setThreadMenuOpen(false);
-                void onDemoRun();
-              }}
+              className={`mp-session-menu-row ${sessionSubmenu === 'transcript' ? 'is-open' : ''}`}
+              onMouseEnter={() => setSessionSubmenu('transcript')}
+              onClick={() =>
+                setSessionSubmenu(s =>
+                  s === 'transcript' ? null : 'transcript',
+                )
+              }
             >
-              <span>
-                {t(language, '一键初始化协同示例', 'Initialize demo workflow')}
-              </span>
+              <span>{t(language, '对话视图', 'Transcript view')}</span>
+              <CdsIcon name="CaretRight" size="xs" />
             </button>
+
             <button
               type="button"
-              onClick={() => {
-                setThreadMenuOpen(false);
-                void onOpenFolderPrompt();
-              }}
+              className={`mp-session-menu-row ${sessionSubmenu === 'output-style' ? 'is-open' : ''}`}
+              data-testid="session-output-style-trigger"
+              onMouseEnter={() => setSessionSubmenu('output-style')}
+              onClick={() =>
+                setSessionSubmenu(s =>
+                  s === 'output-style' ? null : 'output-style',
+                )
+              }
             >
-              <span>
-                {t(language, '关联本地代码目录', 'Link local repository')}
-              </span>
+              <span>{t(language, '输出风格', 'Output style')}</span>
+              <CdsIcon name="CaretRight" size="xs" />
             </button>
+
+            <hr className="mpw-model-divider" />
+
             <button
               type="button"
+              className="mp-session-menu-row"
+              onMouseEnter={() => setSessionSubmenu(null)}
               onClick={() => {
                 setThreadMenuOpen(false);
+                setSessionSubmenu(null);
                 onOpenSettings('models');
               }}
             >
-              <span>
+              <span>{t(language, '归档', 'Archive')}</span>
+              <kbd>A</kbd>
+            </button>
+
+            <button
+              type="button"
+              className="mp-session-menu-row is-danger"
+              onMouseEnter={() => setSessionSubmenu(null)}
+              onClick={() => {
+                setThreadMenuOpen(false);
+                setSessionSubmenu(null);
+                onClearWorkspaceFolder?.();
+              }}
+            >
+              <span>{t(language, '删除', 'Delete')}</span>
+              <kbd>D</kbd>
+            </button>
+
+            {sessionSubmenu === 'open-in' ? (
+              <div className="mp-session-submenu" role="menu">
+                <button
+                  type="button"
+                  className="mp-session-menu-row"
+                  onClick={() => {
+                    setThreadMenuOpen(false);
+                    setSessionSubmenu(null);
+                    void onOpenFolderPrompt();
+                  }}
+                >
+                  <span>{t(language, '本地代码目录…', 'Local folder…')}</span>
+                  <kbd>1</kbd>
+                </button>
+                {onOpenTwinPage ? (
+                  <button
+                    type="button"
+                    className="mp-session-menu-row"
+                    onClick={() => {
+                      setThreadMenuOpen(false);
+                      setSessionSubmenu(null);
+                      onOpenTwinPage();
+                    }}
+                  >
+                    <span>{t(language, '双生检查点图', 'Twin Graph')}</span>
+                    <kbd>2</kbd>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="mp-session-menu-row"
+                  onClick={() => {
+                    setThreadMenuOpen(false);
+                    setSessionSubmenu(null);
+                    onOpenTab('doc');
+                  }}
+                >
+                  <span>{t(language, '协作文档与规格', 'Design Doc')}</span>
+                  <kbd>3</kbd>
+                </button>
+              </div>
+            ) : null}
+
+            {sessionSubmenu === 'transcript' ? (
+              <div className="mp-session-submenu" role="menu">
+                <TranscriptViewMenu language={language} onClose={()=>{setThreadMenuOpen(false);setSessionSubmenu(null);}}/>
+              </div>
+            ) : null}
+
+            {sessionSubmenu === 'output-style' ? (
+              <div
+                className="mp-session-submenu is-output-style"
+                data-testid="output-style-submenu"
+                role="menu"
+              >
+                {[...BUILTIN_OUTPUT_STYLES, ...customStyles].map(style => {
+                  const isActive = outputStyle === style.id;
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isActive}
+                      className="mp-session-menu-row"
+                      title={
+                        language === 'en'
+                          ? style.description
+                          : style.descriptionZh
+                      }
+                      onClick={() => {
+                        setOutputStyle(style.id);
+                        try {
+                          window.localStorage.setItem(
+                            ACTIVE_STYLE_STORAGE_KEY,
+                            style.id,
+                          );
+                        } catch {
+                          // ignore
+                        }
+                        setThreadMenuOpen(false);
+                        setSessionSubmenu(null);
+                      }}
+                    >
+                      <span>
+                        {language === 'en' ? style.name : style.nameZh}
+                      </span>
+                      {isActive ? (
+                        <span className="mpw-claude-check">
+                          <CdsIcon name="Check" size="xs" />
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+                <hr className="mpw-model-divider" />
+                <button
+                  type="button"
+                  className="mp-session-menu-row"
+                  onClick={() => {
+                    setThreadMenuOpen(false);
+                    setSessionSubmenu(null);
+                    setNewStyleModalOpen(true);
+                  }}
+                >
+                  <span>{t(language, '新建风格…', 'New style…')}</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        {newStyleModalOpen ? (
+          <div
+            className="mp-style-modal-backdrop"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setNewStyleModalOpen(false)}
+          >
+            <div
+              className="mp-style-modal-card"
+              onClick={ev => ev.stopPropagation()}
+            >
+              <h4>{t(language, '新建输出风格', 'New output style')}</h4>
+              <p>
                 {t(
                   language,
-                  '配置模型供应商与角色绑定…',
-                  'Configure providers & agent roles…',
+                  '描述你期望的表达语气、篇幅与结构，保存后立即出现在输出风格菜单中。',
+                  'Describe the style, tone, and structure. It applies to the next turn immediately.',
                 )}
-              </span>
-            </button>
+              </p>
+              <input
+                type="text"
+                className="sd-input"
+                value={newStyleName}
+                onChange={e => setNewStyleName(e.target.value)}
+                placeholder={t(
+                  language,
+                  '风格名称（例如：严苛审稿人）',
+                  'Name (optional)',
+                )}
+              />
+              <textarea
+                rows={3}
+                className="sd-input"
+                value={newStyleDesc}
+                onChange={e => setNewStyleDesc(e.target.value)}
+                placeholder={t(
+                  language,
+                  '结论先行，先给差异证据再展开细节，无客套废话。',
+                  'Short answers first, then detail. No filler words.',
+                )}
+              />
+              <div className="mp-style-modal-actions">
+                <button
+                  type="button"
+                  className="cds-btn is-sm"
+                  onClick={() => setNewStyleModalOpen(false)}
+                >
+                  {t(language, '取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  className="cds-btn is-sm is-primary"
+                  disabled={!newStyleDesc.trim()}
+                  onClick={() => {
+                    const name =
+                      newStyleName.trim() ||
+                      t(language, '自定义风格', 'Custom style');
+                    const id = `custom-${Date.now()}`;
+                    const nextList = saveCustomOutputStyle({
+                      id,
+                      name,
+                      nameZh: name,
+                      description: newStyleDesc.trim(),
+                      descriptionZh: newStyleDesc.trim(),
+                      promptDirective: `Output style (${name}): ${newStyleDesc.trim()}`,
+                      custom: true,
+                    });
+                    setCustomStyles(nextList);
+                    setOutputStyle(id);
+                    try {
+                      window.localStorage.setItem(ACTIVE_STYLE_STORAGE_KEY, id);
+                    } catch {
+                      // ignore
+                    }
+                    setNewStyleName('');
+                    setNewStyleDesc('');
+                    setNewStyleModalOpen(false);
+                  }}
+                >
+                  {t(language, '保存并启用', 'Create & apply')}
+                </button>
+              </div>
+            </div>
           </div>
         ) : null}
       </header>
 
-      {/* Quiet Parallel Workflow Switcher Strip: only appears when >= 2 parallel workflows exist */}
-      {hasContent &&
-      (superagentOverview?.workflows.length ?? 0) >= 2 &&
-      onSelectSessionId ? (
-        <div
-          className="cds-parallel-strip"
-          data-testid="parallel-workflows-strip"
-        >
-          <div className="cds-parallel-strip-left">
-            <span style={{color: 'var(--cds-ink-muted)', flexShrink: 0}}>
-              {t(language, '并行流程', 'Parallel')}
-            </span>
-            <div className="cds-parallel-strip-pills">
-              {superagentOverview!.workflows.slice(0, 4).map(wf => {
-                const isCur = wf.sessionId === session?.id;
-                return (
-                  <button
-                    key={wf.sessionId}
-                    type="button"
-                    className={`cds-header-pill ${isCur ? 'is-active' : wf.needsYouCount > 0 ? 'is-attention' : ''}`}
-                    style={{height: 24, padding: '0 9px', fontSize: 11.5}}
-                    onClick={() => onSelectSessionId(wf.sessionId)}
-                  >
-                    {wf.needsYouCount > 0 && !isCur ? (
-                      <span className="cds-attention-dot" aria-hidden="true" />
-                    ) : null}
-                    <span
-                      style={{
-                        maxWidth: 160,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {localizeSessionTitle(wf.title, language)}
-                    </span>
-                    <span style={{opacity: 0.72}}>
-                      {wf.passedCheckpoints}/{wf.totalCheckpoints}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      ) : null}
-
       <div className="mpw-scrollbody">
-        {composerDraft.sendError ? null : errorBanner}
+        {errorText ? (
+          <div
+            style={{
+              width: 'min(748px, calc(100% - 32px))',
+              margin: '10px auto 0',
+              padding: '9px 14px',
+              borderRadius: 12,
+              border: '1px solid var(--cds-hairline-strong)',
+              background: 'var(--cds-surface-2)',
+              color: 'var(--cds-ink)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: 12.5,
+            }}
+            role="alert"
+          >
+            <span>{errorText}</span>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={onDismissError}
+            >
+              {t(language, '关闭', 'Dismiss')}
+            </button>
+          </div>
+        ) : null}
 
         {!hasContent ? (
           <section
@@ -3514,21 +2792,8 @@ export function MasterChatPane({
             data-testid="v4-home-empty"
           >
             <header className="mp-home-heading">
-              <StarburstMark size={44} prismatic spinning={busy} />
-              <span className="ac-home-master-pill">
-                <span className="ac-home-master-dot" aria-hidden="true" />
-                <span>
-                  {t(
-                    language,
-                    '单入口工程总管 · 后台多 Agent 自动协同',
-                    'Single Master Agent · Autonomous Background Crew',
-                  )}
-                </span>
-              </span>
-              <h1
-                id="studio-home-title"
-                style={{fontFamily: "'Anthropic Serif', Georgia, serif"}}
-              >
+              <StarburstMark size={40} prismatic spinning={busy} />
+              <h1 id="studio-home-title">
                 {workspaceBot
                   ? t(
                       language,
@@ -3583,7 +2848,7 @@ export function MasterChatPane({
             )}
           </section>
         ) : (
-          /* Authentic Claude Desktop Editorial Conversation Stream (7-stop non-linear scroll fade) */
+          /* Editorial Conversation Stream (reading rhythm + 7-stop scroll fade) */
           <div
             className="mpw-stream cds-scroll-fade-y"
             id="stream"
@@ -3596,8 +2861,12 @@ export function MasterChatPane({
             }}
             onScroll={e => {
               const el = e.currentTarget;
-              isNearBottomRef.current =
-                el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+              const distFromBottom =
+                el.scrollHeight - el.scrollTop - el.clientHeight;
+              const near = distFromBottom <= 48;
+              isNearBottomRef.current = near;
+
+              setSelectionBar(null);
             }}
           >
             {offscreenApprovalIds.length > 0 ? (
@@ -3624,7 +2893,9 @@ export function MasterChatPane({
               </button>
             ) : null}
 
-            <div className="cds-chat-column" data-testid="v4-chat-stream">
+            <ConversationTranscript scope={String(session?.id) + ':' + currentChannel?.id + ':' + hasContent}
+              data-testid="v4-chat-stream"
+            >
               {/* Inline Single-Executor Twin Checkpoint Card (solvable directly inside Master Chat) */}
               {twinGraph && !workspaceBot && twinGraph.totalCheckpoints > 0 ? (
                 <div
@@ -3739,8 +3010,6 @@ export function MasterChatPane({
                         th => th.threadId === swarmAtt.swarmThreadId,
                       )
                     : undefined;
-                  const morandiColor =
-                    liveSwarm?.colorToken ?? swarmAtt?.swarmColor ?? null;
                   const imageAtts = post.attachments.filter(
                     a => a.kind === 'image' && Boolean(a.url),
                   );
@@ -3755,7 +3024,7 @@ export function MasterChatPane({
                       a.kind !== 'bot_summary' &&
                       a.kind !== 'workspace_project' &&
                       a.kind !== 'tool_trace' &&
-                      a.kind !== 'prompt_suggestions',
+                      a.kind !== 'prompt_suggestions' && (post.authorKind==='human'||!fileReceipt(a)),
                   );
                   const timeStr = new Date(post.createdAt).toLocaleTimeString(
                     language === 'en' ? 'en-US' : 'zh-CN',
@@ -3784,10 +3053,24 @@ export function MasterChatPane({
                           att.kind === 'file',
                       )
                     : [];
+                  const {items:mappedPostTools, activity, summary:reasoningSummary} = postToolActivity(post);
                   const work = botWork.groups.get(post.id);
+                  const savedPlan = planFromPost(post);
+                  const ownsChief = matchingTurn?.postId === post.id;
+                  const sourcePlan = ownsChief ? matchingTurn.planItems ?? chiefPlans.get(post.id) : chiefPlans.get(post.id);
+                  const stalePlan = ownsChief && sourcePlan === undefined ? priorPlan : undefined;
+                  const awaitsChild = post.id === lastUserPost && sessionThreads.some(thread =>
+                    thread.sourcePostId === post.id && !thread.error && !thread.isStalled &&
+                    ['starting','running','monitoring'].includes(thread.status));
+                  const sourcePhase = ownsChief && matchingTurn.phase !== 'done' && post.id === lastUserPost
+                    ? chiefPlanPhase(matchingTurn) : awaitsChild ? 'waiting' : 'settled';
+                  const directPhase = queuedPlanPhase(post, unreadQueue);
+                  if (savedPlan !== null && !post.content.trim() && post.attachments.every(att => att.traceMode === 'plan')) {
+                    return <PlanStreamCard key={key} planId={post.id} items={savedPlan} language={language} phase={directPhase} />;
+                  }
 
                   return (
-                    <div key={key}>
+                    <Fragment key={key}>
                       {dateLabel ? (
                         <div className="cds-date-sep">
                           <span>{dateLabel}</span>
@@ -3795,82 +3078,78 @@ export function MasterChatPane({
                       ) : null}
 
                       {isHuman ? (
-                        <article
-                          className="cds-turn-user"
-                          data-testid={`collab-post-${post.id}`}
+                        <ConversationTurn human actions={messageActions} testId={`collab-post-${post.id}`}
                           tabIndex={focusPostId === post.id ? -1 : undefined}
-                        >
-                          <div className="cds-user-bubble">
-                            <MpMarkdown
-                              text={post.content}
-                              onMentionClick={handle => {
-                                const clean = handle.startsWith('@')
-                                  ? handle
-                                  : `@${handle}`;
-                                setDraft(prev =>
-                                  prev.includes(clean)
-                                    ? prev
-                                    : prev.trim()
-                                      ? `${prev.trim()} ${clean} `
-                                      : `${clean} `,
-                                );
-                                inputRef.current?.focus();
-                              }}
-                              onImageClick={(src, alt) =>
-                                setLightbox({src, alt})
-                              }
-                            />
-                          </div>
-                          {humanAtts.length > 0 ? (
-                            <div className="sd-feed-attachments">
-                              {humanAtts.map(att => (
-                                <RichMediaAttachment
-                                  key={att.id}
-                                  postId={post.id}
-                                  attachment={att}
-                                  busy={busy}
-                                  language={language}
-                                  onOpenTab={onOpenTab}
-                                  onZoomImage={(src, alt) =>
-                                    setLightbox({src, alt})
-                                  }
-                                />
-                              ))}
-                            </div>
-                          ) : null}
-                          {messageActions}
-                        </article>
+                          additions={humanAtts.length > 0 ? (
+                              <div className="sd-feed-attachments">
+                                {humanAtts.map(att => (
+                                  <RichMediaAttachment
+                                    key={att.id}
+                                    postId={post.id}
+                                    attachment={att}
+                                    busy={busy}
+                                    language={language}
+                                    onOpenTab={onOpenTab}
+                                    onZoomImage={(src, alt) =>
+                                      setLightbox({src, alt})
+                                    }
+                                  />
+                                ))}
+                              </div>
+                            ) : null}>
+                              <MpMarkdown
+                                text={post.content}
+                                onMentionClick={handle => {
+                                  const clean = handle.startsWith('@')
+                                    ? handle
+                                    : `@${handle}`;
+                                  setDraft(prev =>
+                                    prev.includes(clean)
+                                      ? prev
+                                      : prev.trim()
+                                        ? `${prev.trim()} ${clean} `
+                                        : `${clean} `,
+                                  );
+                                  inputRef.current?.focus();
+                                }}
+                                onImageClick={(src, alt) =>
+                                  setLightbox({src, alt})
+                                }
+                              />
+                        </ConversationTurn>
                       ) : (
-                        <article
-                          className="cds-turn-assistant"
-                          data-testid={`collab-post-${post.id}`}
-                        >
-                          <div className="cds-assistant-meta">
-                            <span
-                              className="cds-assistant-spark"
-                              data-role={
-                                /architect|架构/i.test(
-                                  `${post.authorId} ${post.authorName}`,
-                                )
-                                  ? 'architect'
-                                  : /pm|product|产品/i.test(
-                                        `${post.authorId} ${post.authorName}`,
-                                      )
-                                    ? 'pm'
-                                    : /coder|builder|dev|实现/i.test(
-                                          `${post.authorId} ${post.authorName}`,
-                                        )
-                                      ? 'coder'
-                                      : /review|qa|test|审校/i.test(
-                                            `${post.authorId} ${post.authorName}`,
-                                          )
-                                        ? 'reviewer'
-                                        : 'master'
-                              }
-                              aria-hidden="true"
-                            >
-                              <CdsIcon name="Sparkle" size="xs" />
-                            </span>
+                        <ConversationTurn human={false} actions={messageActions} testId={`collab-post-${post.id}`}
+                          heading={
+                          <div className="mp-chat-speaker-quiet">
+                            {isBotOrchestratorPost(post) ? (
+                              <span
+                                className="bot-speaker-mascot"
+                                aria-hidden="true"
+                              >
+                                <BotAvatar
+                                  avatar="mascot:A1"
+                                  avatarColor="#1f3349"
+                                  avatarOutfit="none"
+                                  name="Harnessless Bot"
+                                  size={20}
+                                  rounded="circle"
+                                />
+                              </span>
+                            ) : (
+                              <span
+                                className="ws-agent-circle-avatar is-xs"
+                                aria-hidden="true"
+                              >
+                                <AgentBrandIcon
+                                  kernelId={resolveBrandForAgent({
+                                    avatarKey:
+                                      post.authorAvatar || post.authorId,
+                                  })}
+                                  theme={theme}
+                                  size={13}
+                                />
+                              </span>
+                            )}
                             <button
                               type="button"
                               className="cds-assistant-name"
@@ -3890,25 +3169,30 @@ export function MasterChatPane({
                                 language,
                               )}
                             </button>
+                            {(() => {
+                              const latestBotPostId = [...posts]
+                                .reverse()
+                                .find(isBotOrchestratorPost)?.id;
+                              const postSpans = deriveDelegationSpansForPost(
+                                post,
+                                delegationSpans,
+                                swarmSnapshot?.threads ?? [],
+                                post.id === latestBotPostId,
+                              );
+                              return postSpans.length > 0 ? (
+                                <AgentAvatarStack
+                                  spans={postSpans}
+                                  theme={theme}
+                                  language={language}
+                                />
+                              ) : null;
+                            })()}
                             <HistoricalQueryAction
                               post={post}
                               language={language}
                               busy={busy}
                               onRecover={onRecoverWorkspaceQuery}
                             />
-                            {swarmAtt ? (
-                              <span className="cds-assistant-lens-pill">
-                                {morandiColor ? (
-                                  <span
-                                    className={`sl-morandi-dot is-${morandiColor}`}
-                                    aria-hidden="true"
-                                  />
-                                ) : null}
-                                <span>
-                                  {liveSwarm?.title ?? swarmAtt.title}
-                                </span>
-                              </span>
-                            ) : null}
                             {post.threadStatus === 'resolved' ? (
                               <span className="sd-pill is-success">
                                 {t(language, '已确认', 'Resolved')}
@@ -3916,26 +3200,96 @@ export function MasterChatPane({
                             ) : null}
                           </div>
 
-                          <div className="cds-editorial-body">
-                            <MpMarkdown
-                              text={post.content}
-                              onMentionClick={handle => {
-                                const clean = handle.startsWith('@')
-                                  ? handle
-                                  : `@${handle}`;
-                                setDraft(prev =>
-                                  prev.includes(clean)
-                                    ? prev
-                                    : prev.trim()
-                                      ? `${prev.trim()} ${clean} `
-                                      : `${clean} `,
+                          }>
+
+                            {(() => {
+                              const isDispatchNoise =
+                                Boolean(swarmAtt) &&
+                                /^(?:已派发(?:只读分析|线程|任务)[「「]|Dispatched\s+(?:read-only\s+)?(?:thread|analysis))/iu.test(
+                                  post.content.trim(),
                                 );
-                                inputRef.current?.focus();
-                              }}
-                              onImageClick={(src, alt) =>
-                                setLightbox({src, alt})
-                              }
-                            />
+                              const dispatchTitle =
+                                liveSwarm?.title ?? swarmAtt?.title ?? '';
+                              const mergedTools: StreamToolCallItem[] = [
+                                ...mappedPostTools,
+                                ...(swarmAtt
+                                  ? [
+                                      {
+                                        id: `dispatch-${post.id}`,
+                                        name: dispatchTitle,
+                                        kind: 'agent' as const,
+                                        target: dispatchTitle,
+                                        state:
+                                          liveSwarm?.status === 'running'
+                                            ? ('busy' as const)
+                                            : liveSwarm?.status === 'failed'
+                                              ? ('failed' as const)
+                                              : ('done' as const),
+                                        onSelect: () => {
+                                          const matchingLive =
+                                            liveSwarm &&
+                                            liveThreads.find(
+                                              lt =>
+                                                lt.threadId ===
+                                                liveSwarm.threadId,
+                                            );
+                                          if (
+                                            matchingLive &&
+                                            onOpenLiveThread
+                                          ) {
+                                            onOpenLiveThread(matchingLive);
+                                          } else {
+                                            onOpenTab('thread', {
+                                              threadId: post.id,
+                                            });
+                                          }
+                                        },
+                                      },
+                                    ]
+                                  : []),
+                              ];
+
+                              return (
+                                <>
+                                  <TurnActivityBlocks activity={activity}
+                                    summary={reasoningSummary} items={mergedTools} language={language}
+                                    triggerTestId={swarmAtt ? 'sd-swarm-open-btn' : undefined}/>
+                                  {savedPlan && !post.id.startsWith('chief-reply-') && (
+                                    <PlanStreamCard
+                                      planId={post.id}
+                                      items={savedPlan}
+                                      language={language}
+                                      phase={directPhase}
+                                    />
+                                  )}
+                                  {!isDispatchNoise ? (
+                                    <div className="mp-chat-answer">
+                                      <MpMarkdown
+                                        text={post.content}
+                                        onMentionClick={handle => {
+                                          const clean = handle.startsWith('@')
+                                            ? handle
+                                            : `@${handle}`;
+                                          commitComposerToken({
+                                            kind: 'mention',
+                                            raw: clean,
+                                            label: clean,
+                                            icon: 'Agent',
+                                          });
+                                          inputRef.current?.focus();
+                                        }}
+                                        onImageClick={(src, alt) =>
+                                          setLightbox({src, alt})
+                                        }
+                                      />
+                                    </div>
+                                  ) : null}
+                                </>
+                              );
+                            })()}
+
+                            <ConversationFileReceipts attachments={post.attachments} {...fileTails.get(post.id)}
+                              settled={fileTails.has(post.id)} save={(id,text)=>onSaveMockupHtml(post.id,id,text)}/>
 
                             <BotProjectReferences
                               post={post}
@@ -4014,48 +3368,13 @@ export function MasterChatPane({
                                 ))}
                               </div>
                             ) : null}
-                          </div>
-
-                          <div
-                            className={`cds-turn-actions ${!swarmAtt && replyCount > 0 ? 'has-replies' : ''}`}
-                          >
-                            <button
-                              type="button"
-                              className="cds-quiet-action"
-                              data-testid={`open-thread-${post.id}`}
-                              onClick={() =>
-                                onOpenTab('thread', {threadId: post.id})
-                              }
-                            >
-                              <CdsIcon name="Chat" size="xs" />
-                              <span>
-                                {replyCount > 0
-                                  ? `${replyCount} ${t(language, '条回复', 'replies')}`
-                                  : t(language, '线程', 'Thread')}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              className="cds-quiet-action"
-                              onClick={() =>
-                                void onToggleResolveThread(
-                                  post.id,
-                                  post.threadStatus === 'resolved'
-                                    ? 'open'
-                                    : 'resolved',
-                                )
-                              }
-                            >
-                              <CdsIcon name="Check" size="xs" />
-                              <span>
-                                {post.threadStatus === 'resolved'
-                                  ? t(language, '重开', 'Reopen')
-                                  : t(language, '确认', 'Resolve')}
-                              </span>
-                            </button>
-                          </div>
-                          {messageActions}
-                        </article>
+                        </ConversationTurn>
+                      )}
+                      {isHuman && (post.id === lastUserPost || ownsChief || sourcePlan !== undefined) && (
+                        <PlanStreamCard planId={'chief-reply-' + post.id} items={sourcePlan ?? stalePlan} language={language} phase={stalePlan ? 'stale' : sourcePhase} />
+                      )}
+                      {activeTurn?.postId === post.id && (
+                        <ChiefTurnActivity turn={activeTurn} events={chiefToolEvents} language={language} />
                       )}
                       {work && (
                         <BotWorkGroup
@@ -4081,7 +3400,7 @@ export function MasterChatPane({
                           }
                         />
                       )}
-                    </div>
+                    </Fragment>
                   );
                 })}
 
@@ -4109,45 +3428,31 @@ export function MasterChatPane({
                 </div>
               )}
 
-              {/* Collapsible Execution Traces */}
+              {/* Consolidated Quiet Tool Activity Groups */}
               {messages
                 .filter(m => m.traceItems && m.traceItems.length > 0)
-                .map(msg => (
-                  <div
-                    key={msg.id}
-                    style={{
-                      paddingLeft: 28,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                    }}
-                  >
-                    {msg.traceItems && msg.traceItems.length > 0 ? (
-                      <TraceDisclosure
-                        items={msg.traceItems}
-                        summary={msg.content.slice(0, 72)}
-                        language={language}
-                      />
-                    ) : null}
-                  </div>
-                ))}
-
-              {busy ? (
-                <div className="mp-chat-turn-status" style={{paddingLeft: 28}}>
-                  <span className="mp-chat-thinking-mark">
-                    <StarburstMark size={16} spinning />
-                  </span>
-                  <span className="mp-chat-turn-status-copy">
-                    <span className="mp-chat-turn-status-label">
-                      {t(
-                        language,
-                        '主 Super-Agent 正在静默协同并同步产物…',
-                        'Master Super-Agent is coordinating quietly…',
-                      )}
-                    </span>
-                  </span>
-                </div>
-              ) : null}
+                .map(msg => {
+                  const mappedTools: StreamToolCallItem[] = (
+                    msg.traceItems ?? []
+                  ).map((tr, i) => ({
+                    id: `${msg.id}-tr-${i}`,
+                      name: tr.shell || tr.webFetch ? tr.verb : `${tr.verb} · ${tr.object}`,
+                      input: tr.webFetch ?? tr.toolInput,
+                      fileRead: tr.fileRead, fileEvidence: tr.fileEvidence,
+                      fileChange: tr.fileChange,
+                      target: tr.fileChange?.path ?? tr.fileRead?.path ?? (tr.kernelId ? kernelLabel(tr.kernelId) : undefined),
+                      output: tr.fileChange?.patch ?? (tr.webFetch ? tr.detail ?? tr.object : [tr.outcome, tr.detail].filter(Boolean).join('\n')),
+                      ...tr.shell,
+                      state: tr.status === 'done' || tr.status === 'ok' ? 'done' : tr.status === 'failed' ? 'failed' : 'busy',
+                  }));
+                  return (
+                    <ClaudeToolActivityStack
+                      key={msg.id}
+                      items={mappedTools}
+                      language={language}
+                    />
+                  );
+                })}
 
               {pendingCommandApprovals.map(approval => (
                 <SlackInlineApprovalRow
@@ -4160,11 +3465,131 @@ export function MasterChatPane({
                 />
               ))}
 
+              <BotInlineTriageCard
+                superagentItems={inlineSuperagentItems}
+                inboxItems={inlineActionableInboxItems}
+                settledReceipts={settledTriageReceipts}
+                liveThreads={liveThreads}
+                sessions={recentSessions}
+                language={language}
+                busy={busy}
+                onResolveSuperagent={
+                  onResolveSuperagent
+                    ? async (item, optionId) => {
+                        await onResolveSuperagent(item, optionId);
+                        const label =
+                          item.options.find(o => o.id === optionId)?.label ??
+                          t(language, '已处理', 'Handled');
+                        setSettledTriageReceipts(prev => [
+                          ...prev.filter(r => r.id !== item.id),
+                          {id: item.id, title: item.title, actionLabel: label},
+                        ]);
+                      }
+                    : undefined
+                }
+                onOpenFormalDecision={onOpenFormalDecision}
+                onResolveInboxItem={
+                  onResolveInboxItem
+                    ? async (item, note) => {
+                        await onResolveInboxItem(item, note);
+                        setSettledTriageReceipts(prev => [
+                          ...prev.filter(r => r.id !== item.id),
+                          {
+                            id: item.id,
+                            title: cleanInboxTitle(item.title),
+                            actionLabel: t(language, '已处理', 'Resolved'),
+                          },
+                        ]);
+                      }
+                    : undefined
+                }
+                onHandleInboxWithBot={
+                  onResolveInboxItem
+                    ? async item => {
+                        const cleanTitle = cleanInboxTitle(item.title);
+                        const summary = stripMarkdownToSummary(item.body, 140);
+                        const prompt = t(
+                          language,
+                          `请直接处理「${cleanTitle}」：${summary}`,
+                          `Please handle "${cleanTitle}": ${summary}`,
+                        );
+                        const sent = await onPostMessage({
+                          channelId: activeChannel,
+                          content: prompt,
+                          intent: {id: crypto.randomUUID()},
+                        });
+                        if (sent) {
+                          await onResolveInboxItem(
+                            item,
+                            t(
+                              language,
+                              '已在 Bot 主对话交办处理',
+                              'Delegated in Bot chat',
+                            ),
+                          );
+                          setSettledTriageReceipts(prev => [
+                            ...prev.filter(r => r.id !== item.id),
+                            {
+                              id: item.id,
+                              title: cleanTitle,
+                              actionLabel: t(
+                                language,
+                                '已交由 Bot 处理',
+                                'Sent to Bot',
+                              ),
+                            },
+                          ]);
+                        }
+                      }
+                    : undefined
+                }
+                onOpenLiveThread={onOpenLiveThread}
+                onOpenInbox={onOpenAttentionPage}
+              />
+
               <div ref={streamEndRef} />
-            </div>
+            </ConversationTranscript>
+
+            {selectionBar ? (
+              <div
+                className="mp-selection-bar"
+                data-testid="chat-selection-bar"
+                style={{
+                  left: `${selectionBar.left}px`,
+                  top: `${selectionBar.top}px`,
+                  transform: 'translateX(-50%)',
+                }}
+                onMouseDown={ev => ev.preventDefault()}
+              >
+                <button
+                  type="button"
+                  className="mp-selection-bar-btn"
+                  onClick={() => {
+                    quoteIntoComposer(selectionBar.text);
+                    setSelectionBar(null);
+                    window.getSelection()?.removeAllRanges();
+                  }}
+                >
+                  {t(language, '引用回复', 'Quote')}
+                </button>
+                <button
+                  type="button"
+                  className="mp-selection-bar-btn"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(selectionBar.text);
+                    setSelectionBar(null);
+                    window.getSelection()?.removeAllRanges();
+                  }}
+                >
+                  {t(language, '复制', 'Copy')}
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
 
+        <ConversationTail viewport={streamViewportRef} end={streamEndRef} streaming={Boolean(activeTurn)}
+          language={language} scope={String(session?.id) + ':' + currentChannel?.id + ':' + hasContent} />
         {composerSeat}
         {!hasContent && !workspaceBot ? (
           <div className="sd-home-quiet-hint">

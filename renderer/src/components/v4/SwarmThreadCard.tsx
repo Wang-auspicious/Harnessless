@@ -19,25 +19,26 @@ export interface SwarmThreadCardProps {
 }
 
 /**
- * Calm Claude Desktop inline thread & decision surface.
- * Replaces loud Slack blue links with a quiet clay hairline disclosure and
- * McpToolDecisionCard-inspired single-question confirmation when human input is needed.
+ * Inline decision card rendered ONLY when a dispatched thread pauses for
+ * explicit human approval. Normal thread dispatch renders cleanly inside
+ * the conversation's collapsible tool activity row instead of noisy button bars.
  */
 export function SwarmThreadCard({
   attachment,
   liveThread,
-  replyCount,
   language,
   busy,
-  onOpenThread,
-  onLaunchNativeTerminal,
   onResumeThread,
-}: SwarmThreadCardProps): ReactElement {
+}: SwarmThreadCardProps): ReactElement | null {
   const threadId = liveThread?.threadId ?? attachment.swarmThreadId ?? '';
   const status = liveThread?.status ?? attachment.swarmStatus ?? 'done';
   const fileScope = liveThread?.fileScope ?? attachment.swarmFileScope ?? [];
   const isAwaiting = status === 'awaiting_human';
   const title = liveThread?.title ?? attachment.title;
+
+  if (!isAwaiting || !threadId || !onResumeThread) {
+    return null;
+  }
 
   return (
     <div
@@ -46,87 +47,51 @@ export function SwarmThreadCard({
       data-swarm-thread-id={threadId}
       data-status={status}
     >
-      {isAwaiting && threadId && onResumeThread ? (
-        <div className="cds-decision-card">
-          <div className="cds-decision-head">
-            <div>
-              <span className="cds-decision-kicker">
-                <span className="cds-decision-icon" aria-hidden="true">
-                  !
-                </span>
-                {t(language, 'Decision · 等待拍板', 'Decision · Needs input')}
+      <div className="cds-decision-card">
+        <div className="cds-decision-head">
+          <div>
+            <span className="cds-decision-kicker">
+              <span className="cds-decision-icon" aria-hidden="true">
+                !
               </span>
-              <span className="cds-decision-title">
-                <span>{title}</span>
-              </span>
-            </div>
-            <span className="cds-decision-badge">
-              {t(language, '等待拍板', 'Needs decision')}
+              {t(language, 'Decision · 等待拍板', 'Decision · Needs input')}
+            </span>
+            <span className="cds-decision-title">
+              <span>{title}</span>
             </span>
           </div>
-          {liveThread?.humanGatePrompt ? (
-            <div className="cds-decision-body">
-              <MpMarkdown text={liveThread.humanGatePrompt} />
-              {fileScope.length > 0 ? (
-                <code className="cds-decision-scope">{fileScope[0]}</code>
-              ) : null}
-            </div>
-          ) : null}
-          <div className="cds-decision-foot">
-            <button
-              type="button"
-              className="cds-btn is-sm is-danger"
-              data-testid="sd-swarm-reject-btn"
-              disabled={busy}
-              onClick={() => void onResumeThread(threadId, 'reject')}
-            >
-              {t(language, '暂缓 / 拒绝', 'Decline')}
-            </button>
-            <button
-              type="button"
-              className="cds-btn is-sm is-primary"
-              data-testid="sd-swarm-approve-btn"
-              disabled={busy}
-              onClick={() => void onResumeThread(threadId, 'approve')}
-            >
-              {t(language, '同意放行', 'Approve & Continue')}
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      <div className="cds-thread-meta-row">
-        <button
-          type="button"
-          className="cds-thread-link-btn"
-          data-testid="sd-swarm-open-btn"
-          onClick={onOpenThread}
-        >
-          <span>
-            {replyCount > 0
-              ? t(
-                  language,
-                  `展开线程详情 (${replyCount})`,
-                  `Inspect thread (${replyCount})`,
-                )
-              : t(language, '展开线程详情', 'Inspect thread')}
+          <span className="cds-decision-badge">
+            {t(language, '等待拍板', 'Needs decision')}
           </span>
-        </button>
-
-        {liveThread && onLaunchNativeTerminal ? (
+        </div>
+        {liveThread?.humanGatePrompt ? (
+          <div className="cds-decision-body">
+            <MpMarkdown text={liveThread.humanGatePrompt} />
+            {fileScope.length > 0 ? (
+              <code className="cds-decision-scope">{fileScope[0]}</code>
+            ) : null}
+          </div>
+        ) : null}
+        <div className="cds-decision-foot">
           <button
             type="button"
-            className="cds-thread-link-btn"
-            data-testid="sd-swarm-pty-btn"
-            onClick={() => onLaunchNativeTerminal(liveThread)}
+            className="cds-btn is-sm is-danger"
+            data-testid="sd-swarm-reject-btn"
+            disabled={busy}
+            onClick={() => void onResumeThread(threadId, 'reject')}
           >
-            {t(language, '终端接管', 'Open CLI terminal')}
+            {t(language, '暂缓 / 拒绝', 'Decline')}
           </button>
-        ) : null}
-
-        {fileScope.length > 0 ? (
-          <code className="sl-swarm-scope-tag">{fileScope[0]}</code>
-        ) : null}
+          <button
+            type="button"
+            className="cds-btn is-sm is-primary"
+            data-testid="sd-swarm-approve-btn"
+            disabled={busy}
+            onClick={() => void onResumeThread(threadId, 'approve')}
+          >
+            {t(language, '同意放行', 'Approve & Continue')}
+          </button>
+        </div>
       </div>
     </div>
   );
