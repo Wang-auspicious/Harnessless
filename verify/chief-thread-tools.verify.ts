@@ -58,7 +58,6 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
       runner: runtime.runner,
       worktrees: runtime.worktrees,
       dataDir: runtime.dataDir,
-      getPtyHub: () => runtime.httpServer.ptyHub,
       invocationSource: {
         sourceSessionId: detail.session.id,
         sourcePostId: user.post.id,
@@ -92,10 +91,6 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     assert.equal((await actions.thread_spawn(spec)).id, thread.id);
     assert.notEqual(thread.worktreePath, root);
     assert.equal(git(thread.worktreePath, 'rev-parse', 'HEAD'), original);
-    assert.equal(
-      runtime.httpServer.ptyHub.getTerminal(thread.terminalId!)?.status,
-      'running',
-    );
     assert.equal(
       runtime.master.superagent.getTwinGraph(thread.sessionId).nodes[0]
         ?.checkpointHash,
@@ -357,7 +352,6 @@ test('the locked benchmark host issues a read-only native monitor only for its e
       runner: runtime.runner,
       worktrees: runtime.worktrees,
       dataDir: runtime.dataDir,
-      getPtyHub: runtime.master.getChiefPtyHub,
       invocationSource: {
         sourceSessionId: session.id,
         sourcePostId: post.post.id,
@@ -376,10 +370,7 @@ test('the locked benchmark host issues a read-only native monitor only for its e
     await assert.rejects(actions.thread_spawn(spec), /宿主/);
     runtime.master.registerChiefBenchmarkSession(session.id);
     const thread = await actions.thread_spawn(spec);
-    const terminal = runtime.httpServer.ptyHub.getTerminal(thread.terminalId!);
-    assert.equal(terminal?.readOnly, true);
-    assert.equal(terminal.status, 'running');
-    assert.equal(terminal.command, 'Thread event monitor');
+    assert.equal(thread.status, 'ready');
   } finally {
     if (prev === undefined) delete process.env[BENCHMARK_MODEL_LOCK_ENV];
     else process.env[BENCHMARK_MODEL_LOCK_ENV] = prev;

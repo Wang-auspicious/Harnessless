@@ -35,7 +35,6 @@ import {
   publishThreadEvent,
   listUnifiedThreads,
 } from '../engines/thread-projection.ts';
-import type {PtyTerminalHub} from './pty-hub.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {isQuickChatPage, type QuickChatAnswer} from '../shared/quick-chat.ts';
@@ -77,7 +76,6 @@ export interface V4RouteHelpers {
     statusCode: number,
     payload: unknown,
   ) => void;
-  readonly ptyHub?: PtyTerminalHub;
 }
 
 function parseComposerRun(raw: unknown): ConversationRunOptions | undefined {
@@ -248,66 +246,6 @@ export async function handleV4Route(
   if (req.method === 'GET' && path === '/api/v4/cli/detected') {
     const refresh = url.searchParams.get('refresh') === '1';
     helpers.sendJson(res, 200, await discoverLocalClisAsync(refresh));
-    return true;
-  }
-
-  // Real Native ConPTY / PTY Terminal Management
-  if (req.method === 'GET' && path === '/api/v4/terminals') {
-    helpers.sendJson(res, 200, {
-      terminals: helpers.ptyHub?.listTerminals() ?? [],
-    });
-    return true;
-  }
-
-  if (req.method === 'POST' && path === '/api/v4/terminals') {
-    if (!helpers.ptyHub) {
-      helpers.sendJson(res, 503, {
-        code: 'PTY_UNAVAILABLE',
-        message: 'Native PTY terminal hub is not enabled.',
-      });
-      return true;
-    }
-    const body = asRecord(await helpers.readJsonBody(req));
-    const cliIdRaw = optString(body, 'cliId') ?? 'shell';
-    const validCliIds: readonly (LocalCliId | 'shell')[] = [
-      'agy',
-      'codex',
-      'pi',
-      'claude',
-      'gemini',
-      'cursor',
-      'opencode',
-      'kimi',
-      'hermes',
-      'shell',
-    ];
-    if (!validCliIds.includes(cliIdRaw as LocalCliId | 'shell')) {
-      helpers.sendJson(res, 400, {
-        code: 'VALIDATION_ERROR',
-        message: `Unsupported cliId "${cliIdRaw}"`,
-      });
-      return true;
-    }
-    const terminal = await helpers.ptyHub.createTerminal({
-      cliId: cliIdRaw as LocalCliId | 'shell',
-      title: optString(body, 'title'),
-      model: optString(body, 'model'),
-      initialPrompt: optString(body, 'initialPrompt'),
-      cwd: optString(body, 'cwd'),
-      sessionId: optString(body, 'sessionId') ?? null,
-      threadId: optString(body, 'threadId') ?? null,
-      cols: typeof body['cols'] === 'number' ? body['cols'] : undefined,
-      rows: typeof body['rows'] === 'number' ? body['rows'] : undefined,
-    });
-    helpers.sendJson(res, 201, {terminal});
-    return true;
-  }
-
-  const termDeleteMatch = /^\/api\/v4\/terminals\/([^/]+)$/.exec(path);
-  if (req.method === 'DELETE' && termDeleteMatch) {
-    const termId = decodeURIComponent(termDeleteMatch[1]!);
-    const killed = helpers.ptyHub?.killTerminal(termId) ?? false;
-    helpers.sendJson(res, 200, {deleted: killed, id: termId});
     return true;
   }
 

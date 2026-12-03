@@ -28,7 +28,6 @@ export interface InteractiveBreadcrumbBarProps {
   readonly onOpenFullTwinGraph?: () => void;
   readonly onToggleFlow: () => void;
   readonly onToggleDocs: () => void;
-  readonly onOpenTerminal: () => void;
   readonly onSteerAction?: (action: 'pause' | 'continue' | 'retry') => void;
 }
 
@@ -52,7 +51,6 @@ export function InteractiveBreadcrumbBar({
   onOpenFullTwinGraph,
   onToggleFlow,
   onToggleDocs,
-  onOpenTerminal,
   onSteerAction,
 }: InteractiveBreadcrumbBarProps): ReactElement {
   const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
@@ -279,17 +277,6 @@ export function InteractiveBreadcrumbBar({
               <span>{t(language, '文件', 'Files')}</span>
             </button>
           ) : null}
-
-          <button
-            type="button"
-            className="cds-split-seg"
-            data-testid="topbar-toggle-terminal"
-            title={t(language, '打开集成终端', 'Open integrated terminal')}
-            onClick={onOpenTerminal}
-          >
-            <CdsIcon name="Terminal" size="xs" />
-            <span>Terminal</span>
-          </button>
         </div>
 
         {onOpenFullTwinGraph ? (

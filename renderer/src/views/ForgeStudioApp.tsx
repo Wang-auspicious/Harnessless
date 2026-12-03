@@ -46,11 +46,7 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../api/v4-types.ts';
-import type {
-  DiscoveredLocalCli,
-  LocalCliId,
-} from '../../../src/engines/local-cli-discovery.ts';
-import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
+import type {DiscoveredLocalCli} from '../../../src/engines/local-cli-discovery.ts';
 import type {WorkspaceProjectReference} from '../../../src/shared/v4-types.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../src/shared/bot-chat.ts';
 import type {
@@ -175,11 +171,6 @@ const FeedbackTriageView = lazy(() =>
 const LibraryViews = lazy(() =>
   import('../components/v4/LibraryViews.tsx').then(m => ({
     default: m.LibraryViews,
-  })),
-);
-const NativePtyTerminalView = lazy(() =>
-  import('../components/v4/NativePtyTerminalView.tsx').then(m => ({
-    default: m.NativePtyTerminalView,
   })),
 );
 const RightWorkspacePane = lazy(() =>
@@ -2890,11 +2881,6 @@ export function ForgeStudioApp({
     });
   }, [detail?.session]);
 
-  const activeCenterTab =
-    openTabs.find(tab => tab.id === activeCenterTabId) ?? null;
-  const activeTerminalTab =
-    activeCenterTab?.kind === 'terminal' ? activeCenterTab.terminal : null;
-
   const handleSelectCenterTab = useCallback(
     (tabId: string) => {
       const target = openTabs.find(tab => tab.id === tabId);
@@ -2913,9 +2899,6 @@ export function ForgeStudioApp({
     (tabId: string) => {
       const closing = openTabs.find(tab => tab.id === tabId);
       if (!closing) return;
-      if (closing.kind === 'terminal') {
-        void v4Api.deleteTerminal(closing.terminal.id).catch(() => undefined);
-      }
       const nextTabs = openTabs.filter(tab => tab.id !== tabId);
       setOpenTabs(nextTabs);
       if (activeCenterTabId === tabId) {
@@ -2932,95 +2915,6 @@ export function ForgeStudioApp({
       }
     },
     [openTabs, activeCenterTabId, activeSessionId, loadSessionDetail],
-  );
-
-  const handleLaunchCliTerminal = useCallback(
-    async (
-      cliId: LocalCliId | 'shell',
-      opts?: {
-        readonly model?: string;
-        readonly title?: string;
-        readonly initialPrompt?: string;
-        readonly cwd?: string;
-        readonly sessionId?: string | null;
-        readonly threadId?: string | null;
-      },
-    ): Promise<void> => {
-      try {
-        const res = await v4Api.createTerminal({
-          cliId,
-          model: opts?.model,
-          title: opts?.title ?? `${cliId}`,
-          initialPrompt: opts?.initialPrompt,
-          cwd: opts?.cwd ?? detail?.session.workspacePath,
-          sessionId:
-            opts?.sessionId !== undefined ? opts.sessionId : activeSessionId,
-          threadId: opts?.threadId ?? null,
-        });
-        const newTab: CenterWorkspaceTab = {
-          kind: 'terminal',
-          id: res.terminal.id,
-          terminal: res.terminal,
-        };
-        setActiveNav('chat');
-        setOpenTabs(prev => [...prev, newTab]);
-        setActiveCenterTabId(newTab.id);
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [activeSessionId, detail?.session.workspacePath],
-  );
-
-  const handleLaunchThreadTerminal = useCallback(
-    (thread: SwarmThreadRecord) => {
-      // Pick the fastest detected local CLI (prefer agy hydrogen -> codex terra -> pi dsf4.1 -> shell; skip claude by default)
-      const preferredOrder: readonly LocalCliId[] = [
-        'agy',
-        'codex',
-        'pi',
-        'gemini',
-      ];
-      const chosen = preferredOrder
-        .map(id => detectedClis.find(c => c.id === id && c.available))
-        .find(Boolean);
-      const cliId: LocalCliId | 'shell' = chosen?.id ?? 'shell';
-      const prompt = `Task: ${thread.title}\nFile scope: ${thread.fileScope.join(', ')}\nSummary: ${thread.summary}`;
-      void handleLaunchCliTerminal(cliId, {
-        model: chosen?.fastModel,
-        title: `${cliId} · ${thread.title}`,
-        initialPrompt: cliId === 'shell' ? undefined : prompt,
-        threadId: thread.threadId,
-      });
-    },
-    [detectedClis, handleLaunchCliTerminal],
-  );
-
-  const handleRestartTerminal = useCallback(
-    (oldTerm: PtyTerminalRecord) => {
-      handleCloseCenterTab(oldTerm.id);
-      void handleLaunchCliTerminal(oldTerm.cliId, {
-        model: oldTerm.model || undefined,
-        title: oldTerm.title,
-        cwd: oldTerm.cwd,
-        sessionId: oldTerm.sessionId,
-        threadId: oldTerm.threadId,
-      });
-    },
-    [handleCloseCenterTab, handleLaunchCliTerminal],
-  );
-
-  const handleTerminalExit = useCallback(
-    (terminalId: string, exitCode: number) => {
-      setOpenTabs(tabs =>
-        tabs.map(tab =>
-          tab.kind === 'terminal' && tab.id === terminalId
-            ? {...tab, terminal: {...tab.terminal, status: 'exited', exitCode}}
-            : tab,
-        ),
-      );
-    },
-    [],
   );
 
   const availableCliCount = detectedClis.filter(c => c.available).length;
@@ -3052,11 +2946,8 @@ export function ForgeStudioApp({
   },[activeSessionId,focusedLiveThread?.sessionId,focusedLiveThread?.sourceSessionId,fileScopeKey]);
   const fileRequest=fileNavigation?.scope===fileScopeKey?fileNavigation.request:undefined;
   const inspectorVisible = activeNav === 'chat' && inspectorOpen;
-  const effectiveRailMode =
-    !sidebarCollapsed &&
-    !railManualExpanded &&
-    inspectorVisible &&
-    (activeTab === 'dag' || activeTab === 'doc' || activeTab === 'board');
+  // Never auto-collapse the left sidebar when opening Flow/Docs/Board panels.
+  const effectiveRailMode = false;
 
   const desktopPlatform =
     window.harnessless?.platform ??
@@ -3114,9 +3005,6 @@ export function ForgeStudioApp({
         detectedClis={detectedClis}
         onSelectCenterTab={handleSelectCenterTab}
         onCloseCenterTab={handleCloseCenterTab}
-        onLaunchCliTerminal={(cliId, opts) => {
-          void handleLaunchCliTerminal(cliId, opts);
-        }}
         onOpenInspectorTab={tab => {
           if (tab === 'thread') {
             setFocusedLiveThreadId(null);
@@ -3176,9 +3064,6 @@ export function ForgeStudioApp({
           setInspectorOpen(false);
         }}
         detectedClis={detectedClis}
-        onLaunchCliTerminal={(cliId, opts) => {
-          void handleLaunchCliTerminal(cliId, opts);
-        }}
         agents={gateway?.agents ?? []}
         onMentionHandle={handleMentionHandle}
         onSelectMemberProfile={memberId =>
@@ -3259,23 +3144,6 @@ export function ForgeStudioApp({
           )
         ) : null}
         <Suspense fallback={null}>
-          {openTabs.map(tab =>
-            tab.kind === 'terminal' ? (
-              <NativePtyTerminalView
-                key={tab.id}
-                terminal={tab.terminal}
-                active={
-                  activeNav === 'chat' && activeTerminalTab?.id === tab.id
-                }
-                language={language}
-                onCloseTerminal={handleCloseCenterTab}
-                onTerminalExit={handleTerminalExit}
-                onRestartTerminal={handleRestartTerminal}
-              />
-            ) : null,
-          )}
-        </Suspense>
-        <Suspense fallback={null}>
           {inspectorVisible && activeTab === 'delivery' ? (
             <section className="delivery-chat-container">
               <div className="delivery-chat-heading">
@@ -3348,22 +3216,14 @@ export function ForgeStudioApp({
                   setActiveThreadRootId(null);
                 },
                 onToggleFlow: () => {
-                  setRailManualExpanded(false);
                   toggleInspectorTab('dag');
                 },
                 onToggleDocs: () => {
-                  setRailManualExpanded(false);
                   toggleInspectorTab('doc');
-                },
-                onOpenTerminal: () => {
-                  void handleLaunchCliTerminal('shell', {
-                    title: focusedLiveThread?.title ?? 'Terminal',
-                  });
                 },
               }}
             />
-          ) : activeNav === 'chat' && activeTerminalTab ? null : activeNav ===
-            'chat' ? (
+          ) : activeNav === 'chat' ? (
             <MasterChatPane
               draftBuffer={currentDraftBuffer}
               session={detail?.session ?? null}
@@ -3389,12 +3249,6 @@ export function ForgeStudioApp({
               chiefToolEvents={chiefToolEvents}
               liveThreads={liveThreads}
               onOpenLiveThread={handleOpenLiveThread}
-              onOpenTerminal={() => {
-                void handleLaunchCliTerminal('shell', {
-                  title: detail?.session.title ?? 'Terminal',
-                });
-              }}
-              onLaunchThreadTerminal={handleLaunchThreadTerminal}
               onResumeSwarmThread={handleResumeSwarmThread}
               onDispatchSwarmThread={handleDispatchSwarmThread}
               sessionCount={sessions.length}
@@ -3489,33 +3343,6 @@ export function ForgeStudioApp({
                 setActiveSessionId(sid);
                 void loadSessionDetail(sid);
                 setActiveNav('twin');
-              }}
-              onTerminal={async thread => {
-                const {terminals} = await v4Api.listTerminals();
-                const terminal = terminals.find(
-                  t =>
-                    t.status === 'running' &&
-                    (t.id === thread.terminalId || t.threadId === thread.id),
-                );
-                if (terminal) {
-                  setOpenTabs(prev =>
-                    prev.some(t => t.id === terminal.id)
-                      ? prev
-                      : [
-                          ...prev,
-                          {kind: 'terminal', id: terminal.id, terminal},
-                        ],
-                  );
-                  setActiveNav('chat');
-                  setActiveCenterTabId(terminal.id);
-                  return;
-                }
-                await handleLaunchCliTerminal('shell', {
-                  title: thread.title,
-                  sessionId: thread.sessionId,
-                  threadId: thread.id,
-                  cwd: thread.worktreePath,
-                });
               }}
             />
           ) : activeNav === 'twin' ? (
@@ -3691,9 +3518,6 @@ export function ForgeStudioApp({
               detectedClis={detectedClis}
               language={language}
               theme={theme}
-              onLaunchCliTerminal={(cliId, opts) => {
-                void handleLaunchCliTerminal(cliId, opts);
-              }}
               onOpenSettings={openSettings}
               onBackToChat={() => setActiveNav('chat')}
             />
@@ -3936,15 +3760,9 @@ export function ForgeStudioApp({
       <footer className="hrd-statusbar" data-testid="hrd-statusbar">
         <div className="hrd-statusbar-left">
           <span className="hrd-statusbar-msg">
-            {activeTerminalTab
-              ? t(
-                  language,
-                  `原生终端 · ${activeTerminalTab.title} (${activeTerminalTab.command})`,
-                  `Terminal · ${activeTerminalTab.title} (${activeTerminalTab.command})`,
-                )
-              : detail?.session.title
-                ? `${detail.session.title}`
-                : t(language, '就绪', 'Ready')}
+            {detail?.session.title
+              ? `${detail.session.title}`
+              : t(language, '就绪', 'Ready')}
           </span>
         </div>
         <div className="hrd-statusbar-right">
@@ -4117,13 +3935,13 @@ export function ForgeStudioApp({
                     kind: 'CLI',
                     title: t(
                       language,
-                      '终端与连接 (Terminals & Apps)',
-                      'Terminals & Apps',
+                      '本机 CLI 与连接 (Apps)',
+                      'CLIs & Apps',
                     ),
                     sub: t(
                       language,
-                      '本机自动检测官方 CLI 与 ConPTY 终端',
-                      'Auto-discovered local CLIs & native ConPTY tabs',
+                      '本机自动检测官方 CLI 与模型路由',
+                      'Auto-discovered local CLIs & model routing',
                     ),
                   },
                 ] as const

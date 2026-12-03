@@ -1,9 +1,6 @@
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useState, type ReactElement} from 'react';
-import type {
-  DiscoveredLocalCli,
-  LocalCliId,
-} from '../../../../src/engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../src/engines/local-cli-discovery.ts';
 import type {
   AppCategory,
   AppIntegrationRecord,
@@ -26,10 +23,6 @@ export interface AppLibraryViewProps {
   readonly detectedClis: readonly DiscoveredLocalCli[];
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
-  readonly onLaunchCliTerminal: (
-    cliId: LocalCliId | 'shell',
-    opts?: {readonly model?: string; readonly title?: string},
-  ) => void;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
   readonly onBackToChat: () => void;
 }
@@ -63,7 +56,6 @@ export function AppLibraryView({
   detectedClis,
   language,
   theme,
-  onLaunchCliTerminal,
   onOpenSettings,
   onBackToChat,
 }: AppLibraryViewProps): ReactElement {
@@ -153,15 +145,6 @@ export function AppLibraryView({
           <button
             type="button"
             className="cds-btn is-sm"
-            onClick={() =>
-              onLaunchCliTerminal('shell', {title: 'Workspace Shell'})
-            }
-          >
-            {t(language, '原生终端', 'Open Shell')}
-          </button>
-          <button
-            type="button"
-            className="cds-btn is-sm"
             onClick={() => onOpenSettings('connectors')}
           >
             {t(language, '连接设置', 'Settings')}
@@ -215,14 +198,9 @@ export function AppLibraryView({
                       type="button"
                       className={`ws-app-action-btn ${cli.available ? 'is-connected' : ''}`}
                       disabled={!cli.available}
-                      onClick={() =>
-                        onLaunchCliTerminal(cli.id, {
-                          model: cli.defaultModel || undefined,
-                          title: cli.label,
-                        })
-                      }
+                      onClick={() => onOpenSettings('models')}
                     >
-                      {t(language, '终端', 'Launch')}
+                      {t(language, '配置模型', 'Configure')}
                     </button>
                   </div>
                   <div className="ws-app-card-sub">

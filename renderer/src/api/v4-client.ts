@@ -7,7 +7,6 @@ import type {
   LocalCliId,
   LocalCliRegistrySnapshot,
 } from '../../../src/engines/local-cli-discovery.ts';
-import type {PtyTerminalRecord} from '../../../src/server/pty-hub.ts';
 import type {ProjectVerificationConfig} from '../../../src/shared/v4-types.ts';
 import type {
   ProactiveRuleRecord,
@@ -1233,30 +1232,6 @@ export const v4Api = {
 
   getDetectedClis: (refresh = false): Promise<LocalCliRegistrySnapshot> =>
     v4Fetch(`/api/v4/cli/detected${refresh ? '?refresh=1' : ''}`),
-
-  listTerminals: (): Promise<{
-    readonly terminals: readonly PtyTerminalRecord[];
-  }> => v4Fetch('/api/v4/terminals'),
-
-  createTerminal: (body: {
-    readonly cliId: LocalCliId | 'shell';
-    readonly title?: string;
-    readonly model?: string;
-    readonly initialPrompt?: string;
-    readonly cwd?: string;
-    readonly sessionId?: string | null;
-    readonly threadId?: string | null;
-    readonly cols?: number;
-    readonly rows?: number;
-  }): Promise<{readonly terminal: PtyTerminalRecord}> =>
-    v4Fetch('/api/v4/terminals', {method: 'POST', body}),
-
-  deleteTerminal: (
-    terminalId: string,
-  ): Promise<{readonly deleted: boolean; readonly id: string}> =>
-    v4Fetch(`/api/v4/terminals/${encodeURIComponent(terminalId)}`, {
-      method: 'DELETE',
-    }),
 
   getSuperAgentOverview: (): Promise<SuperAgentOverviewPayload> =>
     v4Fetch('/api/v4/superagent/overview'),

@@ -111,27 +111,33 @@ function buildPhaseSeedsFromPlan(
       gateLabel: isEn
         ? `Gate P${idx + 1} (Lint / Typecheck / Unit)`
         : `P${idx + 1} 门禁 (Lint / 类型 / 单测)`,
-      tasks: waveTasks.map((task, tIdx) => ({
-        taskId: task.id,
-        code: `T${idx + 1}.${tIdx + 1}`,
-        title: task.title,
-        description: task.description,
-        fileScope: task.fileScope,
-        checks: task.acceptanceChecks,
-        status:
-          task.status === 'completed'
-            ? 'passed'
-            : task.status === 'running'
-              ? 'active'
-              : task.status === 'failed'
-                ? 'failed'
-                : 'pending',
-        digest:
-          task.outputSummary ||
-          (isEn
-            ? `Scoped to ${task.fileScope.join(', ') || 'workspace'}`
-            : `作用域锁定：${task.fileScope.join(', ') || '工作区'}`),
-      })),
+      tasks: waveTasks.map((task, tIdx) => {
+        const fileScope = Array.isArray(task.fileScope) ? task.fileScope : [];
+        const checks = Array.isArray(task.acceptanceChecks)
+          ? task.acceptanceChecks
+          : [];
+        return {
+          taskId: task.id,
+          code: `T${idx + 1}.${tIdx + 1}`,
+          title: task.title,
+          description: task.description ?? '',
+          fileScope,
+          checks,
+          status:
+            task.status === 'completed'
+              ? 'passed'
+              : task.status === 'running'
+                ? 'active'
+                : task.status === 'failed'
+                  ? 'failed'
+                  : 'pending',
+          digest:
+            task.outputSummary ||
+            (isEn
+              ? `Scoped to ${fileScope.join(', ') || 'workspace'}`
+              : `作用域锁定：${fileScope.join(', ') || '工作区'}`),
+        };
+      }),
     };
   });
 }

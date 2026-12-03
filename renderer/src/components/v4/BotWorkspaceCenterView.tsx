@@ -171,14 +171,12 @@ export function BotWorkspaceCenterView({
   theme,
   onChiefChat,
   onTwin,
-  onTerminal,
   onOpenModelSettings,
 }: {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onChiefChat: () => void;
   readonly onTwin: (sessionId: string) => void;
-  readonly onTerminal: (thread: BotThreadView) => Promise<void>;
   readonly onOpenModelSettings?: () => void;
 }): ReactElement {
   const [state, setState] = useState<BotStateResponse | null>(null);
@@ -1681,13 +1679,6 @@ export function BotWorkspaceCenterView({
                           onClick={() => onTwin(th.sessionId)}
                         >
                           Flow
-                        </button>
-                        <button
-                          type="button"
-                          className="bset-ghost-btn is-sm"
-                          onClick={() => void onTerminal(th)}
-                        >
-                          Terminal
                         </button>
                       </div>
                     </div>

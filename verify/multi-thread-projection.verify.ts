@@ -706,7 +706,6 @@ test('real gate, failed checkpoint and rewind update existing projections while 
       runner: runtime.runner,
       worktrees: runtime.worktrees,
       dataDir: runtime.dataDir,
-      getPtyHub: () => runtime.httpServer.ptyHub,
       invocationSource: {
         sourceSessionId: session.id,
         sourcePostId: user.post.id,
