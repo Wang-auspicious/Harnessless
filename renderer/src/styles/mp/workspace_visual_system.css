@@ -4026,16 +4026,72 @@ body.studio .mpw-ios-switch.is-on::after {
   transform: translateX(14px);
 }
 
-/* Context Ring Popover (1:1 Image 6 / claude-context-ring) */
+/* Context Ring Popover (1:1 agy-context-ring / claude-context-ring palette & layout) */
+body.studio {
+  --cds-ring-accent: #257de0;
+  --cds-ring-warning: #fbb315;
+  --cds-ring-danger: #dc3c3d;
+  --cds-ring-cat-1: #257de0;
+  --cds-ring-cat-2: #f47230;
+  --cds-ring-cat-3: #00b894;
+  --cds-ring-cat-4: #f2a600;
+  --cds-ring-ref: #878787;
+  --cds-ring-muted: #c2c2c2;
+  --cds-ring-ref-tint: rgba(135, 135, 135, 0.15);
+  --cds-ring-track: rgba(11, 11, 11, 0.2);
+}
+
+:root[data-theme='dark'] body.studio,
+body.studio[data-ds-dark-theme],
+body.studio .mp-shell[data-theme='dark'] {
+  --cds-ring-accent: #338ced;
+  --cds-ring-cat-1: #338ced;
+  --cds-ring-cat-2: #e76624;
+  --cds-ring-cat-3: #00a888;
+  --cds-ring-cat-4: #d28e05;
+  --cds-ring-ref: #878787;
+  --cds-ring-muted: #50504d;
+  --cds-ring-track: rgba(255, 255, 255, 0.22);
+}
+
+body.studio .mpw-ring.is-agy-context-ring {
+  width: auto !important;
+  min-width: 44px;
+  padding: 2px 6px !important;
+  gap: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  color: var(--ws-ink-secondary);
+}
+
+body.studio .agy-ctx-ring-svg {
+  display: block;
+  transform: rotate(-90deg);
+  flex: none;
+}
+
+body.studio .agy-ctx-ring-arc {
+  transition: stroke-dashoffset 280ms ease, stroke 200ms ease;
+}
+
+body.studio .agy-ctx-ring-pct {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
 body.studio #composer-usage-popover.mp-usage-popover.is-ctx-ring-card {
-  padding: 13px 14px !important;
-  border-radius: 14px !important;
+  padding: 12px 14px 10px !important;
+  border-radius: 12px !important;
   border: 1px solid var(--ws-border-strong) !important;
   background: var(--ws-surface-raised) !important;
-  box-shadow: var(--ws-shadow-md) !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10), 0 2px 6px rgba(0, 0, 0, 0.06) !important;
   display: flex !important;
   flex-direction: column !important;
-  gap: 9px !important;
+  gap: 8px !important;
   font-variant-numeric: tabular-nums;
   overflow: visible !important;
 }
@@ -4050,33 +4106,41 @@ body.studio #composer-usage-popover .ctx-ring-head.mp-usage-head {
   padding: 0 !important;
   border: 0 !important;
   background: transparent !important;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ws-ink-secondary);
-  cursor: pointer;
 }
 
 body.studio .ctx-ring-total {
-  color: var(--ws-ink-muted);
+  color: var(--ws-ink-secondary);
   font-weight: 450;
 }
 
-body.studio .ctx-ring-meter {
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
+body.studio .ctx-ring-meter-track {
+  position: relative;
   width: 100%;
-  height: 6px;
-  min-height: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--ws-surface-soft);
+  height: 4px;
+  border-radius: 9999px;
+  background-color: var(--cds-ring-ref-tint, rgba(135, 135, 135, 0.15));
+  margin: 2px 0 4px;
 }
 
-body.studio .ctx-ring-seg {
-  height: 100%;
-  min-width: 3px;
-  border-radius: 2px;
+body.studio .ctx-ring-meter-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  transition: inset-inline-start 260ms ease, width 260ms ease;
+}
+
+body.studio .ctx-ring-meter-threshold {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 0;
+  border-left: 1.5px dashed var(--ws-ink-secondary);
+  opacity: 0.75;
+  pointer-events: none;
+  z-index: 2;
 }
 
 body.studio .ctx-ring-rows {
@@ -4088,15 +4152,15 @@ body.studio .ctx-ring-rows {
 body.studio .ctx-ring-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   font-size: 12px;
   line-height: 1.4;
 }
 
 body.studio .ctx-ring-swatch {
-  width: 9px;
-  height: 9px;
-  border-radius: 2.5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
   flex: none;
 }
 
@@ -4109,6 +4173,10 @@ body.studio .ctx-ring-name {
   white-space: nowrap;
 }
 
+body.studio .ctx-ring-name.is-muted {
+  color: var(--ws-ink-secondary);
+}
+
 body.studio .ctx-ring-tok {
   color: var(--ws-ink-muted);
   flex: none;
@@ -4116,12 +4184,13 @@ body.studio .ctx-ring-tok {
 
 body.studio .ctx-ring-pct,
 body.studio .ctx-ring-count {
-  width: 42px;
+  width: 44px;
   text-align: right;
   color: var(--ws-ink);
   flex: none;
 }
 
+body.studio .ctx-ring-pct.is-muted,
 body.studio .ctx-ring-count {
   color: var(--ws-ink-muted);
 }
@@ -4130,14 +4199,13 @@ body.studio .ctx-ring-groups {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ws-border);
+  padding-top: 2px;
 }
 
 body.studio .ctx-ring-sub-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
   padding: 2px 0;
   border: 0;
@@ -4150,7 +4218,8 @@ body.studio .ctx-ring-sub-toggle {
 
 body.studio .ctx-ring-sub-toggle .ctx-ring-caret {
   display: inline-block;
-  font-size: 10px;
+  width: 10px;
+  font-size: 12px;
   color: var(--ws-ink-muted);
   transition: transform 140ms ease;
 }
@@ -4160,7 +4229,7 @@ body.studio .ctx-ring-sub-toggle.is-open .ctx-ring-caret {
 }
 
 body.studio .ctx-ring-sub-list {
-  padding: 2px 0 4px 16px;
+  padding: 2px 0 4px 15px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -4186,15 +4255,37 @@ body.studio .ctx-ring-foot {
 
 body.studio .ctx-ring-hint {
   color: var(--ws-ink-secondary);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.studio .ctx-ring-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+body.studio .ctx-ring-thresh-select {
+  border: 1px solid var(--ws-border);
+  background: var(--ws-surface-soft);
+  color: var(--ws-ink);
+  border-radius: 5px;
+  font-size: 11px;
+  padding: 2px 4px;
+  cursor: pointer;
 }
 
 body.studio .ctx-ring-compact-btn {
-  padding: 4px 10px;
+  padding: 3px 8px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 6px;
   background: var(--ws-surface-soft);
   color: var(--ws-ink);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
 }
