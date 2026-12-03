@@ -1,6 +1,6 @@
 /* ============================================================================
- * Harnessless — Authentic Monochrome Claude Desktop 4.23118 (Magic Pointer CDS)
- * Grounded directly in Magic Pointer's REA-extracted Claude Desktop tokens
+ * Harnessless — Monochrome Workspace Design System
+ * Clean neutral surface palette, restrained typography, and compact layout tokens
  * (theme_tokens.css, chat_styles.css, composer.css, decision_card.css,
  * studio_layout.css).
  *
@@ -11,7 +11,7 @@
  *    - Dark:  page #0B0B0A, sidebar #151515, panel #1A1A19, composer #20201E,
  *      selected #343433, user bubble rgba(255, 255, 255, 0.06), ink #F3F3F0.
  * 2. ZERO terracotta clay orange anywhere in the interface.
- * 3. Authentic Magic Pointer radii: 6px sidebar rows, 8px buttons, 12px cards &
+ * 3. Clean geometric radii: 6px sidebar rows, 8px buttons, 12px cards &
  *    composer, 14px user message bubbles, 999px pills.
  * 4. Attention discipline: healthy workflows take zero extra space; actionable
  *    Needs-You items stand out with crisp high-contrast monochrome ink.
@@ -68,7 +68,7 @@
     0 4px 18px rgba(11, 11, 11, 0.07),
     inset 0 0 0 1px var(--cds-hairline-strong);
 
-  /* Align shell/island tokens strictly with Magic Pointer light monochrome */
+  /* Align shell/island tokens strictly with neutral light monochrome */
   --hrd-well: var(--cds-surface-0);
   --hrd-center-bg: var(--cds-surface-1);
   --hrd-right-bg: var(--cds-surface-1);
@@ -186,7 +186,7 @@ body[data-ds-dark-theme] strong {
 }
 
 /* ============================================================================
- * 1. Magic Pointer Monochrome Shell, Sidebar & Header
+ * 1. Monochrome Shell, Sidebar & Header
  * ============================================================================ */
 
 .mp-shell {
@@ -285,7 +285,7 @@ body[data-ds-dark-theme] strong {
 }
 
 /* ============================================================================
- * 2. Calm Left Sidebar (Magic Pointer 6px pill geometry, #F9F9F7 / #151515)
+ * 2. Calm Left Sidebar (6px pill geometry, #F9F9F7 / #151515)
  * ============================================================================ */
 
 .cds-sidebar-brand {
@@ -520,7 +520,7 @@ body[data-ds-dark-theme] strong {
 }
 
 /* ============================================================================
- * 3. Magic Pointer Claude Desktop Conversation Stream (14px user bubble)
+ * 3. Conversation Stream (14px user bubble)
  * ============================================================================ */
 
 .cds-scroll-fade-y {
@@ -574,7 +574,7 @@ body[data-ds-dark-theme] strong {
   background: var(--cds-hover);
 }
 
-/* Authentic Magic Pointer .mp-chat-bubble geometry (14px radius, 10px 16px pad) */
+/* .mp-chat-bubble geometry (14px radius, 10px 16px pad) */
 .cds-turn-user {
   display: flex;
   flex-direction: column;
@@ -988,7 +988,7 @@ body[data-ds-dark-theme] strong {
   color: var(--cds-ink);
 }
 
-/* Authentic Magic Pointer Composer (12px radius) + Accordee luminous focus depth */
+/* Composer (12px radius) + subtle luminous focus depth */
 .mpw-card {
   border-radius: 12px !important;
   background: var(--cds-surface-2) !important;
@@ -1433,7 +1433,7 @@ body[data-ds-dark-theme] .mpw-primary:disabled {
 }
 
 /* ============================================================================
- * Exact Magic Pointer Model Picker & Popover Alignment (chat_styles.css L4528)
+ * Model Picker & Popover Alignment
  * Compact single-line 29px rows, 10px radius, 12.5px font, AgentBrandIcon + pill
  * ============================================================================ */
 .mpw-model-menu {
@@ -1530,7 +1530,7 @@ body[data-ds-dark-theme] .mpw-model-pin-row .mpw-model-source {
   color: #2563eb !important;
 }
 
-/* Accordee-inspired crisp monochrome card elevation (ZERO clay orange, ZERO purple gradients) */
+/* Crisp monochrome card elevation */
 .cds-kpi-card,
 .cds-workflow-card,
 .cds-attention-card,
@@ -1630,7 +1630,7 @@ body[data-ds-dark-theme] .cds-empty-card {
 }
 
 /* ============================================================================
- * Restrained Monochrome / Accent Surface Layer (Accordee + Claude Desktop)
+ * Restrained Monochrome / Accent Surface Layer
  * ============================================================================ */
 .cds-brand-spark {
   background: var(--cds-accent) !important;
@@ -1799,7 +1799,7 @@ body[data-ds-dark-theme] .cds-side-btn.is-active {
 }
 
 /* ============================================================================
- * Twin Graph v2.2+ Engineering DAG Aesthetics (ForgeOps v2.2 + Single-Worker)
+ * Twin Graph v2.2+ Engineering DAG Aesthetics (harnessless v2.2 + Single-Worker)
  * ============================================================================ */
 .twg-page {
   display: flex;
@@ -2005,7 +2005,7 @@ body[data-ds-dark-theme] .cds-side-btn.is-active {
 }
 
 /* ============================================================================
- * Accordee-Inspired SE Workspace Suite Shared Primitives
+ * SE Workspace Suite Shared Primitives
  * ============================================================================ */
 .suite-page {
   display: flex;
@@ -2219,4 +2219,259 @@ body[data-ds-dark-theme] .cds-side-btn.is-active {
   border-radius: 16px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.18);
   overflow: hidden;
+}
+
+/* ============================================================================
+ * Sidebar Live Threads & Telemetry Controls
+ * ============================================================================ */
+
+@keyframes orca-thread-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes orca-thread-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+.orca-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 0;
+}
+
+.orca-thread-row {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cds-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.orca-thread-row:hover {
+  background: var(--cds-hover);
+}
+
+.orca-thread-row.is-active {
+  background: var(--cds-active-bg, rgba(217, 119, 87, 0.12));
+}
+
+.orca-thread-row-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.orca-thread-brand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.orca-thread-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cds-ink);
+}
+
+.orca-thread-subline {
+  padding-left: 16px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--cds-ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-thread-spinner {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(217, 119, 87, 0.25);
+  border-top-color: var(--cds-accent, #d97757);
+  animation: orca-thread-spin 0.85s linear infinite;
+}
+
+.orca-thread-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--cds-ink-muted);
+}
+
+.orca-thread-dot[data-thread-status='monitoring'] {
+  background: #3b82f6;
+  animation: orca-thread-pulse 1.5s ease-in-out infinite;
+}
+
+.orca-thread-dot[data-thread-status='waiting'],
+.orca-thread-dot[data-thread-status='awaiting_human'] {
+  background: #d97706;
+}
+
+.orca-thread-dot[data-thread-status='stalled'] {
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+}
+
+.orca-thread-dot[data-thread-status='done'],
+.orca-thread-dot[data-thread-status='ready'] {
+  background: #16a34a;
+}
+
+.orca-thread-dot[data-thread-status='failed'] {
+  background: #dc2626;
+}
+
+.orca-thread-dot[data-thread-status='paused'],
+.orca-thread-dot[data-thread-status='queued'] {
+  background: var(--cds-ink-muted);
+}
+
+.orca-thread-tag,
+.orca-thread-bot-pill {
+  flex: none;
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--cds-hover);
+  color: var(--cds-ink-muted);
+  max-width: 78px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.orca-thread-tag[data-thread-status='running'],
+.orca-thread-tag[data-thread-status='starting'] {
+  background: rgba(217, 119, 87, 0.14);
+  color: #b45309;
+}
+
+.orca-thread-tag[data-thread-status='stalled'],
+.orca-thread-tag[data-thread-status='waiting'],
+.orca-thread-tag[data-thread-status='awaiting_human'] {
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}
+
+.orca-thread-tag[data-thread-status='failed'] {
+  background: rgba(220, 38, 38, 0.14);
+  color: #b91c1c;
+}
+
+.orca-thread-collapse-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--cds-ink-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.orca-thread-collapse-btn:hover {
+  color: var(--cds-ink);
+}
+
+.orca-live-telemetry-card {
+  border: 1px solid var(--cds-hairline);
+  border-radius: 10px;
+  background: var(--cds-surface-0);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.orca-live-telemetry-card.is-stalled {
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.orca-live-telemetry-card.is-failed {
+  border-color: rgba(220, 38, 38, 0.45);
+  background: rgba(220, 38, 38, 0.05);
+}
+
+.orca-live-telemetry-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--cds-ink);
+}
+
+.orca-live-telemetry-meta {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--cds-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.orca-live-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.orca-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cds-hairline);
+  background: var(--cds-surface-1);
+  color: var(--cds-ink);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.orca-live-chip {
+  cursor: pointer;
+}
+
+button.orca-live-chip:hover {
+  border-color: var(--cds-accent, #d97757);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orca-thread-spinner,
+  .orca-thread-dot[data-thread-status='monitoring'] {
+    animation: none;
+  }
 }

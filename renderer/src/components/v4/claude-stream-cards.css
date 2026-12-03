@@ -1,0 +1,297 @@
+/* Streaming cadence, TurnStatus thinking, TimelineGroup tool cards, and Turn-Tail Todo cards */
+
+:root {
+  --cds-clay: #d97757;
+  --cds-clay-emphasized: #c6613f;
+  --cds-text-git-added: #1e9e3c;
+  --cds-bg-git-added: color-mix(in srgb, #1e9e3c 14%, transparent);
+  --cds-text-git-removed: #cd2054;
+  --cds-bg-git-removed: color-mix(in srgb, #cd2054 14%, transparent);
+}
+
+:root[data-theme='dark'],
+body.studio[data-ds-dark-theme] {
+  --cds-text-git-added: #32d74b;
+  --cds-bg-git-added: color-mix(in srgb, #32d74b 20%, transparent);
+  --cds-text-git-removed: #ff2c56;
+  --cds-bg-git-removed: color-mix(in srgb, #ff2c56 20%, transparent);
+}
+
+@keyframes dframe-clay-breathe {
+  0%,
+  100% {
+    filter: brightness(0.96);
+    transform: scale(0.86);
+  }
+  50% {
+    filter: brightness(1.06);
+    transform: scale(1);
+  }
+}
+
+@keyframes cds-message-fade-up {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cds-stream-entrance {
+  animation: 0.45s cubic-bezier(0.165, 0.84, 0.44, 1) cds-message-fade-up;
+}
+
+.cds-stream-shimmer-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+/* Native Spark pulse & subtle tool footer metadata (all core .mp-chat-* styles live in chat_styles.css) */
+.mp-chat-code.mp-chat-cmd-box > .mp-chat-code-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--mp-text-muted);
+  cursor: pointer;
+}
+
+.mp-chat-code.mp-chat-cmd-box > .mp-chat-code-copy:hover {
+  background: var(--mp-hover);
+  color: var(--mp-text);
+}
+
+.mp-chat-code.mp-chat-cmd-box > .mp-chat-code-copy.is-copied {
+  color: var(--cds-text-git-added, #1e9e3c);
+}
+
+.mp-chat-tool-meta-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 6px;
+  font-size: 11.5px;
+  color: var(--mp-text-muted);
+}
+
+.mp-chat-tool-meta-foot.is-danger {
+  color: var(--mp-danger, #dc2626);
+}
+
+.mp-chat-live-turn-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.mp-chat-file-dir {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--ws-ink-muted, var(--mp-text-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cds-timeline-group {
+  margin: 8px 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--ws-border, var(--cds-hairline));
+  background: var(--ws-surface-raised, var(--cds-surface-1));
+  overflow: hidden;
+}
+
+.cds-timeline-collapse-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--ws-border, var(--cds-hairline));
+  background: var(--ws-surface-soft, var(--cds-surface-0));
+  color: var(--ws-ink-muted, var(--cds-ink-muted));
+  font-size: 12px;
+  font-weight: 520;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cds-timeline-collapse-btn:hover {
+  color: var(--ws-ink, var(--cds-ink));
+}
+
+.cds-timeline-row {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  padding: 0 12px;
+}
+
+.cds-timeline-rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+}
+
+.cds-timeline-rail::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--ws-border, var(--cds-hairline));
+}
+
+.cds-timeline-row:first-child .cds-timeline-rail::before {
+  top: 16px;
+}
+
+.cds-timeline-row:last-child .cds-timeline-rail::before {
+  bottom: calc(100% - 16px);
+}
+
+.cds-timeline-dot {
+  position: relative;
+  z-index: 1;
+  margin-top: 13px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ws-border-strong, #a1a1aa);
+}
+
+.cds-timeline-dot.is-busy {
+  background: var(--cds-clay, #d97757);
+  animation: 2.2s ease-in-out infinite dframe-clay-breathe;
+}
+
+.cds-timeline-dot.is-done {
+  background: #16a34a;
+}
+
+.cds-timeline-dot.is-failed {
+  background: #dc2626;
+}
+
+.cds-timeline-content {
+  min-width: 0;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--ws-border, var(--cds-hairline));
+}
+
+.cds-timeline-row:last-child .cds-timeline-content {
+  border-bottom: 0;
+}
+
+.cds-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ws-ink, var(--cds-ink));
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cds-tool-head-label {
+  font-weight: 540;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cds-tool-head-target {
+  font-family: var(--ws-font-mono, var(--mp-font-mono));
+  font-size: 11.5px;
+  color: var(--ws-ink-muted, var(--cds-ink-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cds-tool-diffstat {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--ws-font-mono, var(--mp-font-mono));
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.cds-diff-added {
+  color: var(--cds-text-git-added);
+}
+
+.cds-diff-removed {
+  color: var(--cds-text-git-removed);
+}
+
+.cds-tool-diff-line {
+  display: block;
+  padding: 0 8px;
+}
+
+.cds-tool-diff-line.is-add {
+  background: var(--cds-bg-git-added);
+  box-shadow: inset 3px 0 0 var(--cds-text-git-added);
+}
+
+.cds-tool-diff-line.is-del {
+  background: var(--cds-bg-git-removed);
+  box-shadow: inset 3px 0 0 var(--cds-text-git-removed);
+}
+
+/* Live Turn Footer Status Bar & Retry/Compaction Banners */
+.cds-live-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 2px;
+  font-size: 12px;
+  color: var(--ws-ink-muted, var(--cds-ink-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.cds-retry-banner,
+.cds-compaction-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 6px 0;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ws-border, var(--cds-hairline));
+  background: var(--ws-surface-soft, var(--cds-surface-1));
+  font-size: 12px;
+  color: var(--ws-ink-secondary, var(--cds-ink-secondary));
+}
+
+.cds-retry-banner.is-error {
+  border-color: rgba(220, 38, 38, 0.3);
+  background: rgba(220, 38, 38, 0.06);
+  color: #dc2626;
+}
+
+

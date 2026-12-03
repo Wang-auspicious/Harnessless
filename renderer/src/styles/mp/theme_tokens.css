@@ -175,7 +175,7 @@
   --mp-usage-output: #121211;
 
   --mp-font-ui: var(--cds-font-sans);
-  --mp-font-serif: "Anthropic Serif", "ForgeOps Han Serif", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif SC", "思源宋体", Georgia, "Times New Roman", serif;
+  --mp-font-serif: "Anthropic Serif", "harnessless Han Serif", "Source Han Serif SC", "Source Han Serif CN", "Noto Serif SC", "思源宋体", Georgia, "Times New Roman", serif;
   --mp-font-mono: var(--cds-font-mono);
   --mp-text-body: 13px;
   --mp-leading-body: var(--cds-leading-body);

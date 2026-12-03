@@ -5,7 +5,7 @@ import type {DesignRevision, ReviewRequest} from '../../../src/software-design/r
 import type {DesignHandoffReceipt} from '../../../src/software-design/handoff.ts';
 import type {SpecIRContract} from '../../../src/shared/v4-types.ts';
 /**
- * Typed HTTP + Multiplexed SSE client for ForgeOps Renderer.
+ * Typed HTTP + Multiplexed SSE client for harnessless Renderer.
  */
 
 import type {
@@ -81,7 +81,7 @@ import type {
 
 declare global {
   interface Window {
-    readonly forgeops?: ForgePreloadBridge;
+    readonly harnessless?: ForgePreloadBridge;
   }
 }
 
@@ -106,10 +106,10 @@ function getBridgeConfig(): {
   readonly apiBaseUrl: string;
   readonly sessionToken: string;
 } {
-  if (window.forgeops?.apiBaseUrl) {
+  if (window.harnessless?.apiBaseUrl) {
     return {
-      apiBaseUrl: window.forgeops.apiBaseUrl,
-      sessionToken: window.forgeops.sessionToken,
+      apiBaseUrl: window.harnessless.apiBaseUrl,
+      sessionToken: window.harnessless.sessionToken,
     };
   }
   const params = new URLSearchParams(window.location.search);
@@ -368,23 +368,23 @@ export const forgeApi = {
     ),
 
   pickDirectory: async (): Promise<string | null> => {
-    if (window.forgeops?.pickDirectory) {
-      return window.forgeops.pickDirectory();
+    if (window.harnessless?.pickDirectory) {
+      return window.harnessless.pickDirectory();
     }
     return null;
   },
 
   openExternal: async (url: string): Promise<boolean> => {
-    if (window.forgeops?.openExternal) {
-      return window.forgeops.openExternal(url);
+    if (window.harnessless?.openExternal) {
+      return window.harnessless.openExternal(url);
     }
     window.open(url, '_blank', 'noopener,noreferrer');
     return true;
   },
 
   openPath: async (targetPath: string): Promise<boolean> => {
-    if (window.forgeops?.openPath) {
-      return window.forgeops.openPath(targetPath);
+    if (window.harnessless?.openPath) {
+      return window.harnessless.openPath(targetPath);
     }
     return false;
   },
@@ -392,8 +392,8 @@ export const forgeApi = {
   openInEditor: async (
     targetPath: string,
   ): Promise<{readonly ok: boolean; readonly editor: string}> => {
-    if (window.forgeops?.openInEditor) {
-      return window.forgeops.openInEditor(targetPath);
+    if (window.harnessless?.openInEditor) {
+      return window.harnessless.openInEditor(targetPath);
     }
     return {ok: false, editor: 'unavailable'};
   },

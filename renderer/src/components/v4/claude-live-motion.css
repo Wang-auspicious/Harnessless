@@ -1,0 +1,166 @@
+/* Claude Desktop 6.28899.6.0. These utilities are used by the shipped WorkingMark DOM. */
+.claude-working-mark {
+  position: relative;
+  display: block;
+  flex: none;
+  user-select: none;
+}
+.claude-working-mark .absolute { position: absolute; }
+.claude-working-mark .block { display: block; }
+.claude-working-mark .inset-0 { inset: 0; }
+.claude-working-mark .m-auto { margin: auto; }
+.claude-working-mark .overflow-clip { overflow: clip; }
+.claude-working-mark .rounded-full { border-radius: 9999px; }
+.claude-working-mark .bg-current { background-color: currentColor; }
+
+.claude-live-shimmer {
+  --claude-shimmer-ink: #52514e;
+  --claude-shimmer-peak: color-mix(in srgb, var(--claude-shimmer-ink) 30%, white);
+}
+
+:root[data-theme='dark'] .claude-live-shimmer,
+body[data-ds-dark-theme] .claude-live-shimmer {
+  --claude-shimmer-ink: #898781;
+}
+
+.claude-live-status-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claude-live-shimmer[data-shimmering='true'] {
+  color: var(--claude-shimmer-ink);
+}
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .claude-live-shimmer[data-shimmering='true'] {
+    background-image: linear-gradient(120deg, var(--claude-shimmer-ink) 37.5%, var(--claude-shimmer-peak) 50%, var(--claude-shimmer-ink) 62.5%);
+    background-size: 400% 100%;
+    background-position: 83.333% 0;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: claude-status-shine 3s linear infinite;
+  }
+  .claude-live-shimmer[data-shimmering='true']:dir(rtl) {
+    background-image: linear-gradient(240deg, var(--claude-shimmer-ink) 37.5%, var(--claude-shimmer-peak) 50%, var(--claude-shimmer-ink) 62.5%);
+    animation-name: claude-status-shine-rtl;
+  }
+}
+@keyframes claude-status-shine {
+  0%, 15% { background-position: 83.333% 0; animation-timing-function: cubic-bezier(.714,.121,.211,.888); }
+  85%, 100% { background-position: 16.667% 0; }
+}
+@keyframes claude-status-shine-rtl {
+  0%, 15% { background-position: 16.667% 0; animation-timing-function: cubic-bezier(.714,.121,.211,.888); }
+  85%, 100% { background-position: 83.333% 0; }
+}
+.claude-live-shimmer [data-cds-shimmer-clone] { display: none; }
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .claude-live-shimmer[data-composited][data-shimmering='true'] {
+    position: relative;
+    background: none;
+    -webkit-text-fill-color: var(--claude-shimmer-ink);
+    animation: none;
+  }
+  .claude-live-shimmer [data-cds-shimmer-clone] {
+    display: block;
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    box-sizing: border-box;
+    padding: inherit;
+    white-space: inherit;
+    text-overflow: inherit;
+    pointer-events: none;
+    user-select: none;
+    -webkit-text-fill-color: transparent;
+    -webkit-mask-image: linear-gradient(#000 0 0);
+    -webkit-mask-clip: text;
+  }
+  .claude-live-shimmer [data-cds-shimmer-clone]::after {
+    content: '';
+    position: absolute;
+    inset: 0 -300% 0 0;
+    background-image: linear-gradient(120deg, transparent 37.5%, var(--claude-shimmer-peak) 50%, transparent 62.5%);
+    animation: claude-status-band 3s linear infinite;
+  }
+  .claude-live-shimmer:dir(rtl) [data-cds-shimmer-clone]::after {
+    background-image: linear-gradient(240deg, transparent 37.5%, var(--claude-shimmer-peak) 50%, transparent 62.5%);
+    animation-name: claude-status-band-rtl;
+  }
+}
+@keyframes claude-status-band {
+  0%, 15% { translate: -62.5%; animation-timing-function: cubic-bezier(.714,.121,.211,.888); }
+  85%, 100% { translate: -12.5%; }
+}
+@keyframes claude-status-band-rtl {
+  0%, 15% { translate: -12.5%; animation-timing-function: cubic-bezier(.714,.121,.211,.888); }
+  85%, 100% { translate: -62.5%; }
+}
+
+.claude-jump-to-latest {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  bottom: 20px;
+  translate: -50% 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 4px;
+  overflow: hidden;
+  border: .5px solid var(--ws-border, var(--mp-border));
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--ws-surface, var(--mp-surface, white)) 80%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--cds-text-primary, var(--mp-text));
+  cursor: pointer;
+  box-shadow: var(--cds-shadow-md, 0 2px 4px rgb(11 11 11 / 7%), 0 6px 16px rgb(11 11 11 / 8%));
+  transition: opacity 200ms, border-color 200ms;
+}
+.claude-jump-to-latest[data-visible='false'] {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: visibility 0s 200ms, opacity 200ms, border-color 200ms;
+}
+.claude-jump-to-latest[data-streaming='true'] {
+  border-color: color-mix(in srgb, var(--cds-clay, #d97757) 30%, transparent);
+}
+.claude-jump-to-latest::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transition: background-color 200ms;
+}
+.claude-jump-to-latest:hover {
+  box-shadow: var(--cds-shadow-lg, 0 4px 8px rgb(11 11 11 / 8%), 0 12px 28px -2px rgb(11 11 11 / 8%));
+}
+.claude-jump-to-latest:hover::before { background: var(--mp-hover); }
+.claude-jump-arrow { position: relative; mix-blend-mode: luminosity; }
+.claude-jump-mark {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+.claude-jump-to-latest :is(.claude-jump-mark, .claude-jump-arrow) { transition: opacity 200ms ease-out; }
+.claude-jump-to-latest[data-streaming='true']:not(:hover):not(:focus-visible) .claude-jump-arrow,
+.claude-jump-to-latest:is(:hover, :focus-visible, [data-streaming='false']) .claude-jump-mark { opacity: 0; }
+@starting-style { .claude-jump-mark { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .claude-jump-to-latest :is(.claude-jump-mark, .claude-jump-arrow) { transition: none; }
+}
+
+.mp-chat-turn-status-copy:has(.claude-live-status-label) { gap: 8px; }
+.claude-live-status-elapsed {
+  flex: none;
+  color: var(--cds-text-muted, #898781);
+  font-variant-numeric: tabular-nums;
+}

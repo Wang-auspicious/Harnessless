@@ -27,6 +27,7 @@ export type SessionMode = 'solo' | 'team';
 export type SessionExecutionMode = 'auto' | 'live' | 'local';
 
 export interface MasterSession {
+  readonly forkParentSessionId?: string;
   readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
   readonly title: string;
@@ -101,6 +102,12 @@ export interface CollabMessageMeta {
 }
 
 export interface TraceProgressItem {
+  readonly fileChange?: import('../../../src/shared/conversation-files.ts').ConversationFileChange;
+  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileRead?: import('../../../src/shared/conversation-files.ts').ConversationFileRead;
+  readonly toolInput?: Readonly<Record<string, unknown>>;
+  readonly webFetch?: import('../../../src/shared/web-fetch-input.ts').WebFetchInput;
+  readonly shell?: import('../../../src/shared/v4-types.ts').ShellToolTrace;
   readonly verb: string;
   readonly object: string;
   readonly outcome: string;
@@ -540,12 +547,29 @@ export interface V4SessionDetail {
   readonly collabDoc?: CollabDocSnapshot;
   readonly unreadQueue?: readonly UnreadQueueItem[];
   readonly schedules?: readonly ScheduledTriggerRecord[];
+  readonly delegationSpans?: readonly import('../../../src/orchestration/types.ts').BotDelegationSpan[];
 }
+
+export type {BotDelegationSpan} from '../../../src/orchestration/types.ts';
+
+export type {
+  ChiefToolLiveEvent,
+  ChiefTurnLiveState,
+  UnifiedThreadEventItem,
+  UnifiedThreadKind,
+  UnifiedThreadProjection,
+  UnifiedThreadStatus,
+} from '../../../src/shared/v4-types.ts';
 
 export interface V4SseEnvelope {
   readonly type: string;
   readonly sessionId?: string;
   readonly payload?: unknown;
+  readonly status?: import('../../../src/shared/v4-types.ts').ChiefTurnLiveState;
+  readonly event?:
+    | import('../../../src/shared/v4-types.ts').ChiefToolLiveEvent
+    | import('../../../src/shared/v4-types.ts').UnifiedThreadEventItem;
+  readonly thread?: import('../../../src/shared/v4-types.ts').UnifiedThreadProjection;
 }
 
 export type ProviderPresetKind =
@@ -710,11 +734,20 @@ export interface SlackTraceSourceRef {
 }
 
 export interface SlackTraceStep {
+  readonly publication?: import('../../../src/shared/conversation-files.ts').PublishedArtifactReceipt;
+  readonly artifactOpen?: import('../../../src/shared/conversation-files.ts').PublishedArtifactReceipt;
+  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileRead?: import('../../../src/shared/conversation-files.ts').ConversationFileRead;
+  readonly toolInput?: Readonly<Record<string, unknown>>;
+  readonly webFetch?: import('../../../src/shared/web-fetch-input.ts').WebFetchInput;
+  readonly target?: string;
+  readonly fileChange?: import('../../../src/shared/conversation-files.ts').ConversationFileChange;
+  readonly shell?: import('../../../src/shared/v4-types.ts').ShellToolTrace;
   readonly id: string;
   readonly label: string;
   readonly kind?: 'thinking' | 'search' | 'tool' | 'calendar' | 'doc';
   readonly detail?: string;
-  readonly status?: 'running' | 'done';
+  readonly status?: 'pending' | 'running' | 'done' | 'failed';
   readonly sources?: readonly SlackTraceSourceRef[];
 }
 
@@ -727,6 +760,7 @@ export interface MeetingAttendeeRef {
 }
 
 export interface PostAttachment {
+  readonly publication?: import('../../../src/shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly id: string;
   readonly kind: PostAttachmentKind;
   readonly title: string;
@@ -755,6 +789,8 @@ export interface PostAttachment {
   readonly meetingStatus?: 'live' | 'converged' | 'scheduled';
   readonly attendees?: readonly MeetingAttendeeRef[];
   readonly summaryPoints?: readonly string[];
+  readonly reasoningSummary?: string;
+  readonly activity?: readonly import('../../../src/shared/v4-types.ts').ConversationActivity[];
   readonly traceMode?: 'compact' | 'plan';
   readonly traceStatus?: 'running' | 'done';
   readonly traceSteps?: readonly SlackTraceStep[];
@@ -794,6 +830,8 @@ export interface PostReaction {
 }
 
 export interface CollabPostRecord {
+  readonly hiddenInThread?: boolean;
+  readonly readBy?: readonly string[];
   readonly historicalFailure?: import('../../../src/shared/v4-types.ts').CollabPostRecord['historicalFailure'];
   readonly id: string;
   readonly sessionId: string;

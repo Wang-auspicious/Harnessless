@@ -1,0 +1,128 @@
+.wf-source {
+  position: relative;
+  box-sizing: border-box;
+  padding: 6px 0;
+  overflow-anchor: none;
+  font:
+    400 13px/20px 'anthropic-mono',
+    var(--font-mono, Consolas, monospace);
+  tab-size: 2;
+}
+.wf-character-measure {
+  position: absolute;
+  width: 1ch;
+  height: 0;
+  pointer-events: none;
+}
+.wf-source .wf-source-line {
+  min-height: 20px;
+  height: auto;
+  align-items: start;
+}
+.wf-source .wf-line-number {
+  flex: none;
+  width: var(--wf-gutter);
+  min-width: 0;
+  background: inherit;
+}
+.wf-source[data-word-wrap='true'] {
+  overflow-x: hidden;
+}
+.wf-source[data-word-wrap='true'] .wf-source-line {
+  width: 100%;
+  min-width: 0;
+}
+.wf-source[data-word-wrap='true'] .wf-source-line code {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  text-indent: min(50%, calc(var(--wf-indent, 0) * round(up, 1ch, 1px / 64)))
+    hanging;
+}
+.wf-source[data-word-wrap='false'] .wf-source-line code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.wf-browser .wf-preview textarea.wf-edit[data-word-wrap] {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  font:
+    400 13px/20px 'anthropic-mono',
+    var(--font-mono, Consolas, monospace);
+  tab-size: 2;
+}
+.wf-edit[data-word-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+}
+.wf-edit[data-word-wrap='false'] {
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+.wf-markdown[data-word-wrap='true'] {
+  overflow-x: hidden;
+}
+.wf-markdown[data-word-wrap='true'] .mp-chat-markdown {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wf-markdown[data-word-wrap='true'] :is(pre, pre code, pre span) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+.wf-markdown[data-word-wrap='true'] :is(pre, figure, table, img, svg) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.wf-markdown[data-word-wrap='true'] table {
+  width: 100%;
+  table-layout: fixed;
+}
+.wf-markdown[data-word-wrap='true'] :is(td, th, p, li, a, code) {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.wf-markdown[data-word-wrap='false'] .mp-chat-markdown {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  overflow-wrap: normal;
+}
+.wf-markdown[data-word-wrap='false'] pre code {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+.wf-source {
+  --wf-active-line: #1a1a1a0a;
+  --wf-selection: #0073e640;
+}
+.wf-source[data-mode='dark'] {
+  --wf-active-line: #ffffff0d;
+  --wf-selection: #0099ff4d;
+}
+.wf-source
+  .wf-source-line:is([data-selected='true'], [data-active-line='true']) {
+  background: var(--wf-active-line);
+}
+.wf-source[data-text-selection='true']
+  .wf-source-line:is([data-selected='true'], [data-active-line='true']) {
+  background: transparent;
+}
+.wf-source ::selection {
+  background: var(--wf-selection);
+}
+@media (forced-colors: active) {
+  .wf-source:not([data-text-selection='true'])
+    .wf-source-line[data-selected='true'] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

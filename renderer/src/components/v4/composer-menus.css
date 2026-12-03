@@ -1,0 +1,72 @@
+.composer-add-catalog,
+.composer-catalog-flyout {
+  position: fixed;
+  z-index: 105;
+  padding: 5px;
+  border: 1px solid var(--mp-border, #d8d8d8);
+  border-radius: 12px;
+  background: var(--mp-panel, Canvas);
+  color: var(--mp-text, CanvasText);
+  box-shadow: 0 5px 20px #0002;
+}
+body.studio .composer-add-catalog {
+  overflow: visible;
+  width: min(246px, calc(100vw - 16px));
+}
+.composer-catalog-flyout {
+  box-sizing: border-box;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+body.studio .composer-add-catalog > .mp-compact-menu-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  column-gap: 9px;
+  align-items: center;
+  justify-items: start;
+}
+.composer-add-catalog > .mp-compact-menu-row > :last-child:not(:nth-child(2)) {
+  justify-self: end;
+}
+.composer-catalog-flyout[data-level='2'] {
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+.composer-add-catalog .mp-compact-menu-row > span:not(.cds-icon) {
+  flex: 1;
+  text-align: left;
+}
+.composer-add-catalog [aria-expanded='true'] {
+  background: var(--mp-hover, #8882);
+}
+.composer-add-catalog small {
+  display: block;
+  color: var(--mp-text-muted, GrayText);
+}
+.composer-catalog-flyout > small {
+  padding: 6px 10px;
+}
+.composer-skill-item {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  text-align: left;
+  color: inherit;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+}
+.composer-skill-item:hover,
+.composer-skill-item:focus-visible {
+  background: var(--mp-hover, #8882);
+}
+.composer-skill-item small {
+  margin-top: 2px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+body.studio .mpw-slash-menu .mpw-slash-row[aria-selected='true'] {
+  background: var(--mp-hover, #8882);
+}

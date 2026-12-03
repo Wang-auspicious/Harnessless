@@ -1,0 +1,411 @@
+.wf-browser {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cds-text-primary, var(--mp-text, inherit));
+  background: var(--mp-panel, var(--cds-surface-0, Canvas));
+  --wf-rule: color-mix(in srgb, currentColor 13%, transparent);
+  --wf-tint: color-mix(in srgb, currentColor 6%, transparent);
+  font-family: var(--cds-font-sans, system-ui), sans-serif;
+  font-size: 13px;
+  container-type: inline-size;
+}
+.wf-browser button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border: 0;
+  background: none;
+  border-radius: 5px;
+}
+.wf-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  min-width: 0;
+  flex: none;
+  height: 44px;
+  padding: 0 6px 0 8px;
+  border-bottom: 1px solid var(--wf-rule);
+}
+.wf-browser[data-standalone-fill='true'] {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  width: 100%;
+}
+.wf-browser button:hover,
+.wf-tab[data-active='true'],
+.wf-icon[aria-pressed='true'],
+.wf-tree-row[aria-selected='true'] {
+  background: var(--wf-tint);
+}
+.wf-browser button:focus-visible,
+.wf-browser input:focus-visible {
+  outline: 2px solid var(--cds-focus-ring, #6695cc);
+  outline-offset: -2px;
+}
+.wf-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+.wf-tab-scroll {
+  overflow: hidden;
+  min-width: 0;
+  flex: 1;
+  position: relative;
+}
+.wf-tab-scroll[data-before='true']::before,
+.wf-tab-scroll[data-after='true']::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 8px;
+}
+.wf-tab-scroll[data-before='true']::before {
+  left: 0;
+  background: linear-gradient(to right, var(--mp-panel, Canvas), transparent);
+}
+.wf-tab-scroll[data-after='true']::after {
+  right: 0;
+  background: linear-gradient(to left, var(--mp-panel, Canvas), transparent);
+}
+.wf-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.wf-tabs::-webkit-scrollbar {
+  display: none;
+}
+.wf-tabs strong {
+  padding: 0 6px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.wf-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: min(104px, 100%);
+  max-width: 240px;
+  height: 28px;
+  border-radius: 7px;
+  box-sizing: border-box;
+  gap: 2px;
+  padding-inline: 4px;
+}
+.wf-tab button {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  padding: 2px 4px;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: default;
+}
+.wf-tab button[role='tab'] {
+  flex: 1;
+  height: 100%;
+}
+.wf-tab button[role='tab'] > span:last-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-tab button:last-child {
+  flex: none;
+  opacity: 0;
+}
+.wf-tab:hover button:last-child,
+.wf-tab:focus-within button:last-child,
+.wf-tab[data-active='true'] button:last-child {
+  opacity: 0.85;
+}
+.wf-content {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.wf-tree {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  flex: none;
+  max-width: max(0px, calc(100% - 160px));
+  border-left: 1px solid var(--wf-rule);
+  min-width: 0;
+  overflow: hidden;
+  background: var(--mp-panel, var(--cds-surface-0, Canvas));
+}
+.wf-resize {
+  position: relative;
+  z-index: 1;
+  align-self: stretch;
+  flex: 0 0 6px;
+  margin: 0 -3px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.wf-resize:hover,
+.wf-resize:focus-visible {
+  background: var(--wf-rule);
+}
+.wf-tree [role='tree'] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 5px 6px;
+}
+.wf-tree-head {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  box-sizing: border-box;
+  flex: none;
+  padding: 6px 8px;
+}
+.wf-filter {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
+  border-radius: 7px;
+  background: var(--wf-tint);
+  color: var(--cds-text-secondary, currentColor);
+}
+.wf-tree .wf-filter input {
+  appearance: none;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  width: 0;
+  height: 100%;
+  flex: 1;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  outline: 0;
+}
+.wf-filter:focus-within {
+  outline: 1px solid var(--cds-focus-ring, #6695cc);
+}
+.wf-filter input:focus-visible {
+  outline: 0;
+}
+.wf-filter button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.wf-content[data-overlay='true'] > .wf-tree {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 2;
+  max-width: calc(100% - 32px);
+  box-shadow: -4px 0 16px #0002;
+}
+.wf-multi-open {
+  padding: 6px 8px;
+  border-top: 1px solid var(--wf-rule);
+}
+.wf-multi-open button {
+  width: 100%;
+  min-height: 28px;
+  background: var(--wf-tint);
+}
+.wf-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline-end: 8px;
+  width: 100%;
+  height: 1.75rem;
+  text-align: start;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .wf-tree-row {
+    height: 2rem;
+  }
+}
+.wf-tree-row .wf-node-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wf-node-status {
+  flex: none;
+  margin-left: auto;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.wf-tree-row[data-status='U'],
+.wf-tree-row[data-status='A'] {
+  color: var(--cds-text-git-added, light-dark(#227123, #79bd72));
+}
+.wf-tree-row[data-status='M'] {
+  color: light-dark(#896021, #cea86b);
+}
+.wf-tree-row[data-status='D'],
+.wf-tree-row[data-status='C'] {
+  color: var(--cds-text-git-removed, light-dark(#993d3d, #eb9292));
+}
+
+.wf-tree-row .cds-icon {
+  flex: none;
+}
+.wf-tree-error {
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.wf-preview {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.wf-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+  padding: 16px;
+  text-align: center;
+}
+.wf-empty strong {
+  font-weight: 550;
+}
+.wf-empty span,
+.wf-message {
+  color: var(--cds-text-secondary, currentColor);
+  opacity: 0.72;
+  line-height: 1.5;
+}
+.wf-message {
+  margin: 24px 14px;
+  overflow-wrap: anywhere;
+}
+.wf-source {
+  min-width: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 8px 0;
+  font: 12px/20px var(--font-mono, Consolas, monospace);
+  tab-size: 4;
+}
+.wf-source-line {
+  display: flex;
+  align-items: baseline;
+  width: max-content;
+  min-width: 100%;
+  height: 20px;
+}
+.wf-source-line[data-selected='true'] {
+  background: color-mix(in srgb, #e6ad49 20%, transparent);
+}
+.wf-line-number {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  min-width: 4.5ch;
+  padding: 0 9px 0 5px;
+  text-align: right;
+  opacity: 0.55;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+.wf-source-line code {
+  font: inherit;
+  white-space: pre;
+  padding: 0 12px 0 6px;
+}
+.wf-markdown,
+.wf-image {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px;
+}
+.wf-image img {
+  max-width: 100%;
+  object-fit: contain;
+}
+.wf-media {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  min-height: 0;
+}
+.wf-media audio,
+.wf-media video {
+  max-width: 100%;
+  max-height: 100%;
+}
+.wf-pdf {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.wf-edit,
+.wf-html {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.wf-edit {
+  padding: 10px;
+  resize: none;
+  font: 12px/20px var(--font-mono, Consolas, monospace);
+  background: transparent;
+  color: inherit;
+}
+@container (max-width:410px) {
+  .wf-content[data-preview='false'] .wf-tree {
+    width: 100% !important;
+    max-width: none;
+  }
+  .wf-content[data-preview='false'] .wf-empty {
+    display: none;
+  }
+}
