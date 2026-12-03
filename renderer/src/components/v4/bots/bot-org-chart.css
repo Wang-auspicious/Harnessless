@@ -1,4 +1,8 @@
 /* Image 7 ("Your team") Hierarchical Bot Org-Chart Surface */
+.bset-layout.is-org-mode {
+  grid-template-columns: 232px minmax(0, 1fr) !important;
+}
+
 .org-canvas-shell {
   display: flex;
   flex-direction: column;
@@ -43,9 +47,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 28px 32px 48px;
+  padding: 24px 28px 48px;
   display: flex;
-  justify-content: center;
+  justify-content: safe center;
   align-items: flex-start;
 }
 
@@ -137,10 +141,10 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: 11px;
-  min-width: 198px;
-  max-width: 248px;
-  padding: 11px 14px;
+  gap: 10px;
+  min-width: 174px;
+  max-width: 214px;
+  padding: 10px 12px;
   border-radius: 12px;
   border: 1px solid var(--bset-border, #e4e6ec);
   background: var(--bset-card, #ffffff);

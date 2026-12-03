@@ -91,23 +91,34 @@ function summarizeCheckpointCounts(nodes: readonly TwinCheckpointNode[]): {
   return {total: trackable.length, passed};
 }
 
+function resolveTaskWaveIndex(task: TaskDecompositionPlan['tasks'][number]): number {
+  if (typeof task.waveIndex === 'number' && Number.isFinite(task.waveIndex)) {
+    return Math.max(0, Math.floor(task.waveIndex));
+  }
+  const probe = `${task.id ?? ''} ${task.title ?? ''}`;
+  const m = /(?:^|[^0-9])(?:P|T)?([1-9])\.\d+/i.exec(probe);
+  if (m) return Math.max(0, Number(m[1]) - 1);
+  return 0;
+}
+
 function buildPhaseSeedsFromPlan(
   plan: TaskDecompositionPlan,
   isEn: boolean,
 ): PhaseSeed[] {
-  const waves = Array.from(new Set(plan.tasks.map(t => t.waveIndex))).sort(
+  const indexed = plan.tasks.map(t => ({task: t, wave: resolveTaskWaveIndex(t)}));
+  const waves = Array.from(new Set(indexed.map(x => x.wave))).sort(
     (a, b) => a - b,
   );
   return waves.map((wave, idx) => {
-    const waveTasks = plan.tasks.filter(t => t.waveIndex === wave);
+    const waveTasks = indexed.filter(x => x.wave === wave).map(x => x.task);
     return {
       code: `P${idx + 1}`,
       title: isEn
-        ? `Phase ${idx + 1} · Wave ${wave + 1} Execution`
-        : `Phase ${idx + 1} · 第 ${wave + 1} 波次原子交付`,
+        ? `Phase ${idx + 1} · Wave ${wave + 1}`
+        : `阶段 P${idx + 1} · 第 ${wave + 1} 波次交付`,
       description: isEn
-        ? 'Fine-grained atomic checkpoints executed sequentially by one persistent worker.'
-        : 'PM 细粒度拆解的原子检查点，由单一持久 Worker 按序推进。',
+        ? 'Fine-grained atomic checkpoints executed sequentially by specialist workers.'
+        : 'PM 细粒度拆解的原子检查点，由专职 Bot 按波次推进与门禁验收。',
       gateLabel: isEn
         ? `Gate P${idx + 1} (Lint / Typecheck / Unit)`
         : `P${idx + 1} 门禁 (Lint / 类型 / 单测)`,
@@ -116,6 +127,7 @@ function buildPhaseSeedsFromPlan(
         const checks = Array.isArray(task.acceptanceChecks)
           ? task.acceptanceChecks
           : [];
+        const rawStatus = String(task.status ?? 'pending');
         return {
           taskId: task.id,
           code: `T${idx + 1}.${tIdx + 1}`,
@@ -124,11 +136,11 @@ function buildPhaseSeedsFromPlan(
           fileScope,
           checks,
           status:
-            task.status === 'completed'
+            rawStatus === 'completed' || rawStatus === 'passed' || rawStatus === 'done'
               ? 'passed'
-              : task.status === 'running'
+              : rawStatus === 'running' || rawStatus === 'active'
                 ? 'active'
-                : task.status === 'failed'
+                : rawStatus === 'failed' || rawStatus === 'blocked'
                   ? 'failed'
                   : 'pending',
           digest:
