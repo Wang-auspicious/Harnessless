@@ -46,6 +46,7 @@ export interface SidebarSessionNode {
 
 export interface SidebarProjectBotPresence {
   readonly brand: SidebarWorkerBrand;
+  readonly botId?: string;
   readonly label: string;
   readonly isWorking: boolean;
 }
@@ -720,18 +721,24 @@ export function buildSidebarProjectTree(
     );
 
     const botPresenceMap = new Map<
-      SidebarWorkerBrand,
-      {label: string; isWorking: boolean}
+      string,
+      {brand: SidebarWorkerBrand; botId?: string; label: string; isWorking: boolean}
     >();
     const collectWorkerBots = (workers: readonly SidebarWorkerNode[]): void => {
       for (const w of workers) {
-        const existing = botPresenceMap.get(w.brand);
+        const key = w.thread.botId || w.brand;
+        const existing = botPresenceMap.get(key);
         const working = w.isSpinning || w.isActive;
         const label = w.thread.botName || w.thread.modelLabel || w.brand;
         if (!existing) {
-          botPresenceMap.set(w.brand, {label, isWorking: working});
+          botPresenceMap.set(key, {
+            brand: w.brand,
+            botId: w.thread.botId || undefined,
+            label,
+            isWorking: working,
+          });
         } else if (working && !existing.isWorking) {
-          botPresenceMap.set(w.brand, {label: existing.label, isWorking: true});
+          botPresenceMap.set(key, {...existing, isWorking: true});
         }
         if (w.children.length > 0) collectWorkerBots(w.children);
       }
@@ -744,14 +751,17 @@ export function buildSidebarProjectTree(
     };
     collectSessionBots(rootSessions);
     if (botPresenceMap.size === 0) {
-      botPresenceMap.set('master', {
-        label: 'Harnessless Agent',
+      botPresenceMap.set('chief-supervisor', {
+        brand: 'master',
+        botId: 'chief-supervisor',
+        label: 'Harnessless Bot',
         isWorking: activeWorkerCount > 0,
       });
     }
-    const bots: SidebarProjectBotPresence[] = [...botPresenceMap.entries()]
-      .map(([brand, info]) => ({
-        brand,
+    const bots: SidebarProjectBotPresence[] = [...botPresenceMap.values()]
+      .map(info => ({
+        brand: info.brand,
+        botId: info.botId,
         label: info.label,
         isWorking: info.isWorking,
       }))

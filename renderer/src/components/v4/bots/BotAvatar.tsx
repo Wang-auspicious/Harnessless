@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type CSSProperties} from 'react';
+import './bot-avatar.css';
 import {
   DEFAULT_BOT_AVATAR_COLOR,
   botInitial,

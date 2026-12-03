@@ -66,6 +66,7 @@ import type {
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {AgentAvatarStack} from './AgentAvatarStack.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
+import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {ConversationTurn, ConversationTail, ConversationTranscript} from './ConversationTurn.tsx';
@@ -3121,35 +3122,46 @@ function MasterChatContent({
                         <ConversationTurn human={false} actions={messageActions} testId={`collab-post-${post.id}`}
                           heading={
                           <div className="mp-chat-speaker-quiet">
-                            {isBotOrchestratorPost(post) ? (
-                              <span
-                                className="bot-speaker-mascot"
-                                aria-hidden="true"
-                              >
-                                <BotAvatar
-                                  avatar="mascot:A1"
-                                  avatarColor="#1f3349"
-                                  avatarOutfit="none"
-                                  name="Harnessless Bot"
-                                  size={20}
-                                  rounded="circle"
-                                />
-                              </span>
-                            ) : (
-                              <span
-                                className="ws-agent-circle-avatar is-xs"
-                                aria-hidden="true"
-                              >
-                                <AgentBrandIcon
-                                  kernelId={resolveBrandForAgent({
-                                    avatarKey:
-                                      post.authorAvatar || post.authorId,
-                                  })}
-                                  theme={theme}
-                                  size={13}
-                                />
-                              </span>
-                            )}
+                            {(() => {
+                              const botVis =
+                                resolveBotVisual(post.authorId) ??
+                                (isBotOrchestratorPost(post)
+                                  ? resolveBotVisual('chief-supervisor')
+                                  : null);
+                              return botVis ? (
+                                <span
+                                  className="bot-speaker-mascot"
+                                  aria-hidden="true"
+                                >
+                                  <BotAvatar
+                                    avatar={botVis.avatar}
+                                    avatarColor={botVis.avatarColor}
+                                    avatarOutfit={botVis.avatarOutfit}
+                                    name={
+                                      language === 'zh-CN'
+                                        ? botVis.nameZh
+                                        : botVis.nameEn
+                                    }
+                                    size={20}
+                                    rounded="circle"
+                                  />
+                                </span>
+                              ) : (
+                                <span
+                                  className="ws-agent-circle-avatar is-xs"
+                                  aria-hidden="true"
+                                >
+                                  <AgentBrandIcon
+                                    kernelId={resolveBrandForAgent({
+                                      avatarKey:
+                                        post.authorAvatar || post.authorId,
+                                    })}
+                                    theme={theme}
+                                    size={13}
+                                  />
+                                </span>
+                              );
+                            })()}
                             <button
                               type="button"
                               className="cds-assistant-name"
