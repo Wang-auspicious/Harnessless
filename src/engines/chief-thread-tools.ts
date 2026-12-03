@@ -1891,7 +1891,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? BENCHMARK_PI_MODEL
           : bot.model.trim() || undefined,
         cwd,
-        enableTools: false,
+        enableTools: !benchmarkModelLocked(),
         thinkingLevel: 'low',
         systemPrompt,
         userPrompt,

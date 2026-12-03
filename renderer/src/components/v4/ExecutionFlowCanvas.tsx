@@ -216,19 +216,19 @@ export function ExecutionFlowCanvas({
   );
   if (hasPhaseContainers && twinGraph) {
     return (
-      <div
-        className="eflow-root"
-        data-testid="execution-flow-canvas"
-        style={{height: '100%', minHeight: 0, display: 'flex', flexDirection: 'column'}}
-      >
-        <PhaseNestedTwinCanvas
-          graph={twinGraph}
-          sessionTitle={sessionTitle}
-          theme={theme}
-          language={language}
-          onOpenFullTwinGraph={onOpenFullTwinGraph}
-        />
-      </div>
+      <PhaseNestedTwinCanvas
+        graph={twinGraph}
+        sessionTitle={sessionTitle}
+        liveThreads={liveThreads}
+        consistencyStatus={consistencyStatus}
+        theme={theme}
+        language={language}
+        busy={busy}
+        onSelectLiveThread={onSelectLiveThread}
+        onRollbackCheckpoint={onRollbackCheckpoint}
+        onOpenDocs={onOpenDocs}
+        onOpenFullTwinGraph={onOpenFullTwinGraph}
+      />
     );
   }
 

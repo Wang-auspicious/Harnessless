@@ -3,7 +3,6 @@ import {
   Controls,
   Handle,
   MarkerType,
-  Panel,
   Position,
   ReactFlow,
   type Edge,
@@ -17,113 +16,139 @@ import type {
   TwinCheckpointNode,
   TwinWorkflowGraph,
 } from '../../../../src/shared/twin-checkpoint-types.ts';
-import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
+import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
+import {BotAvatar} from './bots/BotAvatar.tsx';
+import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './phase-nested-twin.css';
 
 interface PhaseContainerData extends Record<string, unknown> {
   readonly phase: TwinCheckpointNode;
+  readonly phaseIndex: number;
   readonly tasks: readonly TwinCheckpointNode[];
   readonly selectedNodeId: string | null;
   readonly collapsed: boolean;
+  readonly language: StudioLang;
   readonly onSelectNode: (id: string) => void;
   readonly onToggleCollapse: (phaseId: string) => void;
 }
 
-interface GovNodeData extends Record<string, unknown> {
+interface FlowGovNodeData extends Record<string, unknown> {
   readonly node: TwinCheckpointNode;
   readonly selected: boolean;
+  readonly language: StudioLang;
   readonly onSelectNode: (id: string) => void;
 }
 
-function PhaseContainerNodeView({
+const PHASE_DEFAULT_BOTS = [
+  'architect-lead',
+  'core-builder',
+  'core-builder',
+  'independent-critic',
+  'qa-visual-verifier',
+] as const;
+
+function PhaseStageContainerView({
   data,
 }: NodeProps<Node<PhaseContainerData, 'phaseContainer'>>): ReactElement {
-  const {phase, tasks, selectedNodeId, collapsed, onSelectNode, onToggleCollapse} =
-    data;
-  const passedCount = tasks.filter(n => n.status === 'passed').length;
-  const hasActive = tasks.some(n => n.status === 'active');
-  const tone =
-    passedCount === tasks.length && tasks.length > 0
-      ? 'is-passed'
-      : hasActive
-        ? 'is-active'
-        : 'is-pending';
+  const {
+    phase,
+    phaseIndex,
+    tasks,
+    selectedNodeId,
+    collapsed,
+    language,
+    onSelectNode,
+    onToggleCollapse,
+  } = data;
+  const doneCount = tasks.filter(tk => tk.status === 'passed').length;
+  const isSelected = selectedNodeId === phase.id;
+  const isActive =
+    phase.status === 'active' || tasks.some(tk => tk.status === 'active');
+  const botId =
+    phase.confirmedBy ||
+    PHASE_DEFAULT_BOTS[phaseIndex % PHASE_DEFAULT_BOTS.length]!;
+  const botVis = resolveBotVisual(botId);
 
   return (
     <div
-      className={`pnt-phase-node ${tone}`}
+      className={`hflow-phase-box ${isActive ? 'is-active' : ''} ${doneCount === tasks.length && tasks.length > 0 ? 'is-done' : ''} ${isSelected ? 'is-selected' : ''}`}
       data-testid={`phase-container-${phase.code}`}
+      onClick={() => onSelectNode(phase.id)}
     >
       <Handle type="target" position={Position.Top} />
       <Handle type="source" position={Position.Bottom} />
       <Handle type="source" id="right" position={Position.Right} />
-      <Handle type="target" id="left" position={Position.Left} />
 
-      <div
-        className="pnt-phase-head"
-        onClick={() => onSelectNode(phase.id)}
-        style={{cursor: 'pointer'}}
-      >
-        <span>
-          □ {clampVisualName(phase.title)} ({phase.code})
-        </span>
+      <div className="hflow-phase-head">
+        <div className="hflow-phase-head-left">
+          {botVis ? (
+            <BotAvatar
+              avatar={botVis.avatar}
+              avatarColor={botVis.avatarColor}
+              avatarOutfit={botVis.avatarOutfit}
+              name={language === 'zh-CN' ? botVis.nameZh : botVis.nameEn}
+              size={18}
+              rounded="circle"
+            />
+          ) : null}
+          <span className="hflow-phase-index">P{phaseIndex + 1}</span>
+          <strong className="hflow-phase-title" title={phase.title}>
+            {clampVisualName(phase.title)}
+          </strong>
+        </div>
         <button
           type="button"
-          className="nodrag nopan"
-          style={{
-            border: 0,
-            background: 'transparent',
-            fontSize: 11,
-            fontWeight: 600,
-            color: 'inherit',
-            cursor: 'pointer',
-          }}
+          className="hflow-phase-fold-btn"
           onClick={e => {
             e.stopPropagation();
             onToggleCollapse(phase.id);
           }}
         >
-          {passedCount}/{tasks.length} {collapsed ? '▸' : '▾'}
+          <span>
+            {doneCount}/{tasks.length}
+          </span>
+          <CdsIcon name={collapsed ? 'CaretRight' : 'CaretDown'} size="xs" />
         </button>
       </div>
 
       {!collapsed && tasks.length > 0 ? (
-        <div className="pnt-subgrid">
+        <div className="hflow-subtask-grid">
           {tasks.map(task => {
-            const stateText =
+            const cellSelected = selectedNodeId === task.id;
+            const stateLabel =
               task.status === 'passed'
-                ? 'completed'
+                ? t(language, '已完成', 'Done')
                 : task.status === 'active'
-                  ? 'in_progress'
-                  : 'pending';
-            const stateCls =
-              task.status === 'passed'
-                ? ''
-                : task.status === 'active'
-                  ? 'is-active'
-                  : 'is-pending';
+                  ? t(language, '执行中', 'Running')
+                  : task.status === 'failed'
+                    ? t(language, '受阻', 'Blocked')
+                    : t(language, '待执行', 'Pending');
             return (
               <button
                 key={task.id}
                 type="button"
-                className={`pnt-cell nodrag ${selectedNodeId === task.id ? 'is-selected' : ''}`}
+                className={`hflow-subtask-card status-${task.status} ${cellSelected ? 'is-selected' : ''}`}
                 data-testid={`nested-task-${task.code}`}
-                title={`${task.code}: ${task.title}`}
+                title={`${task.code} · ${task.title}\n${task.description}`}
                 onClick={e => {
                   e.stopPropagation();
                   onSelectNode(task.id);
                 }}
               >
-                <span className="pnt-cell-code">
-                  <span className={`pnt-dot is-${task.status}`} />
-                  {task.code}
-                </span>
-                <span className="pnt-cell-title">
-                  {clampVisualName(task.title, 18)}
-                </span>
-                <span className={`pnt-cell-state ${stateCls}`}>{stateText}</span>
+                <div className="hflow-subtask-top">
+                  <span className="hflow-subtask-code">
+                    <i className={`hflow-dot is-${task.status}`} />
+                    {task.code.replace(/^T/i, '')}
+                  </span>
+                  <span className={`hflow-subtask-state is-${task.status}`}>
+                    {stateLabel}
+                  </span>
+                </div>
+                <div className="hflow-subtask-title">
+                  {clampVisualName(task.title, 20)}
+                </div>
               </button>
             );
           })}
@@ -133,57 +158,91 @@ function PhaseContainerNodeView({
   );
 }
 
-function GovNodeView({
+function FlowGovCardView({
   data,
-}: NodeProps<Node<GovNodeData, 'govNode'>>): ReactElement {
-  const {node, selected, onSelectNode} = data;
+}: NodeProps<Node<FlowGovNodeData, 'govNode'>>): ReactElement {
+  const {node, selected, language, onSelectNode} = data;
   const isDecision = node.kind === 'decision';
+  const criticVis = resolveBotVisual(
+    isDecision ? 'independent-critic' : 'qa-visual-verifier',
+  );
   return (
     <div
-      className={`pnt-gov-node ${isDecision ? 'is-decision' : ''} ${selected ? 'is-selected' : ''}`}
+      className={`hflow-gov-card ${isDecision ? 'is-decision' : 'is-gate'} ${selected ? 'is-selected' : ''}`}
       data-testid={`gov-node-${node.code}`}
       onClick={() => onSelectNode(node.id)}
     >
       <Handle type="target" position={Position.Top} />
       <Handle type="target" id="left" position={Position.Left} />
       <Handle type="source" position={Position.Bottom} />
-      <Handle type="source" id="right" position={Position.Right} />
-      <div className="pnt-gov-tag">
-        {isDecision ? '△ DECISIONNODE' : '🛡 GATENODE ✓'}
+      <div className="hflow-gov-top">
+        {criticVis ? (
+          <BotAvatar
+            avatar={criticVis.avatar}
+            avatarColor={criticVis.avatarColor}
+            avatarOutfit={criticVis.avatarOutfit}
+            name={criticVis.nameZh}
+            size={15}
+            rounded="circle"
+          />
+        ) : null}
+        <span className="hflow-gov-badge">
+          {isDecision
+            ? t(language, '架构与变更裁决', 'Decision')
+            : t(language, '门禁实测校验', 'Verify Gate')}
+        </span>
       </div>
-      <div className="pnt-gov-title" title={node.title}>
-        {clampVisualName(node.title, 22)}
+      <div className="hflow-gov-title" title={node.title}>
+        {clampVisualName(node.title)}
       </div>
     </div>
   );
 }
 
 const NODE_TYPES = {
-  phaseContainer: PhaseContainerNodeView,
-  govNode: GovNodeView,
+  phaseContainer: PhaseStageContainerView,
+  govNode: FlowGovCardView,
 };
 
 export interface PhaseNestedTwinCanvasProps {
   readonly graph: TwinWorkflowGraph;
   readonly sessionTitle: string;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly consistencyStatus?: {
+    readonly ok: boolean;
+    readonly staleCount: number;
+    readonly summary: string;
+  } | null;
   readonly theme: 'light' | 'dark';
   readonly language: StudioLang;
+  readonly busy?: boolean;
+  readonly onSelectLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onRollbackCheckpoint?: (checkpointId: string) => Promise<void>;
+  readonly onOpenDocs?: () => void;
   readonly onOpenFullTwinGraph?: () => void;
 }
 
 export function PhaseNestedTwinCanvas({
   graph,
   sessionTitle,
+  liveThreads = [],
+  consistencyStatus = null,
   theme,
   language,
+  busy = false,
+  onSelectLiveThread,
+  onRollbackCheckpoint,
+  onOpenDocs,
   onOpenFullTwinGraph,
 }: PhaseNestedTwinCanvasProps): ReactElement {
-  const [tab, setTab] = useState<'twin_graph' | 'task_details' | 'activity'>(
-    'twin_graph',
-  );
   const [collapsedPhaseIds, setCollapsedPhaseIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [phaseFilter, setPhaseFilter] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<'input' | 'output' | 'diff'>(
+    'output',
+  );
+  const [logsCollapsed, setLogsCollapsed] = useState(false);
 
   const liveNodes = useMemo(
     () => graph.nodes.filter(n => n.status !== 'ghost'),
@@ -200,23 +259,61 @@ export function PhaseNestedTwinCanvas({
     [liveNodes],
   );
 
-  const [expandedSidebarPhases, setExpandedSidebarPhases] = useState<Set<string>>(
-    () => new Set(phases.slice(0, 2).map(p => p.id)),
-  );
-
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
-    () => allSubtasks[0]?.id ?? phases[0]?.id ?? null,
+    () =>
+      allSubtasks.find(tk => tk.status === 'active')?.id ??
+      allSubtasks[0]?.id ??
+      phases[0]?.id ??
+      null,
   );
 
   const passedTasks = allSubtasks.filter(n => n.status === 'passed').length;
-  const totalTasks = Math.max(1, allSubtasks.length);
-  const progressPct = Math.round((passedTasks / totalTasks) * 100);
+  const progressPct = Math.round(
+    (passedTasks / Math.max(1, allSubtasks.length)) * 100,
+  );
 
   const selectedNode =
     liveNodes.find(n => n.id === selectedNodeId) ??
     allSubtasks[0] ??
     phases[0] ??
     null;
+
+  // Match selected node to a real worker Bot thread so clicking "打开对话 ›" jumps straight to the Bot thread!
+  const matchedThread = useMemo(() => {
+    if (!selectedNode || liveThreads.length === 0) return null;
+    if (selectedNode.kind === 'decision') {
+      return (
+        liveThreads.find(th => th.botId === 'independent-critic') ??
+        liveThreads[0] ??
+        null
+      );
+    }
+    if (selectedNode.kind === 'gate') {
+      return (
+        liveThreads.find(
+          th =>
+            th.botId === 'qa-visual-verifier' || th.botId === 'core-builder',
+        ) ??
+        liveThreads[0] ??
+        null
+      );
+    }
+    const pIdx = phases.findIndex(
+      p => p.id === selectedNode.id || p.id === selectedNode.parentPhaseId,
+    );
+    if (pIdx === 0) {
+      return (
+        liveThreads.find(th => th.botId === 'architect-lead') ??
+        liveThreads[0] ??
+        null
+      );
+    }
+    return (
+      liveThreads.find(th => th.botId === 'core-builder') ??
+      liveThreads.at(-1) ??
+      null
+    );
+  }, [selectedNode, liveThreads, phases]);
 
   const toggleCanvasPhase = (phaseId: string): void => {
     setCollapsedPhaseIds(prev => {
@@ -227,16 +324,11 @@ export function PhaseNestedTwinCanvas({
     });
   };
 
-  const toggleSidebarPhase = (phaseId: string): void => {
-    setExpandedSidebarPhases(prev => {
-      const next = new Set(prev);
-      if (next.has(phaseId)) next.delete(phaseId);
-      else next.add(phaseId);
-      return next;
-    });
-  };
+  const visiblePhases = useMemo(
+    () => (phaseFilter ? phases.filter(p => p.id === phaseFilter) : phases),
+    [phases, phaseFilter],
+  );
 
-  // Build zig-zag Workstation DAG: Phase Container -> GateNode -> DecisionNode -> Next Phase Container
   const {rfNodes, rfEdges} = useMemo(() => {
     const nodesOut: Node[] = [];
     const edgesOut: Edge[] = [];
@@ -244,34 +336,31 @@ export function PhaseNestedTwinCanvas({
       n => n.kind === 'gate' || n.kind === 'decision',
     );
 
-    let currentY = 26;
-    let prevAnchorId: string | null = null;
-
-    const edgeLabelProps = {
-      label: 'logic',
-      style: {stroke: '#6366f1', strokeWidth: 1.4, strokeDasharray: '4 3'},
-      labelStyle: {
-        fontSize: 10,
-        fill: theme === 'dark' ? '#94a3b8' : '#64748b',
-        fontFamily: "'JetBrains Mono', Consolas, monospace",
+    const edgeStyleProps = {
+      style: {
+        stroke: theme === 'dark' ? '#818cf8' : '#4f46e5',
+        strokeWidth: 1.35,
+        strokeDasharray: '4 3',
       },
-      labelBgStyle: {
-        fill: theme === 'dark' ? '#141518' : '#f8fafc',
-        fillOpacity: 0.92,
+      markerEnd: {
+        type: MarkerType.ArrowClosed,
+        color: theme === 'dark' ? '#818cf8' : '#4f46e5',
       },
-      labelBgPadding: [4, 2] as [number, number],
-      markerEnd: {type: MarkerType.ArrowClosed, color: '#6366f1'},
     };
 
-    phases.forEach((phase, pIdx) => {
+    let currentY = 24;
+    let prevAnchorId: string | null = null;
+
+    visiblePhases.forEach(phase => {
+      const pIdx = phases.findIndex(p => p.id === phase.id);
       const pTasks = liveNodes.filter(
         n => n.parentPhaseId === phase.id && n.kind === 'task',
       );
       const isCollapsed = collapsedPhaseIds.has(phase.id);
       const rows = isCollapsed ? 0 : Math.ceil(Math.max(1, pTasks.length) / 4);
-      const naturalHeight = 42 + (isCollapsed ? 0 : rows * 62 + 18);
-      const estHeight = Math.max(166, naturalHeight);
-      const x = pIdx % 2 === 0 ? 24 : 148;
+      const naturalHeight = 44 + (isCollapsed ? 0 : rows * 62 + 18);
+      const estHeight = Math.max(164, naturalHeight);
+      const x = pIdx % 2 === 0 ? 24 : 132;
 
       nodesOut.push({
         id: phase.id,
@@ -279,9 +368,11 @@ export function PhaseNestedTwinCanvas({
         position: {x, y: currentY},
         data: {
           phase,
+          phaseIndex: pIdx,
           tasks: pTasks,
           selectedNodeId,
           collapsed: isCollapsed,
+          language,
           onSelectNode: (id: string) => setSelectedNodeId(id),
           onToggleCollapse: toggleCanvasPhase,
         },
@@ -293,11 +384,10 @@ export function PhaseNestedTwinCanvas({
           source: prevAnchorId,
           target: phase.id,
           type: 'smoothstep',
-          ...edgeLabelProps,
+          ...edgeStyleProps,
         });
       }
 
-      // Attach matching GateNode & DecisionNode to the right of this Phase container with >=72px clearance
       const gateForPhase = govNodes.find(
         g =>
           g.kind === 'gate' &&
@@ -310,7 +400,7 @@ export function PhaseNestedTwinCanvas({
       );
 
       let tailId = phase.id;
-      const sideX = x + 624;
+      const sideX = x + 634;
 
       if (gateForPhase) {
         nodesOut.push({
@@ -320,6 +410,7 @@ export function PhaseNestedTwinCanvas({
           data: {
             node: gateForPhase,
             selected: selectedNodeId === gateForPhase.id,
+            language,
             onSelectNode: (id: string) => setSelectedNodeId(id),
           },
         });
@@ -330,13 +421,13 @@ export function PhaseNestedTwinCanvas({
           target: gateForPhase.id,
           targetHandle: 'left',
           type: 'smoothstep',
-          ...edgeLabelProps,
+          ...edgeStyleProps,
         });
         tailId = gateForPhase.id;
       }
 
       if (decForPhase) {
-        const decY = currentY + Math.max(106, estHeight - 54);
+        const decY = currentY + Math.max(104, estHeight - 54);
         nodesOut.push({
           id: decForPhase.id,
           type: 'govNode',
@@ -344,6 +435,7 @@ export function PhaseNestedTwinCanvas({
           data: {
             node: decForPhase,
             selected: selectedNodeId === decForPhase.id,
+            language,
             onSelectNode: (id: string) => setSelectedNodeId(id),
           },
         });
@@ -352,289 +444,289 @@ export function PhaseNestedTwinCanvas({
           source: tailId,
           target: decForPhase.id,
           type: 'smoothstep',
-          ...edgeLabelProps,
+          ...edgeStyleProps,
         });
         tailId = decForPhase.id;
       }
 
       prevAnchorId = tailId;
-      currentY += estHeight + 68;
+      currentY += estHeight + 62;
     });
 
     return {rfNodes: nodesOut, rfEdges: edgesOut};
-  }, [phases, liveNodes, collapsedPhaseIds, selectedNodeId, theme]);
-
-  const executorBrand = normalizeVendorBrand(
-    graph.executor.modelLabel || graph.executor.kernelId || 'pi',
-  );
+  }, [
+    visiblePhases,
+    phases,
+    liveNodes,
+    collapsedPhaseIds,
+    selectedNodeId,
+    language,
+    theme,
+  ]);
 
   return (
-    <section
-      className="pnt-workstation"
+    <div
+      className="eflow-root hflow-native"
       data-testid="phase-nested-workstation"
       data-theme={theme}
     >
-      <header className="pnt-header">
-        <div className="pnt-header-left">
-          <span className="pnt-title-pill" title={sessionTitle}>
-            {clampVisualName(sessionTitle)}
-          </span>
-          <span className="pnt-tier-badge">
-            {phases.length} Phases · {allSubtasks.length} Tasks
-          </span>
-          <span style={{display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, color: '#64748b'}}>
-            <AgentBrandIcon kernelId={executorBrand} theme={theme} size={13} />
-            <span>{graph.executor.modelLabel}</span>
+      {/* Native Harnessless Flow Top Bar */}
+      <div className="eflow-topbar">
+        <div className="eflow-crumb-pill" data-testid="flow-level-breadcrumb">
+          <button
+            type="button"
+            className={`eflow-crumb-item ${phaseFilter === null ? 'is-current' : ''}`}
+            onClick={() => setPhaseFilter(null)}
+          >
+            <CdsIcon name="Tasks" size="xs" />
+            <span>{clampVisualName(sessionTitle)}</span>
+          </button>
+          <span className="eflow-crumb-sep">·</span>
+          <span className="hflow-progress-inline">
+            {passedTasks}/{allSubtasks.length} ({progressPct}%)
           </span>
         </div>
 
-        <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
-          <div className="pnt-tabs" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'task_details'}
-              className={`pnt-tab ${tab === 'task_details' ? 'is-active' : ''}`}
-              onClick={() => setTab('task_details')}
-            >
-              Task Details
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'activity'}
-              className={`pnt-tab ${tab === 'activity' ? 'is-active' : ''}`}
-              onClick={() => setTab('activity')}
-            >
-              Activity
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={tab === 'twin_graph'}
-              className={`pnt-tab ${tab === 'twin_graph' ? 'is-active' : ''}`}
-              onClick={() => setTab('twin_graph')}
-            >
-              Twin Graph
-            </button>
+        <div className="eflow-topbar-right">
+          <div className="hflow-phase-chips">
+            {phases.map((p, idx) => (
+              <button
+                key={p.id}
+                type="button"
+                className={`hflow-phase-chip ${phaseFilter === p.id ? 'is-active' : ''}`}
+                onClick={() =>
+                  setPhaseFilter(cur => (cur === p.id ? null : p.id))
+                }
+                title={p.title}
+              >
+                P{idx + 1}
+              </button>
+            ))}
           </div>
+
+          {consistencyStatus ? (
+            <button
+              type="button"
+              className={`eflow-badge ${consistencyStatus.ok ? 'is-ok' : 'is-warn'}`}
+              onClick={onOpenDocs}
+              title={consistencyStatus.summary}
+            >
+              <span className="eflow-badge-dot" />
+              <span>
+                {consistencyStatus.ok
+                  ? t(language, '规格一致', 'Specs synced')
+                  : t(
+                      language,
+                      `${consistencyStatus.staleCount} 处失步`,
+                      `${consistencyStatus.staleCount} stale`,
+                    )}
+              </span>
+            </button>
+          ) : null}
 
           {onOpenFullTwinGraph ? (
             <button
               type="button"
-              className="mp-toolbar-button"
-              title={t(language, '全屏打开检查点工作台', 'Fullscreen Workstation')}
+              className="eflow-top-btn"
+              title={t(language, '全屏打开检查点双生拓扑', 'Fullscreen Twin Graph')}
               onClick={onOpenFullTwinGraph}
             >
-              <CdsIcon name="ArrowsOut" size="xs" />
+              <CdsIcon name="GitBranch" size="xs" />
             </button>
           ) : null}
         </div>
-      </header>
+      </div>
 
-      <div className="pnt-body">
-        <aside className="pnt-sidebar" data-testid="pnt-phase-sidebar">
-          <div className="pnt-progress-box">
-            <div className="pnt-progress-row">
-              <span>Progress</span>
-              <span className="pnt-progress-pct">{progressPct}%</span>
-            </div>
-            <div className="pnt-progress-track">
-              <div
-                className="pnt-progress-fill"
-                style={{width: `${progressPct}%`}}
+      {/* Native Harnessless Flow Dot-Grid Viewport with Decomposed Phase + x.x.x Tasks */}
+      <div className="eflow-viewport" style={{minHeight: 0, flex: 1}}>
+        <ReactFlow
+          nodes={rfNodes}
+          edges={rfEdges}
+          nodeTypes={NODE_TYPES}
+          fitView
+          fitViewOptions={{padding: 0.14}}
+          minZoom={0.32}
+          maxZoom={1.6}
+          proOptions={{hideAttribution: true}}
+        >
+          <Background
+            gap={22}
+            size={1}
+            color={theme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : '#cbd5e1'}
+          />
+          <Controls position="bottom-left" showInteractive={false} />
+        </ReactFlow>
+      </div>
+
+      {/* Native Harnessless Flow Bottom Inspector: Phase/Task Logs + Input/Output/Diff */}
+      <div
+        className={`eflow-inspector ${logsCollapsed ? 'is-collapsed' : ''}`}
+        data-testid="flow-bottom-inspector"
+      >
+        <div className="eflow-inspector-left">
+          <div className="eflow-inspector-head">
+            <button
+              type="button"
+              className="eflow-logs-toggle"
+              onClick={() => setLogsCollapsed(prev => !prev)}
+            >
+              <CdsIcon
+                name={logsCollapsed ? 'CaretRight' : 'CaretDown'}
+                size="xs"
               />
-            </div>
-            <div className="pnt-progress-sub">
-              {passedTasks} / {allSubtasks.length} tasks
-            </div>
+              <span>{t(language, '阶段与子任务分解', 'Phases & Tasks')}</span>
+            </button>
+            <span className="eflow-live-pill">
+              {passedTasks}/{allSubtasks.length}
+            </span>
           </div>
 
-          <div className="pnt-phase-list">
-            {phases.map((phase, idx) => {
-              const pTasks = liveNodes.filter(
-                n => n.parentPhaseId === phase.id && n.kind === 'task',
-              );
-              const done = pTasks.filter(n => n.status === 'passed').length;
-              const pct =
-                pTasks.length > 0 ? Math.round((done / pTasks.length) * 100) : 0;
-              const isOpen = expandedSidebarPhases.has(phase.id);
-              return (
-                <div key={phase.id} className="pnt-phase-group">
+          {!logsCollapsed ? (
+            <div className="eflow-logs-list">
+              {phases.map((phase, pIdx) => {
+                const pTasks = allSubtasks.filter(
+                  tk => tk.parentPhaseId === phase.id,
+                );
+                return (
+                  <div key={phase.id} className="eflow-log-group">
+                    <span className="eflow-stage-pill is-inline tone-generate">
+                      Phase {pIdx + 1} · {clampVisualName(phase.title, 18)}
+                    </span>
+                    {pTasks.map(tk => (
+                      <button
+                        key={tk.id}
+                        type="button"
+                        className={`eflow-log-row ${tk.id === selectedNode?.id ? 'is-selected' : ''}`}
+                        onClick={() => setSelectedNodeId(tk.id)}
+                      >
+                        <span className={`hflow-dot is-${tk.status}`} />
+                        <span className="eflow-log-title">
+                          {tk.code.replace(/^T/i, '')} ·{' '}
+                          {clampVisualName(tk.title, 18)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+
+        {!logsCollapsed && selectedNode ? (
+          <div className="eflow-inspector-right">
+            <div className="eflow-inspector-head">
+              <div className="eflow-io-title">
+                <strong>
+                  {selectedNode.code.replace(/^T/i, '')} ·{' '}
+                  {clampVisualName(selectedNode.title)}
+                </strong>
+                {matchedThread && onSelectLiveThread ? (
                   <button
                     type="button"
-                    className="pnt-phase-toggle"
-                    onClick={() => toggleSidebarPhase(phase.id)}
+                    className="eflow-io-link-btn"
+                    onClick={() => onSelectLiveThread(matchedThread)}
                   >
-                    <span>
-                      {isOpen ? '▾' : '▸'} Phase {idx + 1}
-                    </span>
-                    <span
-                      className={`pnt-phase-count ${done === 0 ? 'is-pending' : ''}`}
-                    >
-                      {done}/{pTasks.length} ({pct}%)
-                    </span>
+                    {t(language, '打开对话 ›', 'Open thread ›')}
                   </button>
-
-                  {isOpen ? (
-                    <div className="pnt-task-cards">
-                      {pTasks.map(tk => (
-                        <button
-                          key={tk.id}
-                          type="button"
-                          className={`pnt-task-item ${selectedNode?.id === tk.id ? 'is-selected' : ''}`}
-                          onClick={() => {
-                            setSelectedNodeId(tk.id);
-                          }}
-                        >
-                          <div className="pnt-task-row1" title={tk.title}>
-                            <span className={`pnt-dot is-${tk.status}`} />
-                            <span>
-                              Task {tk.code.replace(/^T/i, '')}:{' '}
-                              {clampVisualName(tk.title, 18)}
-                            </span>
-                          </div>
-                          <div className="pnt-task-code">{tk.code}</div>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        </aside>
-
-        <div className="pnt-stage">
-          {tab === 'twin_graph' ? (
-            <>
-              <div className="pnt-canvas-banner">
-                Twin Graph (Phase 容器 + Task 嵌套)
-              </div>
-              <ReactFlow
-                nodes={rfNodes}
-                edges={rfEdges}
-                nodeTypes={NODE_TYPES}
-                fitView
-                fitViewOptions={{padding: 0.14}}
-                minZoom={0.35}
-                maxZoom={1.6}
-                proOptions={{hideAttribution: true}}
-              >
-                <Background
-                  gap={22}
-                  size={1}
-                  color={theme === 'dark' ? 'rgba(255, 255, 255, 0.08)' : '#cbd5e1'}
-                />
-                <Controls position="bottom-left" showInteractive={true} />
-                <Panel position="bottom-right">
-                  <div className="pnt-legend">
-                    <span>
-                      <i className="pnt-legend-box" />
-                      Phase 容器
-                    </span>
-                    <span>
-                      <i
-                        className="pnt-dot is-passed"
-                        style={{display: 'inline-block', marginRight: 4}}
-                      />
-                      Completed
-                    </span>
-                    <span>
-                      <i
-                        className="pnt-dot is-active"
-                        style={{display: 'inline-block', marginRight: 4}}
-                      />
-                      In Progress
-                    </span>
-                    <span>
-                      <i
-                        className="pnt-dot"
-                        style={{display: 'inline-block', marginRight: 4}}
-                      />
-                      Pending
-                    </span>
-                  </div>
-                </Panel>
-              </ReactFlow>
-            </>
-          ) : tab === 'task_details' && selectedNode ? (
-            <div className="pnt-detail-pane" data-testid="pnt-task-details">
-              <div style={{fontSize: 11.5, color: '#64748b', fontFamily: 'monospace'}}>
-                {selectedNode.code} · {selectedNode.kind.toUpperCase()} ·{' '}
-                {selectedNode.status}
-              </div>
-              <h2 style={{margin: '6px 0 8px', fontSize: 17}}>
-                {selectedNode.title}
-              </h2>
-              <p style={{margin: 0, fontSize: 13, lineHeight: 1.6, color: '#475569'}}>
-                {selectedNode.description}
-              </p>
-
-              <div className="pnt-detail-grid">
-                <div className="pnt-detail-key">授权写域文件</div>
-                <div style={{fontFamily: 'monospace', fontSize: 12}}>
-                  {selectedNode.fileScope.length > 0
-                    ? selectedNode.fileScope.join(', ')
-                    : '只读契约 / 门禁检查'}
-                </div>
-
-                <div className="pnt-detail-key">输入契约</div>
-                <div>{selectedNode.inputContract}</div>
-
-                <div className="pnt-detail-key">产出契约</div>
-                <div>{selectedNode.outputContract}</div>
-
-                <div className="pnt-detail-key">验收门禁断言</div>
-                <div>
-                  {selectedNode.acceptanceChecks.map((chk, idx) => (
-                    <div key={idx} style={{fontFamily: 'monospace', fontSize: 12}}>
-                      ✓ {chk}
-                    </div>
-                  ))}
-                </div>
-
-                {selectedNode.checkpointHash ? (
-                  <>
-                    <div className="pnt-detail-key">Git 检查点快照</div>
-                    <div style={{fontFamily: 'monospace', fontSize: 12}}>
-                      {selectedNode.checkpointHash}
-                    </div>
-                  </>
+                ) : null}
+                {selectedNode.checkpointHash && onRollbackCheckpoint ? (
+                  <button
+                    type="button"
+                    className="eflow-io-link-btn"
+                    disabled={busy}
+                    onClick={() => void onRollbackCheckpoint(selectedNode.id)}
+                  >
+                    {t(language, '回退到此检查点', 'Rollback')}
+                  </button>
                 ) : null}
               </div>
+
+              <div className="eflow-io-tabs" role="tablist">
+                {(['input', 'output', 'diff'] as const).map(tabKey => (
+                  <button
+                    key={tabKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorTab === tabKey}
+                    className={`eflow-io-tab ${inspectorTab === tabKey ? 'is-active' : ''}`}
+                    onClick={() => setInspectorTab(tabKey)}
+                  >
+                    {tabKey === 'input'
+                      ? 'Input'
+                      : tabKey === 'output'
+                        ? 'Output'
+                        : 'Diff'}
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            <div className="pnt-detail-pane">
-              <h2 style={{margin: '0 0 12px', fontSize: 16}}>
-                检查点与门禁推进流水
-              </h2>
-              {liveNodes.map(n => (
-                <div
-                  key={n.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    padding: '7px 0',
-                    borderBottom: '1px solid rgba(128,128,128,0.12)',
-                    fontSize: 12.5,
-                  }}
-                >
-                  <span>
-                    <strong style={{fontFamily: 'monospace', marginRight: 8}}>
-                      {n.code}
-                    </strong>
-                    {clampVisualName(n.title, 26)}
-                  </span>
-                  <span style={{color: n.status === 'passed' ? '#16a34a' : '#64748b', fontFamily: 'monospace'}}>
-                    {n.status}
-                  </span>
-                </div>
-              ))}
+
+            <div className="eflow-io-body" data-testid="flow-inspector-io">
+              {inspectorTab === 'diff' ? (
+                <pre className="eflow-diff-pre">
+                  {selectedNode.checkpointHash
+                    ? `checkpoint ${selectedNode.checkpointHash}\n` +
+                      (selectedNode.fileScope.length > 0
+                        ? selectedNode.fileScope.map(f => `M  ${f}`).join('\n')
+                        : 'No scoped file changes')
+                    : t(
+                        language,
+                        '该子任务尚未生成提交快照。',
+                        'No checkpoint commit recorded yet.',
+                      )}
+                </pre>
+              ) : (
+                <table className="eflow-io-table">
+                  <tbody>
+                    {(inspectorTab === 'input'
+                      ? [
+                          {
+                            key: t(language, '节点编码', 'Code'),
+                            value: selectedNode.code,
+                          },
+                          {
+                            key: t(language, '授权写域', 'File scope'),
+                            value:
+                              selectedNode.fileScope.join(', ') ||
+                              t(language, '只读门禁检查', 'Read-only check'),
+                          },
+                          {
+                            key: t(language, '任务说明', 'Spec'),
+                            value: selectedNode.description,
+                          },
+                        ]
+                      : [
+                          {
+                            key: t(language, '执行状态', 'Status'),
+                            value: selectedNode.status,
+                          },
+                          {
+                            key: t(language, '门禁与回执', 'Verification'),
+                            value:
+                              selectedNode.outputContract ||
+                              selectedNode.description,
+                          },
+                          {
+                            key: t(language, '执行线程', 'Worker Bot'),
+                            value: matchedThread
+                              ? `${matchedThread.title} (${matchedThread.modelLabel})`
+                              : graph.executor.modelLabel,
+                          },
+                        ]
+                    ).map(row => (
+                      <tr key={row.key}>
+                        <td className="eflow-io-key">{row.key}</td>
+                        <td className="eflow-io-val">{row.value}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        ) : null}
       </div>
-    </section>
+    </div>
   );
 }

@@ -17,6 +17,7 @@ import type {
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
+import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
@@ -62,23 +63,37 @@ function ProjectBotAvatarStack({
       className={`cds-proj-bot-stack ${compact ? 'is-compact' : ''}`}
       data-testid="sidebar-project-bot-stack"
     >
-      {visible.map(bot => (
-        <span
-          key={bot.brand}
-          className={`cds-proj-bot-avatar ${bot.isWorking ? 'is-working' : ''}`}
-          title={
-            bot.isWorking ? `${bot.label} · working` : `${bot.label} · recent`
-          }
-        >
-          <span className="cds-proj-bot-avatar-inner">
-            <AgentBrandIcon
-              kernelId={bot.brand}
-              theme={theme}
-              size={compact ? 13 : 11}
-            />
+      {visible.map(bot => {
+        const botVis = resolveBotVisual(bot.botId);
+        return (
+          <span
+            key={bot.botId || bot.brand}
+            className={`cds-proj-bot-avatar ${bot.isWorking ? 'is-working' : ''}`}
+            title={
+              bot.isWorking ? `${bot.label} · working` : `${bot.label} · recent`
+            }
+          >
+            <span className="cds-proj-bot-avatar-inner">
+              {botVis ? (
+                <BotAvatar
+                  avatar={botVis.avatar}
+                  avatarColor={botVis.avatarColor}
+                  avatarOutfit={botVis.avatarOutfit}
+                  name={bot.label}
+                  size={compact ? 15 : 14}
+                  rounded="circle"
+                />
+              ) : (
+                <AgentBrandIcon
+                  kernelId={bot.brand}
+                  theme={theme}
+                  size={compact ? 13 : 11}
+                />
+              )}
+            </span>
           </span>
-        </span>
-      ))}
+        );
+      })}
     </span>
   );
 }
@@ -792,11 +807,25 @@ export function StudioSidebar({
                                 aria-hidden="true"
                               >
                                 <span className="cds-tree-worker-brand-inner">
-                                  <AgentBrandIcon
-                                    kernelId={node.brand}
-                                    theme={theme}
-                                    size={12}
-                                  />
+                                  {(() => {
+                                    const botVis = resolveBotVisual(th.botId);
+                                    return botVis ? (
+                                      <BotAvatar
+                                        avatar={botVis.avatar}
+                                        avatarColor={botVis.avatarColor}
+                                        avatarOutfit={botVis.avatarOutfit}
+                                        name={displayBot || botVis.nameZh}
+                                        size={15}
+                                        rounded="circle"
+                                      />
+                                    ) : (
+                                      <AgentBrandIcon
+                                        kernelId={node.brand}
+                                        theme={theme}
+                                        size={12}
+                                      />
+                                    );
+                                  })()}
                                 </span>
                                 <span
                                   className="cds-tree-worker-presence"

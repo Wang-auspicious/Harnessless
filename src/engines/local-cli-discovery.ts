@@ -2032,25 +2032,33 @@ async function invokeLocalCliUnchecked(
         JSON.stringify({
           permissions: {deny: ['command(*)', 'write(*)', 'edit(*)']},
         }),
+        '--output-format',
+        'text',
+        '-p',
+        combinedPrompt,
       );
     } else {
       if (req.enableTools) {
         args.push(
-          '--mode',
-          'auto',
           '--dangerously-skip-permissions',
           '--add-dir',
           cwd,
+          '--disable-slash-commands',
+          '--output-format',
+          'stream-json',
+          '-p',
+          combinedPrompt,
+        );
+      } else {
+        args.push(
+          '--disable-slash-commands',
+          '--output-format',
+          'text',
+          '-p',
+          combinedPrompt,
         );
       }
-      args.push('--disable-slash-commands');
     }
-    args.push(
-      '--output-format',
-      'text',
-      '-p',
-      combinedPrompt,
-    );
   } else if (req.cliId === 'codex') {
     tempDir = mkdtempSync(join(tmpdir(), 'forge-codex-'));
     outputFile = join(tempDir, 'last-msg.txt');
@@ -2217,6 +2225,90 @@ async function invokeLocalCliUnchecked(
         thinking = parsed.thinking || undefined;
         toolTraces =
           parsed.toolTraces.length > 0 ? parsed.toolTraces : undefined;
+      } else if (req.cliId === 'agy' && stdout.includes('"event"')) {
+        const agyTraces: CliToolTraceItem[] = [];
+        let agyResponse = '';
+        for (const rawLine of stdout.split(/\r?\n/)) {
+          const t = rawLine.trim();
+          if (!t.startsWith('{')) continue;
+          try {
+            const ev = JSON.parse(t) as Record<string, unknown>;
+            if (ev.event === 'step_update' && ev.step_update && typeof ev.step_update === 'object') {
+              const su = ev.step_update as Record<string, unknown>;
+              if (su.step_type === 'tool' && su.state === 'DONE' && su.tool_info && typeof su.tool_info === 'object') {
+                const ti = su.tool_info as Record<string, unknown>;
+                const params = (ti.parameters && typeof ti.parameters === 'object' ? ti.parameters : {}) as Record<string, unknown>;
+                const rawName = String(su.tool_name || ti.name || 'Tool');
+                const callId = `agy-step-${String(su.step_index ?? agyTraces.length)}`;
+                const outSummary = typeof ti.output === 'string' ? ti.output : '';
+                if (rawName === 'read_file' || rawName === 'view_file') {
+                  const filePath = typeof params.Path === 'string' ? params.Path : typeof params.AbsolutePath === 'string' ? params.AbsolutePath : '';
+                  const startLine = typeof params.StartLine === 'number' ? params.StartLine : 1;
+                  const endLine = typeof params.EndLine === 'number' ? params.EndLine : startLine + 60;
+                  let snippet = outSummary;
+                  if (filePath && existsSync(filePath)) {
+                    try {
+                      const allLines = readFileSync(filePath, 'utf8').split(/\r?\n/);
+                      snippet = allLines.slice(Math.max(0, startLine - 1), Math.min(allLines.length, endLine)).join('\n');
+                    } catch {
+                      // Keep summary output.
+                    }
+                  }
+                  agyTraces.push({
+                    callId,
+                    toolName: 'Read',
+                    fileRead: filePath ? {path: filePath, content: snippet, firstLine: startLine} : undefined,
+                    toolInput: params,
+                    summary: outSummary || filePath,
+                    ok: true,
+                  });
+                } else if (rawName === 'run_command') {
+                  const cmd = typeof params.CommandLine === 'string' ? params.CommandLine : '';
+                  const desc = typeof params.toolSummary === 'string' ? params.toolSummary : '';
+                  agyTraces.push({
+                    callId,
+                    toolName: 'Bash',
+                    shell: {command: cmd, description: desc, output: outSummary, exitCode: 0},
+                    toolInput: params,
+                    summary: outSummary || desc || cmd,
+                    ok: true,
+                  });
+                } else if (rawName === 'update_steps' && Array.isArray(params.steps)) {
+                  const planItems = readProviderPlan(params.steps);
+                  if (planItems) req.onPlan?.(planItems);
+                } else {
+                  agyTraces.push({
+                    callId,
+                    toolName: rawName,
+                    toolInput: params,
+                    summary: outSummary || rawName,
+                    ok: true,
+                  });
+                }
+              }
+            } else if (ev.event === 'result' && ev.result && typeof ev.result === 'object') {
+              const resObj = ev.result as Record<string, unknown>;
+              if (typeof resObj.response === 'string') agyResponse = resObj.response.trim();
+              if (resObj.usage && typeof resObj.usage === 'object') {
+                const u = resObj.usage as Record<string, unknown>;
+                const total = Number(u.total_tokens ?? 0);
+                usage = {
+                  input: Number(u.input_tokens ?? 0),
+                  output: Number(u.output_tokens ?? 0),
+                  cacheRead: Number(u.cache_read_tokens ?? 0),
+                  cacheWrite: 0,
+                  totalTokens: total,
+                  lastContextTokens: total,
+                  contextWindow: null,
+                };
+              }
+            }
+          } catch {
+            // Skip non-JSON lines.
+          }
+        }
+        finalText = agyResponse;
+        if (agyTraces.length > 0) toolTraces = agyTraces;
       } else if (outputFile && existsSync(outputFile)) {
         try {
           const fromFile = readFileSync(outputFile, 'utf8').trim();
