@@ -467,7 +467,7 @@ describe('Native Multi-Agent Kernels, CollabBus & MCP Collaboration', () => {
   });
 
   it('exposes forge_collab_post, forge_collab_read, and forge_collab_delegate over loopback HTTP MCP with audience enforcement', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'forgeops-verify-collab-mcp-'));
+    const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-collab-mcp-'));
     const store = new ForgeStore(':memory:');
     const runner = new SandboxProcessRunner();
     const worktrees = new GitWorktreeManager(runner);
@@ -667,7 +667,7 @@ describe('Native Multi-Agent Kernels, CollabBus & MCP Collaboration', () => {
   });
 
   it('executes CrossKernelCollaborator handoff workflow and blocks self-review', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'forgeops-verify-xkernel-'));
+    const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-xkernel-'));
     const collabBus = new CollabBus();
     const collaborator = new CrossKernelCollaborator({collabBus});
 

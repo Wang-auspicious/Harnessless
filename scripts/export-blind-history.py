@@ -132,7 +132,7 @@ def build(run, evidence, target):
     assert gate["commit"] == commit
     log = (gate_dir / gate["log"]).read_bytes()
     assert hashlib.sha256(log).hexdigest() == gate["logSha256"]
-    database = run / "data" / "forgeops.sqlite"
+    database = run / "data" / "harnessless.sqlite"
     with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as db:
         rows = db.execute(
             "SELECT DISTINCT source_post_id FROM chief_threads"
@@ -346,7 +346,7 @@ if __name__ == "__main__":
         raw = (checked / proof["日志"]).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == proof["SHA256"]
         with sqlite3.connect(
-            (old / "data/forgeops.sqlite").resolve().as_uri() + "?mode=ro", uri=True
+            (old / "data/harnessless.sqlite").resolve().as_uri() + "?mode=ro", uri=True
         ) as db:
             tid, source = db.execute(
                 "SELECT id,source_post_id FROM chief_threads"

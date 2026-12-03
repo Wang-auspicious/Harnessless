@@ -60,8 +60,8 @@ async function apiJson<T>(
 
 describe('SDLC-Studio v4 End-to-End Collaborative Workflow', () => {
   it('executes full v4 lifecycle across real SQLite, Git worktrees, write-tree diffs, CollabBus, Ship anti-self-approval, delivery, and native CLI probes', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-v4-e2e-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'forgeops-v4-e2e-repo-'));
+    const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-v4-e2e-data-'));
+    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-v4-e2e-repo-'));
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     const sseAbort = new AbortController();
     const receivedSseTypes = new Set<string>();

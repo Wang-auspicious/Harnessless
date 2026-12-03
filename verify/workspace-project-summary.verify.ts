@@ -10,7 +10,7 @@ import type {
 } from '../src/shared/v4-types.ts';
 
 test('Home answers the first workspace-wide project query from local records', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-project-summary-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-project-summary-'));
   const dataDir = join(root, 'data');
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
   const question = '你能给我解答一下，我目前正在同步推进的项目有什么吗？';

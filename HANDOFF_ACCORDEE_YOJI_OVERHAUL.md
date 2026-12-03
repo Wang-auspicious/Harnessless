@@ -1,4 +1,4 @@
-# Harnessless (ForgeOps) UI 全面重构与文档交付交接规范
+# Harnessless (harnessless) UI 全面重构与文档交付交接规范
 
 > **交接目标**：将当前分支 `fix/bot-workspace-recovery` 上由 Codex (`01a227b7-e8c0-7da0-b07c-3aebe8ca1b3f`) 实现的粗糙前端界面（特别是「交付现场」、对话流、Bot 分工、白板框架图与各工作台页面），全面重构为 **Accordee 级工作台外壳与表面语言 × firecrawl/yoji 级右侧对话流与交付流可视化**，严格保留「人类只需与单一主 Agent（工程总管）沟通」的核心产品哲学，通过全部编译/回归/视觉截图验收，重写新版 `README.md`，并推送全部提交至 GitHub。
 
@@ -255,7 +255,7 @@
 
 ### 模块 F：重写这一版的 `README.md`
 
-当前 `README.md` 仍停留在旧版 `ForgeOps (v2.1.0)` 的纯英文概念清单，完全没反映现在的 **Harnessless（单主 Agent 工程总管 + 真实三仓协作交付 + Accordee × Yoji 视觉工作台 + 诚实基准实测）**！
+当前 `README.md` 仍停留在旧版 `harnessless (v2.1.0)` 的纯英文概念清单，完全没反映现在的 **Harnessless（单主 Agent 工程总管 + 真实三仓协作交付 + Accordee × Yoji 视觉工作台 + 诚实基准实测）**！
 
 新版 `README.md` 编写要求（中英清晰可读，结构克制无 AI 废话，数字 100% 来自仓库真实证据）：
 1. **顶部定位**：

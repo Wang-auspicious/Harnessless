@@ -428,7 +428,7 @@ describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
     ].join('\n');
     assert.equal(analyzeTestQualityInDiff(solidTests).passed, true);
 
-    const tmpWs = mkdtempSync(join(tmpdir(), 'forgeops-cycle-'));
+    const tmpWs = mkdtempSync(join(tmpdir(), 'harnessless-cycle-'));
     try {
       mkdirSync(join(tmpWs, 'src'), {recursive: true});
       writeFileSync(

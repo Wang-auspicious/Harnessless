@@ -16,13 +16,17 @@ it('persists five role templates and custom workspaces, checks stale edits, rest
     const store = new BotWorkspaceStore(data);
     assert.equal(store.list().length, 5);
     assert.equal(store.list().filter(m => m.kind === 'chief').length, 1);
-    assert.equal(supportsChiefToolCalling('codex'), false);
+    assert.equal(supportsChiefToolCalling('codex'), true);
+    assert.equal(
+      store.update('chief-supervisor', {primaryCli: 'codex'}).primaryCli,
+      'codex',
+    );
     assert.throws(
-      () => store.update('chief-supervisor', {primaryCli: 'codex'}),
+      () => store.update('chief-supervisor', {primaryCli: 'cursor'}),
       /受限工具调用/,
     );
     assert.throws(
-      () => store.update('chief-supervisor', {fallbackCli: 'codex'}),
+      () => store.update('chief-supervisor', {fallbackCli: 'cursor'}),
       /受限工具调用/,
     );
     assert.equal(

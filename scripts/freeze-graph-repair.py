@@ -80,7 +80,7 @@ if __name__ == "__main__":
         },
     )
     db = sqlite3.connect(
-        (src / "data" / "forgeops.sqlite").resolve().as_uri() + "?mode=ro", uri=True
+        (src / "data" / "harnessless.sqlite").resolve().as_uri() + "?mode=ro", uri=True
     )
     tid, source = db.execute("SELECT id,source_post_id FROM chief_threads").fetchone()
     original = db.execute(

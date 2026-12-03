@@ -1,8 +1,8 @@
-# SDLC-Studio / ForgeOps 洁净室盲做基准测试与客观验收规范（ForgeBench v2.0）
+# SDLC-Studio / harnessless 洁净室盲做基准测试与客观验收规范（ForgeBench v2.0）
 
 > **文档状态**：Frozen Empirical Ground-Truth Baseline & Benchmark Protocol v2.0（已在 Windows 11 宿主机完成全部靶仓浅克隆、精确 SLOC 计量、原生编译测试实测及浏览器环境探针验证）
 > **仓库隔离清单**：[manifest.json](file:///d:/Desktop/Courses_27/SE/Software-factory/.isolated/benchmark-vault/manifest.json)
-> **目标研发系统**：`SDLC-Studio / ForgeOps`（[Software-factory](file:///d:/Desktop/Courses_27/SE/Software-factory) — 本阶段**零改动** `src/` 与 `renderer/`，专注建立可量化度量「Harness 工作流成色 + 前端自动化视觉验收」的地面真值标尺）
+> **目标研发系统**：`SDLC-Studio / harnessless`（[Software-factory](file:///d:/Desktop/Courses_27/SE/Software-factory) — 本阶段**零改动** `src/` 与 `renderer/`，专注建立可量化度量「Harness 工作流成色 + 前端自动化视觉验收」的地面真值标尺）
 
 ---
 
@@ -220,11 +220,11 @@ $$M_{\text{ui}} = 0.25 U_{\text{box}} + 0.25 U_{\text{graph}} + 0.20 U_{\text{fl
 1. **开发调优集 vs 锁定验证集**：
    - **Dev 诊断靶仓**：**`Core #1 (age -> vaultstream)`**（修需求边界与验证门禁严谨度 `F1, F4, F5, F9`） + **`Core #2 (slash -> shortmark)`**（修前后端 DTO 契约、SQLite 持久化、全栈 UI 状态与看板一致性 `F2, F3, F10, F12`）。
    - **视觉与泛化验收靶仓**：**`Core #3 (jsoncrack -> graphlens)`**（严苛压测复杂画布几何、SVG 连线、实时双向状态同步 `F11`）以及 **`Stretch #4 (chartdb)`**（第二阶段复杂度扩围验收集）。禁止写任何针对某题库的专用 Prompt。
-2. **四步推进节拍**：`Step 0（本机 Gold 基线冻结 — 已完成）` $\to$ `Step 1（未改造 ForgeOps v0 首轮盲跑）` $\to$ `Step 2（依据 evidence-bundle 命中 F1–F12 做通用机制改造）` $\to$ `Step 3（帕累托准入回归：ForgeBenchIndex ↑、CertifierEscapeRate ↓、Tokens/SLOC ↓）`。
+2. **四步推进节拍**：`Step 0（本机 Gold 基线冻结 — 已完成）` $\to$ `Step 1（未改造 harnessless v0 首轮盲跑）` $\to$ `Step 2（依据 evidence-bundle 命中 F1–F12 做通用机制改造）` $\to$ `Step 3（帕累托准入回归：ForgeBenchIndex ↑、CertifierEscapeRate ↓、Tokens/SLOC ↓）`。
 
 ---
 
 ## 6. 下一步落地方案
 
 1. 为 `vaultstream` (`age`)、`shortmark` (`slash`)、`graphlens` (`jsoncrack`) 在 `.isolated/benchmark-vault/` 中落盘完整 5 件套 `BlindSpecBundle`，并编写 Windows 11 自动化 Playwright 几何/SVG 探针与 `evidence-bundle.json` 汇总脚本。
-2. 结合即将推进的前端 1:1 精修与后端实现层重构，运行 `ForgeOps v0` 首轮盲建基线，逐一消除 `F1–F12` 暴露出的实际流程短板后再收口全套系统。
+2. 结合即将推进的前端 1:1 精修与后端实现层重构，运行 `harnessless v0` 首轮盲建基线，逐一消除 `F1–F12` 暴露出的实际流程短板后再收口全套系统。

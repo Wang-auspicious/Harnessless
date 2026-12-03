@@ -12,7 +12,7 @@ const report = JSON.parse(
 );
 if (!report.完成 || !report.项目.every(p => p.交付会))
   throw Error('须待真实交付会议结束');
-process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
 const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 try {
   await runtime.start();

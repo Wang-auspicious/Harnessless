@@ -17,18 +17,18 @@ const {console, fetch} = globalThis;
 const require = createRequire(import.meta.url);
 const exec = promisify(execFile);
 const main = resolve(import.meta.dirname, '../dist/electron/main.cjs');
-const scratch = await mkdtemp(join(tmpdir(), 'forgeops-desktop-chat-'));
+const scratch = await mkdtemp(join(tmpdir(), 'harnessless-desktop-chat-'));
 const workspace = join(scratch, 'workspace');
 await mkdir(workspace);
 const env = {
   ...process.env,
-  FORGEOPS_DATA_DIR: join(scratch, 'data'),
-  FORGEOPS_OFFLINE_DETERMINISTIC: '1',
-  FORGEOPS_OFFLINE_VERIFY: '1',
-  FORGEOPS_SMOKE_EXIT: '0',
+  HARNESSLESS_DATA_DIR: join(scratch, 'data'),
+  HARNESSLESS_OFFLINE_DETERMINISTIC: '1',
+  HARNESSLESS_OFFLINE_VERIFY: '1',
+  HARNESSLESS_SMOKE_EXIT: '0',
 };
 delete env.ELECTRON_RUN_AS_NODE;
-delete env.FORGEOPS_RENDERER_DEV_URL;
+delete env.HARNESSLESS_RENDERER_DEV_URL;
 const app = spawn(
   require('electron'),
   [
@@ -152,7 +152,7 @@ try {
   );
   assert.equal(
     await evaluate(
-      'Boolean(window.forgeops?.apiBaseUrl && window.forgeops?.sessionToken)',
+      'Boolean(window.harnessless?.apiBaseUrl && window.harnessless?.sessionToken)',
     ),
     true,
     'Use the disposable Electron runtime through its preload bridge',

@@ -11,8 +11,8 @@ if (
   names.some(n => !['graphlens', 'shortmark', 'vaultstream'].includes(n))
 )
   throw Error('须指定真实候选工程');
-process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
-process.env.FORGEOPS_BENCHMARK_MODEL_SECONDS = '900';
+process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+process.env.HARNESSLESS_BENCHMARK_MODEL_SECONDS = '900';
 for (const name of names) {
   const original = resolve('.isolated/有效产品盲建', name + '-A2-02');
   const out = resolve('evidence/整项目交付记录', name);
@@ -32,8 +32,8 @@ for (const name of names) {
   execFileSync('python', [
     '-c',
     'import sqlite3,sys;from pathlib import Path;src=sqlite3.connect(Path(sys.argv[1]).resolve().as_uri()+"?mode=ro",uri=True);dst=sqlite3.connect(sys.argv[2]);src.backup(dst);src.close();dst.close()',
-    join(original, 'data', 'forgeops.sqlite'),
-    join(dataDir, 'forgeops.sqlite'),
+    join(original, 'data', 'harnessless.sqlite'),
+    join(dataDir, 'harnessless.sqlite'),
   ]);
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
   try {

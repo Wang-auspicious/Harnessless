@@ -1,6 +1,6 @@
-# ForgeOps v3.0 — 统一 SDD 软件工厂内核技术规范说明书
+# harnessless v3.0 — 统一 SDD 软件工厂内核技术规范说明书
 
-- **文档编号：** `FORGEOPS-SPEC-3.0-ZH`
+- **文档编号：** `HARNESSLESS-SPEC-3.0-ZH`
 - **英文同步版本：** [SPEC.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.md)
 - **技术底座：** Electron 44（内置 Node.js 24+ `node:sqlite` + FTS5）· React 19 · `@xyflow/react` 12 · TypeScript（Google `gts` 规范）
 - **仓库根目录：** `d:/Desktop/Courses_27/SE/Software-factory`
@@ -10,7 +10,7 @@
 ## 1. 产品定位与七大 SDD 核心公理
 
 ### 1.1 统一规格驱动（SDD）软件工厂内核
-**ForgeOps v3.0** 将前期多智能体协同需求工程（HAMA-Loop）、组织级长期记忆（Hindsight × 艾宾浩斯）、多仓联邦任务编排（Twin-Graph）、隔离 Git Worktree 沙箱与独立质量认证融合为一套内聚的 **规格驱动研发控制平面（SDD Control Plane）**。通过统一的 **Mission（任务使命）** 生命周期、自适应分诊（Adaptive Triage）、意图预设（Intent Presets）与阶段感知的 **上下文投射引擎（Contextual Surface Engine）**，彻底解决传统工具页面割裂、参数晦涩与运行状态不可解释的问题。
+**harnessless v3.0** 将前期多智能体协同需求工程（HAMA-Loop）、组织级长期记忆（Hindsight × 艾宾浩斯）、多仓联邦任务编排（Twin-Graph）、隔离 Git Worktree 沙箱与独立质量认证融合为一套内聚的 **规格驱动研发控制平面（SDD Control Plane）**。通过统一的 **Mission（任务使命）** 生命周期、自适应分诊（Adaptive Triage）、意图预设（Intent Presets）与阶段感知的 **上下文投射引擎（Contextual Surface Engine）**，彻底解决传统工具页面割裂、参数晦涩与运行状态不可解释的问题。
 
 ### 1.2 七大核心工程公理
 1. **SDD 规格先行契约至上（不采用 TDD）：** 需求规格（`Goal`、`Proposal`、`FR/NFR`、`AcceptanceCriteria`、`DomainTermEntry` 与节点 I/O 契约）是唯一权威契约。所有开发切片、硬门禁与独立审计均严格回溯至冻结规格编号，不强制引入 TDD 红绿重构步骤。
@@ -145,8 +145,8 @@ Layer 5（宿主运行时与回环服务）：
 
 1. **规格编译器 + 三级校验 + 静态并发试跑**：`SpecCompiler` 按多仓拓扑顺序生成带 `dependsOnChangeIds`、`requirementRefs`、`acceptanceRefs`、`planningRationale` 与 I/O 契约的 Twin-Graph；`SpecValidator` 执行 L1（图无环/可达/跨仓拓扑）、L2（100% `must` FR/AC 覆盖与 DDD 合规）与 L3（适配器健康、并行 `fileScope` 冲突检测、策略合规）校验；`TrialSimulator` 静态推演并发波次与关键路径。
 2. **阶段内并行波次调度 + `execution_epoch` 代际围栏**：同阶段内互不重叠 `fileScope` 的就绪任务并发执行（空 `fileScope` 独占工作树）；单层 `ResourceSlotBroker` 仅在叶子适配器调用持锁并响应 `AbortSignal`；所有成本累加、早停计数、节点状态、`GhostNode` 拼接（`spliceGhostNodeAtomic`）与持久化的 `change_epistemic_items` / `FailureForensicsCard` 均带 `executionEpoch` 校验原子的写入。
-3. **阶段屏障回退（Phase-Barrier Rewind）**：单任务重试仅恢复自身 `fileScope` 而不波及并行兄弟任务；任何 `Restore` 或人工回退均先中止并排空在途 Worker、递增 `executionEpoch`、获取按 `--git-common-dir` 键控的仓库互斥锁、创建 `refs/forgeops-backup` 救援引用并复位至目标检查点，同时按 `computePhaseBarrierRewindSet` 同步重置磁盘上被撤销的下游节点状态。
-4. **跨仓两阶段交付与上游失效检测**：所有 Change 均保留在 `forgeops/*` 隔离分支直至全部认证且通过零工作树修改的 `git merge-tree --write-tree` 冲突预检；上游 Change 认证 HEAD 变更时自动将下游 Change 标记为 `stale_upstream`。
+3. **阶段屏障回退（Phase-Barrier Rewind）**：单任务重试仅恢复自身 `fileScope` 而不波及并行兄弟任务；任何 `Restore` 或人工回退均先中止并排空在途 Worker、递增 `executionEpoch`、获取按 `--git-common-dir` 键控的仓库互斥锁、创建 `refs/harnessless-backup` 救援引用并复位至目标检查点，同时按 `computePhaseBarrierRewindSet` 同步重置磁盘上被撤销的下游节点状态。
+4. **跨仓两阶段交付与上游失效检测**：所有 Change 均保留在 `harnessless/*` 隔离分支直至全部认证且通过零工作树修改的 `git merge-tree --write-tree` 冲突预检；上游 Change 认证 HEAD 变更时自动将下游 Change 标记为 `stale_upstream`。
 5. **沙箱与认证零漏洞加固**：`diffSinceCommit` 全程只读（`core.quotePath=false` + `-z` + 纯 Node 未跟踪文件 diff 生成）；`resolveInside` 阻断任意层级 `.git`、尾部点/空格、NTFS ADS 与保留设备名；Git 提交使用 `-c user.name=...` 零本地配置污染；Windows `.cmd` 自动解包直启 `node.exe` 且长 Prompt 走 `stdinText`；认证器采用文件感知 32KB Diff 切片、随机 XML nonce 防注入围栏与逐条 AC 结构化验证，并在 `live` 模式下严格 Fail-Closed。
 6. **哈希链事件日志与离线可验证证据包**：`mission_events` 维护 SHA-256 哈希链，`exportEvidenceBundle` 导出完整 `Intent -> Baseline -> FR/AC -> Node -> Commit -> Gate -> QA -> MergeReadiness` 追踪矩阵，可由 `verifyEvidenceBundle` 离线校验防篡改。
 

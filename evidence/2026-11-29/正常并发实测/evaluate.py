@@ -17,12 +17,12 @@ def call(cmd,cwd,timeout=120):
  return subprocess.run(cmd,cwd=cwd,capture_output=True,text=True,encoding='utf8',env=env,check=True,timeout=timeout)
 def write(path,obj):path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
 template=(P(__file__).parent/'roundtrip.go.in').read_text(encoding='utf-8-sig')
-assert hashlib.sha256(a.bundle.read_bytes()).hexdigest()=='2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26'
+assert hashlib.sha256(a.bundle.read_bytes()).hexdigest()=='f0af40045f0f1ac02e8390dc686723ae3bc7faa799c4f4a821389a27268ce0cd'
 bins={};builds={}
 for name,(commit,module) in targets.items():
  repo=base/(name+'-git');call(['git','init','--quiet',repo],base)
  origin=a.gold if name=='Gold' else a.bundle
- ref=commit if name=='Gold' else {'A':'refs/heads/forgeops/sw-08146468-146468','B':'refs/heads/forgeops/sw-bd54c4cf-54c4cf'}[name]
+ ref=commit if name=='Gold' else {'A':'refs/heads/harnessless/sw-08146468-146468','B':'refs/heads/harnessless/sw-bd54c4cf-54c4cf'}[name]
  call(['git','fetch','--no-tags',origin.resolve(),ref],repo)
  call(['git','checkout','--detach',commit],repo)
  assert call(['git','rev-parse','HEAD'],repo).stdout.strip()==commit

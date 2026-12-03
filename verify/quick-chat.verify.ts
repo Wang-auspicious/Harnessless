@@ -7,7 +7,7 @@ import {ForgeRuntime} from '../src/server/runtime.ts';
 import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 
 test('Quick Chat scopes real records and preserves a read-only retry path', async t => {
-  const directory = mkdtempSync(join(tmpdir(), 'forgeops-quick-chat-'));
+  const directory = mkdtempSync(join(tmpdir(), 'harnessless-quick-chat-'));
   const runtime = new ForgeRuntime({
     dataDir: directory,
     seedDemoOnEmpty: false,

@@ -247,8 +247,8 @@ for (const restart of [false, true])
         );
         await api(path + 'posts', input);
         assert.equal(modelTurns, 14);
-        if (process.env.FORGEOPS_CHIEF_PROGRESS_EVIDENCE) {
-          const dir = process.env.FORGEOPS_CHIEF_PROGRESS_EVIDENCE;
+        if (process.env.HARNESSLESS_CHIEF_PROGRESS_EVIDENCE) {
+          const dir = process.env.HARNESSLESS_CHIEF_PROGRESS_EVIDENCE;
           mkdirSync(dir, {recursive: true});
           writeFileSync(
             join(dir, restart ? '三工程中断续跑.json' : '三工程分段续跑.json'),

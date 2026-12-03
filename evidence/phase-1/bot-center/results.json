@@ -4,9 +4,9 @@
       "name": "1440x900-light",
       "columns": 3,
       "widths": [
-        223.046875,
-        657.453125,
-        293.5
+        250,
+        653,
+        285
       ],
       "overlap": false,
       "scrollOverflow": false,
@@ -16,9 +16,9 @@
       "name": "1440x900-dark",
       "columns": 3,
       "widths": [
-        223.046875,
-        657.453125,
-        293.5
+        250,
+        653,
+        285
       ],
       "overlap": false,
       "scrollOverflow": false,
@@ -28,9 +28,9 @@
       "name": "1280x720-light",
       "columns": 3,
       "widths": [
-        192.65625,
-        567.84375,
-        253.5
+        224,
+        552,
+        252
       ],
       "overlap": false,
       "scrollOverflow": false,
@@ -40,9 +40,9 @@
       "name": "1280x720-dark",
       "columns": 3,
       "widths": [
-        192.65625,
-        567.84375,
-        253.5
+        224,
+        552,
+        252
       ],
       "overlap": false,
       "scrollOverflow": false,

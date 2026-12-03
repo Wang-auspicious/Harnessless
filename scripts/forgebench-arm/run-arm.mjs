@@ -105,7 +105,7 @@ if (!v.run) {
       'utf8',
     ).trim(),
   });
-  process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = 'pi@' + MODEL;
+  process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + MODEL;
   const {ForgeRuntime} = await import('../../src/server/runtime.ts');
   const {createChiefThreadHandlers} =
     await import('../../src/engines/chief-thread-tools.ts');

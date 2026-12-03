@@ -18,7 +18,7 @@ import type {MasterExecutionMode} from '../src/shared/v4-types.ts';
 import {ForgeStore} from '../src/store/database.ts';
 
 test('WBS and delivery require real scoped changes and publish the exact reviewed Git candidate', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-v4-task-delivery-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-v4-task-delivery-'));
   const repo = join(root, 'repo');
   const worktreesRoot = join(root, 'worktrees');
   const store = new ForgeStore(':memory:');

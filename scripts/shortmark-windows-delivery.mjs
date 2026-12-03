@@ -29,7 +29,7 @@ if (
   )
 )
   throw Error('诊断结果不是预期的两个模块四条校验记录');
-process.env.FORGEOPS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
+process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = BENCHMARK_MODEL_LOCK_VALUE;
 process.env.GOPROXY = 'off';
 process.env.GOTOOLCHAIN = 'local';
 const runtime = new ForgeRuntime({

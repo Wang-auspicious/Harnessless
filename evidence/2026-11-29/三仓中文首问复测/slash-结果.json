@@ -26,12 +26,12 @@
     "threadId": "sw-9e6e6717",
     "productStatus": "done",
     "progress": [
-      "已创建隔离工作树，分支为 forgeops/sw-9e6e6717-6e6717。基线为 e5a4508b797a5fbdd7c633146152b14a5aba9061，授权范围为 store/test/store.go。",
+      "已创建隔离工作树，分支为 harnessless/sw-9e6e6717-6e6717。基线为 e5a4508b797a5fbdd7c633146152b14a5aba9061，授权范围为 store/test/store.go。",
       "已请求实时模型为授权文件生成修改。",
       "已在隔离工作树应用修改，正在运行 go test -count=1 ./..."
     ],
     "artifact": {
-      "branch": "forgeops/sw-9e6e6717-6e6717",
+      "branch": "harnessless/sw-9e6e6717-6e6717",
       "commit": "774ed13c857c4f84cffc922d834c22d6c89af896",
       "files": [
         "store/test/store.go"
@@ -67,10 +67,10 @@
   "exactOriginalHumanInput": true,
   "registeredVerifyCommand": "go test -count=1 ./...",
   "threadTranscript": [
-    "已创建隔离工作树，分支为 forgeops/sw-9e6e6717-6e6717。基线为 e5a4508b797a5fbdd7c633146152b14a5aba9061，授权范围为 store/test/store.go。",
+    "已创建隔离工作树，分支为 harnessless/sw-9e6e6717-6e6717。基线为 e5a4508b797a5fbdd7c633146152b14a5aba9061，授权范围为 store/test/store.go。",
     "已请求实时模型为授权文件生成修改。",
     "已在隔离工作树应用修改，正在运行 go test -count=1 ./...",
-    "验证通过。提交 774ed13c857c4f84cffc922d834c22d6c89af896 位于 forgeops/sw-9e6e6717-6e6717，等待审查合并。改动文件：store/test/store.go。验证命令：go test -count=1 ./...。"
+    "验证通过。提交 774ed13c857c4f84cffc922d834c22d6c89af896 位于 harnessless/sw-9e6e6717-6e6717，等待审查合并。改动文件：store/test/store.go。验证命令：go test -count=1 ./...。"
   ],
   "patch": {
     "file": "slash-774ed13c.patch",

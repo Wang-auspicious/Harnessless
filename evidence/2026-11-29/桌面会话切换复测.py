@@ -25,8 +25,8 @@ def check(name, matched):
 with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
-env = dict(os.environ, FORGEOPS_DATA_DIR=str(root/'data'), FORGEOPS_SMOKE_EXIT='0',
-           FORGEOPS_OFFLINE_DETERMINISTIC='1')
+env = dict(os.environ, HARNESSLESS_DATA_DIR=str(root/'data'), HARNESSLESS_SMOKE_EXIT='0',
+           HARNESSLESS_OFFLINE_DETERMINISTIC='1')
 os.environ.setdefault('PLAYWRIGHT_NODEJS_PATH', shutil.which('node'))
 env.pop('ELECTRON_RUN_AS_NODE', None)
 exe = app/'node_modules/electron/dist/electron.exe'
@@ -57,10 +57,10 @@ try:
                 if page.evaluate(expression,arg): return
                 page.wait_for_timeout(80)
             raise TimeoutError(expression)
-        wait_js('()=>!!window.forgeops?.apiBaseUrl')
+        wait_js('()=>!!window.harnessless?.apiBaseUrl')
         def api(path, body=None):
             return page.evaluate("""async ([p,b]) => {
-              const bridge=window.forgeops;
+              const bridge=window.harnessless;
               const r=await (window.originalFetch??window.fetch)(bridge.apiBaseUrl+p,{
                 method:b===null?'GET':'POST', headers:{Authorization:'Bearer '+bridge.sessionToken,'Content-Type':'application/json'},
                 body:b===null?undefined:JSON.stringify(b)});

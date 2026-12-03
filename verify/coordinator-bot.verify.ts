@@ -23,7 +23,7 @@ import type {
 } from '../src/shared/v4-types.ts';
 
 test('Bot inbox, live role routing, and verified scoped edits use the normal chat path', async t => {
-  const root = mkdtempSync(join(tmpdir(), 'forgeops-bot-'));
+  const root = mkdtempSync(join(tmpdir(), 'harnessless-bot-'));
   const dataDir = join(root, 'data');
   const repo = join(root, 'project');
   mkdirSync(repo);
@@ -138,7 +138,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
           'Confirm decimal rounding',
         );
         assert.equal(snapshot.approvals[0]?.total, 1);
-        assert.doesNotMatch(input.userPrompt, /forgeops-bot-/);
+        assert.doesNotMatch(input.userPrompt, /harnessless-bot-/);
         return JSON.stringify({
           final: 'One decision: confirm decimal rounding.',
         });
@@ -567,7 +567,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       saved.edits[1]?.sha256,
       createHash('sha256').update('saved carryover\n').digest('hex'),
     );
-    const persisted = new DatabaseSync(join(dataDir, 'forgeops.sqlite'), {
+    const persisted = new DatabaseSync(join(dataDir, 'harnessless.sqlite'), {
       readOnly: true,
     });
     try {
@@ -639,7 +639,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     const failedTree = trees
       .split(/\r?\n\r?\n/)
       .find(block =>
-        block.includes(`branch refs/heads/forgeops/${older.threadId}-`),
+        block.includes(`branch refs/heads/harnessless/${older.threadId}-`),
       )
       ?.split(/\r?\n/)[0]
       ?.slice('worktree '.length);

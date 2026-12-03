@@ -16,7 +16,7 @@
 | :--- | :--- | :--- |
 | 目标开源仓库 | SDLC-studio GitHub 远端主仓 | https://github.com/Wang-auspicious/SDLC-studio |
 | 本地工作区 | 当前工程根目录（v3.1 已验证绿灯 `10/10` + `35/35`） | [Software-factory](file:///d:/Desktop/Courses_27/SE/Software-factory) |
-| 历史架构建议 A | 《ForgeOps SDD 多仓软件工厂架构设计与工程细节说明》 | [media_1795252242866_05b3ce37.md](file:///C:/Users/zjz65/.gemini/antigravity/brain/51452a25-2c02-471b-8edb-6156e06d5c18/.user_uploaded/media_1795252242866_05b3ce37.md) |
+| 历史架构建议 A | 《harnessless SDD 多仓软件工厂架构设计与工程细节说明》 | [media_1795252242866_05b3ce37.md](file:///C:/Users/zjz65/.gemini/antigravity/brain/51452a25-2c02-471b-8edb-6156e06d5c18/.user_uploaded/media_1795252242866_05b3ce37.md) |
 | 历史架构建议 B | 《SDD 多仓软件工厂架构演进与深水区工程设计》 | [media_1795252246818_f2dc80d8.md](file:///C:/Users/zjz65/.gemini/antigravity/brain/51452a25-2c02-471b-8edb-6156e06d5c18/.user_uploaded/media_1795252246818_f2dc80d8.md) |
 | 前序 GitHub 5 仓拆解 | `paseo` / `vibe-kanban` / `paradev` / `agent-orchestrator` / `multica` 首轮对比报告 | [github_orchestrator_teardown.md](file:///C:/Users/zjz65/.gemini/antigravity/brain/51452a25-2c02-471b-8edb-6156e06d5c18/github_orchestrator_teardown.md) |
 
@@ -252,11 +252,11 @@ export interface SpecIRContract {
 
 ### 4.1 视觉规范不可变底线（延续 `renderer/src/styles/theme.css` v2.2 Token）
 
-明确遵循用户此前指令：**绝不使用暗黑霓虹、大圆角堆叠或浓艳糖果渐变**，全站 100% 沿用并提纯现有的 **`ForgeOps v2.2 DirectUI Light Design System`**：
+明确遵循用户此前指令：**绝不使用暗黑霓虹、大圆角堆叠或浓艳糖果渐变**，全站 100% 沿用并提纯现有的 **`harnessless v2.2 DirectUI Light Design System`**：
 - **画布底色**：主背景 `--bg-page: #f8fafc`，卡片/工作区主白面 `--bg-surface: #ffffff`，次级灰阶面板 `--bg-muted: #f1f5f9`。
 - **发丝线分隔**：摒弃厚阴影重边框，统一采用 `1px solid var(--border-hairline)`（`#e5e7eb`）与 `--border-card`（`#e2e8f0`）。
 - **克制点缀色**：仅以极克制的 `--accent: #4f46e5`（Indigo 主操作/选中态）、`--green: #16a34a`（已共识/绿灯通过）、`--amber: #d97706`（待裁决/影子告警）、`--red: #dc2626`（不一致 `CR>=0.10` / 阻断失败）表达明确状态。
-- **排印字体栈**：保留 `'Anthropic Serif'`, `'ForgeOps Han Serif'`, `'Source Han Serif SC'`, `'思源宋体'`, `Georgia, serif` 作为标题与高信息密度文档正文主体；代码、行号、Diff、SHA、状态码统一采用 `--font-mono`（`JetBrains Mono / Cascadia Code`），呈现「学术出版物 × 精密工程仪」般的克制高级感。
+- **排印字体栈**：保留 `'Anthropic Serif'`, `'harnessless Han Serif'`, `'Source Han Serif SC'`, `'思源宋体'`, `Georgia, serif` 作为标题与高信息密度文档正文主体；代码、行号、Diff、SHA、状态码统一采用 `--font-mono`（`JetBrains Mono / Cascadia Code`），呈现「学术出版物 × 精密工程仪」般的克制高级感。
 
 ### 4.2 告别 14 个割裂页面与「半自动填表」：四区合一单窗桌面拓扑
 
@@ -387,7 +387,7 @@ v3.x 将 14 个导航路由与众多半自动表单散落各处，导致「新�
 | [src/sandbox/git-worktree.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/sandbox/git-worktree.ts)<br>[src/sandbox/worktree-lock.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/sandbox/worktree-lock.ts)<br>[src/sandbox/process-runner.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/sandbox/process-runner.ts) | Worktree 隔离、文件作用域并发锁、安全进程组终止 | 为多 Worker 并行编码 + Turn 快照 + `AppMarket` 托管应用进程提供物理隔离与防僵尸句柄保护 |
 | [src/memory/hindsight-engine.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/memory/hindsight-engine.ts)<br>[src/core/cognitive.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/core/cognitive.ts) | `HindsightEngine`、`reconcileExternalGitChanges`、`resolveObservationConflict`、`buildRehydrationCapsule`、`computeRetentionScore` | 升级支持 **Facts vs Takes 区分**、**`audience_scope` 交集过滤与泄露拦截**、以及 **抗压缩 `Rulings` 注入** |
 | [src/server/rooms-service.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/server/rooms-service.ts)<br>[src/server/http-router.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/server/http-router.ts)<br>[src/adapters/mcp-station.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/adapters/mcp-station.ts) | `EngineeringRoomsService`、`ForgeHttpServer`、`IMcpStationServer` | 扩展为 `Solo \| Team` 统一房间总线、`Branches as Channels` 生命周期、`Master Agent` 工具接口与 `SSE` 增量流 |
-| [src/store/schema.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/store/schema.ts)<br>[src/electron/preload.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/electron/preload.ts)<br>[renderer/src/styles/theme.css](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/styles/theme.css) | 30 张已有 SQLite 表、`window.forgeops` 沙盒桥、v2.2 Light Serif CSS Token | 以**纯增量迁移表**扩展共识日志/Pin/AHP/托管应用/影子审批数据；保留 `preload.ts` 安全沙盒与 `theme.css` 视觉骨血，重构前端 4 区统一布局 |
+| [src/store/schema.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/store/schema.ts)<br>[src/electron/preload.ts](file:///d:/Desktop/Courses_27/SE/Software-factory/src/electron/preload.ts)<br>[renderer/src/styles/theme.css](file:///d:/Desktop/Courses_27/SE/Software-factory/renderer/src/styles/theme.css) | 30 张已有 SQLite 表、`window.harnessless` 沙盒桥、v2.2 Light Serif CSS Token | 以**纯增量迁移表**扩展共识日志/Pin/AHP/托管应用/影子审批数据；保留 `preload.ts` 安全沙盒与 `theme.css` 视觉骨血，重构前端 4 区统一布局 |
 
 ---
 

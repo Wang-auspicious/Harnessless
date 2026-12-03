@@ -1,0 +1,470 @@
+{
+  "testedSurface": "Windows Edge Chromium, headless, platform scrollbars enabled, light theme, device scale factor 1; no forced overlay flags",
+  "nativePackage": "Claude Desktop 6.28899.6.0",
+  "reaEvidence": "ev_ee64dfd4f2faafca30a7f17acd2271aae36ec7ff3ec496e5f52bf3962c1cad96",
+  "pixelMethod": "Check 17px right edge. Remove pointer after wheel, hold scrollTop fixed, sample native thumb and rail with PNG screenshots. Sample times are actual elapsed milliseconds. Hashes are first 20 hex characters of SHA-256 over the RGB region.",
+  "cases": {
+    "native-Bash-long": {
+      "offsetWidth": 728,
+      "clientWidth": 718,
+      "clientHeight": 400,
+      "scrollHeight": 1330,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 674,
+      "afterPointerExit": [
+        {
+          "ms": 61,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 170,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 390,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 750,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 1140,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 1717,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        },
+        {
+          "ms": 2545,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 674,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 165,
+          "regionHash": "1d6b7cdcb28bcfe01fef"
+        }
+      ]
+    },
+    "native-ExampleTool-long": {
+      "offsetWidth": 724,
+      "clientWidth": 714,
+      "clientHeight": 400,
+      "scrollHeight": 1400,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 638,
+      "afterPointerExit": [
+        {
+          "ms": 62,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 156,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 390,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 733,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 1140,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 1750,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        },
+        {
+          "ms": 2531,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 638,
+          "thumbTopInRegion": 51,
+          "thumbBottomInRegion": 157,
+          "regionHash": "a959b0486dad638a156d"
+        }
+      ]
+    },
+    "native-Read-long": {
+      "offsetWidth": 752,
+      "clientWidth": 742,
+      "clientHeight": 400,
+      "scrollHeight": 1342,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 668,
+      "afterPointerExit": [
+        {
+          "ms": 45,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 156,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 375,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 750,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 1140,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 1750,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        },
+        {
+          "ms": 2531,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 668,
+          "thumbTopInRegion": 53,
+          "thumbBottomInRegion": 164,
+          "regionHash": "a2edf83e91b7406eb07c"
+        }
+      ]
+    },
+    "native-Read-short": {
+      "offsetWidth": 752,
+      "clientWidth": 752,
+      "clientHeight": 31,
+      "scrollHeight": 31,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 0,
+      "afterPointerExit": [
+        {
+          "ms": 93,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "cd5071807613e36f4a04"
+        },
+        {
+          "ms": 171,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        },
+        {
+          "ms": 391,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        },
+        {
+          "ms": 734,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        },
+        {
+          "ms": 1141,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        },
+        {
+          "ms": 1734,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        },
+        {
+          "ms": 2530,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "bc41405db2c3f492cdfc"
+        }
+      ]
+    },
+    "project-Read-short": {
+      "offsetWidth": 656,
+      "clientWidth": 656,
+      "clientHeight": 240,
+      "scrollHeight": 240,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 0,
+      "afterPointerExit": [
+        {
+          "ms": 77,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 202,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 407,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 782,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 1172,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 1766,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        },
+        {
+          "ms": 2563,
+          "scrollTop": 0,
+          "paintedWidth": 0,
+          "thumbPixels": 0,
+          "thumbTopInRegion": null,
+          "thumbBottomInRegion": null,
+          "regionHash": "343c08ebddb499654507"
+        }
+      ]
+    },
+    "project-Write-long": {
+      "offsetWidth": 656,
+      "clientWidth": 646,
+      "clientHeight": 400,
+      "scrollHeight": 1019,
+      "scrollbarWidth": "thin",
+      "scrollbarColor": "auto",
+      "scrollbarGutter": "auto",
+      "maskImage": "none",
+      "cssTransition": "0s",
+      "beforeWheelThumbPixels": 884,
+      "afterPointerExit": [
+        {
+          "ms": 78,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 219,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 422,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 766,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 1156,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 1766,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        },
+        {
+          "ms": 2578,
+          "scrollTop": 180,
+          "paintedWidth": 6,
+          "thumbPixels": 884,
+          "thumbTopInRegion": 69,
+          "thumbBottomInRegion": 216,
+          "regionHash": "84631dcfbac58e376f4c"
+        }
+      ]
+    }
+  }
+}

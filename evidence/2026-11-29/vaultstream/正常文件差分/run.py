@@ -11,11 +11,11 @@ from time import monotonic
 from zipfile import ZipFile
 
 
-BUNDLE_SHA256 = "2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26"
+BUNDLE_SHA256 = "f0af40045f0f1ac02e8390dc686723ae3bc7faa799c4f4a821389a27268ce0cd"
 GOLD = "b74dce4cdbe35b5e5f66c06d9612b72f89028758"
 PHASES = (
-    ("A", "forgeops/sw-08146468-146468", "3f237c2639c8635e47e8043d8430ed669b7a43ad"),
-    ("B", "forgeops/sw-bd54c4cf-54c4cf", "f11b2ccb3043b8fcffe1ba0de896401435f17f4b"),
+    ("A", "harnessless/sw-08146468-146468", "3f237c2639c8635e47e8043d8430ed669b7a43ad"),
+    ("B", "harnessless/sw-bd54c4cf-54c4cf", "f11b2ccb3043b8fcffe1ba0de896401435f17f4b"),
 )
 HERE = Path(__file__).resolve().parent
 ENV = {

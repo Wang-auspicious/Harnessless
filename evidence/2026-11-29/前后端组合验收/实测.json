@@ -10,7 +10,7 @@
       "状态": "failed",
       "命令": "go test ./... && npm --prefix web run build",
       "步骤": [
-        "已创建隔离工作树，分支为 forgeops/sw-e02cd92b-2cd92b。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
+        "已创建隔离工作树，分支为 harnessless/sw-e02cd92b-2cd92b。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
         "已请求实时模型为授权文件生成修改。",
         "已在隔离工作树应用修改，正在运行 go test ./... && npm --prefix web run build",
         "首次验证失败（退出码=1，用时毫秒=3700）：go test ./... && npm --prefix web run build\nok  \tshortmark\t0.223s\n\n\n> shortmark-web@0.0.0 build\n> vite build\n\n\n'vite' is not recognized as an internal or external command,\r\noperable program or batch file."
@@ -38,7 +38,7 @@
       "状态": "failed",
       "命令": "go test ./... && npm --prefix web run build",
       "步骤": [
-        "已创建隔离工作树，分支为 forgeops/sw-624e7758-4e7758。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
+        "已创建隔离工作树，分支为 harnessless/sw-624e7758-4e7758。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
         "正在基于 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec 续修保存的提案 sw-e02cd92b。带入文件：README.md。",
         "已请求实时模型为授权文件生成修改。"
       ],
@@ -65,7 +65,7 @@
       "状态": "done",
       "命令": "go test ./... && npm --prefix web run build",
       "步骤": [
-        "已创建隔离工作树，分支为 forgeops/sw-0780d0e4-80d0e4。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
+        "已创建隔离工作树，分支为 harnessless/sw-0780d0e4-80d0e4。基线为 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec，授权范围为 README.md。",
         "正在基于 af17eeffe85b84a6b43b1d4eeaf0aaf1d58c27ec 续修保存的提案 sw-e02cd92b。带入文件：README.md。",
         "已请求实时模型为授权文件生成修改。",
         "已在隔离工作树应用修改，正在运行 go test ./... && npm --prefix web run build",

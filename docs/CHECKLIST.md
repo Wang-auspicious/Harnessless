@@ -1,4 +1,4 @@
-# ForgeOps — Engineering Milestone & Gate Checklist
+# harnessless — Engineering Milestone & Gate Checklist
 
 > Synchronized with [SPEC.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.md) and [SPEC.zh-CN.md](file:///d:/Desktop/Courses_27/SE/Software-factory/docs/SPEC.zh-CN.md). Updated continuously after every milestone.
 
@@ -23,7 +23,7 @@
 - [x] **2.1** Implement `src/store/database.ts` (`node:sqlite` WAL, `SCHEMA_VERSION = 1`, `atomic()` single-writer transactions, `EffectsOutbox` `afterCommit` dispatcher)
 - [x] **2.2** Implement repositories for Federation Hubs, Member Repos (`infra` vs `service`), DDD Terms, Changes, Twin Graph, Checkpoints, Attention Queue, Engineering Rooms, FTS5 Evidence (`messages_fts`), Bi-Temporal Semantic Memory (`memories_fts`), Skills Bank, and Audit Ledger
 - [x] **2.3** Implement `src/sandbox/process-runner.ts` (`shell: false`, Windows `PATHEXT` executable resolver, case-insensitive credential env scrubbing, `taskkill /T /F` tree teardown)
-- [x] **2.4** Implement `src/sandbox/git-worktree.ts` (`resolveInside` symlink-safe lock, multi-repo `git worktree` provisioning, atomic checkpoint tags, `refs/forgeops-backup/...` rescue refs prior to physical rewind)
+- [x] **2.4** Implement `src/sandbox/git-worktree.ts` (`resolveInside` symlink-safe lock, multi-repo `git worktree` provisioning, atomic checkpoint tags, `refs/harnessless-backup/...` rescue refs prior to physical rewind)
 
 ## Phase 3 (M3): Universal `AgentHub`, Scoped `forge_station` MCP & Resource Broker
 - [x] **3.1** Implement `src/adapters/mcp-station.ts` (per-attempt Bearer token + 7 `forge_*` tools: contract, artifact read, memory search, progress, `ask_human`, `propose_amendment`, `submit`)
@@ -46,7 +46,7 @@
 - [x] **5.4** Implement `src/electron/main.ts` & `src/electron/preload.ts` (`contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, directory picker IPC, graceful daemon shutdown)
 
 ## Phase 6 (M6): Renderer UI Part 1 — Overview, Federation Hub/DDD & Twin-Graph Workstation
-- [x] **6.1** Build ForgeOps enterprise precision theme + Global Hub/Project switcher with live $R_{\text{human}}$ Retention Badges & `Needs You` indicators
+- [x] **6.1** Build harnessless enterprise precision theme + Global Hub/Project switcher with live $R_{\text{human}}$ Retention Badges & `Needs You` indicators
 - [x] **6.2** Build **Attention & Executive Overview** (1-question structured `Attention` cards, 3-tier Ebbinghaus Re-hydration Capsules, 8h Continuity & Slot dashboard)
 - [x] **6.3** Build **Federation Hub, DDD Ubiquitous Language Studio & Change Dashboard** (`INFRA` vs `Service` repos, cross-repo contract map, DDD glossary editor, Change Team/Docs/Gates, scoped `Archive Change`)
 - [x] **6.4** Build **Workstation**: synchronized WBS tree + collapsible `PhaseContainer` `@xyflow/react` canvas (`Verify -> Gates -> SelfCheck -> JQA/SQA Audit -> Decision -> Restore -> Checkpoint` + dashed `GhostNode`s) + streaming Flow Monitor + bottom Git SHA Checkpoints bar

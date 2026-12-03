@@ -161,7 +161,7 @@ try {
   for (const index of [0, 1]) {
     const time = await cdp.evaluate(`(() => {
       const timestamp = ${q(row(index))}.querySelector('time');
-      return {value: timestamp?.dateTime, text: timestamp?.textContent, title: timestamp?.title, actionable: Boolean(timestamp?.closest('button,a'))};
+      return {value: timestamp?.dateTime, text: timestamp?.textContent, title: timestamp?.closest('.history-tip')?.querySelector('[role=tooltip]')?.textContent, actionable: Boolean(timestamp?.closest('button,a'))};
     })()`);
     assert.match(time.value, /^\d{4}-\d{2}-\d{2}T/);
     assert.match(time.text, index === 0 ? /\d{1,2}:\d{2}/ : /2m\s*ago/);
@@ -222,12 +222,13 @@ try {
       .filter(item => !existing.has(item.id));
     assert.equal(added.length, 1);
     assert.deepEqual(history(session.id), texts);
-    assert.deepEqual(history(added[0].id), texts.slice(0, 2));
-    assert.equal(
-      await cdp.evaluate(`${input}.value`),
-      index === 2 ? texts[2] : '',
+    assert.deepEqual(history(added[0].id), texts.slice(0, index + 1));
+    assert.equal(await cdp.evaluate(`${input}.value`), '');
+    assert.equal(await cdp.evaluate(`Boolean(${draftImage})`), false);
+    await wait(
+      `Boolean(${q(`[data-session-id="${added[0].id}"][data-fork-parent="${session.id}"] .fork-suffix`)})`,
+      'linked fork in sidebar',
     );
-    assert.equal(await cdp.evaluate(`Boolean(${draftImage})`), index === 2);
     await returnToSource();
     assert.equal(await cdp.evaluate(`${input}.value`), sourceDraft);
     assert.equal(await cdp.evaluate(`Boolean(${draftImage})`), false);
@@ -255,6 +256,30 @@ try {
   assert.deepEqual(historyRequests.slice(requestsBeforeRewind), [
     `/api/v4/sessions/${session.id}/channels/${channel.id}/posts/${ids[2]}/rewind`,
   ]);
+  const forkButton = q(`[data-fork-parent="${session.id}"] button.cds-wf-row`);
+  await click(forkButton, 'open independent fork after rewind');
+  await wait(`${input}?.value === '' && !${draftImage}`, 'clean fork composer');
+  const longDraft = Array(12).fill('An independent draft').join('\n');
+  await cdp.evaluate(`${input}.focus()`);
+  await cdp.send('Input.insertText', {text: longDraft});
+  await wait(
+    `${input}.offsetHeight > 190`,
+    'composer grows with multiline text',
+  );
+  await click(
+    q(`[data-session-id="${session.id}"] .cds-wf-row`),
+    'return to rewound thread',
+  );
+  await wait(
+    `${input}?.value === ${JSON.stringify(texts[2])} && Boolean(${draftImage})`,
+    'thread restores its text and image',
+  );
+  assert.equal(await cdp.evaluate(`${draftImage}.offsetWidth`), 120);
+  await click(forkButton, 'reopen fork');
+  await wait(
+    `${input}?.value === ${JSON.stringify(longDraft)}`,
+    'fork restores independent draft',
+  );
   await cdp.send('Page.reload');
   await click(
     q(`[data-testid=v4-sidebar] button[title="${title}"]`),

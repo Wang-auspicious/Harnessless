@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildFactoryQueueGroups,
+  buildTaskHandoffAudit,
+  computeNarrowedScope,
+  detectActiveTaskConflicts,
+  pathsOverlap,
+} from '../src/engines/task-conflict-detector.ts';
+import type {EngineeringTaskRecord} from '../src/shared/workspace-suite-types.ts';
+
+function makeTask(
+  overrides: Partial<EngineeringTaskRecord> & {id: string; title: string},
+): EngineeringTaskRecord {
+  return {
+    id: overrides.id,
+    sessionId: 'sess-1',
+    title: overrides.title,
+    description: overrides.description ?? '',
+    status: overrides.status ?? 'open',
+    priority: overrides.priority ?? 'medium',
+    assigneeName: overrides.assigneeName ?? 'Codex Worker',
+    assigneeVendor: overrides.assigneeVendor ?? 'codex',
+    linkedEntityType: null,
+    linkedEntityId: null,
+    linkedEntityLabel: '',
+    repoLabel: overrides.repoLabel ?? 'Software-factory',
+    repoPath: overrides.repoPath ?? 'D:/Desktop/Courses_27/SE/Software-factory',
+    proposedPaths: overrides.proposedPaths ?? [],
+    authorizedPaths: overrides.authorizedPaths ?? [],
+    verifyCommand: 'npm run typecheck',
+    dueLabel: '',
+    dispatchStatus: overrides.dispatchStatus ?? 'idle',
+    dispatchOutput: '',
+    dispatchRun: overrides.dispatchRun ?? null,
+    createdAt: '2026-12-02T10:00:00Z',
+    updatedAt: overrides.updatedAt ?? '2026-12-02T10:05:00Z',
+  };
+}
+
+test('pathsOverlap detects exact matches, directory containment, and globs', () => {
+  assert.equal(
+    pathsOverlap('src/server/runtime.ts', './src\\server\\runtime.ts'),
+    true,
+  );
+  assert.equal(pathsOverlap('src/server/', 'src/server/runtime.ts'), true);
+  assert.equal(pathsOverlap('src/server/*', 'src/server/routes.ts'), true);
+  assert.equal(
+    pathsOverlap('src/server/runtime.ts', 'src/server/runtime-test.ts'),
+    false,
+  );
+});
+
+test('detectActiveTaskConflicts flags overlapping active tasks and ignores landed tasks', () => {
+  const t1 = makeTask({
+    id: 'T-14',
+    title: 'O-14 Retry failed payouts',
+    authorizedPaths: ['src/billing/payout.ts', 'src/billing/safety-cut.ts'],
+    dispatchStatus: 'running',
+  });
+  const t2 = makeTask({
+    id: 'T-17',
+    title: 'O-17 Add safety cut on job workers',
+    authorizedPaths: ['src/billing/safety-cut.ts', 'src/workers/job.ts'],
+    status: 'open',
+  });
+  const tDone = makeTask({
+    id: 'T-09',
+    title: 'O-09 Historical landed fix',
+    authorizedPaths: ['src/billing/safety-cut.ts'],
+    status: 'done',
+    dispatchStatus: 'verified',
+  });
+
+  const conflicts = detectActiveTaskConflicts([t1, t2, tDone]);
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0]?.code, 'c1');
+  assert.deepEqual(conflicts[0]?.overlappingPaths, [
+    'src/billing/safety-cut.ts',
+  ]);
+  assert.equal(conflicts[0]?.recommendedAction, 'narrow_scope');
+
+  const narrowed = computeNarrowedScope(
+    t2.authorizedPaths,
+    conflicts[0]!.overlappingPaths,
+  );
+  assert.deepEqual(narrowed, ['src/workers/job.ts']);
+
+  const groups = buildFactoryQueueGroups([t1, t2, tDone], conflicts);
+  assert.equal(groups.find(g => g.id === 'needs_decision')?.tasks.length, 2);
+  assert.equal(groups.find(g => g.id === 'landed')?.tasks.length, 1);
+
+  const handoffs = buildTaskHandoffAudit([t1, t2, tDone]);
+  assert.ok(handoffs.length >= 3);
+});

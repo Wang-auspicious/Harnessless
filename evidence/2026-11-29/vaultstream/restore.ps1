@@ -11,7 +11,7 @@ function Invoke-Checked {
 }
 
 $bundle = Join-Path $PSScriptRoot 'vaultstream-ab.bundle'
-$expectedHash = '2e1d957b5c7701119c792ff597762eb64448026a6c5f17fb5eeddf55748e8a26'
+$expectedHash = 'f0af40045f0f1ac02e8390dc686723ae3bc7faa799c4f4a821389a27268ce0cd'
 $hash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($hash -ne $expectedHash) { throw 'Bundle SHA-256 mismatch' }
 
@@ -19,8 +19,8 @@ $repo = Join-Path ([IO.Path]::GetTempPath()) ("vaultstream-recovery-" + [guid]::
 $null = Invoke-Checked git @('init', '--quiet', $repo)
 $null = Invoke-Checked git @('-C', $repo, 'bundle', 'verify', $bundle)
 $null = Invoke-Checked git @('-C', $repo, 'fetch', '--quiet', '--no-tags', $bundle,
-    'refs/heads/forgeops/sw-08146468-146468:refs/heads/vaultstream-a',
-    'refs/heads/forgeops/sw-bd54c4cf-54c4cf:refs/heads/vaultstream-b')
+    'refs/heads/harnessless/sw-08146468-146468:refs/heads/vaultstream-a',
+    'refs/heads/harnessless/sw-bd54c4cf-54c4cf:refs/heads/vaultstream-b')
 $null = Invoke-Checked git @('-C', $repo, 'merge-base', '--is-ancestor', 'vaultstream-a', 'vaultstream-b')
 
 $env:CGO_ENABLED = '0'

@@ -31,7 +31,7 @@ import {ForgeRuntime} from '../src/server/runtime.ts';
 
 // Keep automated headless UI geometry probe deterministic and bounded in latency;
 // live official CLI execution is verified separately in verify/live-requirements-e2e.mjs.
-process.env.FORGEOPS_OFFLINE_DETERMINISTIC = '1';
+process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
 
 const {fetch, WebSocket} = globalThis;
 
@@ -666,10 +666,9 @@ async function checkIndependentPageWidths(cdp) {
   assert.equal(chat.inspector, true, 'Chat starts with Design Doc beside it');
   const pages = [];
   for (const [nav, page] of [
-    ['dashboard', 'dashboard'],
     ['attention', 'inbox'],
-    ['meetings', 'meetings'],
     ['tasks', 'tasks'],
+    ['workflows', 'workflows'],
   ]) {
     await cdp.evaluate(
       `document.querySelector('[data-testid="sidebar-nav-${nav}"]')?.click()`,
@@ -687,7 +686,7 @@ async function checkIndependentPageWidths(cdp) {
   await waitForCondition(
     cdp,
     'Chat and its previous Design Doc restore',
-    'Boolean(document.querySelector(\'[data-testid="v4-chat-stream"]\') && document.querySelector(\'[data-testid="v4-gdoc-canvas"]\'))',
+    'Boolean(document.querySelector(\'[data-testid="v4-chat-stream"]\') && document.querySelector(\'[data-testid="workspace-file-browser"]\'))',
   );
   const restored = await measure();
   assert.equal(restored.inspector, true);
@@ -893,7 +892,7 @@ async function runInteractiveChecks(cdp) {
   await waitForCondition(
     cdp,
     'Design Doc opens before independent page layout check',
-    'Boolean(document.querySelector(\'[data-testid="v4-gdoc-canvas"]\'))',
+    'Boolean(document.querySelector(\'[data-testid="workspace-file-browser"]\'))',
   );
   const independentPageWidths = await checkIndependentPageWidths(cdp);
 
@@ -1066,190 +1065,17 @@ async function runInteractiveChecks(cdp) {
     8_000,
   );
 
-  zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('chat-feed-and-gdoc'));
+  zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('chat-feed-and-files'));
 
-  // Switch right workspace from contextual Thread view back to Design Doc and verify Google Docs UI elements
-  await cdp.evaluate(`(() => {
-    const backBtn = document.querySelector('.sd-inspector-context-bar button');
-    if (backBtn) {
-      backBtn.click();
-      return;
-    }
-    const tabs = Array.from(document.querySelectorAll('#workspace-inspector [role="tab"]'));
-    const docTab = tabs.find(t => /Design Doc|PRD/i.test(t.textContent || ''));
-    if (docTab) {
-      docTab.click();
-      return;
-    }
-    document.querySelector('[data-testid="v4-open-doc-btn"]')?.click();
-  })()`);
+  // Docs opens the current workspace's filesystem browser.
+  await cdp.evaluate(`document.querySelector('[data-testid="v4-open-doc-btn"]')?.click()`);
   await waitForCondition(
     cdp,
-    'Google Docs WYSIWYG menubar, toolbar, ruler, Tiptap ProseMirror + mode switch visible',
-    `Boolean(
-      document.querySelector('[data-testid="v4-gdoc-canvas"]') &&
-      document.querySelector('[data-testid="gdocs-menubar"]') &&
-      document.querySelector('[data-testid="gdocs-toolbar"]') &&
-      document.querySelector('[data-testid="gdocs-ruler"]') &&
-      document.querySelector('[data-testid="gdocs-share-btn"]') &&
-      document.querySelector('[data-testid="gdocs-expand-btn"]') &&
-      document.querySelector('[data-testid="gdocs-tiptap-editor"] .ProseMirror[contenteditable="true"]') &&
-      document.querySelector('[data-testid="gdoc-mode-switch"]') &&
-      document.querySelector('[data-testid="v4-compile-spec-btn"]')
-    )`,
+    'Workspace file tree opens in the inspector',
+    `Boolean(document.querySelector('[data-testid="workspace-file-browser"] .wf-tree'))`,
     15_000,
   );
-
-  // Verify Google Docs Fullscreen Expand + Document Tabs / Outline + Share Cloud Yjs Modal
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdocs-expand-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'Google Docs fullscreen shell + Document Tabs & Outline rail visible',
-    "Boolean(document.querySelector('.gdocs-shell.is-expanded') && document.querySelector('[data-testid=\"gdocs-tabs-outline\"]') && document.querySelector('[data-testid=\"gdocs-add-tab-btn\"]'))",
-    10_000,
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdocs-add-tab-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'New Google Docs Tab created in Document Tabs rail',
-    "document.querySelectorAll('.gdocs-tab-pill').length >= 2",
-    10_000,
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdocs-share-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'Google Docs Share Cloud Yjs modal opens cleanly',
-    'Boolean(document.querySelector(\'[data-testid="gdocs-share-modal"]\'))',
-    10_000,
-  );
-  zeroCjkAudit.push(
-    await scanVisibleCjkAndOverleaf('gdocs-expanded-tabs-share'),
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdocs-share-modal"] button.sd-btn\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'Google Docs Share modal closed cleanly',
-    '!document.querySelector(\'[data-testid="gdocs-share-modal"]\')',
-    10_000,
-  );
-  await cdp.evaluate("document.querySelector('.gdocs-tab-pill')?.click()");
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdocs-expand-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'Google Docs collapsed back into right workspace',
-    "!document.querySelector('.gdocs-shell.is-expanded')",
-    10_000,
-  );
-
-  // Verify Suggesting track-changes marks real <ins class="gdocs-sug-insert"> in ProseMirror
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-mode-suggesting"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'ProseMirror paragraph ready after switching back to Tab 1',
-    'Boolean(document.querySelector(\'[data-testid="gdocs-tiptap-editor"] .ProseMirror p\'))',
-    10_000,
-  );
-  await cdp.evaluate(`(() => {
-    const pm = document.querySelector('[data-testid="gdocs-tiptap-editor"] .ProseMirror');
-    const p = pm?.querySelector('p');
-    if (pm && p) {
-      pm.focus();
-      const range = document.createRange();
-      range.selectNodeContents(p);
-      range.collapse(false);
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-    }
-  })()`);
-  await cdp.send('Input.insertText', {
-    text: ' Verified SLO delta',
-  });
-  await waitForCondition(
-    cdp,
-    'Suggesting mode inserts tracked-change <ins> mark',
-    'document.querySelectorAll(\'[data-testid="gdocs-tiptap-editor"] ins.gdocs-sug-insert\').length >= 1',
-    10_000,
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-mode-editing"]\')?.click()',
-  );
-
-  // Trigger Review Council -> anchored comments appear on Design Doc margin
-  await waitForCondition(
-    cdp,
-    'gdoc-council-review-btn visible',
-    'Boolean(document.querySelector(\'[data-testid="gdoc-council-review-btn"]\'))',
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-council-review-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'anchored council comment card renders in Design Doc',
-    'document.querySelectorAll(\'[data-testid="gdoc-comment-card"]\').length >= 1',
-    15_000,
-  );
-
-  // Add an anchored human comment queued for chat steering -> verifies popover + N Comments capsule
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-add-comment-active"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'gdoc selection popover + input visible',
-    'Boolean(document.querySelector(\'[data-testid="gdoc-selection-popover"]\') && document.querySelector(\'[data-testid="gdoc-comment-input"]\'))',
-  );
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-comment-input"]\')?.focus()',
-  );
-  await cdp.send('Input.insertText', {
-    text: 'Tighten error budget SLOs in Design Doc',
-  });
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="gdoc-submit-comment-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'composer pending comments capsule appears above .mpw-card',
-    'Boolean(document.querySelector(\'[data-testid="composer-pending-comments"]\'))',
-    15_000,
-  );
-
-  // Batch-apply queued comments via steering capsule
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="composer-apply-comments-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'queued steering comments cleared after apply',
-    '!document.querySelector(\'[data-testid="composer-pending-comments"]\')',
-    15_000,
-  );
-
-  // Approve & Lock Plan -> opens compiled Plan & Spec drawer
-  await cdp.evaluate(
-    'document.querySelector(\'[data-testid="v4-compile-spec-btn"]\')?.click()',
-  );
-  await waitForCondition(
-    cdp,
-    'gdoc-plan-drawer visible after lock',
-    'Boolean(document.querySelector(\'[data-testid="gdoc-plan-drawer"]\'))',
-    15_000,
-  );
-  zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('design-doc-locked'));
+  zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('workspace-files'));
 
   // Audit simplified Right Workspace tabs in English (Canvas + Changes, verifying Kano/AHP jargon is gone)
   for (const tabLabel of ['Canvas', 'Changes']) {
@@ -1330,30 +1156,22 @@ async function runInteractiveChecks(cdp) {
     );
   });
 
-  // Return right workspace to Design Doc cleanly for subsequent active-workspace matrix
+  // Return right workspace to Files cleanly for subsequent active-workspace matrix
   await cdp.evaluate(
     'document.querySelector(\'[data-testid="v4-open-doc-btn"]\')?.click()',
   );
   await waitForCondition(
     cdp,
-    'Design Doc tab active after member profile',
-    'Boolean(document.querySelector(\'[data-testid="v4-gdoc-canvas"]\'))',
+    'Workspace files visible after member profile',
+    'Boolean(document.querySelector(\'[data-testid="workspace-file-browser"]\'))',
     8_000,
   );
 
   // Audit the currently navigable engineering pages in English.
   for (const [nav, page, prefix] of [
-    ['dashboard', 'dashboard', 'engineering'],
     ['attention', 'inbox', 'engineering'],
-    ['messages', 'messages', 'engineering'],
-    ['meetings', 'meetings', 'engineering'],
     ['tasks', 'tasks', 'engineering'],
-    ['notes', 'notes', 'engineering'],
-    ['whiteboards', 'whiteboards', 'engineering'],
-    ['documents', 'documents', 'engineering'],
     ['workflows', 'workflows', 'engineering'],
-    ['memory', 'memory', 'engineering'],
-    ['apps', 'library', 'app'],
   ]) {
     await cdp.evaluate(
       `document.querySelector('[data-testid="sidebar-nav-${nav}"]')?.click()`,
@@ -1452,9 +1270,9 @@ async function main() {
   }
 
   const chromePath = findChromiumBinary();
-  const dataDir = mkdtempSync(join(tmpdir(), 'forgeops-uiprobe-data-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-uiprobe-data-'));
   const chromeProfileDir = mkdtempSync(
-    join(tmpdir(), 'forgeops-uiprobe-chrome-'),
+    join(tmpdir(), 'harnessless-uiprobe-chrome-'),
   );
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 

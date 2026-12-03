@@ -1,12 +1,12 @@
 # shortmark 洁净室盲建验收
 
-2026-11-29。候选由 ForgeOps 的真实 `ForgeRuntime` REST 对话和限定文件派工生成。基准模型锁为 `pi@opencode-go/deepseek-v4.1-flash`。评价侧探针与候选仓分离。
+2026-11-29。候选由 harnessless 的真实 `ForgeRuntime` REST 对话和限定文件派工生成。基准模型锁为 `pi@opencode-go/deepseek-v4.1-flash`。评价侧探针与候选仓分离。
 
 ## 轮次和证据
 
 | 轮次 | 真实观察 | 评估结果 |
 | --- | --- | --- |
-| 旧隔离前检 `run-JyuVGi` | 产品回复已生成，Pi 报告 `opencode-go/deepseek-v4.1-flash`，状态 `ok`，41,437 ms。`git rev-parse --show-toplevel` 返回 ForgeOps 根仓，候选目录没有自己的 `.git`。 | 该轮仅用于隔离问题复现。回复和会话不参与新轮实现。 |
+| 旧隔离前检 `run-JyuVGi` | 产品回复已生成，Pi 报告 `opencode-go/deepseek-v4.1-flash`，状态 `ok`，41,437 ms。`git rev-parse --show-toplevel` 返回 harnessless 根仓，候选目录没有自己的 `.git`。 | 该轮仅用于隔离问题复现。回复和会话不参与新轮实现。 |
 | 洁净首轮 `run-HRHw56` | 路径为 `%TEMP%/ForgeBench-20261129-clean/shortmark/run-HRHw56`，会话 `v4s-29f559e3-888`。Git 根为候选 `repo`，基线 `0321315394198deaeb4801d4982ae8d24484bd4d` 只含 `.gitkeep`，原生门禁预登记 `go test ./...`。 | `result-60ce40e3-8dca-41f1-bdb1-142c622015de.json` 记录 `no-attested-reply`。对应模型证据报告指定身份、`failed` 和 4,775 ms。没有生成候选。 |
 | 同会话重试 | 从同一 SQLite 取回首轮公开原文，经产品 REST 续跑原会话。`result-2efcbd0a-3ce9-498d-bed8-9d7a5435074b.json` 对应 `post-bdbcf375-d`，仍报告 `no-attested-reply`。 | Pi 事件报告指定身份、`failed` 和 3,805 ms。Git HEAD 与洁净基线相同，工作区干净。连续两次失败后停止在线调用，可待模型连接恢复后在原会话继续。 |
 | 同会话诊断重试 | 产品补充非敏感模型诊断后，按授权原样重发。`result-a45d582f-d4fd-4b10-9a43-76646b659122.json` 对应 `post-bef97f51-9`。SQLite 中的公开需求是 2,726 个 UTF-8 字节，与发送文件 SHA-256 `6e0a289df14cf188e08f546d867c8c06aa31387069213b7630e1e8a5693975f3` 一致。 | 模型身份仍正确，耗时 6,972 ms，结束状态 `stop`。Pi 报告的回复形态只有推理和含工具标记的文本，产品判定没有已完成的可核验回复。Git HEAD 保持原样。 |
@@ -23,7 +23,7 @@
 | Pass A4 本地身份与访问 | `result-eebee57d-4512-460d-bdd8-e7ca6201bbd5.json` 继承 A3。实际指定模型 181,410 ms，原生门禁通过，提交 `90797e0aa3ba2cb808c98e49c8ed49c7a156fa78`。 | 独立 Git 归档离线复测，HTTP 10/10。维护者通过登录取得真实会话。以所有者、团队成员、无关账号和访客四类身份验证访问和修改限制，拒绝访问不计点击。重启后重新登录，允许及拒绝行为一致。 |
 | Pass A5 浏览器编辑、合集及登录 | `result-af018ec4-55f0-4f99-9353-6214c67307ce.json` 继承 A4。实际指定模型 122,681 ms，原生门禁通过，提交 `17b9f7483968de89e9a7802d9234bcb9607d2e34`。 | 独立归档复测 HTTP 10/10、Edge 10/10。浏览器取消编辑不修改数据，保存后旧短链以 307 跳新目标。合集刷新后保持真实 ID，维护者浏览器登录后能创建并访问私人短链，匿名访问返回 404。 |
 
-前检揭示两项产品流程问题。以前的空目录初始化会把上层仓库当作当前 Git 根，第一次只对话的空仓也无法在续跑时补配原生门禁。正式会话在 ForgeOps 仓外初始化并预登记原生门禁。
+前检揭示两项产品流程问题。以前的空目录初始化会把上层仓库当作当前 Git 根，第一次只对话的空仓也无法在续跑时补配原生门禁。正式会话在 harnessless 仓外初始化并预登记原生门禁。
 
 ## Pass A 冻结
 

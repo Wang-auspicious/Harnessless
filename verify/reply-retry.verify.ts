@@ -21,6 +21,7 @@ it('keeps a failed reply pending and retries only its original thread and prompt
       language: 'en',
     });
     const collab = runtime.master.collab;
+    const broadcasts = t.mock.method(runtime.httpServer, 'broadcast');
     const prompts: string[] = [];
     let failing = false;
     t.mock.method(
@@ -45,6 +46,13 @@ it('keeps a failed reply pending and retries only its original thread and prompt
     failing = true;
     const failed = await send(longPrompt, parent.post.id);
     assert.equal(failed.spawnedCount, 0);
+    const elapsed = broadcasts.mock.calls
+      .map(call => call.arguments[0])
+      .filter(ev => ev.type === 'v4.chief.status')
+      .map(ev => ev.status)
+      .filter(status => status.postId === failed.post.id);
+    assert.equal(elapsed.at(-1)?.phase, 'failed');
+    assert.equal(elapsed.filter(status => status.phase === 'failed').length, 1);
     assert.equal(
       collab.listUnreadQueue(session.id).find(q => q.postId === failed.post.id)
         ?.status,
@@ -58,6 +66,17 @@ it('keeps a failed reply pending and retries only its original thread and prompt
             p.parentPostId === parent.post.id &&
             p.modelLabel === 'Model request failed',
         ),
+    );
+
+    const failedReply = collab
+      .listPosts(session.id)
+      .find(p => p.modelLabel === 'Model request failed');
+    await collab.drainUnreadQueue(session.id, failed.post.id, true, true);
+    assert.equal(
+      collab
+        .listPosts(session.id)
+        .filter(p => p.modelLabel === 'Model request failed').length,
+      1,
     );
 
     failing = false;
@@ -92,6 +111,10 @@ it('keeps a failed reply pending and retries only its original thread and prompt
             p.content === 'reply delivered',
         ).length,
       1,
+    );
+    assert.equal(
+      collab.listPosts(session.id).find(p => p.id === failedReply?.id)?.content,
+      'reply delivered',
     );
     // Reopen a database left by a process that exited during a model call.
     runtime.store.db

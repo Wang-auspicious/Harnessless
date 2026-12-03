@@ -38,7 +38,7 @@ const blocked = {code: 'POLICY_DENIED'};
 
 test('opt-in benchmark rejects invalid flags, other CLI models, interactive sessions and legacy adapters', async () => {
   const prior = process.env[BENCHMARK_MODEL_LOCK_ENV];
-  const dir = mkdtempSync(join(tmpdir(), 'forgeops-benchmark-guard-'));
+  const dir = mkdtempSync(join(tmpdir(), 'harnessless-benchmark-guard-'));
   try {
     delete process.env[BENCHMARK_MODEL_LOCK_ENV];
     assert.equal(assertBenchmarkLocalModel('codex', 'other'), false);
@@ -171,7 +171,7 @@ test(
   {timeout: 180_000},
   async () => {
     const dir = mkdtempSync(
-      join(tmpdir(), 'forgeops-product-benchmark-fixture-'),
+      join(tmpdir(), 'harnessless-product-benchmark-fixture-'),
     );
     const exec = promisify(execFile);
     const appData = join(dir, 'appdata');
@@ -347,7 +347,7 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         assert.throws(()=>verifyChiefReceipts(db,posted,receipts,0));
         db.close();
       `,
-          join(runDir, 'data', 'forgeops.sqlite'),
+          join(runDir, 'data', 'harnessless.sqlite'),
           String(first['postId']),
           join(runDir, String(first['modelEvidence'])),
         ],
