@@ -1,0 +1,402 @@
+/* Image 7 ("Your team") Hierarchical Bot Org-Chart Surface */
+.org-canvas-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bset-bg, #ffffff);
+  color: var(--bset-ink, #18181b);
+  overflow: hidden;
+}
+
+.org-canvas-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 24px 32px 12px;
+  flex: none;
+}
+
+.org-canvas-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: var(--bset-ink, #18181b);
+}
+
+.org-canvas-subtitle {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--bset-muted, #71717a);
+}
+
+.org-canvas-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.org-tree-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 28px 32px 48px;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+/* Pure CSS clean orthogonal org-chart connectors (matching Image 7) */
+.org-tree-root,
+.org-tree-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.org-tree-children {
+  padding-top: 26px;
+  position: relative;
+}
+
+.org-tree-children::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 0;
+  height: 26px;
+  border-left: 1px solid var(--bset-border, #e2e4e9);
+}
+
+.org-tree-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding: 26px 10px 0;
+}
+
+.org-tree-root > .org-tree-item {
+  padding-top: 0;
+}
+
+.org-tree-item::before,
+.org-tree-item::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 50%;
+  width: 50%;
+  height: 26px;
+  border-top: 1px solid var(--bset-border, #e2e4e9);
+}
+
+.org-tree-item::after {
+  right: auto;
+  left: 50%;
+  border-left: 1px solid var(--bset-border, #e2e4e9);
+}
+
+.org-tree-root > .org-tree-item::before,
+.org-tree-root > .org-tree-item::after,
+.org-tree-item:only-child::before,
+.org-tree-item:only-child::after {
+  display: none;
+}
+
+.org-tree-item:only-child {
+  padding-top: 0;
+}
+
+.org-tree-item:first-child::before {
+  border: 0 none;
+}
+
+.org-tree-item:last-child::after {
+  border: 0 none;
+}
+
+.org-tree-item:last-child::before {
+  border-right: 1px solid var(--bset-border, #e2e4e9);
+  border-top-right-radius: 6px;
+}
+
+.org-tree-item:first-child::after {
+  border-top-left-radius: 6px;
+}
+
+/* Crisp white rounded cards (Image 7 card geometry) */
+.org-node-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 198px;
+  max-width: 248px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--bset-border, #e4e6ec);
+  background: var(--bset-card, #ffffff);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+  text-align: left;
+}
+
+.org-node-card:hover {
+  border-color: var(--bset-accent, #2563eb);
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+
+.org-node-card.is-selected {
+  border-color: var(--bset-accent, #2563eb);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bset-accent, #2563eb) 18%, transparent), 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+
+.org-node-card.is-human {
+  min-width: 212px;
+  cursor: default;
+  background: var(--bset-card, #ffffff);
+}
+
+.org-node-card.is-human:hover {
+  transform: none;
+  border-color: var(--bset-border, #e4e6ec);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.org-node-card.is-chief {
+  min-width: 236px;
+  border-color: color-mix(in srgb, var(--bset-accent, #2563eb) 36%, var(--bset-border, #e4e6ec));
+}
+
+.org-human-avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+}
+
+.org-status-dot {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #9ca3af;
+}
+
+.org-status-dot.is-working {
+  background: #10b981;
+}
+
+.org-status-dot.is-waiting {
+  background: #f59e0b;
+}
+
+.org-status-dot.is-paused {
+  background: #d1d5db;
+}
+
+.org-node-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.org-node-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.org-node-title-row strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bset-ink, #18181b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-node-sub {
+  font-size: 11.5px;
+  color: var(--bset-muted, #71717a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-node-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  background: rgba(37, 99, 235, 0.1);
+  color: #2563eb;
+}
+
+.org-node-pill.is-pm {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+}
+
+.org-node-pill.is-human {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+}
+
+.org-node-hover-actions {
+  position: absolute;
+  right: 8px;
+  bottom: -11px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 130ms ease;
+}
+
+.org-node-card:hover .org-node-hover-actions,
+.org-node-card.is-selected .org-node-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.org-mini-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--bset-border, #e4e6ec);
+  background: var(--bset-card, #ffffff);
+  color: var(--bset-ink, #18181b);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+.org-mini-btn:hover {
+  border-color: var(--bset-accent, #2563eb);
+  color: var(--bset-accent, #2563eb);
+}
+
+/* Direct thread leaf cards beneath owning Bot */
+.org-thread-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 176px;
+  max-width: 224px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px dashed var(--bset-border, #d8dbe4);
+  background: color-mix(in srgb, var(--bset-card, #ffffff) 92%, #f8fafc);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.org-thread-card:hover {
+  border-style: solid;
+  border-color: var(--bset-accent, #2563eb);
+  background: var(--bset-card, #ffffff);
+}
+
+.org-thread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+  background: #3b82f6;
+}
+
+.org-thread-dot.is-running {
+  background: #10b981;
+}
+
+.org-thread-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.org-thread-copy strong {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--bset-ink, #18181b);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.org-thread-copy span {
+  font-size: 10.5px;
+  color: var(--bset-muted, #71717a);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Center view switcher bar */
+.bset-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bset-soft, rgba(15, 23, 42, 0.05));
+  gap: 2px;
+}
+
+.bset-view-tab {
+  border: 0;
+  background: transparent;
+  color: var(--bset-muted, #71717a);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.bset-view-tab.is-active {
+  background: var(--bset-card, #ffffff);
+  color: var(--bset-ink, #18181b);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+/* Dark theme harmonization */
+:root[data-theme='dark'] .org-canvas-shell,
+body[data-ds-dark-theme] .org-canvas-shell {
+  --bset-bg: #151618;
+  --bset-card: #1d1f23;
+  --bset-ink: #f4f4f5;
+  --bset-muted: #9ca3af;
+  --bset-border: rgba(255, 255, 255, 0.11);
+  --bset-soft: rgba(255, 255, 255, 0.07);
+}

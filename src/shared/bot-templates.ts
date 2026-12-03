@@ -7,12 +7,20 @@ import type {
 } from './bot-system.ts';
 import type {LocalCliId} from '../engines/local-cli-discovery.ts';
 
-export type BotRoleKind = 'chief' | 'architect' | 'builder' | 'critic' | 'qa';
+export type BotRoleKind =
+  | 'chief'
+  | 'pm'
+  | 'architect'
+  | 'builder'
+  | 'critic'
+  | 'qa';
 
 export interface BotTemplateCatalogEntry {
   readonly id: string;
   readonly category: BotTemplateCategory;
   readonly kind: BotRoleKind;
+  readonly reportsTo?: string | null;
+  readonly defaultModel?: string;
   readonly vendorBrand: string;
   readonly primaryCli: LocalCliId;
   readonly fallbackCli?: LocalCliId | null;
@@ -216,9 +224,11 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     id: 'chief-supervisor',
     category: 'harnessless',
     kind: 'chief',
-    vendorBrand: 'claude-code',
-    primaryCli: 'claude',
-    fallbackCli: 'gemini',
+    reportsTo: 'user',
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
     nameEn: 'Harnessless Bot',
     nameZh: 'Harnessless Bot',
     taglineEn:
@@ -287,11 +297,85 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
       '# TOOLS\n严格使用系统登记的调度与只读探测工具，严禁伪造执行回执。',
   },
   {
+    id: 'pm-analyst',
+    category: 'harnessless',
+    kind: 'pm',
+    reportsTo: 'chief-supervisor',
+    defaultModel: 'opencode-go/deepseek-v4.1-flash',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
+    nameEn: 'PM Analyst Bot',
+    nameZh: 'PM 需求 Bot',
+    taglineEn:
+      'Turns ambiguous user intent into verifiable PRDs, Phases, and x.x.x WBS tasks.',
+    taglineZh: '主导需求分析、边界澄清、Phase 拆解与可量化验收契约冻结。',
+    descriptionEn:
+      'Product & Requirements PM Bot under Harnessless Bot coordinating multi-project specs, change requests, and fine-grained Phase task trees.',
+    descriptionZh:
+      '位于总管 Bot 之下的专职 PM Bot：统筹多项目需求分析、生成 requirement/spec/tasks/test 规格包、拆出 Phase + x.x.x 任务树并管理变更。',
+    watchesEn:
+      'New user requirements, spec ambiguities, scope creep, and change requests.',
+    watchesZh: '新增需求、规格歧义、范围蔓延与变更单影响面。',
+    doesEn:
+      'Runs structured requirement clarification, writes executable specs, and breaks work into disjoint x.x.x tasks.',
+    doesZh: '组织需求分析与反例追问、冻结规格文档并将大目标拆解为独立可验的 x.x.x 子任务。',
+    reportsEn:
+      'Frozen requirement packs, Phase/x.x.x decomposition ledgers, and change impact diffs.',
+    reportsZh: '已冻结需求规格包、Phase/x.x.x 拆解清单与变更影响面评估。',
+    identityEn:
+      'Product & Requirements PM Bot bridging human intent to structured engineering plans.',
+    identityZh: 'PM 需求 Bot：把模糊业务诉求收敛为可验证的规格包与多阶段任务树。',
+    exampleEn:
+      'Decomposed the 0-to-1 engine into 5 Phases and 32 x.x.x tasks with disjoint file leases and quantitative exit gates.',
+    exampleZh:
+      '将从 0 到 1 引擎拆解为 5 个 Phase 共 32 个 x.x.x 子任务，并锁定文件边界与量化退出门禁。',
+    firstChatEn:
+      'Interview the goal, surface hidden edge cases, and draft requirement.md + Phase WBS.',
+    firstChatZh: '梳理核心目标、列出隐藏边界与风险假设，并产出需求规格与 Phase 拆解。',
+    avatar: 'mascot:E1',
+    avatarColor: '#b3dbf4',
+    avatarOutfit: 'detective',
+    defaultPermissionMode: 'standard',
+    starterSkills: ['architecture-rfc', 'spec-sync', 'daily-standup'],
+    lookAround: {enabled: true, everyMinutes: 30},
+    tidyUp: {enabled: true, everyMinutes: 1440},
+    soulEn: makeCoreSoul(
+      'PM Analyst Bot',
+      'Convert high-level goals into unambiguous specs, acceptance criteria, and zero-overlap Phase/x.x.x plans.',
+      [
+        'Ask sharp, bounded clarifying questions only when ambiguity changes architecture or UX.',
+        'Every requirement must carry a falsifiable acceptance check before entering coding.',
+        'Track scope changes as explicit Change Requests rather than silently mutating specs.',
+      ],
+    ),
+    soulZh: makeCoreSoul(
+      'PM 需求 Bot',
+      '把宏观目标转化为无歧义规格、可证伪验收标准与零重叠 Phase/x.x.x 执行计划。',
+      [
+        '仅在歧义影响架构或交付口径时提出精准澄清项，不制造冗余问询。',
+        '每条需求在进入实现前必须绑定可实测的验收断言。',
+        '所有中途需求变更走显式变更记录，严禁静默覆盖历史契约。',
+      ],
+    ),
+    agentsEn:
+      '# AGENTS\nCoordinate `architect-lead` on Wave 0 contracts and report frozen Phase plans back to `chief-supervisor`.',
+    agentsZh:
+      '# AGENTS\n协同 `architect-lead` 冻结 Wave 0 契约，并将 Phase 任务树回传 `chief-supervisor` 调度实施。',
+    heartbeatEn:
+      '# HEARTBEAT\nAudit spec-to-task drift, open change requests, and unverified requirements.',
+    heartbeatZh: '# HEARTBEAT\n巡检规格漂移、未闭环变更单与缺失验收断言的任务。',
+    toolsEn: '# TOOLS\nSpec authoring, WBS decomposition, change-impact tracing.',
+    toolsZh: '# TOOLS\n规格编撰、Phase/x.x.x 拆解与变更影响追踪。',
+  },
+  {
     id: 'architect-lead',
     category: 'harnessless',
     kind: 'architect',
-    vendorBrand: 'claude-code',
-    primaryCli: 'claude',
+    reportsTo: 'pm-analyst',
+    defaultModel: 'opencode-go/longcat-2.5-free',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
     fallbackCli: 'codex',
     nameEn: 'Lead Architect',
     nameZh: '首席架构师',
@@ -357,9 +441,11 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     id: 'core-builder',
     category: 'harnessless',
     kind: 'builder',
+    reportsTo: 'chief-supervisor',
+    defaultModel: 'gpt-6-luna',
     vendorBrand: 'codex',
     primaryCli: 'codex',
-    fallbackCli: 'claude',
+    fallbackCli: 'pi',
     nameEn: 'Core Builder',
     nameZh: '核心实现者',
     taglineEn:
@@ -426,9 +512,11 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     id: 'independent-critic',
     category: 'harnessless',
     kind: 'critic',
-    vendorBrand: 'gemini-cli',
-    primaryCli: 'gemini',
-    fallbackCli: 'claude',
+    reportsTo: 'chief-supervisor',
+    defaultModel: 'opencode-go/beam-free',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
     nameEn: 'Independent Critic',
     nameZh: '独立批判者',
     taglineEn:
@@ -496,9 +584,11 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     id: 'qa-visual-verifier',
     category: 'harnessless',
     kind: 'qa',
-    vendorBrand: 'gemini-cli',
-    primaryCli: 'gemini',
-    fallbackCli: 'claude',
+    reportsTo: 'chief-supervisor',
+    defaultModel: 'opencode-go/hy4-flash-free',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
     nameEn: 'QA & Visual Verifier',
     nameZh: '视觉与体验验收官',
     taglineEn:

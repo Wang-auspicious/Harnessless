@@ -30,6 +30,7 @@ import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {BotBridgePanel} from './bots/BotBridgePanel.tsx';
+import {BotOrgChartView} from './bots/BotOrgChartView.tsx';
 import {BotSettingsModal} from './bots/BotSettingsModal.tsx';
 import {BotSoulEditor} from './bots/BotSoulEditor.tsx';
 import {BotTemplatesModal} from './bots/BotTemplatesModal.tsx';
@@ -185,6 +186,7 @@ export function BotWorkspaceCenterView({
   const [clis, setClis] = useState<readonly DiscoveredLocalCli[]>([]);
   const [selectedBotId, setSelectedBotId] =
     useState<string>('chief-supervisor');
+  const [centerMode, setCenterMode] = useState<'org' | 'settings'>('org');
   const [subPage, setSubPage] = useState<SettingsSubPage>(null);
   const [rightTab, setRightTab] = useState<RightPanelTab>('home');
   const [activeFile, setActiveFile] = useState<BotDocument>('SOUL.md');
@@ -208,6 +210,7 @@ export function BotWorkspaceCenterView({
     readonly initialPrefill?: {
       readonly name?: string;
       readonly purpose?: string;
+      readonly reportsTo?: string | null;
     };
   }>({open: false});
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -1317,6 +1320,44 @@ export function BotWorkspaceCenterView({
               </span>
               <CdsIcon name="CaretRight" size="xs" />
             </button>
+            <div className="bset-field-row">
+              <div>
+                <strong>{t(language, '汇报上级', 'Reports to')}</strong>
+                <span>
+                  {t(
+                    language,
+                    '决定该 Bot 在团队架构树中的直属上级',
+                    'Parent node in the team org chart',
+                  )}
+                </span>
+              </div>
+              <select
+                className="bset-select"
+                data-testid="bot-reports-to-select"
+                value={
+                  bot.reportsTo ??
+                  (bot.kind === 'chief' ? 'user' : 'chief-supervisor')
+                }
+                disabled={bot.kind === 'chief'}
+                onChange={e =>
+                  void patchBot(
+                    {reportsTo: e.target.value},
+                    t(language, '已更新架构层级', 'Org hierarchy updated'),
+                  )
+                }
+              >
+                <option value="user">
+                  {t(language, '你 (zjz65 · 顶层负责人)', 'You (Top Lead)')}
+                </option>
+                {(state?.bots ?? [])
+                  .filter(other => other.id !== bot.id)
+                  .map(other => (
+                    <option key={other.id} value={other.id}>
+                      {other.name} ({other.id})
+                    </option>
+                  ))}
+              </select>
+            </div>
             <button
               type="button"
               className="bset-row-btn"
@@ -1501,49 +1542,71 @@ export function BotWorkspaceCenterView({
           </div>
         </nav>
 
-        {/* Center Pane: Centered 680px BotSettingsView Mirror */}
+        {/* Center Pane: Team Org-Chart Architecture (Image 7) + Full Bot Config */}
         <main className="bset-main">
-          {selectedBot ? (
+          {selectedBot && state ? (
             <>
               <nav className="bset-breadcrumb" aria-label="Bot settings">
                 <div className="bset-crumb-left">
-                  {subPage ? (
+                  <div
+                    className="bset-view-switch"
+                    role="tablist"
+                    aria-label={t(language, 'Bot 页面视图', 'Bot view mode')}
+                  >
                     <button
                       type="button"
-                      className="bset-icon-btn"
-                      aria-label="Back to Settings"
-                      onClick={() => setSubPage(null)}
+                      role="tab"
+                      aria-selected={centerMode === 'org'}
+                      className={`bset-view-tab ${centerMode === 'org' ? 'is-active' : ''}`}
+                      data-testid="bot-tab-org"
+                      onClick={() => {
+                        setCenterMode('org');
+                        setSubPage(null);
+                      }}
                     >
-                      <CdsIcon name="ArrowLeft" size="xs" />
+                      {t(language, '团队架构', 'Your team')}
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="bset-crumb-btn"
-                    onClick={() => setSubPage(null)}
-                  >
-                    {selectedBot.name}
-                  </button>
-                  <span className="bset-crumb-sep">/</span>
-                  {subPage ? (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={centerMode === 'settings'}
+                      className={`bset-view-tab ${centerMode === 'settings' ? 'is-active' : ''}`}
+                      data-testid="bot-tab-settings"
+                      onClick={() => setCenterMode('settings')}
+                    >
+                      {t(language, 'Bot 配置', 'Bot config')}
+                    </button>
+                  </div>
+                  {centerMode === 'settings' ? (
                     <>
+                      <span className="bset-crumb-sep">/</span>
+                      {subPage ? (
+                        <button
+                          type="button"
+                          className="bset-icon-btn"
+                          aria-label="Back to Settings"
+                          onClick={() => setSubPage(null)}
+                        >
+                          <CdsIcon name="ArrowLeft" size="xs" />
+                        </button>
+                      ) : null}
                       <button
                         type="button"
                         className="bset-crumb-btn"
                         onClick={() => setSubPage(null)}
                       >
-                        {t(language, '设置', 'Settings')}
+                        {selectedBot.name}
                       </button>
-                      <span className="bset-crumb-sep">/</span>
-                      <span className="bset-crumb-current">
-                        {subPageLabel(subPage)}
-                      </span>
+                      {subPage ? (
+                        <>
+                          <span className="bset-crumb-sep">/</span>
+                          <span className="bset-crumb-current">
+                            {subPageLabel(subPage)}
+                          </span>
+                        </>
+                      ) : null}
                     </>
-                  ) : (
-                    <span className="bset-crumb-current">
-                      {t(language, '设置', 'Settings')}
-                    </span>
-                  )}
+                  ) : null}
                 </div>
 
                 <div className="bset-crumb-actions">
@@ -1566,17 +1629,44 @@ export function BotWorkspaceCenterView({
                 </div>
               </nav>
 
-              <div className="bset-scroll">
-                <div className="bset-container">
-                  {error ? <p className="bset-error">{error}</p> : null}
-                  {statusNotice ? (
-                    <p className="bset-notice">{statusNotice}</p>
-                  ) : null}
-                  {subPage
-                    ? renderSettingsSubPage(selectedBot)
-                    : renderSettingsRoot(selectedBot)}
+              {centerMode === 'org' ? (
+                <BotOrgChartView
+                  bots={state.bots}
+                  threads={state.threads}
+                  bridgeCounts={bridgeCounts}
+                  selectedBotId={selectedBot.id}
+                  language={language}
+                  onSelectBot={id => setSelectedBotId(id)}
+                  onConfigureBot={id => {
+                    setSelectedBotId(id);
+                    setSubPage(null);
+                    setCenterMode('settings');
+                  }}
+                  onNewBotUnder={parentId =>
+                    setNewBotModalConfig({
+                      open: true,
+                      initialStep: 'template',
+                      initialTemplate: null,
+                      initialPrefill: {reportsTo: parentId},
+                    })
+                  }
+                  onOpenTemplates={() => setShowGalleryModal(true)}
+                  onOpenFlow={onTwin}
+                  onChiefChat={onChiefChat}
+                />
+              ) : (
+                <div className="bset-scroll">
+                  <div className="bset-container">
+                    {error ? <p className="bset-error">{error}</p> : null}
+                    {statusNotice ? (
+                      <p className="bset-notice">{statusNotice}</p>
+                    ) : null}
+                    {subPage
+                      ? renderSettingsSubPage(selectedBot)
+                      : renderSettingsRoot(selectedBot)}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           ) : (
             <div className="bset-loading">Loading Bots…</div>

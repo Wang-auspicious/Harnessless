@@ -77,30 +77,43 @@ const templates: Template[] = [
     id: 'chief-supervisor',
     name: 'Harnessless Bot',
     kind: 'chief',
-    vendorBrand: 'anthropic',
+    vendorBrand: 'deepseek',
     primaryCli: 'pi',
-    fallbackCli: 'claude',
+    fallbackCli: 'codex',
     mission:
-      '接管工程目标，协调最多四条并行研发线程，只有不可逆决策才升级给人类。',
+      '接管工程目标，协调专职 Bot 团队与直属并行研发线程，只有不可逆决策才升级给人类。',
     procedure:
-      '读取真实项目与执行状态。重叠写入交给单个持久 Worker，只读和独立文件域可分派给专职 Bot。只有独立审查和验收通过后才能封板。',
+      '读取真实项目与执行状态。需求与阶段拆解交由 PM Bot，重叠写入交给单个持久 Worker，独立文件域分派给专职 Bot。只有独立审查和验收通过后才能封板。',
     tools: '读取项目与线程、分派任务、触发验收、记录决策、升级人工确认。',
   },
   {
-    id: 'architect-lead',
-    name: '架构与规格',
-    kind: 'architect',
-    vendorBrand: 'anthropic',
-    primaryCli: 'claude',
-    fallbackCli: 'pi',
-    mission: '澄清需求，冻结 Wave 0 契约，维护可检验的规格与 ADR。',
+    id: 'pm-analyst',
+    name: 'PM 需求 Bot',
+    kind: 'pm',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
+    mission:
+      '统筹多项目需求分析，冻结 requirement/spec/tasks/test 规格包并拆解 Phase + x.x.x 细粒度任务树。',
     procedure:
-      '先核查代码与需求证据，标注缺失约束，再由Harnessless Bot确认接口、分支和文件边界。',
+      '先澄清目标与隐藏边界，协同架构 Bot 冻结 Wave 0 契约，输出带可验证断言的 Phase/x.x.x 任务计划，变更走显式变更单。',
+    tools: '只读代码探测、需求澄清、Spec 规格包、Phase WBS 拆解与变更影响评估。',
+  },
+  {
+    id: 'architect-lead',
+    name: '架构与规格 Bot',
+    kind: 'architect',
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
+    mission: '澄清技术边界，冻结 Wave 0 契约，维护可检验的架构规格与 ADR。',
+    procedure:
+      '先核查代码与需求证据，标注缺失约束，协同 PM Bot 与总管确认接口、分支和文件边界。',
     tools: '只读代码探测、Spec IR、依赖审查、规格与 ADR。',
   },
   {
     id: 'core-builder',
-    name: '实现工程师',
+    name: '核心实现 Bot',
     kind: 'builder',
     vendorBrand: 'codex',
     primaryCli: 'codex',
@@ -112,11 +125,11 @@ const templates: Template[] = [
   },
   {
     id: 'independent-critic',
-    name: '独立审校',
+    name: '独立审校 Bot',
     kind: 'critic',
     vendorBrand: 'deepseek',
     primaryCli: 'pi',
-    fallbackCli: null,
+    fallbackCli: 'codex',
     mission: '独立核查变更的正确性与回归风险，以可复验事实报告问题。',
     procedure:
       '先确认审校模型与实现模型异构。检查边界条件、变更范围和测试质量；存在冲突或证据缺失时退回总管。',
@@ -124,11 +137,11 @@ const templates: Template[] = [
   },
   {
     id: 'qa-visual-verifier',
-    name: '质量与视觉验收',
+    name: 'QA 验收 Bot',
     kind: 'qa',
-    vendorBrand: 'gemini',
-    primaryCli: 'gemini',
-    fallbackCli: null,
+    vendorBrand: 'deepseek',
+    primaryCli: 'pi',
+    fallbackCli: 'codex',
     mission: '通过真实 Chromium 几何、测试退出码与可复现实验核查交付。',
     procedure:
       '确认基线与验收矩阵。收集独立运行证据，报告具体失败输入、期望与实际行为。',
@@ -392,6 +405,7 @@ export type BotSettings = Partial<
     | 'model'
     | 'maxConcurrency'
     | 'status'
+    | 'reportsTo'
     | 'avatar'
     | 'avatarColor'
     | 'avatarOutfit'
@@ -440,6 +454,12 @@ export class BotWorkspaceStore {
         if (!existsSync(this.path(t.id))) this.install(t.id, t, {});
       }
       atomic(initialized, '1\n');
+    } else {
+      // Ensure newly introduced core roles (e.g. pm-analyst) are provisioned on existing installations
+      const pmTpl = templates.find(t => t.id === 'pm-analyst');
+      if (pmTpl && !existsSync(this.path(pmTpl.id))) {
+        this.install(pmTpl.id, pmTpl, {});
+      }
     }
   }
   close(): void {
@@ -486,12 +506,15 @@ export class BotWorkspaceStore {
       vendorBrand: t.vendorBrand,
       primaryCli: t.primaryCli,
       fallbackCli: t.fallbackCli,
-      model: '',
+      model: catalog?.defaultModel ?? '',
       maxConcurrency: t.kind === 'chief' ? 4 : 1,
       status: 'enabled',
       createdAt: now,
       updatedAt: now,
       category: catalog?.category ?? 'harnessless',
+      reportsTo:
+        catalog?.reportsTo ??
+        (t.kind === 'chief' ? 'user' : 'chief-supervisor'),
       avatar: catalog?.avatar ?? defaultMascotForBotId(id),
       avatarColor: catalog?.avatarColor ?? DEFAULT_BOT_AVATAR_COLOR,
       avatarOutfit: catalog?.avatarOutfit ?? null,
@@ -636,6 +659,15 @@ export class BotWorkspaceStore {
     }
     if (m.category === undefined && catalog) {
       m.category = catalog.category;
+    }
+    if (m.reportsTo === undefined) {
+      m.reportsTo =
+        catalog?.reportsTo ??
+        (m.kind === 'chief'
+          ? 'user'
+          : m.kind === 'architect'
+            ? 'pm-analyst'
+            : 'chief-supervisor');
     }
     m.homePath = dir;
     if (
