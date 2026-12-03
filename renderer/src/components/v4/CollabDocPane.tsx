@@ -1,11 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactElement,
-} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
 import {EditorContent, useEditor} from '@tiptap/react';
 import Collaboration, {isChangeOrigin} from '@tiptap/extension-collaboration';
 import Highlight from '@tiptap/extension-highlight';
@@ -250,6 +243,8 @@ export function CollabDocPane({
   const seededInitialRef = useRef(false);
   const activeTabRef = useRef(activeTabId);
   activeTabRef.current = activeTabId;
+  const extraTabsRef = useRef(extraTabs);
+  extraTabsRef.current = extraTabs;
 
   const ydoc = useMemo(() => {
     seededInitialRef.current = false;
@@ -305,21 +300,6 @@ export function CollabDocPane({
     }
     setExtraTabs([]);
   }, [sessionId]);
-
-  const persistExtraTabs = useCallback(
-    (next: ExtraTabItem[]) => {
-      setExtraTabs(next);
-      try {
-        window.localStorage.setItem(
-          `gdocs:tabs:v1:${sessionId}`,
-          JSON.stringify(next),
-        );
-      } catch {
-        // Ignore storage write failure
-      }
-    },
-    [sessionId],
-  );
 
   // Close menus on outside click
   const shellRef = useRef<HTMLDivElement | null>(null);
@@ -433,7 +413,7 @@ export function CollabDocPane({
 
   // Sync editability cleanly when mode switches
   useEffect(() => {
-    if (editor) {
+    if (editor && !editor.isDestroyed) {
       editor.setEditable(docMode !== 'viewing');
       if (docMode === 'viewing') awareness.setLocalStateField('cursor', null);
     }
@@ -441,9 +421,9 @@ export function CollabDocPane({
 
   // Connect live Yjs CRDT WebSocket (Local/LAN room OR custom Cloud WSS endpoint)
   useEffect(() => {
-    if (!doc || !editor) return;
+    if (!doc || !editor || editor.isDestroyed) return;
     if (activeTabId !== 'tab-main') {
-      const extra = extraTabs.find(t => t.id === activeTabId);
+      const extra = extraTabsRef.current.find(t => t.id === activeTabId);
       if (extra) editor.commands.setContent(extra.html, {emitUpdate: false});
       return;
     }
@@ -499,7 +479,8 @@ export function CollabDocPane({
       syncDocumentPeers(awareness, peers);
     };
     const seedFromSnapshotIfEmpty = (): void => {
-      if (seededInitialRef.current || disposed || !editor) return;
+      if (seededInitialRef.current || disposed || !editor || editor.isDestroyed)
+        return;
       const frag = ydoc.getXmlFragment('default');
       seededInitialRef.current = true;
       if (frag.length === 0) {
@@ -634,7 +615,8 @@ export function CollabDocPane({
 
   // Reflect backend-driven Design Doc revisions (e.g. Council/Accept/Apply-Comments) when not typing
   useEffect(() => {
-    if (!doc || !editor || activeTabId !== 'tab-main') return;
+    if (!doc || !editor || editor.isDestroyed || activeTabId !== 'tab-main')
+      return;
     if (
       seededInitialRef.current &&
       doc.revision > lastRevisionRef.current &&
@@ -821,12 +803,22 @@ export function CollabDocPane({
   };
 
   const createNewDocTab = (): void => {
-    const idx = extraTabs.length + 2;
     const id = `tab-${Date.now().toString(36)}`;
-    const title = t(language, `标签页 ${idx}`, `Tab ${idx}`);
-    const html = `<h1>${title}</h1><p>${t(language, '在此补充附注、接口草案或会议纪要。', 'Add supporting notes, API drafts, or meeting minutes here.')}</p>`;
-    const next = [...extraTabs, {id, title, html}];
-    persistExtraTabs(next);
+    setExtraTabs(prev => {
+      const idx = prev.length + 2;
+      const title = t(language, `标签页 ${idx}`, `Tab ${idx}`);
+      const html = `<h1>${title}</h1><p>${t(language, '在此补充附注、接口草案或会议纪要。', 'Add supporting notes, API drafts, or meeting minutes here.')}</p>`;
+      const next = [...prev, {id, title, html}];
+      try {
+        window.localStorage.setItem(
+          `gdocs:tabs:v1:${sessionId}`,
+          JSON.stringify(next),
+        );
+      } catch {
+        // Ignore storage write failure
+      }
+      return next;
+    });
     setActiveTabId(id);
     setShowLeftRail(true);
   };

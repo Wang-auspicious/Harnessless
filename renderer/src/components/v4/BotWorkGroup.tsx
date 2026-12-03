@@ -128,7 +128,7 @@ export function BotWorkGroup({
               {t(language, '已完成', 'done')}
             </span>
             <span className="cds-bot-work-summary-trail">
-              {t(language, '工程总管 → ', 'Chief → ')}
+              {t(language, 'Harnessless Bot → ', 'Harnessless Bot → ')}
               {work.workers.slice(0, 3).map(({thread}, index) => (
                 <span key={thread.threadId}>
                   {index > 0 ? ' · ' : ''}

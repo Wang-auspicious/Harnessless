@@ -74,7 +74,7 @@ type TopDrawerKind =
 
 function readInitialLang(): UiLang {
   try {
-    const saved = window.localStorage.getItem('forgeops.lang');
+    const saved = window.localStorage.getItem('harnessless.lang');
     if (saved === 'EN' || saved === 'ZH') {
       return saved;
     }
@@ -84,7 +84,7 @@ function readInitialLang(): UiLang {
   return 'ZH';
 }
 
-export default function LegacyForgeOpsApp(): ReactElement {
+export default function LegacyHarnesslessApp(): ReactElement {
   const [snapshot, setSnapshot] = useState<BootstrapSnapshot | null>(null);
   const [route, setRoute] = useState<NavRoute>('missions');
   const [prevRouteBeforeDash, setPrevRouteBeforeDash] =
@@ -125,7 +125,7 @@ export default function LegacyForgeOpsApp(): ReactElement {
     setLang(prev => {
       const next: UiLang = prev === 'ZH' ? 'EN' : 'ZH';
       try {
-        window.localStorage.setItem('forgeops.lang', next);
+        window.localStorage.setItem('harnessless.lang', next);
       } catch {
         // Ignore storage write errors.
       }
@@ -442,8 +442,8 @@ export default function LegacyForgeOpsApp(): ReactElement {
       >
         {tr(
           lang,
-          '正在初始化 ForgeOps 元编排控制平面…',
-          'Initializing ForgeOps Control Plane...',
+          '正在初始化 harnessless 元编排控制平面…',
+          'Initializing harnessless Control Plane...',
         )}
       </div>
     );
@@ -476,7 +476,7 @@ export default function LegacyForgeOpsApp(): ReactElement {
     route === 'sessions' || route === 'cron-jobs' || route === 'heartbeat';
   const inSettingsGroup = route === 'environments';
 
-  const hasWinOverlay = Boolean(window.forgeops?.hasNativeTitlebarOverlay);
+  const hasWinOverlay = Boolean(window.harnessless?.hasNativeTitlebarOverlay);
 
   const copyText = (txt: string): void => {
     void navigator.clipboard?.writeText(txt);
@@ -492,7 +492,7 @@ export default function LegacyForgeOpsApp(): ReactElement {
           {!sidebarCollapsed && (
             <div className="brand-lockup">
               <span className="brand-wordmark">
-                ForgeOps
+                harnessless
                 <span className="brand-spark-dot" />
               </span>
               <span className="brand-version">v3.1.0</span>
@@ -1331,14 +1331,14 @@ export default function LegacyForgeOpsApp(): ReactElement {
                 {drawer === 'changelog' &&
                   tr(
                     lang,
-                    'ForgeOps 版本演进与架构更新日志',
-                    'ForgeOps Release & Architecture Changelog',
+                    'harnessless 版本演进与架构更新日志',
+                    'harnessless Release & Architecture Changelog',
                   )}
                 {drawer === 'doc' &&
                   tr(
                     lang,
-                    'ForgeOps SDD 核心架构规范说明书',
-                    'ForgeOps SDD Master Architecture Specification',
+                    'harnessless SDD 核心架构规范说明书',
+                    'harnessless SDD Master Architecture Specification',
                   )}
                 {drawer === 'faq' &&
                   tr(
@@ -1685,8 +1685,8 @@ export default function LegacyForgeOpsApp(): ReactElement {
                       <span>
                         {tr(
                           lang,
-                          'ForgeOps 宿主工程仓库与外部链接',
-                          'ForgeOps Host Repository & External Portal',
+                          'harnessless 宿主工程仓库与外部链接',
+                          'harnessless Host Repository & External Portal',
                         )}
                       </span>
                     </div>

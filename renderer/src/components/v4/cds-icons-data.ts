@@ -1,7 +1,5 @@
 /**
- * Authentic Claude Desktop 4.23118 (c0f671921) Anthropicons-Variable &
- * Anthropicons-Animated glyph table, optical sizing, and animation axes.
- * Ported directly from D:\Desktop\Magic Pointer\electron\renderer\cds_icons.ts.
+ * Variable icon font glyph table, optical sizing, and animation axes.
  */
 
 export type CdsIconSize =
@@ -159,6 +157,11 @@ export const CDS_GLYPHS: Readonly<Record<string, number>> = {
   'thumbs-up': 0xe0fb,
   'thumbs-down': 0xe0f9,
   link: 0xe099,
+  Document: 0xe06c,
+  Layers: 0xe017,
+  Sparkle: 0xe086,
+  Refresh: 0xe11d,
+  Reload: 0xe11d,
 
   // PascalCase 413 icons from Anthropicons c0f671921
   Activity: 0xe000,

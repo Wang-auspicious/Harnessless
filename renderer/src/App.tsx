@@ -2,7 +2,7 @@ import {Activity, lazy, Suspense, useState, type ReactElement} from 'react';
 import {ForgeStudioApp} from './views/ForgeStudioApp.tsx';
 import './styles/theme.css';
 
-const LegacyForgeOpsApp = lazy(() => import('./LegacyForgeOpsApp.tsx'));
+const LegacyHarnesslessApp = lazy(() => import('./LegacyHarnesslessApp.tsx'));
 
 export function App(): ReactElement {
   const [expertMode, setExpertMode] = useState(false);
@@ -14,7 +14,7 @@ export function App(): ReactElement {
       </Activity>
       {expertMode && (
         <div
-          className="legacy-forgeops-shell"
+          className="legacy-harnessless-shell"
           style={{position: 'relative', width: '100vw', height: '100vh'}}
         >
           <button
@@ -39,7 +39,7 @@ export function App(): ReactElement {
             返回 SDLC-Studio v4
           </button>
           <Suspense fallback={<div role="status">加载工作台…</div>}>
-            <LegacyForgeOpsApp />
+            <LegacyHarnesslessApp />
           </Suspense>
         </div>
       )}

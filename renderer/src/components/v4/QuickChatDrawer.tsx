@@ -34,7 +34,7 @@ interface QuickChatExchange {
   readonly reply: QuickChatAnswer;
 }
 
-const DRAFTS_KEY = 'forgeops.quick-chat-drafts.v1';
+const DRAFTS_KEY = 'harnessless.quick-chat-drafts.v1';
 
 function readDrafts(): Record<string, QuickChatDraft> {
   try {

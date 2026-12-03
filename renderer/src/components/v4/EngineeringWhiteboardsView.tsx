@@ -414,91 +414,94 @@ export function EngineeringWhiteboardsView({
       data-testid="engineering-whiteboards-view"
     >
       <header className="suite-header wb-header">
-        <div className="wb-heading">
+        <div className="wb-heading ws-page-title-group">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="ws-back-icon-btn"
+            title={
+              activeBoard
+                ? t(language, '返回白板库', 'Back to Whiteboards')
+                : t(language, '返回主对话', 'Back to Master Agent')
+            }
             onClick={activeBoard ? () => setActiveBoardId(null) : onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            {activeBoard
-              ? t(language, '白板库', 'Whiteboards')
-              : t(language, '主对话', 'Agents')}
+            <CdsIcon name={activeBoard ? 'ArrowLeft' : 'Edit'} size="small" />
           </button>
           <h1 title={activeBoard?.title}>
-            {activeBoard?.title ??
-              t(language, '工程白板库', 'Engineering Whiteboards')}
+            {activeBoard?.title ?? t(language, '工程白板', 'Whiteboards')}
           </h1>
-          <QuickChatToolbarSlot className="wb-quick-ask-slot" />
         </div>
-        {activeBoard && (
-          <div className="wb-heading-actions">
-            {saves.status(activeBoard.id) === 'saving' && (
-              <span className="wb-save-status" role="status">
-                {t(language, '正在保存…', 'Saving…')}
-              </span>
-            )}
-            {saves.status(activeBoard.id) === 'error' && (
-              <button
-                type="button"
-                className="cds-btn is-sm"
-                onClick={() => void saves.flush(activeBoard.id)}
-              >
-                {t(language, '保存失败 · 重试', 'Save failed · Retry')}
-              </button>
-            )}
-            {saves.status(activeBoard.id) === 'conflict' && (
-              <div className="wb-heading-actions" role="alert">
-                <span className="wb-save-status">
-                  {t(
-                    language,
-                    '同一内容已在别处更新，草稿仍保留。',
-                    'This content changed elsewhere. Your draft is kept.',
-                  )}
+        <div className="wb-heading-actions">
+          <QuickChatToolbarSlot className="wb-quick-ask-slot" />
+          {activeBoard && (
+            <>
+              {saves.status(activeBoard.id) === 'saving' && (
+                <span className="wb-save-status" role="status">
+                  {t(language, '正在保存…', 'Saving…')}
                 </span>
+              )}
+              {saves.status(activeBoard.id) === 'error' && (
                 <button
                   type="button"
                   className="cds-btn is-sm"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        t(
-                          language,
-                          '放弃本地草稿并载入已保存内容？',
-                          'Discard this draft and load the saved board?',
-                        ),
-                      )
-                    ) {
-                      saves.discardConflictedDraft(activeBoard.id);
-                    }
-                  }}
+                  onClick={() => void saves.flush(activeBoard.id)}
                 >
-                  {t(language, '载入已保存版本', 'Load saved board')}
+                  {t(language, '保存失败 · 重试', 'Save failed · Retry')}
                 </button>
+              )}
+              {saves.status(activeBoard.id) === 'conflict' && (
+                <div className="wb-heading-actions" role="alert">
+                  <span className="wb-save-status">
+                    {t(
+                      language,
+                      '同一内容已在别处更新，草稿仍保留。',
+                      'This content changed elsewhere. Your draft is kept.',
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    className="cds-btn is-sm"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          t(
+                            language,
+                            '放弃本地草稿并载入已保存内容？',
+                            'Discard this draft and load the saved board?',
+                          ),
+                        )
+                      ) {
+                        saves.discardConflictedDraft(activeBoard.id);
+                      }
+                    }}
+                  >
+                    {t(language, '载入已保存版本', 'Load saved board')}
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                className="cds-btn is-sm"
+                data-testid="board-view-toggle"
+                onClick={() => setNative(!native)}
+              >
+                {native
+                  ? t(language, '查看关联事项', 'Linked records')
+                  : t(language, '打开手绘画布', 'Open drawing')}
+              </button>
+              <div className="wb-collaborators">
+                {activeBoard.collaborators.map((brand, index) => (
+                  <AgentBrandIcon
+                    key={`${brand}-${index}`}
+                    kernelId={normalizeVendorBrand(brand)}
+                    theme={theme}
+                    size={19}
+                  />
+                ))}
               </div>
-            )}
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              data-testid="board-view-toggle"
-              onClick={() => setNative(!native)}
-            >
-              {native
-                ? t(language, '查看关联事项', 'Linked records')
-                : t(language, '打开手绘画布', 'Open drawing')}
-            </button>
-            <div className="wb-collaborators">
-              {activeBoard.collaborators.map((brand, index) => (
-                <AgentBrandIcon
-                  key={`${brand}-${index}`}
-                  kernelId={normalizeVendorBrand(brand)}
-                  theme={theme}
-                  size={19}
-                />
-              ))}
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </div>
       </header>
 
       {error && (
@@ -674,13 +677,43 @@ export function EngineeringWhiteboardsView({
                                 )}
                           </span>
                         )}
-                        <span>
-                          {t(language, ...TEMPLATE_NAMES[board.template])} ·{' '}
-                          {t(
-                            language,
-                            `${board.elements.length + board.embeddedEntities.length} 项`,
-                            `${board.elements.length + board.embeddedEntities.length} items`,
-                          )}
+                        <span className="wb-board-foot-row">
+                          <span className="wb-board-foot-meta">
+                            <span
+                              className="ws-entity-swatch"
+                              aria-hidden="true"
+                            />
+                            <span>
+                              {t(
+                                language,
+                                ...(TEMPLATE_NAMES[board.template] ??
+                                  TEMPLATE_NAMES.blank),
+                              )}{' '}
+                              ·{' '}
+                              {t(
+                                language,
+                                `${board.elements.length + board.embeddedEntities.length} 项`,
+                                `${board.elements.length + board.embeddedEntities.length} items`,
+                              )}
+                            </span>
+                          </span>
+                          <span className="wb-board-foot-agents">
+                            {(board.collaborators.length > 0
+                              ? board.collaborators.slice(0, 2)
+                              : (['codex'] as const)
+                            ).map((brand, idx) => (
+                              <span
+                                key={`${brand}-${idx}`}
+                                className="ws-agent-circle-avatar is-xs"
+                              >
+                                <AgentBrandIcon
+                                  kernelId={normalizeVendorBrand(brand)}
+                                  theme={theme}
+                                  size={12}
+                                />
+                              </span>
+                            ))}
+                          </span>
                         </span>
                       </span>
                     </button>

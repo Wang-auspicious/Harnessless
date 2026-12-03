@@ -76,8 +76,8 @@ export function InfraCenterView(props: {
         ),
         detail: tr(
           lang,
-          '完成 Selfcheck -> JQA -> SQA 全链路执行与 refs/forgeops-backup 保护式 Git Worktree 物理回滚验证。',
-          'Verified full Selfcheck -> JQA -> SQA audit chain with refs/forgeops-backup protected Git worktree rollback.',
+          '完成 Selfcheck -> JQA -> SQA 全链路执行与 refs/harnessless-backup 保护式 Git Worktree 物理回滚验证。',
+          'Verified full Selfcheck -> JQA -> SQA audit chain with refs/harnessless-backup protected Git worktree rollback.',
         ),
       },
       {
@@ -237,7 +237,7 @@ export function InfraCenterView(props: {
                 >
                   {activeChange
                     ? `${activeChange.code}-TWIN-GRAPH-TQLA-E2E`
-                    : 'FORGEOPS-CONTROL-PLANE-V2'}
+                    : 'HARNESSLESS-CONTROL-PLANE-V2'}
                 </div>
               </div>
 

@@ -35,9 +35,10 @@ function StepLeadingIcon({
   filledCheck,
 }: {
   readonly kind?: SlackTraceStep['kind'];
-  readonly status?: 'running' | 'done';
+  readonly status?: SlackTraceStep['status'];
   readonly filledCheck?: boolean;
 }): ReactElement {
+  if (status === 'failed') return <span aria-label="Failed">×</span>;
   if (status === 'running') {
     return (
       <svg

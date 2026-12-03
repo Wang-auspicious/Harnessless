@@ -116,7 +116,7 @@ export const CHANGELOG_DOCS: readonly ChangelogEntryDoc[] = [
       'Codebase Probe（先探代码，再聊方案）：创建 Mission 与 HAMA 立项前自动只读扫描多仓源码、识别调用扇入、近期 Git 热修/Revert 与测试命令，客观给出「快速直通 / 标准核对 / 严格评审」分流依据与现实质疑。',
       '确定性失败护栏与防空转熔断：自动区分环境依赖故障（infra_env）、改测试作弊拦截（test_tampering）、规格缺口与逻辑 Bug；检测同类错误死循环及 A->B->A 振荡并提前暂停交由人类接管。',
       'Task 级断点与 IDE 逃生舱：支持双生图工作台一键在 VS Code / 文件管理器打开物理 Worktree，人工修复后直接「交回工厂验证并续跑」，并支持按任务 DAG 顺序折叠检视 Causal Diff。',
-      'Git 热修复同步与长期记忆对账：自动扫描非 ForgeOps 外部手工提交与 Revert，将受影响规则标为 contested + staleSuspect，避免 AI 覆写人类热修复。',
+      'Git 热修复同步与长期记忆对账：自动扫描非 harnessless 外部手工提交与 Revert，将受影响规则标为 contested + staleSuspect，避免 AI 覆写人类热修复。',
     ],
     highlightsEn: [
       'Codebase Probe workbench grounded in target repositories: importer fan-in, Git hotspots/reverts, verify command detection, and blast-radius triage before locking proposals.',
@@ -171,12 +171,12 @@ export const CHANGELOG_DOCS: readonly ChangelogEntryDoc[] = [
       'Multi-Repo Federation Hub · DDD Ubiquitous Language · 8h Continuity & Git Rescue Rollback',
     highlightsZh: [
       '落地 node:sqlite WAL 单写者原子存储 + FTS5 全文证据检索 + 双时态语义记忆（valid_from / valid_until）。',
-      '实现多仓 git worktree 物理隔离沙箱，回滚前自动锚定 refs/forgeops-backup 救援引用，确保历史代码零丢失。',
+      '实现多仓 git worktree 物理隔离沙箱，回滚前自动锚定 refs/harnessless-backup 救援引用，确保历史代码零丢失。',
       '打通 ACP JSON-RPC 2.0（Kimi / Hermes / OpenCode ACP）、CLI 流协议（Codex / Claude Code / Pi / WorkBuddy）与原生 API 三大接入标准，配合单次鉴权 forge_station MCP 服务。',
     ],
     highlightsEn: [
       'Built node:sqlite WAL single-writer store with FTS5 full-text evidence search and bi-temporal semantic memory.',
-      'Implemented symlink-confined multi-repo git worktree sandbox with refs/forgeops-backup rescue refs before rollback.',
+      'Implemented symlink-confined multi-repo git worktree sandbox with refs/harnessless-backup rescue refs before rollback.',
       'Delivered acp-stdio, cli-stream, and native-api multi-agent hub with per-attempt Bearer-authenticated forge_station MCP.',
     ],
   },
@@ -202,9 +202,9 @@ export const SDD_SPEC_DOCS: readonly SddSpecSectionDoc[] = [
     headingZh: 'SDD §1 — 面向 ToB 复杂软件工程的六大核心公理',
     headingEn: 'SDD §1 — Six Core Engineering Axioms for ToB Software Delivery',
     summaryZh:
-      'ForgeOps 摒弃玩具级静态提示词连线，围绕跨仓库契约治理、术语零漂移、执行与认证分权以及人类注意力守恒构建工业级工程闭环。',
+      'harnessless 摒弃玩具级静态提示词连线，围绕跨仓库契约治理、术语零漂移、执行与认证分权以及人类注意力守恒构建工业级工程闭环。',
     summaryEn:
-      'ForgeOps replaces brittle static prompt chains with multi-repo governance, Ubiquitous Language enforcement, strict separation of execution vs. certification, and human attention conservation.',
+      'harnessless replaces brittle static prompt chains with multi-repo governance, Ubiquitous Language enforcement, strict separation of execution vs. certification, and human attention conservation.',
     bulletsZh: [
       '1. 人类注意力守恒：健康自治过程零噪音；仅在交付就绪、触碰权限红线或架构分叉时向人类提出单一结构化决策问题（推荐项置顶）。',
       '2. DDD 领域通用语言先行：限界上下文标准术语与禁用同义词黑名单贯穿需求拷问、切片契约、代码门禁与重构。',
@@ -237,14 +237,14 @@ export const SDD_SPEC_DOCS: readonly SddSpecSectionDoc[] = [
       'G1 -> G2 -> G3 全闭环：需求压力测试冻结 SPEC（G1）-> 编译阶段容器与任务嵌套双生图（G2）-> 硬门禁 + JQA 初审 + SQA 终审签发交付（G3）。',
       'Fail-Closed 独立评估：JQA 与 SQA 运行于只读沙箱会话（物理禁止写文件），审计 JSON 解析失败一律按未通过拦截。',
       '精确可达集重置：回退仅重置 Descendants(Checkpoint) ∩ AncestorsClosed(FailNode)，绝不误伤无关并行分支成果。',
-      '零丢码物理 Git 恢复：每次 git reset --hard 回滚至检查点前，自动写入 refs/forgeops-backup/<change>/<ts>-<sha> 救援引用并生成《失败取证卡》。',
+      '零丢码物理 Git 恢复：每次 git reset --hard 回滚至检查点前，自动写入 refs/harnessless-backup/<change>/<ts>-<sha> 救援引用并生成《失败取证卡》。',
       '运行时 GhostNode 计划修订：发现底层代码前置依赖时动态无环插入虚线 GhostNode，告别推倒重来。',
     ],
     bulletsEn: [
       'G1 -> G2 -> G3 Closure: Freeze spec via multi-perspective grill -> compile nested PhaseContainer DAG -> certify via Gates + JQA + SQA.',
       'Fail-Closed Read-Only Evaluators: JQA and SQA run with write tools physically disabled; malformed JSON verdicts fail closed.',
       'Exact Graph Rewind Set: Resets strictly Descendants(Checkpoint) ∩ AncestorsClosed(FailNode) without collateral branch damage.',
-      'Zero-Data-Loss Git Checkpoints: Anchors refs/forgeops-backup rescue refs prior to every physical worktree reset.',
+      'Zero-Data-Loss Git Checkpoints: Anchors refs/harnessless-backup rescue refs prior to every physical worktree reset.',
       'Acyclic GhostNode Splicing: Dynamically injects runtime prerequisite tasks without restarting the Change.',
     ],
   },
@@ -287,8 +287,8 @@ export const FAQ_DOCS: readonly FaqItemDoc[] = [
   {
     qZh: '1. 为什么在界面上按住鼠标左键拖动不会出现网页那种蓝色全选高亮？',
     qEn: '1. Why does dragging the mouse no longer highlight UI chrome in blue like a web page?',
-    aZh: 'ForgeOps 桌面壳层采用与桌面微信、Linear、Zed 一致的 DirectUI 交互准则：所有导航、按钮、卡片、徽章与双生图节点默认锁定 user-select: none 并禁用浏览器拖拽残影；仅在代码 Diff、终端日志、本地仓库路径与提示词正文区域开放精确文本选择，并配套一键复制按钮。',
-    aEn: 'ForgeOps enforces native DirectUI interaction hygiene (matching Desktop WeChat, Linear, and Zed): all chrome, controls, cards, and graph nodes lock user-select: none, while code diffs, logs, file paths, and prompts enable crisp text selection and 1-click copy.',
+    aZh: 'harnessless 桌面壳层采用与桌面微信、Linear、Zed 一致的 DirectUI 交互准则：所有导航、按钮、卡片、徽章与双生图节点默认锁定 user-select: none 并禁用浏览器拖拽残影；仅在代码 Diff、终端日志、本地仓库路径与提示词正文区域开放精确文本选择，并配套一键复制按钮。',
+    aEn: 'harnessless enforces native DirectUI interaction hygiene (matching Desktop WeChat, Linear, and Zed): all chrome, controls, cards, and graph nodes lock user-select: none, while code diffs, logs, file paths, and prompts enable crisp text selection and 1-click copy.',
   },
   {
     qZh: '2. TQLA 双级质量门禁（JQA + SQA）是如何防止大模型“自吹自擂式完成”的？',
@@ -299,8 +299,8 @@ export const FAQ_DOCS: readonly FaqItemDoc[] = [
   {
     qZh: '3. 点击底部 Checkpoints 回滚代码会导致之前写了一半的代码永久丢失吗？',
     qEn: '3. Will clicking a Checkpoint pill to rollback permanently lose uncommitted or experimental code?',
-    aZh: '绝不会。GitWorktreeManager 在执行任何物理回退前，都会强制把当前工作树快照保存到受保护的 Git 引用 refs/forgeops-backup/<changeId>/<timestamp>-<sha> 中，并写入不可篡改的演进审计账本，随时可追溯恢复。',
-    aEn: 'Never. Before any physical reset, GitWorktreeManager anchors the current worktree state under refs/forgeops-backup/<changeId>/<timestamp>-<sha> and logs the rescue reference in the immutable Audit Ledger.',
+    aZh: '绝不会。GitWorktreeManager 在执行任何物理回退前，都会强制把当前工作树快照保存到受保护的 Git 引用 refs/harnessless-backup/<changeId>/<timestamp>-<sha> 中，并写入不可篡改的演进审计账本，随时可追溯恢复。',
+    aEn: 'Never. Before any physical reset, GitWorktreeManager anchors the current worktree state under refs/harnessless-backup/<changeId>/<timestamp>-<sha> and logs the rescue reference in the immutable Audit Ledger.',
   },
   {
     qZh: '4. 如何接入本地已安装的 Claude Code、Codex、Kimi CLI 或商业 API Key？',

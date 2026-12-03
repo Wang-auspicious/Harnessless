@@ -1095,7 +1095,7 @@ export function WorkstationView(props: {
             <span style={{color: '#3b82f6', display: 'flex'}}>
               <GridIcon size={15} />
             </span>
-            {tr(lang, 'ForgeOps 工作台', 'ForgeOps Workstation')}
+            {tr(lang, 'harnessless 工作台', 'harnessless Workstation')}
           </span>
 
           <select
@@ -2578,7 +2578,7 @@ export function WorkstationView(props: {
                         className="tg-cp-pill"
                         title={tr(
                           lang,
-                          `物理回滚工作树至 ${cp.gitCommitSha.slice(0, 8)}（自动创建 refs/forgeops-backup 救援引用）`,
+                          `物理回滚工作树至 ${cp.gitCommitSha.slice(0, 8)}（自动创建 refs/harnessless-backup 救援引用）`,
                           `Rollback worktree to ${cp.gitCommitSha.slice(0, 8)} (saves rescue ref)`,
                         )}
                         onClick={() => {

@@ -1,38 +1,23 @@
-import {
-  createContext,
-  useContext,
-  type ReactNode,
-  type RefCallback,
-} from 'react';
-
-const ToolbarHost = createContext<RefCallback<HTMLSpanElement> | null>(null);
+import type {ReactNode, RefCallback} from 'react';
 
 export function WorkspaceMain({
   children,
-  setQuickChatHost,
+  className = 'mpw-center-col',
 }: {
   readonly children: ReactNode;
-  readonly setQuickChatHost: RefCallback<HTMLSpanElement>;
+  readonly className?: string;
+  readonly setQuickChatHost?: RefCallback<HTMLSpanElement>;
+  readonly onOpenQuickChat?: () => void;
 }) {
-  return (
-    <main className="mpw-center-col">
-      <ToolbarHost.Provider value={setQuickChatHost}>
-        {children}
-      </ToolbarHost.Provider>
-    </main>
-  );
+  return <main className={className}>{children}</main>;
 }
 
-export function QuickChatToolbarSlot({
-  className = '',
-}: {
+/**
+ * Quick-chat toolbar button removed per workspace streamlining specification.
+ * Kept as a zero-DOM no-op export so existing page imports remain clean.
+ */
+export function QuickChatToolbarSlot(_props: {
   readonly className?: string;
-}) {
-  const attach = useContext(ToolbarHost);
-  return attach ? (
-    <span
-      ref={attach}
-      className={`suite-quick-chat-slot ${className}`.trim()}
-    />
-  ) : null;
+}): null {
+  return null;
 }

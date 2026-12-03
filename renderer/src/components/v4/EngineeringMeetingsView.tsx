@@ -115,9 +115,7 @@ export function EngineeringMeetingsView({
     return () => onQuickChatRecordChange?.(null);
   }, [onQuickChatRecordChange, quickChatMeeting]);
   const [draft, setDraft] = useState('');
-  const [speakerName, setSpeakerName] = useState(
-    () => window.localStorage.getItem('forgeops.meeting.speaker') ?? '',
-  );
+  const [drawerMeetingId, setDrawerMeetingId] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -181,9 +179,14 @@ export function EngineeringMeetingsView({
   const handleSelectMeeting = (id: string): void => {
     setError(null);
     setDraft('');
+    setDrawerMeetingId(null);
     onSelectMeeting(id);
     setViewMode('room');
   };
+
+  const drawerMeeting = drawerMeetingId
+    ? (meetings.find(m => m.id === drawerMeetingId) ?? null)
+    : null;
 
   const handleCreateMeeting = async (): Promise<void> => {
     const clean = newTitle.trim();
@@ -255,7 +258,7 @@ export function EngineeringMeetingsView({
     try {
       const posted = await postMeetingTurn(detail.meeting.id, {
         content: text,
-        speakerName: speakerName.trim() || t(language, '工程师', 'Engineer'),
+        speakerName: t(language, '研发负责人', 'Engineering Lead'),
         kind,
         mentionedAgents: mention ? [mention] : [],
       });
@@ -385,22 +388,16 @@ export function EngineeringMeetingsView({
     >
       {/* Header */}
       <header className="suite-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+        <div className="ws-page-title-group">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="ws-back-icon-btn"
+            title={t(language, '返回主对话', 'Back to Master Agent')}
             onClick={onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
+            <CdsIcon name="Users" size="small" />
           </button>
-          <strong style={{fontSize: 15}}>
-            {t(
-              language,
-              '多 Agent 工程会议室',
-              'Multi-Agent Engineering Meetings',
-            )}
-          </strong>
+          <h1>{t(language, '多 Agent 会议', 'Meetings')}</h1>
         </div>
 
         <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
@@ -659,60 +656,224 @@ export function EngineeringMeetingsView({
                   data-today={date.toDateString() === new Date().toDateString()}
                 >
                   <span className="meeting-calendar-date">
-                    {new Intl.DateTimeFormat(language, {
-                      weekday: 'short',
-                      day: 'numeric',
-                    }).format(date)}
+                    <span className="ws-cal-weekday">
+                      {new Intl.DateTimeFormat(language, {
+                        weekday: 'short',
+                      }).format(date)}
+                    </span>
+                    <span className="ws-cal-day-num">{date.getDate()}</span>
                   </span>
                   {items.length ? (
                     <div className="meeting-calendar-day-events">
-                      {items.map(meeting => (
-                        <button
-                          key={meeting.id}
-                          type="button"
-                          className="meeting-calendar-event"
-                          data-status={meeting.status}
-                          onClick={() => handleSelectMeeting(meeting.id)}
-                        >
-                          <strong>{meeting.title}</strong>
-                          <span>
-                            {timeLabel.format(new Date(meeting.scheduledStart))}{' '}
-                            – {timeLabel.format(new Date(meeting.scheduledEnd))}
-                          </span>
-                        </button>
-                      ))}
+                      {items.map((meeting, idx) => {
+                        const leadBrand = normalizeVendorBrand(
+                          meeting.participants[0]?.vendorBrand ?? 'codex',
+                        );
+                        return (
+                          <button
+                            key={meeting.id}
+                            type="button"
+                            className={`meeting-calendar-event is-tone-${idx % 3}`}
+                            data-status={meeting.status}
+                            onClick={() => setDrawerMeetingId(meeting.id)}
+                          >
+                            <span className="ws-cal-event-head">
+                              <strong>{meeting.title}</strong>
+                              <span className="ws-agent-circle-avatar is-xs">
+                                <AgentBrandIcon
+                                  kernelId={leadBrand}
+                                  theme={theme}
+                                  size={12}
+                                />
+                              </span>
+                            </span>
+                            <span>
+                              {timeLabel.format(
+                                new Date(meeting.scheduledStart),
+                              )}{' '}
+                              –{' '}
+                              {timeLabel.format(new Date(meeting.scheduledEnd))}
+                            </span>
+                            {meeting.repoLabel ? (
+                              <span className="ws-cal-event-repo">
+                                <span
+                                  className="ws-entity-swatch"
+                                  aria-hidden="true"
+                                />
+                                <span>{meeting.repoLabel}</span>
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </section>
               ))}
             </div>
             <aside className="meeting-calendar-upcoming">
-              <strong>{t(language, '即将开始', 'Upcoming')}</strong>
+              <strong>{t(language, '即将开始', 'Up next')}</strong>
               {upcoming.length ? (
-                upcoming.map(meeting => (
-                  <button
-                    key={meeting.id}
-                    type="button"
-                    className="meeting-calendar-event"
-                    data-status={meeting.status}
-                    onClick={() => handleSelectMeeting(meeting.id)}
-                  >
-                    <strong>{meeting.title}</strong>
-                    <span>
-                      {dateLabel.format(new Date(meeting.scheduledStart))} ·{' '}
-                      {timeLabel.format(new Date(meeting.scheduledStart))}
-                    </span>
-                    {meeting.repoLabel ? (
-                      <span>{meeting.repoLabel}</span>
-                    ) : null}
-                  </button>
-                ))
+                upcoming.map((meeting, idx) => {
+                  const leadBrand = normalizeVendorBrand(
+                    meeting.participants[0]?.vendorBrand ?? 'codex',
+                  );
+                  return (
+                    <button
+                      key={meeting.id}
+                      type="button"
+                      className={`meeting-calendar-event is-upcoming is-tone-${idx % 3}`}
+                      data-status={meeting.status}
+                      onClick={() => setDrawerMeetingId(meeting.id)}
+                    >
+                      <strong>{meeting.title}</strong>
+                      <span>
+                        {dateLabel.format(new Date(meeting.scheduledStart))} ·{' '}
+                        {timeLabel.format(new Date(meeting.scheduledStart))}
+                      </span>
+                      <span className="ws-cal-upcoming-foot">
+                        <span className="ws-cal-event-repo">
+                          <span
+                            className="ws-entity-swatch"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {meeting.repoLabel ||
+                              t(language, '多 Agent 会议', 'Agent Sync')}
+                          </span>
+                        </span>
+                        <span className="ws-agent-circle-avatar is-xs">
+                          <AgentBrandIcon
+                            kernelId={leadBrand}
+                            theme={theme}
+                            size={12}
+                          />
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
               ) : (
                 <span>
                   {t(language, '暂无待开始的会议', 'No upcoming meetings')}
                 </span>
               )}
             </aside>
+            {drawerMeeting ? (
+              <aside
+                className="ws-meeting-drawer"
+                data-testid="meeting-detail-drawer"
+                aria-label={t(language, '会议详情', 'Meeting details')}
+              >
+                <div className="ws-meeting-drawer-head">
+                  <span className="ws-meeting-drawer-head-title">
+                    <CdsIcon name="Users" size="xs" />
+                    <span>{t(language, '会议详情', 'Meeting')}</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="ws-back-icon-btn"
+                    aria-label={t(language, '关闭', 'Close')}
+                    onClick={() => setDrawerMeetingId(null)}
+                  >
+                    <CdsIcon name="X" size="xs" />
+                  </button>
+                </div>
+                <div className="ws-meeting-drawer-body">
+                  <div className="ws-meeting-drawer-title-row">
+                    <span className="ws-meeting-dot" aria-hidden="true" />
+                    <strong>{drawerMeeting.title}</strong>
+                  </div>
+                  <div className="ws-meeting-drawer-time">
+                    {dateLabel.format(new Date(drawerMeeting.scheduledStart))} ·{' '}
+                    {timeLabel.format(new Date(drawerMeeting.scheduledStart))} –{' '}
+                    {timeLabel.format(new Date(drawerMeeting.scheduledEnd))}
+                  </div>
+                  <div className="ws-meeting-join-card">
+                    <div className="ws-meeting-join-info">
+                      <strong>
+                        {t(language, '多 Agent 实时会议室', 'Multi-Agent Room')}
+                      </strong>
+                      <span>
+                        {drawerMeeting.repoLabel ||
+                          t(
+                            language,
+                            '实时讨论与自动纪要',
+                            'Live agent discussion',
+                          )}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ws-meeting-join-btn"
+                      onClick={() => handleSelectMeeting(drawerMeeting.id)}
+                    >
+                      {t(language, '进入会议', 'Join')}
+                    </button>
+                  </div>
+
+                  {drawerMeeting.repoLabel ? (
+                    <div className="ws-meeting-drawer-section">
+                      <span className="ws-meeting-drawer-label">
+                        {t(language, '关联工程', 'Project')}
+                      </span>
+                      <div className="ws-meeting-drawer-project">
+                        <span className="ws-entity-swatch" aria-hidden="true" />
+                        <span>{drawerMeeting.repoLabel}</span>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="ws-meeting-drawer-section">
+                    <span className="ws-meeting-drawer-label">
+                      {t(
+                        language,
+                        `${drawerMeeting.participants.length} 位参会 Agent`,
+                        `${drawerMeeting.participants.length} agents`,
+                      )}
+                    </span>
+                    <div className="ws-meeting-drawer-people">
+                      {drawerMeeting.participants.map(p => (
+                        <div key={p.id} className="ws-meeting-person-row">
+                          <span className="ws-agent-circle-avatar">
+                            <AgentBrandIcon
+                              kernelId={normalizeVendorBrand(p.vendorBrand)}
+                              theme={theme}
+                              size={16}
+                            />
+                          </span>
+                          <div className="ws-meeting-person-copy">
+                            <strong>{p.displayName}</strong>
+                            <span>{p.role}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="ws-meeting-drawer-section">
+                    <span className="ws-meeting-drawer-label">
+                      {t(language, '议程', 'Agenda')}
+                    </span>
+                    {drawerMeeting.agenda.length > 0 ? (
+                      <ul className="ws-meeting-drawer-agenda">
+                        {drawerMeeting.agenda.map(ag => (
+                          <li key={ag.id}>{ag.title}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="ws-meeting-drawer-muted">
+                        {t(
+                          language,
+                          '进入会议室后由多 Agent 动态推进提案与评审议程。',
+                          'Agenda progresses dynamically during live multi-agent discussion.',
+                        )}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </aside>
+            ) : null}
           </div>
         </div>
       ) : (
@@ -1069,68 +1230,12 @@ export function EngineeringMeetingsView({
                   ))}
                 </div>
 
-                {/* Human Interjection Composer */}
+                {/* Clean single-box discussion input (zero inline form clutter) */}
                 {detail.meeting.status !== 'ended' ? (
-                  <div
-                    style={{
-                      padding: '12px 18px',
-                      borderTop: '1px solid var(--cds-hairline)',
-                      background: 'var(--cds-surface-0)',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 8,
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        gap: 6,
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                      }}
-                    >
-                      <input
-                        type="text"
-                        className="suite-input"
-                        aria-label={t(language, '发言人姓名', 'Speaker name')}
-                        placeholder={t(language, '发言人姓名', 'Speaker name')}
-                        value={speakerName}
-                        onChange={e => {
-                          setSpeakerName(e.target.value);
-                          window.localStorage.setItem(
-                            'forgeops.meeting.speaker',
-                            e.target.value,
-                          );
-                        }}
-                      />
-                      <span
-                        style={{fontSize: 11, color: 'var(--cds-ink-muted)'}}
-                      >
-                        {t(language, '点名发言：', 'Mention model:')}
-                      </span>
-                      {detail.meeting.participants.map(p => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="suite-pill"
-                          style={{cursor: 'pointer'}}
-                          onClick={() =>
-                            setDraft(d => `${d ? `${d} ` : ''}@${p.id} `)
-                          }
-                        >
-                          <AgentBrandIcon
-                            kernelId={normalizeVendorBrand(p.vendorBrand)}
-                            theme={theme}
-                            size={12}
-                          />
-                          <span>{p.displayName}</span>
-                        </button>
-                      ))}
-                    </div>
-                    <div style={{display: 'flex', gap: 8}}>
-                      <input
-                        type="text"
-                        className="suite-input"
+                  <div className="ws-msg-composer-wrap">
+                    <div className="ws-msg-composer-box">
+                      <textarea
+                        rows={2}
                         data-testid="meeting-composer-input"
                         value={draft}
                         onChange={e => setDraft(e.target.value)}
@@ -1147,27 +1252,37 @@ export function EngineeringMeetingsView({
                         }}
                         placeholder={t(
                           language,
-                          '插话提问或 @anthropic / @codex / @deepseek 点名评审…',
-                          'Interject or mention @anthropic / @codex / @deepseek…',
+                          '补充观点或输入 @ 提及参会 Agent…',
+                          'Add a note or @mention a participating agent…',
                         )}
-                        style={{flex: 1, height: 36}}
                       />
-                      <button
-                        type="button"
-                        className="cds-btn is-primary"
-                        disabled={sending || !draft.trim()}
-                        onClick={() => void handleSendHumanTurn()}
-                      >
-                        {t(language, '发言', 'Speak')}
-                      </button>
-                      <button
-                        type="button"
-                        className="cds-btn"
-                        disabled={sending || !draft.trim()}
-                        onClick={() => void handleSendHumanTurn('decision')}
-                      >
-                        {t(language, '记录决定', 'Record decision')}
-                      </button>
+                      <div className="ws-msg-composer-bar">
+                        <div className="ws-msg-composer-tools">
+                          <button
+                            type="button"
+                            className="ws-msg-tool-btn"
+                            disabled={roundRunning}
+                            onClick={() => void handleRunRound()}
+                          >
+                            <span>
+                              {t(
+                                language,
+                                '推进下一轮讨论',
+                                'Advance discussion',
+                              )}
+                            </span>
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          className="ws-msg-send-btn"
+                          disabled={sending || !draft.trim()}
+                          onClick={() => void handleSendHumanTurn()}
+                          aria-label={t(language, '发送', 'Send')}
+                        >
+                          ↑
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ) : null}

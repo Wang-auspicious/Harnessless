@@ -77,8 +77,8 @@ export function LibraryViews({
   const [folderPath, setFolderPath] = useState('');
 
   const pickNative = async (): Promise<void> => {
-    if (window.forgeops?.pickDirectory) {
-      const picked = await window.forgeops.pickDirectory();
+    if (window.harnessless?.pickDirectory) {
+      const picked = await window.harnessless.pickDirectory();
       if (picked) {
         await onOnboardFolder(picked);
         onBackToChat('doc');

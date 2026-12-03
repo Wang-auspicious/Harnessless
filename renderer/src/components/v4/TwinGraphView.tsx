@@ -407,28 +407,56 @@ export function TwinGraphView({
             data-testid="twin-node-inspector"
           >
             <div className="twg-phase-index">
-              <h2>{t(language, '阶段进度', 'Phase progress')}</h2>
-              <div>
-                {phases.map(phase => {
+              <h2>
+                {t(language, '阶段与任务分解树', 'Phases & Task Decomposition')}
+              </h2>
+              <div className="twg-tree-list">
+                {phases.map((phase, pIdx) => {
                   const tasks = graph.nodes.filter(
                     n => n.parentPhaseId === phase.id && n.status !== 'ghost',
                   );
                   const done = tasks.filter(n => n.status === 'passed').length;
+                  const pct =
+                    tasks.length > 0
+                      ? Math.round((done / tasks.length) * 100)
+                      : 0;
+                  const isCurrentPhase = selectedPhase?.id === phase.id;
                   return (
-                    <button
-                      type="button"
+                    <div
                       key={phase.id}
-                      className={
-                        selectedPhase?.id === phase.id ? 'is-current' : ''
-                      }
-                      onClick={() => goTo(phase.id)}
+                      className={`twg-tree-phase ${isCurrentPhase ? 'is-current' : ''}`}
                     >
-                      <span className="twg-index-code">{phase.code}</span>
-                      <span className="twg-index-title">{phase.title}</span>
-                      <span className="twg-index-count">
-                        {done}/{tasks.length}
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        className={isCurrentPhase ? 'is-current' : ''}
+                        onClick={() => goTo(phase.id)}
+                      >
+                        <span className="twg-index-code">{phase.code}</span>
+                        <span className="twg-index-title">{phase.title}</span>
+                        <span className="twg-index-count">
+                          {done}/{tasks.length}
+                        </span>
+                      </button>
+                      <div className="twg-tree-bar">
+                        <div style={{width: `${pct}%`}} />
+                      </div>
+                      {tasks.length > 0 ? (
+                        <div className="twg-tree-children">
+                          {tasks.map((task, tIdx) => (
+                            <button
+                              key={task.id}
+                              type="button"
+                              className={`twg-tree-task is-${task.status} ${effectiveSelectedId === task.id ? 'is-selected' : ''}`}
+                              onClick={() => goTo(task.id)}
+                            >
+                              <i className="twg-tree-dot" />
+                              <code>{`P${pIdx + 1}-${String(tIdx + 1).padStart(2, '0')}`}</code>
+                              <span>{task.title}</span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
                   );
                 })}
               </div>

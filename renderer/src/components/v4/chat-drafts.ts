@@ -1,3 +1,4 @@
+import type {ChatReasoningEffort, ConversationRunOptions} from '../../../../src/shared/v4-types.ts';
 import type {PostAttachment} from '../../api/v4-types.ts';
 
 /** The destination and normalized payload are bound on the first send attempt. */
@@ -5,6 +6,8 @@ export interface ChannelSendIntent {
   readonly id: string;
   destination?: {readonly sessionId: string; readonly channelId?: string};
   payload?: {
+    readonly thinkingLevel?: ChatReasoningEffort;
+    readonly composerRun?: ConversationRunOptions;
     readonly content: string;
     readonly attachments?: readonly PostAttachment[];
   };
@@ -132,7 +135,12 @@ function readIntent(
         : undefined,
     payload:
       payload && typeof payload.content === 'string'
-        ? {content: payload.content, attachments}
+        ? {
+            content: payload.content,
+            attachments,
+            ...(payload.thinkingLevel ? {thinkingLevel: payload.thinkingLevel as ChatReasoningEffort} : {}),
+            ...(record(payload.composerRun) ? {composerRun: record(payload.composerRun) as ConversationRunOptions} : {}),
+          }
         : undefined,
   };
 }

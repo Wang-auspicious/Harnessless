@@ -1,33 +1,35 @@
-import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactElement,
 } from 'react';
+import {getEffectiveTaskPaths} from '../../../../src/engines/task-conflict-detector.ts';
+import type {UnifiedThreadProjection} from '../../../../src/shared/v4-types.ts';
 import type {
   EngineeringTaskPriority,
   EngineeringTaskProject,
   EngineeringTaskRecord,
   EngineeringTaskStatus,
 } from '../../../../src/shared/workspace-suite-types.ts';
-import {taskReceiptVendor} from '../../../../src/shared/workspace-suite-types.ts';
-import {useInlineCreateForm} from './use-inline-create-form.ts';
 import {
   createTask,
   deleteTask,
   dispatchTask,
-  fetchTaskArtifact,
   fetchTasks,
   updateTask,
-  saveTaskContext,
 } from '../../api/workspace-suite-client.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
-import {CdsIcon} from './CdsIcon.tsx';
+import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import {
+  buildTaskLiveExecution,
+  cleanTaskRepoName,
+  isRoutineChatThreadTask,
+  parseTaskDocumentBody,
+} from './livingTaskModel.ts';
 import './engineering-tasks.css';
 
 export interface EngineeringTasksViewProps {
@@ -39,44 +41,171 @@ export interface EngineeringTasksViewProps {
   readonly onBackToChat: () => void;
   readonly activeSessionId?: string | null;
   readonly taskId?: string;
+  readonly initialTasks?: readonly EngineeringTaskRecord[];
   readonly onOpenMeeting?: (id: string) => void;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly onOpenInbox?: () => void;
+  readonly onOpenTaskFlow?: (sessionId: string) => void;
 }
 
-const STATUS_COLS: readonly {
-  readonly id: EngineeringTaskStatus;
+const STATUS_OPTIONS: readonly {
+  readonly value: EngineeringTaskStatus;
   readonly zh: string;
   readonly en: string;
 }[] = [
-  {id: 'open', zh: '待办', en: 'Open'},
-  {id: 'blocked', zh: '阻塞', en: 'Blocked'},
-  {id: 'in_review', zh: '评审中', en: 'In Review'},
-  {id: 'done', zh: '已完成', en: 'Done'},
+  {value: 'open', zh: '待处理', en: 'Open'},
+  {value: 'in_review', zh: '审校中', en: 'In review'},
+  {value: 'blocked', zh: '受阻', en: 'Blocked'},
+  {value: 'done', zh: '已完成', en: 'Done'},
 ];
 
-const PRIORITY_LABELS = {
-  urgent: ['紧急', 'Urgent'],
-  high: ['高', 'High'],
-  medium: ['中', 'Medium'],
-  low: ['低', 'Low'],
-} satisfies Record<EngineeringTaskPriority, readonly [string, string]>;
-
-const DISPATCH_LABELS = {
-  idle: ['', ''],
-  historical_unverified: [
-    '历史派工 · 未验证',
-    'Historical dispatch · unverified',
-  ],
-  queued: ['已排队', 'Queued'],
-  running: ['执行中', 'Running'],
-  failed: ['派工失败', 'Dispatch failed'],
-  verified: ['已验证', 'Verified'],
-} satisfies Record<
-  EngineeringTaskRecord['dispatchStatus'],
-  readonly [string, string]
->;
+const PRIORITY_OPTIONS: readonly {
+  readonly value: EngineeringTaskPriority;
+  readonly zh: string;
+  readonly en: string;
+}[] = [
+  {value: 'urgent', zh: '紧急', en: 'Urgent'},
+  {value: 'high', zh: '高', en: 'High'},
+  {value: 'medium', zh: '中', en: 'Medium'},
+  {value: 'low', zh: '低', en: 'Low'},
+];
 
 function isDispatchActive(task: EngineeringTaskRecord): boolean {
   return task.dispatchStatus === 'queued' || task.dispatchStatus === 'running';
+}
+
+function formatEnobaseDate(iso: string, language: StudioLang): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
+  if (diffMin < 1) return t(language, '刚刚', 'just now');
+  if (diffMin < 60) return `${diffMin}m`;
+  const d = new Date(ts);
+  return new Intl.DateTimeFormat(language, {
+    month: 'short',
+    day: 'numeric',
+  }).format(d);
+}
+
+/* ---------------- Pixel-crisp Enobase SVG Icons ---------------- */
+
+function TaskDocGlyph(): ReactElement {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect
+        x="2"
+        y="2"
+        width="12"
+        height="12"
+        rx="2.6"
+        stroke="currentColor"
+        strokeWidth="1.35"
+      />
+      <path
+        d="M5 6h6M5 9.2h4"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function StatusGlyph({
+  status,
+  running,
+}: {
+  readonly status: EngineeringTaskStatus;
+  readonly running?: boolean;
+}): ReactElement {
+  if (status === 'done') {
+    return (
+      <svg className="eno-icon is-done" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.2" fill="currentColor" opacity="0.16" />
+        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.35" />
+        <path d="M5.3 8.1 7.1 9.9l3.6-3.9" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+  if (status === 'blocked') {
+    return (
+      <svg className="eno-icon is-blocked" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 5v3.5M8 10.9v.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (running) {
+    return (
+      <svg className="eno-icon is-progress" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 3.2A4.8 4.8 0 0 1 8 12.8V3.2Z" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (status === 'in_review') {
+    return (
+      <svg className="eno-icon is-review" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M8 3.2A4.8 4.8 0 1 1 3.2 8H8V3.2Z" fill="currentColor" />
+      </svg>
+    );
+  }
+  return (
+    <svg className="eno-icon is-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.35" strokeDasharray="2.3 2.1" />
+    </svg>
+  );
+}
+
+function PriorityGlyph({priority}: {readonly priority: EngineeringTaskPriority}): ReactElement {
+  return (
+    <svg className={`eno-icon is-prio-${priority}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor" />
+      <path d="M8 5v3.6M8 10.8v.4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function FolderGlyph(): ReactElement {
+  return (
+    <svg className="eno-icon is-muted" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.5h5a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3v-7Z"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PersonOutlineGlyph(): ReactElement {
+  return (
+    <svg className="eno-icon is-muted" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="5.5" r="2.4" stroke="currentColor" strokeWidth="1.25" />
+      <path d="M3.6 13c.6-2.1 2.2-3.2 4.4-3.2s3.8 1.1 4.4 3.2" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function AiBotPulseGlyph(): ReactElement {
+  return (
+    <svg className="eno-icon is-ai-muted" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="2" y="2.5" width="12" height="11" rx="3.4" fill="currentColor" />
+      <circle cx="6.2" cy="8" r="1" fill="#ffffff" />
+      <circle cx="9.8" cy="8" r="1" fill="#ffffff" />
+    </svg>
+  );
+}
+
+interface EnoActivityRow {
+  readonly id: string;
+  readonly glyph: ReactElement;
+  readonly actor: string;
+  readonly verb: string;
+  readonly dateLabel: string;
+  readonly comment?: string;
 }
 
 export function EngineeringTasksView({
@@ -85,774 +214,736 @@ export function EngineeringTasksView({
   onBackToChat,
   activeSessionId,
   taskId,
-  onOpenMeeting,
+  initialTasks,
   onQuickChatRecordChange,
+  liveThreads = [],
+  onOpenTaskFlow,
 }: EngineeringTasksViewProps): ReactElement {
-  const [tasks, setTasks] = useState<EngineeringTaskRecord[]>([]);
+  const [tasks, setTasks] = useState<EngineeringTaskRecord[]>(() =>
+    initialTasks ? [...initialTasks] : [],
+  );
   const [projects, setProjects] = useState<EngineeringTaskProject[]>([]);
-  const [showAll, setShowAll] = useState(false);
-  const [tableTaskId, setTableTaskId] = useState<string | null>(null);
-  const selectedTaskId = tableTaskId ?? (showAll ? undefined : taskId);
-  const quickChatTask = tasks.find(task => task.id === selectedTaskId);
-  useEffect(() => {
-    onQuickChatRecordChange?.(quickChatTask ?? null);
-    return () => onQuickChatRecordChange?.(null);
-  }, [onQuickChatRecordChange, quickChatTask]);
-  const [viewMode, setViewMode] = useState<'kanban' | 'table' | 'list'>(
-    'kanban',
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(
+    taskId ?? null,
   );
-  const [statusFilter, setStatusFilter] = useState<
-    'all' | EngineeringTaskStatus
-  >('all');
-  const createForm = useInlineCreateForm();
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [showRoutine, setShowRoutine] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState('');
   const activeRequests = useRef(new Set<string>());
-  const statusFocus = useRef<HTMLSelectElement | null>(null);
-  useLayoutEffect(() => {
-    const previous = statusFocus.current;
-    statusFocus.current = null;
-    if (
-      previous &&
-      !previous.isConnected &&
-      document.activeElement === document.body
-    ) {
-      document.getElementById(previous.id)?.focus();
-    }
-  }, [tasks]);
-  const [drafts, setDrafts] = useState<
-    Record<string, {sessionId: string; paths: string}>
-  >({});
-  const [dispatchErrors, setDispatchErrors] = useState<Record<string, string>>(
-    {},
-  );
-  const [artifact, setArtifact] = useState<
-    (Awaited<ReturnType<typeof fetchTaskArtifact>> & {taskId: string}) | null
-  >(null);
+  const switcherRef = useRef<HTMLDivElement>(null);
 
-  const loadTasks = useCallback(async (): Promise<void> => {
-    const res = await fetchTasks();
-    setTasks(prev => {
-      const prior = new Map(prev.map(task => [task.id, task]));
-      return res.tasks.map(task => {
-        const previous = prior.get(task.id);
-        return previous && previous.updatedAt > task.updatedAt
-          ? previous
-          : task;
-      });
-    });
-    setProjects(res.projects);
-  }, []);
+  const loadTasks = useCallback(async () => {
+    if (initialTasks) return;
+    try {
+      const data = await fetchTasks();
+      setTasks(data.tasks);
+      setProjects(data.projects);
+    } catch {
+      /* keep current state */
+    }
+  }, [initialTasks]);
 
   useEffect(() => {
     void loadTasks();
   }, [loadTasks]);
-  const polling = tasks.some(isDispatchActive);
-  useEffect(() => {
-    if (!polling) return;
-    const timer = window.setInterval(() => {
-      void loadTasks().catch(() => {});
-    }, 750);
-    return () => window.clearInterval(timer);
-  }, [loadTasks, polling]);
 
-  const filtered = useMemo(
-    () =>
-      statusFilter === 'all'
-        ? tasks
-        : tasks.filter(tk => tk.status === statusFilter),
-    [tasks, statusFilter],
+  useEffect(() => {
+    if (taskId) setSelectedTaskId(taskId);
+  }, [taskId]);
+
+  useEffect(() => {
+    if (!switcherOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (
+        switcherRef.current &&
+        !switcherRef.current.contains(e.target as Node)
+      ) {
+        setSwitcherOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [switcherOpen]);
+
+  const hasActiveDispatch = tasks.some(isDispatchActive);
+  useEffect(() => {
+    if (!hasActiveDispatch || initialTasks) return;
+    const timer = window.setInterval(() => void loadTasks(), 2000);
+    return () => window.clearInterval(timer);
+  }, [hasActiveDispatch, loadTasks, initialTasks]);
+
+  const {visibleTasks, routineCount} = useMemo(() => {
+    const routine = tasks.filter(isRoutineChatThreadTask);
+    const substantive = tasks.filter(tk => !isRoutineChatThreadTask(tk));
+    return {
+      visibleTasks:
+        showRoutine || substantive.length === 0 ? tasks : substantive,
+      routineCount: routine.length,
+    };
+  }, [tasks, showRoutine]);
+
+  const effectiveSelectedId = useMemo(() => {
+    if (selectedTaskId && tasks.some(tk => tk.id === selectedTaskId)) {
+      return selectedTaskId;
+    }
+    return visibleTasks[0]?.id ?? tasks[0]?.id ?? null;
+  }, [selectedTaskId, tasks, visibleTasks]);
+
+  const selectedTask = useMemo(
+    () => tasks.find(tk => tk.id === effectiveSelectedId) ?? null,
+    [tasks, effectiveSelectedId],
   );
 
-  const handleCreate = async (): Promise<void> => {
-    const clean = newTitle.trim();
-    if (!clean) return;
-    await createForm.submit(async () => {
-      const res = await createTask({title: clean, sessionId: activeSessionId});
-      setTasks(prev => [
-        res.task,
-        ...prev.filter(task => task.id !== res.task.id),
-      ]);
-      setNewTitle('');
-    });
-  };
+  useEffect(() => {
+    setEditingTitle(false);
+  }, [effectiveSelectedId]);
 
-  const handleStatusChange = async (
-    taskId: string,
-    status: EngineeringTaskStatus,
-    control: HTMLSelectElement,
-  ): Promise<void> => {
-    const res = await updateTask(taskId, {status});
-    if (document.activeElement === control) {
-      statusFocus.current = control;
-    }
-    setTasks(prev => prev.map(tk => (tk.id === taskId ? res.task : tk)));
-  };
+  useEffect(() => {
+    onQuickChatRecordChange?.(selectedTask);
+    return () => onQuickChatRecordChange?.(null);
+  }, [onQuickChatRecordChange, selectedTask]);
 
-  const getDraft = (task: EngineeringTaskRecord) =>
-    drafts[task.id] ?? {
-      sessionId:
-        projects.find(project => project.sessionId === task.sessionId)
-          ?.sessionId ??
-        projects.find(project => project.path === task.repoPath)?.sessionId ??
-        '',
-      paths: (task.authorizedPaths.length
-        ? task.authorizedPaths
-        : task.proposedPaths
-      ).join(', '),
-    };
-
-  const handleDispatch = async (task: EngineeringTaskRecord): Promise<void> => {
-    const project = projects.find(
-      project => project.sessionId === task.sessionId,
-    );
-    const fileScope = task.authorizedPaths.length
-      ? task.authorizedPaths
-      : task.proposedPaths;
-    if (
-      !task.sessionId ||
-      !fileScope.length ||
-      activeRequests.current.has(task.id) ||
-      isDispatchActive(task)
-    )
+  const persistPatch = async (
+    task: EngineeringTaskRecord,
+    patch: Parameters<typeof updateTask>[1],
+  ) => {
+    if (initialTasks) {
+      setTasks(prev =>
+        prev.map(tk =>
+          tk.id === task.id
+            ? {...tk, ...patch, updatedAt: new Date().toISOString()}
+            : tk,
+        ),
+      );
       return;
+    }
+    const res = await updateTask(task.id, patch);
+    setTasks(prev => prev.map(tk => (tk.id === task.id ? res.task : tk)));
+  };
+
+  const handleCreate = async () => {
+    const title = newTitle.trim();
+    if (!title) return;
+    if (initialTasks) {
+      const now = new Date().toISOString();
+      const created: EngineeringTaskRecord = {
+        id: 'task-' + Date.now(),
+        sessionId: activeSessionId ?? null,
+        title,
+        description: '',
+        status: 'open',
+        priority: 'medium',
+        assigneeName: 'Unassigned',
+        assigneeVendor: 'claude-code',
+        linkedEntityType: null,
+        linkedEntityId: null,
+        linkedEntityLabel: '',
+        repoLabel: '',
+        dueLabel: '',
+        repoPath: null,
+        authorizedPaths: [],
+        proposedPaths: [],
+        verifyCommand: '',
+        dispatchStatus: 'idle',
+        dispatchOutput: '',
+        dispatchRun: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setTasks(prev => [created, ...prev]);
+      setSelectedTaskId(created.id);
+      setNewTitle('');
+      setCreating(false);
+      setSwitcherOpen(false);
+      return;
+    }
+    const res = await createTask({
+      title,
+      sessionId: activeSessionId ?? projects[0]?.sessionId ?? null,
+    });
+    setTasks(prev => [res.task, ...prev]);
+    setSelectedTaskId(res.task.id);
+    setNewTitle('');
+    setCreating(false);
+    setSwitcherOpen(false);
+  };
+
+  const handleDispatch = async (task: EngineeringTaskRecord) => {
+    if (activeRequests.current.has(task.id) || initialTasks) return;
     activeRequests.current.add(task.id);
-    setDispatchErrors(prev => ({...prev, [task.id]: ''}));
-    setTasks(prev =>
-      prev.map(item =>
-        item.id === task.id
-          ? {...item, dispatchStatus: 'queued', dispatchOutput: ''}
-          : item,
-      ),
-    );
     try {
+      const paths = getEffectiveTaskPaths(task);
+      const sessionId =
+        task.sessionId ?? activeSessionId ?? projects[0]?.sessionId;
+      if (!sessionId) return;
       const res = await dispatchTask(task.id, {
         expectedRunId: task.dispatchRun?.id ?? null,
-        sessionId: task.sessionId,
-        repoId: project?.repoId,
-        fileScope,
+        sessionId,
+        fileScope: [...paths],
         language,
       });
-      setTasks(prev =>
-        prev.map(item =>
-          item.id === task.id && res.task.updatedAt >= item.updatedAt
-            ? res.task
-            : item,
-        ),
-      );
-    } catch (error) {
-      setDispatchErrors(prev => ({
-        ...prev,
-        [task.id]: error instanceof Error ? error.message : String(error),
-      }));
-      setTasks(prev =>
-        prev.map(item =>
-          item.id === task.id && item.dispatchRun?.id === task.dispatchRun?.id
-            ? task
-            : item,
-        ),
-      );
-      await loadTasks().catch(() => {});
+      setTasks(prev => prev.map(tk => (tk.id === task.id ? res.task : tk)));
     } finally {
       activeRequests.current.delete(task.id);
     }
   };
 
-  const handleArtifact = async (taskId: string): Promise<void> => {
-    if (artifact?.taskId === taskId) {
-      setArtifact(null);
-      return;
+  const handleDelete = async (task: EngineeringTaskRecord) => {
+    if (!initialTasks) await deleteTask(task.id);
+    setTasks(prev => prev.filter(tk => tk.id !== task.id));
+    if (selectedTaskId === task.id) setSelectedTaskId(null);
+    setSwitcherOpen(false);
+  };
+
+  const langShort: 'zh' | 'en' = language.startsWith('en') ? 'en' : 'zh';
+  const liveExec = useMemo(
+    () =>
+      selectedTask
+        ? buildTaskLiveExecution(selectedTask, liveThreads, langShort)
+        : null,
+    [selectedTask, liveThreads, langShort],
+  );
+
+  const parsedDoc = useMemo(
+    () =>
+      selectedTask
+        ? parseTaskDocumentBody(selectedTask.description)
+        : {prose: '', subtasks: [], notes: []},
+    [selectedTask],
+  );
+
+  const cleanRepo = selectedTask ? cleanTaskRepoName(selectedTask.repoLabel) : '';
+  const scopePaths = selectedTask ? getEffectiveTaskPaths(selectedTask) : [];
+  const running = selectedTask ? isDispatchActive(selectedTask) : false;
+
+  const statusText = useMemo(() => {
+    if (!selectedTask) return '';
+    const opt = STATUS_OPTIONS.find(o => o.value === selectedTask.status);
+    return opt ? t(language, opt.zh, opt.en) : selectedTask.status;
+  }, [selectedTask, language]);
+
+  const priorityText = useMemo(() => {
+    if (!selectedTask) return '';
+    const opt = PRIORITY_OPTIONS.find(o => o.value === selectedTask.priority);
+    return opt ? t(language, opt.zh, opt.en) : selectedTask.priority;
+  }, [selectedTask, language]);
+
+  // Build pure Enobase Activity timeline directly from real task/thread state
+  const activityRows = useMemo((): readonly EnoActivityRow[] => {
+    if (!selectedTask || !liveExec) return [];
+    const rows: EnoActivityRow[] = [];
+    const createdDate = formatEnobaseDate(selectedTask.createdAt, language);
+    const updatedDate = formatEnobaseDate(selectedTask.updatedAt, language);
+    const reporter = 'Harnessless Bot';
+    const assignee = liveExec.agentName;
+
+    rows.push({
+      id: 'ev-created',
+      glyph: (
+        <span className="eno-avatar">
+          <AgentBrandIcon kernelId="master" theme={theme} size={14} />
+        </span>
+      ),
+      actor: reporter,
+      verb:
+        selectedTask.linkedEntityType === 'thread'
+          ? t(language, '从编排线程创建了此任务', 'created the task from an active thread')
+          : t(language, '创建了此任务', 'created this task'),
+      dateLabel: createdDate,
+    });
+
+    if (selectedTask.priority === 'urgent' || selectedTask.priority === 'high') {
+      rows.push({
+        id: 'ev-prio',
+        glyph: <PriorityGlyph priority={selectedTask.priority} />,
+        actor: reporter,
+        verb: t(
+          language,
+          `将优先级设为 ${priorityText}`,
+          `set the priority to ${priorityText}`,
+        ),
+        dateLabel: createdDate,
+      });
     }
-    try {
-      const result = await fetchTaskArtifact(taskId);
-      setDispatchErrors(prev => ({...prev, [taskId]: ''}));
-      setArtifact({...result, taskId});
-    } catch (error) {
-      setDispatchErrors(prev => ({
-        ...prev,
-        [taskId]: error instanceof Error ? error.message : String(error),
-      }));
+
+    if (assignee && assignee !== 'Unassigned') {
+      rows.push({
+        id: 'ev-assign',
+        glyph: <PersonOutlineGlyph />,
+        actor: reporter,
+        verb: t(
+          language,
+          `将任务分配给 ${assignee}`,
+          `assigned the task to ${assignee}`,
+        ),
+        dateLabel: createdDate,
+      });
     }
-  };
 
-  const handleDelete = async (taskId: string): Promise<void> => {
-    const result = await deleteTask(taskId);
-    if (result.deleted) setTasks(prev => prev.filter(tk => tk.id !== taskId));
-    else await loadTasks();
-  };
+    const primaryComment = parsedDoc.notes[0]
+      ? {
+          author: parsedDoc.notes[0].author,
+          date: parsedDoc.notes[0].timestamp || updatedDate,
+          text: parsedDoc.notes[0].text,
+          vendor: 'claude-code' as const,
+        }
+      : parsedDoc.prose
+        ? {
+            author: assignee,
+            date: createdDate,
+            text: parsedDoc.prose,
+            vendor: liveExec.vendor,
+          }
+        : null;
 
-  const renderTaskSource = (
-    task: EngineeringTaskRecord,
-  ): ReactElement | string =>
-    task.linkedEntityType === 'meeting' &&
-    task.linkedEntityId &&
-    onOpenMeeting ? (
-      <button
-        type="button"
-        className="cds-btn is-sm"
-        data-testid="task-source-meeting"
-        onClick={() => onOpenMeeting(task.linkedEntityId!)}
-      >
-        {task.linkedEntityLabel || t(language, '来源会议', 'Source meeting')}
-      </button>
-    ) : (
-      task.linkedEntityLabel || task.repoLabel
-    );
+    if (primaryComment) {
+      rows.push({
+        id: 'ev-comment-primary',
+        glyph: (
+          <span className="eno-avatar">
+            <AgentBrandIcon
+              kernelId={normalizeVendorBrand(primaryComment.vendor)}
+              theme={theme}
+              size={13}
+            />
+          </span>
+        ),
+        actor: primaryComment.author,
+        verb: t(language, '评论了', 'commented'),
+        dateLabel: primaryComment.date,
+        comment: primaryComment.text,
+      });
+    }
 
-  const renderStatus = (task: EngineeringTaskRecord): ReactElement => (
-    <select
-      id={`engineering-task-status-${task.id}`}
-      className="suite-select task-status-select"
-      aria-label={t(
-        language,
-        `更改「${task.title}」的状态`,
-        `Change status for ${task.title}`,
-      )}
-      data-testid={`task-status-${task.id}`}
-      value={task.status}
-      onChange={event =>
-        void handleStatusChange(
-          task.id,
-          event.target.value as EngineeringTaskStatus,
-          event.currentTarget,
-        )
-      }
-    >
-      {STATUS_COLS.map(({id, zh, en}) => (
-        <option key={id} value={id}>
-          {t(language, zh, en)}
-        </option>
-      ))}
-    </select>
-  );
+    for (const note of parsedDoc.notes.slice(1)) {
+      rows.push({
+        id: `ev-${note.id}`,
+        glyph: (
+          <span className="eno-avatar">
+            <AgentBrandIcon kernelId="claude-code" theme={theme} size={13} />
+          </span>
+        ),
+        actor: note.author,
+        verb: t(language, '评论了', 'commented'),
+        dateLabel: note.timestamp || updatedDate,
+        comment: note.text,
+      });
+    }
 
-  const renderPriority = (priority: EngineeringTaskPriority): ReactElement => (
-    <span className="suite-pill task-priority" data-priority={priority}>
-      {t(language, ...PRIORITY_LABELS[priority])}
-    </span>
-  );
+    const latestOutput = (
+      liveExec.linkedThread?.error ||
+      (selectedTask.status === 'blocked' ? selectedTask.dispatchOutput : '') ||
+      ''
+    ).trim();
 
-  const closeDrawer = () => {
-    setShowAll(true);
-    setTableTaskId(null);
-    setArtifact(null);
-    window.requestAnimationFrame(() =>
-      document.getElementById('task-title-' + selectedTaskId)?.focus(),
-    );
-  };
-  const drawerClose = useRef<HTMLButtonElement>(null);
-  const drawerTaskId = quickChatTask?.id;
-  useEffect(() => {
-    if (drawerTaskId) drawerClose.current?.focus();
-  }, [drawerTaskId]);
+    if (running || selectedTask.status !== 'open') {
+      const movedLabel = running
+        ? t(language, '进行中', 'In progress')
+        : statusText;
+      rows.push({
+        id: 'ev-status',
+        glyph: <StatusGlyph status={selectedTask.status} running={running} />,
+        actor: assignee,
+        verb: t(
+          language,
+          `将状态更新为 ${movedLabel}`,
+          `moved the status to ${movedLabel}`,
+        ),
+        dateLabel: updatedDate,
+        comment:
+          latestOutput && latestOutput !== primaryComment?.text
+            ? latestOutput
+            : undefined,
+      });
+    }
 
-  const renderBadges = (task: EngineeringTaskRecord) => (
-    <div className="engineering-task-badges">
-      <span className="suite-pill">
-        {task.repoPath ? task.repoLabel : t(language, '待绑定工程', 'Unbound')}
-      </span>
-      <span className="suite-pill">
-        {task.authorizedPaths.length || task.proposedPaths.length}{' '}
-        {t(language, '个文件', 'files')}
-      </span>
-      <span className="suite-pill">
-        {task.linkedEntityLabel || t(language, '手动创建', 'Manual')}
-      </span>
-    </div>
-  );
-  const statusPill = (task: EngineeringTaskRecord) => {
-    const status = STATUS_COLS.find(item => item.id === task.status)!;
-    return (
-      <span className="suite-pill" aria-live="polite">
-        {task.dispatchStatus === 'idle' || task.dispatchStatus === 'verified'
-          ? t(language, status.zh, status.en)
-          : t(language, ...DISPATCH_LABELS[task.dispatchStatus])}
-      </span>
-    );
-  };
-  const openArtifact = (task: EngineeringTaskRecord) => {
-    setTableTaskId(task.id);
-    void handleArtifact(task.id);
-  };
-  const renderAction = (task: EngineeringTaskRecord) => {
-    if (task.dispatchStatus === 'verified') {
+    return rows;
+  }, [
+    selectedTask,
+    liveExec,
+    parsedDoc,
+    language,
+    theme,
+    priorityText,
+    statusText,
+    running,
+  ]);
+
+  const liveFooterText = useMemo(() => {
+    if (!liveExec) return '';
+    if (liveExec.state === 'working') {
       return (
-        <button
-          type="button"
-          className="cds-btn is-sm"
-          data-testid={`task-artifact-${task.id}`}
-          onClick={() => openArtifact(task)}
-        >
-          {t(language, '查看产物', 'View artifact')}
-        </button>
+        liveExec.linkedThread?.activeOperation ||
+        t(
+          language,
+          `${liveExec.agentName} 正在实时执行并更新记录…`,
+          `${liveExec.agentName} is working and updating this record…`,
+        )
       );
     }
-    const needsConsent =
-      !task.authorizedPaths.length && task.proposedPaths.length > 0;
-    const consentText = t(language, '授权并派发', 'Authorize and dispatch');
-    const scopeLabel = [task.repoLabel, ...task.proposedPaths].join(' · ');
-    return (
-      <span className="engineering-task-dispatch">
-        <button
-          type="button"
-          className="cds-btn is-sm is-primary"
-          disabled={isDispatchActive(task)}
-          data-testid={`task-dispatch-${task.id}`}
-          aria-label={needsConsent ? consentText + ' ' + scopeLabel : undefined}
-          onClick={() =>
-            task.sessionId && (needsConsent || task.authorizedPaths.length)
-              ? void handleDispatch(task)
-              : setTableTaskId(task.id)
-          }
-        >
-          {needsConsent
-            ? consentText
-            : task.dispatchStatus === 'failed'
-              ? t(language, '重新派工', 'Retry')
-              : t(language, '派发执行', 'Dispatch')}
-        </button>
-        {needsConsent && (
-          <span className="engineering-task-scope-tip">{scopeLabel}</span>
-        )}
-      </span>
+    if (liveExec.state === 'failed') {
+      return t(
+        language,
+        '正在等待主对话调整或重新触发验证…',
+        'Waiting for next update or verification retry…',
+      );
+    }
+    return t(
+      language,
+      '正在关联此记录的上下文与后续任务…',
+      'Suggesting tasks related to this record…',
     );
-  };
-  const renderAssignee = (task: EngineeringTaskRecord) => {
-    const actual =
-      task.dispatchStatus === 'verified' ? task.dispatchRun?.modelLabel : null;
-    const vendor = actual ? taskReceiptVendor(actual) : task.assigneeVendor;
-    const name =
-      actual ||
-      (task.assigneeName === 'Unassigned'
-        ? t(language, '未分配', 'Unassigned')
-        : task.assigneeName);
-    return (
-      <span className="engineering-task-assignee">
-        {vendor !== 'unassigned' &&
-          (actual || task.assigneeName !== 'Unassigned') && (
-            <AgentBrandIcon
-              kernelId={normalizeVendorBrand(vendor)}
-              theme={theme}
-              size={16}
-            />
-          )}
-        {name}
-      </span>
-    );
-  };
-  const renderTaskCard = (task: EngineeringTaskRecord) => (
-    <article
-      key={task.id}
-      className="suite-card engineering-task-card"
-      data-testid={`task-card-${task.id}`}
-      onClick={event => {
-        if (!(event.target as HTMLElement).closest('button'))
-          setTableTaskId(task.id);
-      }}
-    >
-      <div className="engineering-task-heading">
-        <button
-          id={'task-title-' + task.id}
-          className="engineering-task-title"
-          onClick={() => setTableTaskId(task.id)}
-        >
-          {task.title}
-        </button>
-        {renderPriority(task.priority)}
-      </div>
-      {task.description && (
-        <p className="engineering-task-summary">
-          {task.description.split('\n')[0]}
-        </p>
-      )}
-      {renderAssignee(task)}
-      {renderBadges(task)}
-      <div className="engineering-task-actions">
-        {statusPill(task)}
-        {renderAction(task)}
-      </div>
-      {dispatchErrors[task.id] && (
-        <span role="alert">{dispatchErrors[task.id]}</span>
-      )}
-    </article>
-  );
-
-  const renderDrawer = (task: EngineeringTaskRecord) => {
-    const draft = getDraft(task);
-    const paths = task.authorizedPaths.length
-      ? task.authorizedPaths
-      : task.proposedPaths;
-    const locked = isDispatchActive(task) || task.dispatchStatus === 'verified';
-    const save = async () => {
-      try {
-        const result = await saveTaskContext(
-          task.id,
-          draft.sessionId,
-          draft.paths
-            .split(',')
-            .map(path => path.trim())
-            .filter(Boolean),
-        );
-        setTasks(prev =>
-          prev.map(tk => (tk.id === task.id ? result.task : tk)),
-        );
-        setDispatchErrors(prev => ({...prev, [task.id]: ''}));
-      } catch (error) {
-        setDispatchErrors(prev => ({...prev, [task.id]: String(error)}));
-      }
-    };
-    return (
-      <aside
-        className="engineering-task-drawer"
-        data-testid="task-detail-drawer"
-        aria-label={t(language, '任务详情', 'Task details')}
-        onKeyDown={event => {
-          if (event.key === 'Escape') closeDrawer();
-        }}
-      >
-        <div className="engineering-task-heading">
-          <strong>{t(language, '任务详情', 'Task details')}</strong>
-          <button
-            ref={drawerClose}
-            className="cds-btn is-sm"
-            onClick={closeDrawer}
-            aria-label={t(language, '关闭任务详情', 'Close task details')}
-          >
-            ×
-          </button>
-        </div>
-        <h2>{task.title}</h2>
-        {task.description && <p>{task.description}</p>}
-        {renderBadges(task)}
-        {task.linkedEntityType === 'meeting' && renderTaskSource(task)}
-        {renderStatus(task)}
-        <div>
-          <strong>
-            {task.authorizedPaths.length
-              ? t(language, '已授权文件', 'Authorized files')
-              : t(language, '建议文件域', 'Suggested files')}
-          </strong>
-          {paths.length ? (
-            <ul>
-              {paths.map(path => (
-                <li key={path}>
-                  <code>{path}</code>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{t(language, '尚未确定文件范围', 'File scope is unresolved')}</p>
-          )}
-        </div>
-        <div>
-          <strong>{t(language, '验证命令', 'Verification command')}</strong>
-          <p>
-            <code>{task.verifyCommand || '—'}</code>
-          </p>
-        </div>
-        {!locked && (
-          <details data-testid="task-advanced">
-            <summary>{t(language, '高级覆盖', 'Advanced overrides')}</summary>
-            <label>
-              {t(language, '工程项目', 'Engineering project')}
-              <select
-                className="suite-select"
-                data-testid={`task-project-${task.id}`}
-                value={draft.sessionId}
-                onChange={e =>
-                  setDrafts(prev => ({
-                    ...prev,
-                    [task.id]: {sessionId: e.target.value, paths: ''},
-                  }))
-                }
-              >
-                <option value="">
-                  {t(language, '选择工程项目', 'Select project')}
-                </option>
-                {projects.map(project => (
-                  <option key={project.sessionId} value={project.sessionId}>
-                    {project.title} · {project.path}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t(
-                language,
-                '允许修改的文件（逗号分隔）',
-                'Authorized files (comma separated)',
-              )}
-              <input
-                className="suite-input"
-                data-testid={`task-scope-${task.id}`}
-                value={draft.paths}
-                onChange={e =>
-                  setDrafts(prev => ({
-                    ...prev,
-                    [task.id]: {...draft, paths: e.target.value},
-                  }))
-                }
-              />
-            </label>
-            <button
-              className="cds-btn is-sm"
-              disabled={!draft.sessionId}
-              onClick={() => void save()}
-            >
-              {t(language, '保存文件授权', 'Save file authorization')}
-            </button>
-          </details>
-        )}
-        {!locked && (
-          <button
-            className="cds-btn is-primary"
-            disabled={!task.sessionId || !paths.length}
-            onClick={() => void handleDispatch(task)}
-          >
-            {task.authorizedPaths.length
-              ? t(language, '派发执行', 'Dispatch')
-              : t(
-                  language,
-                  '授权上述文件并派发',
-                  'Authorize listed files and dispatch',
-                )}
-          </button>
-        )}
-        {task.dispatchStatus !== 'idle' && (
-          <span className="suite-pill">
-            {t(language, ...DISPATCH_LABELS[task.dispatchStatus])}
-          </span>
-        )}
-        {task.dispatchOutput && <p>{task.dispatchOutput}</p>}
-        {dispatchErrors[task.id] && (
-          <p role="alert">{dispatchErrors[task.id]}</p>
-        )}
-        {task.dispatchStatus === 'verified' && renderAction(task)}
-        {artifact?.taskId === task.id && artifact.run.artifact && (
-          <div data-testid={`task-artifact-detail-${task.id}`}>
-            <p>{artifact.run.artifact.branch}</p>
-            <code>{artifact.run.artifact.commitSha}</code>
-            <p>{artifact.run.artifact.changedFiles.join(', ')}</p>
-            <code>{artifact.run.artifact.verification.command}</code>
-            <p>{artifact.run.modelLabel}</p>
-            <pre>{artifact.run.artifact.verification.output}</pre>
-            <pre>{artifact.patch}</pre>
-          </div>
-        )}
-        <button
-          className="cds-btn is-sm"
-          disabled={isDispatchActive(task)}
-          onClick={() => {
-            void handleDelete(task.id);
-            closeDrawer();
-          }}
-        >
-          {t(language, '删除任务', 'Delete task')}
-        </button>
-      </aside>
-    );
-  };
+  }, [liveExec, language]);
 
   return (
-    <section className="suite-page" data-testid="engineering-tasks-view">
-      <header className="suite-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+    <section
+      className="eno-task-page"
+      data-testid="engineering-tasks-view"
+    >
+      {/* Enobase-exact Top Breadcrumb Header */}
+      <header className="eno-topbar">
+        <div className="eno-breadcrumb" ref={switcherRef}>
           <button
             type="button"
-            className="cds-btn is-sm"
-            onClick={onBackToChat}
+            className="eno-crumb-trigger"
+            aria-expanded={switcherOpen}
+            onClick={() => setSwitcherOpen(v => !v)}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
+            <TaskDocGlyph />
+            <span>Tasks</span>
+            {visibleTasks.length > 1 && (
+              <span className="eno-crumb-count">{visibleTasks.length}</span>
+            )}
           </button>
-          <strong style={{fontSize: 15}}>
-            {t(language, '工程任务看板', 'Engineering Tasks')}
-          </strong>
+
+          {selectedTask && (
+            <>
+              <span className="eno-crumb-sep">/</span>
+              <span className="eno-crumb-title">{selectedTask.title}</span>
+            </>
+          )}
+
+          {switcherOpen && (
+            <div className="eno-switcher-menu" role="menu">
+              <div className="eno-switcher-list">
+                {visibleTasks.map(tk => {
+                  const active = tk.id === selectedTask?.id;
+                  const repo = cleanTaskRepoName(tk.repoLabel);
+                  return (
+                    <button
+                      key={tk.id}
+                      type="button"
+                      role="menuitem"
+                      className={`eno-switcher-item${active ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setSelectedTaskId(tk.id);
+                        setSwitcherOpen(false);
+                      }}
+                    >
+                      <StatusGlyph status={tk.status} running={isDispatchActive(tk)} />
+                      <span className="eno-switcher-title">{tk.title}</span>
+                      {repo && <span className="eno-switcher-repo">{repo}</span>}
+                    </button>
+                  );
+                })}
+                {visibleTasks.length === 0 && (
+                  <div className="eno-switcher-empty">
+                    {t(language, '暂无任务文档', 'No tasks yet')}
+                  </div>
+                )}
+              </div>
+
+              <div className="eno-switcher-foot">
+                {creating ? (
+                  <form
+                    className="eno-switcher-create"
+                    onSubmit={e => {
+                      e.preventDefault();
+                      void handleCreate();
+                    }}
+                  >
+                    <input
+                      type="text"
+                      className="eno-bare-input"
+                      autoFocus
+                      value={newTitle}
+                      onChange={e => setNewTitle(e.currentTarget.value)}
+                      placeholder={t(language, '输入标题并回车…', 'Task title…')}
+                    />
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="eno-switcher-action"
+                    onClick={() => setCreating(true)}
+                  >
+                    + {t(language, '新建任务文档', 'New task')}
+                  </button>
+                )}
+
+                {routineCount > 0 && (
+                  <button
+                    type="button"
+                    className="eno-switcher-action is-muted"
+                    onClick={() => setShowRoutine(v => !v)}
+                  >
+                    {showRoutine
+                      ? t(language, `隐藏 ${routineCount} 条纯对话回执`, `Hide ${routineCount} routine threads`)
+                      : t(language, `显示 ${routineCount} 条纯对话回执`, `Show ${routineCount} routine threads`)}
+                  </button>
+                )}
+
+                {selectedTask && (
+                  <button
+                    type="button"
+                    className="eno-switcher-action is-danger"
+                    onClick={() => void handleDelete(selectedTask)}
+                  >
+                    {t(language, '删除当前任务', 'Delete current task')}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
-        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
-          <QuickChatToolbarSlot />
-          <div style={{display: 'flex', gap: 3}}>
-            {(
-              [
-                ['kanban', t(language, '看板', 'Kanban')],
-                ['table', t(language, '表格', 'Table')],
-                ['list', t(language, '列表', 'List')],
-              ] as const
-            ).map(([m, label]) => (
-              <button
-                key={m}
-                type="button"
-                className={`suite-tab-btn ${viewMode === m ? 'is-active' : ''}`}
-                onClick={() => setViewMode(m)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+        {/* Quiet borderless right text links — zero chunky button pills */}
+        <div className="eno-topbar-quiet">
+          {selectedTask && !running && !initialTasks && (
+            <button
+              type="button"
+              className="eno-quiet-link"
+              onClick={() => void handleDispatch(selectedTask)}
+            >
+              {t(language, '运行', 'Run')}
+            </button>
+          )}
+          {selectedTask?.sessionId && onOpenTaskFlow && (
+            <button
+              type="button"
+              className="eno-quiet-link"
+              onClick={() => onOpenTaskFlow(selectedTask.sessionId!)}
+            >
+              {t(language, 'Flow', 'Flow')}
+            </button>
+          )}
           <button
             type="button"
-            className="cds-btn is-sm is-primary"
-            data-testid="tasks-new-btn"
-            ref={createForm.triggerRef}
-            aria-expanded={createForm.open}
-            disabled={createForm.pending}
-            onClick={createForm.toggle}
+            className="eno-quiet-link"
+            onClick={onBackToChat}
           >
-            + {t(language, '新建任务', 'New Task')}
+            {t(language, '返回对话', 'Chat')}
           </button>
         </div>
       </header>
 
-      <div className="suite-subbar">
-        <div style={{display: 'flex', gap: 4, flexWrap: 'wrap'}}>
-          <button
-            type="button"
-            className={`suite-tab-btn ${statusFilter === 'all' ? 'is-active' : ''}`}
-            onClick={() => setStatusFilter('all')}
-          >
-            {t(language, '全部', 'All')} ({tasks.length})
-          </button>
-          {STATUS_COLS.map(c => (
+      {/* Pure Enobase Living Document Canvas */}
+      <main className="eno-canvas" data-testid="living-task-document">
+        {!selectedTask ? (
+          <div className="eno-empty">
+            <p>{t(language, '暂无工程任务记录。', 'No engineering tasks yet.')}</p>
             <button
-              key={c.id}
               type="button"
-              className={`suite-tab-btn ${statusFilter === c.id ? 'is-active' : ''}`}
-              onClick={() => setStatusFilter(c.id)}
+              className="eno-quiet-link is-strong"
+              onClick={() => {
+                setSwitcherOpen(true);
+                setCreating(true);
+              }}
             >
-              {language === 'zh-CN' ? c.zh : c.en} (
-              {tasks.filter(tk => tk.status === c.id).length})
+              + {t(language, '新建任务文档', 'New task')}
             </button>
-          ))}
-        </div>
-      </div>
+          </div>
+        ) : (
+          <article className="eno-doc">
+            {/* Document H1 Title */}
+            {editingTitle ? (
+              <input
+                type="text"
+                className="eno-title-input"
+                autoFocus
+                value={titleDraft}
+                onChange={e => setTitleDraft(e.currentTarget.value)}
+                onBlur={() => {
+                  const next = titleDraft.trim();
+                  setEditingTitle(false);
+                  if (next && next !== selectedTask.title) {
+                    void persistPatch(selectedTask, {title: next});
+                  }
+                }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') e.currentTarget.blur();
+                  if (e.key === 'Escape') setEditingTitle(false);
+                }}
+              />
+            ) : (
+              <h1
+                className="eno-title"
+                onClick={() => {
+                  setTitleDraft(selectedTask.title);
+                  setEditingTitle(true);
+                }}
+              >
+                {selectedTask.title}
+              </h1>
+            )}
 
-      {createForm.open ? (
-        <form
-          data-testid="tasks-create-form"
-          onSubmit={event => {
-            event.preventDefault();
-            void handleCreate();
-          }}
-          onKeyDown={createForm.onKeyDown}
-          onCompositionStart={createForm.onCompositionStart}
-          onCompositionEnd={createForm.onCompositionEnd}
-          style={{
-            padding: '12px 20px',
-            borderBottom: '1px solid var(--cds-hairline)',
-            background: 'var(--cds-surface-0)',
-            display: 'flex',
-            gap: 8,
-            flexWrap: 'wrap',
-            alignItems: 'center',
-          }}
-        >
-          <input
-            ref={createForm.titleRef}
-            type="text"
-            className="suite-input"
-            placeholder={t(language, '任务标题…', 'Task title…')}
-            value={newTitle}
-            onChange={e => setNewTitle(e.target.value)}
-            style={{flex: '1 1 240px'}}
-          />
-          <button
-            type="button"
-            className="cds-btn is-sm"
-            disabled={createForm.pending}
-            onClick={createForm.cancel}
-          >
-            {t(language, '取消', 'Cancel')}
-          </button>
-          <button
-            type="submit"
-            className="cds-btn is-sm is-primary"
-            disabled={!newTitle.trim() || createForm.pending}
-          >
-            {t(language, '创建任务', 'Create')}
-          </button>
-          {createForm.error ? <div role="alert">{createForm.error}</div> : null}
-        </form>
-      ) : null}
+            {/* Properties — Single Vertical Column, Zero Boxes/Borders */}
+            <section className="eno-section" aria-label={t(language, '属性', 'Properties')}>
+              <h2 className="eno-section-title">
+                {t(language, '属性', 'Properties')}
+              </h2>
 
-      <div className="engineering-task-layout">
-        <div className="suite-body engineering-task-body">
-          {taskId && !showAll && quickChatTask ? (
-            renderTaskCard(quickChatTask)
-          ) : viewMode === 'kanban' ? (
-            <div className="engineering-task-board">
-              {STATUS_COLS.map(col => {
-                const colTasks = filtered.filter(tk => tk.status === col.id);
-                return (
-                  <div
-                    key={col.id}
-                    style={{display: 'flex', flexDirection: 'column', gap: 10}}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '0 4px',
-                      }}
+              <dl className="eno-props">
+                <div className="eno-prop-row">
+                  <dt>{t(language, '状态', 'Status')}</dt>
+                  <dd>
+                    <StatusGlyph status={selectedTask.status} />
+                    <select
+                      className="eno-bare-select"
+                      aria-label={t(language, '状态', 'Status')}
+                      value={selectedTask.status}
+                      onChange={e =>
+                        void persistPatch(selectedTask, {
+                          status: e.currentTarget.value as EngineeringTaskStatus,
+                        })
+                      }
                     >
-                      <strong style={{fontSize: 12.5}}>
-                        {language === 'zh-CN' ? col.zh : col.en}
-                      </strong>
-                      <span className="suite-pill">{colTasks.length}</span>
+                      {STATUS_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(language, opt.zh, opt.en)}
+                        </option>
+                      ))}
+                    </select>
+                  </dd>
+                </div>
+
+                <div className="eno-prop-row">
+                  <dt>{t(language, '优先级', 'Priority')}</dt>
+                  <dd>
+                    <PriorityGlyph priority={selectedTask.priority} />
+                    <select
+                      className="eno-bare-select"
+                      aria-label={t(language, '优先级', 'Priority')}
+                      value={selectedTask.priority}
+                      onChange={e =>
+                        void persistPatch(selectedTask, {
+                          priority: e.currentTarget.value as EngineeringTaskPriority,
+                        })
+                      }
+                    >
+                      {PRIORITY_OPTIONS.map(opt => (
+                        <option key={opt.value} value={opt.value}>
+                          {t(language, opt.zh, opt.en)}
+                        </option>
+                      ))}
+                    </select>
+                  </dd>
+                </div>
+
+                <div className="eno-prop-row">
+                  <dt>{t(language, '负责人', 'Assignee')}</dt>
+                  <dd>
+                    {liveExec && (
+                      <>
+                        <span className="eno-avatar">
+                          <AgentBrandIcon
+                            kernelId={normalizeVendorBrand(liveExec.vendor)}
+                            theme={theme}
+                            size={14}
+                          />
+                        </span>
+                        <span>{liveExec.agentName}</span>
+                      </>
+                    )}
+                  </dd>
+                </div>
+
+                <div className="eno-prop-row">
+                  <dt>{t(language, '发起人', 'Reporter')}</dt>
+                  <dd>
+                    <span className="eno-avatar">
+                      <AgentBrandIcon kernelId="master" theme={theme} size={14} />
+                    </span>
+                    <span>Harnessless Bot</span>
+                  </dd>
+                </div>
+
+                <div className="eno-prop-row">
+                  <dt>
+                    {scopePaths.length > 0
+                      ? t(language, '写域文件', 'Scope')
+                      : t(language, '更新时间', 'Updated')}
+                  </dt>
+                  <dd>
+                    <span className="eno-prop-plain">
+                      {scopePaths.length > 0
+                        ? scopePaths.join(', ')
+                        : selectedTask.dueLabel ||
+                          formatEnobaseDate(selectedTask.updatedAt, language)}
+                    </span>
+                  </dd>
+                </div>
+
+                <div className="eno-prop-row">
+                  <dt>{t(language, '所属项目', 'Project')}</dt>
+                  <dd>
+                    <FolderGlyph />
+                    <span>{cleanRepo || t(language, '当前工作区', 'Workspace')}</span>
+                  </dd>
+                </div>
+              </dl>
+            </section>
+
+            {/* Activity — Exact Enobase Hairline Timeline + Quiet Quote Box + Live AI Footer */}
+            <section
+              className="eno-section eno-activity-section"
+              data-testid="living-task-activity"
+              aria-label={t(language, '动态', 'Activity')}
+            >
+              <h2 className="eno-section-title">
+                {t(language, '动态', 'Activity')}
+              </h2>
+
+              <ol className="eno-timeline">
+                {activityRows.map(row => (
+                  <li key={row.id} className="eno-tl-item">
+                    <span className="eno-tl-glyph" aria-hidden="true">
+                      {row.glyph}
+                    </span>
+                    <div className="eno-tl-content">
+                      <div className="eno-tl-line">
+                        <strong>{row.actor}</strong>
+                        <span className="eno-tl-verb">{row.verb}</span>
+                        {row.dateLabel && (
+                          <time className="eno-tl-time">{row.dateLabel}</time>
+                        )}
+                      </div>
+                      {row.comment && (
+                        <div className="eno-tl-comment">
+                          <MpMarkdown text={row.comment} />
+                        </div>
+                      )}
                     </div>
-                    {colTasks.map(renderTaskCard)}
+                  </li>
+                ))}
+
+                {/* Whisper-quiet live footer matching Enobase "Suggesting tasks related to this record..." */}
+                <li className="eno-tl-item is-ai-footer">
+                  <span className="eno-tl-glyph" aria-hidden="true">
+                    <AiBotPulseGlyph />
+                  </span>
+                  <div className="eno-tl-content">
+                    <div className="eno-tl-ai-text">{liveFooterText}</div>
                   </div>
-                );
-              })}
-            </div>
-          ) : viewMode === 'table' ? (
-            <div className="suite-card engineering-task-table">
-              <table className="suite-table">
-                <thead>
-                  <tr>
-                    <th>{t(language, '任务', 'Task')}</th>
-                    <th>{t(language, '状态', 'Status')}</th>
-                    <th>{t(language, '优先级', 'Priority')}</th>
-                    <th>{t(language, '执行者', 'Assigned Agent')}</th>
-                    <th>{t(language, '关联实体', 'Linked')}</th>
-                    <th>{t(language, '操作', 'Action')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filtered.map(tk => (
-                    <tr key={tk.id}>
-                      <td>
-                        <div style={{fontWeight: 600}}>{tk.title}</div>
-                        <p className="engineering-task-summary">
-                          {tk.description.split('\n')[0]}
-                        </p>
-                      </td>
-                      <td>{statusPill(tk)}</td>
-                      <td>{renderPriority(tk.priority)}</td>
-                      <td>{renderAssignee(tk)}</td>
-                      <td>{renderBadges(tk)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="cds-btn is-sm is-primary"
-                          onClick={() => setTableTaskId(tk.id)}
-                        >
-                          {t(language, '打开任务', 'Open task')}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className="engineering-task-list">
-              {filtered.map(renderTaskCard)}
-            </div>
-          )}
-        </div>
-        {quickChatTask && renderDrawer(quickChatTask)}
-      </div>
+                </li>
+              </ol>
+            </section>
+          </article>
+        )}
+      </main>
     </section>
   );
 }

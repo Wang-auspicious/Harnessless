@@ -990,18 +990,16 @@ export function EngineeringDashboardView({
     >
       {/* Top Bar */}
       <header className="suite-header eng-dashboard-header">
-        <div style={{display: 'flex', alignItems: 'center', gap: 10}}>
+        <div className="ws-page-title-group">
           <button
             type="button"
-            className="cds-btn is-sm"
+            className="ws-back-icon-btn"
+            title={t(language, '返回主对话', 'Back to Master Agent')}
             onClick={onBackToChat}
           >
-            <CdsIcon name="ArrowLeft" size="xs" />
-            <span>{t(language, '主对话', 'Agents')}</span>
+            <CdsIcon name="Chart" size="small" />
           </button>
-          <strong style={{fontSize: 15}}>
-            {t(language, '工程总览', 'Engineering Dashboard')}
-          </strong>
+          <h1>{t(language, '工程驾驶舱', 'Dashboard')}</h1>
           {saving ? (
             <span className="suite-pill">
               {t(language, '正在保存…', 'Saving…')}
