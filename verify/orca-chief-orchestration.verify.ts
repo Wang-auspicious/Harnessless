@@ -157,6 +157,8 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
   const root = mkdtempSync(join(tmpdir(), 'forge-orca-chief-'));
   const appDataDir = join(root, 'app');
   let chiefStep = 0;
+  const entered = Promise.withResolvers<void>();
+  const releaseChief = Promise.withResolvers<void>();
   let enabledBotsCache: readonly {
     readonly id: string;
     readonly name: string;
@@ -167,6 +169,11 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
     dataDir: appDataDir,
     seedDemoOnEmpty: false,
     guestBackend: makeMockGuestBackend(async req => {
+      if (JSON.parse(req.userPrompt).latestInstruction === 'hold this conversation') {
+        entered.resolve();
+        await releaseChief.promise;
+        return makeCliOk('{"final":"done"}',req.cliId,req.model);
+      }
       chiefStep += 1;
       if (chiefStep === 1) {
         const calls = enabledBotsCache.flatMap(bot =>
@@ -316,7 +323,15 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
     for (const release of releases) release();
     await delay(40);
     assert.equal(chiefStep, 1);
+    const anotherTurn = runtime.master.collab.postToChannel(BOT_INBOX_SESSION_ID, {
+      content:'hold this conversation', language:'en', composerRun:{mode:'live',cliId:'claude',model:'test'},
+    });
+    await entered.promise;
     lastWorker();
+    await delay(40);
+    assert.equal(chiefStep,1,'the final receipt must wait for the busy chief');
+    releaseChief.resolve();
+    await anotherTurn;
     for (let i = 0; i < 50 && chiefStep === 1; i++) await delay(20);
     assert.equal(chiefStep, 2);
     await Promise.all([runtime.master.collab.resumeChiefBatches(), runtime.master.collab.resumeChiefBatches()]);
@@ -430,7 +445,7 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
 
 test('restart delivers a four-worker batch with an interrupted final worker exactly once', async () => {
   const root = mkdtempSync(join(tmpdir(), 'chief-restart-'));
-  const instruction = 'Collect four independent reviews and write a summary.';
+  const instruction = 'Collect four independent reviews and write a specification.';
   const workers: Array<(text: string) => void> = [];
   let steps = 0;
   const options = {
@@ -444,6 +459,10 @@ test('restart delivers a four-worker batch with an interrupted final worker exac
       }))}), req.cliId, req.model);
       assert.deepEqual(prompt.workerReports.map((row: {status:string}) => row.status).sort(),
         ['completed','completed','completed','failed']);
+      if (steps===2) return makeCliOk(JSON.stringify({
+        tool:'note_or_adr_write', authorization:instruction,
+        args:{threadId:prompt.workerReports[0].threadId,kind:'ai_spec',title:'Review specification',markdown:'Three reviews received. Fourth interrupted.'},
+      }),req.cliId,req.model);
       return makeCliOk(JSON.stringify({final:'Three reviews received. Fourth interrupted.'}), req.cliId, req.model);
     }),
   };
@@ -465,11 +484,14 @@ test('restart delivers a four-worker batch with an interrupted final worker exac
     await runtime.stop();
     runtime = new ForgeRuntime(options);
     await runtime.start();
-    for (let i=0; i<100 && steps===1; i++) await delay(20);
+    for (let i=0; i<100 && steps<3; i++) await delay(20);
     const answer = runtime.store.db.prepare('SELECT content FROM v4_collab_posts WHERE id=?').get('chief-reply-'+post.id);
     assert.match(String(answer?.content), /Fourth interrupted/);
     await runtime.master.collab.resumeChiefBatches(undefined,true);
-    assert.equal(steps, 2);
+    assert.equal(steps, 3);
+    const specs = runtime.store.suite.listNotes().filter(note => note.title === 'Review specification');
+    assert.equal(specs.length,1);
+    assert.match(specs[0]!.contentMarkdown,/Fourth interrupted/);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive:true, force:true});

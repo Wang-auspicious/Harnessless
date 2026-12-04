@@ -2269,11 +2269,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
           // Orca non-blocking dispatch: fire worker asynchronously and return dispatch handle
           // immediately (<50ms) so Coordinator never blocks or hits 12-minute turn timeout.
-          void runLightweightBotTurn(get(id), input.goal, orchMeta).catch(
-            () => {
-              // Error already persisted on thread, mailbox, and worker-failed event.
-            },
-          );
+          void runLightweightBotTurn(get(id), input.goal, orchMeta)
+            .catch(() => undefined)
+            .finally(() => master.collab.onChiefBatchReady?.(run.id));
           return {
             ...get(id),
             orchRunId: run.id,
