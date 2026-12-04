@@ -18,5 +18,6 @@
     "resolveJsonModule": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "verify/**/*.ts", "scripts/**/*.mjs"]
+  "include": ["src/**/*.ts", "verify/**/*.ts", "scripts/**/*.mjs"],
+  "exclude": ["src/renderer/**"]
 }

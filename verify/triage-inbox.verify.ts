@@ -8,7 +8,7 @@ import {
   isResolvedInBotChat,
   isRoutineWorkerReceipt,
   stripMarkdownToSummary,
-} from '../renderer/src/components/v4/triageInboxModel.ts';
+} from '../src/renderer/src/components/v4/triageInboxModel.ts';
 import type {SuperAgentAttentionItem} from '../src/shared/twin-checkpoint-types.ts';
 import type {
   InboxItemRecord,

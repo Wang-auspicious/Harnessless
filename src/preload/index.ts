@@ -1,0 +1,43 @@
+/**
+ * Hardened Electron Preload Bridge (`contextIsolation: true`, `sandbox: true`).
+ * Exposes ONLY the authenticated loopback API base URL, per-launch session
+ * token, and native directory picker IPC.
+ */
+
+import {contextBridge, ipcRenderer} from 'electron';
+import type {ForgePreloadBridge} from '../shared/api.ts';
+
+interface BridgeConfigPayload {
+  readonly apiBaseUrl?: string;
+  readonly sessionToken?: string;
+  readonly chatDraftScope?: string;
+  readonly storageNamespace?: string;
+  readonly hasNativeTitlebarOverlay?: boolean;
+  readonly platform?: string;
+}
+
+const config = ipcRenderer.sendSync(
+  'harnessless:get-bridge-config',
+) as BridgeConfigPayload | null;
+
+const bridge: ForgePreloadBridge = {
+  apiBaseUrl: config?.apiBaseUrl ?? '',
+  sessionToken: config?.sessionToken ?? '',
+  chatDraftScope: config?.chatDraftScope,
+  storageNamespace: config?.storageNamespace,
+  hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
+  platform: config?.platform,
+  copyMessage: (text, html) =>
+    ipcRenderer.invoke('harnessless:copy-message', text, html),
+  pickDirectory: () => ipcRenderer.invoke('harnessless:pick-directory'),
+  openExternal: (url: string) =>
+    ipcRenderer.invoke('harnessless:open-external', url),
+  openPath: (targetPath: string) =>
+    ipcRenderer.invoke('harnessless:open-path', targetPath),
+  openInEditor: (targetPath: string) =>
+    ipcRenderer.invoke('harnessless:open-in-editor', targetPath),
+  setWindowTheme: (theme: 'light' | 'dark') =>
+    ipcRenderer.invoke('harnessless:set-window-theme', theme),
+};
+
+contextBridge.exposeInMainWorld('harnessless', bridge);

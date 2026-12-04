@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {renderMarkdownToHtml} from '../renderer/src/lib/mp-markdown/chatMarkdown.ts';
+import {renderMarkdownToHtml} from '../src/renderer/src/lib/mp-markdown/chatMarkdown.ts';
 
 function references(markdown: string) {
   return [

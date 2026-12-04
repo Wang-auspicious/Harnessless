@@ -8,7 +8,7 @@ import {
   LazyChunkLoadError,
   lazyWithRetry,
   resetLazyChunkReloadGuardForTest,
-} from '../renderer/src/lib/lazy-with-retry.ts';
+} from '../src/renderer/src/lib/lazy-with-retry.ts';
 
 test('dynamic import failure detector classifies chunk and syntax load errors accurately', () => {
   assert.equal(
@@ -58,12 +58,12 @@ test('lazyWithRetry recovers from transient dynamic import failure without reloa
 
 test('no raw React.lazy calls remain in renderer views and primary panes are error-bounded', () => {
   const checkedFiles = [
-    'renderer/src/App.tsx',
-    'renderer/src/views/ForgeStudioApp.tsx',
-    'renderer/src/components/v4/RightWorkspacePane.tsx',
-    'renderer/src/components/v4/DeliveryHistoryPane.tsx',
-    'renderer/src/components/v4/EngineeringWhiteboardsView.tsx',
-    'renderer/src/components/v4/TwinGraphView.tsx',
+    'src/renderer/src/App.tsx',
+    'src/renderer/src/views/ForgeStudioApp.tsx',
+    'src/renderer/src/components/v4/RightWorkspacePane.tsx',
+    'src/renderer/src/components/v4/DeliveryHistoryPane.tsx',
+    'src/renderer/src/components/v4/EngineeringWhiteboardsView.tsx',
+    'src/renderer/src/components/v4/TwinGraphView.tsx',
   ];
   for (const rel of checkedFiles) {
     const src = readFileSync(join(process.cwd(), rel), 'utf8');
@@ -73,9 +73,9 @@ test('no raw React.lazy calls remain in renderer views and primary panes are err
       `${rel} must use lazyWithRetry instead of raw React.lazy`,
     );
   }
-  const appSrc = readFileSync(join(process.cwd(), 'renderer/src/App.tsx'), 'utf8');
-  const studioSrc = readFileSync(join(process.cwd(), 'renderer/src/views/ForgeStudioApp.tsx'), 'utf8');
-  const rightSrc = readFileSync(join(process.cwd(), 'renderer/src/components/v4/RightWorkspacePane.tsx'), 'utf8');
+  const appSrc = readFileSync(join(process.cwd(), 'src/renderer/src/App.tsx'), 'utf8');
+  const studioSrc = readFileSync(join(process.cwd(), 'src/renderer/src/views/ForgeStudioApp.tsx'), 'utf8');
+  const rightSrc = readFileSync(join(process.cwd(), 'src/renderer/src/components/v4/RightWorkspacePane.tsx'), 'utf8');
   assert.match(appSrc, /RecoverableErrorBoundary/);
   assert.match(studioSrc, /boundaryId="workspace-main"/);
   assert.match(studioSrc, /boundaryId="right-workspace-pane"/);

@@ -1,6 +1,6 @@
 # Color roles in detail
 
-[`docs/STYLEGUIDE.md`](../STYLEGUIDE.md#color) 的详细色彩角色手册。具体变量数值维护在 `renderer/src/styles/theme.css` 与 `renderer/src/styles/mp/accordee_yoji_theme.css`（`:root` 与 `.dark`），本文件只规范角色与禁忌。
+[`docs/STYLEGUIDE.md`](../STYLEGUIDE.md#color) 的详细色彩角色手册。具体变量数值维护在 `src/renderer/src/styles/theme.css` 与 `src/renderer/src/styles/mp/accordee_yoji_theme.css`（`:root` 与 `.dark`），本文件只规范角色与禁忌。
 
 ## Role table
 

@@ -19,8 +19,8 @@
   },
   "include": [
     "src/shared/**/*.ts",
-    "renderer/src/**/*.ts",
-    "renderer/src/**/*.tsx",
-    "renderer/vite.config.ts"
+    "src/renderer/src/**/*.ts",
+    "src/renderer/src/**/*.tsx",
+    "src/renderer/vite.config.ts"
   ]
 }

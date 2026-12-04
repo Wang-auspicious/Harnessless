@@ -7,7 +7,7 @@ import {
   isRoutineChatThreadTask,
   parseTaskDocumentBody,
   serializeTaskDocumentBody,
-} from '../renderer/src/components/v4/livingTaskModel.ts';
+} from '../src/renderer/src/components/v4/livingTaskModel.ts';
 import type {EngineeringTaskRecord} from '../src/shared/workspace-suite-types.ts';
 
 test('filters out routine greeting threads while keeping real engineering tasks', () => {

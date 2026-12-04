@@ -425,11 +425,11 @@ it('drives items, needs_you quick-replies, thread dispatch, atomic handover with
 
 it('contains zero prohibited external project identifiers or English-mode CJK leaks in new UI files', () => {
   const uiFiles = [
-    'renderer/src/components/v4/BotWorkspaceCenterView.tsx',
-    'renderer/src/components/v4/bot-workspace-center.css',
-    ...readdirSync(resolve('renderer/src/components/v4/bots'))
+    'src/renderer/src/components/v4/BotWorkspaceCenterView.tsx',
+    'src/renderer/src/components/v4/bot-workspace-center.css',
+    ...readdirSync(resolve('src/renderer/src/components/v4/bots'))
       .filter(f => f.endsWith('.ts') || f.endsWith('.tsx'))
-      .map(f => `renderer/src/components/v4/bots/${f}`),
+      .map(f => `src/renderer/src/components/v4/bots/${f}`),
   ];
 
   const badBrand = new RegExp(

@@ -17,7 +17,7 @@ const excalidrawFontsSrc = resolve(
 );
 const publicExcalidrawFonts = resolve(
   root,
-  'renderer/public/excalidraw-assets/fonts',
+  'src/renderer/public/excalidraw-assets/fonts',
 );
 if (existsSync(excalidrawFontsSrc)) {
   await mkdir(publicExcalidrawFonts, {recursive: true});
@@ -46,7 +46,7 @@ await esbuild({
 });
 
 await esbuild({
-  entryPoints: [resolve(root, 'src/electron/preload.ts')],
+  entryPoints: [resolve(root, 'src/preload/index.ts')],
   outfile: resolve(root, 'dist/electron/preload.cjs'),
   bundle: true,
   platform: 'node',
@@ -71,6 +71,6 @@ await esbuild({
 });
 
 await viteBuild({
-  configFile: resolve(root, 'renderer/vite.config.ts'),
+  configFile: resolve(root, 'src/renderer/vite.config.ts'),
   logLevel: 'info',
 });

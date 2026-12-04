@@ -1,6 +1,6 @@
 # Harnessless UI Style Guide
 
-Harnessless 界面与视觉规范。具体 token 数值统一定义在 `renderer/src/styles/theme.css` 与 `renderer/src/styles/mp/accordee_yoji_theme.css`；本文件只定义**角色与规则**，不重复抄写具体色值。
+Harnessless 界面与视觉规范。具体 token 数值统一定义在 `src/renderer/src/styles/theme.css` 与 `src/renderer/src/styles/mp/accordee_yoji_theme.css`；本文件只定义**角色与规则**，不重复抄写具体色值。
 
 整体气质保持**单色克制、安静让位**：中性灰度承担工作台骨架，彩色严格保留给真实状态（焦点环、破坏性操作、运行/失败圆点、Git 差异装饰）。工作台承载的是对话流、规格文档、Flow 与源码差异，自身壳层必须退居幕后。拿不准时按以下优先级选择：
 

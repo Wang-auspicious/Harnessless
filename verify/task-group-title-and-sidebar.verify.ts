@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {deriveTaskGroupTitle} from '../src/store/workspace-suite-repo.ts';
-import {buildSidebarProjectTree} from '../renderer/src/components/v4/sidebarProjectTree.ts';
+import {buildSidebarProjectTree} from '../src/renderer/src/components/v4/sidebarProjectTree.ts';
 import type {
   MasterSession,
   UnifiedThreadProjection,
-} from '../renderer/src/api/v4-types.ts';
+} from '../src/renderer/src/api/v4-types.ts';
 
 test('deriveTaskGroupTitle extracts shared task prefix instead of slicing raw conversational prompts', () => {
   const title = deriveTaskGroupTitle(

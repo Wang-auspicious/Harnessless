@@ -18,7 +18,7 @@
 
 # Design System
 
-所有界面工作（布局、色彩、字号、间距、组件选型、交互行为）必须遵守 [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md)。语义化 token 统一以 `renderer/src/styles/theme.css` 与 `renderer/src/styles/mp/accordee_yoji_theme.css` 为唯一真相来源。已有语义 token 覆盖的场景，禁止在组件里硬编码新的十六进制颜色、字号或阴影层级。
+所有界面工作（布局、色彩、字号、间距、组件选型、交互行为）必须遵守 [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md)。语义化 token 统一以 `src/renderer/src/styles/theme.css` 与 `src/renderer/src/styles/mp/accordee_yoji_theme.css` 为唯一真相来源。已有语义 token 覆盖的场景，禁止在组件里硬编码新的十六进制颜色、字号或阴影层级。
 
 # Electron UI Validation
 
