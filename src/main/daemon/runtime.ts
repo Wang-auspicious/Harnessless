@@ -386,6 +386,7 @@ export class ForgeRuntime {
     this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
     this.store.suite.recoverInterruptedTaskDispatches();
     this.master.swarm.recoverInterruptedThreads();
+    this.master.botGroups.recoverOnStartup();
     // A closed desktop process cannot finish the reply it claimed. Leave
     // interrupted work available for explicit retry, without rerunning tools.
     this.store.db.exec(

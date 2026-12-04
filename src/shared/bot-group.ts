@@ -1,0 +1,271 @@
+export type BotGroupReplyMode = 'mentions_only' | 'all';
+
+export type BotGroupOperationStatus =
+  'queued' | 'running' | 'completed' | 'failed' | 'stopped' | 'interrupted';
+
+export interface BotGroupMember {
+  readonly botId: string;
+  readonly sessionId: string;
+  readonly joinedAt: string;
+  readonly stoppedThroughSequence: number;
+}
+
+export interface BotGroupThread {
+  readonly id: string;
+  readonly title: string;
+  readonly members: readonly BotGroupMember[];
+  readonly formerSessionIds?: readonly string[];
+  readonly createdAt: string;
+}
+
+export interface BotGroupLatest {
+  readonly sequence: number;
+  readonly authorName: string;
+  readonly authorKind: 'owner' | 'bot' | 'system';
+  readonly preview: string;
+  readonly createdAt: string;
+}
+
+export interface BotGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly replyMode: BotGroupReplyMode;
+  readonly revision: number;
+  readonly sidebarOrder: number;
+  readonly projectPath: string;
+  readonly members: readonly BotGroupMember[];
+  readonly formerSessionIds: readonly string[];
+  readonly threads: readonly BotGroupThread[];
+  readonly latest: BotGroupLatest | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface BotGroupTurn {
+  readonly operationId: string;
+  readonly botId: string;
+  readonly botName: string;
+  readonly avatar: string | null;
+  readonly avatarColor: string | null;
+  readonly avatarOutfit: string | null;
+  readonly modelLabel: string;
+  readonly sessionId: string;
+  readonly status: BotGroupOperationStatus;
+  readonly reply: string | null;
+  readonly quiet?: boolean;
+  readonly error?: string;
+  readonly handedOff?: readonly string[];
+  readonly mailed?: readonly string[];
+  readonly startedAt: string;
+  readonly completedAt?: string;
+}
+
+export type BotGroupAuthor =
+  | {readonly kind: 'owner'; readonly name: string}
+  | {readonly kind: 'bot'; readonly id: string; readonly name: string}
+  | {readonly kind: 'system'; readonly name: string};
+
+export interface BotGroupMessage {
+  readonly id: string;
+  readonly groupId: string;
+  readonly threadId: string;
+  readonly sequence: number;
+  readonly author: BotGroupAuthor;
+  readonly text: string;
+  readonly createdAt: string;
+  readonly rootRequestId: string;
+  readonly rootSequence: number;
+  readonly handoffDepth: number;
+  readonly requester?: {readonly id: string; readonly name: string};
+  readonly mentioned?: boolean;
+  readonly fromItems?: boolean;
+  readonly turns: readonly BotGroupTurn[];
+}
+
+export type BotSidebarSignal = 'attention' | 'unread' | 'working' | null;
+
+export interface BotSidebarWorkerSummary {
+  readonly threadId: string;
+  readonly sessionId: string;
+  readonly title: string;
+  readonly status: string;
+  readonly projectName: string;
+  readonly branch: string | null;
+  readonly updatedAt: string;
+  readonly needsAttention: boolean;
+  readonly active: boolean;
+}
+
+export interface BotSidebarBotSummary {
+  readonly botId: string;
+  readonly name: string;
+  readonly kind: string;
+  readonly avatar: string | null;
+  readonly avatarColor: string | null;
+  readonly avatarOutfit: string | null;
+  readonly paused: boolean;
+  readonly signal: BotSidebarSignal;
+  readonly attentionCount: number;
+  readonly unreadCount: number;
+  readonly workingCount: number;
+  readonly latestPreview: string;
+  readonly updatedAt: string;
+  readonly runningWorkers: readonly BotSidebarWorkerSummary[];
+  readonly finishedWorkers: readonly BotSidebarWorkerSummary[];
+  readonly runningTotal: number;
+  readonly finishedTotal: number;
+}
+
+export interface BotSidebarGroupSummary {
+  readonly groupId: string;
+  readonly name: string;
+  readonly replyMode: BotGroupReplyMode;
+  readonly memberBotIds: readonly string[];
+  readonly activeTurnCount: number;
+  readonly signal: BotSidebarSignal;
+  readonly latestPreview: string;
+  readonly updatedAt: string;
+}
+
+export interface BotSidebarSummaryPayload {
+  readonly bots: readonly BotSidebarBotSummary[];
+  readonly groups: readonly BotSidebarGroupSummary[];
+  readonly totals: {
+    readonly totalBots: number;
+    readonly totalGroups: number;
+    readonly attention: number;
+    readonly unread: number;
+    readonly working: number;
+  };
+}
+
+export const BOT_GROUP_CONTEXT_MAX = 16_000;
+export const MAX_GROUP_HANDOFF_DEPTH = 6;
+export const BOT_SIDEBAR_WORKER_CAPS = {
+  runningShown: 5,
+  finishedShown: 2,
+  step: 8,
+} as const;
+
+export function botGroupMemberSessionId(
+  groupId: string,
+  botId: string,
+  threadId = '',
+): string {
+  return threadId
+    ? `bot-group-member-${groupId}-${threadId}-${botId}`
+    : `bot-group-member-${groupId}-${botId}`;
+}
+
+export function isBotGroupMemberSession(
+  sessionId: string | null | undefined,
+): sessionId is string {
+  return (
+    typeof sessionId === 'string' && sessionId.startsWith('bot-group-member-')
+  );
+}
+
+const LEGACY_AGENT_TO_BOT_ID: Readonly<Record<string, string>> = {
+  'agent-coordinator': 'chief-supervisor',
+  coordinator: 'chief-supervisor',
+  chief: 'chief-supervisor',
+  'chief-supervisor': 'chief-supervisor',
+  'agent-pm': 'pm-analyst',
+  pm: 'pm-analyst',
+  'pm-analyst': 'pm-analyst',
+  'agent-architect': 'architect-lead',
+  architect: 'architect-lead',
+  'architect-lead': 'architect-lead',
+  'agent-engineer': 'core-builder',
+  'agent-builder': 'core-builder',
+  builder: 'core-builder',
+  'core-builder': 'core-builder',
+  'agent-reviewer': 'independent-critic',
+  'agent-critic': 'independent-critic',
+  reviewer: 'independent-critic',
+  critic: 'independent-critic',
+  'independent-reviewer': 'independent-critic',
+  'independent-critic': 'independent-critic',
+  'agent-qa': 'qa-visual-verifier',
+  qa: 'qa-visual-verifier',
+  'qa-verifier': 'qa-visual-verifier',
+  'qa-visual-verifier': 'qa-visual-verifier',
+};
+
+export function resolveCanonicalBotId(
+  rawId: string | null | undefined,
+  knownBotIds: ReadonlySet<string>,
+): string | null {
+  const trimmed = (rawId ?? '').trim();
+  if (!trimmed) return null;
+  if (knownBotIds.has(trimmed)) return trimmed;
+  const normalized = trimmed.toLowerCase();
+  if (knownBotIds.has(normalized)) return normalized;
+  const mapped = LEGACY_AGENT_TO_BOT_ID[normalized];
+  if (mapped && knownBotIds.has(mapped)) return mapped;
+  return null;
+}
+
+export function botGroupContext(
+  messages: readonly BotGroupMessage[],
+  memberSessionId: string,
+  maxChars = BOT_GROUP_CONTEXT_MAX,
+): string {
+  let seenIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]!;
+    if (
+      msg.turns.some(
+        turn =>
+          turn.sessionId === memberSessionId &&
+          turn.status === 'completed' &&
+          !turn.error,
+      )
+    ) {
+      seenIndex = i;
+      break;
+    }
+  }
+  const slice = messages.slice(Math.max(seenIndex, 0));
+  const lines: string[] = [];
+  for (let idx = 0; idx < slice.length; idx += 1) {
+    const msg = slice[idx]!;
+    if (!(seenIndex !== -1 && idx === 0)) {
+      const speaker =
+        msg.author.kind === 'owner'
+          ? msg.author.name || 'Owner'
+          : msg.author.name;
+      if (msg.text.trim()) {
+        lines.push(`${speaker}: ${msg.text.trim()}`);
+      }
+    }
+    for (const turn of msg.turns) {
+      if (turn.quiet || !turn.reply?.trim()) continue;
+      lines.push(`${turn.botName}: ${turn.reply.trim()}`);
+    }
+  }
+  const joined = lines.join('\n\n');
+  if (joined.length <= maxChars) return joined;
+  return joined.slice(-maxChars);
+}
+
+const SIGNAL_PRIORITY: Readonly<
+  Record<Exclude<BotSidebarSignal, null>, number>
+> = {
+  attention: 0,
+  unread: 1,
+  working: 2,
+};
+
+export function rankBotsBySignal<T extends {readonly signal: BotSidebarSignal}>(
+  items: readonly T[],
+): T[] {
+  return items
+    .map((item, index) => ({
+      item,
+      index,
+      priority: item.signal === null ? 3 : SIGNAL_PRIORITY[item.signal],
+    }))
+    .sort((a, b) => a.priority - b.priority || a.index - b.index)
+    .map(entry => entry.item);
+}

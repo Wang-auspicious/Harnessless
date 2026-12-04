@@ -23,15 +23,22 @@ export function orderedThreadReplies(events: readonly UnifiedThreadEventItem[]):
   return result;
 }
 
+const LEGACY_BOILERPLATE_ONLY =
+  /^(?:[，,。.:：\s]*(?:小队正在独立工作区内推进|Working inside isolated scope)[。.]?)+$/i;
+
 export function cleanThreadInstruction(text: string) {
-  return text
-    .replace(/^已派发(?:只读分析|线程|任务)「[^」]+」[。.:：\s]*/u, '')
+  const stripped = text
+    .replace(/^已派发(?:只读分析|线程|任务)「[^」]+」[，,。.:：\s]*/u, '')
     .replace(
-      /^Dispatched\s+(?:read-only\s+)?(?:thread|analysis)\s+["“][^"”]+["”][.:\s]*/i,
+      /^Dispatched\s+(?:read-only\s+)?(?:thread|analysis)\s+["“][^"”]+["”][,.\s:]*?/i,
       '',
     )
     .replace(/^在你的工作树中执行[:：]\s*/u, '')
     .trim();
+  if (!stripped || LEGACY_BOILERPLATE_ONLY.test(stripped)) {
+    return '';
+  }
+  return stripped;
 }
 
 export function threadMessage(event: UnifiedThreadEventItem) {

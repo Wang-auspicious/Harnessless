@@ -1,5 +1,6 @@
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
+import {BotGroupStore} from '../main/bots/bot-group-store.ts';
 import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
 import {initProjectBaselineDocs} from '../main/spec-workflow/project-docs-workspace.ts';
 import {ReqLeadOrchestrator} from '../main/spec-workflow/req-lead-orchestrator.ts';
@@ -196,6 +197,41 @@ async function dispatchOverHttp(
   const [cmd, sub] = positionals;
   if (cmd === 'status') {
     return callApi(apiUrl, token, 'GET', '/api/v4/orchestration/status');
+  }
+  if (cmd === 'bot-group' && sub === 'list') {
+    return callApi(apiUrl, token, 'GET', '/api/v4/bot-groups');
+  }
+  if (cmd === 'bot-group' && sub === 'create') {
+    return callApi(apiUrl, token, 'POST', '/api/v4/bot-groups', {
+      name: strFlag(flags, 'name') ?? '',
+      memberBotIds: parseList(strFlag(flags, 'members')),
+      replyMode: strFlag(flags, 'reply-mode') ?? 'mentions_only',
+      projectPath: strFlag(flags, 'project') ?? '',
+    });
+  }
+  if (cmd === 'bot-group' && sub === 'send') {
+    const groupId = strFlag(flags, 'group') ?? '';
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/bot-groups/${encodeURIComponent(groupId)}/messages`,
+      {
+        text: strFlag(flags, 'text') ?? positionals.slice(2).join(' '),
+        threadId: strFlag(flags, 'thread') ?? '',
+        clientMessageId: strFlag(flags, 'id'),
+      },
+    );
+  }
+  if (cmd === 'bot-group' && sub === 'stop') {
+    const groupId = strFlag(flags, 'group') ?? '';
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/bot-groups/${encodeURIComponent(groupId)}/stop`,
+      {},
+    );
   }
   if (cmd === 'run' && sub === 'create') {
     return callApi(apiUrl, token, 'POST', '/api/v4/orchestration/runs', {
@@ -501,6 +537,26 @@ async function dispatchDirect(
       activeRunCount: runs.filter(r => r.status === 'active').length,
       totalRunCount: runs.length,
     };
+  }
+  if (cmd === 'bot-group' && sub === 'list') {
+    return {groups: new BotGroupStore(orch.db).listGroups()};
+  }
+  if (cmd === 'bot-group' && sub === 'create') {
+    const group = new BotGroupStore(orch.db).createGroup({
+      name: strFlag(flags, 'name') ?? '',
+      memberBotIds: parseList(strFlag(flags, 'members')),
+      replyMode: strFlag(flags, 'reply-mode') === 'all' ? 'all' : 'mentions_only',
+      projectPath: strFlag(flags, 'project') ?? '',
+    });
+    return {group};
+  }
+  if (cmd === 'bot-group' && sub === 'stop') {
+    const groupId = strFlag(flags, 'group');
+    if (!groupId) throw new Error('--group is required');
+    return new BotGroupStore(orch.db).stopGroup(groupId);
+  }
+  if (cmd === 'bot-group' && sub === 'send') {
+    throw new Error('bot-group send requires --api-url (or HARNESSLESS_API_URL) so live member turns can run.');
   }
   if (cmd === 'run' && sub === 'create') {
     const objective = strFlag(flags, 'objective');

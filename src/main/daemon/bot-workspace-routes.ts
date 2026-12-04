@@ -19,6 +19,15 @@ import {
   type BotPermissionMode,
   type BotScheduleConfig,
 } from '../../shared/bot-system.ts';
+import {
+  resolveCanonicalBotId,
+  type BotGroupReplyMode,
+  type BotSidebarBotSummary,
+  type BotSidebarGroupSummary,
+  type BotSidebarSignal,
+  type BotSidebarSummaryPayload,
+  type BotSidebarWorkerSummary,
+} from '../../shared/bot-group.ts';
 import {BOT_TEMPLATE_SKILLS} from '../../shared/bot-templates.ts';
 import type {BotControlView, BotThreadView} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
@@ -430,6 +439,8 @@ export async function handleBotWorkspaceRoute(
     return send(
       control(master, url.searchParams.get('botId') || 'chief-supervisor'),
     );
+  if (id === 'sidebar-summary' && sub.length === 1 && req.method === 'GET')
+    return send(buildBotSidebarSummary(master));
   if (
     id === 'chief-supervisor' &&
     action === 'heartbeat' &&
@@ -890,4 +901,251 @@ export async function handleBotWorkspaceRoute(
   }
 
   throw new ForgeError('NOT_FOUND', 'Unknown bot workspace route', 404);
+}
+
+const ACTIVE_WORKER_STATUSES = new Set([
+  'running',
+  'starting',
+  'queued',
+  'monitoring',
+  'waiting',
+  'awaiting_human',
+  'stalled',
+]);
+
+const ATTENTION_WORKER_STATUSES = new Set([
+  'awaiting_human',
+  'stalled',
+  'failed',
+]);
+
+export function buildBotSidebarSummary(
+  master: MasterAgentEngine,
+): BotSidebarSummaryPayload {
+  const hostStore = master.getStore();
+  const bots = master.botWorkspaces.list();
+  const knownBotIds = new Set(bots.map(b => b.id));
+  const bridge = resolveBotBridgeForHost(hostStore.db, master.botWorkspaces);
+  const countsMap = bridge.countsByBot();
+
+  const workersByBot = new Map<string, BotSidebarWorkerSummary[]>();
+  const seenThreads = new Set<string>();
+  const addWorker = (rawBotId: string | undefined, w: BotSidebarWorkerSummary) => {
+    const canonical = resolveCanonicalBotId(rawBotId, knownBotIds);
+    if (!canonical || seenThreads.has(w.threadId)) return;
+    seenThreads.add(w.threadId);
+    const list = workersByBot.get(canonical) ?? [];
+    list.push(w);
+    workersByBot.set(canonical, list);
+  };
+
+  const allChiefThreads = listChiefThreads(hostStore);
+  for (const s of hostStore.v4.listConversationSessions()) {
+    const projectName =
+      hostStore.getRepository(s.repoId)?.name ||
+      (s.workspacePath ? basename(s.workspacePath) : s.title);
+    for (const th of allChiefThreads.filter(t => t.sessionId === s.id)) {
+      const status = String(th.status || 'idle');
+      addWorker(th.botId, {
+        threadId: th.id,
+        sessionId: s.id,
+        title: th.title,
+        status,
+        projectName,
+        branch: th.branch ?? null,
+        updatedAt: th.updatedAt || s.updatedAt,
+        needsAttention: ATTENTION_WORKER_STATUSES.has(status),
+        active: ACTIVE_WORKER_STATUSES.has(status),
+      });
+    }
+    for (const sw of master.swarm.listThreads(s.id)) {
+      const status = String(sw.status || 'idle');
+      addWorker(sw.activeAgentId || 'chief-supervisor', {
+        threadId: sw.threadId,
+        sessionId: s.id,
+        title: sw.title,
+        status,
+        projectName,
+        branch: null,
+        updatedAt: sw.updatedAt || s.updatedAt,
+        needsAttention: ATTENTION_WORKER_STATUSES.has(status),
+        active: ACTIVE_WORKER_STATUSES.has(status),
+      });
+    }
+  }
+
+  const botSummaries: BotSidebarBotSummary[] = bots.map(bot => {
+    const counts = countsMap.get(bot.id) ?? {
+      items: 0,
+      needsYou: 0,
+      activeWork: 0,
+    };
+    const allWorkers = (workersByBot.get(bot.id) ?? []).sort((a, b) => {
+      if (a.needsAttention !== b.needsAttention) return a.needsAttention ? -1 : 1;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+    const runningWorkers = allWorkers.filter(w => w.active);
+    const finishedWorkers = allWorkers.filter(w => !w.active);
+    const workerAttention = runningWorkers.filter(w => w.needsAttention).length;
+    const attentionCount = counts.needsYou + workerAttention;
+    const workingCount = Math.max(runningWorkers.length, counts.activeWork);
+    const isPaused = bot.status === 'paused';
+    const signal: BotSidebarSignal = isPaused
+      ? null
+      : attentionCount > 0
+        ? 'attention'
+        : workingCount > 0
+          ? 'working'
+          : null;
+    const newest = allWorkers[0];
+    return {
+      botId: bot.id,
+      name: bot.name,
+      kind: bot.kind,
+      avatar: bot.avatar ?? null,
+      avatarColor: bot.avatarColor ?? null,
+      avatarOutfit: bot.avatarOutfit ?? null,
+      paused: isPaused,
+      signal,
+      attentionCount,
+      unreadCount: 0,
+      workingCount,
+      latestPreview: newest?.title || bot.model || '',
+      updatedAt: newest?.updatedAt || bot.updatedAt,
+      runningWorkers,
+      finishedWorkers,
+      runningTotal: runningWorkers.length,
+      finishedTotal: finishedWorkers.length,
+    };
+  });
+
+  const groupSummaries: BotSidebarGroupSummary[] = master.botGroups
+    .listGroups()
+    .map(group => {
+      const activeTurnCount = master.botGroups.store.countActiveOperations(
+        group.id,
+      );
+      return {
+        groupId: group.id,
+        name: group.name,
+        replyMode: group.replyMode,
+        memberBotIds: group.members.map(m => m.botId),
+        activeTurnCount,
+        signal: activeTurnCount > 0 ? 'working' : null,
+        latestPreview: group.latest
+          ? `${group.latest.authorName}: ${group.latest.preview}`
+          : '',
+        updatedAt: group.latest?.createdAt || group.updatedAt,
+      };
+    });
+
+  return {
+    bots: botSummaries,
+    groups: groupSummaries,
+    totals: {
+      totalBots: botSummaries.length,
+      totalGroups: groupSummaries.length,
+      attention: botSummaries.filter(b => b.signal === 'attention').length,
+      unread: botSummaries.filter(b => b.signal === 'unread').length,
+      working:
+        botSummaries.filter(b => b.signal === 'working').length +
+        groupSummaries.filter(g => g.signal === 'working').length,
+    },
+  };
+}
+
+export async function handleBotGroupRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  master: MasterAgentEngine,
+  h: V4RouteHelpers,
+): Promise<boolean> {
+  const sub = url.pathname
+    .slice('/api/v4/bot-groups'.length)
+    .split('/')
+    .filter(Boolean)
+    .map(decodeURIComponent);
+  const [groupId, action] = sub;
+  const send = (data: unknown, status = 200) => {
+    h.sendJson(res, status, data);
+    return true;
+  };
+  const body = async () => asRecord(await h.readJsonBody(req));
+
+  if (!groupId && req.method === 'GET') {
+    return send({groups: master.botGroups.listGroups()});
+  }
+  if (!groupId && req.method === 'POST') {
+    const b = await body();
+    const memberBotIds = Array.isArray(b.memberBotIds)
+      ? b.memberBotIds.map(String)
+      : [];
+    const replyMode: BotGroupReplyMode =
+      b.replyMode === 'all' ? 'all' : 'mentions_only';
+    const group = master.botGroups.createGroup({
+      name: reqString(b, 'name', 120),
+      memberBotIds,
+      replyMode,
+      projectPath: typeof b.projectPath === 'string' ? b.projectPath : '',
+    });
+    return send({group}, 201);
+  }
+  if (groupId && !action && req.method === 'GET') {
+    return send({group: master.botGroups.getGroup(groupId)});
+  }
+  if (groupId && !action && req.method === 'PATCH') {
+    const b = await body();
+    const group = master.botGroups.updateGroup(groupId, {
+      revision: typeof b.revision === 'number' ? b.revision : undefined,
+      name: typeof b.name === 'string' ? b.name : undefined,
+      replyMode:
+        b.replyMode === 'all' || b.replyMode === 'mentions_only'
+          ? b.replyMode
+          : undefined,
+      projectPath: typeof b.projectPath === 'string' ? b.projectPath : undefined,
+      memberBotIds: Array.isArray(b.memberBotIds)
+        ? b.memberBotIds.map(String)
+        : undefined,
+      sidebarOrder:
+        typeof b.sidebarOrder === 'number' ? b.sidebarOrder : undefined,
+    });
+    return send({group});
+  }
+  if (groupId && !action && req.method === 'DELETE') {
+    await master.botGroups.deleteGroup(groupId);
+    return send({deleted: groupId});
+  }
+  if (groupId && action === 'messages' && req.method === 'GET') {
+    const threadId = url.searchParams.get('threadId') ?? '';
+    const limitParam = url.searchParams.get('limit');
+    const beforeParam = url.searchParams.get('beforeSequence');
+    const messages = master.botGroups.listMessages(groupId, threadId, {
+      limit: limitParam ? Number(limitParam) : undefined,
+      beforeSequence: beforeParam ? Number(beforeParam) : undefined,
+    });
+    return send({
+      group: master.botGroups.getGroup(groupId),
+      messages,
+      activeTurnCount: master.botGroups.store.countActiveOperations(groupId),
+    });
+  }
+  if (groupId && action === 'messages' && req.method === 'POST') {
+    const b = await body();
+    const result = await master.botGroups.sendMessage({
+      groupId,
+      threadId: typeof b.threadId === 'string' ? b.threadId : '',
+      text: reqString(b, 'text', 20_000),
+      authorName: typeof b.authorName === 'string' ? b.authorName : undefined,
+      clientMessageId:
+        typeof b.clientMessageId === 'string' ? b.clientMessageId : undefined,
+    });
+    return send(result, 201);
+  }
+  if (groupId && action === 'stop' && req.method === 'POST') {
+    const outcome = await master.botGroups.stopGroup(groupId);
+    return send(outcome);
+  }
+
+  throw new ForgeError('NOT_FOUND', 'Unknown bot-group route', 404);
 }

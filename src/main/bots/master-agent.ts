@@ -6,6 +6,7 @@ import {SuiteAutoProjector} from '../orchestration/suite-auto-projector.ts';
 import {ChiefSupervisor} from './chief-supervisor.ts';
 import {createChiefTools, type ChiefTools} from './chief-tools.ts';
 import {HeartbeatWatchdog} from '../daemon/heartbeat-watchdog.ts';
+import {BotGroupRuntime} from './bot-group-runtime.ts';
 import {BotWorkspaceStore} from './bot-workspace.ts';
 import {inferTaskPaths} from '../orchestration/task-context.ts';
 /**
@@ -494,6 +495,7 @@ export class MasterAgentEngine {
   readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
   readonly botWorkspaces: BotWorkspaceStore;
+  readonly botGroups: BotGroupRuntime;
   readonly orchestration: OrchestrationStore;
   readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
@@ -633,6 +635,12 @@ export class MasterAgentEngine {
       store: this.store,
       runner: this.runner,
       publish: this.publish,
+    });
+    this.botGroups = new BotGroupRuntime({
+      db: this.store.db,
+      botWorkspaces: this.botWorkspaces,
+      gateway: this.gateway,
+      publish: event => this.publish(event as V4SseEvent),
     });
     this.collab = new RequirementsCollabEngine({
       store: this.store,
