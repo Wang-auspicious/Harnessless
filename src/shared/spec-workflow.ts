@@ -110,6 +110,7 @@ export interface SpecReviewRound {
     readonly modelLabel: string;
     readonly status: 'completed' | 'failed' | 'quiet';
     readonly excerpt: string;
+    readonly error?: string | null;
   }[];
 }
 
@@ -221,8 +222,10 @@ export function detectCrossVendorCoverage(
   return families.size >= 2;
 }
 
+// Matches real LLM bullet/numbered/bold/backtick critique lines in English or Chinese:
+// e.g. `` `[BLOCKING] [spec.md]` ... ``, `- **[BLOCKING]** [spec.md] ...`, `1. [ADVISORY] (test.md) ...`, `- [阻塞] [prd.md] ...`
 const FINDING_LINE_RE =
-  /^\s*(?:[-*]\s*)?\[(BLOCKING|ADVISORY)\](?:\s*\[([^\]]+)\])?\s*(.+)$/i;
+  /^\s*(?:#{1,4}\s*)?(?:(?:[-*•]|\d+[.)])\s*)?[`*_]{0,3}\[(BLOCKING|ADVISORY|阻塞|阻断|建议)\][`*_]{0,3}(?:\s*[`*_]{0,3}[[(]([^\]()]+)[\])][`*_]{0,3})?[`*_]{0,3}(?:[:：\s—–-]+)(.+)$/iu;
 
 const CITATION_RE =
   /`([^`\s]+(?:\.[a-z0-9]+(?::\d+(?:-\d+)?)?))`|\b((?:src|docs|tests|app|packages)\/[^\s,;)]+)/i;
@@ -242,10 +245,13 @@ export function parseBotCritiqueReply(input: {
   for (const line of lines) {
     const match = FINDING_LINE_RE.exec(line);
     if (!match) continue;
+    const rawTag = match[1]!.toUpperCase();
     const severity =
-      match[1]!.toUpperCase() === 'BLOCKING' ? 'blocking' : 'advisory';
+      rawTag === 'BLOCKING' || rawTag === '阻塞' || rawTag === '阻断'
+        ? 'blocking'
+        : 'advisory';
     const rawTarget = (match[2] ?? '').trim();
-    const summary = match[3]!.trim();
+    const summary = match[3]!.replace(/^\*{1,2}\s*/, '').trim();
     if (!summary) continue;
 
     const citationMatch = CITATION_RE.exec(summary);

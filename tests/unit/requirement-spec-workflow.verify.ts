@@ -22,7 +22,10 @@ import {
   SpecWorkflowService,
   type TaskProjectionAdapter,
 } from '../../src/main/spec-workflow/spec-workflow-service.ts';
-import {validateChangeId} from '../../src/shared/spec-workflow.ts';
+import {
+  parseBotCritiqueReply,
+  validateChangeId,
+} from '../../src/shared/spec-workflow.ts';
 import type {EngineeringTaskRecord} from '../../src/shared/workspace-suite-types.ts';
 
 function createMemoryTaskAdapter(): TaskProjectionAdapter {
@@ -604,6 +607,139 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
     assert.equal(dup.recorded, false);
   } finally {
     store.close();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('parseBotCritiqueReply extracts backtick, bold, numbered, heading, and Chinese critique lines while preserving inline code', () => {
+  let seq = 1;
+  const replyText = [
+    '`[BLOCKING] [spec.md]` `scanDir` lacks dry-run guard before deletion in `src/scanner.ts:1`',
+    '- **[BLOCKING]** [prd.md] — missing rollback acceptance criteria',
+    '1. [ADVISORY] (test.md): add concurrent traversal test',
+    '- [阻塞] [tasks.md] 未声明隔离工作树验证步骤',
+    '### [建议] 补充错误码映射说明',
+  ].join('\n');
+
+  const findings = parseBotCritiqueReply({
+    round: 1,
+    authorBotId: 'independent-critic',
+    authorBotName: '独立审校 Bot',
+    modelLabel: 'pi · opencode-go/glm-5.3-flash',
+    replyText,
+    nextIndex: () => seq++,
+    timestamp: '2026-12-04T00:00:00.000Z',
+  });
+
+  assert.equal(findings.length, 5);
+  assert.equal(findings[0]!.severity, 'blocking');
+  assert.equal(findings[0]!.targetDoc, 'spec.md');
+  assert.ok(findings[0]!.summary.startsWith('`scanDir`'));
+  assert.equal(findings[0]!.citation, 'src/scanner.ts:1');
+
+  assert.equal(findings[1]!.severity, 'blocking');
+  assert.equal(findings[1]!.targetDoc, 'prd.md');
+
+  assert.equal(findings[2]!.severity, 'advisory');
+  assert.equal(findings[2]!.targetDoc, 'test.md');
+
+  assert.equal(findings[3]!.severity, 'blocking');
+  assert.equal(findings[3]!.targetDoc, 'tasks.md');
+
+  assert.equal(findings[4]!.severity, 'advisory');
+  assert.equal(findings[4]!.targetDoc, 'spec.md');
+});
+
+test('Partial review round with any failed reviewer cannot mark approved, claim crossVendor, or freeze', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-partial-review-'));
+  const targetWs = join(scratch, 'target-app');
+  const dataDir = join(scratch, 'data');
+  mkdirSync(join(targetWs, 'src'), {recursive: true});
+  mkdirSync(dataDir, {recursive: true});
+  writeFileSync(
+    join(targetWs, 'package.json'),
+    JSON.stringify({
+      name: 'partial-review-target',
+      scripts: {test: 'node --test'},
+    }),
+    'utf8',
+  );
+
+  const db = new DatabaseSync(join(dataDir, 'spec.sqlite'));
+  try {
+    const botWorkspaces = new BotWorkspaceStore(dataDir);
+    botWorkspaces.update('independent-critic', {
+      primaryCli: 'pi',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      status: 'enabled',
+    });
+    botWorkspaces.update('architect-lead', {
+      primaryCli: 'pi',
+      model: 'opencode-go/glm-5.3-flash',
+      status: 'enabled',
+    });
+
+    let failCritic = true;
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub');
+        },
+      },
+      invokeMember: async input => {
+        if (input.bot.id === 'independent-critic' && failCritic) {
+          return {
+            text: '',
+            modelLabel: 'pi · opencode-go/deepseek-v4.1-flash',
+            error: 'upstream timeout',
+          };
+        }
+        return {
+          text: 'APPROVE',
+          modelLabel: `pi · ${input.bot.model}`,
+        };
+      },
+    });
+
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath: targetWs,
+      changeId: 'chg-partial-gate',
+      rawRequest: 'Add dry-run guard to scanner',
+      runtimeEnvSetup: 'Run npm run test.',
+    });
+    service.submitDecision(wf.id, {confirmSpec: true});
+
+    const partialReviewed = await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+    });
+    const r1 = partialReviewed.reviewRounds[0]!;
+    assert.equal(r1.outcome, 'partial');
+    assert.equal(r1.crossVendor, false);
+    assert.equal(partialReviewed.status, 'drafting');
+    const failedReply = r1.replies.find(r => r.botId === 'independent-critic');
+    assert.equal(failedReply?.status, 'failed');
+    assert.ok(failedReply?.excerpt.includes('upstream timeout'));
+    assert.throws(
+      () => service.freezeWorkflow(wf.id),
+      /no complete BotGroup review round/i,
+    );
+
+    // Once both reviewers succeed, crossVendor becomes true and freeze succeeds
+    failCritic = false;
+    const fullReviewed = await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+    });
+    const r2 = fullReviewed.reviewRounds[1]!;
+    assert.equal(r2.outcome, 'approved');
+    assert.equal(r2.crossVendor, true);
+    assert.equal(fullReviewed.status, 'ready_to_freeze');
+    const frozen = service.freezeWorkflow(wf.id);
+    assert.equal(frozen.status, 'frozen');
+  } finally {
+    db.close();
     await rm(scratch, {recursive: true, force: true});
   }
 });
