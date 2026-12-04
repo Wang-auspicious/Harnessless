@@ -1,5 +1,6 @@
 import {createPortal} from 'react-dom';
-import {lazy, Suspense, useEffect, useState} from 'react';
+import {Suspense, useEffect, useState} from 'react';
+import {lazyWithRetry} from '../../lib/lazy-with-retry.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import type {WhiteboardRecord} from '../../../../src/shared/workspace-suite-types.ts';
 import {AgentBrandIcon, type AgentBrandId} from './AgentAvatar.tsx';
@@ -10,7 +11,9 @@ import {
 } from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import './delivery-history.css';
-const Canvas = lazy(() => import('./FrameworkCanvas.tsx'));
+const Canvas = lazyWithRetry(() => import('./FrameworkCanvas.tsx'), {
+  reloadKey: 'DeliveryHistoryFrameworkCanvas',
+});
 type Archive = {id: string; updatedAt: string; title?: string};
 type Message = {
   id: string;

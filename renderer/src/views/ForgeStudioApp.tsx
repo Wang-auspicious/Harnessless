@@ -2,7 +2,6 @@ import {workspaceFileEvent, type WorkspaceFileRequest} from '../components/v4/wo
 import type {ChatReasoningEffort, ConversationRunOptions} from '../../../src/shared/v4-types.ts';
 import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
 import {
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -107,90 +106,127 @@ import type {
   InboxItemRecord,
   WorkspaceThemePrefs,
 } from '../../../src/shared/workspace-suite-types.ts';
+import {
+  PaneLoadingFallback,
+  RecoverableErrorBoundary,
+} from '../components/v4/RecoverableErrorBoundary.tsx';
+import {lazyWithRetry} from '../lib/lazy-with-retry.ts';
 import {CHANGELOG_DOCS} from '../i18n.ts';
 import '../styles/mp/index.ts';
 
 // Lazy-load heavy views (Excalidraw, Tiptap/Yjs, ReactFlow, xterm.js, secondary
 // workspace suite modules) so initial Electron/browser boot parses only the lean chat shell.
-const AppLibraryView = lazy(() =>
-  import('../components/v4/AppLibraryView.tsx').then(m => ({
-    default: m.AppLibraryView,
-  })),
+const AppLibraryView = lazyWithRetry(
+  () =>
+    import('../components/v4/AppLibraryView.tsx').then(m => ({
+      default: m.AppLibraryView,
+    })),
+  {reloadKey: 'AppLibraryView'},
 );
-const ThreadMatrixView = lazy(() =>
-  import('../components/v4/ThreadMatrixView.tsx').then(m => ({
-    default: m.ThreadMatrixView,
-  })),
+const ThreadMatrixView = lazyWithRetry(
+  () =>
+    import('../components/v4/ThreadMatrixView.tsx').then(m => ({
+      default: m.ThreadMatrixView,
+    })),
+  {reloadKey: 'ThreadMatrixView'},
 );
-const EngineeringDashboardView = lazy(() =>
-  import('../components/v4/EngineeringDashboardView.tsx').then(m => ({
-    default: m.EngineeringDashboardView,
-  })),
+const EngineeringDashboardView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringDashboardView.tsx').then(m => ({
+      default: m.EngineeringDashboardView,
+    })),
+  {reloadKey: 'EngineeringDashboardView'},
 );
-const EngineeringInboxView = lazy(() =>
-  import('../components/v4/EngineeringInboxView.tsx').then(m => ({
-    default: m.EngineeringInboxView,
-  })),
+const EngineeringInboxView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringInboxView.tsx').then(m => ({
+      default: m.EngineeringInboxView,
+    })),
+  {reloadKey: 'EngineeringInboxView'},
 );
-const EngineeringMeetingsView = lazy(() =>
-  import('../components/v4/EngineeringMeetingsView.tsx').then(m => ({
-    default: m.EngineeringMeetingsView,
-  })),
+const EngineeringMeetingsView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringMeetingsView.tsx').then(m => ({
+      default: m.EngineeringMeetingsView,
+    })),
+  {reloadKey: 'EngineeringMeetingsView'},
 );
-const EngineeringMemoryView = lazy(() =>
-  import('../components/v4/EngineeringMemoryView.tsx').then(m => ({
-    default: m.EngineeringMemoryView,
-  })),
+const EngineeringMemoryView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringMemoryView.tsx').then(m => ({
+      default: m.EngineeringMemoryView,
+    })),
+  {reloadKey: 'EngineeringMemoryView'},
 );
-const EngineeringMessagesView = lazy(() =>
-  import('../components/v4/EngineeringMessagesView.tsx').then(m => ({
-    default: m.EngineeringMessagesView,
-  })),
+const EngineeringMessagesView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringMessagesView.tsx').then(m => ({
+      default: m.EngineeringMessagesView,
+    })),
+  {reloadKey: 'EngineeringMessagesView'},
 );
-const EngineeringNotesDocsView = lazy(() =>
-  import('../components/v4/EngineeringNotesDocsView.tsx').then(m => ({
-    default: m.EngineeringNotesDocsView,
-  })),
+const EngineeringNotesDocsView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringNotesDocsView.tsx').then(m => ({
+      default: m.EngineeringNotesDocsView,
+    })),
+  {reloadKey: 'EngineeringNotesDocsView'},
 );
-const EngineeringTasksView = lazy(() =>
-  import('../components/v4/EngineeringTasksView.tsx').then(m => ({
-    default: m.EngineeringTasksView,
-  })),
+const EngineeringTasksView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringTasksView.tsx').then(m => ({
+      default: m.EngineeringTasksView,
+    })),
+  {reloadKey: 'EngineeringTasksView'},
 );
-const EngineeringWhiteboardsView = lazy(() =>
-  import('../components/v4/EngineeringWhiteboardsView.tsx').then(m => ({
-    default: m.EngineeringWhiteboardsView,
-  })),
+const EngineeringWhiteboardsView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringWhiteboardsView.tsx').then(m => ({
+      default: m.EngineeringWhiteboardsView,
+    })),
+  {reloadKey: 'EngineeringWhiteboardsView'},
 );
-const EngineeringWorkflowsView = lazy(() =>
-  import('../components/v4/EngineeringWorkflowsView.tsx').then(m => ({
-    default: m.EngineeringWorkflowsView,
-  })),
+const EngineeringWorkflowsView = lazyWithRetry(
+  () =>
+    import('../components/v4/EngineeringWorkflowsView.tsx').then(m => ({
+      default: m.EngineeringWorkflowsView,
+    })),
+  {reloadKey: 'EngineeringWorkflowsView'},
 );
-const FeedbackTriageView = lazy(() =>
-  import('../components/v4/FeedbackTriageView.tsx').then(m => ({
-    default: m.FeedbackTriageView,
-  })),
+const FeedbackTriageView = lazyWithRetry(
+  () =>
+    import('../components/v4/FeedbackTriageView.tsx').then(m => ({
+      default: m.FeedbackTriageView,
+    })),
+  {reloadKey: 'FeedbackTriageView'},
 );
-const LibraryViews = lazy(() =>
-  import('../components/v4/LibraryViews.tsx').then(m => ({
-    default: m.LibraryViews,
-  })),
+const LibraryViews = lazyWithRetry(
+  () =>
+    import('../components/v4/LibraryViews.tsx').then(m => ({
+      default: m.LibraryViews,
+    })),
+  {reloadKey: 'LibraryViews'},
 );
-const RightWorkspacePane = lazy(() =>
-  import('../components/v4/RightWorkspacePane.tsx').then(m => ({
-    default: m.RightWorkspacePane,
-  })),
+const RightWorkspacePane = lazyWithRetry(
+  () =>
+    import('../components/v4/RightWorkspacePane.tsx').then(m => ({
+      default: m.RightWorkspacePane,
+    })),
+  {reloadKey: 'RightWorkspacePane'},
 );
-const BotWorkspaceCenterView = lazy(() =>
-  import('../components/v4/BotWorkspaceCenterView.tsx').then(m => ({
-    default: m.BotWorkspaceCenterView,
-  })),
+const BotWorkspaceCenterView = lazyWithRetry(
+  () =>
+    import('../components/v4/BotWorkspaceCenterView.tsx').then(m => ({
+      default: m.BotWorkspaceCenterView,
+    })),
+  {reloadKey: 'BotWorkspaceCenterView'},
 );
-const TwinGraphView = lazy(() =>
-  import('../components/v4/TwinGraphView.tsx').then(m => ({
-    default: m.TwinGraphView,
-  })),
+const TwinGraphView = lazyWithRetry(
+  () =>
+    import('../components/v4/TwinGraphView.tsx').then(m => ({
+      default: m.TwinGraphView,
+    })),
+  {reloadKey: 'TwinGraphView'},
 );
 
 export interface ForgeStudioAppProps {
@@ -3156,8 +3192,13 @@ export function ForgeStudioApp({
             />
           )
         ) : null}
-        <Suspense fallback={null}>
-          {inspectorVisible && activeTab === 'delivery' ? (
+        <RecoverableErrorBoundary
+          boundaryId="workspace-main"
+          language={language}
+          resetKey={`${activeNav}:${activeSessionId ?? ''}:${focusedLiveThreadId ?? ''}:${sidebarThread ? 't' : 'm'}`}
+        >
+          <Suspense fallback={<PaneLoadingFallback language={language} />}>
+            {inspectorVisible && activeTab === 'delivery' ? (
             <section className="delivery-chat-container">
               <div className="delivery-chat-heading">
                 <div className="delivery-chat-title">
@@ -3647,7 +3688,8 @@ export function ForgeStudioApp({
               onReportFinding={handleSendFindingToTriage}
             />
           )}
-        </Suspense>
+          </Suspense>
+        </RecoverableErrorBoundary>
         {activeNav === 'chat' && detail ? (
           <CenterEdgeTaskDrawer
             sessionTitle={detail.session.title}
@@ -3680,8 +3722,15 @@ export function ForgeStudioApp({
       />
 
       {inspectorVisible ? (
-        <Suspense fallback={null}>
-          <RightWorkspacePane
+        <RecoverableErrorBoundary
+          boundaryId="right-workspace-pane"
+          language={language}
+          compact
+          resetKey={`${activeTab}:${activeSessionId ?? ''}:${focusedLiveThreadId ?? ''}`}
+          onReset={() => setInspectorOpen(false)}
+        >
+          <Suspense fallback={<PaneLoadingFallback language={language} />}>
+            <RightWorkspacePane
             fileRequest={fileRequest}
             fileSessionId={fileRequest?.sessionId ?? (sidebarThread?focusedLiveThread?.sessionId:undefined) ?? activeSessionId ?? undefined}
             fileThreadId={fileRequest ? fileRequest.threadId : (sidebarThread?focusedLiveThread?.threadId:undefined)}
@@ -3789,7 +3838,8 @@ export function ForgeStudioApp({
             focusedFlowTask={focusedFlowTask}
             onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
           />
-        </Suspense>
+          </Suspense>
+        </RecoverableErrorBoundary>
       ) : null}
 
       <footer className="hrd-statusbar" data-testid="hrd-statusbar">

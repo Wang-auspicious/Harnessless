@@ -1,8 +1,16 @@
-import {Activity, lazy, Suspense, useState, type ReactElement} from 'react';
+import {Activity, Suspense, useState, type ReactElement} from 'react';
+import {
+  PaneLoadingFallback,
+  RecoverableErrorBoundary,
+} from './components/v4/RecoverableErrorBoundary.tsx';
+import {lazyWithRetry} from './lib/lazy-with-retry.ts';
 import {ForgeStudioApp} from './views/ForgeStudioApp.tsx';
 import './styles/theme.css';
 
-const LegacyHarnesslessApp = lazy(() => import('./LegacyHarnesslessApp.tsx'));
+const LegacyHarnesslessApp = lazyWithRetry(
+  () => import('./LegacyHarnesslessApp.tsx'),
+  {reloadKey: 'LegacyHarnesslessApp'},
+);
 
 export function App(): ReactElement {
   const [expertMode, setExpertMode] = useState(false);
@@ -10,7 +18,9 @@ export function App(): ReactElement {
   return (
     <>
       <Activity mode={expertMode ? 'hidden' : 'visible'}>
-        <ForgeStudioApp onSwitchToLegacy={() => setExpertMode(true)} />
+        <RecoverableErrorBoundary boundaryId="app-root">
+          <ForgeStudioApp onSwitchToLegacy={() => setExpertMode(true)} />
+        </RecoverableErrorBoundary>
       </Activity>
       {expertMode && (
         <div
@@ -38,9 +48,11 @@ export function App(): ReactElement {
           >
             返回 SDLC-Studio v4
           </button>
-          <Suspense fallback={<div role="status">加载工作台…</div>}>
-            <LegacyHarnesslessApp />
-          </Suspense>
+          <RecoverableErrorBoundary boundaryId="legacy-app">
+            <Suspense fallback={<PaneLoadingFallback label="加载工作台…" />}>
+              <LegacyHarnesslessApp />
+            </Suspense>
+          </RecoverableErrorBoundary>
         </div>
       )}
     </>
