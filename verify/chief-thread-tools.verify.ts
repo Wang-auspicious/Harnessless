@@ -421,3 +421,31 @@ test('Pi usage distinguishes missing measurements, sums assistant turns, and dro
   assert.equal(unknown?.totalTokens, null);
   assert.equal(unknown?.contextWindow, null);
 });
+
+test('native recovery uses the final Pi outcome without promoting an interim tool call or a later failure', () => {
+  const end = (reason: string, text: string, errorMessage?: string) =>
+    JSON.stringify({
+      type: 'message_end',
+      message: {
+        role: 'assistant',
+        stopReason: reason,
+        errorMessage,
+        content: [{type: 'text', text}],
+      },
+    });
+  const interrupted = end('error', '', 'Connection error.');
+  const tool = end('toolUse', 'Reading the source');
+  const final = end('stop', 'Recovered review');
+  const parse = (...lines: string[]) => parsePiJsonlOutput(lines.join('\n'));
+  assert.equal(parse(interrupted, tool).failure, 'Connection error.');
+  assert.equal(
+    parse(interrupted, end('stop', '')).failure,
+    'Connection error.',
+  );
+  assert.equal(parse(interrupted, tool, final).text, 'Recovered review');
+  assert.equal(parse(interrupted, tool, final).failure, undefined);
+  assert.equal(
+    parse(final, end('aborted', '', 'Cancelled')).failure,
+    'Cancelled',
+  );
+});

@@ -227,7 +227,17 @@ export class HeartbeatWatchdog {
         'UPDATE chief_heartbeat_threads SET acted_on=? WHERE id=?',
       ).run(token, t.id);
       actions++;
+      const settledDispatch =
+        failed &&
+        db
+          .prepare(
+            `SELECT 1 FROM chief_threads th JOIN orch_dispatches d ON d.id=th.dispatch_id
+         JOIN orch_chief_batches b ON b.run_id=d.run_id
+         WHERE th.id=? AND d.status IN ('completed','failed','circuit_broken')`,
+          )
+          .get(t.id);
       if (
+        !settledDispatch &&
         !h.retries &&
         !stalledWorker(Number(h.consecutive), null, false) &&
         !t.operation
@@ -261,7 +271,7 @@ export class HeartbeatWatchdog {
           );
         }
       }
-      if (h.checkpoint_id && !t.operation) {
+      if (!settledDispatch && h.checkpoint_id && !t.operation) {
         try {
           await this.master.chiefTools.execute(
             'thread_steer',

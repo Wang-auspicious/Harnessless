@@ -571,6 +571,8 @@ function cliFailure(result: LocalCliInvokeResult): string {
   if (/rate.limit|quota|\b429\b/i.test(result.stderr)) {
     return `${target}: rate or quota limit reached`;
   }
+  if (/connection error|ECONNRESET|ENOTFOUND|fetch failed/i.test(result.stderr))
+    return `${target}: provider connection failed`;
   if (result.exitCode === null) return `${target}: could not start CLI`;
   return result.exitCode === 0
     ? `${target}: empty response`
