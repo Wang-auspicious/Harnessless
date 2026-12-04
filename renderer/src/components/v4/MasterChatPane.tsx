@@ -2567,20 +2567,18 @@ function MasterChatContent({
                   <span>{t(language, '本地代码目录…', 'Local folder…')}</span>
                   <kbd>1</kbd>
                 </button>
-                {onOpenTwinPage ? (
-                  <button
-                    type="button"
-                    className="mp-session-menu-row"
-                    onClick={() => {
-                      setThreadMenuOpen(false);
-                      setSessionSubmenu(null);
-                      onOpenTwinPage();
-                    }}
-                  >
-                    <span>{t(language, '双生检查点图', 'Twin Graph')}</span>
-                    <kbd>2</kbd>
-                  </button>
-                ) : null}
+                <button
+                  type="button"
+                  className="mp-session-menu-row"
+                  onClick={() => {
+                    setThreadMenuOpen(false);
+                    setSessionSubmenu(null);
+                    onOpenTab('dag');
+                  }}
+                >
+                  <span>{t(language, '执行流 (Flow)', 'Execution Flow')}</span>
+                  <kbd>2</kbd>
+                </button>
                 <button
                   type="button"
                   className="mp-session-menu-row"
@@ -2893,75 +2891,6 @@ function MasterChatContent({
             <ConversationTranscript scope={String(session?.id) + ':' + currentChannel?.id + ':' + hasContent}
               data-testid="v4-chat-stream"
             >
-              {/* Inline Single-Executor Twin Checkpoint Card (solvable directly inside Master Chat) */}
-              {twinGraph && !workspaceBot && twinGraph.totalCheckpoints > 0 ? (
-                <div
-                  className="cds-inline-twin-card"
-                  data-testid="inline-twin-checkpoint-card"
-                >
-                  <div className="cds-inline-twin-top">
-                    <div className="cds-inline-twin-title">
-                      <span className="cds-attention-dot" aria-hidden="true" />
-                      <span>
-                        {twinGraph.source === 'demo'
-                          ? t(language, '检查点演示', 'Checkpoint demo')
-                          : t(language, '工程检查点', 'Project checkpoints')}
-                      </span>
-                    </div>
-                    <span className="cds-inline-twin-sub">
-                      {twinGraph.passedCheckpoints}/{twinGraph.totalCheckpoints}{' '}
-                      {t(language, '检查点', 'checkpoints')} · rev{' '}
-                      {twinGraph.revision}
-                    </span>
-                  </div>
-                  <div className="cds-progress-track">
-                    <div
-                      className="cds-progress-fill"
-                      style={{
-                        width: `${Math.round((twinGraph.passedCheckpoints / Math.max(1, twinGraph.totalCheckpoints)) * 100)}%`,
-                      }}
-                    />
-                  </div>
-                  <div className="cds-inline-twin-actions">
-                    <span
-                      style={{fontSize: 12, color: 'var(--cds-ink-secondary)'}}
-                    >
-                      {t(
-                        language,
-                        '查看任务计划、执行记录和人工确认。',
-                        'Review the task plan, execution records, and manual confirmations.',
-                      )}
-                    </span>
-                    <div style={{display: 'flex', gap: 6}}>
-                      {onAdvanceTwin &&
-                      twinGraph.activeNodeId &&
-                      (twinGraph.source === 'demo' ||
-                        twinGraph.executor.status !== 'working') ? (
-                        <button
-                          type="button"
-                          className="cds-btn is-sm"
-                          data-testid="inline-twin-advance-btn"
-                          disabled={busy}
-                          onClick={() => void onAdvanceTwin()}
-                        >
-                          {t(language, '确认当前检查点', 'Confirm checkpoint')}
-                        </button>
-                      ) : null}
-                      {onOpenTwinPage ? (
-                        <button
-                          type="button"
-                          className="cds-btn is-sm is-primary"
-                          data-testid="inline-twin-open-btn"
-                          onClick={onOpenTwinPage}
-                        >
-                          {t(language, '查看双生图', 'Open Twin Graph')}
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                </div>
-              ) : null}
-
               {postsWithDates.length === 0 && !historyMarker ? (
                 <SlackChannelWelcome
                   channelTitle={
@@ -2969,16 +2898,12 @@ function MasterChatContent({
                       ? localizeSessionTitle(session.title, language)
                       : t(language, '新建研发流程', 'New workflow')
                   }
+                  botName={t(language, '工程 Bot', 'Engineering Bot')}
                   theme={theme}
                   language={language}
                   busy={busy}
                   onSelectPrompt={prompt => {
-                    sentDrafts.current.add(draftBuffer);
-                    void onPostMessage({
-                      channelId: currentChannel?.id ?? activeChannel,
-                      content: prompt,
-                      intent: {id: crypto.randomUUID()},
-                    });
+                    setComposerDraft(prev => ({...prev, text: prompt}));
                   }}
                 />
               ) : null}
@@ -3516,38 +3441,24 @@ function MasterChatContent({
                     ? async item => {
                         const cleanTitle = cleanInboxTitle(item.title);
                         const summary = stripMarkdownToSummary(item.body, 140);
+                        // Never silently auto-send a template message; open the matching
+                        // live thread or prefill the composer draft so the user stays in control.
+                        const linkedThreadId =
+                          (item as {sourceRefId?: string; sourceId?: string}).sourceRefId ||
+                          (item as {sourceId?: string}).sourceId;
+                        const matchedThread = linkedThreadId
+                          ? liveThreads?.find(th => th.threadId === linkedThreadId)
+                          : undefined;
+                        if (matchedThread && onOpenLiveThread) {
+                          onOpenLiveThread(matchedThread);
+                          return;
+                        }
                         const prompt = t(
                           language,
-                          `请直接处理「${cleanTitle}」：${summary}`,
-                          `Please handle "${cleanTitle}": ${summary}`,
+                          `检查并处理「${cleanTitle}」：${summary}`,
+                          `Inspect and handle "${cleanTitle}": ${summary}`,
                         );
-                        const sent = await onPostMessage({
-                          channelId: activeChannel,
-                          content: prompt,
-                          intent: {id: crypto.randomUUID()},
-                        });
-                        if (sent) {
-                          await onResolveInboxItem(
-                            item,
-                            t(
-                              language,
-                              '已在 Bot 主对话交办处理',
-                              'Delegated in Bot chat',
-                            ),
-                          );
-                          setSettledTriageReceipts(prev => [
-                            ...prev.filter(r => r.id !== item.id),
-                            {
-                              id: item.id,
-                              title: cleanTitle,
-                              actionLabel: t(
-                                language,
-                                '已交由 Bot 处理',
-                                'Sent to Bot',
-                              ),
-                            },
-                          ]);
-                        }
+                        setComposerDraft(prev => ({...prev, text: prompt}));
                       }
                     : undefined
                 }

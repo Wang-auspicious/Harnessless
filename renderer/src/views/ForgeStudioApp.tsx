@@ -3338,7 +3338,9 @@ export function ForgeStudioApp({
               onOpenTwinForWorkflow={sid => {
                 setActiveSessionId(sid);
                 void loadSessionDetail(sid);
-                setActiveNav('twin');
+                setActiveNav('chat');
+                setActiveTab('dag');
+                setInspectorOpen(true);
               }}
               onOpenPage={page => handleSelectNav(page)}
               onBackToChat={() => setActiveNav('chat')}
@@ -3352,7 +3354,9 @@ export function ForgeStudioApp({
               onTwin={sid => {
                 setActiveSessionId(sid);
                 void loadSessionDetail(sid);
-                setActiveNav('twin');
+                setActiveNav('chat');
+                setActiveTab('dag');
+                setInspectorOpen(true);
               }}
             />
           ) : activeNav === 'twin' ? (
@@ -3912,20 +3916,6 @@ export function ForgeStudioApp({
                       language,
                       '待拍板事项与全部并行研发流程',
                       'Needs-You queue & parallel workflow matrix',
-                    ),
-                  },
-                  {
-                    id: 'twin' as const,
-                    kind: 'TWIN',
-                    title: t(
-                      language,
-                      '双生检查点图 (Twin Graph)',
-                      'Twin Checkpoint Graph',
-                    ),
-                    sub: t(
-                      language,
-                      'PM 细粒度单 Worker 进度与检查点回退',
-                      'Fine-grained single-worker checkpoints & rollback',
                     ),
                   },
                   {

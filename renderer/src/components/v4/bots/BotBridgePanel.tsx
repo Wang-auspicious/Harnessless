@@ -199,7 +199,7 @@ export function BotBridgePanel({
             className="bot-chip-btn"
             onClick={() => onOpenTwin(th.sessionId)}
           >
-            {t(language, '孪生视图', 'Open Twin')}
+            {t(language, '打开 Flow', 'Open Flow')}
           </button>
         )}
         <button

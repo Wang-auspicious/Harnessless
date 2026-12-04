@@ -363,13 +363,6 @@ export function SuperAgentOverviewView({
                     >
                       <button
                         type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => onOpenTwinForWorkflow(wf.sessionId)}
-                      >
-                        {t(language, '双生图', 'Twin Graph')}
-                      </button>
-                      <button
-                        type="button"
                         className="cds-btn is-sm is-primary"
                         onClick={() => onFocusWorkflow(wf.sessionId)}
                       >

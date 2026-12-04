@@ -278,23 +278,6 @@ export function InteractiveBreadcrumbBar({
             </button>
           ) : null}
         </div>
-
-        {onOpenFullTwinGraph ? (
-          <button
-            type="button"
-            className="mp-toolbar-button"
-            data-testid="header-twin-graph-pill"
-            aria-label={t(
-              language,
-              '全屏检查点图',
-              'Fullscreen Checkpoint Graph',
-            )}
-            title={t(language, '全屏检查点图', 'Fullscreen Checkpoint Graph')}
-            onClick={onOpenFullTwinGraph}
-          >
-            <CdsIcon name="GitBranch" size="small" />
-          </button>
-        ) : null}
       </div>
     </div>
   );

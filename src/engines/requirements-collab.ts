@@ -3609,10 +3609,62 @@ export class RequirementsCollabEngine {
             .run(queueId);
         } else {
           const reason = error instanceof Error ? error.message : String(error);
+          // Preserve intermediate tool calls & activity persisted in v4_chief_turn_progress
+          // so timeout/abort never erases the operator's audit trail.
+          let partialAttachments: PostAttachment[] = [];
+          try {
+            const progressRow = this.db
+              .prepare(
+                'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id = ?',
+              )
+              .get(post.id) as {progress_json?: string} | undefined;
+            if (progressRow?.progress_json) {
+              const prog = JSON.parse(String(progressRow.progress_json)) as {
+                observations?: Array<{
+                  tool: string;
+                  callId?: string;
+                  ok: boolean;
+                  target?: string;
+                  displayOutput?: string;
+                  result: string;
+                }>;
+                activity?: PostAttachment['activity'];
+                planItems?: Parameters<typeof planAttachment>[1];
+              };
+              const obs = Array.isArray(prog.observations) ? prog.observations : [];
+              const act = Array.isArray(prog.activity) ? prog.activity : [];
+              if (prog.planItems && prog.planItems.length > 0) {
+                partialAttachments.push(
+                  planAttachment('chief-plan-' + post.id, prog.planItems),
+                );
+              }
+              if (obs.length > 0 || act.length > 0) {
+                partialAttachments.push({
+                  id: 'chief-receipts-' + post.id,
+                  activity: act,
+                  kind: 'tool_trace',
+                  title: isEn ? 'Chief tool receipts (partial)' : '总管工具回执（中断前记录）',
+                  traceMode: 'compact',
+                  traceStatus: 'done',
+                  traceSteps: obs.map((note, index) => ({
+                    id: note.callId ?? 'chief-step-' + index,
+                    kind: 'tool',
+                    label: note.tool,
+                    status: note.ok ? 'done' : 'failed',
+                    target: note.target,
+                    detail: note.ok ? note.displayOutput : note.result,
+                  })),
+                } satisfies PostAttachment);
+              }
+            }
+          } catch {
+            // Keep error reporting resilient even if progress JSON is absent.
+          }
           this.postAgentNotice(session.id, {
             ...origin,
             modelLabel: isEn ? 'Model request failed' : '模型调用失败',
             content: reason,
+            ...(partialAttachments.length > 0 ? {attachments: partialAttachments} : {}),
           });
           this.db
             .prepare(

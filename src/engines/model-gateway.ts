@@ -1765,13 +1765,10 @@ export class ModelGatewayEngine {
         }),
         enableTools: input.toolFree ? false : input.enableTools,
         thinkingLevel,
-        timeoutMs: input.enableTools ? 120_000 : 75_000,
+        timeoutMs: input.enableTools ? 900_000 : 120_000,
       });
       attempted.add(JSON.stringify([cliId, result.model]));
       if (!result.ok || (!result.text && !result.toolTraces?.some(trace=>trace.publication || trace.artifactOpen))) {
-        if (responseText) input.onResponseText?.('');
-        if (publishedPlan) publishPlan?.([]);
-        if (publishedShell) input.onShellCalls?.([]);
         lastError = cliFailure(result);
         return null;
       }
@@ -1790,12 +1787,24 @@ export class ModelGatewayEngine {
     if (run?.cliId && !allowLiveCli) {
       throw new ForgeError('ADAPTER_UNAVAILABLE','当前运行环境已关闭所选 CLI。',503);
     }
+    // Orca fail-fast discipline: never silently fall through to a different CLI or model
+    // when a caller or Bot explicitly selected a CLI (mirrors orca/skills/orchestration/SKILL.md:48).
     if (allowLiveCli && chosenCli) {
-      const response = await tryCli(chosenCli, run?.model ?? input.modelOverride);
+      const requestedModel = run?.model ?? input.modelOverride;
+      const response = await tryCli(chosenCli, requestedModel);
       if (response) return response;
+      const failLabel = requestedModel ? `${chosenCli} · ${requestedModel}` : chosenCli;
+      const failMsg = lastError || `${failLabel} 未返回有效结果。`;
       if (run?.cliId || run?.mode === 'live') {
-        throw new ForgeError('ADAPTER_UNAVAILABLE', lastError || '所选 CLI 没有返回结果。', 503);
+        throw new ForgeError('ADAPTER_UNAVAILABLE', failMsg, 503);
       }
+      return {
+        mode: 'local-deterministic',
+        modelLabel: failLabel,
+        providerName: chosenCli,
+        text: null,
+        error: failMsg,
+      };
     }
 
     const effectiveCliAgent =
@@ -1816,14 +1825,16 @@ export class ModelGatewayEngine {
           effectiveCliAgent.modelId ?? undefined,
         );
         if (response) return response;
-        if (input.toolFree && effectiveCliAgent.modelId)
-          return {
-            mode: 'local-deterministic',
-            text: null,
-            providerName: cliId,
-            modelLabel: cliId + ' · ' + effectiveCliAgent.modelId,
-            error: lastError,
-          };
+        const boundLabel = effectiveCliAgent.modelId
+          ? `${cliId} · ${effectiveCliAgent.modelId}`
+          : cliId;
+        return {
+          mode: 'local-deterministic',
+          text: null,
+          providerName: cliId,
+          modelLabel: boundLabel,
+          error: lastError || `${boundLabel} 未返回有效结果。`,
+        };
       }
     }
 
@@ -1876,33 +1887,8 @@ export class ModelGatewayEngine {
       }
     }
 
-    // 3. Zero-config auto-fallback strictly using real discovered local CLIs
-    // (never hardcoded stale model names; respects user's real Pi/Codex/Agy/OpenCode defaults).
-    if (!input.boundProviderAgent && !run?.providerId && allowLiveCli) {
-      const detected = discoverLocalClis().clis.filter(
-        c =>
-          c.available &&
-          c.supportsHeadlessPrint &&
-          c.authReady &&
-          Boolean(c.defaultModel),
-      );
-      const priorityOrder: readonly LocalCliId[] = [
-        'pi',
-        'codex',
-        'agy',
-        'opencode',
-        'claude',
-        'gemini',
-      ];
-      for (const cliId of priorityOrder) {
-        const hit = detected.find(c => c.id === cliId);
-        if (!hit) continue;
-        const chosenModel = hit.defaultModel || hit.fastModel;
-        if (!chosenModel) continue;
-        const response = await tryCli(hit.id, chosenModel);
-        if (response) return response;
-      }
-    }
+    // Cross-CLI waterfall fallback removed (Orca fail-fast rule: never silently switch
+    // from one CLI/model to another on failure; surface the exact CLI failure directly).
 
     if (run?.providerId || run?.mode === 'live') {
       throw new ForgeError('ADAPTER_UNAVAILABLE', lastError || '所选服务商没有返回结果。', 503);

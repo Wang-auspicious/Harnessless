@@ -113,9 +113,9 @@ export function MilestoneSpine({
           <button
             type="button"
             className="sl-milestone-btn"
-            onClick={() => onOpenTab('board')}
+            onClick={() => onOpenTab('dag')}
           >
-            {t(language, '双生图', 'Twin Graph')}
+            {t(language, 'Flow', 'Flow')}
           </button>
           {onDispatchThread ? (
             <button
