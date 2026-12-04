@@ -1,3 +1,4 @@
+import {CodexDecisionSession} from './codex-decision.ts';
 import {chiefToolOutput,chiefToolTarget} from './chief-tool-display.ts';
 import {independentThreadCalls} from './independent-thread-calls.ts';
 import {readProviderPlan} from './conversation-plan.ts';
@@ -484,6 +485,8 @@ export class ChiefSupervisor {
       ? AbortSignal.any([turn.signal, totalTimer])
       : totalTimer;
     let savedAt = Date.now();
+    const decisionSession = new CodexDecisionSession();
+    let sentObservations = 0;
     let consecutiveReplays = 0;
     const save = () => {
       const now = Date.now();
@@ -848,9 +851,12 @@ export class ChiefSupervisor {
           attachments,
           workerReports: turn.workerReports,
           ...(turn.workerReports ? {nextAction: 'Use these settled results to complete the original request, including any requested deliverables.'} : {}),
-          observations: notes.slice(-8).map((note, i, recent) => ({
-            tool: note.tool, ok: note.ok, references: note.references,
-            result: clip(note.result, i >= recent.length - 2 ? 2400 : 600),
+          observations: notes.map((note, i) => ({
+            tool: note.tool,
+            callId: note.callId,
+            ok: note.ok,
+            references: note.references,
+            result: clip(note.result, i >= notes.length - 2 ? 2400 : i >= notes.length - 8 ? 600 : 120),
           })),
           latestInstruction: post.content,
           currentPlan: state.planItems,
@@ -908,6 +914,13 @@ export class ChiefSupervisor {
                   cliId,
                   model,
                   strictToolFree: true,
+                  decisionSession,
+                  decisionDelta: JSON.stringify({
+                    continuation: current.continuation,
+                    liveWorldSnapshot: current.liveWorldSnapshot,
+                    currentPlan: state.planItems,
+                    observations: current.observations.slice(sentObservations),
+                  }),
                   ...(locked && cliId === 'pi' && model === BENCHMARK_PI_MODEL
                     ? {requirePinnedPi: true}
                     : {}),
@@ -939,6 +952,7 @@ export class ChiefSupervisor {
           );
         // Orca fail-fast rule: never silently switch Chief Bot to a different CLI on error.
         const raw = await invokeStep();
+        sentObservations = notes.length;
         signal.throwIfAborted();
         let calledTool = 'protocol';
         const receipt: ChiefDecisionReceipt = {
@@ -1076,6 +1090,7 @@ export class ChiefSupervisor {
       }
       throw error;
     } finally {
+      decisionSession.close();
       clearInterval(heartbeatTimer);
       save();
     }

@@ -10,7 +10,7 @@ import {FileToolReceipts} from './file-tool-receipts.ts';
  * hardcoded model names.
  */
 
-import {invokeCodexDecision} from './codex-decision.ts';
+import {invokeCodexDecision, type CodexDecisionSession} from './codex-decision.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
 import {ClaudePlanStream, readProviderPlan} from './conversation-plan.ts';
@@ -118,6 +118,8 @@ export interface LocalCliInvokeRequest {
   readonly timeoutMs?: number;
   readonly enableTools?: boolean;
   readonly strictToolFree?: boolean;
+  readonly decisionSession?: CodexDecisionSession;
+  readonly decisionDelta?: string;
   readonly requireProviderEvidence?: true;
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
