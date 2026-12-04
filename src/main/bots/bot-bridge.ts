@@ -3,6 +3,10 @@ import {mkdirSync} from 'node:fs';
 import {basename, join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
+  closeHardenedDatabase,
+  openHardenedDatabase,
+} from '../persistence/sqlite-hardening.ts';
+import {
   BOT_HANDED_PAIRED_WORKSPACES_MAX,
   type BotActivitySnapshot,
   type BotBridgeThreadSummary,
@@ -115,14 +119,15 @@ export function resolveBotBridgeForHost(
 export class BotBridgeStore {
   readonly db: DatabaseSync;
   private readonly ownsDb: boolean;
+  private readonly dbPath?: string;
 
   constructor(target: string | DatabaseSync) {
     if (typeof target === 'string') {
       const botsDir = join(target, 'bots');
       mkdirSync(botsDir, {recursive: true});
-      this.db = new DatabaseSync(join(botsDir, 'bot-bridge.db'));
-      this.db.exec('PRAGMA journal_mode = WAL;');
-      this.db.exec('PRAGMA busy_timeout = 5000;');
+      const dbPath = join(botsDir, 'bot-bridge.db');
+      this.dbPath = dbPath;
+      this.db = openHardenedDatabase(dbPath);
       this.ownsDb = true;
     } else {
       this.db = target;
@@ -136,7 +141,7 @@ export class BotBridgeStore {
 
   close(): void {
     if (this.ownsDb) {
-      this.db.close();
+      closeHardenedDatabase(this.db, {dbPath: this.dbPath});
     }
   }
 

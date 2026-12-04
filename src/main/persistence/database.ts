@@ -8,6 +8,10 @@ import {mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {
+  closeHardenedDatabase,
+  openHardenedDatabase,
+} from './sqlite-hardening.ts';
+import {
   computeAdapterOperationalProfile,
   selectHealthyAdapterForRole,
 } from '../core/telemetry.ts';
@@ -120,16 +124,18 @@ export class ForgeStore {
   readonly memory: MemoryRepository;
   readonly v4: V4Repository;
   readonly suite: WorkspaceSuiteRepository;
+  private readonly dbPath: string;
   private txDepth = 0;
   private postCommitQueue: Array<() => void> = [];
   private outboxWakeup: (() => void) | null = null;
   private closed = false;
 
   constructor(dbPath: string) {
+    this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), {recursive: true});
     }
-    this.db = new DatabaseSync(dbPath);
+    this.db = openHardenedDatabase(dbPath);
     try {
       runSchemaMigrations(this.db);
       initV4Schema(this.db);
@@ -166,7 +172,7 @@ export class ForgeStore {
       return;
     }
     this.closed = true;
-    this.db.close();
+    closeHardenedDatabase(this.db, {dbPath: this.dbPath});
   }
 
   registerOutboxWakeup(cb: () => void): void {
