@@ -1114,6 +1114,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               requestOrder.set(workerId, dispatchSpecs.indexOf(request));
               let usage: PiTokenUsage | null = null;
               const capsule = master.chiefHeartbeat.capsule(thread.id);
+              const bot = resolveBotIdentity(spec.botId);
               const workerGateway = benchmarkModelLocked()
                 ? workerPi(measured => {
                     usage = measured;
@@ -1131,11 +1132,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   }, persistentAsk)
                 : source.composerRun
                   ? {invokeAgentModel: (input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0]) =>
-                      master.gateway.invokeAgentModel({...input, composerRun: source.composerRun})}
+                      master.gateway.invokeAgentModel({
+                        ...input,
+                        composerRun: source.composerRun?.mode === 'live' && spec.botId && bot.botId !== (source.botId ?? 'chief-supervisor')
+                          ? {mode: 'live', cliId: bot.primaryCli, model: bot.model.trim() || undefined}
+                          : source.composerRun,
+                      })}
                   : master.gateway;
-              const workerAgentId = resolveBotIdentity(
-                spec.botId,
-              ).gatewayAgentId;
+              const workerAgentId = bot.gatewayAgentId;
               const info = {
                 workerId,
                 botId: spec.botId,
