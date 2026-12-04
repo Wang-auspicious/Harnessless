@@ -13,7 +13,7 @@ export interface DispatchPreambleParams {
 const HEARTBEAT_INTERVAL_MIN = 5;
 
 export function buildDispatchPreamble(params: DispatchPreambleParams): string {
-  const cli = params.cliCommand?.trim() || 'forge-orch';
+  const cli = params.cliCommand?.trim() || 'harnessless';
   const cap = params.dispatchCapability;
   const handoffSection = params.handoffDelta?.trim()
     ? `\n\n=== INCREMENTAL CONTEXT HANDOFF ===\n${params.handoffDelta.trim()}`

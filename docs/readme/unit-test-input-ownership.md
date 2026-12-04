@@ -4,7 +4,7 @@
 
 ## Ownership principles
 
-每条位于 `verify/` 的回归脚本只应归属明确、最小化的生产模块边界，禁止因为读取整仓隐式路径导致无关改动触发误报或漏报：
+每条位于 `tests/` 的回归脚本只应归属明确、最小化的生产模块边界，禁止因为读取整仓隐式路径导致无关改动触发误报或漏报：
 
 - **Direct module imports**：静态导入的生产源码闭包决定了该验证文件所守卫的核心逻辑；修改这些文件时必须定向跑对应的 `*.verify.ts`。
 - **Explicit fixture inputs**：涉及静态文档、Markdown 样本、SQLite 迁移样本或构建产物的脚本（如 `twin-graph-geometry.verify.mjs`、`tasks-zero-form.verify.mjs`），必须显式声明所依赖的输入目录或构建产物路径，不得隐式扫描用户桌面或全局应用数据目录。

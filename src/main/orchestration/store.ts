@@ -291,7 +291,7 @@ export class OrchestrationStore {
     this.db = db;
     this.onOutboxEnqueued = options.onOutboxEnqueued;
     this.onWorkerReport = options.onWorkerReport;
-    this.cliCommand = options.cliCommand ?? 'forge-orch';
+    this.cliCommand = options.cliCommand ?? 'harnessless';
     initOrchestrationSchema(this.db);
   }
 

@@ -26,7 +26,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.ts', 'verify/**/*.ts'],
+    files: ['src/**/*.ts', 'tests/**/*.ts'],
     ignores: ['src/renderer/**'],
     rules: {
       '@typescript-eslint/no-floating-promises': [

@@ -16,8 +16,8 @@
 1. 克隆真实 SQLite 状态库到隔离临时目录，使用 `dist/electron/main.cjs` 启动隔离 Electron 实例。
 2. 打开 `DiskSentry` 主对话页，复现包含 `protocol` 失败记录、重复 `task_upsert` 轨迹与多次 `W0-4` 重试的真实消息流。
 3. 自动化断言脚本：
-   - `node --experimental-strip-types --test verify/chief-stream-and-retry.verify.ts`
-   - `node --experimental-strip-types --test verify/task-group-title-and-sidebar.verify.ts`
+   - `node --experimental-strip-types --test tests/unit/chief-stream-and-retry.verify.ts`
+   - `node --experimental-strip-types --test tests/unit/task-group-title-and-sidebar.verify.ts`
 
 ## Change and invariants
 
@@ -30,5 +30,5 @@
 
 ## Verification evidence
 
-- 单元/契约回归：`verify/chief-stream-and-retry.verify.ts`、`verify/task-group-title-and-sidebar.verify.ts` 全部通过。
+- 单元/契约回归：`tests/unit/chief-stream-and-retry.verify.ts`、`tests/unit/task-group-title-and-sidebar.verify.ts` 全部通过。
 - 真实 Electron CDP 复验（基于隔离克隆的真实状态库）：0 console error，`protocolErrors: false`，`BotWorkGroup` 状态点尺寸与重试折叠符合预期。

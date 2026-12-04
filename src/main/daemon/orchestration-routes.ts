@@ -91,7 +91,7 @@ export async function handleOrchestrationRoute(
     req.method === 'GET' &&
     path === '/api/v4/orchestration/skills/orchestration'
   ) {
-    const cli = url.searchParams.get('cli') || 'forge-orch';
+    const cli = url.searchParams.get('cli') || 'harnessless';
     helpers.sendJson(res, 200, {
       name: 'orchestration',
       version: ORCHESTRATION_CLI_VERSION,
