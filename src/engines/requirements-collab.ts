@@ -3616,7 +3616,9 @@ export class RequirementsCollabEngine {
               ...(reply.planItems !== undefined
                 ? [planAttachment('chief-plan-' + post.id, reply.planItems)]
                 : []),
-              ...(reply.tools.length || reply.summary || reply.activity?.length
+              ...((reply.tools.filter(n => n.tool !== 'protocol').length ||
+                reply.summary ||
+                reply.activity?.length)
                 ? [
                     {
                       id: 'chief-receipts-' + post.id,
@@ -3626,14 +3628,16 @@ export class RequirementsCollabEngine {
                       title: isEn ? 'Chief tool receipts' : '总管工具回执',
                       traceMode: 'compact',
                       traceStatus: 'done',
-                      traceSteps: reply.tools.map((note, index) => ({
-                        id: note.callId ?? 'chief-rejected-' + index,
-                        kind: 'tool',
-                        label: note.tool,
-                        status: note.ok ? 'done' : 'failed',
-                        target: note.target,
-                        detail: note.ok ? note.displayOutput : note.result,
-                      })),
+                      traceSteps: reply.tools
+                        .filter(note => note.tool !== 'protocol')
+                        .map((note, index) => ({
+                          id: note.callId ?? 'chief-rejected-' + index,
+                          kind: 'tool',
+                          label: note.tool,
+                          status: note.ok ? 'done' : 'failed',
+                          target: note.target,
+                          detail: note.ok ? note.displayOutput : note.result,
+                        })),
                     } satisfies PostAttachment,
                   ]
                 : []),
@@ -3721,7 +3725,8 @@ export class RequirementsCollabEngine {
                   planAttachment('chief-plan-' + post.id, prog.planItems),
                 );
               }
-              if (obs.length > 0 || act.length > 0) {
+              const visibleObs = obs.filter(note => note.tool !== 'protocol');
+              if (visibleObs.length > 0 || act.length > 0) {
                 partialAttachments.push({
                   id: 'chief-receipts-' + post.id,
                   activity: act,
@@ -3729,7 +3734,7 @@ export class RequirementsCollabEngine {
                   title: isEn ? 'Chief tool receipts (partial)' : '总管工具回执（中断前记录）',
                   traceMode: 'compact',
                   traceStatus: 'done',
-                  traceSteps: obs.map((note, index) => ({
+                  traceSteps: visibleObs.map((note, index) => ({
                     id: note.callId ?? 'chief-step-' + index,
                     kind: 'tool',
                     label: note.tool,

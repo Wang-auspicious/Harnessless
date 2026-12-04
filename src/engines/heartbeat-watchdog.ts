@@ -131,16 +131,18 @@ export class HeartbeatWatchdog {
         e.checkpointId ?? null,
         e.threadId,
       );
-      if (e.kind === 'verified') {
+      if (e.kind === 'verified' || e.kind === 'progress') {
         const alert = this.store.suite.getInboxItem('health-' + e.threadId);
-        if (alert && !alert.resolved)
+        if (alert && !alert.resolved && e.kind === 'verified')
           this.store.suite.updateInboxItem(alert.id, {
             resolved: true,
             resolutionNote: '已收到该线程新的真实验收回执。',
           });
-        db.prepare(
-          'UPDATE chief_heartbeat_threads SET retries=0,consecutive=0,fingerprint=NULL,acted_on=NULL WHERE id=?',
-        ).run(e.threadId);
+        if (e.kind === 'verified') {
+          db.prepare(
+            'UPDATE chief_heartbeat_threads SET retries=0,consecutive=0,fingerprint=NULL,acted_on=NULL WHERE id=?',
+          ).run(e.threadId);
+        }
       }
     }
     if (e.checkpointId) {
@@ -194,8 +196,37 @@ export class HeartbeatWatchdog {
       ? Math.min(7200, Math.max(30, Number(configured[1])))
       : 300;
     let actions = 0;
-    for (const t of listChiefThreads(this.store)) {
+    const allThreads = listChiefThreads(this.store);
+    const doneTitleKeys = new Set(
+      allThreads
+        .filter(th => th.status === 'done' || th.status === 'ready')
+        .map(th => `${th.sessionId}::${th.title.trim().toLowerCase()}`),
+    );
+    for (const t of allThreads) {
       if (this.stopped || this.status().paused) break;
+      if (t.status === 'done' || t.status === 'ready' || t.status === 'archived') {
+        const alert = this.store.suite.getInboxItem('health-' + t.id);
+        if (alert && !alert.resolved) {
+          this.store.suite.updateInboxItem(alert.id, {
+            resolved: true,
+            resolutionNote: '该线程已恢复完成，巡检告警自动归档。',
+          });
+        }
+        continue;
+      }
+      if (
+        t.status === 'failed' &&
+        doneTitleKeys.has(`${t.sessionId}::${t.title.trim().toLowerCase()}`)
+      ) {
+        const alert = this.store.suite.getInboxItem('health-' + t.id);
+        if (alert && !alert.resolved) {
+          this.store.suite.updateInboxItem(alert.id, {
+            resolved: true,
+            resolutionNote: '同任务后续线程已完成，旧故障告警自动归档。',
+          });
+        }
+        continue;
+      }
       const h = db
         .prepare('SELECT * FROM chief_heartbeat_threads WHERE id=?')
         .get(t.id);
