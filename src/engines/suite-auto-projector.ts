@@ -43,8 +43,6 @@ export class SuiteAutoProjector {
   ) {
     this.store = store;
     this.benchmarkRepos = benchmarkRepos;
-    store.db.exec(`CREATE TABLE IF NOT EXISTS v4_suite_projection_state(
-      source_key TEXT PRIMARY KEY,session_id TEXT NOT NULL,revision TEXT NOT NULL,record_id TEXT NOT NULL)`);
   }
   private project(sessionId: string) {
     const session = this.store.v4.getSession(sessionId);

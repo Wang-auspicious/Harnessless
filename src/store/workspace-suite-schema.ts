@@ -9,6 +9,9 @@ import type {DatabaseSync} from 'node:sqlite';
 
 export function initWorkspaceSuiteSchema(db: DatabaseSync): void {
   db.exec(`
+CREATE TABLE IF NOT EXISTS v4_suite_projection_state(
+      source_key TEXT PRIMARY KEY,session_id TEXT NOT NULL,revision TEXT NOT NULL,record_id TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_suite_projection_record ON v4_suite_projection_state(record_id);
     CREATE TABLE IF NOT EXISTS v4_dashboard_layouts (
       view_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,

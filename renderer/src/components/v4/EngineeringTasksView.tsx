@@ -74,17 +74,11 @@ function isDispatchActive(task: EngineeringTaskRecord): boolean {
   return task.dispatchStatus === 'queued' || task.dispatchStatus === 'running';
 }
 
-function formatEnobaseDate(iso: string, language: StudioLang): string {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return '';
-  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60000));
-  if (diffMin < 1) return t(language, '刚刚', 'just now');
-  if (diffMin < 60) return `${diffMin}m`;
-  const d = new Date(ts);
-  return new Intl.DateTimeFormat(language, {
-    month: 'short',
-    day: 'numeric',
-  }).format(d);
+function formatTaskTime(iso: string): string {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2,'0');
+  return pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes());
 }
 
 /* ---------------- Pixel-crisp Enobase SVG Icons ---------------- */
@@ -276,8 +270,8 @@ export function EngineeringTasksView({
   }, [hasActiveDispatch, loadTasks, initialTasks]);
 
   const {visibleTasks, routineCount} = useMemo(() => {
-    const routine = tasks.filter(isRoutineChatThreadTask);
-    const substantive = tasks.filter(tk => !isRoutineChatThreadTask(tk));
+    const routine = tasks.filter(tk => !tk.group && isRoutineChatThreadTask(tk));
+    const substantive = tasks.filter(tk => tk.group || !isRoutineChatThreadTask(tk));
     return {
       visibleTasks:
         showRoutine || substantive.length === 0 ? tasks : substantive,
@@ -285,12 +279,22 @@ export function EngineeringTasksView({
     };
   }, [tasks, showRoutine]);
 
-  const effectiveSelectedId = useMemo(() => {
-    if (selectedTaskId && tasks.some(tk => tk.id === selectedTaskId)) {
-      return selectedTaskId;
+  const sheets = useMemo(() => {
+    const byId = new Map<string, {id:string; title:string; members:EngineeringTaskRecord[]}>();
+    for (const task of visibleTasks) {
+      const id = task.group?.id ?? task.id;
+      const sheet = byId.get(id);
+      if (sheet) sheet.members.push(task);
+      else byId.set(id, {id, title:task.group?.title ?? task.title, members:[task]});
     }
-    return visibleTasks[0]?.id ?? tasks[0]?.id ?? null;
-  }, [selectedTaskId, tasks, visibleTasks]);
+    return byId;
+  }, [visibleTasks]);
+  const effectiveSelectedId = selectedTaskId && (sheets.has(selectedTaskId) || tasks.some(task => task.id===selectedTaskId))
+    ? selectedTaskId : sheets.keys().next().value;
+  const selectedGroup = sheets.get(effectiveSelectedId ?? '')?.members[0]?.group
+    ? sheets.get(effectiveSelectedId!) : undefined;
+  const owner = (task:EngineeringTaskRecord) =>
+    liveThreads.find(th => th.threadId===task.linkedEntityId)?.botName ?? task.group?.owner ?? task.assigneeName;
 
   const selectedTask = useMemo(
     () => tasks.find(tk => tk.id === effectiveSelectedId) ?? null,
@@ -321,7 +325,7 @@ export function EngineeringTasksView({
       return;
     }
     const res = await updateTask(task.id, patch);
-    setTasks(prev => prev.map(tk => (tk.id === task.id ? res.task : tk)));
+    setTasks(prev => prev.map(tk => (tk.id === task.id ? {...res.task, group:tk.group} : tk)));
   };
 
   const handleCreate = async () => {
@@ -385,7 +389,7 @@ export function EngineeringTasksView({
         fileScope: [...paths],
         language,
       });
-      setTasks(prev => prev.map(tk => (tk.id === task.id ? res.task : tk)));
+      setTasks(prev => prev.map(tk => (tk.id === task.id ? {...res.task, group:tk.group} : tk)));
     } finally {
       activeRequests.current.delete(task.id);
     }
@@ -435,8 +439,8 @@ export function EngineeringTasksView({
   const activityRows = useMemo((): readonly EnoActivityRow[] => {
     if (!selectedTask || !liveExec) return [];
     const rows: EnoActivityRow[] = [];
-    const createdDate = formatEnobaseDate(selectedTask.createdAt, language);
-    const updatedDate = formatEnobaseDate(selectedTask.updatedAt, language);
+    const createdDate = formatTaskTime(selectedTask.createdAt);
+    const updatedDate = formatTaskTime(selectedTask.updatedAt);
     const reporter = 'Harnessless Bot';
     const assignee = liveExec.agentName;
 
@@ -486,7 +490,7 @@ export function EngineeringTasksView({
     const primaryComment = parsedDoc.notes[0]
       ? {
           author: parsedDoc.notes[0].author,
-          date: parsedDoc.notes[0].timestamp || updatedDate,
+          date: formatTaskTime(parsedDoc.notes[0].timestamp) || updatedDate,
           text: parsedDoc.notes[0].text,
           vendor: 'claude-code' as const,
         }
@@ -528,7 +532,7 @@ export function EngineeringTasksView({
         ),
         actor: note.author,
         verb: t(language, '评论了', 'commented'),
-        dateLabel: note.timestamp || updatedDate,
+        dateLabel: formatTaskTime(note.timestamp) || updatedDate,
         comment: note.text,
       });
     }
@@ -614,11 +618,16 @@ export function EngineeringTasksView({
           >
             <TaskDocGlyph />
             <span>Tasks</span>
-            {visibleTasks.length > 1 && (
-              <span className="eno-crumb-count">{visibleTasks.length}</span>
+            {sheets.size > 1 && (
+              <span className="eno-crumb-count">{sheets.size}</span>
             )}
           </button>
 
+          {selectedTask?.group && (
+            <button type="button" className="eno-quiet-link" onClick={() => setSelectedTaskId(selectedTask.group!.id)}>
+              {selectedTask.group.title}
+            </button>
+          )}
           {selectedTask && (
             <>
               <span className="eno-crumb-sep">/</span>
@@ -629,22 +638,23 @@ export function EngineeringTasksView({
           {switcherOpen && (
             <div className="eno-switcher-menu" role="menu">
               <div className="eno-switcher-list">
-                {visibleTasks.map(tk => {
-                  const active = tk.id === selectedTask?.id;
+                {Array.from(sheets.values()).map(sheet => {
+                  const tk = sheet.members[0]!;
+                  const active = sheet.id === effectiveSelectedId;
                   const repo = cleanTaskRepoName(tk.repoLabel);
                   return (
                     <button
-                      key={tk.id}
+                      key={sheet.id}
                       type="button"
                       role="menuitem"
                       className={`eno-switcher-item${active ? ' is-active' : ''}`}
                       onClick={() => {
-                        setSelectedTaskId(tk.id);
+                        setSelectedTaskId(sheet.id);
                         setSwitcherOpen(false);
                       }}
                     >
                       <StatusGlyph status={tk.status} running={isDispatchActive(tk)} />
-                      <span className="eno-switcher-title">{tk.title}</span>
+                      <span className="eno-switcher-title">{sheet.title}</span>
                       {repo && <span className="eno-switcher-repo">{repo}</span>}
                     </button>
                   );
@@ -742,7 +752,27 @@ export function EngineeringTasksView({
 
       {/* Pure Enobase Living Document Canvas */}
       <main className="eno-canvas" data-testid="living-task-document">
-        {!selectedTask ? (
+        {selectedGroup ? (
+          <article className="eno-task-sheet">
+            <h1>{selectedGroup.title}</h1>
+            <dl className="eno-sheet-meta">
+              <dt>{t(language,'协作负责人','Collaborators')}</dt>
+              <dd>{Array.from(new Set(selectedGroup.members.map(owner))).join(' · ')}</dd>
+              <dt>{t(language,'更新时间','Updated')}</dt>
+              <dd>{formatTaskTime(selectedGroup.members[0]!.updatedAt)}</dd>
+            </dl>
+            <details open key={selectedGroup.id}>
+              <summary>{t(language,'子任务','Subtasks')} ({selectedGroup.members.length})</summary>
+              {selectedGroup.members.map(task => (
+                <button type="button" className="eno-sheet-member" key={task.id} onClick={() => setSelectedTaskId(task.id)}>
+                  <StatusGlyph status={task.status} running={isDispatchActive(task)} />
+                  <span>{task.title}</span><small>{owner(task)}</small>
+                  <time dateTime={task.updatedAt}>{formatTaskTime(task.updatedAt)}</time>
+                </button>
+              ))}
+            </details>
+          </article>
+        ) : !selectedTask ? (
           <div className="eno-empty">
             <p>{t(language, '暂无工程任务记录。', 'No engineering tasks yet.')}</p>
             <button
@@ -881,8 +911,7 @@ export function EngineeringTasksView({
                     <span className="eno-prop-plain">
                       {scopePaths.length > 0
                         ? scopePaths.join(', ')
-                        : selectedTask.dueLabel ||
-                          formatEnobaseDate(selectedTask.updatedAt, language)}
+                        : formatTaskTime(selectedTask.updatedAt)}
                     </span>
                   </dd>
                 </div>
