@@ -291,3 +291,105 @@ test('HTTP /api/v4/bot-groups and /api/v4/bots/sidebar-summary serve live runtim
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('BotGroup membership revocation aborts in-flight turns, blocks ghost replies/handoffs, rotates rejoined sessionId, and enforces paused-bot revocation', async () => {
+  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-revoke-');
+  try {
+    let releaseSlowTurn!: () => void;
+    const slowTurnReady = new Promise<void>(resolve => {
+      releaseSlowTurn = resolve;
+    });
+    let enteredSlowTurn!: () => void;
+    const enteredPromise = new Promise<void>(resolve => {
+      enteredSlowTurn = resolve;
+    });
+    const invokedBots: string[] = [];
+
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub');
+        },
+      },
+      invokeMember: async input => {
+        invokedBots.push(input.bot.id);
+        if (input.bot.id === 'independent-critic') {
+          enteredSlowTurn();
+          await slowTurnReady;
+          // Attempt a late reply with an @mention handoff after revocation
+          return {
+            text: 'Ghost reply @架构与规格 Bot please act!',
+            modelLabel: 'test-model',
+          };
+        }
+        return {text: 'Ack', modelLabel: 'test-model'};
+      },
+    });
+
+    const group = runtime.createGroup({
+      name: 'Revocation Room',
+      memberBotIds: ['pm-analyst', 'architect-lead', 'independent-critic'],
+      replyMode: 'mentions_only',
+    });
+    const originalCriticSession = group.members.find(
+      m => m.botId === 'independent-critic',
+    )!.sessionId;
+
+    // Trigger independent-critic, wait until its turn is in-flight
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@独立审校 Bot review this draft',
+    });
+    await enteredPromise;
+
+    // Remove independent-critic from the group mid-flight!
+    const afterRemoval = runtime.updateGroup(group.id, {
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+    });
+    assert.ok(afterRemoval.formerSessionIds.includes(originalCriticSession));
+
+    // Now let the slow model call return its ghost reply
+    releaseSlowTurn();
+    await runtime.waitForIdle();
+
+    const msgs = runtime.listMessages(group.id);
+    const criticTurn = msgs[0]!.turns.find(
+      t => t.botId === 'independent-critic',
+    );
+    assert.equal(criticTurn?.status, 'stopped');
+    assert.equal(criticTurn?.reply, null);
+    assert.equal(
+      invokedBots.includes('architect-lead'),
+      false,
+      'Ghost reply from removed member must never trigger @mention handoff',
+    );
+
+    // Re-adding independent-critic MUST allocate a fresh sessionId distinct from formerSessionIds
+    const afterRejoin = runtime.updateGroup(group.id, {
+      memberBotIds: ['pm-analyst', 'architect-lead', 'independent-critic'],
+    });
+    const newCriticSession = afterRejoin.members.find(
+      m => m.botId === 'independent-critic',
+    )!.sessionId;
+    assert.notEqual(newCriticSession, originalCriticSession);
+    assert.equal(
+      afterRejoin.formerSessionIds.includes(newCriticSession),
+      false,
+    );
+
+    // Pausing a bot and calling revokeBotAcrossGroups prevents future delivery
+    botWorkspaces.update('pm-analyst', {status: 'paused'});
+    runtime.revokeBotAcrossGroups('pm-analyst');
+    const pausedSend = await runtime.sendMessage({
+      groupId: group.id,
+      text: '@PM 需求 Bot are you awake?',
+    });
+    await runtime.waitForIdle();
+    assert.equal(pausedSend.wokenBotIds.includes('pm-analyst'), false);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

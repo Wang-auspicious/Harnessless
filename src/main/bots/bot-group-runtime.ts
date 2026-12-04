@@ -61,7 +61,15 @@ export class BotGroupRuntime {
   private readonly publish?: (event: unknown) => void;
   private readonly customInvoke?: BotGroupRuntimeOptions['invokeMember'];
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly activeTurns = new Map<string, AbortController>();
+  private readonly activeTurns = new Map<
+    string,
+    {
+      readonly groupId: string;
+      readonly botId: string;
+      readonly sessionId: string;
+      readonly controller: AbortController;
+    }
+  >();
   private readonly inflightTasks = new Set<Promise<void>>();
 
   constructor(options: BotGroupRuntimeOptions) {
@@ -121,6 +129,7 @@ export class BotGroupRuntime {
     groupId: string,
     patch: Parameters<BotGroupStore['updateGroup']>[1],
   ): BotGroup {
+    const previous = this.store.requireGroup(groupId);
     if (patch.memberBotIds) {
       const known = new Set(this.botWorkspaces.list().map(b => b.id));
       for (const botId of patch.memberBotIds) {
@@ -134,8 +143,63 @@ export class BotGroupRuntime {
       }
     }
     const group = this.store.updateGroup(groupId, patch);
+    if (patch.memberBotIds) {
+      const nextMemberSet = new Set(group.members.map(m => m.botId));
+      const removedBotIds = previous.members
+        .map(m => m.botId)
+        .filter(botId => !nextMemberSet.has(botId));
+      if (removedBotIds.length > 0) {
+        this.abortAndCancelBots(groupId, removedBotIds);
+      }
+    }
     this.emit('v4.bot_group.updated', {group});
     return group;
+  }
+
+  revokeBotAcrossGroups(botId: string): {
+    readonly stoppedOperationIds: readonly string[];
+  } {
+    const outcome = this.abortAndCancelBots(null, [botId]);
+    if (outcome.stoppedOperationIds.length > 0) {
+      this.emit('v4.bot_group.member_revoked', {
+        botId,
+        stoppedOperationIds: outcome.stoppedOperationIds,
+      });
+    }
+    return outcome;
+  }
+
+  private abortAndCancelBots(
+    groupId: string | null,
+    botIds: readonly string[],
+  ): {readonly stoppedOperationIds: readonly string[]} {
+    const targetSet = new Set(botIds);
+    const cancelled = this.store.cancelOperationsForBots(groupId, botIds);
+    for (const [opId, active] of this.activeTurns.entries()) {
+      if (
+        targetSet.has(active.botId) &&
+        (groupId === null || active.groupId === groupId)
+      ) {
+        active.controller.abort();
+        this.activeTurns.delete(opId);
+      }
+    }
+    return cancelled;
+  }
+
+  private isDeliveryAuthorized(
+    delivery: PendingGroupDelivery,
+    expectedSessionId: string,
+  ): boolean {
+    const group = this.store.getGroup(delivery.groupId);
+    if (!group) return false;
+    const member = group.members.find(m => m.botId === delivery.botId);
+    if (!member || member.sessionId !== expectedSessionId) return false;
+    if (group.formerSessionIds.includes(expectedSessionId)) return false;
+    if (member.stoppedThroughSequence >= delivery.rootSequence) return false;
+    const bot = this.botWorkspaces.list().find(b => b.id === delivery.botId);
+    if (!bot || bot.status === 'paused') return false;
+    return true;
   }
 
   async deleteGroup(groupId: string): Promise<void> {
@@ -279,9 +343,9 @@ export class BotGroupRuntime {
     return this.enqueue(groupId, async () => {
       const outcome = this.store.stopGroup(groupId);
       for (const opId of outcome.stoppedOperationIds) {
-        const controller = this.activeTurns.get(opId);
-        if (controller) {
-          controller.abort();
+        const active = this.activeTurns.get(opId);
+        if (active) {
+          active.controller.abort();
           this.activeTurns.delete(opId);
         }
       }
@@ -327,7 +391,7 @@ export class BotGroupRuntime {
     if (!claimed) return;
 
     const controller = new AbortController();
-    this.activeTurns.set(delivery.operationId, controller);
+    let activeSessionId = '';
 
     try {
       const group = this.store.getGroup(delivery.groupId);
@@ -348,6 +412,14 @@ export class BotGroupRuntime {
         });
         return;
       }
+
+      activeSessionId = member.sessionId;
+      this.activeTurns.set(delivery.operationId, {
+        groupId: delivery.groupId,
+        botId: delivery.botId,
+        sessionId: activeSessionId,
+        controller,
+      });
 
       const peerNames = group.members
         .filter(m => m.botId !== bot.id)
@@ -379,7 +451,24 @@ export class BotGroupRuntime {
         ? await this.customInvoke(invokeInput)
         : await this.defaultInvokeMember(invokeInput);
 
-      if (controller.signal.aborted) {
+      if (
+        controller.signal.aborted ||
+        !this.isDeliveryAuthorized(delivery, activeSessionId)
+      ) {
+        const stoppedMsg = this.store.updateTurn(
+          delivery.messageId,
+          delivery.operationId,
+          {
+            status: 'stopped',
+            completedAt: new Date().toISOString(),
+          },
+        );
+        if (stoppedMsg) {
+          this.emit('v4.bot_group.message', {
+            groupId: delivery.groupId,
+            message: stoppedMsg,
+          });
+        }
         return;
       }
 

@@ -29,7 +29,10 @@ import {
   type BotSidebarWorkerSummary,
 } from '../../shared/bot-group.ts';
 import {BOT_TEMPLATE_SKILLS} from '../../shared/bot-templates.ts';
-import type {BotControlView, BotThreadView} from '../../shared/bot-workspace.ts';
+import type {
+  BotControlView,
+  BotThreadView,
+} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {asRecord, reqString} from '../../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
@@ -461,10 +464,16 @@ export async function handleBotWorkspaceRoute(
         skills: store.listSkills(id),
         availableSkills: BOT_TEMPLATE_SKILLS,
       });
-    if (req.method === 'PATCH')
-      return send({bot: store.update(id, await settings(await body(), false))});
+    if (req.method === 'PATCH') {
+      const updated = store.update(id, await settings(await body(), false));
+      if (updated.status === 'paused') {
+        master.botGroups.revokeBotAcrossGroups(updated.id);
+      }
+      return send({bot: updated});
+    }
     if (req.method === 'DELETE') {
       store.archive(id);
+      master.botGroups.revokeBotAcrossGroups(id);
       return send({archived: id});
     }
   }
@@ -930,7 +939,10 @@ export function buildBotSidebarSummary(
 
   const workersByBot = new Map<string, BotSidebarWorkerSummary[]>();
   const seenThreads = new Set<string>();
-  const addWorker = (rawBotId: string | undefined, w: BotSidebarWorkerSummary) => {
+  const addWorker = (
+    rawBotId: string | undefined,
+    w: BotSidebarWorkerSummary,
+  ) => {
     const canonical = resolveCanonicalBotId(rawBotId, knownBotIds);
     if (!canonical || seenThreads.has(w.threadId)) return;
     seenThreads.add(w.threadId);
@@ -981,7 +993,8 @@ export function buildBotSidebarSummary(
       activeWork: 0,
     };
     const allWorkers = (workersByBot.get(bot.id) ?? []).sort((a, b) => {
-      if (a.needsAttention !== b.needsAttention) return a.needsAttention ? -1 : 1;
+      if (a.needsAttention !== b.needsAttention)
+        return a.needsAttention ? -1 : 1;
       return b.updatedAt.localeCompare(a.updatedAt);
     });
     const runningWorkers = allWorkers.filter(w => w.active);
@@ -1103,7 +1116,8 @@ export async function handleBotGroupRoute(
         b.replyMode === 'all' || b.replyMode === 'mentions_only'
           ? b.replyMode
           : undefined,
-      projectPath: typeof b.projectPath === 'string' ? b.projectPath : undefined,
+      projectPath:
+        typeof b.projectPath === 'string' ? b.projectPath : undefined,
       memberBotIds: Array.isArray(b.memberBotIds)
         ? b.memberBotIds.map(String)
         : undefined,
