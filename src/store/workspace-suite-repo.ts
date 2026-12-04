@@ -2358,12 +2358,12 @@ export class WorkspaceSuiteRepository {
       category
         ? this.ctx.db
             .prepare(
-              "SELECT * FROM v4_inbox_items WHERE category = ? AND id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
+              "SELECT * FROM v4_visible_inbox_items WHERE category = ? AND id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
             )
             .all(category)
         : this.ctx.db
             .prepare(
-              "SELECT * FROM v4_inbox_items WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
+              "SELECT * FROM v4_visible_inbox_items WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_inbox_items') ORDER BY resolved ASC, read ASC, created_at DESC",
             )
             .all()
     ) as Row[];

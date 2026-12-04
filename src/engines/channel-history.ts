@@ -158,7 +158,7 @@ export function changeChannelHistory(store: ForgeStore, input: HistoryAction) {
         'INSERT INTO v4_rewound_posts (post_id) SELECT post_id FROM v4_rewind_segments WHERE marker_id=?',
       ).run(markerId);
       db.prepare(
-        'DELETE FROM v4_collab_unread_queue WHERE session_id=? AND channel_id=? AND post_id IN (SELECT post_id FROM v4_rewound_posts)',
+        'DELETE FROM v4_collab_unread_queue WHERE session_id=? AND channel_id=? AND post_id IN (SELECT post_id FROM v4_rewound_posts) AND post_id NOT IN (SELECT post_id FROM orch_chief_batches)',
       ).run(sessionId, channelId);
       store.v4.updateSession(sessionId, {});
       return {

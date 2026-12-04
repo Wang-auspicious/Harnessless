@@ -749,6 +749,7 @@ export type UnifiedThreadKind =
   'engineering' | 'bot_task' | 'research' | 'conversation';
 
 export interface UnifiedThreadProjection {
+  readonly archived?: boolean;
   readonly threadId: string;
   readonly source: 'chief' | 'swarm';
   readonly threadKind: UnifiedThreadKind;

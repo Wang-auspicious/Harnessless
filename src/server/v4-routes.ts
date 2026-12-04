@@ -1569,6 +1569,10 @@ export async function handleV4Route(
           ? undefined
           : reqString(body, 'requestId', 80),
     });
+    if (action === 'undo') {
+      const batch = master.getStore().db.prepare('SELECT run_id FROM orch_chief_batches WHERE post_id IN (SELECT post_id FROM v4_rewind_segments WHERE marker_id=?)').all(String(body.markerId));
+      for (const row of batch) master.collab.onChiefBatchReady?.(String(row.run_id));
+    }
     helpers.sendJson(res, action === 'fork' ? 201 : 200, {
       detail: master.getSessionDetail(result.sessionId),
       channelId: result.channelId,
