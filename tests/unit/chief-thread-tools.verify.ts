@@ -31,7 +31,7 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
   writeFileSync(join(root, 'a.txt'), 'main');
   writeFileSync(
     join(root, 'a.test.mjs'),
-    "import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {test} from 'node:test';test('valid content',()=>assert.ok(['main','chief-write'].includes(readFileSync(new URL('../../verify/a.txt',import.meta.url),'utf8').trim())));",
+    "import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {test} from 'node:test';test('valid content',()=>assert.ok(['main','chief-write'].includes(readFileSync(new URL('./a.txt',import.meta.url),'utf8').trim())));",
   );
   writeFileSync(
     join(root, 'package.json'),

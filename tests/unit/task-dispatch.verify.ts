@@ -26,7 +26,7 @@ test('Task cards durably dispatch through a registered project and open the veri
   writeFileSync(join(repo, 'result.mjs'), original);
   writeFileSync(
     join(repo, 'check.mjs'),
-    'import assert from "node:assert/strict";\nimport {result} from "../../verify/result.mjs";\nassert.equal(result, 42);\n',
+    'import assert from "node:assert/strict";\nimport {result} from "./result.mjs";\nassert.equal(result, 42);\n',
   );
   writeFileSync(
     join(repo, 'package.json'),

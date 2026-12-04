@@ -100,7 +100,7 @@ for (const framework of ['vitest', 'jest'] as const) {
         writeFileSync(
           join(root, file),
           framework === 'vitest'
-            ? "import {expect,test} from 'vitest'; import {valid} from '../../activity.mjs'; test('rejects zero',()=>expect(valid(0)).toBe(false));"
+            ? "import {expect,test} from 'vitest'; import {valid} from '../activity.mjs'; test('rejects zero',()=>expect(valid(0)).toBe(false));"
             : "const {valid}=require('../activity.cjs'); test('rejects zero',()=>expect(valid(0)).toBe(false));",
         );
         const active =

@@ -165,7 +165,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         probeId: 'PROBE-GND-01',
         repoName: 'Software-factory',
-        targetPath: 'src/server/workspace-browser.ts#L59-L151',
+        targetPath: 'src/main/daemon/workspace-browser.ts#L59-L151',
         durationMs: 860,
         tokenSavedPct: 86,
         extractedFacts: [
@@ -176,7 +176,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         probeId: 'PROBE-GND-02',
         repoName: 'Software-factory',
-        targetPath: 'renderer/src/components/v4/WorkspaceFileBrowser.tsx#L34-L188',
+        targetPath: 'src/renderer/src/components/v4/WorkspaceFileBrowser.tsx#L34-L188',
         durationMs: 740,
         tokenSavedPct: 88,
         extractedFacts: [
@@ -192,7 +192,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         proposerVendor: 'agy',
         criticLabel: 'Codex Critic (零历史冷审)',
         criticVendor: 'codex',
-        codeEvidencePath: 'src/server/workspace-browser.ts#L73-L143',
+        codeEvidencePath: 'src/main/daemon/workspace-browser.ts#L73-L143',
         criticCounterexample:
           'v1.0 仅按 thread.worktreePath 读盘。Worker 结项回收后目录被删，历史文件胶囊点开全报 404。',
         resolutionKind: 'human_adr',
@@ -290,7 +290,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         status: 'verified',
         statusLabel: '沙箱自动签发 ✓',
         writeOwner: 'Deterministic E2E Verifier',
-        summary: 'verify/thread-file-links.verify.ts 全绿通过。',
+        summary: 'tests/unit/thread-file-links.verify.ts 全绿通过。',
         dependsOn: ['test.md@1.2'],
         lines: [
           {lineNo: 12, gutter: 'added', text: '- PROBE-01..03 全绿通过：历史回溯、目录穿越阻断与大文件流传输全部实测达标。'},
@@ -301,7 +301,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       fromVersion: 'v1.1',
       toVersion: 'v1.2',
       triggerType: 'bottom_up_obstruction',
-      triggerSource: 'Worker T1 调用 escalate_spec_obstruction("REQ-FS-02", "src/server/workspace-browser.ts:50")',
+      triggerSource: 'Worker T1 调用 escalate_spec_obstruction("REQ-FS-02", "src/main/daemon/workspace-browser.ts:50")',
       affectedClause: 'REQ-FS-02 · Git 历史对象读取方式',
       beforeClause: 'execFile("git", ["show", `${sha}:${path}`], { maxBuffer: 8MB }) 一次性读入内存返回。',
       afterClause: 'spawn("git", ["cat-file", "blob", `${sha}:${path}`]) + stream.pipeline() 流式直推响应，支持 512MB 零溢出。',
@@ -587,7 +587,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         probeId: 'PROBE-GND-CSS',
         repoName: 'Software-factory',
-        targetPath: 'renderer/src/styles/mp/workspace_visual_system.css#L924',
+        targetPath: 'src/renderer/src/styles/mp/workspace_visual_system.css#L924',
         durationMs: 410,
         tokenSavedPct: 94,
         extractedFacts: [

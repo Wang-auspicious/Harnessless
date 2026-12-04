@@ -26,5 +26,5 @@ updated_at: 2026-12-03T11:40:00Z
 ## ADR-09 · Magic Pointer 知识库跨仓接入采用零侵入只读快照协议
 - **状态**：Accepted（2026-12-03，由 `chg-mp-stash-grounding` `T3` 跨仓评审拍板）
 - **背景**：`Software-factory` 的 `PM Bot` 需要检索 `D:\MagicPointerData\stash` 中的方法论与文献卡片辅助需求探底，但 `Magic Pointer` 桌面端同步器会并发重写 `stash/index.json`。
-- **决策**：`Software-factory` 对 `D:\MagicPointerData\stash` 严格只读访问（读取原子快照并校验文件 `mtime + size`），倒排检索缓存独立存储于本应用 `forgeops.sqlite`，禁止向 `stash/` 写入任何临时锁或索引文件。
+- **决策**：`Software-factory` 对 `D:\MagicPointerData\stash` 严格只读访问（读取原子快照并校验文件 `mtime + size`），倒排检索缓存独立存储于本应用本地 SQLite 状态库，禁止向 `stash/` 写入任何临时锁或索引文件。
 - **放弃方案**：双端共享同一个位于 `D:\MagicPointerData` 的读写 SQLite 索引库（存在跨进程 Electron Node 版本 ABI 与 WAL 锁争用风险）。

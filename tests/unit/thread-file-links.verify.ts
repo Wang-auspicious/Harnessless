@@ -25,5 +25,5 @@ test('bare workspace files in Chinese prose can be opened without line numbers o
     'My Reports/Result One.md',
   ]);
   assert.deepEqual(references('https://example.test/README.md'), []);
-  assert.deepEqual(references('```ts\nimport "../../verify/file.ts";\n```'), []);
+  assert.deepEqual(references('```ts\nimport "./file.ts";\n```'), []);
 });

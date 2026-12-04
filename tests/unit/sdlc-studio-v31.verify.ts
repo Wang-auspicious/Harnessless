@@ -73,7 +73,7 @@ function initDemoGitRepo(dir: string): void {
   );
   writeFileSync(
     join(dir, 'src', 'api.ts'),
-    "import {verifyToken} from '../../verify/auth';\nexport function handleRequest(tok: string): boolean {\n  return verifyToken(tok);\n}\n",
+    "import {verifyToken} from './auth';\nexport function handleRequest(tok: string): boolean {\n  return verifyToken(tok);\n}\n",
     'utf8',
   );
 

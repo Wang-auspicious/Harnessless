@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Evidence)
+﻿param([Parameter(Mandatory=$true)][string]$Evidence)
 $ErrorActionPreference='Stop'
 $root=(Get-Location).Path
 $folder=(Resolve-Path -LiteralPath $Evidence).Path
@@ -29,6 +29,6 @@ try{
   if($LASTEXITCODE){throw 'Windows 不改写依赖清单的离线构建失败'};$steps+='go build -mod=readonly -o shortmark.exe .'
   if(git diff --name-only){throw '构建期间候选源码发生变化'}
 }finally{Pop-Location}
-node --experimental-strip-types (Join-Path $root 'verify/shortmark-browser.mjs') $exe $folder
+node --experimental-strip-types (Join-Path $root 'tests/e2e/shortmark-browser.mjs') $exe $folder
 if($LASTEXITCODE){throw 'Windows 实际浏览器流程失败'}
 [ordered]@{基线=$record.原始提交;候选=$record.候选;构建步骤=$steps;源码在构建后未改写=$true;Go=(go version);Node=(node --version);前端依赖=(node -e "console.log(['typescript','vite','react','react-dom'].map(p=>p+'@'+require(p+'/package.json').version).join(', '))");二进制SHA256=(Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLower()} | ConvertTo-Json | Set-Content -Encoding utf8 -LiteralPath (Join-Path $folder 'Windows构建.json')

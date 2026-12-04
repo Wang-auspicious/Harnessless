@@ -433,11 +433,11 @@ describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
       mkdirSync(join(tmpWs, 'src'), {recursive: true});
       writeFileSync(
         join(tmpWs, 'src', 'a.ts'),
-        "import {b} from '../../verify/b.ts';\nexport const a = b + 1;\n",
+        "import {b} from './b.ts';\nexport const a = b + 1;\n",
       );
       writeFileSync(
         join(tmpWs, 'src', 'b.ts'),
-        "import {a} from '../../verify/a.ts';\nexport const b = a + 1;\n",
+        "import {a} from './a.ts';\nexport const b = a + 1;\n",
       );
       const cyclic = detectImportCycles(tmpWs);
       assert.equal(cyclic.hasCycles, true);
@@ -448,7 +448,7 @@ describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
       // Type-only back edge must not trigger runtime cycle
       writeFileSync(
         join(tmpWs, 'src', 'b.ts'),
-        "import type {Foo} from '../../verify/a.ts';\nexport const b = 2;\n",
+        "import type {Foo} from './a.ts';\nexport const b = 2;\n",
       );
       const acyclic = detectImportCycles(tmpWs);
       assert.equal(acyclic.hasCycles, false);

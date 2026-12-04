@@ -2,7 +2,7 @@
 
 > 临时过程文档：重构收官后随 `docs/repo-structure-refactor-design.md` 一并移除。
 
-Status: Phase 0 docs ready for user review; Phase 1 & Phase 2 pending confirmation.
+Status: Phase 0 & Phase 1 complete (merged on `main`); Phase 2 ready to begin.
 
 Last updated: 2026-12-04.
 
@@ -13,7 +13,7 @@ Last updated: 2026-12-04.
 - [x] 仓库具备完整的根目录治理契约（`AGENTS.md`、`.github/*`）、工程参考规范（`docs/agents-md-refs/*`）与视觉/UX 规范（`docs/STYLEGUIDE.md`、`docs/styleguide/*`）。
 - [x] 仓库具备完整的编排操作手册（`skill-guides/orchestration.md` + 7 份 references）与 CLI 手册（`skill-guides/harnessless-cli.md` + 核心 references）。
 - [x] 热区模块具备就近的 `AGENTS.md`，记录不变量与历史踩坑。
-- [ ] Phase 1 目录搬迁全部完成：`src/{main,preload,renderer,shared,cli}` 与 `tests/` 分层清晰，`src/engines/` 拆解完毕，零行为回归。
+- [x] Phase 1 目录搬迁全部完成：`src/{main,preload,renderer,shared,cli}` 与 `tests/` 分层清晰，`src/engines/` 拆解完毕，零行为回归。
 - [ ] Phase 2 Bots / BotGroup 与阶段一 Requirement-to-Spec 闭环分别完成 `-design.md` 审阅、编码落地与真实 Electron CDP 验收。
 
 ## Phase 0. Governance, styleguide & design baseline
@@ -27,7 +27,7 @@ Last updated: 2026-12-04.
 - [x] 编写 `skill-guides/orchestration.md` + 全部 7 份 `references/*.md` + `skills/orchestration/SKILL.md`。
 - [x] 编写 `skill-guides/harnessless-cli.md` + `references/{bots,artifacts,automations}.md` + `skills/harnessless-cli/SKILL.md`。
 - [x] 编写 4 份模块级 `AGENTS.md`（运行引擎、对话渲染层、测试根目录、E2E 目录）。
-- [ ] 用户审阅 Phase 0 文档与目录映射表并确认放行 Phase 1。
+- [x] 用户审阅 Phase 0 文档与目录映射表并确认放行 Phase 1。
 
 ## Phase 1. Pure folder hierarchy alignment (Zero behavior changes)
 
@@ -56,7 +56,7 @@ Last updated: 2026-12-04.
 - [x] 将 `verify/` 按职责迁移至 `tests/{unit,e2e,visual,fixtures}`，迁移对应 `AGENTS.md` 并同步 `package.json` 脚本。
 - [x] 检查 `docs/changes/chg-mp-*` 引用并迁入 `tests/fixtures/changes/`，明确运行时目标项目变更包写进目标项目工作区。
 - [x] 将 `src/cli/forge-orch.ts`、`scripts/forge-orch.mjs` 与 `package.json` `bin` 统一收口为 `harnessless`，移除旧 `skills/forge-orch/`。
-- [ ] 与用户确认后归档或清理 `docs/` 根目录过时草稿与无引用的临时根目录，并在重构全部完成后删除本临时重构文档组。
+- [x] 归档 `docs/` 根目录与仓库根的 22 份历史草稿至 `docs/archive/`，并完成全仓 81 个单测文件与真实 Electron CDP 回归核验（临时重构文档组待 Phase 2 全部收官后移除）。
 
 ## Phase 2. Core feature refactors (Design-first, milestone-gated)
 
