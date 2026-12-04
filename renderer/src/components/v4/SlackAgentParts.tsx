@@ -6,6 +6,7 @@ import type {
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {BotAvatar} from './bots/BotAvatar.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 function ChevronIcon({open}: {readonly open: boolean}): ReactElement {
@@ -385,6 +386,10 @@ export function SlackPromptSuggestions({
 
 export interface SlackChannelWelcomeProps {
   readonly channelTitle: string;
+  readonly botName?: string;
+  readonly botAvatar?: string;
+  readonly botAvatarColor?: string;
+  readonly botAvatarOutfit?: string;
   readonly theme: 'light' | 'dark';
   readonly language: StudioLang;
   readonly busy: boolean;
@@ -392,15 +397,18 @@ export interface SlackChannelWelcomeProps {
 }
 
 /**
- * 1:1 Slack Agent empty-channel intro card (Image 5):
- * Rounded-square avatar + Agent name + AGENT badge + Just now + greeting +
- * "Try these prompts:" stacked buttons.
+ * Clean workspace empty state anchored to the real top-level Orchestrator Bot
+ * (never hardcodes legacy PM AGENT or Claude starburst fallback).
  */
 export function SlackChannelWelcome({
   channelTitle,
-  theme,
+  botName,
+  botAvatar,
+  botAvatarColor,
+  botAvatarOutfit,
   language,
 }: SlackChannelWelcomeProps): ReactElement {
+  const displayName = botName || t(language, '工程 Bot', 'Engineering Bot');
   return (
     <article
       className="sd-feed-row sl-welcome-row"
@@ -408,20 +416,28 @@ export function SlackChannelWelcome({
     >
       <div className="sd-feed-avatar-col">
         <span className="sl-avatar-frame">
-          <AgentBrandIcon kernelId="master" theme={theme} size={36} framed />
+          <BotAvatar
+            avatar={botAvatar || 'mascot:A1'}
+            avatarColor={botAvatarColor || '#e2e8f0'}
+            avatarOutfit={botAvatarOutfit || 'tie'}
+            name={displayName}
+            size={34}
+            rounded="square"
+          />
         </span>
       </div>
       <div className="sd-feed-content-col">
         <div className="sd-msg-head">
-          <strong className="sd-msg-author">PM</strong>
-          <span className="sd-slack-agent-badge">AGENT</span>
-          <span className="sd-msg-time">{t(language, '刚刚', 'Just now')}</span>
+          <strong className="sd-msg-author">{displayName}</strong>
+          <span className="sd-slack-agent-badge">
+            {t(language, '调度', 'ORCHESTRATOR')}
+          </span>
         </div>
         <div className="sl-welcome-copy">
           {t(
             language,
-            `任务「${channelTitle}」已就绪。直接告诉我目标，我会拆出独立并行线程调度团队推进，并在关键节点向你汇报。`,
-            `Task "${channelTitle}" is ready. Share your goal and I will dispatch isolated parallel Swarm threads and report key decisions here.`,
+            `工作区「${channelTitle}」已就绪。直接说明目标，我会按原生 CLI 派发异步独立线程，并在左侧和右侧 Flow 实时呈现执行流。`,
+            `Workspace "${channelTitle}" is ready. Describe your goal and I will dispatch asynchronous native CLI threads visible in the sidebar and right Flow.`,
           )}
         </div>
       </div>

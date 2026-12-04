@@ -171,23 +171,10 @@ function modelFailureReason(
   reply: Awaited<ReturnType<typeof invokeLocalCli>>,
 ): string {
   if (reply.timedOut) return '请求超时';
-  if (
-    /model_not_found|model_not_in_accessible_catalog|unknown model/i.test(
-      reply.stderr,
-    )
-  )
-    return '当前账号或 CLI 版本不支持所选模型';
-  if (/尚未提供禁止原生工具|not found on PATH/.test(reply.stderr))
-    return '当前 CLI 未安装或不支持受限调用';
-  // Pi JSONL errors have already been reduced to a safe provider category.
-  if (
-    /^(用量或速率限制|身份或权限错误|上下文超限|上游超时|模型服务连接失败|上游服务暂不可用|请求中断)$/.test(
-      reply.stderr,
-    )
-  )
-    return reply.stderr;
-  const category = providerFailureCategory(reply.stderr);
-  if (category !== '上游返回未分类错误') return category;
+  const rawErr = (reply.stderr || '').trim().replace(/\s+/g, ' ');
+  if (rawErr) {
+    return rawErr.slice(0, 400);
+  }
   return reply.exitCode !== null && reply.exitCode !== 0
     ? 'CLI 退出码 ' + reply.exitCode
     : '没有完整的模型输出';
@@ -937,30 +924,8 @@ export class ChiefSupervisor {
               receipt => this.journal.attest(receipt),
             ),
           );
-        let raw: string;
-        try {
-          raw = await invokeStep();
-        } catch (error) {
-          signal.throwIfAborted();
-          const next = manifest.fallbackCli;
-          if (
-            !(error instanceof ChiefTransportUnavailable) ||
-            locked ||
-            binding ||
-            !next ||
-            next === cliId ||
-            (cliId === 'pi' && model === BENCHMARK_PI_MODEL)
-          ) {
-            throw error;
-          }
-          const nextModel =
-            getDiscoveredCli(next)?.defaultModel ||
-            (next === 'pi' ? BENCHMARK_PI_MODEL : '');
-          if (!nextModel) throw error;
-          cliId = next;
-          model = nextModel;
-          raw = await invokeStep();
-        }
+        // Orca fail-fast rule: never silently switch Chief Bot to a different CLI on error.
+        const raw = await invokeStep();
         signal.throwIfAborted();
         let calledTool = 'protocol';
         const receipt: ChiefDecisionReceipt = {

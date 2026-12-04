@@ -1643,10 +1643,12 @@ export function parsePiJsonlOutput(stdout: string): {
       if (
         msg?.role === 'assistant' &&
         (msg.stopReason === 'error' || msg.stopReason === 'aborted')
-      )
-        failure = providerFailureCategory(
-          String(msg.errorMessage ?? msg.stopReason),
-        );
+      ) {
+        const rawErr = String(msg.errorMessage ?? msg.stopReason ?? '').trim();
+        failure = rawErr
+          ? rawErr.replace(/[\r\n]+/g, ' ').slice(0, 600)
+          : providerFailureCategory(String(msg.stopReason));
+      }
       if (msg && msg['role'] === 'assistant' && Array.isArray(msg['content'])) {
         const raw = msg.usage;
         if (raw && typeof raw === 'object' && !Array.isArray(raw)) {

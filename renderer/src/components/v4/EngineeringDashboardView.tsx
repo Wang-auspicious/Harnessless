@@ -799,13 +799,6 @@ export function EngineeringDashboardView({
                     <button
                       type="button"
                       className="cds-btn is-sm"
-                      onClick={() => onOpenTwinForWorkflow(wf.sessionId)}
-                    >
-                      Twin
-                    </button>
-                    <button
-                      type="button"
-                      className="cds-btn is-sm"
                       onClick={() => onFocusWorkflow(wf.sessionId)}
                     >
                       {t(language, '打开', 'Open')}
