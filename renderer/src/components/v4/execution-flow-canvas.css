@@ -125,26 +125,17 @@
   color: var(--ws-ink);
 }
 
-/* Dot-grid canvas */
+/* Clean flat canvas (no distracting dot-grid) */
 .eflow-viewport {
   position: relative;
   flex: 1 1 auto;
   min-height: 220px;
   overflow: auto;
-  background-color: var(--ws-canvas-bg, #fafaf8);
-  background-image: radial-gradient(
-    rgba(20, 20, 19, 0.14) 1px,
-    transparent 1px
-  );
-  background-size: 18px 18px;
+  background-color: var(--ws-canvas-bg, #f9fafb);
 }
 
 :root[data-theme='dark'] body.studio .eflow-viewport {
-  background-color: #161615;
-  background-image: radial-gradient(
-    rgba(255, 255, 255, 0.11) 1px,
-    transparent 1px
-  );
+  background-color: #151618;
 }
 
 .eflow-stage {
@@ -548,6 +539,28 @@
   flex-direction: column;
   min-height: 0;
   border-right: 1px solid var(--ws-border-strong);
+}
+
+.eflow-inspector.is-single-pane {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.eflow-md-summary {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ws-ink, #141413);
+}
+
+.eflow-md-summary h3,
+.eflow-md-summary h4 {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+.eflow-md-summary p,
+.eflow-md-summary ul {
+  margin: 0 0 6px;
 }
 
 .eflow-inspector-right {

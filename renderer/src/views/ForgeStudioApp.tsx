@@ -54,6 +54,10 @@ import type {
   PendingApprovalRecord,
 } from '../../../src/shared/command-types.ts';
 import {
+  CenterEdgeTaskDrawer,
+  type DrawerTaskItem,
+} from '../components/v4/CenterEdgeTaskDrawer.tsx';
+import {
   FormalDecisionAnswer,
   FormalDecisionList,
 } from '../components/v4/FormalDecision.tsx';
@@ -545,6 +549,12 @@ export function ForgeStudioApp({
   );
   const [paneFill, setPaneFill] = useState(false);
   const [activeTab, setActiveTab] = useState<WorkspaceTabId>('doc');
+  const [focusedFlowTask, setFocusedFlowTask] = useState<DrawerTaskItem | null>(
+    null,
+  );
+  useEffect(() => {
+    setFocusedFlowTask(null);
+  }, [activeSessionId]);
   const [loopsResetKey, setLoopsResetKey] = useState(0);
   const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(
     null,
@@ -3629,6 +3639,20 @@ export function ForgeStudioApp({
             />
           )}
         </Suspense>
+        {activeNav === 'chat' && detail ? (
+          <CenterEdgeTaskDrawer
+            sessionTitle={detail.session.title}
+            twinGraph={twinGraph}
+            activePlan={detail.activePlan}
+            activeTaskId={focusedFlowTask?.id ?? null}
+            language={language}
+            theme={theme}
+            onOpenTaskInFlow={task => {
+              setFocusedFlowTask(task);
+              openInspectorTab('dag');
+            }}
+          />
+        ) : null}
       </WorkspaceMain>
 
       <ThemesModal
@@ -3753,6 +3777,8 @@ export function ForgeStudioApp({
             twinGraph={twinGraph}
             onRollbackTwin={handleRollbackTwin}
             onOpenFullTwinGraph={() => handleSelectNav('twin')}
+            focusedFlowTask={focusedFlowTask}
+            onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
           />
         </Suspense>
       ) : null}

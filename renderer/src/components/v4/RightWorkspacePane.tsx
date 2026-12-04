@@ -26,6 +26,7 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
+import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {
   ClaudePaneArrangeMenu,
@@ -193,6 +194,8 @@ export interface RightWorkspacePaneProps {
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly onRollbackTwin?: (nodeId: string, reason: string) => Promise<void>;
   readonly onOpenFullTwinGraph?: () => void;
+  readonly focusedFlowTask?: DrawerTaskItem | null;
+  readonly onClearFocusedFlowTask?: () => void;
 }
 
 const EMPTY_BOARD: BoardSceneDoc = {nodes: [], edges: [], revision: 0};
@@ -269,6 +272,8 @@ export function RightWorkspacePane({
   twinGraph = null,
   onRollbackTwin,
   onOpenFullTwinGraph,
+  focusedFlowTask = null,
+  onClearFocusedFlowTask,
 }: RightWorkspacePaneProps): ReactElement {
   const posts = detail?.posts ?? [];
   const diffCount = detail?.diffs.length ?? 0;
@@ -704,6 +709,7 @@ export function RightWorkspacePane({
               )}
               activePlan={detail?.activePlan ?? null}
               twinGraph={twinGraph}
+              focusedTask={focusedFlowTask}
               theme={theme}
               language={language}
               busy={busy}
@@ -717,7 +723,7 @@ export function RightWorkspacePane({
               }
               onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
               onOpenDocs={() => onSelectTab('doc')}
-              onOpenFullTwinGraph={onOpenFullTwinGraph}
+              onClearFocusedTask={onClearFocusedFlowTask}
             />
           ) : null}
 
