@@ -186,6 +186,10 @@ function ensureChiefTablesReadable(store: ForgeStore): boolean {
   return Boolean(row);
 }
 
+function threadIsArchived(store: ForgeStore, threadId: string) {
+  return Boolean(store.db.prepare('SELECT 1 FROM v4_rewound_threads WHERE thread_id=?').get(threadId));
+}
+
 function projectChiefRow(
   store: ForgeStore,
   master: MasterAgentEngine,
@@ -279,6 +283,7 @@ function projectChiefRow(
   return {
     threadId: id,
     source: 'chief',
+    archived: threadIsArchived(store,id),
     threadKind,
     sessionId,
     sourceSessionId,
@@ -367,6 +372,7 @@ function projectSwarmRow(
   return {
     threadId: th.threadId,
     source: 'swarm',
+    archived: threadIsArchived(store,th.threadId),
     threadKind: th.fileScope.length > 0 ? 'engineering' : 'bot_task',
     sessionId: th.sessionId,
     sourceSessionId: th.sessionId,

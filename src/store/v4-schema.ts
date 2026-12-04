@@ -1,3 +1,4 @@
+import {initChiefThreadSchema} from './chief-thread-schema.ts';
 /**
  * Incremental SQLite schema for SDLC-Studio v4 Master Agent Orchestration,
  * Raft Consensus Log, Board <-> Spec IR Workspace Docs, Artifact Pins,
@@ -651,4 +652,19 @@ export function initV4Schema(db: DatabaseSync): void {
   }
   initWorkspaceSuiteSchema(db);
   initOrchestrationSchema(db);
+  initChiefThreadSchema(db);
+  db.exec(`CREATE VIEW IF NOT EXISTS v4_rewound_threads AS
+    SELECT id AS thread_id FROM chief_threads JOIN v4_rewound_posts ON post_id=source_post_id
+    UNION SELECT s.thread_id FROM v4_swarm_dispatch_sources s JOIN v4_rewound_posts r ON r.post_id=s.source_post_id
+    UNION SELECT s.thread_id FROM v4_swarm_threads s JOIN v4_rewound_posts r ON r.post_id=s.root_post_id;
+    CREATE VIEW IF NOT EXISTS v4_visible_inbox_items AS
+    SELECT i.* FROM v4_inbox_items i WHERE NOT EXISTS (
+      SELECT 1 FROM v4_rewound_threads r WHERE r.thread_id=CASE i.entity_type
+        WHEN 'thread' THEN i.entity_id
+        WHEN 'task' THEN coalesce((SELECT linked_entity_id FROM v4_engineering_tasks
+          WHERE id=i.entity_id AND linked_entity_type='thread'),i.source_label) END
+    ) AND NOT EXISTS (
+      SELECT 1 FROM v4_decision_items d JOIN v4_rewound_posts r ON r.post_id=d.source_post_id
+      WHERE i.entity_type='decision' AND d.id=i.entity_id
+    );`);
 }

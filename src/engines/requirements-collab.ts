@@ -3737,7 +3737,7 @@ export class RequirementsCollabEngine {
         `SELECT q.id, q.channel_id, q.post_id, q.target_agent_id, q.summary,
                 p.parent_post_id, p.content, p.attachments_json, run.options_json AS composer_options
          FROM v4_collab_unread_queue q
-         LEFT JOIN v4_collab_posts p ON p.id = q.post_id AND p.session_id = q.session_id
+         JOIN v4_visible_channel_posts p ON p.id = q.post_id AND p.session_id = q.session_id
          LEFT JOIN v4_post_run_options run ON run.post_id = q.post_id
          WHERE q.session_id = ? AND q.status = 'queued' AND (? IS NULL OR q.post_id = ?)
          ORDER BY q.created_at ASC, q.rowid ASC LIMIT ?`,

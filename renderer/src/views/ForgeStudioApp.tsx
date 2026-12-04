@@ -2178,6 +2178,7 @@ export function ForgeStudioApp({
       setActiveThreadRootId(null);
       setActiveChannel(result.channelId);
       applySessionDetail(result.detail);
+      if (action !== 'fork') await loadBootstrap();
       if (action === 'edit' && editText !== undefined) {
         const intent = {
           id: crypto.randomUUID(),

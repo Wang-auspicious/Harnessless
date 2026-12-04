@@ -138,10 +138,32 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
       ).status,
       404,
     );
+    for (const [threadId, sourceId] of [['affected',secondQuestion.id],['retained',posts[0]!.id]] as const) {
+      runtime.store.db.prepare(`INSERT INTO chief_threads
+        (id,session_id,source_post_id,channel_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at)
+        VALUES(?,?,?,?, '', 'critic', 'review','review','single_worker','failed','[]',datetime('now'))`)
+        .run(threadId,sid,sourceId,cid);
+      for (const kind of ['thread','task']) runtime.store.suite.createInboxItem({
+        id:threadId+'-'+kind,sessionId:sid,category:'escalations',title:'Review',body:'confirm',
+        entityType:kind,entityId:kind==='thread'?threadId:'task-'+threadId,sourceLabel:threadId,
+      });
+    }
+    const checkProjections = async (rewound:boolean) => {
+      const items = runtime.store.suite.listInbox().map(item => item.id);
+      const {threads} = await request<{threads:{threadId:string;archived:boolean;status:string}[]}>('threads');
+      assert.equal(threads.find(t => t.threadId==='affected')?.archived,rewound);
+      assert.equal(threads.find(t => t.threadId==='retained')?.archived,false);
+      assert.equal(threads.find(t => t.threadId==='affected')?.status,'failed');
+      for (const kind of ['thread','task']) {
+        assert.equal(items.includes('affected-'+kind),!rewound);
+        assert.ok(items.includes('retained-'+kind));
+      }
+    };
     const rewind = await request<Result>(
       actionPath(secondQuestion.id, 'rewind'),
       {expectedLastPostId: last.id},
     );
+    await checkProjections(true);
     assert.equal(rewind.draft, 'second');
     assert.deepEqual(texts(rewind.detail), texts(fork.detail));
     assert.equal(readFileSync(file, 'utf8'), 'uncommitted work');
@@ -163,6 +185,7 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
       actionPath(secondQuestion.id, 'undo'),
       markerBody,
     );
+    await checkProjections(false);
     assert.deepEqual(texts(restored.detail), texts(second));
     assert.equal(restored.detail.historyMarkers![0]!.state, 'restored');
     assert.equal(
@@ -173,6 +196,7 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
       actionPath(secondQuestion.id, 'redo'),
       markerBody,
     );
+    await checkProjections(true);
     assert.equal(redone.draft, 'second');
     assert.deepEqual(texts(redone.detail), texts(rewind.detail));
     await send(fork.detail.session.id, fork.channelId, 'branch only');
