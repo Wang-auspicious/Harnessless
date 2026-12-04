@@ -1709,6 +1709,10 @@ export function parsePiJsonlOutput(stdout: string): {
         const joined = parts.join('\n').trim();
         if (joined) {
           lastFinalAssistantText = joined;
+          // Pi may retry a failed provider call inside the same native turn.
+          if (msg.stopReason === 'stop' && sanitizeAssistantText(joined)) {
+            failure = undefined;
+          }
         }
       }
     } else if (evtType === 'tool_execution_start' && typeof evt.toolCallId === 'string' && typeof evt.toolName === 'string') {

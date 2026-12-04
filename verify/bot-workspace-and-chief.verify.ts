@@ -46,7 +46,10 @@ test('总管只在需要人处理时发通知，工具归属与重投绑定到�
       readOnly: false,
       authorizedRepoIds: [session.repoId],
     };
-    assert.equal(master.chiefTools.definitions.length, 14);
+    assert.deepEqual(
+      master.chiefTools.definitions.map(tool => tool.name).sort(),
+      Object.keys(chiefToolSchemas).sort(),
+    );
     for (const [, schema] of Object.entries(chiefToolSchemas))
       assert.throws(() => schema.parse({extra: '没有登记的参数'}));
     await assert.rejects(
@@ -178,6 +181,49 @@ test('总管只在需要人处理时发通知，工具归属与重投绑定到�
     assert.equal(
       store.suite.getInboxItem('health-health-test')?.resolved,
       true,
+    );
+
+    const run = runtime.orchestration.createRun({
+      sessionId: session.id,
+      objective: 'Review',
+    });
+    store.db
+      .prepare("INSERT INTO orch_chief_batches VALUES (?,?,'waiting','en')")
+      .run(user.post.id, run.id);
+    const task = runtime.orchestration.createTask({
+      runId: run.id,
+      title: 'Review',
+      spec: 'Read the workspace',
+    });
+    const {dispatch} = runtime.orchestration.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'pi',
+      assigneeHandle: 'reviewer',
+      immediateStart: true,
+      enqueueOutbox: false,
+    });
+    runtime.orchestration.failDispatch(dispatch.id, 'Provider unavailable');
+    store.db
+      .prepare(
+        "UPDATE chief_threads SET dispatch_id=?, status='failed', operation=NULL WHERE id='health-test'",
+      )
+      .run(dispatch.id);
+    heart.observe({
+      threadId: 'health-test',
+      kind: 'failed',
+      detail: 'Provider unavailable',
+    });
+    await heart.trigger();
+    const heartbeat = store.db
+      .prepare(
+        "SELECT retries FROM chief_heartbeat_threads WHERE id='health-test'",
+      )
+      .get();
+    assert.equal(heartbeat?.retries, 0);
+    assert.equal(
+      store.suite.getInboxItem('health-health-test')?.resolved,
+      false,
     );
   } finally {
     await runtime.stop();
