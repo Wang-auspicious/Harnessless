@@ -46,7 +46,7 @@ npm run build
 若涉及底层解析器、持久化、状态机、路由或并发逻辑，再补充运行对应的目标回归脚本：
 
 ```bash
-node --experimental-strip-types --test verify/<target>.verify.ts
+node --experimental-strip-types --test tests/unit/<target>.verify.ts
 ```
 
 记住「测试是例外而非默认」原则：仅为静默回归代价高的核心不变量补测试，不要为 UI 文案或胶水代码堆测试，详见 [`docs/agents-md-refs/test-antipatterns.md`](../docs/agents-md-refs/test-antipatterns.md)。涉及界面或交互的改动，必须在真实 Electron 窗口上通过 CDP 截屏验证。
@@ -57,10 +57,10 @@ node --experimental-strip-types --test verify/<target>.verify.ts
 
 ```bash
 # 运行单个验证文件
-node --experimental-strip-types --test verify/task-conflict-detector.verify.ts
+node --experimental-strip-types --test tests/unit/task-conflict-detector.verify.ts
 
 # 并行跑一组相关验证
-node --experimental-strip-types --test --test-concurrency=2 verify/sidebar-project-tree.verify.ts verify/living-task.verify.ts
+node --experimental-strip-types --test --test-concurrency=2 tests/unit/sidebar-project-tree.verify.ts tests/unit/living-task.verify.ts
 ```
 
 定向测试不能替代合并前的完整构建与关键路径验证。若某个测试单独能过但并发时偶发冲突，检查它是否共享了临时目录或固定端口，改为每用例独立临时目录。

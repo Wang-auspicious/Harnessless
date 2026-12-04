@@ -9,7 +9,7 @@
 
 ## Authoring Rules
 
-每个用于视觉验证的独立夹具脚本（`verify/*.visual.mjs`）或组件夹具文件必须满足：
+每个用于视觉验证的独立夹具脚本（`tests/visual/*.visual.mjs`）或组件夹具文件必须满足：
 
 1. **Deterministic state**：固定视口宽高（桌面 `1440×900`、窄窗 `1280×720` 或组件容器宽度），固定亮/暗主题，不依赖系统时钟或真实网络。
 2. **Zero console errors**：捕获 `pageerror` 与 `console.error`，任意未预期报错必须令脚本返回非零退出码。
@@ -23,8 +23,8 @@
 npm run verify:ui-probe
 
 # 运行单模块视觉验证脚本
-node --experimental-strip-types verify/bot-workspace.visual.mjs
-node --experimental-strip-types verify/orca-sidebar-live-threads.visual.mjs
+node --experimental-strip-types tests/visual/bot-workspace.visual.mjs
+node --experimental-strip-types tests/visual/orca-sidebar-live-threads.visual.mjs
 ```
 
 每次修改 UI 组件后，先运行 `npm run build`，再执行对应视觉脚本，并用图片查看工具逐张检查生成的亮/暗主题截图，确认没有文字截断、元素重叠、小红点拉伸成胶囊或白屏后再提交。

@@ -206,7 +206,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '①',
         fileName: 'proposal.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/proposal.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/proposal.md',
         version: 'v1.0',
         status: 'approved',
         statusLabel: '已批准',
@@ -221,7 +221,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '②',
         fileName: 'prd.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/prd.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/prd.md',
         version: 'v1.1',
         status: 'approved',
         statusLabel: '已批准',
@@ -236,7 +236,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '③',
         fileName: 'spec.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/spec.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/spec.md',
         version: 'v1.2',
         status: 'approved',
         statusLabel: 'v1.1 → v1.2 已变更',
@@ -253,7 +253,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '④',
         fileName: 'tasks.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/tasks.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/tasks.md',
         version: 'v1.2',
         status: 'approved',
         statusLabel: '局部重跑 3/3 完成',
@@ -269,7 +269,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '⑤',
         fileName: 'test.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/test.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/test.md',
         version: 'v1.2',
         status: 'locked_readonly',
         statusLabel: '对编码只读锁定',
@@ -285,7 +285,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '⑥',
         fileName: 'evidence.md',
-        diskPath: 'docs/changes/chg-thread-archive-wal/evidence.md',
+        diskPath: 'tests/fixtures/changes/chg-thread-archive-wal/evidence.md',
         version: 'v1.2',
         status: 'verified',
         statusLabel: '沙箱自动签发 ✓',
@@ -420,7 +420,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         proposerVendor: 'agy',
         criticLabel: 'Codex Critic (零历史)',
         criticVendor: 'codex',
-        codeEvidencePath: 'docs/changes/chg-mp-pdf-slice/spec.md#L16-L19',
+        codeEvidencePath: 'tests/fixtures/changes/chg-mp-pdf-slice/spec.md#L16-L19',
         criticCounterexample:
           '初稿仅声明 5xx 重试 3 次，未规定请求幂等键；当接收端落库成功但响应超时，重传会产生重复批注卡片。',
         resolutionKind: 'auto_converged',
@@ -432,7 +432,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '①',
         fileName: 'proposal.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/proposal.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/proposal.md',
         version: 'v1.0',
         status: 'approved',
         statusLabel: '已批准',
@@ -447,7 +447,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '②',
         fileName: 'prd.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/prd.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/prd.md',
         version: 'v1.0',
         status: 'approved',
         statusLabel: '已批准',
@@ -462,7 +462,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '③',
         fileName: 'spec.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/spec.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/spec.md',
         version: 'v1.1',
         status: 'approved',
         statusLabel: '对质修正 v1.1',
@@ -477,7 +477,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '④',
         fileName: 'tasks.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/tasks.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/tasks.md',
         version: 'v1.1',
         status: 'approved',
         statusLabel: '3/3 已完成',
@@ -493,7 +493,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '⑤',
         fileName: 'test.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/test.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/test.md',
         version: 'v1.1',
         status: 'locked_readonly',
         statusLabel: '对编码只读锁定',
@@ -508,7 +508,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '⑥',
         fileName: 'evidence.md',
-        diskPath: 'docs/changes/chg-mp-pdf-slice/evidence.md',
+        diskPath: 'tests/fixtures/changes/chg-mp-pdf-slice/evidence.md',
         version: 'v1.1',
         status: 'verified',
         statusLabel: '沙箱自动签发 ✓',
@@ -614,7 +614,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         slotIndex: '验证',
         fileName: 'living-task.verify.ts',
-        diskPath: 'verify/living-task.verify.ts',
+        diskPath: 'tests/unit/living-task.verify.ts',
         version: 'v1.0',
         status: 'verified',
         statusLabel: '实测通过 ✓',

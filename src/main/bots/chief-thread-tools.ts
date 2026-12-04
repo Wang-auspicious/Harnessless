@@ -1883,7 +1883,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const extraEnv: Record<string, string> = {
         HARNESSLESS_THREAD_ID: thread.id,
         HARNESSLESS_BOT_ID: bot.botId,
-        HARNESSLESS_ORCH_CLI: 'node scripts/forge-orch.mjs',
+        HARNESSLESS_CLI_COMMAND: 'node scripts/harnessless-cli.mjs',
         ...(orchMeta
           ? {
               HARNESSLESS_RUN_ID: orchMeta.runId,

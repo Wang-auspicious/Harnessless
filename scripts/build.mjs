@@ -57,8 +57,8 @@ await esbuild({
 });
 
 await esbuild({
-  entryPoints: [resolve(root, 'src/cli/forge-orch.ts')],
-  outfile: resolve(root, 'dist/cli/forge-orch.mjs'),
+  entryPoints: [resolve(root, 'src/cli/harnessless.ts')],
+  outfile: resolve(root, 'dist/cli/harnessless.mjs'),
   bundle: true,
   platform: 'node',
   target: 'node24',

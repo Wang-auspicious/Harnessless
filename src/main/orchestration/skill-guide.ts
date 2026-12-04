@@ -1,7 +1,7 @@
 export const ORCHESTRATION_CLI_VERSION = '1.0.0';
 
 export const ORCHESTRATION_SKILL_STUB = `---
-name: forge-orch
+name: harnessless
 description: >-
   Structured multi-agent CLI orchestration for Harnessless: runs, task DAGs,
   fenced dispatches, persistent SQLite actor mailbox, blocking ask/reply, and
@@ -14,19 +14,19 @@ This file is a thin discovery stub so command flags never drift from the runtime
 Load the version-matched CLI reference directly from the executable before running commands:
 
 \`\`\`bash
-forge-orch skills get orchestration
+harnessless skills get orchestration
 \`\`\`
 
 If running from the repository checkout without a global bin link, invoke:
 
 \`\`\`bash
-node dist/cli/forge-orch.mjs skills get orchestration
+node dist/cli/harnessless.mjs skills get orchestration
 \`\`\`
 
 Always pass \`--json\` for machine-parsed agent calls and compose fan-out with standard shell pipes.
 `;
 
-export function buildOrchestrationSkillGuide(cli = 'forge-orch'): string {
+export function buildOrchestrationSkillGuide(cli = 'harnessless'): string {
   return `# Harnessless Multi-Agent Orchestration Reference (v${ORCHESTRATION_CLI_VERSION})
 
 ## Architecture

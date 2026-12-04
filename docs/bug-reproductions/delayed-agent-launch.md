@@ -13,8 +13,8 @@
 最小确定性复现脚本：
 
 ```bash
-node --experimental-strip-types --test verify/chief-stream-and-retry.verify.ts
-node --experimental-strip-types --test verify/task-conflict-detector.verify.ts
+node --experimental-strip-types --test tests/unit/chief-stream-and-retry.verify.ts
+node --experimental-strip-types --test tests/unit/task-conflict-detector.verify.ts
 ```
 
 ## Change and invariants
@@ -29,7 +29,7 @@ node --experimental-strip-types --test verify/task-conflict-detector.verify.ts
 
 | Surface | Evidence |
 | --- | --- |
-| 瞬时超时/空响应退避重试 | `verify/chief-stream-and-retry.verify.ts`（确定性桩错误注入） |
-| 看门狗旧告警自动收敛 | `verify/chief-stream-and-retry.verify.ts` + 隔离克隆真实状态库实测（`health-chief-f2dbea603340fc9301cb` 自动关闭） |
-| 活跃写锁冲突边界 | `verify/task-conflict-detector.verify.ts` + 真实库 CDP 验证（假写锁冲突 9 → 0） |
+| 瞬时超时/空响应退避重试 | `tests/unit/chief-stream-and-retry.verify.ts`（确定性桩错误注入） |
+| 看门狗旧告警自动收敛 | `tests/unit/chief-stream-and-retry.verify.ts` + 隔离克隆真实状态库实测（`health-chief-f2dbea603340fc9301cb` 自动关闭） |
+| 活跃写锁冲突边界 | `tests/unit/task-conflict-detector.verify.ts` + 真实库 CDP 验证（假写锁冲突 9 → 0） |
 | 真实上游长尾限流 | 依赖上游网关真实状态；超过 2 次重试后诚实标记失败并保留完整 CLI 线程日志供排查 |

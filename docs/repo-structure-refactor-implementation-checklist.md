@@ -53,9 +53,10 @@ Last updated: 2026-12-04.
 
 ### PR 1D: Tests & legacy docs hygiene
 
-- [ ] 将 `verify/` 按职责迁移至 `tests/{unit,e2e,visual,fixtures}`，迁移对应 `AGENTS.md` 并同步 `package.json` 脚本。
-- [ ] 检查 `docs/changes/chg-mp-*` 引用并迁入 `tests/fixtures/changes/`，明确运行时目标项目变更包写进目标项目工作区。
-- [ ] 清理历史遗留的 CLI/目录旧命名，统一收口为 `harnessless`；收官后删除本临时重构文档组。
+- [x] 将 `verify/` 按职责迁移至 `tests/{unit,e2e,visual,fixtures}`，迁移对应 `AGENTS.md` 并同步 `package.json` 脚本。
+- [x] 检查 `docs/changes/chg-mp-*` 引用并迁入 `tests/fixtures/changes/`，明确运行时目标项目变更包写进目标项目工作区。
+- [x] 将 `src/cli/forge-orch.ts`、`scripts/forge-orch.mjs` 与 `package.json` `bin` 统一收口为 `harnessless`，移除旧 `skills/forge-orch/`。
+- [ ] 与用户确认后归档或清理 `docs/` 根目录过时草稿与无引用的临时根目录，并在重构全部完成后删除本临时重构文档组。
 
 ## Phase 2. Core feature refactors (Design-first, milestone-gated)
 

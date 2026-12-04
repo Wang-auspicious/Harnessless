@@ -1,10 +1,10 @@
 # Checks
 
 - **Gate**: 改完代码后跑一轮收敛门禁，而不是反复盲跑同一套脚本：
-  - 后端或共享契约改动：`npm run lint` + `npm run typecheck` + 针对性的 `node --experimental-strip-types --test verify/<file>.verify.ts`；
+  - 后端或共享契约改动：`npm run lint` + `npm run typecheck` + 针对性的 `node --experimental-strip-types --test tests/unit/<file>.verify.ts`；
   - 渲染层或启动链路改动：额外补跑 `npm run build`（同步校验 `dist/electron` 与 `dist/renderer`），并用真实 Electron + CDP 截屏验过再提交；
   - 合并前确认 `npm run typecheck` 和 `npm run build` 均为 0 错误。禁止 `--no-verify`。
-- **While iterating**: 只跑你改动涉及的最小文件集合，比如 `node --experimental-strip-types --test verify/chief-stream-and-retry.verify.ts` 或 `npx eslint <files>`。全量门禁 `npm run verify:gates` 留给合并前或 CI（详见 [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md#targeting-local-tests)）。
+- **While iterating**: 只跑你改动涉及的最小文件集合，比如 `node --experimental-strip-types --test tests/unit/chief-stream-and-retry.verify.ts` 或 `npx eslint <files>`。全量门禁 `npm run verify:gates` 留给合并前或 CI（详见 [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md#targeting-local-tests)）。
 - **Foreground execution**: 前台运行检查并带超时护栏，不要把构建或测试丢进后台再写循环 `sleep` 轮询。
 - **CI**: 合并后用 `gh pr checks --watch` 或 `gh run watch <id> --compact --exit-status` 等待结果；日志过长时只过滤 `error|FAIL|✗`，不要整段吞进上下文。
 
@@ -12,7 +12,7 @@
 
 - 确保 `main` 随时可构建、可启动、可演示。
 - 禁止让 `main` 处于红灯状态；发现构建或类型断裂，先合修复 PR 再做新功能。
-- **Tests are the exception.** 用真实运行来证明改动有效（真实 Electron CDP 截图、CLI 执行输出、最小复现脚本），而不是靠堆砌单元测试交差。只在静默回归代价高昂的核心逻辑处提交测试：解析器/编解码与往返一致性、安全边界（路径穿越、参数转义、权限隔离）、持久化与 SQLite 迁移/防数据丢失、并发与状态机不变量（如写锁判定、重试折叠、生命周期收敛）、跨平台路径。测试必须调用真实代码、极少 mock、硬编码预期，并在回滚修复时必定失败；优先写 1 条状态不变量而不是 10 条重复样本。禁止为 UI 按钮文案、IPC 胶水、mock 调用次数、静态常量或计时器写测试。核心端到端流程放进 E2E 回归（见 [`verify/e2e/AGENTS.md`](./verify/e2e/AGENTS.md)），详见 [test anti-patterns](./docs/agents-md-refs/test-antipatterns.md)。
+- **Tests are the exception.** 用真实运行来证明改动有效（真实 Electron CDP 截图、CLI 执行输出、最小复现脚本），而不是靠堆砌单元测试交差。只在静默回归代价高昂的核心逻辑处提交测试：解析器/编解码与往返一致性、安全边界（路径穿越、参数转义、权限隔离）、持久化与 SQLite 迁移/防数据丢失、并发与状态机不变量（如写锁判定、重试折叠、生命周期收敛）、跨平台路径。测试必须调用真实代码、极少 mock、硬编码预期，并在回滚修复时必定失败；优先写 1 条状态不变量而不是 10 条重复样本。禁止为 UI 按钮文案、IPC 胶水、mock 调用次数、静态常量或计时器写测试。核心端到端流程放进 E2E 回归（见 [`tests/e2e/AGENTS.md`](./tests/e2e/AGENTS.md)），详见 [test anti-patterns](./docs/agents-md-refs/test-antipatterns.md)。
 - **Native CLI first**: 所有 Agent / Bot 执行必须直接调用本机原生 CLI（`pi`、`codex` 等）及其原生会话文件，禁止自己再造一套半成品 Agent Runtime 或用假回退吞掉底层 CLI 故障。
 - **Live Model Whitelist**: 做真实 Bot 联调或端到端测试时，只允许使用指定模型池（`pi · opencode-go/deepseek-v4.1-flash`、`pi · opencode-go/glm-5.3-flash`、`codex · gpt-6-luna`），禁止随意切到未经授权的模型或回退链。
 

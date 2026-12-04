@@ -300,7 +300,7 @@ export function ComposerContext({
 
   const deferredMcpTokens = 42_500;
   const mcpServers = [
-    {name: 'harnessless-orch', count: 18, tokens: 16_200},
+    {name: 'harnessless', count: 18, tokens: 16_200},
     {name: 'workspace-fs', count: 14, tokens: 12_800},
     {name: 'git-worktree', count: 12, tokens: 11_400},
     {name: 'spec-verifier', count: 10, tokens: 8_500},
