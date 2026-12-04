@@ -1,16 +1,19 @@
-import {useMemo, useState, type ReactElement} from 'react';
+import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
+  type FlowCanvasLevel,
   type FlowCardNode,
+  type FlowNodeStatus,
   type FlowPlanLike,
   type ParsedTasksMdResult,
 } from '../../../../src/engines/spec-task-graph.ts';
 import type {TwinWorkflowGraph} from '../../../../src/shared/twin-checkpoint-types.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
+import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
-import {PhaseNestedTwinCanvas} from './PhaseNestedTwinCanvas.tsx';
+import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './execution-flow-canvas.css';
 
@@ -21,6 +24,7 @@ export interface ExecutionFlowCanvasProps {
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly parsedTasksMd?: ParsedTasksMdResult | null;
   readonly focusedNodeId?: string | null;
+  readonly focusedTask?: DrawerTaskItem | null;
   readonly consistencyStatus?: {
     readonly ok: boolean;
     readonly staleCount: number;
@@ -33,7 +37,7 @@ export interface ExecutionFlowCanvasProps {
   readonly onRollbackCheckpoint?: (checkpointId: string) => Promise<void>;
   readonly onRetryTask?: (taskId: string) => Promise<void>;
   readonly onOpenDocs?: () => void;
-  readonly onOpenFullTwinGraph?: () => void;
+  readonly onClearFocusedTask?: () => void;
 }
 
 const CARD_W = 228;
@@ -63,22 +67,216 @@ function edgePath(
       midY: sy - 9,
     };
   }
-  const bendX = sx + Math.min(34, Math.max(18, (tx - sx) * 0.42));
-  const r = 8;
-  const down = ty > sy ? 1 : -1;
-  const d = [
-    `M ${sx} ${sy}`,
-    `L ${bendX - r} ${sy}`,
-    `Q ${bendX} ${sy} ${bendX} ${sy + down * r}`,
-    `L ${bendX} ${ty - down * r}`,
-    `Q ${bendX} ${ty} ${bendX + r} ${ty}`,
-    `L ${tx} ${ty}`,
-  ].join(' ');
+  const midX = sx + Math.round((tx - sx) * 0.45);
+  const r = Math.min(12, Math.abs(ty - sy) / 2, Math.abs(tx - sx) / 3);
+  const down = ty > sy;
+  const d = down
+    ? `M ${sx} ${sy} L ${midX - r} ${sy} Q ${midX} ${sy} ${midX} ${sy + r} L ${midX} ${ty - r} Q ${midX} ${ty} ${midX + r} ${ty} L ${tx} ${ty}`
+    : `M ${sx} ${sy} L ${midX - r} ${sy} Q ${midX} ${sy} ${midX} ${sy - r} L ${midX} ${ty + r} Q ${midX} ${ty} ${midX + r} ${ty} L ${tx} ${ty}`;
   return {
     d,
-    midX: bendX + (tx - bendX) * 0.5,
+    midX: midX + (tx - midX) * 0.48,
     midY: ty - 9,
   };
+}
+
+function buildFocusedTaskHorizontalLevel(
+  task: DrawerTaskItem,
+  sessionTitle: string,
+  liveThreads: readonly UnifiedThreadProjection[],
+  language: StudioLang,
+): FlowCanvasLevel {
+  const isEn = language === 'en';
+  const linkedThread =
+    liveThreads.find(th => th.botId === 'core-builder') ??
+    liveThreads[0] ??
+    null;
+  const isDone = task.status === 'passed';
+  const isRunning = task.status === 'active';
+  const isFailed = task.status === 'failed';
+  const stepStatus = (idx: number): FlowNodeStatus => {
+    if (isDone) return 'done';
+    if (isFailed) return idx < 2 ? 'done' : idx === 2 ? 'failed' : 'pending';
+    if (isRunning) return idx === 0 ? 'done' : idx === 1 ? 'running' : 'pending';
+    return 'pending';
+  };
+
+  const nodes: FlowCardNode[] = [
+    {
+      id: `${task.id}:cp-scan`,
+      title: isEn ? 'Contract & Scope Scan' : '契约与边界扫描',
+      subtitle: 'PM / Architect',
+      description: isEn
+        ? `Lock spec & file scope for ${task.code}`
+        : `锁定 ${task.code} 规格契约与隔离工作树基线`,
+      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 1' : '检查点 1'}`,
+      stageTone: 'ingest',
+      status: stepStatus(0),
+      metricLabel: isDone || isRunning ? (isEn ? 'Baseline ready' : '基线已就绪') : (isEn ? 'Queued' : '待启动'),
+      durationLabel: '4s',
+      brand: 'deepseek',
+      col: 0,
+      row: 0,
+      checkpointId: `${task.id}-cp1`,
+      linkedThreadId: linkedThread?.threadId ?? null,
+      linkedTaskId: task.linkedTaskId ?? null,
+      drilldownCount: 0,
+      inputRows: [
+        {key: isEn ? 'Task' : '子任务', value: `${task.code} · ${task.title}`, status: 'ok'},
+        {key: isEn ? 'Phase' : '阶段', value: task.phaseTitle},
+      ],
+      outputRows: [
+        {key: isEn ? 'Status' : '状态', value: task.status, status: isDone ? 'ok' : isFailed ? 'error' : 'warn'},
+      ],
+      diffSummary: null,
+    },
+    {
+      id: `${task.id}:cp-impl`,
+      title: `${task.code} · ${task.title}`,
+      subtitle: 'codex · gpt-6-luna',
+      description: isEn
+        ? 'Implement scoped changes in isolated git worktree'
+        : '在独立隔离工作树中实施最小改动并自检',
+      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 2' : '检查点 2'}`,
+      stageTone: 'generate',
+      status: stepStatus(1),
+      metricLabel: isDone ? (isEn ? 'Committed' : '已自动提交') : isRunning ? (isEn ? 'Editing…' : '实现中…') : (isEn ? 'Pending' : '待执行'),
+      durationLabel: isDone ? '18s' : '—',
+      brand: 'codex',
+      col: 1,
+      row: 0,
+      checkpointId: `${task.id}-cp2`,
+      linkedThreadId: linkedThread?.threadId ?? null,
+      linkedTaskId: task.linkedTaskId ?? null,
+      drilldownCount: 0,
+      inputRows: [
+        {key: isEn ? 'Subtask' : '子任务', value: `${task.code} · ${task.title}`, status: 'ok'},
+      ],
+      outputRows: [
+        {key: isEn ? 'Execution' : '执行结果', value: isDone ? 'done' : task.status, status: isDone ? 'ok' : 'muted'},
+      ],
+      diffSummary: null,
+    },
+    {
+      id: `${task.id}:cp-gate`,
+      title: isEn ? 'Gate & Cold Review' : '门禁实测与异构冷审',
+      subtitle: 'Critic / QA Bot',
+      description: isEn
+        ? 'Verify build/test exit codes and cold-review diff'
+        : '运行真实构建与单测门禁，完成零历史异构审查',
+      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 3' : '检查点 3'}`,
+      stageTone: 'verify',
+      status: stepStatus(2),
+      metricLabel: isDone ? (isEn ? 'Gate passed' : '门禁通过') : isFailed ? (isEn ? 'Blocked' : '门禁拦截') : (isEn ? 'Awaiting impl' : '等待实现'),
+      durationLabel: isDone ? '12s' : '—',
+      brand: 'deepseek',
+      col: 2,
+      row: 0,
+      checkpointId: `${task.id}-cp3`,
+      linkedThreadId: linkedThread?.threadId ?? null,
+      linkedTaskId: task.linkedTaskId ?? null,
+      drilldownCount: 0,
+      inputRows: [
+        {key: isEn ? 'Gate' : '门禁套件', value: 'typecheck + unit + cold-review'},
+      ],
+      outputRows: [
+        {key: isEn ? 'Verdict' : '审验结论', value: isDone ? 'PASS' : isFailed ? 'BLOCKED' : 'PENDING', status: isDone ? 'ok' : isFailed ? 'error' : 'muted'},
+      ],
+      diffSummary: null,
+    },
+    {
+      id: `${task.id}:cp-commit`,
+      title: isEn ? 'Checkpoint Commit' : '检查点自动提交归档',
+      subtitle: 'Git Checkpoint',
+      description: isEn
+        ? 'Pin verified git commit ref for one-click rollback'
+        : '将通过门禁的改动自动提交并钉住可回滚检查点',
+      stageLabel: `${task.phaseCode} · ${isEn ? 'Commit' : '检查点 4'}`,
+      stageTone: 'review',
+      status: stepStatus(3),
+      metricLabel: isDone ? (isEn ? 'Pinned SHA' : '已钉住 Commit') : (isEn ? 'Pending' : '待归档'),
+      durationLabel: isDone ? '1s' : '—',
+      brand: 'master',
+      col: 3,
+      row: 0,
+      checkpointId: `${task.id}-cp4`,
+      linkedThreadId: linkedThread?.threadId ?? null,
+      linkedTaskId: task.linkedTaskId ?? null,
+      drilldownCount: 0,
+      inputRows: [
+        {key: isEn ? 'Ref' : '检查点引用', value: `refs/chief/checkpoints/${task.code}`},
+      ],
+      outputRows: [
+        {key: isEn ? 'Commit' : '提交状态', value: isDone ? 'Committed & Pinned' : 'Pending', status: isDone ? 'ok' : 'muted'},
+      ],
+      diffSummary: null,
+    },
+  ];
+
+  const edges = [
+    {
+      id: `e-${task.id}-1`,
+      source: nodes[0]!.id,
+      target: nodes[1]!.id,
+      label: isEn ? 'dispatch' : '派发',
+      active: isDone || isRunning || isFailed,
+    },
+    {
+      id: `e-${task.id}-2`,
+      source: nodes[1]!.id,
+      target: nodes[2]!.id,
+      label: isEn ? 'verify' : '门禁',
+      active: isDone || isFailed,
+    },
+    {
+      id: `e-${task.id}-3`,
+      source: nodes[2]!.id,
+      target: nodes[3]!.id,
+      label: isEn ? 'commit' : '提交',
+      active: isDone,
+    },
+  ];
+
+  return {
+    level: 'drilldown',
+    parentNodeId: task.id,
+    breadcrumbRoot: sessionTitle,
+    breadcrumbCurrent: `${task.phaseCode} / ${task.code} · ${task.title}`,
+    nodes,
+    edges,
+    logs: [],
+    totalDurationLabel: isDone ? '35s' : '—',
+    needsHumanCount: 0,
+  };
+}
+
+function buildNodeMarkdownSummary(
+  node: FlowCardNode | null,
+  focusedTask: DrawerTaskItem | null,
+  language: StudioLang,
+): string {
+  if (focusedTask) return focusedTask.markdown;
+  if (!node) {
+    return t(
+      language,
+      '在上方点击任意节点，或从中间栏右侧抽屉点选 `x.x.x` 任务查看规格摘要。',
+      'Click any node above or pick an `x.x.x` task from the right-edge drawer to inspect its Markdown summary.',
+    );
+  }
+  const lines = [
+    `### ${node.title}`,
+    '',
+    `- **${t(language, '阶段', 'Stage')}**: \`${node.stageLabel}\` · **${t(language, '状态', 'Status')}**: \`${node.status}\` · **${t(language, '耗时', 'Duration')}**: ${node.durationLabel}`,
+    '',
+    node.description || '',
+  ];
+  if (node.outputRows.length > 0) {
+    lines.push('', `#### ${t(language, '交付摘要', 'Output Summary')}`);
+    for (const r of node.outputRows.slice(0, 5)) {
+      lines.push(`- **${r.key}**: ${r.value}`);
+    }
+  }
+  return lines.join('\n');
 }
 
 export function ExecutionFlowCanvas({
@@ -88,6 +286,7 @@ export function ExecutionFlowCanvas({
   twinGraph = null,
   parsedTasksMd = null,
   focusedNodeId = null,
+  focusedTask = null,
   consistencyStatus = null,
   theme,
   language,
@@ -96,18 +295,27 @@ export function ExecutionFlowCanvas({
   onRollbackCheckpoint,
   onRetryTask,
   onOpenDocs,
-  onOpenFullTwinGraph,
+  onClearFocusedTask,
 }: ExecutionFlowCanvasProps): ReactElement {
   const [drillNodeId, setDrillNodeId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(
     focusedNodeId,
   );
-  const [inspectorTab, setInspectorTab] = useState<'input' | 'output' | 'diff'>(
-    'output',
-  );
-  const [logsCollapsed, setLogsCollapsed] = useState(false);
-  const [zoom, setZoom] = useState(0.86);
+  const [inspectorTab, setInspectorTab] = useState<
+    'summary' | 'input' | 'output' | 'diff'
+  >('summary');
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [zoom, setZoom] = useState(0.88);
   const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (focusedTask) {
+      setDrillNodeId(null);
+      setSelectedNodeId(`${focusedTask.id}:cp-impl`);
+      setInspectorTab('summary');
+      setInspectorCollapsed(false);
+    }
+  }, [focusedTask]);
 
   const flowInput = useMemo(
     () => ({
@@ -127,11 +335,19 @@ export function ExecutionFlowCanvas({
   );
 
   const activeLevel = useMemo(() => {
+    if (focusedTask) {
+      return buildFocusedTaskHorizontalLevel(
+        focusedTask,
+        sessionTitle,
+        liveThreads,
+        language,
+      );
+    }
     if (drillNodeId && overview.nodes.some(n => n.id === drillNodeId)) {
       return buildTaskDrilldownFlow(overview, drillNodeId, flowInput);
     }
     return overview;
-  }, [drillNodeId, overview, flowInput]);
+  }, [focusedTask, sessionTitle, liveThreads, language, drillNodeId, overview, flowInput]);
 
   const effectiveSelectedId =
     (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
@@ -155,7 +371,7 @@ export function ExecutionFlowCanvas({
         PAD_X * 2 + (maxCol + 1) * CARD_W + maxCol * COL_GAP + 40,
       ),
       height: Math.max(
-        300,
+        260,
         PAD_Y * 2 + (maxRow + 1) * CARD_H + maxRow * ROW_GAP + 48,
       ),
     };
@@ -166,30 +382,10 @@ export function ExecutionFlowCanvas({
     [activeLevel.nodes],
   );
 
-  const groupedLogs = useMemo(() => {
-    const groups: Array<{
-      stageLabel: string;
-      stageTone: string;
-      entries: typeof activeLevel.logs;
-    }> = [];
-    for (const log of activeLevel.logs) {
-      const last = groups[groups.length - 1];
-      if (last && last.stageLabel === log.stageLabel) {
-        (
-          last.entries as typeof activeLevel.logs extends readonly (infer T)[]
-            ? T[]
-            : never
-        ).push(log);
-      } else {
-        groups.push({
-          stageLabel: log.stageLabel,
-          stageTone: log.stageTone,
-          entries: [log],
-        });
-      }
-    }
-    return groups;
-  }, [activeLevel]);
+  const summaryMarkdown = useMemo(
+    () => buildNodeMarkdownSummary(selectedNode, focusedTask, language),
+    [selectedNode, focusedTask, language],
+  );
 
   const handleOpenLinkedThread = (node: FlowCardNode): void => {
     if (!node.linkedThreadId || !onSelectLiveThread) return;
@@ -199,6 +395,7 @@ export function ExecutionFlowCanvas({
 
   const handleRollback = async (node: FlowCardNode): Promise<void> => {
     if (!node.checkpointId) return;
+    setRollbackNotice(null);
     if (onRollbackCheckpoint) {
       await onRollbackCheckpoint(node.checkpointId);
       setRollbackNotice(
@@ -211,93 +408,10 @@ export function ExecutionFlowCanvas({
     }
   };
 
-  const [flowMode, setFlowMode] = useState<'phase' | 'dispatch'>('phase');
-  const hasPhaseContainers = Boolean(
-    twinGraph && twinGraph.nodes.some(n => n.kind === 'phase'),
-  );
-  if (hasPhaseContainers && twinGraph && flowMode === 'phase') {
-    return (
-      <div style={{display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0}}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '6px 12px 0',
-            gap: 8,
-            flex: 'none',
-          }}
-        >
-          <div className="eflow-mode-switch" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              className="eflow-mode-tab is-active"
-              data-testid="flow-mode-phase"
-              onClick={() => setFlowMode('phase')}
-            >
-              {t(language, '阶段任务图', 'Phase DAG')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              className="eflow-mode-tab"
-              data-testid="flow-mode-dispatch"
-              onClick={() => setFlowMode('dispatch')}
-            >
-              {t(language, '线程派发图', 'Dispatch')}
-            </button>
-          </div>
-        </div>
-        <div style={{flex: 1, minHeight: 0}}>
-          <PhaseNestedTwinCanvas
-            graph={twinGraph}
-            sessionTitle={sessionTitle}
-            liveThreads={liveThreads}
-            consistencyStatus={consistencyStatus}
-            theme={theme}
-            language={language}
-            busy={busy}
-            onSelectLiveThread={onSelectLiveThread}
-            onRollbackCheckpoint={onRollbackCheckpoint}
-            onOpenDocs={onOpenDocs}
-            onOpenFullTwinGraph={onOpenFullTwinGraph}
-          />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="eflow-root" data-testid="execution-flow-canvas">
-      {/* Top Canvas Header: xxx / xxxxx Drill-down Breadcrumb + Needs You + Gate */}
+      {/* Top Canvas Header: Multi-level Breadcrumb + Spec Consistency + Needs You */}
       <div className="eflow-topbar">
-        {hasPhaseContainers ? (
-          <div className="eflow-mode-switch" role="tablist">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={false}
-              className="eflow-mode-tab"
-              data-testid="flow-mode-phase"
-              onClick={() => setFlowMode('phase')}
-            >
-              {t(language, '阶段任务图', 'Phase DAG')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={true}
-              className="eflow-mode-tab is-active"
-              data-testid="flow-mode-dispatch"
-              onClick={() => setFlowMode('dispatch')}
-            >
-              {t(language, '线程派发图', 'Dispatch')}
-            </button>
-          </div>
-        ) : null}
         <div className="eflow-crumb-pill" data-testid="flow-level-breadcrumb">
           <button
             type="button"
@@ -305,6 +419,7 @@ export function ExecutionFlowCanvas({
             data-testid="flow-breadcrumb-root"
             onClick={() => {
               setDrillNodeId(null);
+              onClearFocusedTask?.();
               setRollbackNotice(null);
             }}
           >
@@ -356,21 +471,10 @@ export function ExecutionFlowCanvas({
               <span>{t(language, '待拍板', 'Needs you')}</span>
             </span>
           ) : null}
-
-          {onOpenFullTwinGraph ? (
-            <button
-              type="button"
-              className="eflow-top-btn"
-              title={t(language, '全屏检查点拓扑', 'Full checkpoint graph')}
-              onClick={onOpenFullTwinGraph}
-            >
-              <CdsIcon name="GitBranch" size="xs" />
-            </button>
-          ) : null}
         </div>
       </div>
 
-      {/* Main Dot-Grid Interactive DAG Canvas */}
+      {/* Main Clean Flat Horizontal Multi-Level DAG Canvas */}
       <div className="eflow-viewport">
         {activeLevel.nodes.length === 0 ? (
           <div className="eflow-empty">
@@ -480,15 +584,11 @@ export function ExecutionFlowCanvas({
 
                     <div className="eflow-card-head">
                       <span className="eflow-card-icon">
-                        {node.brand === 'code' ? (
-                          <CdsIcon name="Terminal" size="xs" />
-                        ) : (
-                          <AgentBrandIcon
-                            kernelId={node.brand}
-                            theme={theme}
-                            size={15}
-                          />
-                        )}
+                        <AgentBrandIcon
+                          kernelId={node.brand === 'code' ? 'codex' : node.brand}
+                          theme={theme}
+                          size={15}
+                        />
                       </span>
                       <div className="eflow-card-titles">
                         <strong className="eflow-card-title" title={node.title}>
@@ -537,8 +637,8 @@ export function ExecutionFlowCanvas({
                         >
                           {t(
                             language,
-                            `检查点 (${node.drilldownCount}) ›`,
-                            `Details (${node.drilldownCount}) ›`,
+                            `展开层级 (${node.drilldownCount}) ›`,
+                            `Drill down (${node.drilldownCount}) ›`,
                           )}
                         </button>
                       ) : activeLevel.level === 'drilldown' &&
@@ -565,7 +665,7 @@ export function ExecutionFlowCanvas({
           </div>
         )}
 
-        {/* Bottom-left Zoom Controls (exact Video 3 pill) */}
+        {/* Bottom-left Zoom Controls */}
         <div className="eflow-canvas-controls">
           <div className="eflow-zoom-pill">
             <button
@@ -601,118 +701,82 @@ export function ExecutionFlowCanvas({
         </div>
       </div>
 
-      {/* Bottom Sticky Master-Detail Inspector: Logs (Left) + Input/Output/Diff (Right) */}
+      {/* Bottom Clean Full-Width Task Markdown Summary & I/O Inspector */}
       <div
-        className={`eflow-inspector ${logsCollapsed ? 'is-collapsed' : ''}`}
+        className={`eflow-inspector is-single-pane ${inspectorCollapsed ? 'is-collapsed' : ''}`}
         data-testid="flow-bottom-inspector"
       >
-        <div className="eflow-inspector-left">
+        <div className="eflow-inspector-right">
           <div className="eflow-inspector-head">
-            <button
-              type="button"
-              className="eflow-logs-toggle"
-              onClick={() => setLogsCollapsed(prev => !prev)}
-            >
-              <CdsIcon
-                name={logsCollapsed ? 'CaretRight' : 'CaretDown'}
-                size="xs"
-              />
-              <span>Logs</span>
-            </button>
-            <span className="eflow-live-pill">
-              {activeLevel.totalDurationLabel !== '—'
-                ? activeLevel.totalDurationLabel
-                : t(language, '实时', 'Live')}
-            </span>
-          </div>
-
-          {!logsCollapsed ? (
-            <div className="eflow-logs-list">
-              {groupedLogs.map(grp => (
-                <div key={grp.stageLabel} className="eflow-log-group">
-                  <span
-                    className={`eflow-stage-pill is-inline tone-${grp.stageTone}`}
-                  >
-                    {grp.stageLabel}
-                  </span>
-                  {grp.entries.map(entry => (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      className={`eflow-log-row ${entry.nodeId === effectiveSelectedId ? 'is-selected' : ''}`}
-                      onClick={() => setSelectedNodeId(entry.nodeId)}
-                    >
-                      <span className="eflow-log-icon">
-                        {entry.brand === 'code' ? (
-                          <CdsIcon name="Terminal" size="xs" />
-                        ) : (
-                          <AgentBrandIcon
-                            kernelId={entry.brand}
-                            theme={theme}
-                            size={12}
-                          />
-                        )}
-                      </span>
-                      <span className="eflow-log-title">{entry.title}</span>
-                      <span className="eflow-log-dur">
-                        {entry.durationLabel}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              ))}
+            <div className="eflow-io-title">
+              <button
+                type="button"
+                className="eflow-logs-toggle"
+                onClick={() => setInspectorCollapsed(prev => !prev)}
+              >
+                <CdsIcon
+                  name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
+                  size="xs"
+                />
+                <strong>
+                  {focusedTask
+                    ? `${focusedTask.code} · ${focusedTask.title}`
+                    : selectedNode?.title || '—'}
+                </strong>
+              </button>
+              {selectedNode?.linkedThreadId && onSelectLiveThread ? (
+                <button
+                  type="button"
+                  className="eflow-io-link-btn"
+                  onClick={() => handleOpenLinkedThread(selectedNode)}
+                >
+                  {t(language, '打开对话 ›', 'Open thread ›')}
+                </button>
+              ) : null}
+              {selectedNode?.linkedTaskId && onRetryTask ? (
+                <button
+                  type="button"
+                  className="eflow-io-link-btn"
+                  disabled={busy}
+                  onClick={() => void onRetryTask(selectedNode.linkedTaskId!)}
+                >
+                  {t(language, '重试节点', 'Retry')}
+                </button>
+              ) : null}
             </div>
-          ) : null}
-        </div>
 
-        {!logsCollapsed ? (
-          <div className="eflow-inspector-right">
-            <div className="eflow-inspector-head">
-              <div className="eflow-io-title">
-                <strong>{selectedNode?.title || '—'}</strong>
-                {selectedNode?.linkedThreadId && onSelectLiveThread ? (
-                  <button
-                    type="button"
-                    className="eflow-io-link-btn"
-                    onClick={() => handleOpenLinkedThread(selectedNode)}
-                  >
-                    {t(language, '打开对话 ›', 'Open thread ›')}
-                  </button>
-                ) : null}
-                {selectedNode?.linkedTaskId && onRetryTask ? (
-                  <button
-                    type="button"
-                    className="eflow-io-link-btn"
-                    disabled={busy}
-                    onClick={() => void onRetryTask(selectedNode.linkedTaskId!)}
-                  >
-                    {t(language, '重试节点', 'Retry')}
-                  </button>
-                ) : null}
-              </div>
-
-              <div className="eflow-io-tabs" role="tablist">
-                {(['input', 'output', 'diff'] as const).map(tab => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={inspectorTab === tab}
-                    className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
-                    onClick={() => setInspectorTab(tab)}
-                  >
-                    {tab === 'input'
+            <div className="eflow-io-tabs" role="tablist">
+              {(['summary', 'input', 'output', 'diff'] as const).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={inspectorTab === tab}
+                  className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
+                  onClick={() => {
+                    setInspectorTab(tab);
+                    if (inspectorCollapsed) setInspectorCollapsed(false);
+                  }}
+                >
+                  {tab === 'summary'
+                    ? t(language, '任务摘要 MD', 'MD Summary')
+                    : tab === 'input'
                       ? 'Input'
                       : tab === 'output'
                         ? 'Output'
                         : 'Diff'}
-                  </button>
-                ))}
-              </div>
+                </button>
+              ))}
             </div>
+          </div>
 
+          {!inspectorCollapsed ? (
             <div className="eflow-io-body" data-testid="flow-inspector-io">
-              {inspectorTab === 'diff' ? (
+              {inspectorTab === 'summary' ? (
+                <div className="eflow-md-summary" data-testid="flow-task-md-summary">
+                  <MpMarkdown text={summaryMarkdown} />
+                </div>
+              ) : inspectorTab === 'diff' ? (
                 <pre className="eflow-diff-pre">
                   {selectedNode?.diffSummary ||
                     t(
@@ -745,8 +809,8 @@ export function ExecutionFlowCanvas({
                 </table>
               )}
             </div>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
       </div>
     </div>
   );

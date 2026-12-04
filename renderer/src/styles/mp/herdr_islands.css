@@ -392,6 +392,7 @@ body[data-ds-dark-theme] {
 
 /* 4. Center Island (Floating rounded container) */
 .mpw-center-col {
+  position: relative;
   grid-row: 2;
   grid-column: 2;
   margin: 0 0 var(--hrd-island-bottom-gap) 0;
