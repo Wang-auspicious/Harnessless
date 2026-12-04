@@ -2036,7 +2036,9 @@ async function invokeLocalCliUnchecked(
         throw error;
       }
       args.push(
-        benchmarkModelLocked() ? '--system-prompt' : '--append-system-prompt',
+        benchmarkModelLocked() || (!req.enableTools && req.strictToolFree)
+          ? '--system-prompt'
+          : '--append-system-prompt',
         instructions,
       );
     }

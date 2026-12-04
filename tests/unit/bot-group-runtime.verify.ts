@@ -393,3 +393,72 @@ test('BotGroup membership revocation aborts in-flight turns, blocks ghost replie
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects offline deterministic toggle', async () => {
+  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-live-cfg-');
+  const prevOffline = process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'];
+  try {
+    const calls: Array<Record<string, unknown>> = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async input => {
+          calls.push(input as unknown as Record<string, unknown>);
+          return {
+            mode: 'live-cli' as const,
+            providerName: 'pi',
+            text: '[ADVISORY] [spec.md] Verified live routing',
+            modelLabel: `${input.cliOverride ?? 'pi'} · ${input.modelOverride ?? 'default'}`,
+          };
+        },
+      },
+    });
+
+    botWorkspaces.update('independent-critic', {
+      primaryCli: 'pi',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      status: 'enabled',
+    });
+
+    const group = runtime.createGroup({
+      name: 'Live Routing Room',
+      memberBotIds: ['independent-critic', 'architect-lead'],
+      replyMode: 'mentions_only',
+      projectPath: root,
+    });
+
+    delete process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'];
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@独立审校 Bot verify live config',
+    });
+    await runtime.waitForIdle();
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0]!['allowCli'], true);
+    assert.equal(calls[0]!['toolFree'], true);
+    assert.equal(calls[0]!['enableTools'], false);
+    assert.equal(calls[0]!['cliOverride'], 'pi');
+    assert.equal(calls[0]!['modelOverride'], 'opencode-go/deepseek-v4.1-flash');
+    assert.equal(calls[0]!['cwd'], root);
+
+    process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] = '1';
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@独立审校 Bot verify offline config',
+    });
+    await runtime.waitForIdle();
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]!['allowCli'], false);
+  } finally {
+    if (prevOffline === undefined) {
+      delete process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'];
+    } else {
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] = prevOffline;
+    }
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

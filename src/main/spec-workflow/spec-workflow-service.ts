@@ -165,9 +165,14 @@ function computeNextStatus(
   );
   if (hasOpenBlocking) return 'changes_requested';
 
-  const hasReviewRound = workflow.reviewRounds.length > 0;
+  const hasCompleteReviewRound = workflow.reviewRounds.some(
+    r =>
+      r.outcome !== 'partial' &&
+      r.replies.length > 0 &&
+      r.replies.every(rep => rep.status !== 'failed'),
+  );
   const consistencyOk = workflow.consistencyReport?.ok === true;
-  if (hasReviewRound && workflow.humanConfirmed && consistencyOk) {
+  if (hasCompleteReviewRound && workflow.humanConfirmed && consistencyOk) {
     return 'ready_to_freeze';
   }
   if (!workflow.humanConfirmed) return 'awaiting_human';
@@ -424,12 +429,17 @@ export class SpecWorkflowService {
           : turn.quiet
             ? 'quiet'
             : 'completed';
+      const errorDetail =
+        replyStatus === 'failed'
+          ? turn.error?.trim() || 'Reviewer invocation failed'
+          : null;
       replies.push({
         botId: turn.botId,
         botName: turn.botName,
         modelLabel: turn.modelLabel,
         status: replyStatus,
-        excerpt: replyText.slice(0, 280),
+        excerpt: (replyText || errorDetail || '').slice(0, 280),
+        ...(errorDetail ? {error: errorDetail} : {}),
       });
 
       if (replyStatus === 'completed' && replyText) {
@@ -454,10 +464,21 @@ export class SpecWorkflowService {
       f => f.severity === 'advisory',
     ).length;
     const anyFailed = replies.some(r => r.status === 'failed');
+    const anyCompleted = replies.some(
+      r => r.status === 'completed' || r.status === 'quiet',
+    );
+    const completedBotIds = new Set(
+      replies
+        .filter(r => r.status === 'completed' || r.status === 'quiet')
+        .map(r => r.botId),
+    );
+    const completedParticipants = participants.filter(p =>
+      completedBotIds.has(p.botId),
+    );
     const outcome: SpecReviewRound['outcome'] =
       blockingCount > 0
         ? 'changes_requested'
-        : anyFailed && replies.every(r => r.status === 'failed')
+        : anyFailed || !anyCompleted
           ? 'partial'
           : 'approved';
 
@@ -468,7 +489,7 @@ export class SpecWorkflowService {
       startedAt,
       completedAt,
       participants,
-      crossVendor: detectCrossVendorCoverage(participants),
+      crossVendor: detectCrossVendorCoverage(completedParticipants),
       outcome,
       blockingCount,
       advisoryCount,
@@ -588,6 +609,20 @@ export class SpecWorkflowService {
       throw new ForgeError(
         'CONFLICT',
         'Cannot freeze: at least one zero-history BotGroup review round is required.',
+        409,
+      );
+    }
+
+    const hasCompleteReviewRound = existing.reviewRounds.some(
+      r =>
+        r.outcome !== 'partial' &&
+        r.replies.length > 0 &&
+        r.replies.every(rep => rep.status !== 'failed'),
+    );
+    if (!hasCompleteReviewRound) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Cannot freeze: no complete BotGroup review round succeeded (one or more reviewers failed). Re-run review first.',
         409,
       );
     }
@@ -1169,10 +1204,11 @@ export class SpecWorkflowService {
         : '',
       '',
       '## Critique Protocol (Strict)',
-      'You are reviewing with zero prior chat history. Cite concrete workspace files or spec docs.',
-      '- Blocking defect: `[BLOCKING] [spec.md] <defect + concrete fix>`',
-      '- Non-blocking suggestion: `[ADVISORY] [test.md] <suggestion>`',
-      '- No blocking defects: reply `APPROVE` (or `NO_REPLY` if another reviewer already covered your domain).',
+      'You are reviewing with zero prior chat history in a tool-free room. All grounding evidence and draft requirements are already provided inline above; review directly from this context and cite the listed files or spec docs.',
+      'Start each finding on its own line using one of these exact prefixes:',
+      '[BLOCKING] [spec.md] <defect + concrete fix>',
+      '[ADVISORY] [test.md] <non-blocking suggestion>',
+      'If there are no blocking defects, reply APPROVE (or NO_REPLY if another reviewer already covered your domain).',
     ]
       .filter(line => line !== '')
       .join('\n');

@@ -432,6 +432,7 @@ export class BotGroupRuntime {
           ? `Other room members you can hand off to via @Name: ${peerNames.join(', ')}.`
           : '',
         'Read-only rule: never claim to have edited files or run destructive commands in this room; code changes must be delegated to isolated worktree workers.',
+        'Tool-free room rule: all relevant context is provided inline in the prompt; respond directly in plain text without attempting file or shell tool calls.',
         `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
         soul ? `\n---\n${soul.slice(0, 3000)}` : '',
       ]
@@ -565,10 +566,17 @@ export class BotGroupRuntime {
   private async defaultInvokeMember(
     input: GroupMemberInvokeInput,
   ): Promise<GroupMemberInvokeResult> {
+    const offlineDeterministic =
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
     const res = await this.gateway.invokeAgentModel({
       agentId: input.bot.id,
-      allowCli: false,
+      allowCli: !offlineDeterministic,
       toolFree: true,
+      enableTools: false,
+      cliOverride: input.bot.primaryCli,
+      modelOverride: input.bot.model || undefined,
+      cwd: input.group.projectPath || undefined,
+      cliTimeoutMs: 120_000,
       systemPrompt: input.systemPrompt,
       userPrompt: input.userPrompt,
     });
