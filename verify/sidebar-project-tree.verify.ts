@@ -234,3 +234,21 @@ test('never leaks isolated demo sessions or exercise swarmThreads into real Proj
   assert.equal(result.totalThreadCount, 0);
   assert.equal(result.allMergedThreads.length, 0);
 });
+
+test('session sidebar keeps concurrent work and latest siblings visible and archives rewound and older workers', () => {
+  const session = makeSession({});
+  const thread = (threadId:string, sourcePostId:string, createdAt:string, status:UnifiedThreadProjection['status'], archived=false) =>
+    makeThread({threadId, sourcePostId, sessionId:session.id, sourceSessionId:session.id, createdAt,status,archived});
+  const tree = buildSidebarProjectTree({
+    sessions:[session], activeSessionId:session.id, liveThreads:[
+      thread('previous','first','2026-12-01','failed'),
+      thread('concurrent','first','2026-12-01','running'),
+      thread('latest','second','2026-12-02','done'),
+      thread('sibling','second','2026-12-02','failed'),
+      thread('rewound','third','2026-12-03','running',true),
+    ], swarmThreads:[],catchupOnly:false,searchQuery:'',language:'en',
+  });
+  const group = tree.projects[0]!.sessions[0]!;
+  assert.deepEqual(group.workerNodes.map(n=>n.thread.threadId).sort(), ['concurrent','latest','sibling']);
+  assert.deepEqual(group.historyNodes.map(n=>n.thread.threadId).sort(), ['previous','rewound']);
+});

@@ -1440,6 +1440,14 @@ export function ForgeStudioApp({
     [loadFocusedThreadEvents],
   );
 
+  const openThreadInCenter = (thread: UnifiedThreadProjection) => {
+    if (selectedSession.current !== thread.sessionId) setActiveSessionId(thread.sessionId);
+    setActiveCenterTabId('sess-' + thread.sessionId);
+    handleOpenLiveThread(thread);
+    setSidebarThread(true);
+    setInspectorOpen(false);
+  };
+
   const handleSteerLiveThread = useCallback(
     async (
       threadId: string,
@@ -3066,14 +3074,7 @@ export function ForgeStudioApp({
         }}
         liveThreads={liveThreads}
         activeLiveThreadId={focusedLiveThreadId}
-        onOpenLiveThread={thread => {
-          if (selectedSession.current !== thread.sessionId)
-            setActiveSessionId(thread.sessionId);
-          setActiveCenterTabId(`sess-${thread.sessionId}`);
-          handleOpenLiveThread(thread);
-          setSidebarThread(true);
-          setInspectorOpen(false);
-        }}
+        onOpenLiveThread={openThreadInCenter}
         detectedClis={detectedClis}
         agents={gateway?.agents ?? []}
         onMentionHandle={handleMentionHandle}
@@ -3348,6 +3349,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'bots' ? (
             <BotWorkspaceCenterView
+              liveThreads={liveThreads} onOpenThread={openThreadInCenter}
               language={language}
               theme={theme}
               onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}

@@ -1,3 +1,5 @@
+import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
+import {randomUUID} from 'node:crypto';
 import {
   getUnifiedThread,
   publishThreadEvent,
@@ -1860,6 +1862,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? existingSessionRow?.transcript_path ||
             join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
           : undefined;
+      if (nativeSessionFile) sql.prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?').run(nativeSessionFile,thread.id);
       const resumeCodexId =
         targetCli === 'codex' && existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
@@ -1969,6 +1972,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           thread.id,
         );
 
+      // A provider can rotate its own session files after the worker exits.
+      // App-owned sessions already have the lifetime of their thread.
+      if (inv.transcriptPath && inv.transcriptPath !== nativeSessionFile && inv.transcriptPath.endsWith('.jsonl')) {
+        const dir = join(ctx.dataDir,'native-sessions','archive');
+        const archived = join(dir,thread.id+'.jsonl');
+        const temporary = archived+'.'+randomUUID()+'.tmp';
+        try {
+          await mkdir(dir,{recursive:true});
+          await copyFile(inv.transcriptPath,temporary);
+          await rename(temporary,archived);
+          sql.prepare('UPDATE chief_threads SET archived_transcript_path=? WHERE id=?').run(archived,thread.id);
+        } catch (error) {
+          event(thread.id,'archive-warning',{message:String(error)});
+        } finally {
+          await rm(temporary,{force:true}).catch(() => undefined);
+        }
+      }
       if (extractedThinking) {
         event(thread.id, 'thinking', {
           botId: bot.botId,

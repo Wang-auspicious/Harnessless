@@ -484,7 +484,7 @@ export function listUnifiedThreads(
   );
 }
 
-function readThreadEventLog(
+export function readThreadEventLog(
   store: ForgeStore,
   master: MasterAgentEngine,
   threadId: string,

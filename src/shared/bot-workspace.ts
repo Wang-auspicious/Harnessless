@@ -99,6 +99,14 @@ export interface BotThreadView {
   activeWorkers: number | null;
   contextBudgetPct: number | null;
 }
+export interface BotMailboxMessage {
+  sequence: number;
+  subject: string;
+  body: string;
+  type: string;
+  createdAt: string;
+}
+
 export interface BotControlView {
   bots: (BotManifest & {skills: number; activeThreads: number})[];
   heartbeat: {
