@@ -554,3 +554,13 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
   font-size: 13px;
   color: var(--eno-ink-2);
 }
+
+.eno-task-sheet { max-width: 760px; margin: 0 auto; padding: 32px 20px; }
+.eno-task-sheet h1 { font-size: 1.65rem; line-height: 1.35; overflow-wrap: anywhere; }
+.eno-sheet-meta { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin: 24px 0; }
+.eno-sheet-meta dt, .eno-sheet-member small, .eno-sheet-member time { opacity: .7; }
+.eno-sheet-meta dd { margin: 0; }
+.eno-task-sheet summary { cursor: pointer; padding: 12px 0; }
+.eno-sheet-member { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb,currentColor 12%,transparent); cursor: pointer; }
+.eno-sheet-member span { flex: 1; }
+.eno-sheet-member time { font-size: .8rem; white-space: nowrap; }

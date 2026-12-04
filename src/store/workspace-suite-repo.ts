@@ -1926,13 +1926,31 @@ export class WorkspaceSuiteRepository {
     this.ensureSeeded();
     const rows = this.ctx.db
       .prepare(
-        `SELECT * FROM v4_engineering_tasks
-         WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_engineering_tasks')
-           AND id NOT IN (SELECT task_id FROM v4_suite_archived_tasks)
-         ORDER BY updated_at DESC`,
+        `SELECT task.*, th.bot_id AS group_owner,
+           CASE WHEN th.source_post_id <> '' THEN 'turn/' || th.source_post_id
+                WHEN plan.id IS NOT NULL THEN 'plan/' || plan.id END AS group_id,
+           coalesce(nullif(substr(trim(p.content),1,100),''),s.title,task.title) AS group_title
+         FROM v4_engineering_tasks task
+         LEFT JOIN chief_threads th ON task.linked_entity_type='thread' AND th.id=task.linked_entity_id
+         LEFT JOIN v4_collab_posts p ON p.id=th.source_post_id
+         LEFT JOIN v4_master_sessions s ON s.id=task.session_id
+         LEFT JOIN v4_task_plans plan ON task.linked_entity_type='plan' AND plan.session_id=task.session_id
+           AND (EXISTS (SELECT 1 FROM v4_suite_projection_state ps WHERE ps.record_id=task.id
+                AND ps.source_key='wbs/' || task.session_id || '/' || plan.id || '/' || task.linked_entity_id)
+             OR (plan.id=s.active_plan_id AND NOT EXISTS (SELECT 1 FROM v4_suite_projection_state ps WHERE ps.record_id=task.id)
+                AND EXISTS (SELECT 1 FROM json_each(plan.tasks_json) n WHERE json_extract(n.value,'$.id')=task.linked_entity_id)))
+         WHERE task.id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_engineering_tasks')
+           AND task.id NOT IN (SELECT task_id FROM v4_suite_archived_tasks)
+         ORDER BY task.updated_at DESC, task.id`,
       )
       .all() as Row[];
-    return rows.map(r => this.mapTask(r));
+    return rows.map(r => ({
+      ...this.mapTask(r),
+      ...(r.group_id ? {group: {
+        id: String(r.group_id), title: String(r.group_title),
+        owner: String(r.group_owner || r.assignee_name),
+      }} : {}),
+    }));
   }
 
   getTask(id: string): EngineeringTaskRecord | null {
