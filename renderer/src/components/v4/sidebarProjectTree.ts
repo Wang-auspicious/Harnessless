@@ -623,12 +623,23 @@ export function buildSidebarProjectTree(
       nextSeen.add(s.id);
 
       const workers = workersBySessionId.get(s.id) ?? [];
-      const latest = workers.filter(th => !th.archived).sort((a,b) =>
-        b.createdAt.localeCompare(a.createdAt) || b.threadId.localeCompare(a.threadId))[0];
-      const isCurrent = (th:UnifiedThreadProjection) => Boolean(normalizedQuery) || (!th.archived &&
-        (isWorkerThreadActive(th.status) || (th.sourcePostId || th.threadId) === (latest?.sourcePostId || latest?.threadId)));
+      const latest = workers
+        .filter(th => !th.archived)
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) ||
+            b.threadId.localeCompare(a.threadId),
+        )[0];
+      const isCurrent = (th: UnifiedThreadProjection) =>
+        Boolean(normalizedQuery) ||
+        (!th.archived &&
+          (isWorkerThreadActive(th.status) ||
+            (th.sourcePostId || th.threadId) ===
+              (latest?.sourcePostId || latest?.threadId)));
       const workerNodes = buildWorkerTree(workers.filter(isCurrent));
-      const historyNodes = buildWorkerTree(workers.filter(th => !isCurrent(th)));
+      const historyNodes = buildWorkerTree(
+        workers.filter(th => !isCurrent(th)),
+      );
       const forkChildren = (byForkParent.get(s.id) ?? [])
         .filter(child => !nextSeen.has(child.id))
         .map(child => buildSessionNode(child, nextSeen))
@@ -680,7 +691,8 @@ export function buildSidebarProjectTree(
         workerNodes,
         historyNodes,
         forkChildren,
-        totalWorkerCount: ownCounts.total + countWorkerSubtree(historyNodes).total + forkTotal,
+        totalWorkerCount:
+          ownCounts.total + countWorkerSubtree(historyNodes).total + forkTotal,
         activeWorkerCount: ownCounts.active + forkActive,
         attentionWorkerCount: ownCounts.attention + forkAttention,
       };

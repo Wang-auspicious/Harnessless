@@ -902,7 +902,9 @@ export function StudioSidebar({
                         s.id === activeSessionId &&
                         !activeLiveThreadId;
                       const hasWorkers =
-                        !showWorkspaceBadge && (node.workerNodes.length > 0 || node.historyNodes.length > 0);
+                        !showWorkspaceBadge &&
+                        (node.workerNodes.length > 0 ||
+                          node.historyNodes.length > 0);
                       const hasForks =
                         !showWorkspaceBadge && node.forkChildren.length > 0;
                       const hasChildren = hasWorkers || hasForks;
@@ -1037,9 +1039,17 @@ export function StudioSidebar({
                                 renderWorkerNode(worker, s.id, 3),
                               )}
                               {node.historyNodes.length > 0 && (
-                                <details className="cds-tree-history" key={s.id}>
-                                  <summary className="cds-tree-more-btn">{t(language,'历史线程','Thread history')} ({node.historyNodes.length})</summary>
-                                  {node.historyNodes.map(worker => renderWorkerNode(worker,s.id,3))}
+                                <details
+                                  className="cds-tree-history"
+                                  key={s.id}
+                                >
+                                  <summary className="cds-tree-more-btn">
+                                    {t(language, '历史线程', 'Thread history')}{' '}
+                                    ({node.historyNodes.length})
+                                  </summary>
+                                  {node.historyNodes.map(worker =>
+                                    renderWorkerNode(worker, s.id, 3),
+                                  )}
                                 </details>
                               )}
                               {hiddenWorkerCount > 0 ? (
@@ -1111,12 +1121,21 @@ export function StudioSidebar({
                             readonly node: SidebarSessionNode;
                           };
                       const flatItems: FlatEntry[] = [];
-                      const historical: {worker:SidebarWorkerNode; sessionId:string; projectName:string}[] = [];
+                      const historical: {
+                        worker: SidebarWorkerNode;
+                        sessionId: string;
+                        projectName: string;
+                      }[] = [];
                       const collectFlat = (
                         projectName: string,
                         sn: SidebarSessionNode,
                       ): void => {
-                        for (const worker of sn.historyNodes) historical.push({worker,sessionId:sn.session.id,projectName});
+                        for (const worker of sn.historyNodes)
+                          historical.push({
+                            worker,
+                            sessionId: sn.session.id,
+                            projectName,
+                          });
                         for (const w of sn.workerNodes) {
                           flatItems.push({
                             kind: 'worker',
@@ -1192,10 +1211,23 @@ export function StudioSidebar({
                               </div>
                             );
                           })}
-                          {historical.length > 0 && <details>
-                            <summary className="cds-tree-more-btn">{t(language,'历史线程','Thread history')} ({historical.length})</summary>
-                            {historical.map(({worker,sessionId,projectName}) => renderWorkerNode(worker,sessionId,2,projectName))}
-                          </details>}
+                          {historical.length > 0 && (
+                            <details>
+                              <summary className="cds-tree-more-btn">
+                                {t(language, '历史线程', 'Thread history')} (
+                                {historical.length})
+                              </summary>
+                              {historical.map(
+                                ({worker, sessionId, projectName}) =>
+                                  renderWorkerNode(
+                                    worker,
+                                    sessionId,
+                                    2,
+                                    projectName,
+                                  ),
+                              )}
+                            </details>
+                          )}
                         </div>
                       );
                     }

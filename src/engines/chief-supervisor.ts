@@ -785,15 +785,37 @@ export class ChiefSupervisor {
         }
       }
       while (state.steps < totalSteps) {
-        const batch = !locked && this.store.db.prepare(
-          "SELECT b.run_id, COUNT(d.id) AS workers FROM orch_chief_batches b JOIN orch_dispatches d ON d.run_id=b.run_id WHERE post_id=? AND b.phase IN ('collecting','waiting') GROUP BY b.run_id",
-        ).get(post.id);
+        const batch =
+          !locked &&
+          this.store.db
+            .prepare(
+              "SELECT b.run_id, COUNT(d.id) AS workers FROM orch_chief_batches b JOIN orch_dispatches d ON d.run_id=b.run_id WHERE post_id=? AND b.phase IN ('collecting','waiting') GROUP BY b.run_id",
+            )
+            .get(post.id);
         if (batch) {
-          const content = language === 'en'
-            ? 'Dispatched ' + batch.workers + ' threads. I’ll continue here when all results arrive.'
-            : '已派发 ' + batch.workers + ' 条线程。可在侧栏查看进展，全部返回后我会在这里汇总并继续。';
-          emitStatus({phase: 'done', activeTool: null, activeWorkers: 0, message: content});
-          return {waitingRunId: String(batch.run_id), content, summary: undefined, modelLabel: 'Harnessless', tools: notes, activity: state.activity, planItems: state.planItems};
+          const content =
+            language === 'en'
+              ? 'Dispatched ' +
+                batch.workers +
+                ' threads. I’ll continue here when all results arrive.'
+              : '已派发 ' +
+                batch.workers +
+                ' 条线程。可在侧栏查看进展，全部返回后我会在这里汇总并继续。';
+          emitStatus({
+            phase: 'done',
+            activeTool: null,
+            activeWorkers: 0,
+            message: content,
+          });
+          return {
+            waitingRunId: String(batch.run_id),
+            content,
+            summary: undefined,
+            modelLabel: 'Harnessless',
+            tools: notes,
+            activity: state.activity,
+            planItems: state.planItems,
+          };
         }
         if (state.elapsed >= totalMs) stop('已达到总管请求的总时间预算。');
         signal.throwIfAborted();
@@ -850,13 +872,21 @@ export class ChiefSupervisor {
           history,
           attachments,
           workerReports: turn.workerReports,
-          ...(turn.workerReports ? {nextAction: 'Use these settled results to complete the original request, including any requested deliverables.'} : {}),
+          ...(turn.workerReports
+            ? {
+                nextAction:
+                  'Use these settled results to complete the original request, including any requested deliverables.',
+              }
+            : {}),
           observations: notes.map((note, i) => ({
             tool: note.tool,
             callId: note.callId,
             ok: note.ok,
             references: note.references,
-            result: clip(note.result, i >= notes.length - 2 ? 2400 : i >= notes.length - 8 ? 600 : 120),
+            result: clip(
+              note.result,
+              i >= notes.length - 2 ? 2400 : i >= notes.length - 8 ? 600 : 120,
+            ),
           })),
           latestInstruction: post.content,
           currentPlan: state.planItems,

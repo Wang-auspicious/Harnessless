@@ -1130,7 +1130,8 @@ export class OrchestrationStore {
 
       return {message};
     });
-    if (result.settlement?.action === 'settled') this.onWorkerReport?.(params.runId);
+    if (result.settlement?.action === 'settled')
+      this.onWorkerReport?.(params.runId);
     return result;
   }
 

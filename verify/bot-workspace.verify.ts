@@ -98,7 +98,13 @@ it('persists the built-in role templates and custom workspaces, checks stale edi
     boot.archive(m.id);
     boot.archive('architect-lead');
     const restarted = new BotWorkspaceStore(data);
-    assert.deepEqual(restarted.list().map(bot => bot.id).sort(), defaultIds.filter(id => id !== 'architect-lead').sort());
+    assert.deepEqual(
+      restarted
+        .list()
+        .map(bot => bot.id)
+        .sort(),
+      defaultIds.filter(id => id !== 'architect-lead').sort(),
+    );
     assert.ok(restarted.templates().some(t => t.id === 'architect-lead'));
   } finally {
     rmSync(data, {recursive: true, force: true});
