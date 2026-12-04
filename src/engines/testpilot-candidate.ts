@@ -10,7 +10,7 @@ import {readTestPolicy, TEST_POLICY_PATH} from '../testing/qa-lead.ts';
 import {executeTestSuite, unexecutedTestReport} from '../testing/executor.ts';
 import {withOfflineNpmPreparation} from './scoped-npm-preparation.ts';
 import {observeScopedFiles} from './scoped-file-observer.ts';
-import {guardCandidatePatch} from './runtime-watchdog.ts';
+import {guardCandidatePatch} from '../main/daemon/runtime-watchdog.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 
 const testConfig =

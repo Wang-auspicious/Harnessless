@@ -18,7 +18,7 @@ import type {
   EngineeringTaskDispatchRun,
   VerifiedEngineeringEdit,
 } from '../shared/workspace-suite-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import {
   CoordinatorWorkQueue,

@@ -3,8 +3,8 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 import type {InboxItemRecord} from '../src/shared/workspace-suite-types.ts';
 

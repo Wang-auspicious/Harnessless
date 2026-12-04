@@ -40,7 +40,7 @@ import type {
   RoutingTarget,
   V4SseEvent,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {DatabaseSync} from 'node:sqlite';
 
 interface InternalKeyEntry {

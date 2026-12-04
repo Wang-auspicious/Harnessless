@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {ForgeError} from '../shared/errors.ts';
 function ensure(store: ForgeStore) {

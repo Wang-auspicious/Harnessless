@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import process from 'node:process';
 import {performance} from 'node:perf_hooks';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   CdpClient,
   createStaticAndApiProxyServer,

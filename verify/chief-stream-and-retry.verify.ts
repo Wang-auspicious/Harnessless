@@ -32,7 +32,7 @@ test('scoped-bot-edit retries transient empty response and timeout glitches befo
 
 test('heartbeat-watchdog auto-resolves health alerts when thread recovers or newer sibling succeeds', () => {
   const src = readFileSync(
-    join(process.cwd(), 'src/engines/heartbeat-watchdog.ts'),
+    join(process.cwd(), 'src/main/daemon/heartbeat-watchdog.ts'),
     'utf8',
   );
   assert.match(src, /该线程已恢复完成，巡检告警自动归档/);

@@ -7,7 +7,7 @@ import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   CdpClient,
   createStaticAndApiProxyServer,

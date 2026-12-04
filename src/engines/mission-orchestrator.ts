@@ -27,7 +27,7 @@ import {simulateMissionTrial} from '../core/trial-simulator.ts';
 import type {
   IAgentAdapterHub,
   ProviderSecretLookup,
-} from '../adapters/contracts.ts';
+} from '../main/daemon/adapters/contracts.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import type {HamaEngine} from '../requirements/hama-engine.ts';
 import type {
@@ -72,7 +72,7 @@ import type {
   TrialSimulationReport,
   ValidationReport,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {ContinuityEngine} from './continuity.ts';
 import {integrationRepairTarget} from './testpilot-integration.ts';
 import type {InfraStewardEngine} from './infra-steward.ts';

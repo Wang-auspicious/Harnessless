@@ -10,7 +10,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 
 test('channel fork and rewind persist the chosen prefix and use it on the next model turn', async () => {

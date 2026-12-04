@@ -13,7 +13,7 @@ import {
   launchHeadlessChrome,
   waitForCondition,
 } from '../scripts/verify-ui-probe.mjs';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const [, , rendererPath, evidencePath, mode] = process.argv;
 assert.ok(rendererPath && evidencePath);

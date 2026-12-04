@@ -15,7 +15,7 @@ import {
   readBenchmarkModelEvidence,
 } from '../src/engines/benchmark-model-lock.ts';
 import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   parseBotDelegation,
   scopedEditRevalidationCommand,

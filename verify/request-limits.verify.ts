@@ -3,7 +3,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 import {MAX_REQUEST_BODY_BYTES} from '../src/shared/request-limits.ts';
 

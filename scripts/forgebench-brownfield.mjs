@@ -8,7 +8,7 @@ import {parseArgs, promisify} from 'node:util';
 import {productSourceDigest} from './benchmark-source.mjs';
 import {requestBenchmarkJson} from './benchmark-http.ts';
 import {prepareDelivery, reviewDelivery} from './delivery-meetings.mjs';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,

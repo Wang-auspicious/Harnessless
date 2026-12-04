@@ -29,7 +29,7 @@ import type {
   WorkspaceMemoryItem,
 } from '../shared/twin-checkpoint-types.ts';
 import type {MasterSession} from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {projectChiefTwinGraph} from './chief-thread-tools.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';

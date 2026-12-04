@@ -6,7 +6,7 @@ import type {
   MissionRecord,
   ValidationReport,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {QaPlanningRecord} from '../testing/qa-lead-agent.ts';
 import {documentKind, PLANNING_DOCUMENTS} from './admission.ts';
 import type {ConsistencyFinding} from './contracts.ts';

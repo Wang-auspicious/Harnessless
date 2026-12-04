@@ -9,7 +9,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {chiefToolSchemas} from '../src/engines/chief-tool-contract.ts';
 import {listChiefThreads} from '../src/engines/chief-thread-tools.ts';
 

@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import type {BenchmarkModelEvidence} from './benchmark-model-lock.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {ConversationPlanItem,ConversationActivity} from '../shared/v4-types.ts';
 
 export const chiefTextHash = (text: string) =>

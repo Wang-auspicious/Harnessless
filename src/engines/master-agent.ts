@@ -5,7 +5,7 @@ import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {SuiteAutoProjector} from './suite-auto-projector.ts';
 import {ChiefSupervisor} from './chief-supervisor.ts';
 import {createChiefTools, type ChiefTools} from './chief-tools.ts';
-import {HeartbeatWatchdog} from './heartbeat-watchdog.ts';
+import {HeartbeatWatchdog} from '../main/daemon/heartbeat-watchdog.ts';
 import {BotWorkspaceStore} from './bot-workspace.ts';
 import {inferTaskPaths} from './task-context.ts';
 /**
@@ -40,7 +40,7 @@ import {
   resolve,
   sep,
 } from 'node:path';
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import {listChannelHistoryMarkers} from './channel-history.ts';
 import {quantizeRequirements} from '../core/requirement-quantizer.ts';
 import {
@@ -81,7 +81,7 @@ import {describeWorkspaceProjects} from './workspace-project-summary.ts';
 import {
   DEMO_WORKSPACES_DIR,
   workspacePathKey,
-} from '../store/workspace-path.ts';
+} from '../main/persistence/workspace-path.ts';
 import type {CodebaseProbeReport} from '../shared/v3-types.ts';
 import type {
   ArtifactPin,
@@ -125,7 +125,7 @@ import type {
   WorkspaceFileContent,
   WorkspaceFileEntry,
 } from '../shared/v4-types.ts';
-import {ForgeStore} from '../store/database.ts';
+import {ForgeStore} from '../main/persistence/database.ts';
 import {
   discoverLocalClis,
   invokeLocalCli,

@@ -13,7 +13,7 @@ import {
   launchHeadlessChrome,
   waitForCondition,
 } from '../scripts/verify-ui-probe.mjs';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const renderer = resolve(process.argv[2] || 'dist/renderer');
 const evidence = resolve(process.argv[3] || 'evidence/phase-0/tasks');

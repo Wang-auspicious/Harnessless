@@ -15,7 +15,7 @@ import type {
   LocalCliInvokeResult,
 } from '../src/engines/local-cli-discovery.ts';
 import type {ProductGuestBackend} from '../src/engines/product-guest-backend.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 import type {SuperAgentOverviewPayload} from '../src/shared/twin-checkpoint-types.ts';
 import type {

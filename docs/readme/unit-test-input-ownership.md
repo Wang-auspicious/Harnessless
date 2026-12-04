@@ -16,8 +16,8 @@
 
 - `package.json`、`tsconfig.json`、`tsconfig.renderer.json`、`scripts/build.mjs`
 - `src/shared/` 下的核心持久化、线程、Bot 与任务共享契约
-- `src/store/` 下的 SQLite Schema 与迁移脚本
-- `src/adapters/cli-stream.ts` 与原生 CLI 启动/解码管线
+- `src/main/persistence/` 下的 SQLite Schema 与迁移脚本
+- `src/main/daemon/adapters/cli-stream.ts` 与原生 CLI 启动/解码管线
 
 ## Preventing false savings
 

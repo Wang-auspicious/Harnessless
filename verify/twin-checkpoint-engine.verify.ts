@@ -11,7 +11,7 @@ import {
   rollbackTwinCheckpoint,
   toggleTwinPhaseCollapsed,
 } from '../src/core/twin-checkpoint-engine.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   ProactiveRuleRecord,
   SuperAgentOverviewPayload,

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {deriveTaskGroupTitle} from '../src/store/workspace-suite-repo.ts';
+import {deriveTaskGroupTitle} from '../src/main/persistence/workspace-suite-repo.ts';
 import {buildSidebarProjectTree} from '../src/renderer/src/components/v4/sidebarProjectTree.ts';
 import type {
   MasterSession,

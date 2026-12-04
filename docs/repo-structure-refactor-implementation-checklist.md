@@ -40,9 +40,9 @@ Last updated: 2026-12-04.
 
 ### PR 1B: Persistence, Electron entry & Daemon/Runtime alignment
 
-- [ ] `git mv src/store src/main/persistence`、`git mv src/electron/main.ts src/main/electron/main.ts`。
-- [ ] 将 `src/server/`、`src/adapters/` 与运行时看门狗/工作进程模块收拢至 `src/main/daemon/`，并迁移 `src/engines/AGENTS.md` → `src/main/daemon/AGENTS.md`。
-- [ ] 跑通全量类型检查、构建与持久化/运行时门禁。
+- [x] `git mv src/store src/main/persistence`、`git mv src/electron/main.ts src/main/electron/main.ts`。
+- [x] 将 `src/server/`、`src/adapters/` 与运行时看门狗/工作进程模块收拢至 `src/main/daemon/`，并迁移 `src/engines/AGENTS.md` → `src/main/daemon/AGENTS.md`。
+- [x] 跑通全量类型检查、构建与持久化/运行时门禁。
 
 ### PR 1C: Decompose `src/engines/` into domain directories
 

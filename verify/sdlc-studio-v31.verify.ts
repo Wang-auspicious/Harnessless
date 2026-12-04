@@ -22,7 +22,7 @@ import {
   detectRepoVerifyCommand,
   scanRepositoriesForProbe,
 } from '../src/sandbox/index.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   CausalDiffReport,
   CodebaseProbeReport,

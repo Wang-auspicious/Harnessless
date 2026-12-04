@@ -10,13 +10,13 @@ import {
   guardCandidatePatch,
   needsContextCompression,
   vendorFromAttestedModel,
-} from './runtime-watchdog.ts';
+} from '../main/daemon/runtime-watchdog.ts';
 import {retractCheckpointMemories} from './checkpoint-memory.ts';
 import {
   withPersistentPi,
   stopPersistentPi,
   parkIdlePersistentPi,
-} from './persistent-pi-worker.ts';
+} from '../main/daemon/persistent-pi-worker.ts';
 import {createHash} from 'node:crypto';
 import {appendFileSync, existsSync, mkdirSync, realpathSync} from 'node:fs';
 import {isAbsolute, join, relative, sep} from 'node:path';
@@ -25,7 +25,7 @@ import type {
   TwinWorkflowGraph,
   TwinCheckpointNode,
 } from '../shared/twin-checkpoint-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import type {
   IGitWorktreeManager,

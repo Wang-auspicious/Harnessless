@@ -14,9 +14,9 @@ import {delimiter, join, resolve} from 'node:path';
 import process from 'node:process';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {runAcpSession} from '../src/adapters/acp-client.ts';
-import {runCliStreamSession} from '../src/adapters/cli-stream.ts';
-import {runNativeApiSession} from '../src/adapters/native-api.ts';
+import {runAcpSession} from '../src/main/daemon/adapters/acp-client.ts';
+import {runCliStreamSession} from '../src/main/daemon/adapters/cli-stream.ts';
+import {runNativeApiSession} from '../src/main/daemon/adapters/native-api.ts';
 import {
   BENCHMARK_DESKTOP_VIEW_ENV,
   assertBenchmarkLocalModel,
@@ -32,7 +32,7 @@ import {
   buildInteractivePtySpec,
   invokeLocalCli,
 } from '../src/engines/local-cli-discovery.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const blocked = {code: 'POLICY_DENIED'};
 

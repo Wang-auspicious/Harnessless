@@ -14,8 +14,8 @@ import process from 'node:process';
 import {createInterface} from 'node:readline';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
-import {ForgeRuntime} from '../src/server/runtime.ts';
-import {acquireRuntimeOwnership} from '../src/server/runtime-ownership.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
+import {acquireRuntimeOwnership} from '../src/main/daemon/runtime-ownership.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 
@@ -161,7 +161,7 @@ test('runtime startup recovers closed scoped requests and preserves live owners,
 test('runtime ownership remains exclusive across processes and is released on process termination', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-process-owner-'));
   const module = pathToFileURL(
-    resolve(import.meta.dirname, '../src/server/runtime-ownership.ts'),
+    resolve(import.meta.dirname, '../src/main/daemon/runtime-ownership.ts'),
   ).href;
   const child = spawn(
     process.execPath,

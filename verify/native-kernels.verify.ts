@@ -13,19 +13,19 @@ import {
   buildCliInvocationArgs,
   parseCliJsonlLine,
   runCliStreamSession,
-} from '../src/adapters/cli-stream.ts';
+} from '../src/main/daemon/adapters/cli-stream.ts';
 import {
   CollabBus,
   narrowAudienceScope,
   type CollabMessage,
-} from '../src/adapters/collab-bus.ts';
-import {McpStationServer} from '../src/adapters/mcp-station.ts';
+} from '../src/main/daemon/adapters/collab-bus.ts';
+import {McpStationServer} from '../src/main/daemon/adapters/mcp-station.ts';
 import {
   CrossKernelCollaborator,
   GEMINI_CLI_MANIFEST,
   listAllKernelManifests,
   probeNativeKernels,
-} from '../src/adapters/native-kernels.ts';
+} from '../src/main/daemon/adapters/native-kernels.ts';
 import type {
   ISandboxProcessRunner,
   ProcessRunOptions,
@@ -33,8 +33,8 @@ import type {
 } from '../src/sandbox/contracts.ts';
 import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
-import {ForgeStore} from '../src/store/database.ts';
-import {BUILTIN_ADAPTER_MANIFESTS} from '../src/store/schema.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
+import {BUILTIN_ADAPTER_MANIFESTS} from '../src/main/persistence/schema.ts';
 
 async function callMcp(
   baseUrl: string,

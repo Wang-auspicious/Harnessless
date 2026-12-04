@@ -4,8 +4,8 @@ import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
-import type {IAgentAdapterHub} from '../src/adapters/contracts.ts';
-import {McpStationServer} from '../src/adapters/mcp-station.ts';
+import type {IAgentAdapterHub} from '../src/main/daemon/adapters/contracts.ts';
+import {McpStationServer} from '../src/main/daemon/adapters/mcp-station.ts';
 import type {PhaseBlueprint} from '../src/core/twin-graph.ts';
 import type {CompletionCertifier} from '../src/engines/certifier.ts';
 import {ContinuityEngine} from '../src/engines/continuity.ts';
@@ -18,7 +18,7 @@ import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
 import type {HamaEngine} from '../src/requirements/hama-engine.ts';
 import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 import {planJointTesting, readJointTestPolicy} from '../src/testing/qa-lead.ts';
 
 const suite = (name: string, level = 'unit') => ({

@@ -1,6 +1,6 @@
 import {basename} from 'node:path';
 import {sha256Canonical} from '../core/canonical-json.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {
   EngineeringTaskContext,
   EngineeringTaskStatus,

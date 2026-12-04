@@ -12,7 +12,7 @@ import {
   launchHeadlessChrome,
   waitForCondition,
 } from '../scripts/verify-ui-probe.mjs';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const [, , rendererDir, output, phase] = process.argv;
 const {fetch} = globalThis;

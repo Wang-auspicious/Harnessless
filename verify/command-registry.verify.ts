@@ -12,7 +12,7 @@ import {
   canTransitionStage,
   classifyChangeTier,
 } from '../src/core/change-packet.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   AgentToolBundle,
   ChangePacketRecord,

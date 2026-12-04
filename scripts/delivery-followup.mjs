@@ -2,7 +2,7 @@ import process from 'node:process';
 import {createHash} from 'node:crypto';
 import {readFile, writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BENCHMARK_MODEL_LOCK_VALUE} from '../src/engines/benchmark-model-lock.ts';
 import {requestBenchmarkJson} from './benchmark-http.ts';
 const [dataDir, archiveDir] = process.argv.slice(2);

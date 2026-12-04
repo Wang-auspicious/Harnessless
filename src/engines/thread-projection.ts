@@ -1,9 +1,9 @@
 import {readFileChange} from '../shared/conversation-files.ts';
 import {orderedThreadReplies} from '../shared/thread-conversation.ts';
-import {archivedThreadFileScope, restoreArchivedToolDetails} from '../server/archived-thread-files.ts';
+import {archivedThreadFileScope, restoreArchivedToolDetails} from '../main/daemon/archived-thread-files.ts';
 import {basename} from 'node:path';
 import {readTracePlan} from './conversation-plan.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import type {

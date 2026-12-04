@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 import {SwarmRuntime, fileScopesOverlap} from '../src/engines/swarm-runtime.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   SwarmSnapshot,
   SwarmThreadRecord,

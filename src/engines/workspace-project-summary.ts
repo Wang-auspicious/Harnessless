@@ -8,7 +8,7 @@ import type {
 } from '../shared/v4-types.ts';
 import type {MissionStage} from '../shared/v3-types.ts';
 import {isWorkspaceProjectQuery} from '../shared/bot-chat.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
 
 import {
@@ -16,7 +16,7 @@ import {
   DEMO_WORKSPACES_DIR,
   isDemoWorkspacePath,
   workspacePathKey,
-} from '../store/workspace-path.ts';
+} from '../main/persistence/workspace-path.ts';
 const DEMO_FEDERATION_DIR = 'federation-hub';
 export const WORKSPACE_PROJECT_SUMMARY_SOURCE = 'Local Workspace Records';
 

@@ -24,11 +24,11 @@ import type {
   MasterSession,
   V4SseEvent,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {
   isDemoWorkspacePath,
   workspacePathKey,
-} from '../store/workspace-path.ts';
+} from '../main/persistence/workspace-path.ts';
 import type {BotWorkspaceStore} from './bot-workspace.ts';
 import {
   benchmarkModelLocked,

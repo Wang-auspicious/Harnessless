@@ -25,7 +25,7 @@ if (existsSync(excalidrawFontsSrc)) {
 }
 
 await esbuild({
-  entryPoints: [resolve(root, 'src/electron/main.ts')],
+  entryPoints: [resolve(root, 'src/main/electron/main.ts')],
   outfile: resolve(root, 'dist/electron/main.cjs'),
   bundle: true,
   platform: 'node',

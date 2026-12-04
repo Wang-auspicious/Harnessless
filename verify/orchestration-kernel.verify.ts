@@ -5,14 +5,14 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {OutboxWorker} from '../src/engines/outbox-worker.ts';
+import {OutboxWorker} from '../src/main/daemon/outbox-worker.ts';
 import {
   ORCHESTRATION_CLI_VERSION,
   OrchestrationStore,
   type OrchDispatchOutboxPayload,
 } from '../src/orchestration/index.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
 import {InfraStewardEngine} from '../src/engines/infra-steward.ts';
 

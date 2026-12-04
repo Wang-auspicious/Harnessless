@@ -10,8 +10,8 @@ import {join} from 'node:path';
 import type {
   IAgentAdapterHub,
   ProviderSecretLookup,
-} from '../adapters/contracts.ts';
-import type {ForgeStore} from '../store/database.ts';
+} from '../main/daemon/adapters/contracts.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {sha256Canonical as hash} from '../core/canonical-json.ts';
 import {SchemaError} from '../core/schema-dsl.ts';

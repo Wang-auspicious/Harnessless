@@ -10,7 +10,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 import type {BootstrapSnapshot} from '../src/shared/api.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 describe('Full-Stack ForgeRuntime Control Plane & Twin-Graph E2E', () => {
   it('enforces Bearer auth, executes a Change through all QA checkpoints to G3-CERTIFIED, and preserves Hub on Archive', async () => {

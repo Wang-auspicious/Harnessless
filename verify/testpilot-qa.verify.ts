@@ -13,8 +13,8 @@ import {setTimeout as delay} from 'node:timers/promises';
 import type {
   IAgentAdapterHub,
   AgentInvocationRequest,
-} from '../src/adapters/contracts.ts';
-import {McpStationServer} from '../src/adapters/mcp-station.ts';
+} from '../src/main/daemon/adapters/contracts.ts';
+import {McpStationServer} from '../src/main/daemon/adapters/mcp-station.ts';
 import {verifyEvidenceBundle} from '../src/core/canonical-json.ts';
 import type {CompletionCertifier} from '../src/engines/certifier.ts';
 import {ContinuityEngine} from '../src/engines/continuity.ts';
@@ -27,7 +27,7 @@ import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
 import {TestPilotCandidate} from '../src/engines/testpilot-candidate.ts';
 import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 import {executeTestSuite} from '../src/testing/executor.ts';
 import {readTestPolicy} from '../src/testing/qa-lead.ts';
 import {summarizeTesting} from '../src/testing/summary.ts';

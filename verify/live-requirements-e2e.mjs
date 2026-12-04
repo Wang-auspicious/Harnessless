@@ -14,7 +14,7 @@ import {join} from 'node:path';
 import process from 'node:process';
 import {clearTimeout, setTimeout} from 'node:timers';
 import {WebSocket} from 'ws';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const {fetch, console} = globalThis;
 

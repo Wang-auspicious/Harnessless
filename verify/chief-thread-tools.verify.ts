@@ -11,7 +11,7 @@ import {
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {parsePiJsonlOutput} from '../src/engines/local-cli-discovery.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   createChiefThreadHandlers,
   getChiefThread,

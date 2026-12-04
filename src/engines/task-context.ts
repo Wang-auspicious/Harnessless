@@ -1,7 +1,7 @@
 import {readdirSync} from 'node:fs';
 import {basename, extname, isAbsolute, join, relative} from 'node:path';
 import {extractIntentKeywords} from '../core/codebase-probe.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import {validFileScope} from './scoped-bot-edit.ts';
 

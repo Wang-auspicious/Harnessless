@@ -10,7 +10,7 @@ import {
 import {dirname, join, resolve} from 'node:path';
 import {sha256Canonical as hash} from '../core/canonical-json.ts';
 import {ForgeError} from '../shared/errors.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {validateBaseline} from './baseline.ts';
 import type {
   CreateDesignInput,

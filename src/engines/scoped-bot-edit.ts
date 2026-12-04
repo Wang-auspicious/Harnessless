@@ -1,4 +1,4 @@
-import {guardCandidatePatch} from './runtime-watchdog.ts';
+import {guardCandidatePatch} from '../main/daemon/runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
 import {
   lstatSync,

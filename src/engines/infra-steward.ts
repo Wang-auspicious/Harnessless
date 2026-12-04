@@ -6,7 +6,7 @@
  * - Governed `INFRA` repository self-evolution under dual-level QA review
  */
 
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
@@ -19,7 +19,7 @@ import type {
   SkillEntry,
 } from '../shared/types.ts';
 import type {ExecutionMode} from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {RequirementClosureEngine} from './requirement-closure.ts';
 
 export interface EnvironmentDoctorReport {
