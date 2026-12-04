@@ -586,6 +586,9 @@ export interface ModelInvocationResult {
   readonly thinking?: string;
   readonly toolTraces?: readonly CliToolTraceItem[];
   readonly error?: string;
+  readonly providerSessionId?: string;
+  readonly transcriptPath?: string;
+  readonly contextWindowTokens?: number;
 }
 
 export class ModelGatewayEngine {
@@ -1643,6 +1646,10 @@ export class ModelGatewayEngine {
     readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
     readonly modelOverride?: string;
+    readonly sessionFile?: string;
+    readonly resumeSessionId?: string;
+    readonly persistSession?: boolean;
+    readonly extraEnv?: Readonly<Record<string, string>>;
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
     const run = input.composerRun;
@@ -1764,6 +1771,10 @@ export class ModelGatewayEngine {
           })));
         }),
         enableTools: input.toolFree ? false : input.enableTools,
+        sessionFile: input.sessionFile,
+        resumeSessionId: input.resumeSessionId,
+        persistSession: input.persistSession,
+        extraEnv: input.extraEnv,
         thinkingLevel,
         timeoutMs: input.enableTools ? 900_000 : 120_000,
       });
@@ -1780,6 +1791,9 @@ export class ModelGatewayEngine {
         text: restorePrivacyMask(result.text, tokenMap),
         thinking: result.thinking,
         toolTraces: result.toolTraces,
+        providerSessionId: result.providerSessionId,
+        transcriptPath: result.transcriptPath,
+        contextWindowTokens: result.contextWindowTokens,
       };
     };
 
