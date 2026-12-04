@@ -333,14 +333,17 @@ export class BotGroupStore {
         const now = nowIso();
         nextMembers = wanted.map(botId => {
           const prev = existingByBot.get(botId);
-          return (
-            prev ?? {
-              botId,
-              sessionId: botGroupMemberSessionId(groupId, botId),
-              joinedAt: now,
-              stoppedThroughSequence: 0,
-            }
-          );
+          if (prev) return prev;
+          const baseSession = botGroupMemberSessionId(groupId, botId);
+          const sessionId = former.has(baseSession)
+            ? `${baseSession}-r${randomUUID().slice(0, 6)}`
+            : baseSession;
+          return {
+            botId,
+            sessionId,
+            joinedAt: now,
+            stoppedThroughSequence: 0,
+          };
         });
       }
 
@@ -558,6 +561,68 @@ export class BotGroupStore {
     this.db
       .prepare('UPDATE bot_groups SET record_json=?, updated_at=? WHERE id=?')
       .run(JSON.stringify(record), latest.createdAt, group.id);
+  }
+
+  cancelOperationsForBots(
+    groupId: string | null,
+    botIds: readonly string[],
+  ): {readonly stoppedOperationIds: readonly string[]} {
+    const cleanIds = Array.from(
+      new Set(botIds.map(id => id.trim()).filter(Boolean)),
+    );
+    if (cleanIds.length === 0) return {stoppedOperationIds: []};
+    return this.transaction(() => {
+      const now = nowIso();
+      const stoppedIds: string[] = [];
+      for (const botId of cleanIds) {
+        const rows = groupId
+          ? (this.db
+              .prepare(
+                `SELECT operation_id, message_id FROM bot_group_operations
+                 WHERE group_id=? AND bot_id=? AND status IN ('queued', 'running')`,
+              )
+              .all(groupId, botId) as Array<{
+              operation_id: string;
+              message_id: string;
+            }>)
+          : (this.db
+              .prepare(
+                `SELECT operation_id, message_id FROM bot_group_operations
+                 WHERE bot_id=? AND status IN ('queued', 'running')`,
+              )
+              .all(botId) as Array<{
+              operation_id: string;
+              message_id: string;
+            }>);
+        for (const row of rows) {
+          stoppedIds.push(row.operation_id);
+          this.db
+            .prepare(
+              'UPDATE bot_group_operations SET status=?, updated_at=? WHERE operation_id=?',
+            )
+            .run('stopped', now, row.operation_id);
+          this.db
+            .prepare('DELETE FROM bot_group_pending WHERE operation_id=?')
+            .run(row.operation_id);
+          this.patchTurnInMessage(row.message_id, row.operation_id, {
+            status: 'stopped',
+            completedAt: now,
+          });
+        }
+        if (groupId) {
+          this.db
+            .prepare(
+              'DELETE FROM bot_group_pending WHERE group_id=? AND bot_id=?',
+            )
+            .run(groupId, botId);
+        } else {
+          this.db
+            .prepare('DELETE FROM bot_group_pending WHERE bot_id=?')
+            .run(botId);
+        }
+      }
+      return {stoppedOperationIds: stoppedIds};
+    });
   }
 
   markOperationRunning(operationId: string): boolean {
