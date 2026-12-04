@@ -397,6 +397,7 @@ export interface EngineeringTaskRecord extends EngineeringTaskContext {
     | 'message'
     | 'plan'
     | 'thread'
+    | 'change_spec'
     | null;
   readonly linkedEntityId: string | null;
   readonly linkedEntityLabel: string;

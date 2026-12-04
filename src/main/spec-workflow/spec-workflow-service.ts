@@ -1,0 +1,1383 @@
+import {createHash, randomUUID} from 'node:crypto';
+import {existsSync, readFileSync, statSync} from 'node:fs';
+import {join, resolve} from 'node:path';
+import type {DatabaseSync} from 'node:sqlite';
+import {ForgeError} from '../../shared/errors.ts';
+import {
+  detectCrossVendorCoverage,
+  inferModelVendorFamily,
+  parseBotCritiqueReply,
+  slugifyWorkflowChangeId,
+  validateChangeId,
+  type CodebaseGroundingReport,
+  type RequirementSpecWorkflow,
+  type SpecCritiqueFinding,
+  type SpecFreezeIntegrity,
+  type SpecFreezeManifest,
+  type SpecFrozenFileDigest,
+  type SpecReviewParticipant,
+  type SpecReviewRound,
+  type SpecWorkflowStatus,
+} from '../../shared/spec-workflow.ts';
+import type {
+  EngineeringTaskRecord,
+  EngineeringTaskStatus,
+  VendorBrandId,
+} from '../../shared/workspace-suite-types.ts';
+import type {BotManifest} from '../../shared/bot-workspace.ts';
+import type {BotGroupRuntime} from '../bots/bot-group-runtime.ts';
+import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
+import {
+  parseTasksMarkdown,
+  type ParsedTaskMdItem,
+} from '../orchestration/spec-task-graph.ts';
+import {runParallelCodebaseGrounding} from './codebase-grounding.ts';
+import {
+  parseDocFrontmatter,
+  runConsistencyGate,
+  type ConsistencyGateReport,
+} from './doc-consistency-gate.ts';
+import {
+  initProjectBaselineDocs,
+  writeProjectDoc,
+} from './project-docs-workspace.ts';
+import type {
+  ReqOpenQuestion,
+  ReqRequirementSpec,
+} from './req-lead-orchestrator.ts';
+import {SpecWorkflowStore} from './spec-workflow-store.ts';
+
+const DEFAULT_REVIEW_BOT_PRIORITY = [
+  'independent-critic',
+  'architect-lead',
+  'qa-visual-verifier',
+  'pm-analyst',
+] as const;
+
+export interface StartSpecWorkflowInput {
+  readonly workspacePath: string;
+  readonly changeId?: string;
+  readonly rawRequest: string;
+  readonly modules?: readonly string[];
+  readonly requirements?: readonly ReqRequirementSpec[];
+  readonly runtimeEnvSetup?: string;
+  readonly nonGoals?: readonly string[];
+  readonly humanDecisionsNeeded?: readonly {
+    readonly topic: string;
+    readonly question: string;
+  }[];
+}
+
+export interface RunBotGroupReviewOptions {
+  readonly botIds?: readonly string[];
+  readonly extraGuidance?: string;
+}
+
+export interface SubmitWorkflowDecisionInput {
+  readonly answers?: Readonly<Record<string, string>>;
+  readonly resolveFindings?: Readonly<Record<string, string>>;
+  readonly confirmSpec?: boolean;
+  readonly runtimeEnvSetup?: string;
+  readonly nonGoals?: readonly string[];
+}
+
+export interface TaskProjectionAdapter {
+  listTasks(): readonly EngineeringTaskRecord[];
+  createTask(input: {
+    readonly sessionId?: string | null;
+    readonly title: string;
+    readonly description?: string;
+    readonly status?: EngineeringTaskStatus;
+    readonly priority?: 'urgent' | 'high' | 'medium' | 'low';
+    readonly assigneeName?: string;
+    readonly assigneeVendor?: VendorBrandId;
+    readonly linkedEntityType?: EngineeringTaskRecord['linkedEntityType'];
+    readonly linkedEntityId?: string | null;
+    readonly linkedEntityLabel?: string;
+    readonly repoLabel?: string;
+    readonly dueLabel?: string;
+  }): EngineeringTaskRecord;
+}
+
+export interface SpecWorkflowServiceOptions {
+  readonly db: DatabaseSync;
+  readonly botWorkspaces: BotWorkspaceStore;
+  readonly botGroups: BotGroupRuntime;
+  readonly publish?: (event: Record<string, unknown>) => void;
+}
+
+export interface DispatchReadinessResult {
+  readonly ready: boolean;
+  readonly reason: string;
+  readonly workflowId: string | null;
+  readonly integrity: SpecFreezeIntegrity | null;
+  readonly consistencyReport: ConsistencyGateReport | null;
+}
+
+function sha256Utf8(text: string): string {
+  return createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function normalizeOwnerVendor(owner: string): VendorBrandId {
+  const lower = owner.toLowerCase();
+  if (lower.includes('claude')) return 'claude-code';
+  if (lower.includes('gemini')) return 'gemini';
+  if (lower.includes('codex') || lower.includes('gpt')) return 'codex';
+  return 'pi';
+}
+
+function computeNextStatus(
+  workflow: RequirementSpecWorkflow,
+): SpecWorkflowStatus {
+  if (workflow.integrity?.status === 'drifted') return 'drifted';
+  if (workflow.handedOffTaskIds.length > 0 && workflow.freezeManifest) {
+    return 'handed_off';
+  }
+  if (workflow.freezeManifest) return 'frozen';
+
+  const hasOpenHuman = workflow.openQuestions.some(
+    q => q.status === 'open' && q.requiresHuman,
+  );
+  if (hasOpenHuman) return 'awaiting_human';
+
+  const hasOpenBlocking = workflow.critiqueFindings.some(
+    f => f.severity === 'blocking' && f.status === 'open',
+  );
+  if (hasOpenBlocking) return 'changes_requested';
+
+  const hasReviewRound = workflow.reviewRounds.length > 0;
+  const consistencyOk = workflow.consistencyReport?.ok === true;
+  if (hasReviewRound && workflow.humanConfirmed && consistencyOk) {
+    return 'ready_to_freeze';
+  }
+  if (!workflow.humanConfirmed) return 'awaiting_human';
+  return 'drafting';
+}
+
+function ensureTargetWorkspaceExists(workspacePath: string): string {
+  const root = resolve(workspacePath);
+  if (!existsSync(root) || !statSync(root).isDirectory()) {
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      `Target workspace directory does not exist: ${root}`,
+      400,
+    );
+  }
+  return root;
+}
+
+export class SpecWorkflowService {
+  readonly store: SpecWorkflowStore;
+  private readonly botWorkspaces: BotWorkspaceStore;
+  private readonly botGroups: BotGroupRuntime;
+  private readonly publish?: (event: Record<string, unknown>) => void;
+
+  constructor(options: SpecWorkflowServiceOptions) {
+    this.store = new SpecWorkflowStore(options.db);
+    this.botWorkspaces = options.botWorkspaces;
+    this.botGroups = options.botGroups;
+    this.publish = options.publish;
+  }
+
+  private emit(type: string, payload: Record<string, unknown>): void {
+    this.publish?.({type, ...payload});
+  }
+
+  async groundWorkspace(
+    workspacePath: string,
+  ): Promise<CodebaseGroundingReport> {
+    const root = ensureTargetWorkspaceExists(workspacePath);
+    return runParallelCodebaseGrounding(root);
+  }
+
+  listWorkflows(workspacePath?: string): RequirementSpecWorkflow[] {
+    const normalizedWs = workspacePath?.trim()
+      ? resolve(workspacePath.trim())
+      : undefined;
+    return this.store
+      .list(normalizedWs)
+      .map(wf => (wf.freezeManifest ? this.refreshIntegrity(wf) : wf));
+  }
+
+  getWorkflow(id: string): RequirementSpecWorkflow {
+    const wf = this.store.get(id);
+    if (!wf) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        `RequirementSpecWorkflow not found: ${id}`,
+        404,
+      );
+    }
+    return wf.freezeManifest ? this.refreshIntegrity(wf) : wf;
+  }
+
+  async startWorkflow(
+    input: StartSpecWorkflowInput,
+  ): Promise<RequirementSpecWorkflow> {
+    const root = ensureTargetWorkspaceExists(input.workspacePath);
+    const rawRequest = input.rawRequest.trim();
+    if (!rawRequest) {
+      throw new ForgeError('VALIDATION_ERROR', 'rawRequest is required', 400);
+    }
+
+    const changeId = input.changeId?.trim()
+      ? validateChangeId(input.changeId)
+      : validateChangeId(slugifyWorkflowChangeId(rawRequest));
+
+    const grounding = await runParallelCodebaseGrounding(root);
+    const now = new Date().toISOString();
+    const id = `reqwf-${Date.now()}-${randomUUID().slice(0, 6)}`;
+    const modules = (input.modules ?? []).map(m => m.trim()).filter(Boolean);
+
+    const requirements: ReqRequirementSpec[] =
+      input.requirements && input.requirements.length > 0
+        ? [...input.requirements]
+        : [
+            {
+              reqId: 'REQ-01',
+              title: rawRequest.slice(0, 64),
+              deltaKind: 'ADDED',
+              detail: rawRequest,
+              owner: 'codex',
+              verificationCheck:
+                'Run target project runtime/test verification command and capture exit code 0 with real state output.',
+              moduleName: modules[0],
+            },
+          ];
+
+    const nonGoals =
+      input.nonGoals && input.nonGoals.length > 0
+        ? [...input.nonGoals]
+        : [
+            'No unrequested refactors outside scoped files',
+            'No static code-review-only sign-off',
+          ];
+
+    const runtimeEnvSetup =
+      input.runtimeEnvSetup?.trim() || this.inferRuntimeEnvSetup(grounding);
+
+    const openQuestions: ReqOpenQuestion[] = (
+      input.humanDecisionsNeeded ?? []
+    ).map((hd, idx) => ({
+      id: `OQ-H${idx + 1}`,
+      topic: hd.topic,
+      question: hd.question,
+      targetRole: 'human',
+      requiresHuman: true,
+      status: 'open',
+      resolution: null,
+      raisedBy: 'req_lead',
+    }));
+
+    let workflow: RequirementSpecWorkflow = {
+      id,
+      changeId,
+      workspacePath: root,
+      projectName: grounding.projectName,
+      rawRequest,
+      modules,
+      status: 'drafting',
+      grounding,
+      requirements,
+      runtimeEnvSetup,
+      nonGoals,
+      openQuestions,
+      humanConfirmed: openQuestions.length === 0,
+      reviewGroupId: null,
+      reviewRounds: [],
+      critiqueFindings: [],
+      generatedFiles: [],
+      consistencyReport: null,
+      freezeManifest: null,
+      integrity: null,
+      handedOffTaskIds: [],
+      handedOffAt: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const materialized = this.materializeChangePackage(workflow, 'draft');
+    workflow = {
+      ...workflow,
+      generatedFiles: materialized.generatedFiles,
+      consistencyReport: materialized.report,
+      updatedAt: new Date().toISOString(),
+    };
+    workflow = {
+      ...workflow,
+      status: computeNextStatus(workflow),
+    };
+
+    this.store.save(workflow);
+    this.emit('v4.spec_workflow.updated', {workflow});
+    return workflow;
+  }
+
+  async runBotGroupReview(
+    workflowId: string,
+    options: RunBotGroupReviewOptions = {},
+  ): Promise<RequirementSpecWorkflow> {
+    const existing = this.getWorkflow(workflowId);
+    const participants = this.selectReviewParticipants(options.botIds);
+    if (participants.length === 0) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'No enabled reviewer bots available for BotGroup review.',
+        400,
+      );
+    }
+
+    const memberIds = participants.map(p => p.botId);
+    let groupId = existing.reviewGroupId;
+    if (groupId) {
+      try {
+        const currentGroup = this.botGroups.getGroup(groupId);
+        const existingIds = new Set(currentGroup.members.map(m => m.botId));
+        const merged = [...new Set([...existingIds, ...memberIds])];
+        if (merged.length !== existingIds.size) {
+          this.botGroups.updateGroup(groupId, {memberBotIds: merged});
+        }
+      } catch {
+        groupId = null;
+      }
+    }
+
+    if (!groupId) {
+      const created = this.botGroups.createGroup({
+        name: `Spec 评审 · ${existing.changeId}`,
+        memberBotIds: memberIds,
+        replyMode: 'mentions_only',
+        projectPath: existing.workspacePath,
+      });
+      groupId = created.id;
+    }
+
+    const nextRound = existing.reviewRounds.length + 1;
+    // Keep Round 1 in the primary room thread ('') so users clicking into BotGroupRoomView
+    // see the full cross-vendor critique immediately; each review prompt is self-contained.
+    const reviewThreadId = '';
+    const startedAt = new Date().toISOString();
+
+    const reviewingWf: RequirementSpecWorkflow = {
+      ...existing,
+      status: 'reviewing',
+      reviewGroupId: groupId,
+      updatedAt: startedAt,
+    };
+    this.store.save(reviewingWf);
+    this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
+
+    const prompt = this.buildReviewPrompt(
+      reviewingWf,
+      participants,
+      nextRound,
+      options.extraGuidance,
+    );
+
+    const sent = await this.botGroups.sendMessage({
+      groupId,
+      threadId: reviewThreadId,
+      text: prompt,
+      authorName: 'Spec Workflow Gate',
+      clientMessageId: `spec-review-${existing.id}-r${nextRound}-${Date.now()}`,
+    });
+
+    await this.botGroups.waitForIdle();
+
+    const messages = this.botGroups.listMessages(groupId, reviewThreadId, {
+      limit: 50,
+    });
+    const reviewMsg =
+      messages.find(m => m.id === sent.message.id) ?? messages.at(-1);
+
+    let seq = 1;
+    const nextIndex = () => seq++;
+    const completedAt = new Date().toISOString();
+    const roundFindings: SpecCritiqueFinding[] = [];
+    const replies: SpecReviewRound['replies'][number][] = [];
+
+    for (const turn of reviewMsg?.turns ?? []) {
+      const replyText = (turn.reply ?? '').trim();
+      const replyStatus: 'completed' | 'failed' | 'quiet' =
+        turn.status === 'failed'
+          ? 'failed'
+          : turn.quiet
+            ? 'quiet'
+            : 'completed';
+      replies.push({
+        botId: turn.botId,
+        botName: turn.botName,
+        modelLabel: turn.modelLabel,
+        status: replyStatus,
+        excerpt: replyText.slice(0, 280),
+      });
+
+      if (replyStatus === 'completed' && replyText) {
+        roundFindings.push(
+          ...parseBotCritiqueReply({
+            round: nextRound,
+            authorBotId: turn.botId,
+            authorBotName: turn.botName,
+            modelLabel: turn.modelLabel,
+            replyText,
+            nextIndex,
+            timestamp: completedAt,
+          }),
+        );
+      }
+    }
+
+    const blockingCount = roundFindings.filter(
+      f => f.severity === 'blocking',
+    ).length;
+    const advisoryCount = roundFindings.filter(
+      f => f.severity === 'advisory',
+    ).length;
+    const anyFailed = replies.some(r => r.status === 'failed');
+    const outcome: SpecReviewRound['outcome'] =
+      blockingCount > 0
+        ? 'changes_requested'
+        : anyFailed && replies.every(r => r.status === 'failed')
+          ? 'partial'
+          : 'approved';
+
+    const roundRecord: SpecReviewRound = {
+      round: nextRound,
+      groupId,
+      threadId: reviewThreadId,
+      startedAt,
+      completedAt,
+      participants,
+      crossVendor: detectCrossVendorCoverage(participants),
+      outcome,
+      blockingCount,
+      advisoryCount,
+      replies,
+    };
+
+    // Any new review round invalidates previous freeze snapshot if already frozen.
+    let updated: RequirementSpecWorkflow = {
+      ...reviewingWf,
+      reviewGroupId: groupId,
+      reviewRounds: [...existing.reviewRounds, roundRecord],
+      critiqueFindings: [...existing.critiqueFindings, ...roundFindings],
+      freezeManifest: null,
+      integrity: null,
+      updatedAt: completedAt,
+    };
+
+    const materialized = this.materializeChangePackage(updated, 'draft');
+    updated = {
+      ...updated,
+      generatedFiles: materialized.generatedFiles,
+      consistencyReport: materialized.report,
+      updatedAt: new Date().toISOString(),
+    };
+    updated = {
+      ...updated,
+      status: computeNextStatus(updated),
+    };
+
+    this.store.save(updated);
+    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    return updated;
+  }
+
+  submitDecision(
+    workflowId: string,
+    input: SubmitWorkflowDecisionInput,
+  ): RequirementSpecWorkflow {
+    const existing = this.getWorkflow(workflowId);
+    const answers = input.answers ?? {};
+    const resolveFindings = input.resolveFindings ?? {};
+
+    const nextQuestions = existing.openQuestions.map(q => {
+      const ans = answers[q.id]?.trim();
+      if (q.status === 'open' && ans) {
+        return {...q, status: 'resolved' as const, resolution: ans};
+      }
+      return q;
+    });
+
+    const nextFindings = existing.critiqueFindings.map(f => {
+      const res = resolveFindings[f.id]?.trim();
+      if (f.status === 'open' && res) {
+        return {...f, status: 'resolved' as const, resolution: res};
+      }
+      return f;
+    });
+
+    let updated: RequirementSpecWorkflow = {
+      ...existing,
+      openQuestions: nextQuestions,
+      critiqueFindings: nextFindings,
+      humanConfirmed:
+        input.confirmSpec === undefined
+          ? existing.humanConfirmed
+          : input.confirmSpec,
+      runtimeEnvSetup:
+        input.runtimeEnvSetup?.trim() || existing.runtimeEnvSetup,
+      nonGoals:
+        input.nonGoals && input.nonGoals.length > 0
+          ? [...input.nonGoals]
+          : existing.nonGoals,
+      freezeManifest: null,
+      integrity: null,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const materialized = this.materializeChangePackage(updated, 'draft');
+    updated = {
+      ...updated,
+      generatedFiles: materialized.generatedFiles,
+      consistencyReport: materialized.report,
+    };
+    updated = {
+      ...updated,
+      status: computeNextStatus(updated),
+    };
+
+    this.store.save(updated);
+    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    return updated;
+  }
+
+  freezeWorkflow(workflowId: string): RequirementSpecWorkflow {
+    const existing = this.getWorkflow(workflowId);
+
+    const openHuman = existing.openQuestions.filter(
+      q => q.status === 'open' && q.requiresHuman,
+    );
+    if (openHuman.length > 0) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Cannot freeze: unresolved human question(s): ${openHuman.map(q => q.id).join(', ')}`,
+        409,
+      );
+    }
+
+    if (!existing.humanConfirmed) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Cannot freeze: human sign-off (confirmSpec=true) is required.',
+        409,
+      );
+    }
+
+    if (existing.reviewRounds.length === 0) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Cannot freeze: at least one zero-history BotGroup review round is required.',
+        409,
+      );
+    }
+
+    const openBlocking = existing.critiqueFindings.filter(
+      f => f.severity === 'blocking' && f.status === 'open',
+    );
+    if (openBlocking.length > 0) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Cannot freeze: unresolved blocking critique finding(s): ${openBlocking.map(f => f.id).join(', ')}`,
+        409,
+      );
+    }
+
+    const frozenAt = new Date().toISOString();
+    const changeRelDir = `docs/changes/${existing.changeId}`;
+    const changeAbsDir = join(existing.workspacePath, changeRelDir);
+
+    // First write core frozen docs (excluding evidence.md SHA list) and run ConsistencyGate.
+    const firstPass = this.materializeChangePackage(existing, 'frozen', {
+      frozenAt,
+    });
+    if (!firstPass.report.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Cannot freeze: ${firstPass.report.summary}`,
+        409,
+      );
+    }
+
+    const coreFiles = firstPass.generatedFiles.filter(
+      f => !f.endsWith('/evidence.md'),
+    );
+    const coreDigests = this.computeDigests(existing.workspacePath, coreFiles);
+
+    const manifest: SpecFreezeManifest = {
+      frozenAt,
+      changeDir: changeRelDir,
+      reviewRound: existing.reviewRounds.length,
+      consistencySummary: firstPass.report.summary,
+      files: coreDigests,
+    };
+
+    // Write final evidence.md containing the frozen core SHA-256 digests, then include evidence.md in manifest.
+    const evidenceRel = `${changeRelDir}/evidence.md`;
+    const evidenceMd = this.renderEvidenceMarkdown(
+      {
+        ...existing,
+        consistencyReport: firstPass.report,
+        freezeManifest: manifest,
+      },
+      'frozen',
+      frozenAt,
+    );
+    writeProjectDoc(existing.workspacePath, evidenceRel, evidenceMd);
+
+    const finalFiles = [...coreFiles, evidenceRel];
+    const allDigests = this.computeDigests(existing.workspacePath, finalFiles);
+    const finalReport = runConsistencyGate(changeAbsDir);
+    if (!finalReport.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Cannot freeze after writing evidence.md: ${finalReport.summary}`,
+        409,
+      );
+    }
+
+    const finalManifest: SpecFreezeManifest = {
+      ...manifest,
+      consistencySummary: finalReport.summary,
+      files: allDigests,
+    };
+
+    const integrity: SpecFreezeIntegrity = {
+      ok: true,
+      status: 'intact',
+      checkedAt: frozenAt,
+      missingFiles: [],
+      modifiedFiles: [],
+      consistencyOk: true,
+      summary: `Frozen intact (${allDigests.length} files verified)`,
+    };
+
+    const frozenWf: RequirementSpecWorkflow = {
+      ...existing,
+      status: existing.handedOffTaskIds.length > 0 ? 'handed_off' : 'frozen',
+      generatedFiles: finalFiles,
+      consistencyReport: finalReport,
+      freezeManifest: finalManifest,
+      integrity,
+      updatedAt: frozenAt,
+    };
+
+    this.store.save(frozenWf);
+    this.emit('v4.spec_workflow.updated', {workflow: frozenWf});
+    return frozenWf;
+  }
+
+  verifyFreezeIntegrity(workflowId: string): SpecFreezeIntegrity {
+    const wf = this.store.get(workflowId);
+    if (!wf) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        `RequirementSpecWorkflow not found: ${workflowId}`,
+        404,
+      );
+    }
+    const refreshed = this.refreshIntegrity(wf);
+    return (
+      refreshed.integrity ?? {
+        ok: false,
+        status: 'not_frozen',
+        checkedAt: new Date().toISOString(),
+        missingFiles: [],
+        modifiedFiles: [],
+        consistencyOk: refreshed.consistencyReport?.ok === true,
+        summary: 'Workflow has not been frozen yet.',
+      }
+    );
+  }
+
+  checkDispatchReadiness(
+    workspacePath: string,
+    changeId: string,
+  ): DispatchReadinessResult {
+    const root = resolve(workspacePath);
+    const safeChangeId = validateChangeId(changeId);
+    const wf = this.store.findByChangeId(root, safeChangeId);
+    const changeDir = join(root, 'docs', 'changes', safeChangeId);
+
+    if (!wf) {
+      return {
+        ready: false,
+        reason: `No registered RequirementSpecWorkflow found for ${safeChangeId} in ${root}.`,
+        workflowId: null,
+        integrity: null,
+        consistencyReport: existsSync(changeDir)
+          ? runConsistencyGate(changeDir)
+          : null,
+      };
+    }
+
+    const refreshed = this.refreshIntegrity(wf);
+    if (!refreshed.freezeManifest || !refreshed.integrity) {
+      return {
+        ready: false,
+        reason: `Change ${safeChangeId} is not frozen (status=${refreshed.status}).`,
+        workflowId: refreshed.id,
+        integrity: refreshed.integrity,
+        consistencyReport: refreshed.consistencyReport,
+      };
+    }
+
+    if (!refreshed.integrity.ok) {
+      return {
+        ready: false,
+        reason: `Change ${safeChangeId} drifted after freeze: ${refreshed.integrity.summary}`,
+        workflowId: refreshed.id,
+        integrity: refreshed.integrity,
+        consistencyReport: refreshed.consistencyReport,
+      };
+    }
+
+    return {
+      ready: true,
+      reason: `Change ${safeChangeId} is frozen and intact (${refreshed.freezeManifest.files.length} files verified).`,
+      workflowId: refreshed.id,
+      integrity: refreshed.integrity,
+      consistencyReport: refreshed.consistencyReport,
+    };
+  }
+
+  handoffToTasks(
+    workflowId: string,
+    adapter: TaskProjectionAdapter,
+    options?: {readonly sessionId?: string | null},
+  ): {
+    readonly workflow: RequirementSpecWorkflow;
+    readonly tasks: readonly EngineeringTaskRecord[];
+    readonly createdCount: number;
+    readonly reusedCount: number;
+  } {
+    const wf = this.getWorkflow(workflowId);
+    if (!wf.freezeManifest) {
+      throw new ForgeError(
+        'CONFLICT',
+        'Cannot hand off to tasks: freeze the spec change package first.',
+        409,
+      );
+    }
+    if (!wf.integrity?.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Cannot hand off to tasks: frozen package drifted (${wf.integrity?.summary ?? 'unknown'}). Re-review and re-freeze first.`,
+        409,
+      );
+    }
+
+    const tasksPath = join(
+      wf.workspacePath,
+      'docs',
+      'changes',
+      wf.changeId,
+      'tasks.md',
+    );
+    if (!existsSync(tasksPath)) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Missing frozen tasks.md at ${tasksPath}`,
+        409,
+      );
+    }
+
+    const rawTasks = readFileSync(tasksPath, 'utf8');
+    const {body} = parseDocFrontmatter(rawTasks);
+    const parsed = parseTasksMarkdown(body);
+    if (parsed.errors.length > 0) {
+      throw new ForgeError(
+        'CONFLICT',
+        `Invalid tasks.md: ${parsed.errors.join('; ')}`,
+        409,
+      );
+    }
+
+    const topTasks = parsed.tasks.filter(t => !t.parentId);
+    const childrenByParent = new Map<string, ParsedTaskMdItem[]>();
+    for (const task of parsed.tasks) {
+      if (!task.parentId) continue;
+      const list = childrenByParent.get(task.parentId) ?? [];
+      list.push(task);
+      childrenByParent.set(task.parentId, list);
+    }
+
+    const existingTasks = adapter
+      .listTasks()
+      .filter(
+        t =>
+          t.linkedEntityType === 'change_spec' &&
+          t.linkedEntityId === wf.changeId,
+      );
+
+    const projected: EngineeringTaskRecord[] = [];
+    let createdCount = 0;
+    let reusedCount = 0;
+
+    for (const top of topTasks) {
+      const prefix = `[${top.id}]`;
+      const matched = existingTasks.find(t => t.title.startsWith(prefix));
+      if (matched) {
+        projected.push(matched);
+        reusedCount += 1;
+        continue;
+      }
+
+      const subItems = childrenByParent.get(top.id) ?? [];
+      const subLines =
+        subItems.length > 0
+          ? [
+              '',
+              '## Sub-tasks',
+              ...subItems.map(
+                sub =>
+                  `- [${sub.checked ? 'x' : ' '}] ${sub.id} ${sub.title}${sub.owner ? ` (@${sub.owner})` : ''}`,
+              ),
+            ]
+          : [];
+      const description = [
+        `Spec Change: \`docs/changes/${wf.changeId}/spec.md\``,
+        `Requirement: ${top.reqIds.join(', ') || 'REQ-01'} | Dependencies: ${top.deps.join(', ') || 'none'}`,
+        `Verification Plan: \`docs/changes/${wf.changeId}/test.md\``,
+        ...subLines,
+      ].join('\n');
+
+      const created = adapter.createTask({
+        sessionId: options?.sessionId ?? null,
+        title: `${prefix} ${top.title}`,
+        description,
+        status: top.checked ? 'done' : 'open',
+        priority: 'high',
+        assigneeName: top.owner || 'core-builder',
+        assigneeVendor: normalizeOwnerVendor(top.owner || ''),
+        linkedEntityType: 'change_spec',
+        linkedEntityId: wf.changeId,
+        linkedEntityLabel: `${wf.projectName} · ${wf.changeId}`,
+        repoLabel: wf.projectName,
+        dueLabel: 'Frozen Spec',
+      });
+      projected.push(created);
+      createdCount += 1;
+    }
+
+    const now = new Date().toISOString();
+    const updated: RequirementSpecWorkflow = {
+      ...wf,
+      status: 'handed_off',
+      handedOffTaskIds: projected.map(t => t.id),
+      handedOffAt: wf.handedOffAt ?? now,
+      updatedAt: now,
+    };
+
+    this.store.save(updated);
+    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    return {workflow: updated, tasks: projected, createdCount, reusedCount};
+  }
+
+  private refreshIntegrity(
+    wf: RequirementSpecWorkflow,
+  ): RequirementSpecWorkflow {
+    if (!wf.freezeManifest) return wf;
+    const checkedAt = new Date().toISOString();
+    const missingFiles: string[] = [];
+    const modifiedFiles: string[] = [];
+
+    for (const digest of wf.freezeManifest.files) {
+      const absPath = join(wf.workspacePath, digest.relPath);
+      if (!existsSync(absPath)) {
+        missingFiles.push(digest.relPath);
+        continue;
+      }
+      const raw = readFileSync(absPath, 'utf8');
+      if (sha256Utf8(raw) !== digest.sha256) {
+        modifiedFiles.push(digest.relPath);
+      }
+    }
+
+    const changeAbsDir = join(wf.workspacePath, wf.freezeManifest.changeDir);
+    const report = existsSync(changeAbsDir)
+      ? runConsistencyGate(changeAbsDir)
+      : null;
+    const consistencyOk = report?.ok === true;
+    const ok =
+      missingFiles.length === 0 && modifiedFiles.length === 0 && consistencyOk;
+
+    const summary = ok
+      ? `Frozen intact (${wf.freezeManifest.files.length} files verified)`
+      : [
+          missingFiles.length > 0 ? `missing: ${missingFiles.join(', ')}` : '',
+          modifiedFiles.length > 0
+            ? `modified: ${modifiedFiles.join(', ')}`
+            : '',
+          !consistencyOk
+            ? `consistency: ${report?.summary ?? 'missing change dir'}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' | ');
+
+    const integrity: SpecFreezeIntegrity = {
+      ok,
+      status: ok ? 'intact' : 'drifted',
+      checkedAt,
+      missingFiles,
+      modifiedFiles,
+      consistencyOk,
+      summary,
+    };
+
+    const nextStatus: SpecWorkflowStatus = ok
+      ? wf.handedOffTaskIds.length > 0
+        ? 'handed_off'
+        : 'frozen'
+      : 'drifted';
+
+    if (
+      wf.status === nextStatus &&
+      wf.integrity?.ok === integrity.ok &&
+      wf.integrity?.summary === integrity.summary
+    ) {
+      return {
+        ...wf,
+        integrity,
+        consistencyReport: report ?? wf.consistencyReport,
+      };
+    }
+
+    const updated: RequirementSpecWorkflow = {
+      ...wf,
+      status: nextStatus,
+      integrity,
+      consistencyReport: report ?? wf.consistencyReport,
+      updatedAt: checkedAt,
+    };
+    this.store.save(updated);
+    return updated;
+  }
+
+  private selectReviewParticipants(
+    requestedBotIds?: readonly string[],
+  ): SpecReviewParticipant[] {
+    const enabledBots = this.botWorkspaces
+      .list()
+      .filter(b => b.status !== 'paused');
+    const byId = new Map<string, BotManifest>(enabledBots.map(b => [b.id, b]));
+
+    const selected: BotManifest[] = [];
+    if (requestedBotIds && requestedBotIds.length > 0) {
+      for (const id of requestedBotIds) {
+        const bot = byId.get(id.trim());
+        if (bot && !selected.some(s => s.id === bot.id)) selected.push(bot);
+      }
+    } else {
+      for (const id of DEFAULT_REVIEW_BOT_PRIORITY) {
+        const bot = byId.get(id);
+        if (bot) selected.push(bot);
+      }
+      if (selected.length === 0) {
+        selected.push(...enabledBots.slice(0, 3));
+      }
+    }
+
+    return selected.map(bot => {
+      const modelLabel = bot.model || bot.primaryCli || 'bot';
+      return {
+        botId: bot.id,
+        botName: bot.name,
+        role: bot.kind || bot.id,
+        modelLabel,
+        vendorFamily: inferModelVendorFamily(modelLabel),
+      };
+    });
+  }
+
+  private buildReviewPrompt(
+    workflow: RequirementSpecWorkflow,
+    participants: readonly SpecReviewParticipant[],
+    round: number,
+    extraGuidance?: string,
+  ): string {
+    const mentions = participants.map(p => `@${p.botName}`).join(' ');
+    const evidenceLines = workflow.grounding.evidenceItems
+      .map(e => `- [${e.id}] (${e.category}) \`${e.path}\`: ${e.summary}`)
+      .join('\n');
+    const riskLines =
+      workflow.grounding.risks.length > 0
+        ? workflow.grounding.risks.map(r => `- ${r}`).join('\n')
+        : '- None flagged by grounding probes.';
+    const reqLines = workflow.requirements
+      .map(
+        r =>
+          `- [${r.deltaKind}] ${r.reqId} ${r.title}: ${r.detail} (verify: ${r.verificationCheck})`,
+      )
+      .join('\n');
+    const resolvedPrev = workflow.critiqueFindings
+      .filter(f => f.status === 'resolved')
+      .map(f => `- ${f.id} (${f.targetDoc}): ${f.resolution}`)
+      .join('\n');
+
+    return [
+      `${mentions}`,
+      `[Zero-History Spec Review · Round ${round}]`,
+      `Target Project: ${workflow.projectName} (${workflow.workspacePath})`,
+      `Change Package: docs/changes/${workflow.changeId}/`,
+      `Raw Request: ${workflow.rawRequest}`,
+      `Non-Goals: ${workflow.nonGoals.join('; ')}`,
+      '',
+      '## Parallel Grounding Evidence',
+      evidenceLines,
+      '',
+      '## Grounding Risks',
+      riskLines,
+      '',
+      '## Draft Requirements & Verification',
+      reqLines,
+      `Runtime Verification Setup: ${workflow.runtimeEnvSetup}`,
+      resolvedPrev ? `\n## Previously Resolved Findings\n${resolvedPrev}` : '',
+      extraGuidance?.trim()
+        ? `\n## Additional Focus\n${extraGuidance.trim()}`
+        : '',
+      '',
+      '## Critique Protocol (Strict)',
+      'You are reviewing with zero prior chat history. Cite concrete workspace files or spec docs.',
+      '- Blocking defect: `[BLOCKING] [spec.md] <defect + concrete fix>`',
+      '- Non-blocking suggestion: `[ADVISORY] [test.md] <suggestion>`',
+      '- No blocking defects: reply `APPROVE` (or `NO_REPLY` if another reviewer already covered your domain).',
+    ]
+      .filter(line => line !== '')
+      .join('\n');
+  }
+
+  private inferRuntimeEnvSetup(grounding: CodebaseGroundingReport): string {
+    const scripts = grounding.probes.stackAndScripts.scripts;
+    if (scripts.test) {
+      return `Run isolated workspace verification command:\n\n\`\`\`bash\nnpm run test\n\`\`\`\n\nVerify \`${scripts.test}\` completes with exit 0.`;
+    }
+    if (scripts.build) {
+      return 'Run isolated workspace build and E2E verification command:\n\n```bash\nnpm run build\n```\n\nVerify live black-box behavior completes with exit 0.';
+    }
+    return 'Launch isolated local runtime/sandbox for target workspace and execute end-to-end black-box verification command (exit 0).';
+  }
+
+  private computeDigests(
+    workspacePath: string,
+    relFiles: readonly string[],
+  ): SpecFrozenFileDigest[] {
+    return relFiles.map(relPath => {
+      const raw = readFileSync(join(workspacePath, relPath), 'utf8');
+      return {
+        relPath,
+        sha256: sha256Utf8(raw),
+        bytes: Buffer.byteLength(raw, 'utf8'),
+      };
+    });
+  }
+
+  private materializeChangePackage(
+    workflow: RequirementSpecWorkflow,
+    docStatus: 'draft' | 'approved' | 'frozen',
+    options?: {readonly frozenAt?: string},
+  ): {
+    readonly generatedFiles: readonly string[];
+    readonly report: ConsistencyGateReport;
+  } {
+    initProjectBaselineDocs(workflow.workspacePath, 'docs');
+
+    const now = options?.frozenAt ?? new Date().toISOString();
+    const baseDir = `docs/changes/${workflow.changeId}`;
+    const generated: string[] = [];
+    const reqs = workflow.requirements;
+
+    // 1. proposal.md
+    const groundingSummary = workflow.grounding.evidenceItems
+      .map(e => `${e.id}: ${e.summary}`)
+      .join(' ; ');
+    const proposalMd = `---
+id: ${workflow.changeId}-proposal
+project: ${workflow.projectName}
+type: proposal
+status: ${docStatus}
+version: 1.0.0
+updated_at: ${now}
+---
+
+# Proposal: ${workflow.rawRequest}
+
+| Dimension | Definition |
+| --- | --- |
+| Goal | ${workflow.rawRequest} |
+| Non-Goals | ${workflow.nonGoals.join(' / ')} |
+| Stack | ${workflow.grounding.probes.stackAndScripts.ecosystem} |
+| Parallel Grounding | ${groundingSummary} |
+| Review Rounds | ${workflow.reviewRounds.length} zero-history BotGroup round(s) |
+`;
+    writeProjectDoc(
+      workflow.workspacePath,
+      `${baseDir}/proposal.md`,
+      proposalMd,
+    );
+    generated.push(`${baseDir}/proposal.md`);
+
+    // 2. prd.md
+    const prdRows = reqs
+      .map(r => `| ${r.reqId} | ${r.title} | ${r.detail} |`)
+      .join('\n');
+    const prdMd = `---
+id: ${workflow.changeId}-prd
+project: ${workflow.projectName}
+type: prd
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - proposal@1.0.0
+updated_at: ${now}
+---
+
+# PRD: ${workflow.rawRequest}
+
+| ID | Capability | Expected User Outcome |
+| --- | --- | --- |
+${prdRows}
+`;
+    writeProjectDoc(workflow.workspacePath, `${baseDir}/prd.md`, prdMd);
+    generated.push(`${baseDir}/prd.md`);
+
+    // 3. spec.md (+ modular specs/<module>.md when multiple modules exist)
+    const isModular = workflow.modules.length > 1;
+    if (isModular) {
+      const moduleIndexRows = workflow.modules
+        .map(m => `| ${m} | \`specs/${m}.md\` | \`tasks/${m}.tasks.md\` |`)
+        .join('\n');
+      const indexSpecMd = `---
+id: ${workflow.changeId}-spec-index
+project: ${workflow.projectName}
+type: spec
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - prd@1.0.0
+updated_at: ${now}
+---
+
+# Spec Index: ${workflow.rawRequest}
+
+| Module | Sub-Spec | Sub-Tasks |
+| --- | --- | --- |
+${moduleIndexRows}
+`;
+      writeProjectDoc(
+        workflow.workspacePath,
+        `${baseDir}/spec.md`,
+        indexSpecMd,
+      );
+      generated.push(`${baseDir}/spec.md`);
+
+      for (const mod of workflow.modules) {
+        const modReqs = reqs.filter(
+          r => (r.moduleName ?? workflow.modules[0]) === mod,
+        );
+        const deltaLines = (modReqs.length > 0 ? modReqs : reqs)
+          .map(
+            r => `- **[${r.deltaKind}] ${r.reqId}** ${r.title} (${r.detail})`,
+          )
+          .join('\n');
+        const subSpecMd = `---
+id: ${workflow.changeId}-spec-${mod}
+project: ${workflow.projectName}
+type: spec
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - prd@1.0.0
+updated_at: ${now}
+---
+
+# Delta Spec (${mod})
+
+${deltaLines}
+`;
+        writeProjectDoc(
+          workflow.workspacePath,
+          `${baseDir}/specs/${mod}.md`,
+          subSpecMd,
+        );
+        generated.push(`${baseDir}/specs/${mod}.md`);
+      }
+    } else {
+      const deltaLines = reqs
+        .map(r => `- **[${r.deltaKind}] ${r.reqId}** ${r.title}: ${r.detail}`)
+        .join('\n');
+      const specMd = `---
+id: ${workflow.changeId}-spec
+project: ${workflow.projectName}
+type: spec
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - prd@1.0.0
+updated_at: ${now}
+---
+
+# Delta Spec: ${workflow.rawRequest}
+
+${deltaLines}
+`;
+      writeProjectDoc(workflow.workspacePath, `${baseDir}/spec.md`, specMd);
+      generated.push(`${baseDir}/spec.md`);
+    }
+
+    // 4. tasks.md
+    const taskLines = reqs
+      .map((r, idx) => {
+        const tid = `T${idx + 1}`;
+        const prev = idx > 0 ? `T${idx}` : '-';
+        return [
+          `- [ ] **${tid}** ${r.title} <!-- id:${tid} parent:- deps:${prev} owner:${r.owner} cp:cp-${idx + 1} req:${r.reqId} -->`,
+          `  - [ ] **${tid}.1** 实现 ${r.reqId} 核心改动 <!-- id:${tid}.1 parent:${tid} deps:- owner:${r.owner} -->`,
+          `  - [ ] **${tid}.2** 运行 ${r.reqId} 真实环境验收 <!-- id:${tid}.2 parent:${tid} deps:${tid}.1 owner:qa-visual-verifier -->`,
+        ].join('\n');
+      })
+      .join('\n');
+
+    const tasksMd = `---
+id: ${workflow.changeId}-tasks
+project: ${workflow.projectName}
+type: tasks
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - spec@1.0.0
+updated_at: ${now}
+---
+
+<!-- stage: S1 | name: 工程实现与真实验收 | gate: consistency-and-e2e -->
+${taskLines}
+`;
+    writeProjectDoc(workflow.workspacePath, `${baseDir}/tasks.md`, tasksMd);
+    generated.push(`${baseDir}/tasks.md`);
+
+    // 5. test.md
+    const testRows = reqs
+      .map(
+        r =>
+          `| ${r.reqId} | ${r.verificationCheck} | Exit code 0 + real runtime receipt |`,
+      )
+      .join('\n');
+    const testMd = `---
+id: ${workflow.changeId}-test
+project: ${workflow.projectName}
+type: test
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - spec@1.0.0
+updated_at: ${now}
+---
+
+# Real-Environment Acceptance Plan
+
+## Runtime Environment Setup
+${workflow.runtimeEnvSetup}
+
+## End-to-End Black-Box Verification Matrix
+| Requirement | Executable Verification Check | Required Objective Evidence |
+| --- | --- | --- |
+${testRows}
+`;
+    writeProjectDoc(workflow.workspacePath, `${baseDir}/test.md`, testMd);
+    generated.push(`${baseDir}/test.md`);
+
+    // 6. evidence.md
+    const preReport = runConsistencyGate(join(workflow.workspacePath, baseDir));
+    const evidenceMd = this.renderEvidenceMarkdown(
+      {...workflow, consistencyReport: preReport},
+      docStatus,
+      now,
+    );
+    writeProjectDoc(
+      workflow.workspacePath,
+      `${baseDir}/evidence.md`,
+      evidenceMd,
+    );
+    generated.push(`${baseDir}/evidence.md`);
+
+    const report = runConsistencyGate(join(workflow.workspacePath, baseDir));
+    return {generatedFiles: generated, report};
+  }
+
+  private renderEvidenceMarkdown(
+    workflow: RequirementSpecWorkflow,
+    docStatus: 'draft' | 'approved' | 'frozen',
+    now: string,
+  ): string {
+    const evidenceRows = workflow.grounding.evidenceItems
+      .map(e => `| ${e.id} | ${e.category} | \`${e.path}\` | ${e.summary} |`)
+      .join('\n');
+    const reviewRows =
+      workflow.reviewRounds.length > 0
+        ? workflow.reviewRounds
+            .map(
+              r =>
+                `| R${r.round} | \`${r.groupId}\` | ${r.participants.map(p => `${p.botName} (${p.modelLabel})`).join(', ')} | ${r.crossVendor ? 'Yes' : 'Single-vendor'} | ${r.outcome} (${r.blockingCount} blocking, ${r.advisoryCount} advisory) |`,
+            )
+            .join('\n')
+        : '| — | — | Pending BotGroup review | — | Pending |';
+    const findingRows =
+      workflow.critiqueFindings.length > 0
+        ? workflow.critiqueFindings
+            .map(
+              f =>
+                `| ${f.id} | ${f.severity} | ${f.authorBotName} | ${f.targetDoc} | ${f.status} | ${f.summary}${f.resolution ? ` → ${f.resolution}` : ''} |`,
+            )
+            .join('\n')
+        : '| — | — | — | — | — | No critique findings recorded |';
+    const digestRows =
+      workflow.freezeManifest && workflow.freezeManifest.files.length > 0
+        ? workflow.freezeManifest.files
+            .map(
+              d =>
+                `| \`${d.relPath}\` | \`${d.sha256.slice(0, 16)}…\` | ${d.bytes} |`,
+            )
+            .join('\n')
+        : '| — | Not frozen yet | — |';
+
+    return `---
+id: ${workflow.changeId}-evidence
+project: ${workflow.projectName}
+type: evidence
+status: ${docStatus}
+version: 1.0.0
+depends_on:
+  - spec@1.0.0
+  - tasks@1.0.0
+  - test@1.0.0
+updated_at: ${now}
+---
+
+# Spec Verification & Freeze Evidence
+
+## Parallel Grounding Evidence
+| ID | Category | Path | Summary |
+| --- | --- | --- | --- |
+${evidenceRows}
+
+## Zero-History BotGroup Reviews
+| Round | Group | Reviewers | Cross-Vendor | Outcome |
+| --- | --- | --- | --- | --- |
+${reviewRows}
+
+## Critique Findings & Resolutions
+| ID | Severity | Reviewer | Doc | Status | Detail |
+| --- | --- | --- | --- | --- | --- |
+${findingRows}
+
+## Consistency & Freeze Digest
+- Consistency Gate: ${workflow.consistencyReport?.summary ?? 'Pending'}
+- Frozen At: ${workflow.freezeManifest?.frozenAt ?? 'Not frozen'}
+
+| File | SHA-256 (prefix) | Bytes |
+| --- | --- | --- |
+${digestRows}
+`;
+  }
+}

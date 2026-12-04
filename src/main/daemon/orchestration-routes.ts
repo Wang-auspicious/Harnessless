@@ -562,5 +562,145 @@ export async function handleOrchestrationRoute(
     return true;
   }
 
+  /* ---- Requirement-to-Spec Closed-Loop Workflows ---- */
+  if (req.method === 'POST' && path === '/api/v4/orchestration/req/ground') {
+    const body = asRecord(await helpers.readJsonBody(req), 'body');
+    const workspacePath = reqString(body, 'workspacePath', 512);
+    const grounding = await master.specWorkflows.groundWorkspace(workspacePath);
+    helpers.sendJson(res, 200, {grounding});
+    return true;
+  }
+
+  if (req.method === 'GET' && path === '/api/v4/orchestration/req/readiness') {
+    const workspacePath = url.searchParams.get('workspacePath')?.trim() || '';
+    const changeId = url.searchParams.get('changeId')?.trim() || '';
+    if (!workspacePath || !changeId) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'workspacePath and changeId are required',
+        400,
+      );
+    }
+    const readiness = master.specWorkflows.checkDispatchReadiness(
+      workspacePath,
+      changeId,
+    );
+    helpers.sendJson(res, 200, {readiness});
+    return true;
+  }
+
+  if (path === '/api/v4/orchestration/req/workflows') {
+    if (req.method === 'GET') {
+      const workspacePath =
+        url.searchParams.get('workspacePath')?.trim() || undefined;
+      const workflows = master.specWorkflows.listWorkflows(workspacePath);
+      helpers.sendJson(res, 200, {workflows});
+      return true;
+    }
+    if (req.method === 'POST') {
+      const body = asRecord(await helpers.readJsonBody(req), 'body');
+      const workflow = await master.specWorkflows.startWorkflow({
+        workspacePath: reqString(body, 'workspacePath', 512),
+        changeId: optStr(body, 'changeId', 120),
+        rawRequest: reqString(body, 'rawRequest', 8000),
+        modules: parseStringArray(body.modules),
+        requirements: Array.isArray(body.requirements)
+          ? (body.requirements as ReqRequirementSpec[])
+          : undefined,
+        runtimeEnvSetup: optStr(body, 'runtimeEnvSetup', 2000),
+        nonGoals: parseStringArray(body.nonGoals),
+        humanDecisionsNeeded: Array.isArray(body.humanDecisionsNeeded)
+          ? (body.humanDecisionsNeeded as Array<{
+              topic: string;
+              question: string;
+            }>)
+          : undefined,
+      });
+      helpers.sendJson(res, 200, {workflow});
+      return true;
+    }
+  }
+
+  const wfDetailMatch =
+    /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)$/.exec(path);
+  if (req.method === 'GET' && wfDetailMatch) {
+    const id = decodeURIComponent(wfDetailMatch[1]!);
+    const workflow = master.specWorkflows.getWorkflow(id);
+    helpers.sendJson(res, 200, {workflow});
+    return true;
+  }
+
+  const wfReviewMatch =
+    /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)\/review$/.exec(path);
+  if (req.method === 'POST' && wfReviewMatch) {
+    const id = decodeURIComponent(wfReviewMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req), 'body');
+    const botIds = parseStringArray(body.botIds);
+    const extraGuidance = optStr(body, 'extraGuidance', 4000);
+    const workflow = await master.specWorkflows.runBotGroupReview(id, {
+      botIds: botIds.length > 0 ? botIds : undefined,
+      extraGuidance,
+    });
+    helpers.sendJson(res, 200, {workflow});
+    return true;
+  }
+
+  const wfDecideMatch =
+    /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)\/decide$/.exec(path);
+  if (req.method === 'POST' && wfDecideMatch) {
+    const id = decodeURIComponent(wfDecideMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req), 'body');
+    const answers =
+      body.answers && typeof body.answers === 'object'
+        ? (body.answers as Record<string, string>)
+        : undefined;
+    const resolveFindings =
+      body.resolveFindings && typeof body.resolveFindings === 'object'
+        ? (body.resolveFindings as Record<string, string>)
+        : undefined;
+    const confirmSpec =
+      typeof body.confirmSpec === 'boolean' ? body.confirmSpec : undefined;
+    const workflow = master.specWorkflows.submitDecision(id, {
+      answers,
+      resolveFindings,
+      confirmSpec,
+      runtimeEnvSetup: optStr(body, 'runtimeEnvSetup', 2000),
+      nonGoals: parseStringArray(body.nonGoals),
+    });
+    helpers.sendJson(res, 200, {workflow});
+    return true;
+  }
+
+  const wfFreezeMatch =
+    /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)\/freeze$/.exec(path);
+  if (req.method === 'POST' && wfFreezeMatch) {
+    const id = decodeURIComponent(wfFreezeMatch[1]!);
+    const workflow = master.specWorkflows.freezeWorkflow(id);
+    helpers.sendJson(res, 200, {workflow});
+    return true;
+  }
+
+  const wfHandoffMatch =
+    /^\/api\/v4\/orchestration\/req\/workflows\/([^/]+)\/handoff$/.exec(path);
+  if (req.method === 'POST' && wfHandoffMatch) {
+    const id = decodeURIComponent(wfHandoffMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req), 'body');
+    const sessionId = optStr(body, 'sessionId', 120) ?? null;
+    const result = await master.withWorkspaceSuite(
+      sessionId,
+      async (suiteStore, suiteEngine) =>
+        master.specWorkflows.handoffToTasks(
+          id,
+          {
+            listTasks: () => suiteStore.suite.listTasks(),
+            createTask: input => suiteEngine.createTask(input),
+          },
+          {sessionId},
+        ),
+    );
+    helpers.sendJson(res, 200, result);
+    return true;
+  }
+
   return false;
 }

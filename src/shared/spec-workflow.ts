@@ -1,0 +1,275 @@
+import type {ConsistencyGateReport} from '../main/spec-workflow/doc-consistency-gate.ts';
+import type {
+  ReqOpenQuestion,
+  ReqRequirementSpec,
+} from '../main/spec-workflow/req-lead-orchestrator.ts';
+
+export type SpecWorkflowStatus =
+  | 'grounding'
+  | 'drafting'
+  | 'reviewing'
+  | 'awaiting_human'
+  | 'changes_requested'
+  | 'ready_to_freeze'
+  | 'frozen'
+  | 'drifted'
+  | 'handed_off';
+
+export interface GroundingEvidenceItem {
+  readonly id: string;
+  readonly category: 'structure' | 'stack' | 'docs' | 'tests' | 'vcs';
+  readonly path: string;
+  readonly summary: string;
+}
+
+export interface StructureProbeResult {
+  readonly topDirs: readonly string[];
+  readonly sourceRoots: readonly string[];
+  readonly configFiles: readonly string[];
+}
+
+export interface StackProbeResult {
+  readonly ecosystem: string;
+  readonly packageName: string | null;
+  readonly scripts: Readonly<Record<string, string>>;
+  readonly keyDependencies: readonly string[];
+}
+
+export interface DocsBaselineProbeResult {
+  readonly hasConstraints: boolean;
+  readonly hasContext: boolean;
+  readonly hasDecisions: boolean;
+  readonly hasHandoff: boolean;
+  readonly hasAgentsGuide: boolean;
+  readonly hasReadme: boolean;
+  readonly existingSpecs: readonly string[];
+  readonly existingChanges: readonly string[];
+}
+
+export interface TestsVcsProbeResult {
+  readonly testDirs: readonly string[];
+  readonly testFileCount: number;
+  readonly isGitRepo: boolean;
+  readonly branch: string | null;
+  readonly headSha: string | null;
+  readonly dirtyCount: number;
+}
+
+export interface CodebaseGroundingReport {
+  readonly workspacePath: string;
+  readonly projectName: string;
+  readonly collectedAt: string;
+  readonly durationMs: number;
+  readonly probes: {
+    readonly structure: StructureProbeResult;
+    readonly stackAndScripts: StackProbeResult;
+    readonly docsAndBaseline: DocsBaselineProbeResult;
+    readonly testsAndVcs: TestsVcsProbeResult;
+  };
+  readonly evidenceItems: readonly GroundingEvidenceItem[];
+  readonly risks: readonly string[];
+}
+
+export interface SpecCritiqueFinding {
+  readonly id: string;
+  readonly round: number;
+  readonly severity: 'blocking' | 'advisory';
+  readonly authorBotId: string;
+  readonly authorBotName: string;
+  readonly modelLabel: string;
+  readonly targetDoc: string;
+  readonly summary: string;
+  readonly citation: string | null;
+  readonly status: 'open' | 'resolved';
+  readonly resolution: string | null;
+  readonly createdAt: string;
+}
+
+export interface SpecReviewParticipant {
+  readonly botId: string;
+  readonly botName: string;
+  readonly role: string;
+  readonly modelLabel: string;
+  readonly vendorFamily: string;
+}
+
+export interface SpecReviewRound {
+  readonly round: number;
+  readonly groupId: string;
+  readonly threadId: string;
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly participants: readonly SpecReviewParticipant[];
+  readonly crossVendor: boolean;
+  readonly outcome: 'approved' | 'changes_requested' | 'partial';
+  readonly blockingCount: number;
+  readonly advisoryCount: number;
+  readonly replies: readonly {
+    readonly botId: string;
+    readonly botName: string;
+    readonly modelLabel: string;
+    readonly status: 'completed' | 'failed' | 'quiet';
+    readonly excerpt: string;
+  }[];
+}
+
+export interface SpecFrozenFileDigest {
+  readonly relPath: string;
+  readonly sha256: string;
+  readonly bytes: number;
+}
+
+export interface SpecFreezeManifest {
+  readonly frozenAt: string;
+  readonly changeDir: string;
+  readonly reviewRound: number;
+  readonly consistencySummary: string;
+  readonly files: readonly SpecFrozenFileDigest[];
+}
+
+export interface SpecFreezeIntegrity {
+  readonly ok: boolean;
+  readonly status: 'not_frozen' | 'intact' | 'drifted';
+  readonly checkedAt: string;
+  readonly missingFiles: readonly string[];
+  readonly modifiedFiles: readonly string[];
+  readonly consistencyOk: boolean;
+  readonly summary: string;
+}
+
+export interface RequirementSpecWorkflow {
+  readonly id: string;
+  readonly changeId: string;
+  readonly workspacePath: string;
+  readonly projectName: string;
+  readonly rawRequest: string;
+  readonly modules: readonly string[];
+  readonly status: SpecWorkflowStatus;
+  readonly grounding: CodebaseGroundingReport;
+  readonly requirements: readonly ReqRequirementSpec[];
+  readonly runtimeEnvSetup: string;
+  readonly nonGoals: readonly string[];
+  readonly openQuestions: readonly ReqOpenQuestion[];
+  readonly humanConfirmed: boolean;
+  readonly reviewGroupId: string | null;
+  readonly reviewRounds: readonly SpecReviewRound[];
+  readonly critiqueFindings: readonly SpecCritiqueFinding[];
+  readonly generatedFiles: readonly string[];
+  readonly consistencyReport: ConsistencyGateReport | null;
+  readonly freezeManifest: SpecFreezeManifest | null;
+  readonly integrity: SpecFreezeIntegrity | null;
+  readonly handedOffTaskIds: readonly string[];
+  readonly handedOffAt: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+const SAFE_CHANGE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,80}$/;
+
+export function validateChangeId(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    trimmed.includes('..') ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    !SAFE_CHANGE_ID_RE.test(trimmed)
+  ) {
+    throw new Error(
+      `Invalid changeId "${raw}". Must match ${SAFE_CHANGE_ID_RE.source} without path separators or "..".`,
+    );
+  }
+  return trimmed;
+}
+
+export function slugifyWorkflowChangeId(raw: string): string {
+  const date = new Date().toISOString().slice(0, 10);
+  const slug = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 28);
+  return `chg-${date}-${slug || 'spec'}`;
+}
+
+export function inferModelVendorFamily(modelLabel: string): string {
+  const lower = modelLabel.toLowerCase();
+  if (lower.includes('deepseek')) return 'deepseek';
+  if (lower.includes('glm') || lower.includes('zhipu')) return 'glm';
+  if (lower.includes('claude') || lower.includes('anthropic'))
+    return 'anthropic';
+  if (lower.includes('gemini') || lower.includes('google')) return 'google';
+  if (
+    lower.includes('gpt') ||
+    lower.includes('codex') ||
+    lower.includes('openai')
+  )
+    return 'openai';
+  if (lower.includes('qwen')) return 'qwen';
+  if (lower.includes('minimax')) return 'minimax';
+  return lower.split(/[/:\s]+/)[0] || 'unknown';
+}
+
+export function detectCrossVendorCoverage(
+  participants: readonly Pick<SpecReviewParticipant, 'vendorFamily'>[],
+): boolean {
+  const families = new Set(
+    participants
+      .map(p => p.vendorFamily.trim().toLowerCase())
+      .filter(f => f.length > 0 && f !== 'unknown'),
+  );
+  return families.size >= 2;
+}
+
+const FINDING_LINE_RE =
+  /^\s*(?:[-*]\s*)?\[(BLOCKING|ADVISORY)\](?:\s*\[([^\]]+)\])?\s*(.+)$/i;
+
+const CITATION_RE =
+  /`([^`\s]+(?:\.[a-z0-9]+(?::\d+(?:-\d+)?)?))`|\b((?:src|docs|tests|app|packages)\/[^\s,;)]+)/i;
+
+export function parseBotCritiqueReply(input: {
+  readonly round: number;
+  readonly authorBotId: string;
+  readonly authorBotName: string;
+  readonly modelLabel: string;
+  readonly replyText: string;
+  readonly nextIndex: () => number;
+  readonly timestamp: string;
+}): SpecCritiqueFinding[] {
+  const findings: SpecCritiqueFinding[] = [];
+  const lines = input.replyText.split(/\r?\n/);
+
+  for (const line of lines) {
+    const match = FINDING_LINE_RE.exec(line);
+    if (!match) continue;
+    const severity =
+      match[1]!.toUpperCase() === 'BLOCKING' ? 'blocking' : 'advisory';
+    const rawTarget = (match[2] ?? '').trim();
+    const summary = match[3]!.trim();
+    if (!summary) continue;
+
+    const citationMatch = CITATION_RE.exec(summary);
+    const citation = citationMatch?.[1] ?? citationMatch?.[2] ?? null;
+    const targetDoc =
+      rawTarget ||
+      (/\b(proposal|prd|spec|tasks|test|evidence)\.md\b/i.exec(summary)?.[0] ??
+        'spec.md');
+
+    findings.push({
+      id: `CRIT-R${input.round}-${input.nextIndex()}`,
+      round: input.round,
+      severity,
+      authorBotId: input.authorBotId,
+      authorBotName: input.authorBotName,
+      modelLabel: input.modelLabel,
+      targetDoc,
+      summary,
+      citation,
+      status: 'open',
+      resolution: null,
+      createdAt: input.timestamp,
+    });
+  }
+
+  return findings;
+}
