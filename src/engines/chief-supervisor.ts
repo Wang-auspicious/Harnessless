@@ -97,7 +97,7 @@ export class ChiefTransportUnavailable extends Error {}
 export class ChiefTurnStopped extends Error {}
 
 const repairInstruction =
-  '上一轮的整条输出未被执行。请重新输出一个 JSON 对象。要查看工程时只输出 {"tool":"workspace_list_projects","args":{}} 并立即停止。等待本机返回结果后再决定下一步。本轮不能连写两个对象，不能模拟工具回执，不要添加说明、代码围栏或第二个动作。如果现在已有足够证据，只输出 {"final":"中文答复"}。';
+  '上一轮的整条输出未被执行，没有产生工具回执。请只重新提交一个尚未执行且已获授权的动作，收到回执后再处理下一个。每次只输出一个有效 JSON 对象，不要连写多个对象、模拟回执或添加代码围栏。已经完成所有请求的动作时，输出 {"final":"答复"}。';
 type Decision =
   | {final: string}
   | {parallel: unknown[]}
@@ -903,10 +903,6 @@ export class ChiefSupervisor {
           currentPlan: state.planItems,
           authorizationQuotes,
         };
-        const system =
-          notes.at(-1)?.tool === 'protocol'
-            ? systemPrompt + '\n\n' + repairInstruction
-            : systemPrompt;
         const prompt = JSON.stringify(current);
         let modelLabel = cliId + ' · ' + model;
         let output = '';
@@ -946,7 +942,7 @@ export class ChiefSupervisor {
               {...source, step, phase: 'decision'},
               async () => {
                 if (binding?.kind === 'provider') {
-                  const reply = await binding.invoke(system, prompt);
+                  const reply = await binding.invoke(systemPrompt, prompt);
                   modelLabel = reply.modelLabel;
                   return reply.text;
                 }
@@ -984,7 +980,7 @@ export class ChiefSupervisor {
                     1,
                     Math.min(this.timeoutMs, totalMs - state.elapsed),
                   ),
-                  systemPrompt: system,
+                  systemPrompt,
                   userPrompt: prompt,
                 });
               },

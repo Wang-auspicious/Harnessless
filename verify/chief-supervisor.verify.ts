@@ -227,6 +227,7 @@ test('invalid, unauthorized or expired chief turns cannot dispatch actions', asy
     );
     await assert.rejects(limited.respond(await fresh()), /步数上限/);
     let calls = 0;
+    let initialSystem: string | undefined;
     const repaired = new ChiefSupervisor(
       runtime.store,
       runtime.master.botWorkspaces,
@@ -234,10 +235,21 @@ test('invalid, unauthorized or expired chief turns cannot dispatch actions', asy
       {
         invoke: async req => {
           calls++;
+          if (calls === 1) initialSystem = req.systemPrompt;
           if (calls === 2) {
-            assert.ok(req.systemPrompt?.includes('上一轮的整条输出未被执行'));
-            assert.ok(
-              JSON.parse(req.userPrompt).observations.at(-1).ok === false,
+            assert.ok(initialSystem);
+            assert.equal(req.systemPrompt, initialSystem);
+            const delta = JSON.parse(req.decisionDelta!);
+            assert.equal(delta.observations.length, 1);
+            assert.equal(delta.observations[0].tool, 'protocol');
+            assert.equal(delta.observations[0].ok, false);
+            assert.match(
+              delta.observations[0].result,
+              /上一轮的整条输出未被执行/,
+            );
+            assert.deepEqual(
+              JSON.parse(req.userPrompt).observations.at(-1),
+              delta.observations[0],
             );
           }
           return fake(
