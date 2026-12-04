@@ -1,4 +1,5 @@
-import {lazy, Suspense} from 'react';
+import {Suspense} from 'react';
+import {lazyWithRetry} from '../../lib/lazy-with-retry.ts';
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {TwinWorkflowGraph} from '../../../../src/shared/twin-checkpoint-types.ts';
@@ -121,7 +122,9 @@ const QUICK_CARDS: readonly EntitySource[] = [
   },
 ];
 
-const FrameworkCanvas = lazy(() => import('./FrameworkCanvas.tsx'));
+const FrameworkCanvas = lazyWithRetry(() => import('./FrameworkCanvas.tsx'), {
+  reloadKey: 'WhiteboardFrameworkCanvas',
+});
 
 export function EngineeringWhiteboardsView({
   language,

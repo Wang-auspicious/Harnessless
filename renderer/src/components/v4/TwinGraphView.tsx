@@ -1,4 +1,5 @@
-import {lazy, Suspense} from 'react';
+import {Suspense} from 'react';
+import {lazyWithRetry} from '../../lib/lazy-with-retry.ts';
 import '@xyflow/react/dist/style.css';
 import {TwinGraphCanvas} from './TwinGraphCanvas.tsx';
 import type {Orientation} from './twinGraphLayout.ts';
@@ -67,7 +68,9 @@ function statusPillClass(status: TwinCheckpointNode['status']): string {
   }
 }
 
-const FrameworkCanvas = lazy(() => import('./FrameworkCanvas.tsx'));
+const FrameworkCanvas = lazyWithRetry(() => import('./FrameworkCanvas.tsx'), {
+  reloadKey: 'TwinGraphFrameworkCanvas',
+});
 
 export function TwinGraphView({
   graph,

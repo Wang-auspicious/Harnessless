@@ -4,13 +4,17 @@ import type {ConversationRunOptions} from '../../../../src/shared/v4-types.ts';
 import type {DiscoveredLocalCli} from '../../../../src/engines/local-cli-discovery.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
 import {
-  lazy,
   Suspense,
   useState,
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
+import {lazyWithRetry} from '../../lib/lazy-with-retry.ts';
+import {
+  PaneLoadingFallback,
+  RecoverableErrorBoundary,
+} from './RecoverableErrorBoundary.tsx';
 import type {
   AgentPersonaRecord,
   BoardSceneDoc,
@@ -47,14 +51,20 @@ import {
   type StudioLang,
 } from './studioLocale.ts';
 
-const BoardSpecTab = lazy(() =>
-  import('./BoardSpecTab.tsx').then(m => ({default: m.BoardSpecTab})),
+const BoardSpecTab = lazyWithRetry(
+  () => import('./BoardSpecTab.tsx').then(m => ({default: m.BoardSpecTab})),
+  {reloadKey: 'BoardSpecTab'},
 );
-const DeliveryHistoryPane = lazy(() => import('./DeliveryHistoryPane.tsx'));
-const ExecutionFlowCanvas = lazy(() =>
-  import('./ExecutionFlowCanvas.tsx').then(m => ({
-    default: m.ExecutionFlowCanvas,
-  })),
+const DeliveryHistoryPane = lazyWithRetry(
+  () => import('./DeliveryHistoryPane.tsx'),
+  {reloadKey: 'DeliveryHistoryPane'},
+);
+const ExecutionFlowCanvas = lazyWithRetry(
+  () =>
+    import('./ExecutionFlowCanvas.tsx').then(m => ({
+      default: m.ExecutionFlowCanvas,
+    })),
+  {reloadKey: 'ExecutionFlowCanvas'},
 );
 export interface RightWorkspacePaneProps {
   readonly chatDrafts: ChatDrafts;
@@ -531,7 +541,13 @@ export function RightWorkspacePane({
       </header>}
 
       <section className="mp-inspector-panel">
-        <Suspense fallback={null}>
+        <RecoverableErrorBoundary
+          boundaryId={`right-pane-${activeTab}`}
+          language={language}
+          compact
+          resetKey={`${activeTab}:${fileSessionId ?? detail?.session.id ?? ''}:${focusedLiveThread?.threadId ?? activeThreadRootId ?? ''}`}
+        >
+          <Suspense fallback={<PaneLoadingFallback language={language} />}>
           {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
           {activeTab === 'doc' && <WorkspaceFileBrowser key={(fileSessionId??detail?.session.id??'')+':'+(fileThreadId??'')}
             sessionId={fileSessionId??detail?.session.id} threadId={fileThreadId} request={fileRequest}
@@ -759,6 +775,7 @@ export function RightWorkspacePane({
             />
           ) : null}
         </Suspense>
+        </RecoverableErrorBoundary>
       </section>
     </aside>
   );
