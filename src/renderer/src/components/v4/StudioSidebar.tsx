@@ -467,6 +467,11 @@ export function StudioSidebar({
       icon: 'Check',
     },
     {
+      id: 'documents',
+      label: 'Specs',
+      icon: 'Document',
+    },
+    {
       id: 'workflows',
       label: 'Loops',
       icon: 'Play',
