@@ -1,103 +1,174 @@
-# Harnessless
+<h1 align="center">
+  Harnessless
+</h1>
 
-**Single-Master-Agent Software Engineering Control Plane / 单入口工程总管软件工厂**
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux-4493F8?style=flat-square" alt="Supported platforms: macOS, Windows, and Linux" />
+  <img src="https://img.shields.io/badge/Node-%3E%3D24-339933?style=flat-square" alt="Node.js 24+" />
+  <img src="https://img.shields.io/badge/Architecture-Local--First-111111?style=flat-square" alt="Local-First" />
+</p>
 
-Harnessless 让人只和唯一的主 Agent（工程总管）沟通。需求澄清、任务拆解、多 Agent 会议、协同规格文档、架构白板、隔离工作树编码、独立克隆验收和交付归档，都由后台团队自动编排；对话、会议、工具回执、代码差异、截图和门禁结果在交付现场持续可查。
+<h2 align="center">Bots inside your software engineering workbench.</h2>
 
-TestPilot-QA 支持在 Mission/Change 中按任务生成独立测试、执行局部门禁并在交付前回归。可信目标仓库可通过 `.testpilot-qa.json` 配置套件。工程总管的候选验证和独立复验也读取该策略。[配置与运行](./docs/testing/README.md) · [后端接口](./docs/testing/API.md) · [验证记录](./docs/testing/Validation.md)
+<p align="center">
+  Bring your own native CLI agents (Pi, Codex, Claude Code, and more). Persistent bots coordinate requirements, cross-model reviews, specifications, isolated worktrees, and verification in one calm desktop workspace.
+</p>
 
-原生 Mission 在 Coding 前冻结工程文档和任务图。QA Lead 使用独立模型会话规划测试，Master 的一致性能力校验需求、设计、开发和测试计划，并检查已有项目的 Git 基线。Mission 提供可下载的 Markdown 和历史版本。[工程流程](./docs/testing/README.md#mission-工程文档与编码前门禁) · [架构](./docs/testing/Design.md) · [导出接口](./docs/testing/API.md)
+---
 
-TestPilot-QA 的 v2 策略可按模块依赖逐组集成。每个组从已验证输入拼装 Git 树，执行真实集成测试和相关回归，通过后才向下游提供该快照。[Bottom-Up 配置](./docs/testing/README.md#bottom-up-增量集成) · [集成实验结果](./docs/testing/Integration-Validation.md)
+## Features
 
-## What it is | 产品定位
+<table>
+<tr>
+<td width="50%" valign="top">
 
-- **One human entry point** — 人只面对工程总管，不需要手动维护多个线程或调度多个工人。
-- **Evidence-first delivery** — 每个项目保留原始委托、工人回复、会议、文档、白板、Git 差异、验证命令、日志摘要和浏览器截图。
-- **Scoped parallel execution** — 每个任务按文件范围进入隔离 `git worktree`，由总管协调实现、审校和复验。
-- **Live workbench** — 首页、收件箱、会议、任务、文档、白板、Bot 工作中心、快捷问答和交付现场共享同一套亮/暗主题表面。
-- **Honest status** — 通过、进行中、失败和待复核分别呈现；未通过的门禁不会被总管结论覆盖。
+### Persistent Bots &amp; Bot Groups
 
-## Core capabilities | 核心能力
+每个 Bot 拥有独立持久化目录（`SOUL.md`、`MEMORY.md` 与 `memory/`），作为侧边栏常驻角色而非刷屏的临时线程。多个 Bot 可以在同一协作房间（Bot Group）内通过 `@mention` 真实讨论、互相质询并收敛决议。
 
-| Area          | Capability                                                                                |
-| ------------- | ----------------------------------------------------------------------------------------- |
-| Master Agent  | 单入口对话、上下文目录、分支与 worktree、模型/CLI 选择、历史草稿恢复                      |
-| Collaboration | 真实多 Agent 会议、讨论线程、批注队列、决议、任务和协同 Design Doc                        |
-| Workspace     | Tiptap/Yjs 协同文档、Excalidraw 白板、双生执行图、Bot 人格文件与版本恢复                  |
-| Delivery      | 工具时间线、Agent 接力、Ship 收据、结构化浏览器指标、Unified Diff、截图预览与原始证据折叠 |
-| Runtime       | Pi、Codex、Claude Code、OpenCode、Gemini 等本地 CLI 与可配置模型连接                      |
-| Verification  | 双 TypeScript 检查、生产构建、任务零表单、双生图几何、全量后端门禁和 UI 探针              |
+[Bots Guide →](./skill-guides/harnessless-cli/references/bots.md)
 
-## Evidence snapshot | 真实实测摘要
+</td>
+<td width="50%" valign="top">
 
-以下数字均来自仓库内的归档证据，不代表所有洁净室实验都已封板。
+### Native CLI Threads
 
-### Mature repository delivery | 成熟真实仓库交付
+所有执行线程直接驱动本机原生 CLI 会话，完整保留原始工具调用轨迹与 JSONL 上下文，不自造黑盒运行时，也不静默降级掩盖底层模型或进程错误。
 
-- **Slash** — Go + SQLite 夹具释放；独立 `go test -count=1 ./...` 退出码 0，并保留 `FailNow` 提前退出实验。
-- **age** — 外部 `armor_test` 流式分块回归；独立 `go test -short -count=1 ./...` 退出码 0。
-- **JSONCrack** — 十六进制透明度/越界颜色修复；离线构建记录 93/93 与 80/80 通过。
+[Engineering Rules →](./AGENTS.md)
 
-### Clean-room build and recovery | 洁净室盲建与复工
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
 
-- **graphlens** — 后续候选 A1 浏览器实测 11 个节点、10 条边通过；原始 A2 失败及严格 TypeScript/无障碍未通过项仍保留。
-- **shortmark** — Windows 干净克隆补齐依赖后，创建、编辑、重启持久化实测通过；严格 TypeScript/无障碍门禁未全过。
-- **vaultstream** — 正常 X25519 加解密与 1,000 并发流（18,000 次往返）零差异；固定向量与标准互操作缺口仍按原始记录展示。
+### Orchestrate Agents
 
-详细原文：
+把复杂工程任务交给协调 Bot，它自动拆解子任务、在隔离的 `git worktree` 中并发拉起原生工作线程，并在完成后回收真实命令输出与代码差异向你汇总。
 
-- [迭代与实测记录](./docs/2026-11-29-迭代与实测记录.md)
-- [基准规范](./docs/BENCHMARK_SPEC.md)
-- [中文架构规范](./docs/SPEC.zh-CN.md)
-- [交付证据目录](./evidence/)
-- [交付现场说明](./evidence/交付现场.md)
+[Orchestration Guide →](./skill-guides/orchestration.md)
 
-## Quick start | 快速启动
+</td>
+<td width="50%" valign="top">
+
+### Requirement-to-Spec to Delivery
+
+覆盖软件工程完整闭环：并行代码库摸底 → 跨模型独立批判审校 → 目标项目工作区内的规格变更包（`proposal.md`、`prd.md`、`spec.md`、`tasks.md`、`test.md`、`evidence.md`）冻结 → 隔离编码与独立回归门禁。
+
+[Artifacts Guide →](./skill-guides/harnessless-cli/references/artifacts.md)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Living Tasks &amp; Flow
+
+同一任务组的子任务按时间顺序收敛在一份连续活文档中推进，告别几十条零散孤立表单；右侧 Flow 与文件视图随时对照规格进度与源码变更。
+
+[Design System →](./docs/STYLEGUIDE.md)
+
+</td>
+<td width="50%" valign="top">
+
+### Parallel Worktrees &amp; Verification
+
+按文件作用域隔离 `git worktree` 并行推进实现、审校与验收；结合本地构建、测试命令与真实桌面 CDP 探针输出诚实状态，未通过的门禁不会被口头总结覆盖。
+
+[Worktree Maintenance →](./docs/readme/worktree-storage-maintenance.md)
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Harnessless CLI
+
+工作台内可执行的一切编排动作都可通过 `harnessless` CLI 完成：管理多项目工作区、拉起与监控受控线程、收发持久化信箱消息、执行阻塞式 `ask/reply` 协作以及触发自动化循环。
+
+[CLI Guide →](./skill-guides/harnessless-cli.md)
+
+</td>
+<td width="50%" valign="top">
+
+### Multi-Project &amp; Folder Workspaces
+
+同时管理多个 Git 仓库与普通非 Git 目录工作区，各项目的变更规格与工作树严格留在目标项目自身目录，互不污染。
+
+[Placement Guide →](./skill-guides/orchestration/references/placement-and-remote.md)
+
+</td>
+</tr>
+</table>
+
+**Also in the box:**
+
+- **[Bot Memory in Markdown](./skill-guides/harnessless-cli/references/bots.md)**：每个 Bot 的人格与记忆都是纯 Markdown 文件（`SOUL.md`、`MEMORY.md`），随时可读可改。
+- **[Automations (Loops)](./skill-guides/harnessless-cli/references/automations.md)**：定时或条件触发的巡检与回归循环，支持前置检查门禁与静默心跳。
+- **[Error-Isolated Workspace](./docs/STYLEGUIDE.md)**：动态面板全部运行在可恢复错误边界内，局部异常只降级当前区域，绝不整页白屏。
+- **[Cross-Platform Local-First](./docs/agents-md-refs/cross-platform-support.md)**：原生面向 Windows、macOS 与 Linux，所有数据留在本地 SQLite 与工作区文件。
+
+---
+
+## Supported Agents
+
+直接接入本机已安装的**任意原生 CLI Agent** —— 只要能在终端跑，就能接入 Harnessless。
+
+<p>
+  <a href="https://docs.anthropic.com/claude/docs/claude-code"><kbd><img src="https://www.google.com/s2/favicons?domain=anthropic.com&sz=64" alt="Claude Code logo" width="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
+  <a href="https://github.com/openai/codex"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&sz=64" alt="Codex logo" width="16" valign="middle" /> Codex</kbd></a> &nbsp;
+  <a href="https://pi.dev"><kbd><img src="https://pi.dev/favicon.svg" alt="Pi logo" width="16" valign="middle" /> Pi</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/"><kbd><img src="https://www.google.com/s2/favicons?domain=opencode.ai&sz=64" alt="OpenCode logo" width="16" valign="middle" /> OpenCode</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><img src="https://www.google.com/s2/favicons?domain=cursor.com&sz=64" alt="Cursor logo" width="16" valign="middle" /> Cursor</kbd></a> &nbsp;
+  <a href="https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli"><kbd><img src="https://www.google.com/s2/favicons?domain=github.com&sz=64" alt="GitHub Copilot logo" width="16" valign="middle" /> GitHub Copilot</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="https://www.google.com/s2/favicons?domain=gemini.google.com&sz=64" alt="Gemini CLI logo" width="16" valign="middle" /> Gemini CLI</kbd></a> &nbsp;
+  <a href="https://ampcode.com/manual#install"><kbd><img src="https://www.google.com/s2/favicons?domain=ampcode.com&sz=64" alt="Amp logo" width="16" valign="middle" /> Amp</kbd></a> &nbsp;
+  <a href="https://aider.chat"><kbd><img src="https://www.google.com/s2/favicons?domain=aider.chat&sz=64" alt="Aider logo" width="16" valign="middle" /> Aider</kbd></a> &nbsp;
+  <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="https://www.google.com/s2/favicons?domain=qwenlm.github.io&sz=64" alt="Qwen Code logo" width="16" valign="middle" /> Qwen Code</kbd></a> &nbsp;
+  <kbd>+ any CLI agent</kbd>
+</p>
+
+---
+
+## Quick Start
+
+需要 Node.js 24+、Git（以及运行 Go 目标仓库门禁时的 Go 1.20+）。
 
 ```bash
 npm install
 npm run dev
 ```
 
-生产构建与桌面启动：
+生产构建与桌面端启动：
 
 ```bash
 npm run build
 npm start
 ```
 
-## Verification | 验证命令
-
-`verify:gates` 需要 PATH 中可运行的 Git 和 Go（1.20 或更高版本）。门禁使用独立进程执行测试文件，并通过 TAP 输出失败位置、断言和堆栈。
+常用校验命令：
 
 ```bash
-# lint + 双 tsconfig typecheck + build + postbuild 几何检查
-npm run verify
-
-# 单独执行基础链路
 npm run lint
 npm run typecheck
 npm run build
-npm run verify:task-board
 npm run verify:gates
-
-# 运行 1440×900 / 1280×720 明暗主题 UI 探针
-npm run verify:ui-probe
-
-# 生成交付现场的亮/暗主题截图与目录索引
-node --experimental-strip-types verify/delivery-history.visual.mjs evidence/协作交付复跑 --catalog
 ```
 
-## Repository layout | 目录
+---
 
-- `renderer/src/components/v4/` — 主 Agent、交付现场、Bot 工作中心、会议/任务/白板视图
-- `renderer/src/styles/mp/` — 主题 token、工作台表面和通用组件样式
-- `src/api/` 与 `src/shared/` — Electron/API 边界和共享数据契约
-- `verify/` — 类型、视觉、门禁和运行时回归脚本
-- `docs/` — 架构、流程、基准与迭代记录
-- `evidence/` — 真实运行产生的交付档案和复验材料
+## Documentation
 
-## Status | 当前状态
+- **Engineering Rules**: [`AGENTS.md`](./AGENTS.md)
+- **Local Development**: [`docs/development.md`](./docs/development.md)
+- **Design System & UX**: [`docs/STYLEGUIDE.md`](./docs/STYLEGUIDE.md)
+- **Orchestration Guide**: [`skill-guides/orchestration.md`](./skill-guides/orchestration.md)
+- **CLI Reference**: [`skill-guides/harnessless-cli.md`](./skill-guides/harnessless-cli.md)
+- **Contributing**: [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md)
+- **Security**: [`.github/SECURITY.md`](./.github/SECURITY.md)
 
-当前分支是 `main`。本轮工作聚焦于交付现场可读性、主 Agent 单入口、工作台整体视觉、白板连线、Bot 状态表达和证据归档。任何验证结果都以仓库中的原始日志和截图为准；未通过或待复核项目会明确保留边界。
+---
+
+## Developing
+
+想参与本地开发、了解目录规范或运行回归门禁，请先阅读 [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md) 与 [`docs/development.md`](./docs/development.md)。
