@@ -1,4 +1,8 @@
-import {useEffect, useRef, useState, type ReactElement} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
+import type {
+  BotSidebarSummaryPayload,
+  BotSidebarWorkerSummary,
+} from '../../../../shared/bot-group.ts';
 import type {
   DiscoveredLocalCli,
   LocalCliId,
@@ -17,6 +21,7 @@ import type {
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
+import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
 import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
@@ -109,6 +114,7 @@ import {sessionStatusDot} from './v4-labels.ts';
 
 export type SidebarNavView =
   | 'bots'
+  | 'bot-group'
   | 'chat'
   | 'dashboard'
   | 'twin'
@@ -218,6 +224,13 @@ export interface StudioSidebarProps {
   readonly railMode?: boolean;
   readonly onToggleRail?: () => void;
   readonly onLoadDemo?: () => Promise<void>;
+  readonly botSidebarSummary?: BotSidebarSummaryPayload | null;
+  readonly activeBotId?: string | null;
+  readonly activeBotGroupId?: string | null;
+  readonly onOpenBot?: (botId: string) => void;
+  readonly onOpenBotGroup?: (groupId: string) => void;
+  readonly onOpenBotWorker?: (worker: BotSidebarWorkerSummary) => void;
+  readonly onOpenCreateBotGroup?: () => void;
 }
 
 function mapSessionStatus(
@@ -260,8 +273,68 @@ export function StudioSidebar({
   railMode = false,
   onToggleRail,
   onLoadDemo,
+  botSidebarSummary = null,
+  activeBotId = null,
+  activeBotGroupId = null,
+  onOpenBot,
+  onOpenBotGroup,
+  onOpenBotWorker,
+  onOpenCreateBotGroup,
 }: StudioSidebarProps): ReactElement {
   const [viewsExpanded, setViewsExpanded] = useState(true);
+  const [botsCollapsed, setBotsCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('harnessless.sidebar.botsCollapsed') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [hideSleepingBots, setHideSleepingBots] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('harnessless.sidebar.hideSleepingBots') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [hideBotWorkspaces, setHideBotWorkspaces] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem('harnessless.sidebar.hideBotWorkspaces');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+  const toggleBotsCollapsed = () => {
+    setBotsCollapsed(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('harnessless.sidebar.botsCollapsed', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+  const toggleHideSleepingBots = () => {
+    setHideSleepingBots(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('harnessless.sidebar.hideSleepingBots', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+  const toggleHideBotWorkspaces = () => {
+    setHideBotWorkspaces(prev => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('harnessless.sidebar.hideBotWorkspaces', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+  const registeredBotIds = useMemo(
+    () => new Set((botSidebarSummary?.bots ?? []).map(b => b.botId)),
+    [botSidebarSummary],
+  );
   const [threadViewMode, setThreadViewMode] = useState<'projects' | 'threads'>(
     'projects',
   );
@@ -365,6 +438,8 @@ export function StudioSidebar({
     catchupOnly,
     searchQuery,
     language,
+    hideBotWorkspaces,
+    registeredBotIds,
   });
   const needsYouCount = superagentOverview?.stats24h.totalNeedsYou ?? 0;
 
@@ -609,28 +684,6 @@ export function StudioSidebar({
         </div>
 
         <div className="cds-sidebar-primary-actions">
-          <button
-            type="button"
-            className={`cds-side-btn ${activeNav === 'bots' ? 'is-active' : ''}`}
-            data-testid="sidebar-nav-bots"
-            disabled={busy}
-            onClick={() => {
-              onSelectNav('bots');
-            }}
-          >
-            <span className="cds-side-starburst" aria-hidden="true">
-              <BotAvatar
-                avatar="mascot:A1"
-                avatarColor="#1f3349"
-                avatarOutfit="none"
-                name="Agents"
-                size={18}
-                rounded="circle"
-              />
-            </span>
-            <span>Agents</span>
-          </button>
-
           {primaryPages.map(page => (
             <button
               key={page.id}
@@ -651,6 +704,47 @@ export function StudioSidebar({
             </button>
           ))}
         </div>
+
+        <SidebarBotsSection
+          summary={botSidebarSummary}
+          activeBotId={activeNav === 'bots' ? activeBotId : null}
+          activeBotGroupId={activeNav === 'bot-group' ? activeBotGroupId : null}
+          activeLiveThreadId={activeLiveThreadId}
+          collapsed={botsCollapsed}
+          hideSleeping={hideSleepingBots}
+          language={language}
+          onToggleCollapsed={toggleBotsCollapsed}
+          onToggleHideSleeping={toggleHideSleepingBots}
+          onOpenBot={botId => {
+            if (onOpenBot) {
+              onOpenBot(botId);
+            } else {
+              onSelectNav('bots');
+            }
+          }}
+          onOpenBotGroup={groupId => {
+            if (onOpenBotGroup) {
+              onOpenBotGroup(groupId);
+            }
+          }}
+          onOpenWorker={worker => {
+            if (onOpenBotWorker) {
+              onOpenBotWorker(worker);
+            } else {
+              const matched = liveThreads.find(
+                th => th.threadId === worker.threadId,
+              );
+              if (matched && onOpenLiveThread) {
+                onOpenLiveThread(matched);
+              } else {
+                onSelectNav('chat');
+                onSelectSession(worker.sessionId);
+              }
+            }
+          }}
+          onOpenCreateGroup={() => onOpenCreateBotGroup?.()}
+          onOpenBotManager={() => onSelectNav('bots')}
+        />
 
         <div
           className="mpw-session-list-seat"
@@ -675,6 +769,28 @@ export function StudioSidebar({
                 ) : null}
               </div>
               <div className="cds-pt-right">
+                <button
+                  type="button"
+                  className={`mpw-workspace-action ${hideBotWorkspaces ? 'is-active' : ''}`}
+                  data-testid="sidebar-toggle-hide-bot-workspaces"
+                  aria-pressed={hideBotWorkspaces}
+                  title={
+                    hideBotWorkspaces
+                      ? t(
+                          language,
+                          '已隐藏 Bot 派发线程（点击在项目下显示全部）',
+                          'Bot workers hidden from Projects (click to show)',
+                        )
+                      : t(
+                          language,
+                          '隐藏项目树中的 Bot 派发线程',
+                          'Hide Bot workers from Projects',
+                        )
+                  }
+                  onClick={toggleHideBotWorkspaces}
+                >
+                  <CdsIcon name="Filter" size="xs" />
+                </button>
                 <button
                   type="button"
                   className={`mpw-workspace-action ${threadViewMode === 'threads' ? 'is-active' : ''}`}

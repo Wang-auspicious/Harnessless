@@ -87,6 +87,9 @@ import {
   type SettingsPageId,
   type StudioPreferences,
 } from '../components/v4/SettingsModal.tsx';
+import type {BotSidebarSummaryPayload} from '../../../shared/bot-group.ts';
+import {getBotSidebarSummary} from '../components/v4/bots/botApi.ts';
+import {NewBotGroupModal} from '../components/v4/bots/BotGroupRoomView.tsx';
 import {
   StudioSidebar,
   type SidebarNavView,
@@ -220,6 +223,13 @@ const BotWorkspaceCenterView = lazyWithRetry(
       default: m.BotWorkspaceCenterView,
     })),
   {reloadKey: 'BotWorkspaceCenterView'},
+);
+const BotGroupRoomView = lazyWithRetry(
+  () =>
+    import('../components/v4/bots/BotGroupRoomView.tsx').then(m => ({
+      default: m.BotGroupRoomView,
+    })),
+  {reloadKey: 'BotGroupRoomView'},
 );
 const TwinGraphView = lazyWithRetry(
   () =>
@@ -551,6 +561,28 @@ export function ForgeStudioApp({
     chatDrafts.isPending(activeSessionId),
   );
   const [loadedDetail, setDetail] = useState<V4SessionDetail | null>(null);
+  const [botSidebarSummary, setBotSidebarSummary] =
+    useState<BotSidebarSummaryPayload | null>(null);
+  const [activeBotId, setActiveBotId] = useState<string | null>(null);
+  const [activeBotGroupId, setActiveBotGroupId] = useState<string | null>(null);
+  const [newBotGroupOpen, setNewBotGroupOpen] = useState(false);
+
+  const refreshBotSidebarSummary = useCallback(async () => {
+    try {
+      const next = await getBotSidebarSummary();
+      setBotSidebarSummary(next);
+    } catch {
+      // Keep previous snapshot on transient fetch error.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBotSidebarSummary();
+    const timer = window.setInterval(() => {
+      void refreshBotSidebarSummary();
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [refreshBotSidebarSummary]);
   const detail =
     loadedDetail?.session.id === activeSessionId ? loadedDetail : null;
   const [kernels, setKernels] = useState<readonly NativeKernelCard[]>([]);
@@ -3153,6 +3185,28 @@ export function ForgeStudioApp({
           openInspectorTab('doc');
         }}
         railMode={effectiveRailMode}
+        botSidebarSummary={botSidebarSummary}
+        activeBotId={activeBotId}
+        activeBotGroupId={activeBotGroupId}
+        onOpenBot={botId => {
+          setActiveBotId(botId);
+          setActiveBotGroupId(null);
+          handleSelectNav('bots');
+        }}
+        onOpenBotGroup={groupId => {
+          setActiveBotGroupId(groupId);
+          handleSelectNav('bot-group');
+        }}
+        onOpenBotWorker={worker => {
+          const matched = liveThreads.find(th => th.threadId === worker.threadId);
+          if (matched) {
+            openThreadInCenter(matched);
+          } else {
+            setActiveCenterTabId(`sess-${worker.sessionId}`);
+            void handleSelectSession(worker.sessionId);
+          }
+        }}
+        onOpenCreateBotGroup={() => setNewBotGroupOpen(true)}
         onToggleRail={() => setRailManualExpanded(prev => !prev)}
         onLoadDemo={handleDemoRun}
       />
@@ -3389,8 +3443,23 @@ export function ForgeStudioApp({
               onOpenPage={page => handleSelectNav(page)}
               onBackToChat={() => setActiveNav('chat')}
             />
+          ) : activeNav === 'bot-group' && activeBotGroupId ? (
+            <BotGroupRoomView
+              groupId={activeBotGroupId}
+              bots={botSidebarSummary?.bots ?? []}
+              language={language}
+              onGroupChanged={() => void refreshBotSidebarSummary()}
+              onGroupDeleted={deletedId => {
+                if (activeBotGroupId === deletedId) {
+                  setActiveBotGroupId(null);
+                  handleSelectNav('chat');
+                }
+                void refreshBotSidebarSummary();
+              }}
+            />
           ) : activeNav === 'bots' ? (
             <BotWorkspaceCenterView
+              initialBotId={activeBotId}
               liveThreads={liveThreads}
               onOpenThread={openThreadInCenter}
               language={language}
@@ -4088,6 +4157,18 @@ export function ForgeStudioApp({
           </div>
         </section>
       ) : null}
+
+      <NewBotGroupModal
+        open={newBotGroupOpen}
+        bots={botSidebarSummary?.bots ?? []}
+        language={language}
+        onClose={() => setNewBotGroupOpen(false)}
+        onCreated={group => {
+          setActiveBotGroupId(group.id);
+          handleSelectNav('bot-group');
+          void refreshBotSidebarSummary();
+        }}
+      />
 
       {folderDialogOpen ? (
         <div
