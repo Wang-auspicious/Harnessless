@@ -1,25 +1,25 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {runConsistencyGate} from '../../engines/doc-consistency-gate.ts';
-import type {MasterAgentEngine} from '../../engines/master-agent.ts';
+import {runConsistencyGate} from '../spec-workflow/doc-consistency-gate.ts';
+import type {MasterAgentEngine} from '../bots/master-agent.ts';
 import {
   createStarterBoardContent,
   initProjectBaselineDocs,
   listProjectDocs,
   readProjectDoc,
   writeProjectDoc,
-} from '../../engines/project-docs-workspace.ts';
+} from '../spec-workflow/project-docs-workspace.ts';
 import {
   ReqLeadOrchestrator,
   type ReqRequirementSpec,
-} from '../../engines/req-lead-orchestrator.ts';
-import {parseTasksMarkdown} from '../../engines/spec-task-graph.ts';
+} from '../spec-workflow/req-lead-orchestrator.ts';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {
   ORCHESTRATION_CLI_VERSION,
   buildOrchestrationSkillGuide,
   normalizeProviderKey,
   type OrchMessageType,
   type OrchTaskStatus,
-} from '../../orchestration/index.ts';
+} from '../orchestration/index.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {asRecord, optString, reqString} from '../../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';

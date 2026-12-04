@@ -1,4 +1,4 @@
-import {recordCheckpointMemory} from '../src/engines/checkpoint-memory.ts';
+import {recordCheckpointMemory} from '../src/main/memory/checkpoint-memory.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, writeFileSync, readFileSync} from 'node:fs';
@@ -7,15 +7,15 @@ import {tmpdir} from 'node:os';
 import {
   BENCHMARK_MODEL_LOCK_ENV,
   BENCHMARK_MODEL_LOCK_VALUE,
-} from '../src/engines/benchmark-model-lock.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {parsePiJsonlOutput} from '../src/engines/local-cli-discovery.ts';
+import {parsePiJsonlOutput} from '../src/main/providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   createChiefThreadHandlers,
   getChiefThread,
-} from '../src/engines/chief-thread-tools.ts';
+} from '../src/main/bots/chief-thread-tools.ts';
 
 test('chief threads use real worktrees and PTYs, restrict writes, and advance only from tested Git trees', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'chief-thread-v1-'));

@@ -15,7 +15,7 @@ import type {BotManifest} from '../../../../../shared/bot-workspace.ts';
 import type {
   DiscoveredLocalCli,
   LocalCliId,
-} from '../../../../../engines/local-cli-discovery.ts';
+} from '../../../../../main/providers/local-cli-discovery.ts';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {

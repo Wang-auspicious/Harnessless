@@ -108,9 +108,9 @@ if (!v.run) {
   process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + MODEL;
   const {ForgeRuntime} = await import('../../src/main/daemon/runtime.ts');
   const {createChiefThreadHandlers} =
-    await import('../../src/engines/chief-thread-tools.ts');
+    await import('../../src/main/bots/chief-thread-tools.ts');
   const {readBenchmarkModelEvidence} =
-    await import('../../src/engines/benchmark-model-lock.ts');
+    await import('../../src/main/providers/benchmark-model-lock.ts');
   const bridge = newGuestBridge({
     guestHome,
     slot: v.slot,

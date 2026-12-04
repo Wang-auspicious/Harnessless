@@ -5,16 +5,16 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
+import {BotWorkspaceStore} from '../src/main/bots/bot-workspace.ts';
 import {
   ChiefSupervisor,
   ChiefTurnStopped,
-} from '../src/engines/chief-supervisor.ts';
+} from '../src/main/bots/chief-supervisor.ts';
 import type {
   LocalCliId,
   LocalCliInvokeResult,
-} from '../src/engines/local-cli-discovery.ts';
-import type {ProductGuestBackend} from '../src/engines/product-guest-backend.ts';
+} from '../src/main/providers/local-cli-discovery.ts';
+import type {ProductGuestBackend} from '../src/main/orchestration/product-guest-backend.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 import type {SuperAgentOverviewPayload} from '../src/shared/twin-checkpoint-types.ts';

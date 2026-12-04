@@ -3,13 +3,13 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
-import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
+import {TaskGitCandidate} from '../src/main/git/task-git-candidate.ts';
 import {
   sealWaveZero,
   contractStillFrozen,
   verifyIntegration,
-} from '../src/engines/execution-wave-contract.ts';
+} from '../src/main/orchestration/execution-wave-contract.ts';
 export async function compileWaveFixtures() {
   const runner = new SandboxProcessRunner();
   assert.ok(

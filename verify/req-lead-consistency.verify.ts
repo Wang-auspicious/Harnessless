@@ -7,14 +7,14 @@ import test from 'node:test';
 import {
   parseDocFrontmatter,
   runConsistencyGate,
-} from '../src/engines/doc-consistency-gate.ts';
-import {writeProjectDoc} from '../src/engines/project-docs-workspace.ts';
-import {ReqLeadOrchestrator} from '../src/engines/req-lead-orchestrator.ts';
+} from '../src/main/spec-workflow/doc-consistency-gate.ts';
+import {writeProjectDoc} from '../src/main/spec-workflow/project-docs-workspace.ts';
+import {ReqLeadOrchestrator} from '../src/main/spec-workflow/req-lead-orchestrator.ts';
 import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
   parseTasksMarkdown,
-} from '../src/engines/spec-task-graph.ts';
+} from '../src/main/orchestration/spec-task-graph.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, generates 5+4 MDs without scope field, enforces ConsistencyGate, and feeds Execution DAG', async () => {

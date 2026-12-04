@@ -6,8 +6,8 @@ import {
   listOpenSpecChanges,
   resolveOpenSpecRoot,
   scaffoldOpenSpecChange,
-} from '../../core/openspec-manager.ts';
-import {runDeployedRuntimeVerification} from '../../engines/e2e-runtime-verifier.ts';
+} from '../core/openspec-manager.ts';
+import {runDeployedRuntimeVerification} from '../verification/e2e-runtime-verifier.ts';
 import {
   listDeliveryArchives,
   readDeliveryArchive,
@@ -26,20 +26,20 @@ import {promisify} from 'node:util';
 import {
   discoverLocalClisAsync,
   type LocalCliId,
-} from '../../engines/local-cli-discovery.ts';
-import {probeAgentModelsSync} from '../../engines/agent-model-probe.ts';
-import {readNativeTranscriptIncremental} from '../../engines/native-transcript-decoder.ts';
-import {changeThreadMessageHistory} from '../../engines/thread-message-history.ts';
-import {changeChannelHistory} from '../../engines/channel-history.ts';
-import type {MasterAgentEngine} from '../../engines/master-agent.ts';
-import {getChiefThread} from '../../engines/chief-thread-tools.ts';
+} from '../providers/local-cli-discovery.ts';
+import {probeAgentModelsSync} from '../providers/agent-model-probe.ts';
+import {readNativeTranscriptIncremental} from '../providers/native-transcript-decoder.ts';
+import {changeThreadMessageHistory} from '../bots/thread-message-history.ts';
+import {changeChannelHistory} from '../bots/channel-history.ts';
+import type {MasterAgentEngine} from '../bots/master-agent.ts';
+import {getChiefThread} from '../bots/chief-thread-tools.ts';
 import {
   getUnifiedThread,
   getUnifiedThreadEvents,
   readThreadEventLog,
   publishThreadEvent,
   listUnifiedThreads,
-} from '../../engines/thread-projection.ts';
+} from '../bots/thread-projection.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {isQuickChatPage, type QuickChatAnswer} from '../../shared/quick-chat.ts';

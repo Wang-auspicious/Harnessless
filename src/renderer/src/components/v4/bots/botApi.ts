@@ -1,6 +1,6 @@
 import {v4Fetch} from '../../../api/v4-client.ts';
 import type {MasterSession} from '../../../api/v4-types.ts';
-import type {DiscoveredLocalCli} from '../../../../../engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
 import {
   MAX_BOT_AVATAR_SOURCE_BYTES,
   MIN_BOT_AVATAR_SOURCE_SIDE,
@@ -30,7 +30,7 @@ import type {
   BotManifest,
   BotRevision,
 } from '../../../../../shared/bot-workspace.ts';
-import type {LocalCliId} from '../../../../../engines/local-cli-discovery.ts';
+import type {LocalCliId} from '../../../../../main/providers/local-cli-discovery.ts';
 
 export interface BotTemplatesResponse {
   readonly templates: Array<{

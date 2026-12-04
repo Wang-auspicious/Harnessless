@@ -1,23 +1,23 @@
-import type {ProductGuestProfile} from '../../engines/product-guest-backend.ts';
+import type {ProductGuestProfile} from '../orchestration/product-guest-backend.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {join} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomUUID} from 'node:crypto';
 import type {ForgeStore} from '../persistence/database.ts';
-import {nodeExecutable} from '../../sandbox/node-host.ts';
+import {nodeExecutable} from '../verification/sandbox/node-host.ts';
 import {
   BENCHMARK_PI_MODEL,
   benchmarkModelLocked,
   readBenchmarkModelEvidence,
   recordBenchmarkPiResult,
-} from '../../engines/benchmark-model-lock.ts';
+} from '../providers/benchmark-model-lock.ts';
 import {
   getDiscoveredCli,
   parsePiJsonlOutput,
   type LocalCliInvokeResult,
-} from '../../engines/local-cli-discovery.ts';
-import {executionBudget} from '../../engines/execution-topology-router.ts';
+} from '../providers/local-cli-discovery.ts';
+import {executionBudget} from '../orchestration/execution-topology-router.ts';
 import {ForgeError} from '../../shared/errors.ts';
 
 interface Reply {

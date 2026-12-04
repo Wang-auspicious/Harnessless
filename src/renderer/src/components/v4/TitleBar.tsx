@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type ReactElement} from 'react';
-import type {DiscoveredLocalCli} from '../../../../engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';

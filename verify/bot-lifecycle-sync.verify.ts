@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {existsSync, mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
+import {BotWorkspaceStore} from '../src/main/bots/bot-workspace.ts';
 
 test('BotWorkspaceStore syncs CLAUDE.md, bot.json, skills on disk, homePath, whoCanAsk, notifications, and look/tidy runs', () => {
   const dir = mkdtempSync(join(tmpdir(), 'bot-lifecycle-sync-'));

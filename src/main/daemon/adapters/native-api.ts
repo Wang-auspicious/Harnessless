@@ -9,12 +9,12 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {dirname, relative} from 'node:path';
-import {isFileInsideScope, normalizeRepoPath} from '../../../core/glob-scope.ts';
+import {isFileInsideScope, normalizeRepoPath} from '../../core/glob-scope.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
-} from '../../../engines/benchmark-model-lock.ts';
-import type {IGitWorktreeManager} from '../../../sandbox/contracts.ts';
+} from '../../providers/benchmark-model-lock.ts';
+import type {IGitWorktreeManager} from '../../verification/sandbox/contracts.ts';
 import type {
   AgentInvocationRequest,
   AgentInvocationResult,

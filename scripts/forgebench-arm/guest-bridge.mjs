@@ -395,7 +395,7 @@ export function newGuestBridge({guestHome, slot, out, arm, contract}) {
       return response;
     },
     async prepare() {
-      transport = await import('../../src/engines/local-cli-discovery.ts');
+      transport = await import('../../src/main/providers/local-cli-discovery.ts');
       if (existsSync(exchange))
         throw Error(
           'A fresh experiment requires a previously unused exchange slot',

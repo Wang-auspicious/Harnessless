@@ -4,7 +4,7 @@ import type {
   VendorBrandId,
 } from '../../../../shared/workspace-suite-types.ts';
 import {taskReceiptVendor} from '../../../../shared/workspace-suite-types.ts';
-import {getEffectiveTaskPaths} from '../../../../engines/task-conflict-detector.ts';
+import {getEffectiveTaskPaths} from '../../../../main/orchestration/task-conflict-detector.ts';
 
 export interface LivingSubtask {
   readonly id: string;

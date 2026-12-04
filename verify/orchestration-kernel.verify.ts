@@ -10,11 +10,11 @@ import {
   ORCHESTRATION_CLI_VERSION,
   OrchestrationStore,
   type OrchDispatchOutboxPayload,
-} from '../src/orchestration/index.ts';
+} from '../src/main/orchestration/index.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';
-import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
-import {InfraStewardEngine} from '../src/engines/infra-steward.ts';
+import {HindsightEngine} from '../src/main/memory/hindsight-engine.ts';
+import {InfraStewardEngine} from '../src/main/orchestration/infra-steward.ts';
 
 const execFileAsync = promisify(execFile);
 

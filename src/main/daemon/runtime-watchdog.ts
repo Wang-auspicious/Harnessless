@@ -1,13 +1,13 @@
 import {generateKeyPairSync, createPublicKey, sign, verify} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
-import {sha256Canonical, sha256Text} from '../../core/canonical-json.ts';
-import {detectTestTamperingInDiff} from '../../core/failure-guard.ts';
-import {isFileInsideScope} from '../../core/glob-scope.ts';
-import {TEST_POLICY_PATH} from '../../testing/qa-lead.ts';
+import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
+import {detectTestTamperingInDiff} from '../core/failure-guard.ts';
+import {isFileInsideScope} from '../core/glob-scope.ts';
+import {TEST_POLICY_PATH} from '../verification/testing/qa-lead.ts';
 import {
   detectProtectedConfigEdits,
   detectSuppressionDirectivesInDiff,
-} from '../../core/static-gates.ts';
+} from '../core/static-gates.ts';
 
 export function guardCandidatePatch(
   patch: string,

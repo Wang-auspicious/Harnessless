@@ -1,7 +1,7 @@
 import type {
   DiscoveredLocalCli,
   LocalCliId,
-} from '../../../../engines/local-cli-discovery.ts';
+} from '../../../../main/providers/local-cli-discovery.ts';
 import type {
   AgentBindingKind,
   GatewaySnapshot,

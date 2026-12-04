@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {ForgeStore} from '../src/main/persistence/database.ts';
-import {OrchestrationStore} from '../src/orchestration/store.ts';
+import {OrchestrationStore} from '../src/main/orchestration/store.ts';
 import {
   loadChiefWorkerReports,
   readChiefWorkerReport,
-} from '../src/engines/chief-worker-reports.ts';
+} from '../src/main/bots/chief-worker-reports.ts';
 
 test('the resumed chief receives complete reports or an explicit, source-scoped continuation cursor', () => {
   const store = new ForgeStore(':memory:');

@@ -5,7 +5,7 @@ import type {
   BotSkillCatalogEntry,
   BotTemplateCategory,
 } from './bot-system.ts';
-import type {LocalCliId} from '../engines/local-cli-discovery.ts';
+import type {LocalCliId} from '../main/providers/local-cli-discovery.ts';
 
 export type BotRoleKind =
   | 'chief'

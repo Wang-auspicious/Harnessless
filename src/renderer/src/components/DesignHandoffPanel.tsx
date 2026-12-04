@@ -1,6 +1,6 @@
 import {useState} from 'react';
-import type {DesignRevision} from '../../../software-design/reviews.ts';
-import type {DesignHandoffReceipt} from '../../../software-design/handoff.ts';
+import type {DesignRevision} from '../../../main/spec-workflow/software-design/reviews.ts';
+import type {DesignHandoffReceipt} from '../../../main/spec-workflow/software-design/handoff.ts';
 import {forgeApi} from '../api/client.ts';
 
 export function DesignHandoffPanel({snapshot}: {snapshot: DesignRevision}) {

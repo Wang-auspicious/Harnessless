@@ -6,7 +6,7 @@ import type {ChatReasoningEffort, ConversationRunOptions} from '../../../shared/
 import type {
   LocalCliId,
   LocalCliRegistrySnapshot,
-} from '../../../engines/local-cli-discovery.ts';
+} from '../../../main/providers/local-cli-discovery.ts';
 import type {ProjectVerificationConfig} from '../../../shared/v4-types.ts';
 import type {
   ProactiveRuleRecord,

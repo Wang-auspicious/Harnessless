@@ -12,9 +12,9 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {basename, join, resolve} from 'node:path';
 import {test} from 'node:test';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import type {TestPlan} from '../src/shared/testing-types.ts';
-import {executeTestSuite} from '../src/testing/executor.ts';
+import {executeTestSuite} from '../src/main/verification/testing/executor.ts';
 
 const modules = process.env['TESTPILOT_VERIFY_NODE_MODULES'];
 const trusted = process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] === '1';

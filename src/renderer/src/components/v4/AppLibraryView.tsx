@@ -1,6 +1,6 @@
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {useEffect, useState, type ReactElement} from 'react';
-import type {DiscoveredLocalCli} from '../../../../engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import type {
   AppCategory,
   AppIntegrationRecord,

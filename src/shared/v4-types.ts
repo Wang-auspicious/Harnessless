@@ -582,7 +582,7 @@ export interface V4SessionDetail {
   readonly collabDoc?: CollabDocSnapshot;
   readonly unreadQueue?: readonly UnreadQueueItem[];
   readonly schedules?: readonly ScheduledTriggerRecord[];
-  readonly delegationSpans?: readonly import('../orchestration/types.ts').BotDelegationSpan[];
+  readonly delegationSpans?: readonly import('../main/orchestration/types.ts').BotDelegationSpan[];
 }
 
 export interface V4BootstrapPayload {
@@ -797,7 +797,7 @@ export interface UnifiedThreadEventItem {
 export type ChatReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ConversationRunOptions {
-  readonly cliId?: import('../engines/local-cli-discovery.ts').LocalCliId;
+  readonly cliId?: import('../main/providers/local-cli-discovery.ts').LocalCliId;
   readonly model?: string;
   readonly providerId?: string;
   readonly thinkingLevel?: ChatReasoningEffort;

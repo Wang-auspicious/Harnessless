@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import process from 'node:process';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 
 const {console, performance} = globalThis;
 const runner = new SandboxProcessRunner();

@@ -3,8 +3,8 @@ import {mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {it} from 'node:test';
-import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
-import {resolveBotBridgeForHost} from '../src/engines/bot-bridge.ts';
+import {BotWorkspaceStore} from '../src/main/bots/bot-workspace.ts';
+import {resolveBotBridgeForHost} from '../src/main/bots/bot-bridge.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {ForgeError} from '../src/shared/errors.ts';
 import {

@@ -10,7 +10,7 @@ import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   createChiefThreadHandlers,
   getChiefThread,
-} from '../src/engines/chief-thread-tools.ts';
+} from '../src/main/bots/chief-thread-tools.ts';
 
 test('the production thread entry audits Wave 0 rejection, projects its Twin decision and drains the thread priority queue', async () => {
   const temp = mkdtempSync(join(tmpdir(), 'forge-topology-admission-'));

@@ -9,8 +9,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
 import {McpStationServer} from '../src/main/daemon/adapters/mcp-station.ts';
-import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {GitWorktreeManager} from '../src/main/git/git-worktree.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';
 
 describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {

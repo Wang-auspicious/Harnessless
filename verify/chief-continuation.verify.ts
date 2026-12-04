@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
-import type {LocalCliInvokeRequest} from '../src/engines/local-cli-discovery.ts';
-import type {ChiefProgress} from '../src/engines/chief-turn-journal.ts';
+import type {LocalCliInvokeRequest} from '../src/main/providers/local-cli-discovery.ts';
+import type {ChiefProgress} from '../src/main/bots/chief-turn-journal.ts';
 import type {
   CollabPostRecord,
   MasterSession,

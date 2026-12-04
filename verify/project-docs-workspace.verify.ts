@@ -7,7 +7,7 @@ import test from 'node:test';
 import {
   parseDocFrontmatter,
   runConsistencyGate,
-} from '../src/engines/doc-consistency-gate.ts';
+} from '../src/main/spec-workflow/doc-consistency-gate.ts';
 import {
   assertSafeWorkspaceDocPath,
   createStarterBoardContent,
@@ -15,7 +15,7 @@ import {
   listProjectDocs,
   readProjectDoc,
   writeProjectDoc,
-} from '../src/engines/project-docs-workspace.ts';
+} from '../src/main/spec-workflow/project-docs-workspace.ts';
 
 test('ConsistencyGate enforces version lineage, REQ traceability, real-env tests, and blocks STALE downstream docs', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'forge-docs-gate-'));

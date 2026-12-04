@@ -1,8 +1,8 @@
-import type {CreateDesignInput, DesignInputDraft, WorkspaceInventory} from '../../../software-design/contracts.ts';
-import type {DesignGeneration} from '../../../software-design/generator.ts';
-import type {GenerationRequest} from '../../../software-design/design-schema.ts';
-import type {DesignRevision, ReviewRequest} from '../../../software-design/reviews.ts';
-import type {DesignHandoffReceipt} from '../../../software-design/handoff.ts';
+import type {CreateDesignInput, DesignInputDraft, WorkspaceInventory} from '../../../main/spec-workflow/software-design/contracts.ts';
+import type {DesignGeneration} from '../../../main/spec-workflow/software-design/generator.ts';
+import type {GenerationRequest} from '../../../main/spec-workflow/software-design/design-schema.ts';
+import type {DesignRevision, ReviewRequest} from '../../../main/spec-workflow/software-design/reviews.ts';
+import type {DesignHandoffReceipt} from '../../../main/spec-workflow/software-design/handoff.ts';
 import type {SpecIRContract} from '../../../shared/v4-types.ts';
 /**
  * Typed HTTP + Multiplexed SSE client for harnessless Renderer.

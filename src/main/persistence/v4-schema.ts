@@ -7,7 +7,7 @@ import {initChiefThreadSchema} from './chief-thread-schema.ts';
  */
 
 import type {DatabaseSync} from 'node:sqlite';
-import {initOrchestrationSchema} from '../../orchestration/schema.ts';
+import {initOrchestrationSchema} from '../orchestration/schema.ts';
 import {isDemoWorkspacePath} from './workspace-path.ts';
 import {initWorkspaceSuiteSchema} from './workspace-suite-schema.ts';
 

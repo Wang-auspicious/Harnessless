@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout} from 'node:timers/promises';
-import type {ModelInvocationResult} from '../src/engines/model-gateway.ts';
+import type {ModelInvocationResult} from '../src/main/providers/model-gateway.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {scopedEditResumePrefix} from '../src/shared/bot-chat.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';

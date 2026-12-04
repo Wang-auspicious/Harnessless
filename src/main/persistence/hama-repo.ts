@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {sha256Canonical} from '../../core/canonical-json.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
   ApprovedRequirementsBaseline,

@@ -11,28 +11,28 @@ import {
   artifactRef,
   documentKind,
   qaRetryDesignId,
-} from '../src/consistency/admission.ts';
-import type {ConsistencyReport} from '../src/consistency/contracts.ts';
-import {checkStructure} from '../src/consistency/checker.ts';
-import {ConsistencyCapability} from '../src/consistency/capability.ts';
-import {checkHistoricalSource} from '../src/consistency/code-checker.ts';
-import type {EngineeringDesign} from '../src/consistency/design.ts';
-import {gitRead, inspectSource} from '../src/consistency/source-baseline.ts';
+} from '../src/main/spec-workflow/consistency/admission.ts';
+import type {ConsistencyReport} from '../src/main/spec-workflow/consistency/contracts.ts';
+import {checkStructure} from '../src/main/spec-workflow/consistency/checker.ts';
+import {ConsistencyCapability} from '../src/main/spec-workflow/consistency/capability.ts';
+import {checkHistoricalSource} from '../src/main/spec-workflow/consistency/code-checker.ts';
+import type {EngineeringDesign} from '../src/main/spec-workflow/consistency/design.ts';
+import {gitRead, inspectSource} from '../src/main/spec-workflow/consistency/source-baseline.ts';
 import {
   evidenceIsCurrent,
   writeDocument,
   type EngineeringDocument,
-} from '../src/consistency/documents.ts';
-import {sha256Canonical} from '../src/core/canonical-json.ts';
+} from '../src/main/spec-workflow/consistency/documents.ts';
+import {sha256Canonical} from '../src/main/core/canonical-json.ts';
 import {
   dslObject,
   dslString,
   extractJsonPayload,
-} from '../src/core/schema-dsl.ts';
-import {validateCompiledMissionPlan} from '../src/core/spec-validator.ts';
-import {invokePlanningModel} from '../src/engines/planning-model.ts';
+} from '../src/main/core/schema-dsl.ts';
+import {validateCompiledMissionPlan} from '../src/main/core/spec-validator.ts';
+import {invokePlanningModel} from '../src/main/orchestration/planning-model.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
-import {WorktreeLockManager} from '../src/sandbox/worktree-lock.ts';
+import {WorktreeLockManager} from '../src/main/git/worktree-lock.ts';
 import type {
   CreateMissionRequest,
   MissionDetailSnapshot,
@@ -47,8 +47,8 @@ import type {
   AgentInvocationRequest,
   AgentInvocationResult,
 } from '../src/main/daemon/adapters/contracts.ts';
-import {planQaLead} from '../src/testing/qa-lead-agent.ts';
-import {readJointTestPolicy} from '../src/testing/qa-lead.ts';
+import {planQaLead} from '../src/main/verification/testing/qa-lead-agent.ts';
+import {readJointTestPolicy} from '../src/main/verification/testing/qa-lead.ts';
 import type {TestExecutionEvidence} from '../src/shared/testing-types.ts';
 
 type EngineeringIndex = {
@@ -1685,7 +1685,7 @@ test('mocked live adapter output plans real Twin-Graph gates and a semantic conf
       baseCommit: change.baseCommitSha,
       tree: 'tree-fixture',
       suiteDigest: 'suite-fixture',
-      specDigest: (await import('../src/core/canonical-json.ts')).sha256Text(
+      specDigest: (await import('../src/main/core/canonical-json.ts')).sha256Text(
         change.specMarkdown,
       ),
       policyDigest: sha256Canonical(testedNode.testing!.suite),

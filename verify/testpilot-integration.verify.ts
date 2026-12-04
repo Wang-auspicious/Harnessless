@@ -6,20 +6,20 @@ import {test, type TestContext} from 'node:test';
 import {setTimeout as wait} from 'node:timers/promises';
 import type {IAgentAdapterHub} from '../src/main/daemon/adapters/contracts.ts';
 import {McpStationServer} from '../src/main/daemon/adapters/mcp-station.ts';
-import type {PhaseBlueprint} from '../src/core/twin-graph.ts';
-import type {CompletionCertifier} from '../src/engines/certifier.ts';
-import {ContinuityEngine} from '../src/engines/continuity.ts';
-import type {InfraStewardEngine} from '../src/engines/infra-steward.ts';
-import {MissionOrchestrator} from '../src/engines/mission-orchestrator.ts';
-import {RequirementClosureEngine} from '../src/engines/requirement-closure.ts';
-import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
-import {TestPilotCandidate} from '../src/engines/testpilot-candidate.ts';
-import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
-import type {HamaEngine} from '../src/requirements/hama-engine.ts';
-import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import type {PhaseBlueprint} from '../src/main/core/twin-graph.ts';
+import type {CompletionCertifier} from '../src/main/verification/certifier.ts';
+import {ContinuityEngine} from '../src/main/memory/continuity.ts';
+import type {InfraStewardEngine} from '../src/main/orchestration/infra-steward.ts';
+import {MissionOrchestrator} from '../src/main/orchestration/mission-orchestrator.ts';
+import {RequirementClosureEngine} from '../src/main/spec-workflow/requirement-closure.ts';
+import {TaskGitCandidate} from '../src/main/git/task-git-candidate.ts';
+import {TestPilotCandidate} from '../src/main/verification/testpilot-candidate.ts';
+import {HindsightEngine} from '../src/main/memory/hindsight-engine.ts';
+import type {HamaEngine} from '../src/main/spec-workflow/requirements/hama-engine.ts';
+import {GitWorktreeManager} from '../src/main/git/git-worktree.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';
-import {planJointTesting, readJointTestPolicy} from '../src/testing/qa-lead.ts';
+import {planJointTesting, readJointTestPolicy} from '../src/main/verification/testing/qa-lead.ts';
 
 const suite = (name: string, level = 'unit') => ({
   framework: 'node',

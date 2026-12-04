@@ -5,7 +5,7 @@
  */
 
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import type {WorkspaceSuiteEngine} from '../../engines/workspace-suite-engine.ts';
+import type {WorkspaceSuiteEngine} from '../orchestration/workspace-suite-engine.ts';
 import type {
   DashboardPerspectiveId,
   DashboardViewLayout,

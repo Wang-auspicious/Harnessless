@@ -5,7 +5,7 @@ import {test} from 'node:test';
 
 test('requirements-collab excludes internal protocol self-repair entries from user-facing tool_trace', () => {
   const src = readFileSync(
-    join(process.cwd(), 'src/engines/requirements-collab.ts'),
+    join(process.cwd(), 'src/main/spec-workflow/requirements-collab.ts'),
     'utf8',
   );
   assert.match(src, /filter\(note => note\.tool !== 'protocol'\)/);
@@ -23,7 +23,7 @@ test('ClaudeStreamCards maps task_upsert and filters legacy protocol repair rows
 
 test('scoped-bot-edit retries transient empty response and timeout glitches before failing', () => {
   const src = readFileSync(
-    join(process.cwd(), 'src/engines/scoped-bot-edit.ts'),
+    join(process.cwd(), 'src/main/bots/scoped-bot-edit.ts'),
     'utf8',
   );
   assert.match(src, /isTransientProposalGlitch/);

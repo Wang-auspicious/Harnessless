@@ -2,8 +2,8 @@ import {useEffect, useState} from 'react';
 import type {
   DesignRevision,
   ReviewRequest,
-} from '../../../software-design/reviews.ts';
-import type {DesignGeneration} from '../../../software-design/generator.ts';
+} from '../../../main/spec-workflow/software-design/reviews.ts';
+import type {DesignGeneration} from '../../../main/spec-workflow/software-design/generator.ts';
 import type {SpecIRContract} from '../../../shared/v4-types.ts';
 import {forgeApi} from '../api/client';
 import {DesignHandoffPanel} from './DesignHandoffPanel';

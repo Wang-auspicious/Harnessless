@@ -6,7 +6,7 @@ import {
   computeNarrowedScope,
   detectActiveTaskConflicts,
   pathsOverlap,
-} from '../src/engines/task-conflict-detector.ts';
+} from '../src/main/orchestration/task-conflict-detector.ts';
 import type {EngineeringTaskRecord} from '../src/shared/workspace-suite-types.ts';
 
 function makeTask(

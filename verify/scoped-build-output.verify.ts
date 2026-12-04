@@ -12,10 +12,10 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {withOfflineNpmPreparation} from '../src/engines/scoped-npm-preparation.ts';
-import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
-import {observeScopedFiles} from '../src/engines/scoped-file-observer.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {withOfflineNpmPreparation} from '../src/main/git/scoped-npm-preparation.ts';
+import {TaskGitCandidate} from '../src/main/git/task-git-candidate.ts';
+import {observeScopedFiles} from '../src/main/git/scoped-file-observer.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 
 test('隔离验收从指定子目录准备依赖，构建产物不进入候选提交', async () => {
   const root = mkdtempSync(join(tmpdir(), 'forge-hybrid-build-'));

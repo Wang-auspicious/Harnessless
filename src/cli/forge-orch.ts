@@ -1,8 +1,8 @@
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
-import {runConsistencyGate} from '../engines/doc-consistency-gate.ts';
-import {initProjectBaselineDocs} from '../engines/project-docs-workspace.ts';
-import {ReqLeadOrchestrator} from '../engines/req-lead-orchestrator.ts';
+import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
+import {initProjectBaselineDocs} from '../main/spec-workflow/project-docs-workspace.ts';
+import {ReqLeadOrchestrator} from '../main/spec-workflow/req-lead-orchestrator.ts';
 import {
   ORCHESTRATION_CLI_VERSION,
   OrchestrationStore,
@@ -10,7 +10,7 @@ import {
   normalizeProviderKey,
   type OrchMessageType,
   type OrchTaskStatus,
-} from '../orchestration/index.ts';
+} from '../main/orchestration/index.ts';
 
 interface ParsedArgs {
   readonly positionals: string[];

@@ -1,4 +1,4 @@
-import type {LocalCliId} from '../engines/local-cli-discovery.ts';
+import type {LocalCliId} from '../main/providers/local-cli-discovery.ts';
 import type {
   BotAvatarOutfit,
   BotItemsStaleSetting,

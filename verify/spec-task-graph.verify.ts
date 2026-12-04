@@ -4,7 +4,7 @@ import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
   parseTasksMarkdown,
-} from '../src/engines/spec-task-graph.ts';
+} from '../src/main/orchestration/spec-task-graph.ts';
 import type {UnifiedThreadProjection} from '../src/shared/v4-types.ts';
 
 test('parseTasksMarkdown parses stage comments, hierarchical tasks, deps, owners, checkpoints, and detects cycles', () => {

@@ -5,9 +5,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
-import {ChiefSupervisor} from '../src/engines/chief-supervisor.ts';
-import {BENCHMARK_PI_MODEL} from '../src/engines/benchmark-model-lock.ts';
-import type {LocalCliInvokeRequest} from '../src/engines/local-cli-discovery.ts';
+import {ChiefSupervisor} from '../src/main/bots/chief-supervisor.ts';
+import {BENCHMARK_PI_MODEL} from '../src/main/providers/benchmark-model-lock.ts';
+import type {LocalCliInvokeRequest} from '../src/main/providers/local-cli-discovery.ts';
 import type {
   CollabPostRecord,
   V4SessionDetail,

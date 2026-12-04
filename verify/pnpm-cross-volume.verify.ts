@@ -15,9 +15,9 @@ import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {dirname, join, relative, toNamespacedPath} from 'node:path';
 import {test} from 'node:test';
-import {TaskGitCandidate} from '../src/engines/task-git-candidate.ts';
-import {pnpmOfflineStoreEnvironment} from '../src/sandbox/pnpm-offline-store.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {TaskGitCandidate} from '../src/main/git/task-git-candidate.ts';
+import {pnpmOfflineStoreEnvironment} from '../src/main/verification/sandbox/pnpm-offline-store.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 
 test('Windows cross-volume verifier inherits the verified origin pnpm store only for offline install', async t => {
   const runner = new SandboxProcessRunner();

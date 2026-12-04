@@ -1,6 +1,6 @@
 import {useEffect, useState, type ReactElement} from 'react';
 import type {ConversationPlanItem} from '../../../../shared/v4-types.ts';
-import {readTracePlan} from '../../../../engines/conversation-plan.ts';
+import {readTracePlan} from '../../../../main/orchestration/conversation-plan.ts';
 import type {
   ChiefTurnLiveState,
   CollabPostRecord,

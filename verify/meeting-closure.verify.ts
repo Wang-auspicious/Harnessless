@@ -3,8 +3,8 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import type {DiscoveredLocalCli} from '../src/engines/local-cli-discovery.ts';
-import {WorkspaceSuiteEngine} from '../src/engines/workspace-suite-engine.ts';
+import type {DiscoveredLocalCli} from '../src/main/providers/local-cli-discovery.ts';
+import {WorkspaceSuiteEngine} from '../src/main/orchestration/workspace-suite-engine.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   MeetingDetailPayload,

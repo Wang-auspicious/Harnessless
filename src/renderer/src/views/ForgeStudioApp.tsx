@@ -45,7 +45,7 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../api/v4-types.ts';
-import type {DiscoveredLocalCli} from '../../../engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../main/providers/local-cli-discovery.ts';
 import type {WorkspaceProjectReference} from '../../../shared/v4-types.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../shared/bot-chat.ts';
 import type {

@@ -1,10 +1,10 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename} from 'node:path';
-import type {MasterAgentEngine} from '../../engines/master-agent.ts';
-import {listChiefThreads} from '../../engines/chief-thread-tools.ts';
-import {resolveBotBridgeForHost} from '../../engines/bot-bridge.ts';
-import {botDocumentName, type BotSettings} from '../../engines/bot-workspace.ts';
-import {discoverLocalClisAsync} from '../../engines/local-cli-discovery.ts';
+import type {MasterAgentEngine} from '../bots/master-agent.ts';
+import {listChiefThreads} from '../bots/chief-thread-tools.ts';
+import {resolveBotBridgeForHost} from '../bots/bot-bridge.ts';
+import {botDocumentName, type BotSettings} from '../bots/bot-workspace.ts';
+import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {
   BOT_ITEMS_STALE_OPTIONS,
   BOT_PERMISSION_MODES,

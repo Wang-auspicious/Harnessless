@@ -24,7 +24,7 @@ import {
   shell,
   type WebFrameMain,
 } from 'electron';
-import {discoverLocalClisAsync} from '../../engines/local-cli-discovery.ts';
+import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../daemon/runtime.ts';
 import {desktopDataDirectory,runtimeNamespace} from '../daemon/runtime-ownership.ts';
 import {registerElectronSafeStorage} from '../daemon/secret-vault.ts';

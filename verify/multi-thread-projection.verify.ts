@@ -13,15 +13,15 @@ import {tmpdir} from 'node:os';
 import {basename, delimiter, dirname, join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {createChiefThreadHandlers} from '../src/engines/chief-thread-tools.ts';
+import {createChiefThreadHandlers} from '../src/main/bots/chief-thread-tools.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,
   readBenchmarkModelEvidence,
-} from '../src/engines/benchmark-model-lock.ts';
-import type {LocalCliInvokeRequest} from '../src/engines/local-cli-discovery.ts';
-import type {ChiefProgress} from '../src/engines/chief-turn-journal.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
+import type {LocalCliInvokeRequest} from '../src/main/providers/local-cli-discovery.ts';
+import type {ChiefProgress} from '../src/main/bots/chief-turn-journal.ts';
 import type {DashboardMetricsSnapshot} from '../src/shared/workspace-suite-types.ts';
 import type {
   MasterSession,

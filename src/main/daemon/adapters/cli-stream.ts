@@ -3,11 +3,11 @@
  * `workbuddy`, and custom CLI manifests).
  */
 
-import type {ISandboxProcessRunner} from '../../../sandbox/contracts.ts';
+import type {ISandboxProcessRunner} from '../../verification/sandbox/contracts.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
-} from '../../../engines/benchmark-model-lock.ts';
+} from '../../providers/benchmark-model-lock.ts';
 import type {AgentAdapterManifest} from '../../../shared/types.ts';
 import type {
   AgentInvocationRequest,

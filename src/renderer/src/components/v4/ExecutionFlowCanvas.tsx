@@ -7,7 +7,7 @@ import {
   type FlowNodeStatus,
   type FlowPlanLike,
   type ParsedTasksMdResult,
-} from '../../../../engines/spec-task-graph.ts';
+} from '../../../../main/orchestration/spec-task-graph.ts';
 import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';

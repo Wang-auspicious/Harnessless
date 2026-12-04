@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createChiefThreadHandlers} from '../src/engines/chief-thread-tools.ts';
+import {createChiefThreadHandlers} from '../src/main/bots/chief-thread-tools.ts';
 import assert from 'node:assert/strict';
 import {Buffer} from 'node:buffer';
 import {
@@ -14,7 +14,7 @@ import {tmpdir} from 'node:os';
 import {resolve, join} from 'node:path';
 import process from 'node:process';
 import {supportsChiefToolCalling} from '../src/shared/bot-workspace.ts';
-import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
+import {BotWorkspaceStore} from '../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   CdpClient,

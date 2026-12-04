@@ -30,9 +30,9 @@ import type {
   ISandboxProcessRunner,
   ProcessRunOptions,
   ProcessRunResult,
-} from '../src/sandbox/contracts.ts';
-import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+} from '../src/main/verification/sandbox/contracts.ts';
+import {GitWorktreeManager} from '../src/main/git/git-worktree.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';
 import {BUILTIN_ADAPTER_MANIFESTS} from '../src/main/persistence/schema.ts';
 

@@ -1,7 +1,7 @@
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
 import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
-import type {DiscoveredLocalCli} from '../../../../engines/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
 import {
   Suspense,

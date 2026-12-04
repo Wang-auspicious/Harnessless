@@ -1,5 +1,5 @@
 import type {ReactElement} from 'react';
-import type {BotDelegationSpan} from '../../../../orchestration/types.ts';
+import type {BotDelegationSpan} from '../../../../main/orchestration/types.ts';
 import {AgentBrandIcon, type AgentBrandId} from './AgentAvatar.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 

@@ -10,7 +10,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {
   computeAdapterOperationalProfile,
   selectHealthyAdapterForRole,
-} from '../../core/telemetry.ts';
+} from '../core/telemetry.ts';
 import type {EvidenceSearchHit} from '../../shared/api.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {

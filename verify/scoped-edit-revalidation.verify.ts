@@ -15,7 +15,7 @@ import {test} from 'node:test';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   readBenchmarkModelEvidence,
-} from '../src/engines/benchmark-model-lock.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {scopedEditRevalidationCommand} from '../src/shared/bot-chat.ts';
 import type {

@@ -547,10 +547,10 @@ export interface V4SessionDetail {
   readonly collabDoc?: CollabDocSnapshot;
   readonly unreadQueue?: readonly UnreadQueueItem[];
   readonly schedules?: readonly ScheduledTriggerRecord[];
-  readonly delegationSpans?: readonly import('../../../orchestration/types.ts').BotDelegationSpan[];
+  readonly delegationSpans?: readonly import('../../../main/orchestration/types.ts').BotDelegationSpan[];
 }
 
-export type {BotDelegationSpan} from '../../../orchestration/types.ts';
+export type {BotDelegationSpan} from '../../../main/orchestration/types.ts';
 
 export type {
   ChiefToolLiveEvent,

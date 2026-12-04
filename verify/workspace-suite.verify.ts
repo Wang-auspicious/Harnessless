@@ -8,7 +8,7 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {WorkspaceSuiteEngine} from '../src/engines/workspace-suite-engine.ts';
+import {WorkspaceSuiteEngine} from '../src/main/orchestration/workspace-suite-engine.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {DashboardMetricsSnapshot} from '../src/shared/workspace-suite-types.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';

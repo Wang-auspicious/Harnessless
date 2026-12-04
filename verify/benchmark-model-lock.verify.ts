@@ -27,11 +27,11 @@ import {
   benchmarkModelLocked,
   readBenchmarkModelEvidence,
   recordBenchmarkPiResult,
-} from '../src/engines/benchmark-model-lock.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
 import {
   buildInteractivePtySpec,
   invokeLocalCli,
-} from '../src/engines/local-cli-discovery.ts';
+} from '../src/main/providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 const blocked = {code: 'POLICY_DENIED'};

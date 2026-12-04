@@ -12,7 +12,7 @@ import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   ArtifactPin,
