@@ -114,6 +114,26 @@ export interface DispatchReadinessResult {
   readonly consistencyReport: ConsistencyGateReport | null;
 }
 
+export interface SpecExecutionReceiptInput {
+  readonly workspacePath: string;
+  readonly changeId: string;
+  readonly taskTitle: string;
+  readonly runId: string;
+  readonly status: 'verified' | 'failed';
+  readonly modelLabel: string;
+  readonly verifyCommand: string | null;
+  readonly fileScope: readonly string[];
+  readonly outputExcerpt: string;
+  readonly completedAt: string;
+}
+
+export interface SpecExecutionReceiptResult {
+  readonly recorded: boolean;
+  readonly deduplicated: boolean;
+  readonly taskChecked: string | null;
+  readonly evidencePath: string | null;
+}
+
 function sha256Utf8(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -872,6 +892,116 @@ export class SpecWorkflowService {
     this.store.save(updated);
     this.emit('v4.spec_workflow.updated', {workflow: updated});
     return {workflow: updated, tasks: projected, createdCount, reusedCount};
+  }
+
+  recordExecutionReceipt(
+    input: SpecExecutionReceiptInput,
+  ): SpecExecutionReceiptResult {
+    const root = resolve(input.workspacePath);
+    const safeChangeId = validateChangeId(input.changeId);
+    const baseDir = `docs/changes/${safeChangeId}`;
+    const evidenceRel = `${baseDir}/evidence.md`;
+    const tasksRel = `${baseDir}/tasks.md`;
+    const evidenceAbs = join(root, evidenceRel);
+    const tasksAbs = join(root, tasksRel);
+
+    if (!existsSync(evidenceAbs)) {
+      return {
+        recorded: false,
+        deduplicated: false,
+        taskChecked: null,
+        evidencePath: null,
+      };
+    }
+
+    const existingEvidence = readFileSync(evidenceAbs, 'utf8');
+    if (existingEvidence.includes(`\`${input.runId}\``)) {
+      return {
+        recorded: false,
+        deduplicated: true,
+        taskChecked: null,
+        evidencePath: evidenceRel,
+      };
+    }
+
+    const safeCell = (val: string, limit = 160) =>
+      val
+        .replace(/[\r\n|]+/g, ' ')
+        .trim()
+        .slice(0, limit) || '—';
+    const scopeLabel =
+      input.fileScope.length > 0 ? input.fileScope.join(', ') : '—';
+    const row = `| \`${input.runId}\` | ${input.completedAt.slice(0, 16).replace('T', ' ')} | ${input.status} | ${safeCell(input.taskTitle, 90)} | ${safeCell(input.modelLabel, 60)} | ${safeCell(scopeLabel, 90)} | ${safeCell(input.verifyCommand ?? 'default', 80)} | ${safeCell(input.outputExcerpt, 140)} |`;
+
+    const heading = '## Execution & Verification Receipts';
+    let nextEvidence: string;
+    if (existingEvidence.includes(heading)) {
+      nextEvidence = `${existingEvidence.trimEnd()}\n${row}\n`;
+    } else {
+      nextEvidence = [
+        existingEvidence.trimEnd(),
+        '',
+        heading,
+        '| Run ID | Time | Outcome | Task | Model | Scope | Verify | Receipt |',
+        '| --- | --- | --- | --- | --- | --- | --- | --- |',
+        row,
+        '',
+      ].join('\n');
+    }
+    writeProjectDoc(root, evidenceRel, nextEvidence);
+
+    let taskChecked: string | null = null;
+    const taskCodeMatch = /^\[([A-Za-z0-9._-]+)\]/.exec(input.taskTitle.trim());
+    if (input.status === 'verified' && taskCodeMatch && existsSync(tasksAbs)) {
+      const taskCode = taskCodeMatch[1]!;
+      const rawTasks = readFileSync(tasksAbs, 'utf8');
+      const escaped = taskCode.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const lineRe = new RegExp(
+        `^(\\s*-\\s+)\\[ \\](\\s+\\*\\*${escaped}\\*\\*(?=\\s|$))`,
+        'm',
+      );
+      if (lineRe.test(rawTasks)) {
+        const nextTasks = rawTasks.replace(lineRe, '$1[x]$2');
+        writeProjectDoc(root, tasksRel, nextTasks);
+        taskChecked = taskCode;
+      }
+    }
+
+    // Refresh digests for evidence.md and tasks.md inside the persisted freeze manifest
+    // so legitimate machine receipts never trigger false drift while spec/prd tampering still does.
+    const wf = this.store.findByChangeId(root, safeChangeId);
+    if (wf?.freezeManifest) {
+      const updatedFiles = wf.freezeManifest.files.map(entry => {
+        if (entry.relPath !== evidenceRel && entry.relPath !== tasksRel) {
+          return entry;
+        }
+        const abs = join(root, entry.relPath);
+        if (!existsSync(abs)) return entry;
+        const raw = readFileSync(abs, 'utf8');
+        return {
+          relPath: entry.relPath,
+          sha256: sha256Utf8(raw),
+          bytes: Buffer.byteLength(raw, 'utf8'),
+        };
+      });
+      const updatedWf: RequirementSpecWorkflow = {
+        ...wf,
+        freezeManifest: {
+          ...wf.freezeManifest,
+          files: updatedFiles,
+        },
+        updatedAt: input.completedAt,
+      };
+      this.store.save(updatedWf);
+      this.refreshIntegrity(updatedWf);
+    }
+
+    return {
+      recorded: true,
+      deduplicated: false,
+      taskChecked,
+      evidencePath: evidenceRel,
+    };
   }
 
   private refreshIntegrity(
