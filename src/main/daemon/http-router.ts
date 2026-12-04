@@ -239,8 +239,8 @@ export class ForgeHttpServer {
     }
 
     this.heartbeatTimer = setInterval(() => {
-      for (const client of this.sseClients) {
-        client.write(': heartbeat\n\n');
+      for (const client of [...this.sseClients]) {
+        this.writeSseFrame(client, ': heartbeat\n\n');
       }
     }, 15_000);
     this.heartbeatTimer.unref();
@@ -251,8 +251,15 @@ export class ForgeHttpServer {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
-    for (const client of this.sseClients) {
-      client.end();
+    for (const client of [...this.sseClients]) {
+      this.sseClients.delete(client);
+      if (!client.destroyed && !client.writableEnded) {
+        try {
+          client.end();
+        } catch {
+          client.destroy();
+        }
+      }
     }
     this.sseClients.clear();
     this.yjsHub.close();
@@ -271,10 +278,36 @@ export class ForgeHttpServer {
     await Promise.allSettled([...this.activeRequests]);
   }
 
-  broadcast(event: ForgeSseEvent | V4SseEvent): void {
-    const frame = `data: ${JSON.stringify(event)}\n\n`;
-    for (const client of this.sseClients) {
+  getSseClientCount(): number {
+    return this.sseClients.size;
+  }
+
+  private detachSseClient(client: ServerResponse): void {
+    this.sseClients.delete(client);
+  }
+
+  private writeSseFrame(client: ServerResponse, frame: string): boolean {
+    if (client.destroyed || client.writableEnded) {
+      this.sseClients.delete(client);
+      return false;
+    }
+    try {
       client.write(frame);
+      return true;
+    } catch {
+      this.sseClients.delete(client);
+      if (!client.destroyed) {
+        client.destroy();
+      }
+      return false;
+    }
+  }
+
+  broadcast(event: ForgeSseEvent | V4SseEvent): void {
+    if (this.sseClients.size === 0) return;
+    const frame = `data: ${JSON.stringify(event)}\n\n`;
+    for (const client of [...this.sseClients]) {
+      this.writeSseFrame(client, frame);
     }
   }
 
@@ -349,11 +382,15 @@ export class ForgeHttpServer {
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
         });
-        res.write(': connected\n\n');
+        res.flushHeaders?.();
+        const detach = (): void => {
+          this.detachSseClient(res);
+        };
+        req.once('close', detach);
+        res.once('close', detach);
+        res.once('error', detach);
         this.sseClients.add(res);
-        req.on('close', () => {
-          this.sseClients.delete(res);
-        });
+        this.writeSseFrame(res, ': connected\n\n');
         return;
       }
 

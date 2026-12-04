@@ -452,32 +452,49 @@ export class ForgeRuntime {
     }
 
     const watchdogTimer = setInterval(() => {
-      if (this.shuttingDown) {
+      if (this.shuttingDown || !this.store.isOpen) {
         return;
       }
       const d = this.store
         .getDaemons()
         .find(x => x.id === 'continuity_watchdog');
       if (d?.enabled) {
-        const p = this.continuity.tickWatchdog().finally(() => {
-          this.activeDaemonPromises.delete(p);
-        });
+        const p = this.continuity
+          .tickWatchdog()
+          .catch(error => {
+            if (!this.shuttingDown) {
+              console.error('[daemon] continuity_watchdog tick failed:', error);
+            }
+          })
+          .finally(() => {
+            this.activeDaemonPromises.delete(p);
+          });
         this.activeDaemonPromises.add(p);
       }
     }, 30_000);
     watchdogTimer.unref();
 
     const dreamTimer = setInterval(() => {
-      if (this.shuttingDown) {
+      if (this.shuttingDown || !this.store.isOpen) {
         return;
       }
       const d = this.store
         .getDaemons()
         .find(x => x.id === 'dreaming_consolidator');
       if (d?.enabled) {
-        const p = this.dreaming.runSleepConsolidation().finally(() => {
-          this.activeDaemonPromises.delete(p);
-        });
+        const p = this.dreaming
+          .runSleepConsolidation()
+          .catch(error => {
+            if (!this.shuttingDown) {
+              console.error(
+                '[daemon] dreaming_consolidator tick failed:',
+                error,
+              );
+            }
+          })
+          .finally(() => {
+            this.activeDaemonPromises.delete(p);
+          });
         this.activeDaemonPromises.add(p);
       }
     }, 180_000);

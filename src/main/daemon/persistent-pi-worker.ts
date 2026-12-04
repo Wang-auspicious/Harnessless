@@ -214,6 +214,7 @@ class PiWorker {
         },
         this.profile ? this.profile.remainingMs() : cap,
       );
+      timer.unref?.();
       this.replies.set(id, {resolve, reject, timer});
       this.child.stdin.write(JSON.stringify({id, type, ...body}) + '\n');
     });
@@ -234,6 +235,7 @@ class PiWorker {
         },
         this.profile ? this.profile.remainingMs() : cap,
       );
+      timer.unref?.();
       this.active = {resolve, reject, timer};
     });
     try {
@@ -244,6 +246,10 @@ class PiWorker {
         }),
       ]);
     } catch (error) {
+      if (this.active) {
+        clearTimeout(this.active.timer);
+        this.active = null;
+      }
       this.child.kill();
       throw error;
     }
