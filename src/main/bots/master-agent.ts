@@ -805,7 +805,7 @@ export class MasterAgentEngine {
         id: BOT_INBOX_SESSION_ID,
         title: language === 'en' ? 'Engineering Bot' : '工程 Bot',
         mode: 'solo',
-        executionMode: 'local',
+        executionMode: 'auto',
         workspacePath: '',
         hubId: '',
         repoId: '',
