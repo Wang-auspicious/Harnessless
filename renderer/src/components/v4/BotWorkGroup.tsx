@@ -100,45 +100,72 @@ export function BotWorkGroup({
   SwarmThreadCardProps,
   'busy' | 'onLaunchNativeTerminal' | 'onResumeThread'
 >): ReactElement {
-  const completed = work.workers.filter(
-    ({thread}) => thread.status === 'done',
+  // Collapse superseded failed attempts for the same task title so retries show one clean settled row.
+  const dedupedWorkers = (() => {
+    const byTitle = new Map<string, WorkerEntry>();
+    const retryCounts = new Map<string, number>();
+    for (const entry of work.workers) {
+      const key = entry.thread.title.trim().toLowerCase();
+      retryCounts.set(key, (retryCounts.get(key) ?? 0) + 1);
+      const prev = byTitle.get(key);
+      if (!prev) {
+        byTitle.set(key, entry);
+      } else if (
+        prev.thread.status === 'failed' &&
+        entry.thread.status !== 'failed'
+      ) {
+        byTitle.set(key, entry);
+      } else if (
+        entry.thread.status !== 'failed' ||
+        prev.thread.status === 'failed'
+      ) {
+        byTitle.set(key, entry);
+      }
+    }
+    return [...byTitle.entries()].map(([key, entry]) => ({
+      entry,
+      attempts: retryCounts.get(key) ?? 1,
+    }));
+  })();
+
+  const completed = dedupedWorkers.filter(
+    ({entry}) => entry.thread.status === 'done',
   ).length;
-  const failed = work.workers.filter(
-    ({thread}) => thread.status === 'failed',
+  const failed = dedupedWorkers.filter(
+    ({entry}) => entry.thread.status === 'failed',
   ).length;
-  const waiting = work.workers.filter(
-    ({thread}) => thread.status === 'awaiting_human',
+  const waiting = dedupedWorkers.filter(
+    ({entry}) => entry.thread.status === 'awaiting_human',
   ).length;
   return (
     <section
       className="cds-bot-work"
       aria-label={t(language, 'Bot 分工', 'Bot assignments')}
     >
-      {work.workers.length > 0 && (
+      {dedupedWorkers.length > 0 && (
         <details>
           <summary>
             <span className="cds-bot-work-summary-title">
               <span className="cds-bot-work-status-dot" aria-hidden="true" />
-              {t(language, '后台协作', 'Background work')}
+              {t(language, '后台执行', 'Background runs')}
             </span>
             <span className="cds-bot-work-summary-progress">
               <strong>
-                {completed}/{work.workers.length}
+                {completed}/{dedupedWorkers.length}
               </strong>{' '}
               {t(language, '已完成', 'done')}
             </span>
             <span className="cds-bot-work-summary-trail">
-              {t(language, 'Harnessless Bot → ', 'Harnessless Bot → ')}
-              {work.workers.slice(0, 3).map(({thread}, index) => (
-                <span key={thread.threadId}>
+              {dedupedWorkers.slice(0, 3).map(({entry}, index) => (
+                <span key={entry.thread.threadId}>
                   {index > 0 ? ' · ' : ''}
-                  {thread.title}
+                  {entry.thread.title}
                 </span>
               ))}
             </span>
             {failed > 0 && (
               <span className="is-failed">
-                {failed} {t(language, '项失败', 'failed')}
+                {failed} {t(language, '项未完成', 'failed')}
               </span>
             )}
             {waiting > 0 && (
@@ -147,7 +174,7 @@ export function BotWorkGroup({
               </span>
             )}
           </summary>
-          {work.workers.map(({thread, post, attachment}) => (
+          {dedupedWorkers.map(({entry: {thread, post, attachment}, attempts}) => (
             <div
               className="cds-bot-worker"
               data-status={thread.status}
@@ -157,14 +184,28 @@ export function BotWorkGroup({
                 <span className="cds-bot-worker-name">
                   <span className="cds-bot-worker-dot" aria-hidden="true" />
                   <strong>{thread.title}</strong>
-                </span>
-                <span className="cds-bot-worker-status">
-                  {t(
-                    language,
-                    statusText[thread.status][0],
-                    statusText[thread.status][1],
+                  {attempts > 1 && (
+                    <small style={{color: 'var(--ac-text-tertiary)', fontSize: 11}}>
+                      {t(language, `第 ${attempts} 次尝试`, `attempt ${attempts}`)}
+                    </small>
                   )}
                 </span>
+                <div style={{display: 'inline-flex', alignItems: 'center', gap: 8}}>
+                  <button
+                    type="button"
+                    className="cds-thread-link-btn"
+                    onClick={() => onOpen(post.id)}
+                  >
+                    {t(language, '查看线程记录', 'Open transcript')}
+                  </button>
+                  <span className="cds-bot-worker-status">
+                    {t(
+                      language,
+                      statusText[thread.status][0],
+                      statusText[thread.status][1],
+                    )}
+                  </span>
+                </div>
               </div>
               <div className="cds-bot-worker-card">
                 <SwarmThreadCard

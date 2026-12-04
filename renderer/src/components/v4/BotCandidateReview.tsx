@@ -81,8 +81,8 @@ export function BotCandidateReview({
         setError(
           t(
             language,
-            '此线程找不到与原工程和验收收据吻合的 Git 候选。',
-            'This thread has no Git candidate that matches its original project and verification receipt.',
+            '该线程暂无待审 Git 候选差异（可能已合并或仅做只读检查）。点击上方「查看线程记录」可查阅完整执行明细。',
+            'No pending Git candidate diff for this thread (it may already be applied or read-only). Open the thread transcript to inspect full output.',
           ),
         );
       } else {

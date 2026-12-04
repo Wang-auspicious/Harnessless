@@ -3072,14 +3072,19 @@ function MasterChatContent({
                                   className="ws-agent-circle-avatar is-xs"
                                   aria-hidden="true"
                                 >
-                                  <AgentBrandIcon
-                                    kernelId={resolveBrandForAgent({
-                                      avatarKey:
-                                        post.authorAvatar || post.authorId,
-                                    })}
-                                    theme={theme}
-                                    size={13}
-                                  />
+                                  {post.authorId.includes('archive') ||
+                                  post.authorName.includes('归档') ? (
+                                    <CdsIcon name="FileText" size="xs" />
+                                  ) : (
+                                    <AgentBrandIcon
+                                      kernelId={resolveBrandForAgent({
+                                        avatarKey:
+                                          post.authorAvatar || post.authorId,
+                                      })}
+                                      theme={theme}
+                                      size={13}
+                                    />
+                                  )}
                                 </span>
                               );
                             })()}
@@ -3441,24 +3446,30 @@ function MasterChatContent({
                     ? async item => {
                         const cleanTitle = cleanInboxTitle(item.title);
                         const summary = stripMarkdownToSummary(item.body, 140);
-                        // Never silently auto-send a template message; open the matching
-                        // live thread or prefill the composer draft so the user stays in control.
-                        const linkedThreadId =
-                          (item as {sourceRefId?: string; sourceId?: string}).sourceRefId ||
-                          (item as {sourceId?: string}).sourceId;
-                        const matchedThread = linkedThreadId
-                          ? liveThreads?.find(th => th.threadId === linkedThreadId)
-                          : undefined;
-                        if (matchedThread && onOpenLiveThread) {
-                          onOpenLiveThread(matchedThread);
-                          return;
-                        }
                         const prompt = t(
                           language,
                           `检查并处理「${cleanTitle}」：${summary}`,
                           `Inspect and handle "${cleanTitle}": ${summary}`,
                         );
-                        setComposerDraft(prev => ({...prev, text: prompt}));
+                        // Dispatch directly to Chief Bot and resolve the triage card so one click finishes the action.
+                        await onPostMessage({
+                          channelId: currentChannel?.id ?? activeChannel,
+                          content: prompt,
+                          intent: {id: crypto.randomUUID()},
+                          attachments: [],
+                        });
+                        await onResolveInboxItem(
+                          item,
+                          t(language, '已交由主 Bot 处理', 'Dispatched to Chief Bot'),
+                        );
+                        setSettledTriageReceipts(prev => [
+                          ...prev.filter(r => r.id !== item.id),
+                          {
+                            id: item.id,
+                            title: cleanTitle,
+                            actionLabel: t(language, '已交由 Bot 处理', 'Sent to Bot'),
+                          },
+                        ]);
                       }
                     : undefined
                 }

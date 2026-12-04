@@ -105,8 +105,14 @@ export function detectActiveTaskConflicts(
   ignoredConflictIds: ReadonlySet<string> = new Set(),
 ): readonly TaskScopeConflict[] {
   const active = tasks.filter(
-    t => t.status !== 'done' && t.dispatchStatus !== 'verified',
+    t =>
+      t.status !== 'done' &&
+      t.status !== 'in_review' &&
+      t.status !== 'blocked' &&
+      t.dispatchStatus !== 'verified',
   );
+  const isExecuting = (t: EngineeringTaskRecord): boolean =>
+    t.dispatchStatus === 'running' || t.dispatchStatus === 'queued';
   const byProject = new Map<string, EngineeringTaskRecord[]>();
   for (const task of active) {
     const projectKey = (
@@ -133,6 +139,9 @@ export function detectActiveTaskConflicts(
 
       for (let j = i + 1; j < list.length; j += 1) {
         const b = list[j]!;
+        // Planned idle backlog tasks never hold live write locks against each other;
+        // only flag when at least one task is actively executing or queued.
+        if (!isExecuting(a) && !isExecuting(b)) continue;
         const pathsB = getEffectiveTaskPaths(b);
         if (pathsB.length === 0) continue;
 

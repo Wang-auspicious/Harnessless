@@ -645,7 +645,7 @@ body.studio .cds-bot-worker-heading strong {
   color: var(--ac-text-primary);
 }
 
-body.studio .cds-bot-worker-heading span {
+body.studio .cds-bot-worker-heading > .cds-bot-worker-status {
   display: inline-flex;
   align-items: center;
   height: 20px;
