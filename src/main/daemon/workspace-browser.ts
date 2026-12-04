@@ -174,7 +174,7 @@ function subpath(scope: Scope, raw: string) {
   }
   if (
     p.split('/').some(part => part === '..' || part.toLowerCase() === '.git') ||
-    /[:\x00-\x1f]/.test(p)
+    /[:\p{Cc}]/u.test(p)
   )
     throw missing();
   return p

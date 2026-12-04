@@ -64,7 +64,6 @@ export function CenterEdgeTaskDrawer({
   activePlan,
   activeTaskId = null,
   language,
-  theme,
   onOpenTaskInFlow,
 }: CenterEdgeTaskDrawerProps): ReactElement | null {
   const [hovered, setHovered] = useState(false);

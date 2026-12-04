@@ -73,7 +73,7 @@ export function validateDesign(
     m.files.forEach((f, j) => {
       const p = `${path}.files[${j}]`;
       if (
-        /[\\:*?"<>|`\x00-\x1f]/.test(f.path) ||
+        /[\\:*?"<>|`\p{Cc}]/u.test(f.path) ||
         f.path
           .split('/')
           .some(

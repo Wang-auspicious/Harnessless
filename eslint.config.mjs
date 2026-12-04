@@ -11,7 +11,7 @@ export default [
       'release/**',
       'src/renderer/dist/**',
       'src/renderer/public/claude-grammars/**',
-      'src/renderer/src/components/v4/assets/claude-highlight.worker.js',
+      'src/renderer/src/components/v4/assets/claude-*.js',
       'node_modules/**',
     ],
   },
@@ -23,6 +23,16 @@ export default [
         project: './tsconfig.renderer.json',
         tsconfigRootDir: import.meta.dirname,
       },
+    },
+    rules: {
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          varsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+        },
+      ],
     },
   },
   {

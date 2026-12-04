@@ -162,7 +162,6 @@ export function EngineeringDashboardView({
   busy,
   onRefresh,
   onFocusWorkflow,
-  onOpenTwinForWorkflow,
   onOpenPage,
   onBackToChat,
 }: EngineeringDashboardViewProps): ReactElement {

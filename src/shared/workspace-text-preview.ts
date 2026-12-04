@@ -51,7 +51,7 @@ export function decodeWorkspaceText(bytes: Uint8Array): string | undefined {
     if (sample.includes('\0')) return;
     if (
       sample.includes('\uFFFD') &&
-      !/[^\u0000-\u007f\ufffd]/.test(sample) &&
+      !/[\u0080-\ufffc\ufffe\uffff]/.test(sample) &&
       high * 5 <= head.length &&
       highPairs * 2 < high &&
       !hasControls(new TextDecoder('windows-1252').decode(head))

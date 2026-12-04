@@ -278,7 +278,7 @@ export const ChatMarkdown = (() => {
     // A Unicode path without delimiters can run into surrounding prose. Accept full
     // tokens at punctuation/whitespace boundaries; the workspace still confirms them.
     const unicodeFile = /(?<![\p{L}\p{N}_/.:@\\~-])((?:[\p{L}\p{N}_.@+~-]+[/\\])*[\p{L}\p{N}_.@+~-]+\.[A-Za-z][A-Za-z0-9_+-]{0,14}(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\p{L}\p{N}_/\\-])/u.exec(text);
-    if (unicodeFile && /[^\x00-\x7f]/.test(unicodeFile[1]!) &&
+    if (unicodeFile && /[\u0080-\uffff]/.test(unicodeFile[1]!) &&
       !(bareFile && unicodeFile[1]!.endsWith(bareFile[1]!) &&
         /^[\p{Script=Han}]+$/u.test(unicodeFile[1]!.slice(0,-bareFile[1]!.length)) && !/^[/\\]/.test(bareFile[1]!))) {
       add(unicodeFile,[h('span',{'data-mp-file-ref':unicodeFile[1]!,'data-auto-file-label':'true'},unicodeFile[1]!)]);

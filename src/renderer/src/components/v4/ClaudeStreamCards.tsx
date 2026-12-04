@@ -480,7 +480,7 @@ export function ClaudeToolActivityStack({
                   }
                   onClick={e => {
                     e.stopPropagation();
-                    handleCopy(item.id, copyPayload);
+                    void handleCopy(item.id, copyPayload);
                   }}
                 >
                   <CdsIcon

@@ -47,11 +47,6 @@ import type {
   UnifiedThreadProjection,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
-import {
-  AgentBrandIcon,
-  resolveBrandForAgent,
-  type AgentBrandId,
-} from './AgentAvatar.tsx';
 import {BotCandidateReview} from './BotCandidateReview.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {
@@ -124,22 +119,6 @@ export interface ThreadDrawerTabProps {
     readonly onToggleFlow: () => void;
     readonly onToggleDocs: () => void;
   };
-}
-
-function resolveLiveBrand(vendorBrand?: string, botId?: string): AgentBrandId {
-  const b = (vendorBrand || '').toLowerCase();
-  if (
-    b === 'claude' ||
-    b === 'codex' ||
-    b === 'gemini' ||
-    b === 'deepseek' ||
-    b === 'pi' ||
-    b === 'opencode' ||
-    b === 'qwen'
-  ) {
-    return b as AgentBrandId;
-  }
-  return resolveBrandForAgent({avatarKey: botId || 'pi'});
 }
 
 function isRunningThreadStatus(status: string): boolean {
@@ -276,7 +255,6 @@ function ThreadConversation({
   language = 'zh-CN',
   busy,
   onReplyThread,
-  onOpenTab,
   breadcrumbContext,
 }: ThreadDrawerTabProps): ReactElement {
   const [viewMenuOpen, setViewMenuOpen] = useState(false);

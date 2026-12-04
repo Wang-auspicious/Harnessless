@@ -35,7 +35,6 @@ export function SuperAgentOverviewView({
   onRefresh,
   onSeedParallel,
   onFocusWorkflow,
-  onOpenTwinForWorkflow,
   onResolveAttention,
   onOpenPage,
   onBackToChat,

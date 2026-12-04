@@ -26,10 +26,7 @@ import {pipeline} from 'node:stream/promises';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename,resolve as resolvePath} from 'node:path';
 import {promisify} from 'node:util';
-import {
-  discoverLocalClisAsync,
-  type LocalCliId,
-} from '../providers/local-cli-discovery.ts';
+import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {probeAgentModelsSync} from '../providers/agent-model-probe.ts';
 import {readNativeTranscriptIncremental} from '../providers/native-transcript-decoder.ts';
 import {changeThreadMessageHistory} from '../bots/thread-message-history.ts';

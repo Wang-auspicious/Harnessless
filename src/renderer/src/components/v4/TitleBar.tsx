@@ -46,7 +46,6 @@ export interface TitleBarProps {
 }
 
 export function TitleBar({
-  quickChatHost,
   sidebarCollapsed,
   onToggleSidebar,
   onOpenSearch,
@@ -67,7 +66,6 @@ export function TitleBar({
   hasNativeOverlay,
   openTabs = [],
   activeCenterTabId = null,
-  detectedClis = [],
   onSelectCenterTab,
   onCloseCenterTab,
   onOpenInspectorTab,

@@ -13,7 +13,6 @@ import {
   blockBenchmarkModelRoute,
 } from './benchmark-model-lock.ts';
 import {
-  discoverLocalClis,
   invokeLocalCli,
   pickBestCallableCliModel,
   type CliToolTraceItem,
@@ -1736,10 +1735,8 @@ export class ModelGatewayEngine {
       if (attempted.has(key)) return null;
       attempted.add(key);
       const publishPlan = input.onPlan;
-      let publishedPlan = false;
       let responseText = "";
       let nextTextAt = 0;
-      let publishedShell = false;
       const result = await invokeLocalCli({
         cliId,
         model,
@@ -1764,11 +1761,9 @@ export class ModelGatewayEngine {
           nextTextAt = Date.now() + 80;
         }),
         onShellCalls:input.onShellCalls && (calls => {
-          publishedShell = calls.length > 0;
           input.onShellCalls!(calls);
         }),
         onPlan: publishPlan && (items => {
-          publishedPlan = items.length > 0;
           publishPlan(items.map(item => ({
             ...item, content: restorePrivacyMask(item.content, tokenMap),
           })));
