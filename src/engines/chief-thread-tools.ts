@@ -716,6 +716,38 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         .run(thread.id);
     }
   }
+  async function autoCommitCheckpointChanges(
+    thread: Thread,
+    label: string,
+    summary: string,
+  ): Promise<string | null> {
+    const dirty = (
+      await git.git(thread.worktreePath, ['status', '--porcelain'])
+    ).trim();
+    if (!dirty) return null;
+    const changed = dirty
+      .split(/\r?\n/)
+      .map(line => line.slice(3).trim().replace(/^"|"$/g, ''))
+      .filter(Boolean);
+    if (
+      thread.targetFiles.length > 0 &&
+      changed.some(p => !isFileInsideScope(p, thread.targetFiles))
+    ) {
+      conflict('检测到超出授权文件作用域的未提交改动，拒绝自动提交。');
+    }
+    await git.git(thread.worktreePath, ['add', '-A']);
+    const cleanSummary = summary.replace(/[\r\n]+/g, ' ').trim().slice(0, 140) || 'autonomous checkpoint';
+    await git.git(thread.worktreePath, [
+      '-c',
+      'user.name=Harnessless Bot',
+      '-c',
+      'user.email=bot@harnessless.local',
+      'commit',
+      '-m',
+      `checkpoint(${label}): ${cleanSummary}`,
+    ]);
+    return (await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])).trim();
+  }
   async function serverCheckpoint(
     thread: Thread,
     nodeId: string,
@@ -2099,6 +2131,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }
         return get(id);
       }
+      // Internalize Git bootstrap: empty or uninitialized folders never require manual git init/commit.
+      if (!existsSync(join(repo.localPath, '.git'))) {
+        await worktrees.ensureGitRepoInitialized(repo.localPath, 'main');
+      } else {
+        try {
+          await git.git(repo.localPath, ['rev-parse', '--verify', 'HEAD']);
+        } catch {
+          await worktrees.ensureGitRepoInitialized(repo.localPath, 'main');
+        }
+      }
       if (
         relative(await git.root(repo.localPath), realpathSync(repo.localPath))
       )
@@ -2385,12 +2427,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             return receipt;
           }
           const repo = await checkout(thread);
-          if (
-            (
-              await git.git(thread.worktreePath, ['status', '--porcelain'])
-            ).trim()
-          )
-            conflict('请先处理工作树尚未提交的修改。');
+          // Autonomously commit scoped edits before gate verification so every checkpoint has a real Git commit.
+          await autoCommitCheckpointChanges(
+            thread,
+            `gate-${input.gateSuite}`,
+            `pre-gate commit for ${thread.title}`,
+          );
           const sha = (
             await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
           ).trim();
