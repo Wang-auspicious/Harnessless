@@ -971,13 +971,8 @@ export class SwarmRuntime {
         authorColor: '#141413',
         modelLabel: 'PM Swarm',
         content:
-          botExecution?.kind === 'analysis'
-            ? isEn
-              ? `Assigned read-only analysis: ${spec.title}.\n\n${spec.goal}`
-              : `已派发只读分析「${spec.title}」。\n\n${spec.goal}`
-            : isEn
-              ? `Dispatched thread "${spec.title}". Working inside isolated scope.`
-              : `已派发线程「${spec.title}」，小队正在独立工作区内推进。`,
+          spec.goal?.trim() ||
+          (isEn ? `Thread: ${spec.title}` : `线程目标：${spec.title}`),
         attachments: [
           {
             id: `att-sw-${threadId}`,

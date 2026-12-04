@@ -1,5 +1,8 @@
 import {browserFilePreview, browserFileReference, searchWorkspaceFiles, streamWorkspaceAsset, workspaceEntries, workspaceFileScope} from './workspace-browser.ts';
-import {handleBotWorkspaceRoute} from './bot-workspace-routes.ts';
+import {
+  handleBotGroupRoute,
+  handleBotWorkspaceRoute,
+} from './bot-workspace-routes.ts';
 import {handleOrchestrationRoute} from './orchestration-routes.ts';
 import {
   checkOpenSpecConsistency,
@@ -229,6 +232,8 @@ export async function handleV4Route(
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
   if (path === '/api/v4/bots' || path.startsWith('/api/v4/bots/'))
     return handleBotWorkspaceRoute(req, res, url, master, helpers);
+  if (path === '/api/v4/bot-groups' || path.startsWith('/api/v4/bot-groups/'))
+    return handleBotGroupRoute(req, res, url, master, helpers);
   if (
     path === '/api/v4/orchestration' ||
     path.startsWith('/api/v4/orchestration/')
