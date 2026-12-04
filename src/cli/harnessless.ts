@@ -1,5 +1,9 @@
-import {DatabaseSync} from 'node:sqlite';
+import type {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
+import {
+  closeHardenedDatabase,
+  openHardenedDatabase,
+} from '../main/persistence/sqlite-hardening.ts';
 import {BotGroupStore} from '../main/bots/bot-group-store.ts';
 import {runParallelCodebaseGrounding} from '../main/spec-workflow/codebase-grounding.ts';
 import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
@@ -142,8 +146,7 @@ function openDirectStore(dbPath: string): {
   readonly db: DatabaseSync;
   readonly orch: OrchestrationStore;
 } {
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
+  const db = openHardenedDatabase(dbPath);
   const orch = new OrchestrationStore(db, {cliCommand: 'harnessless'});
   return {db, orch};
 }
@@ -201,7 +204,7 @@ export async function runForgeOrchCli(
     printOutput(result, asJson || true);
     return 0;
   } finally {
-    db.close();
+    closeHardenedDatabase(db, {dbPath: dbPath!});
   }
 }
 
