@@ -151,7 +151,9 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       throw new ForgeError('POLICY_DENIED', '该来源只允许读取工程状态', 403);
     const thread = (id: string) => {
       const t = getChiefThread(store, id);
-      if (!t || !ctx.authorizedRepoIds.includes(t.repoId))
+      const ownConversationNote = tool === 'note_or_adr_write' && t && !t.repoId &&
+        t.sessionId === ctx.sourceSessionId && t.sourcePostId === ctx.sourcePostId && t.channelId === ctx.channelId;
+      if (!t || (!ctx.authorizedRepoIds.includes(t.repoId) && !ownConversationNote))
         throw new ForgeError('NOT_FOUND', '找不到当前请求可访问的线程', 404);
       return t;
     };

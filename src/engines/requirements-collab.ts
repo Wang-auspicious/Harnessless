@@ -3469,7 +3469,7 @@ export class RequirementsCollabEngine {
     });
   }
 
-  onChiefBatchReady?: (runId: string) => void;
+  onChiefBatchReady?: (runId?: string) => void;
 
   async resumeChiefBatches(runId?: string, recovering = false) {
     const rows = this.db.prepare(`SELECT b.*, q.id AS queue_id, q.session_id
@@ -3484,7 +3484,11 @@ export class RequirementsCollabEngine {
     await Promise.all(rows.map(async row => {
       if (row.phase === 'waiting') {
         const claimed = this.store.atomic(() => {
-          const result = this.db.prepare("UPDATE orch_chief_batches SET phase='resuming' WHERE run_id=? AND phase='waiting'").run(String(row.run_id));
+          const result = this.db.prepare(`UPDATE orch_chief_batches SET phase='resuming'
+            WHERE run_id=? AND phase='waiting' AND NOT EXISTS (
+              SELECT 1 FROM v4_collab_unread_queue busy
+              WHERE busy.session_id=? AND busy.target_agent_id='chief-supervisor' AND busy.status='processing'
+            )`).run(String(row.run_id),String(row.session_id));
           if (result.changes)
             this.db.prepare("UPDATE v4_collab_unread_queue SET status='queued',processed_at=NULL WHERE id=?").run(String(row.queue_id));
           return result.changes;
@@ -3626,7 +3630,6 @@ export class RequirementsCollabEngine {
           )
           .run(nowIso(), queueId);
       });
-      if (reply.waitingRunId) this.onChiefBatchReady?.(reply.waitingRunId);
       return 1;
     } catch (error) {
       this.store.atomic(() => {
@@ -3809,6 +3812,7 @@ export class RequirementsCollabEngine {
               "UPDATE v4_collab_unread_queue SET status='done',processed_at=? WHERE id=?",
             )
             .run(nowIso(), item.id);
+        this.onChiefBatchReady?.();
         continue;
       }
       if (!agent) continue;
