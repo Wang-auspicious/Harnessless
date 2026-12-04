@@ -113,6 +113,7 @@ test('Chief receives ordinary Chinese via HTTP, feeds back validated receipts an
     );
     const input = {
       content: goal,
+      composerRun: {mode: 'live', cliId: 'codex', model: 'gpt-6.2-sol'},
       thinkingLevel: 'high',
       language: 'zh-CN',
       requestId: randomUUID(),
@@ -350,8 +351,8 @@ test('normal runs use the configured official CLI while locked runs use Pi and o
         },
       },
     );
-    assert.match((await fallback.respond(sources[1]!)).modelLabel, /^pi · /);
-    assert.deepEqual(tries, ['claude', 'pi']);
+    await assert.rejects(fallback.respond(sources[1]!), /claude · sonnet.*offline/);
+    assert.deepEqual(tries, ['claude']);
     process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + BENCHMARK_PI_MODEL;
     locked = true;
     const refs = [];

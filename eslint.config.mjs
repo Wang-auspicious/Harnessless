@@ -10,6 +10,7 @@ export default [
       'dist-renderer/**',
       'release/**',
       'renderer/dist/**',
+      'renderer/public/claude-grammars/**',
       'node_modules/**',
     ],
   },
