@@ -1,6 +1,6 @@
 # Bots, BotGroup, and Sidebar Architecture
 
-Status: Proposed (ready for independent design review).
+Status: Implemented (merged on `main`).
 
 Last updated: 2026-12-04.
 

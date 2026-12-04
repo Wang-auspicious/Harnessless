@@ -1,6 +1,6 @@
 # Requirement-to-Spec Workflow Architecture
 
-Status: Approved (post-review design baseline).
+Status: Implemented (merged on `main`).
 
 Last updated: 2026-12-04.
 
