@@ -255,6 +255,8 @@ function inferToolKind(item: StreamToolCallItem): NonNullable<StreamToolCallItem
 const PROJECT_TOOL_LABELS: Record<string, readonly [string, string, string, string, string, string]> = {
   workspace_list_projects: ['Listing workspace projects','Listed workspace projects','Failed to list workspace projects','正在列出工作区项目','已列出工作区项目','未能列出工作区项目'],
   workspace_probe_repo: ['Inspecting repository','Inspected repository','Failed to inspect repository','正在检查仓库','已检查仓库','未能检查仓库'],
+  thread_list_status: ['Checking thread status','Checked thread status','Failed to check thread status','正在查看线程状态','已查看线程状态','未能查看线程状态'],
+  thread_fanout_subagents: ['Dispatching subtasks','Dispatched subtasks','Failed to dispatch subtasks','正在派发子任务','已派发子任务','未能派发子任务'],
   thread_spawn: ['Starting thread','Started thread','Failed to start thread','正在创建线程','已创建线程','未能创建线程'],
   thread_steer: ['Steering thread','Steered thread','Failed to steer thread','正在向线程发送指令','已向线程发送指令','未能向线程发送指令'],
   note_or_adr_write: ['Saving note or decision','Saved note or decision','Failed to save note or decision','正在保存笔记或决策','已保存笔记或决策','未能保存笔记或决策'],

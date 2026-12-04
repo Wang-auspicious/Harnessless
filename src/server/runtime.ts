@@ -223,6 +223,7 @@ export class ForgeRuntime {
     });
     this.orchestration = new OrchestrationStore(this.store.db, {
       onOutboxEnqueued: () => this.outboxWorker.wake(),
+      onWorkerReport: runId => this.wakeChief(runId),
     });
     this.outboxWorker = new OutboxWorker({
       store: this.store,
@@ -370,7 +371,16 @@ export class ForgeRuntime {
     }
   }
 
+  private wakeChief(runId?: string, recovering = false): void {
+    if (this.shuttingDown) return;
+    const work = Promise.resolve().then(() => this.master.collab.resumeChiefBatches(runId, recovering));
+    this.activeDaemonPromises.add(work);
+    void work.catch(error => console.error('Chief continuation failed', error))
+      .finally(() => this.activeDaemonPromises.delete(work));
+  }
+
   private async startOwnedRuntime(): Promise<void> {
+    this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
     this.store.suite.recoverInterruptedTaskDispatches();
     this.master.swarm.recoverInterruptedThreads();
     // A closed desktop process cannot finish the reply it claimed. Leave
@@ -388,6 +398,14 @@ export class ForgeRuntime {
       worktrees: this.worktrees,
       dataDir: this.dataDir,
     }).catch(() => undefined);
+    // Only this runtime owned these in-process worker turns. Native reports
+    // committed before shutdown take precedence over interruption recovery.
+    for (const row of this.store.db.prepare(`SELECT d.id FROM orch_dispatches d
+      JOIN orch_chief_batches b ON b.run_id=d.run_id
+      WHERE d.status IN ('pending','dispatched') AND b.phase <> 'finished'`).all()) {
+      this.orchestration.failDispatch(String(row.id), 'Worker interrupted by host restart.');
+    }
+    this.wakeChief(undefined, true);
     this.master.chiefHeartbeat.start();
     if (benchmarkModelLocked()) return;
     this.outboxWorker.start();

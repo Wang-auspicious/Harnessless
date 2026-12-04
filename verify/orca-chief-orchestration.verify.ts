@@ -189,16 +189,9 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
           req.model,
         );
       }
-      if (chiefStep === 2) {
-        return makeCliOk(
-          JSON.stringify({
-            tool: 'thread_list_status',
-            args: {sessionId: BOT_INBOX_SESSION_ID},
-          }),
-          req.cliId,
-          req.model,
-        );
-      }
+      const prompt = JSON.parse(req.userPrompt);
+      assert.equal(prompt.workerReports.length, enabledBotsCache.length * 3);
+      assert.ok(prompt.workerReports.every((row: {result: string}) => row.result.includes('早上好')));
       return makeCliOk(
         JSON.stringify({
           final: `已为全部 ${enabledBotsCache.length} 个 Bot 各自并发安排 3 个独立工作线程（共 ${enabledBotsCache.length * 3} 个），并全部向你发送了早上好问候。`,
@@ -249,19 +242,15 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
     );
     assert.equal(inboxDetail.session.id, BOT_INBOX_SESSION_ID);
 
-    const originalInvoke = runtime.master.gateway.invokeAgentModel.bind(
-      runtime.master.gateway,
-    );
+    const releases: Array<() => void> = [];
     runtime.master.gateway.invokeAgentModel = async input => {
-      if (input.enableTools === false) {
-        return {
+      await new Promise<void>(resolve => releases.push(resolve));
+      return {
           mode: 'live-cli',
           modelLabel: input.cliOverride ?? 'claude',
           providerName: 'local-cli',
           text: `早上好！来自 [${input.agentId}] 线程的问候 (${input.userPrompt.slice(0, 36)}…)`,
         };
-      }
-      return originalInvoke(input);
     };
 
     const posted = await request<{
@@ -270,6 +259,7 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
     }>(`/api/v4/sessions/${BOT_INBOX_SESSION_ID}/collab/posts`, 'POST', {
       requestId: randomUUID(),
       content: userInstruction,
+      composerRun: {mode:'live', cliId:'claude', model:'claude-sonnet-4-6'},
       language: 'zh-CN',
     });
     assert.ok(posted.spawnedCount >= 1);
@@ -318,6 +308,22 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
       !combinedReply.includes('总管已停止'),
       `Chief should not stop with failure: ${combinedReply}`,
     );
+
+    assert.equal(chiefStep, 1, combinedReply);
+    assert.match(combinedReply, /已派发/);
+    assert.equal(releases.length, enabledBotsCache.length * 3);
+    const lastWorker = releases.pop()!;
+    for (const release of releases) release();
+    await delay(40);
+    assert.equal(chiefStep, 1);
+    lastWorker();
+    for (let i = 0; i < 50 && chiefStep === 1; i++) await delay(20);
+    assert.equal(chiefStep, 2);
+    await Promise.all([runtime.master.collab.resumeChiefBatches(), runtime.master.collab.resumeChiefBatches()]);
+    assert.equal(chiefStep, 2);
+    runtime.master.gateway.invokeAgentModel = async () => ({
+      mode: 'live-cli', modelLabel: 'test', providerName: 'local-cli', text: '工作顺利',
+    });
 
     const threadsRes = await request<{
       readonly threads: readonly UnifiedThreadProjection[];
@@ -419,6 +425,54 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('restart delivers a four-worker batch with an interrupted final worker exactly once', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'chief-restart-'));
+  const instruction = 'Collect four independent reviews and write a summary.';
+  const workers: Array<(text: string) => void> = [];
+  let steps = 0;
+  const options = {
+    dataDir: root, seedDemoOnEmpty: false,
+    guestBackend: makeMockGuestBackend(async req => {
+      steps++;
+      const prompt = JSON.parse(req.userPrompt);
+      if (steps === 1) return makeCliOk(JSON.stringify({parallel: [1,2,3,4].map(slot => ({
+        tool:'thread_spawn', authorization:instruction,
+        args:{threadKind:'bot_task',title:'Review '+slot,goal:instruction,slot:String(slot),autoStart:true},
+      }))}), req.cliId, req.model);
+      assert.deepEqual(prompt.workerReports.map((row: {status:string}) => row.status).sort(),
+        ['completed','completed','completed','failed']);
+      return makeCliOk(JSON.stringify({final:'Three reviews received. Fourth interrupted.'}), req.cliId, req.model);
+    }),
+  };
+  let runtime = new ForgeRuntime(options);
+  try {
+    await runtime.start();
+    const inbox = runtime.master.openBotInbox('en');
+    runtime.master.gateway.invokeAgentModel = async () => ({
+      mode:'live-cli', modelLabel:'test', providerName:'local-cli',
+      text: await new Promise<string>(resolve => workers.push(resolve)),
+    });
+    const {post} = await runtime.master.collab.postToChannel(inbox.session.id, {
+      content:instruction, language:'en', composerRun:{mode:'live',cliId:'claude',model:'test'},
+    });
+    assert.equal(workers.length, 4);
+    workers.slice(0,3).forEach(resolve => resolve('review finished'));
+    await delay(40);
+    assert.equal(steps, 1);
+    await runtime.stop();
+    runtime = new ForgeRuntime(options);
+    await runtime.start();
+    for (let i=0; i<100 && steps===1; i++) await delay(20);
+    const answer = runtime.store.db.prepare('SELECT content FROM v4_collab_posts WHERE id=?').get('chief-reply-'+post.id);
+    assert.match(String(answer?.content), /Fourth interrupted/);
+    await runtime.master.collab.resumeChiefBatches(undefined,true);
+    assert.equal(steps, 2);
+  } finally {
+    await runtime.stop();
+    rmSync(root, {recursive:true, force:true});
   }
 });
 

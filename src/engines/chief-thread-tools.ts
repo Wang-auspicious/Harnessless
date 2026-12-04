@@ -1779,15 +1779,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }
 
   function ensureSessionOrchRun(sess: {readonly id: string; readonly title: string}) {
-    const existing = master.orchestration
-      .listRuns(sess.id)
-      .find(r => r.status === 'active');
-    if (existing) return existing;
-    return master.orchestration.createRun({
-      sessionId: sess.id,
-      objective: sess.title || sess.id,
-      coordinatorBotId: 'chief-supervisor',
-      coordinatorHandle: 'bot:chief-supervisor',
+    return store.atomic(() => {
+      const existing = sql.prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?').get(source.sourcePostId);
+      if (existing) return master.orchestration.getRun(String(existing.run_id))!;
+      const run = master.orchestration.createRun({
+        sessionId: source.sourceSessionId,
+        objective: sess.title || sess.id,
+      });
+      sql.prepare("INSERT INTO orch_chief_batches VALUES (?, ?, 'collecting', ?)").run(
+        source.sourcePostId, run.id, source.language,
+      );
+      return run;
     });
   }
 
@@ -2054,53 +2056,39 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         kind: 'verified',
         detail: inv.modelLabel,
       });
-      try {
-        const providerKey = cliToProviderKey(targetCli);
-        const assistantTurn = master.orchestration.appendAppTurn({
-          appThreadId: thread.id,
-          role: 'assistant',
-          providerKey,
-          botId: bot.botId,
-          dispatchId: orchMeta?.dispatchId ?? null,
-          content: replyText,
-          summary: replyText.slice(0, 240),
-        });
-        master.orchestration.commitProviderTurnSync({
-          appThreadId: thread.id,
-          providerKey,
-          nativeSessionId: inv.providerSessionId ?? null,
-          resumeCursor: inv.transcriptPath ?? nativeSessionFile ?? null,
-          syncedThroughTurnSeq: assistantTurn.turnSeq,
-        });
-        if (orchMeta) {
-          master.orchestration.settleWorkerReport({
+      const providerKey = cliToProviderKey(targetCli);
+      const assistantTurn = master.orchestration.appendAppTurn({
+        appThreadId: thread.id,
+        role: 'assistant',
+        providerKey,
+        botId: bot.botId,
+        dispatchId: orchMeta?.dispatchId ?? null,
+        content: replyText,
+        summary: replyText.slice(0, 240),
+      });
+      master.orchestration.commitProviderTurnSync({
+        appThreadId: thread.id,
+        providerKey,
+        nativeSessionId: inv.providerSessionId ?? null,
+        resumeCursor: inv.transcriptPath ?? nativeSessionFile ?? null,
+        syncedThroughTurnSeq: assistantTurn.turnSeq,
+      });
+      if (orchMeta) {
+        master.orchestration.sendMessage({
+          runId: orchMeta.runId,
+          fromHandle: orchMeta.workerHandle,
+          toHandle: 'bot:chief-supervisor',
+          type: 'worker_done',
+          dispatchCapability: orchMeta.dispatchCapability,
+          subject: `${bot.botName} 完成：${thread.title}`,
+          body: replyText,
+          threadId: thread.id,
+          payload: {
             taskId: orchMeta.taskId,
             dispatchId: orchMeta.dispatchId,
-            dispatchCapability: orchMeta.dispatchCapability,
             outcome: 'succeeded',
-            result: {
-              fromHandle: orchMeta.workerHandle,
-              subject: `${bot.botName} 完成：${thread.title}`,
-              body: replyText.slice(0, 600),
-            },
-          });
-          master.orchestration.sendMessage({
-            runId: orchMeta.runId,
-            fromHandle: orchMeta.workerHandle,
-            toHandle: 'bot:chief-supervisor',
-            type: 'worker_done',
-            subject: `${bot.botName} 完成：${thread.title}`,
-            body: replyText.slice(0, 600),
-            threadId: thread.id,
-            payload: {
-              taskId: orchMeta.taskId,
-              dispatchId: orchMeta.dispatchId,
-              outcome: 'succeeded',
-            },
-          });
-        }
-      } catch {
-        // Keep thread completion atomic even if orchestration settle was already invoked via CLI.
+          },
+        });
       }
       status(thread.id, 'done');
       return {
@@ -2127,22 +2115,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
       if (orchMeta) {
         try {
-          master.orchestration.settleWorkerReport({
-            taskId: orchMeta.taskId,
-            dispatchId: orchMeta.dispatchId,
-            dispatchCapability: orchMeta.dispatchCapability,
-            outcome: 'failed',
-            result: {
-              fromHandle: orchMeta.workerHandle,
-              subject: `${bot.botName} 失败：${thread.title}`,
-              body: message.slice(0, 600),
-            },
-          });
           master.orchestration.sendMessage({
             runId: orchMeta.runId,
             fromHandle: orchMeta.workerHandle,
             toHandle: 'bot:chief-supervisor',
             type: 'worker_done',
+            dispatchCapability: orchMeta.dispatchCapability,
             subject: `${bot.botName} 失败：${thread.title}`,
             body: message.slice(0, 600),
             threadId: thread.id,
@@ -2290,6 +2268,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             immediateStart: true,
             enqueueOutbox: false,
           });
+          sql.prepare("UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'").run(run.id);
           const orchMeta: LightweightOrchMeta = {
             runId: run.id,
             taskId: orchTask.id,
