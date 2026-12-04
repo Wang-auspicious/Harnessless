@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {test} from 'node:test';
 import {Worker} from 'node:worker_threads';
-import {workspaceSyntax} from '../renderer/src/components/v4/workspace-syntax.ts';
-import themes from '../renderer/src/components/v4/assets/claude-shell-themes.json' with {type: 'json'};
+import {workspaceSyntax} from '../src/renderer/src/components/v4/workspace-syntax.ts';
+import themes from '../src/renderer/src/components/v4/assets/claude-shell-themes.json' with {type: 'json'};
 
-const assets = new URL('../renderer/public/', import.meta.url).href;
+const assets = new URL('../src/renderer/public/', import.meta.url).href;
 const browserWorker = new URL(
-  '../renderer/src/components/v4/assets/claude-highlight.worker.js',
+  '../src/renderer/src/components/v4/assets/claude-highlight.worker.js',
   import.meta.url,
 ).href;
 

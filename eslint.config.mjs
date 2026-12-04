@@ -9,15 +9,15 @@ export default [
       'dist/**',
       'dist-renderer/**',
       'release/**',
-      'renderer/dist/**',
-      'renderer/public/claude-grammars/**',
-      'renderer/src/components/v4/assets/claude-highlight.worker.js',
+      'src/renderer/dist/**',
+      'src/renderer/public/claude-grammars/**',
+      'src/renderer/src/components/v4/assets/claude-highlight.worker.js',
       'node_modules/**',
     ],
   },
   ...gts,
   {
-    files: ['renderer/src/**/*.{ts,tsx}', 'renderer/vite.config.ts'],
+    files: ['src/renderer/src/**/*.{ts,tsx}', 'src/renderer/vite.config.ts'],
     languageOptions: {
       parserOptions: {
         project: './tsconfig.renderer.json',
@@ -27,6 +27,7 @@ export default [
   },
   {
     files: ['src/**/*.ts', 'verify/**/*.ts'],
+    ignores: ['src/renderer/**'],
     rules: {
       '@typescript-eslint/no-floating-promises': [
         'error',

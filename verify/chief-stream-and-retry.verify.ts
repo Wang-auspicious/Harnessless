@@ -14,7 +14,7 @@ test('requirements-collab excludes internal protocol self-repair entries from us
 
 test('ClaudeStreamCards maps task_upsert and filters legacy protocol repair rows', () => {
   const src = readFileSync(
-    join(process.cwd(), 'renderer/src/components/v4/ClaudeStreamCards.tsx'),
+    join(process.cwd(), 'src/renderer/src/components/v4/ClaudeStreamCards.tsx'),
     'utf8',
   );
   assert.match(src, /task_upsert:\s*\[/);

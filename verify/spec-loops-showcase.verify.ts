@@ -3,7 +3,7 @@ import {existsSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
 import {measureVisualUnits} from '../src/shared/naming-budget.ts';
-import {REAL_ENGINEERING_LOOPS} from '../renderer/src/components/v4/specLoopsShowcaseModel.ts';
+import {REAL_ENGINEERING_LOOPS} from '../src/renderer/src/components/v4/specLoopsShowcaseModel.ts';
 
 test('REAL_ENGINEERING_LOOPS uses standalone project cases within 15-CJK visual width budget and zero toy strings', () => {
   assert.ok(REAL_ENGINEERING_LOOPS.length >= 3);

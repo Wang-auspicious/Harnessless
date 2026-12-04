@@ -4,8 +4,8 @@ import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 import type {
   MasterSession,
   UnifiedThreadProjection,
-} from '../renderer/src/api/v4-types.ts';
-import {buildSidebarProjectTree} from '../renderer/src/components/v4/sidebarProjectTree.ts';
+} from '../src/renderer/src/api/v4-types.ts';
+import {buildSidebarProjectTree} from '../src/renderer/src/components/v4/sidebarProjectTree.ts';
 
 function makeSession(overrides: Partial<MasterSession>): MasterSession {
   return {

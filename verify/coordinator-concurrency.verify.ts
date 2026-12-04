@@ -13,7 +13,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
-import {ChatDrafts} from '../renderer/src/components/v4/chat-drafts.ts';
+import {ChatDrafts} from '../src/renderer/src/components/v4/chat-drafts.ts';
 import {ForgeRuntime} from '../src/server/runtime.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {

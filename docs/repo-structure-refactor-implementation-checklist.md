@@ -33,10 +33,10 @@ Last updated: 2026-12-04.
 
 ### PR 1A: Renderer & Preload alignment
 
-- [ ] 全仓检索 `renderer/` 与 `src/electron/preload.ts` 的全部配置与构建引用。
-- [ ] `git mv renderer src/renderer` 与 `git mv src/electron/preload.ts src/preload/index.ts`。
-- [ ] 更新 `tsconfig.json`、`tsconfig.renderer.json`、`scripts/build.mjs`、`scripts/dev.mjs`、`eslint.config.mjs`、`package.json`。
-- [ ] 跑通 `npm run lint`、`npm run typecheck`、`npm run build` 及 Electron 启动验证。
+- [x] 全仓检索 `renderer/` 与 `src/electron/preload.ts` 的全部配置与构建引用。
+- [x] `git mv renderer src/renderer` 与 `git mv src/electron/preload.ts src/preload/index.ts`。
+- [x] 更新 `tsconfig.json`、`tsconfig.renderer.json`、`scripts/build.mjs`、`scripts/dev.mjs`、`eslint.config.mjs`、`package.json`。
+- [x] 跑通 `npm run lint`、`npm run typecheck`、`npm run build` 及 Electron 启动验证。
 
 ### PR 1B: Persistence, Electron entry & Daemon/Runtime alignment
 

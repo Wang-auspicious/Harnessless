@@ -17,7 +17,7 @@ const excalidrawFontsSrc = resolve(
 );
 const publicExcalidrawFonts = resolve(
   root,
-  'renderer/public/excalidraw-assets/fonts',
+  'src/renderer/public/excalidraw-assets/fonts',
 );
 if (existsSync(excalidrawFontsSrc) && !existsSync(publicExcalidrawFonts)) {
   await mkdir(publicExcalidrawFonts, {recursive: true});
@@ -33,12 +33,20 @@ await esbuild({
   format: 'cjs',
   sourcemap: true,
   define: {'import.meta.url': 'bundleUrl'},
-  banner: {js: "const bundleUrl = require('node:url').pathToFileURL(__filename).href;"},
-  external: ['electron', 'node:sqlite','bufferutil','utf-8-validate','@lydell/node-pty'],
+  banner: {
+    js: "const bundleUrl = require('node:url').pathToFileURL(__filename).href;",
+  },
+  external: [
+    'electron',
+    'node:sqlite',
+    'bufferutil',
+    'utf-8-validate',
+    '@lydell/node-pty',
+  ],
 });
 
 await esbuild({
-  entryPoints: [resolve(root, 'src/electron/preload.ts')],
+  entryPoints: [resolve(root, 'src/preload/index.ts')],
   outfile: resolve(root, 'dist/dev-electron/preload.cjs'),
   bundle: true,
   platform: 'node',
@@ -49,18 +57,22 @@ await esbuild({
 });
 
 const vite = await createServer({
-  configFile: resolve(root, 'renderer/vite.config.ts'),
+  configFile: resolve(root, 'src/renderer/vite.config.ts'),
 });
 await vite.listen();
 const devUrl = `http://127.0.0.1:${vite.config.server.port ?? 5178}`;
 
 const env = {...process.env, HARNESSLESS_RENDERER_DEV_URL: devUrl};
 delete env.ELECTRON_RUN_AS_NODE;
-const child = spawn(electronBin, [resolve(root, 'dist/dev-electron/main.cjs'), ...process.argv.slice(2)], {
-  cwd: root,
-  stdio: 'inherit',
-  env,
-});
+const child = spawn(
+  electronBin,
+  [resolve(root, 'dist/dev-electron/main.cjs'), ...process.argv.slice(2)],
+  {
+    cwd: root,
+    stdio: 'inherit',
+    env,
+  },
+);
 
 child.on('exit', async code => {
   await vite.close();
