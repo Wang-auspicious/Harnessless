@@ -689,6 +689,12 @@ export class MasterAgentEngine {
       this.bot,
       this.superagent,
       this.suiteProjector,
+      {
+        checkReadiness: (workspacePath, changeId) =>
+          this.specWorkflows.checkDispatchReadiness(workspacePath, changeId),
+        recordExecutionReceipt: receipt =>
+          this.specWorkflows.recordExecutionReceipt(receipt),
+      },
     );
 
     const savedRouting = this.store.v4.getRoleRoutingSetting();

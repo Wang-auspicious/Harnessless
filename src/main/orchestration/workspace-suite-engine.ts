@@ -36,7 +36,10 @@ import type {ForgeStore} from '../persistence/database.ts';
 import {BOT_INBOX_SESSION_ID} from '../../shared/bot-chat.ts';
 import type {CoordinatorBot} from '../bots/coordinator-bot.ts';
 import type {SuperAgentHub} from '../bots/superagent-hub.ts';
-import {validFileScope, type ScopedBotEditResult} from '../bots/scoped-bot-edit.ts';
+import {
+  validFileScope,
+  type ScopedBotEditResult,
+} from '../bots/scoped-bot-edit.ts';
 import {
   discoverLocalClisAsync,
   invokeLocalCli,
@@ -60,6 +63,25 @@ const localMeetingModels: MeetingModels = {
   invoke: invokeLocalCli,
 };
 
+export interface SpecExecutionGateHooks {
+  readonly checkReadiness: (
+    workspacePath: string,
+    changeId: string,
+  ) => {readonly ready: boolean; readonly reason: string};
+  readonly recordExecutionReceipt: (input: {
+    readonly workspacePath: string;
+    readonly changeId: string;
+    readonly taskTitle: string;
+    readonly runId: string;
+    readonly status: 'verified' | 'failed';
+    readonly modelLabel: string;
+    readonly verifyCommand: string | null;
+    readonly fileScope: readonly string[];
+    readonly outputExcerpt: string;
+    readonly completedAt: string;
+  }) => void;
+}
+
 export class WorkspaceSuiteEngine {
   private readonly store: ForgeStore;
   private readonly workspaceCwd: string;
@@ -72,6 +94,7 @@ export class WorkspaceSuiteEngine {
   private readonly meetingRounds = new Map<string, MeetingRoundState>();
 
   private readonly projector?: SuiteAutoProjector;
+  private readonly specGate?: SpecExecutionGateHooks;
   constructor(
     store: ForgeStore,
     workspaceCwd: string,
@@ -79,6 +102,7 @@ export class WorkspaceSuiteEngine {
     taskBot?: CoordinatorBot,
     checkpoints?: Pick<SuperAgentHub, 'getTwinGraph' | 'listProjectSessions'>,
     projector?: SuiteAutoProjector,
+    specGate?: SpecExecutionGateHooks,
   ) {
     this.store = store;
     this.workspaceCwd = workspaceCwd;
@@ -86,6 +110,7 @@ export class WorkspaceSuiteEngine {
     this.taskBot = taskBot;
     this.checkpoints = checkpoints;
     this.projector = projector;
+    this.specGate = specGate;
   }
 
   /* ----------------------- Real Aggregated Metrics ----------------------- */
@@ -667,6 +692,23 @@ export class WorkspaceSuiteEngine {
         'Task execution is unavailable.',
         503,
       );
+    if (
+      task.linkedEntityType === 'change_spec' &&
+      task.linkedEntityId &&
+      this.specGate
+    ) {
+      const readiness = this.specGate.checkReadiness(
+        project.repo.localPath,
+        task.linkedEntityId,
+      );
+      if (!readiness.ready) {
+        throw new ForgeError(
+          'CONFLICT',
+          `Spec freeze gate blocked dispatch for ${task.linkedEntityId}: ${readiness.reason}`,
+          409,
+        );
+      }
+    }
     let run: EngineeringTaskDispatchRun = {
       id: 'task-run-' + randomUUID(),
       sessionId: project.session.id,
@@ -704,18 +746,22 @@ export class WorkspaceSuiteEngine {
           this.store.suite.advanceTaskDispatch(taskId, run, 'running', output);
         },
       });
-    } catch {
+    } catch (error) {
+      const reason =
+        error instanceof Error ? error.message.trim().slice(0, 400) : '';
+      const fallback = isEn
+        ? 'The task stopped before verification completed.'
+        : '任务在验证完成前中止。';
       result = {
         status: 'failed',
         modelLabel: 'Bot Dispatch',
-        content: isEn
-          ? 'The task stopped before verification completed.'
-          : '任务在验证完成前中止。',
+        content: reason ? `${fallback} (${reason})` : fallback,
       };
     }
+    const finishedAt = new Date().toISOString();
     run = {
       ...run,
-      finishedAt: new Date().toISOString(),
+      finishedAt,
       modelLabel: result.modelLabel,
       artifact: result.status === 'done' ? result.artifact : null,
     };
@@ -741,6 +787,28 @@ export class WorkspaceSuiteEngine {
         });
       }
     });
+    if (
+      task.linkedEntityType === 'change_spec' &&
+      task.linkedEntityId &&
+      this.specGate
+    ) {
+      try {
+        this.specGate.recordExecutionReceipt({
+          workspacePath: project.repo.localPath,
+          changeId: task.linkedEntityId,
+          taskTitle: task.title,
+          runId: run.id,
+          status: dispatchStatus,
+          modelLabel: result.modelLabel,
+          verifyCommand: project.repo.verifyCommand ?? null,
+          fileScope,
+          outputExcerpt: result.content.slice(0, 240),
+          completedAt: finishedAt,
+        });
+      } catch {
+        // Receipt write-back is durable evidence enrichment; never mask verified task state.
+      }
+    }
     return this.store.suite.getTask(taskId) ?? task;
   }
 

@@ -14,6 +14,8 @@ import test from 'node:test';
 import {BotGroupRuntime} from '../../src/main/bots/bot-group-runtime.ts';
 import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
+import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
 import {parseDocFrontmatter} from '../../src/main/spec-workflow/doc-consistency-gate.ts';
 import {
@@ -389,6 +391,219 @@ test('Live HTTP /api/v4/orchestration/req/* routes persist workflows across quer
     assert.ok(readinessJson.readiness.reason.includes('not frozen'));
   } finally {
     await runtime.stop();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('Task dispatch enforces spec freeze drift gate, preserves real errors, and writes verified receipts back to evidence.md & tasks.md', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-dispatch-gate-'));
+  const targetWs = join(scratch, 'target-app');
+  const dataDir = join(scratch, 'data');
+  mkdirSync(join(targetWs, 'src'), {recursive: true});
+  mkdirSync(dataDir, {recursive: true});
+  writeFileSync(
+    join(targetWs, 'src', 'index.ts'),
+    'export const x = 1;\n',
+    'utf8',
+  );
+  writeFileSync(
+    join(targetWs, 'package.json'),
+    JSON.stringify({name: 'target-app', scripts: {test: 'node --test'}}),
+    'utf8',
+  );
+
+  const store = new ForgeStore(join(dataDir, 'gate.sqlite'));
+  try {
+    const botWorkspaces = new BotWorkspaceStore(dataDir);
+    const botGroups = new BotGroupRuntime({
+      db: store.db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub');
+        },
+      },
+      invokeMember: async input => ({
+        text: 'APPROVE',
+        modelLabel: input.bot.model || 'test',
+      }),
+    });
+    const specService = new SpecWorkflowService({
+      db: store.db,
+      botWorkspaces,
+      botGroups,
+    });
+
+    const wf = await specService.startWorkflow({
+      workspacePath: targetWs,
+      changeId: 'chg-receipt-loop',
+      rawRequest: 'Implement deterministic receipt loop',
+    });
+    await specService.runBotGroupReview(wf.id);
+    specService.freezeWorkflow(wf.id);
+
+    const hub = store.createHub({
+      name: 'Target Hub',
+      rootPath: targetWs,
+      description: 'Gate verification',
+      permissionTier: 'supervised',
+    });
+    const repo = store.registerRepository({
+      hubId: hub.id,
+      name: 'target-app',
+      localPath: targetWs,
+      defaultBranch: 'main',
+      boundedContext: 'core',
+      contractSummary: 'Target app contract',
+      tier: 'service',
+      verifyCommand: 'npm run test',
+    });
+    const session = store.v4.createSession({
+      hubId: hub.id,
+      repoId: repo.id,
+      workspacePath: targetWs,
+      title: 'Target App',
+      mode: 'team',
+      executionMode: 'local',
+    });
+
+    let shouldThrow = false;
+    const fakeTaskBot = {
+      runTaskEdit: async ({onStart}: {readonly onStart: () => void}) => {
+        onStart();
+        if (shouldThrow) {
+          throw new Error('EACCES: isolated runner denied write');
+        }
+        return {
+          status: 'done' as const,
+          modelLabel: 'codex · gpt-6-luna',
+          content: 'npm run test exited 0 (4/4 pass)',
+          artifact: {
+            kind: 'scoped_edit' as const,
+            files: ['src/index.ts'],
+            summary: 'Updated src/index.ts',
+            diff: '',
+            verifyCommand: 'npm run test',
+            verifyOutput: '4/4 pass',
+          },
+        };
+      },
+    };
+
+    const suiteEngine = new WorkspaceSuiteEngine(
+      store,
+      targetWs,
+      undefined,
+      fakeTaskBot as never,
+      undefined,
+      undefined,
+      {
+        checkReadiness: (ws, cid) =>
+          specService.checkDispatchReadiness(ws, cid),
+        recordExecutionReceipt: r => specService.recordExecutionReceipt(r),
+      },
+    );
+
+    const handoff = specService.handoffToTasks(
+      wf.id,
+      {
+        listTasks: () => store.suite.listTasks(),
+        createTask: input => suiteEngine.createTask(input),
+      },
+      {sessionId: session.id},
+    );
+    assert.equal(handoff.tasks.length, 1);
+    const task = handoff.tasks[0]!;
+
+    // 1. Tamper spec.md -> dispatchTask MUST block with 409 CONFLICT
+    const specFile = join(targetWs, 'docs/changes/chg-receipt-loop/spec.md');
+    const cleanSpec = readFileSync(specFile, 'utf8');
+    writeFileSync(specFile, `${cleanSpec}\n- Unfrozen edit\n`, 'utf8');
+
+    await assert.rejects(
+      () =>
+        suiteEngine.dispatchTask(task.id, {
+          expectedRunId: null,
+          sessionId: session.id,
+          repoId: repo.id,
+          fileScope: ['src/index.ts'],
+          language: 'en',
+        }),
+      /Spec freeze gate blocked dispatch/,
+    );
+
+    // 2. Restore spec.md & re-freeze -> verify real error is NOT swallowed when runner throws
+    writeFileSync(specFile, cleanSpec, 'utf8');
+    specService.freezeWorkflow(wf.id);
+    shouldThrow = true;
+    const failedTask = await suiteEngine.dispatchTask(task.id, {
+      expectedRunId: null,
+      sessionId: session.id,
+      repoId: repo.id,
+      fileScope: ['src/index.ts'],
+      language: 'en',
+    });
+    assert.equal(failedTask.dispatchStatus, 'failed');
+    assert.ok(
+      failedTask.dispatchOutput.includes(
+        'EACCES: isolated runner denied write',
+      ),
+      `Expected preserved error message, got: ${failedTask.dispatchOutput}`,
+    );
+
+    // 3. Successful dispatch -> writes receipt into evidence.md, checks T1 in tasks.md, keeps freeze intact!
+    shouldThrow = false;
+    const verifiedTask = await suiteEngine.dispatchTask(task.id, {
+      expectedRunId: failedTask.dispatchRun?.id ?? null,
+      sessionId: session.id,
+      repoId: repo.id,
+      fileScope: ['src/index.ts'],
+      language: 'en',
+    });
+    assert.equal(verifiedTask.dispatchStatus, 'verified');
+
+    const evidenceText = readFileSync(
+      join(targetWs, 'docs/changes/chg-receipt-loop/evidence.md'),
+      'utf8',
+    );
+    assert.ok(evidenceText.includes('## Execution & Verification Receipts'));
+    assert.ok(evidenceText.includes(verifiedTask.dispatchRun!.id));
+    assert.ok(evidenceText.includes('verified'));
+
+    const tasksText = readFileSync(
+      join(targetWs, 'docs/changes/chg-receipt-loop/tasks.md'),
+      'utf8',
+    );
+    assert.ok(tasksText.includes('- [x] **T1**'), 'T1 should be checked off');
+
+    // Legitimate receipt write-back must NOT break freeze integrity!
+    const readinessAfterReceipt = specService.checkDispatchReadiness(
+      targetWs,
+      'chg-receipt-loop',
+    );
+    assert.equal(
+      readinessAfterReceipt.ready,
+      true,
+      readinessAfterReceipt.reason,
+    );
+
+    // Idempotent duplicate receipt write-back must deduplicate
+    const dup = specService.recordExecutionReceipt({
+      workspacePath: targetWs,
+      changeId: 'chg-receipt-loop',
+      taskTitle: task.title,
+      runId: verifiedTask.dispatchRun!.id,
+      status: 'verified',
+      modelLabel: 'codex · gpt-6-luna',
+      verifyCommand: 'npm run test',
+      fileScope: ['src/index.ts'],
+      outputExcerpt: 'duplicate',
+      completedAt: new Date().toISOString(),
+    });
+    assert.equal(dup.deduplicated, true);
+    assert.equal(dup.recorded, false);
+  } finally {
+    store.close();
     await rm(scratch, {recursive: true, force: true});
   }
 });
