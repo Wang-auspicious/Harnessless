@@ -1,8 +1,8 @@
-import type {DesignService} from '../../software-design/service.ts';
-import type {DesignGenerator} from '../../software-design/generator.ts';
-import type {DesignReviewService} from '../../software-design/reviews.ts';
-import {projectConfirmedDesign, type DesignHandoffService} from '../../software-design/handoff.ts';
-import type {CreateDesignInput} from '../../software-design/contracts.ts';
+import type {DesignService} from '../spec-workflow/software-design/service.ts';
+import type {DesignGenerator} from '../spec-workflow/software-design/generator.ts';
+import type {DesignReviewService} from '../spec-workflow/software-design/reviews.ts';
+import {projectConfirmedDesign, type DesignHandoffService} from '../spec-workflow/software-design/handoff.ts';
+import type {CreateDesignInput} from '../spec-workflow/software-design/contracts.ts';
 /**
  * Authenticated loopback HTTP and multiplexed SSE server.
  * Protects all endpoints with a CSPRNG Bearer token and never blocks on
@@ -15,29 +15,29 @@ import {
   DOCUMENTS,
   exportMarkdown,
   type EngineeringDocument,
-} from '../../consistency/documents.ts';
+} from '../spec-workflow/consistency/documents.ts';
 import {
   artifactRef,
   documentKind,
   planFingerprint,
-} from '../../consistency/admission.ts';
-import type {ConsistencyReport} from '../../consistency/contracts.ts';
+} from '../spec-workflow/consistency/admission.ts';
+import type {ConsistencyReport} from '../spec-workflow/consistency/contracts.ts';
 import {
   createServer,
   type IncomingMessage,
   type Server,
   type ServerResponse,
 } from 'node:http';
-import {verifyEvidenceBundle} from '../../core/canonical-json.ts';
-import {publicTestEvidence, summarizeTesting} from '../../testing/summary.ts';
-import {rankAttentionQueue} from '../../core/cognitive.ts';
+import {verifyEvidenceBundle} from '../core/canonical-json.ts';
+import {publicTestEvidence, summarizeTesting} from '../verification/testing/summary.ts';
+import {rankAttentionQueue} from '../core/cognitive.ts';
 import type {IAgentAdapterHub} from './adapters/contracts.ts';
-import type {HindsightEngine} from '../../memory/hindsight-engine.ts';
-import type {HamaEngine} from '../../requirements/hama-engine.ts';
+import type {HindsightEngine} from '../memory/hindsight-engine.ts';
+import type {HamaEngine} from '../spec-workflow/requirements/hama-engine.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
-} from '../../sandbox/contracts.ts';
+} from '../verification/sandbox/contracts.ts';
 import type {
   BootstrapSnapshot,
   ChangeDetailSnapshot,
@@ -80,13 +80,13 @@ import {
   uniqueWorkspacePaths,
   workspacePathKey,
 } from '../persistence/workspace-path.ts';
-import type {ContinuityEngine} from '../../engines/continuity.ts';
-import type {DreamingEngine} from '../../engines/dreaming.ts';
-import type {InfraStewardEngine} from '../../engines/infra-steward.ts';
-import type {MissionOrchestrator} from '../../engines/mission-orchestrator.ts';
-import type {MasterAgentEngine} from '../../engines/master-agent.ts';
-import {assertBenchmarkRestRoute} from '../../engines/benchmark-model-lock.ts';
-import type {RequirementClosureEngine} from '../../engines/requirement-closure.ts';
+import type {ContinuityEngine} from '../memory/continuity.ts';
+import type {DreamingEngine} from '../memory/dreaming.ts';
+import type {InfraStewardEngine} from '../orchestration/infra-steward.ts';
+import type {MissionOrchestrator} from '../orchestration/mission-orchestrator.ts';
+import type {MasterAgentEngine} from '../bots/master-agent.ts';
+import {assertBenchmarkRestRoute} from '../providers/benchmark-model-lock.ts';
+import type {RequirementClosureEngine} from '../spec-workflow/requirement-closure.ts';
 import type {V4SseEvent} from '../../shared/v4-types.ts';
 import type {EngineeringRoomsService} from './rooms-service.ts';
 import type {HostSecretVault} from './secret-vault.ts';

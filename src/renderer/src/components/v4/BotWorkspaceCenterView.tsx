@@ -10,7 +10,7 @@ import {
 import type {
   DiscoveredLocalCli,
   LocalCliId,
-} from '../../../../engines/local-cli-discovery.ts';
+} from '../../../../main/providers/local-cli-discovery.ts';
 import {
   BOT_ITEMS_STALE_OPTIONS,
   BOT_PERMISSION_MODES,

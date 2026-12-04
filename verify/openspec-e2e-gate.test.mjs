@@ -8,9 +8,9 @@ import {
   listOpenSpecChanges,
   parseHierarchicalTasks,
   scaffoldOpenSpecChange,
-} from '../src/core/openspec-manager.ts';
-import {selectNextProposalSpeaker} from '../src/engines/proposal-discussion.ts';
-import {runDeployedRuntimeVerification} from '../src/engines/e2e-runtime-verifier.ts';
+} from '../src/main/core/openspec-manager.ts';
+import {selectNextProposalSpeaker} from '../src/main/spec-workflow/proposal-discussion.ts';
+import {runDeployedRuntimeVerification} from '../src/main/verification/e2e-runtime-verifier.ts';
 
 test('OpenSpec scaffolding enforces 4-doc separation, YAML frontmatter, hierarchical <id> tasks, and pre-flight consistency', () => {
   const root = mkdtempSync(join(tmpdir(), 'openspec-gate-'));

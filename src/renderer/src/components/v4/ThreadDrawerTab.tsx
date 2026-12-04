@@ -26,8 +26,8 @@ import {
   contextUsage,
 } from './ConversationComposer.tsx';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
-import type {DiscoveredLocalCli} from '../../../../engines/local-cli-discovery.ts';
-import {readProviderPlan} from '../../../../engines/conversation-plan.ts';
+import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
+import {readProviderPlan} from '../../../../main/orchestration/conversation-plan.ts';
 import type {ConversationPlanItem} from '../../../../shared/v4-types.ts';
 import {PlanStreamCard, planFromPost, chiefPlanPhase, threadPlanPhase, queuedPlanPhase, type PlanPhase} from './PlanStreamCard.tsx';
 import type {UnreadQueueItem} from '../../api/v4-types.ts';

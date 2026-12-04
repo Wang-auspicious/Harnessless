@@ -4,15 +4,15 @@ import type {ApprovedRequirementsBaseline} from '../../../shared/v3-types.ts';
 import type {
   DesignInputDraft,
   WorkspaceInventory,
-} from '../../../software-design/contracts.ts';
+} from '../../../main/spec-workflow/software-design/contracts.ts';
 import type {
   RepositoryEntry,
   ModelProviderConfig,
 } from '../../../shared/types';
-import type {DesignGeneration} from '../../../software-design/generator.ts';
+import type {DesignGeneration} from '../../../main/spec-workflow/software-design/generator.ts';
 import {forgeApi} from '../api/client';
 import {DesignReviewPanel} from './DesignReviewPanel';
-import type {DesignRevision} from '../../../software-design/reviews.ts';
+import type {DesignRevision} from '../../../main/spec-workflow/software-design/reviews.ts';
 
 export function DesignStart({
   baseline,

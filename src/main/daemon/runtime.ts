@@ -1,14 +1,14 @@
-import {DesignService} from '../../software-design/service.ts';
-import {DesignGenerator} from '../../software-design/generator.ts';
-import {DesignReviewService} from '../../software-design/reviews.ts';
-import {DesignHandoffService} from '../../software-design/handoff.ts';
-import type {ProductGuestBackend} from '../../engines/product-guest-backend.ts';
-import {executionBudget} from '../../engines/execution-topology-router.ts';
-import {replayCheckpointRetractions} from '../../engines/checkpoint-memory.ts';
+import {DesignService} from '../spec-workflow/software-design/service.ts';
+import {DesignGenerator} from '../spec-workflow/software-design/generator.ts';
+import {DesignReviewService} from '../spec-workflow/software-design/reviews.ts';
+import {DesignHandoffService} from '../spec-workflow/software-design/handoff.ts';
+import type {ProductGuestBackend} from '../orchestration/product-guest-backend.ts';
+import {executionBudget} from '../orchestration/execution-topology-router.ts';
+import {replayCheckpointRetractions} from '../memory/checkpoint-memory.ts';
 import {
   resumeChiefThreadQueue,
   stopChiefThreadQueue,
-} from '../../engines/chief-thread-tools.ts';
+} from '../bots/chief-thread-tools.ts';
 import {stopPersistentPi} from './persistent-pi-worker.ts';
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -30,17 +30,17 @@ import {
   MissionOrchestrator,
   OutboxWorker,
   RequirementClosureEngine,
-} from '../../engines/index.ts';
-import {MasterAgentEngine} from '../../engines/master-agent.ts';
+} from '../orchestration/engine-exports.ts';
+import {MasterAgentEngine} from '../bots/master-agent.ts';
 import {
   benchmarkDesktopView,
   benchmarkModelLocked,
   readBenchmarkModelEvidence,
-} from '../../engines/benchmark-model-lock.ts';
+} from '../providers/benchmark-model-lock.ts';
 import {acquireRuntimeOwnership, runtimeNamespace} from './runtime-ownership.ts';
-import {HindsightEngine} from '../../memory/hindsight-engine.ts';
-import {HamaEngine} from '../../requirements/hama-engine.ts';
-import {GitWorktreeManager, SandboxProcessRunner} from '../../sandbox/index.ts';
+import {HindsightEngine} from '../memory/hindsight-engine.ts';
+import {HamaEngine} from '../spec-workflow/requirements/hama-engine.ts';
+import {GitWorktreeManager, SandboxProcessRunner} from '../verification/sandbox/index.ts';
 import type {ForgeSseEvent} from '../../shared/api.ts';
 import {waitForCleanup} from '../../shared/cleanup-deadline.ts';
 import type {
@@ -52,7 +52,7 @@ import type {
   V4SseEvent,
 } from '../../shared/v4-types.ts';
 import {ForgeStore} from '../persistence/database.ts';
-import {OrchestrationStore} from '../../orchestration/index.ts';
+import {OrchestrationStore} from '../orchestration/index.ts';
 import {ForgeHttpServer} from './http-router.ts';
 import {EngineeringRoomsService} from './rooms-service.ts';
 import {HostSecretVault} from './secret-vault.ts';

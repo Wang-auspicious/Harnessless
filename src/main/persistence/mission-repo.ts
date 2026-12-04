@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {computeEventHash} from '../../core/canonical-json.ts';
+import {computeEventHash} from '../core/canonical-json.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {PermissionTier} from '../../shared/types.ts';
 import type {

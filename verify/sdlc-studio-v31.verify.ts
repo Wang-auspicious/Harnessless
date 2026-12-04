@@ -17,11 +17,11 @@ import {
   detectRetrySpin,
   simulateTwinGraphTrial,
   triageMissionIntent,
-} from '../src/core/index.ts';
+} from '../src/main/core/index.ts';
 import {
   detectRepoVerifyCommand,
   scanRepositoriesForProbe,
-} from '../src/sandbox/index.ts';
+} from '../src/main/verification/sandbox/index.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   CausalDiffReport,

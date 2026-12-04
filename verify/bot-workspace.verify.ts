@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {it} from 'node:test';
-import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
+import {BotWorkspaceStore} from '../src/main/bots/bot-workspace.ts';
 import {
   BOT_DOCUMENTS,
   supportsChiefToolCalling,

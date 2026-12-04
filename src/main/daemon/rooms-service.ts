@@ -1,10 +1,10 @@
 import {
   renderUbiquitousLanguageSection,
   selectTermsForRepo,
-} from '../../core/ddd.ts';
+} from '../core/ddd.ts';
 import type {IAgentAdapterHub} from './adapters/contracts.ts';
-import type {HindsightEngine} from '../../memory/hindsight-engine.ts';
-import type {HamaEngine} from '../../requirements/hama-engine.ts';
+import type {HindsightEngine} from '../memory/hindsight-engine.ts';
+import type {HamaEngine} from '../spec-workflow/requirements/hama-engine.ts';
 import type {
   PostRoomMessageRequest,
   PromoteThreadToChangeRequest,
@@ -13,8 +13,8 @@ import type {
 import {ForgeError} from '../../shared/errors.ts';
 import type {ChangeRecord, RoomMessage} from '../../shared/types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import type {SsePublisher} from '../../engines/continuity.ts';
-import type {RequirementClosureEngine} from '../../engines/requirement-closure.ts';
+import type {SsePublisher} from '../memory/continuity.ts';
+import type {RequirementClosureEngine} from '../spec-workflow/requirement-closure.ts';
 
 export class EngineeringRoomsService {
   private readonly store: ForgeStore;

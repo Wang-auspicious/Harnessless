@@ -16,19 +16,19 @@ import {
   detectTerminologyDrift,
   rankAttentionQueue,
   spliceGhostNode,
-} from '../src/core/index.ts';
+} from '../src/main/core/index.ts';
 import {
   analyzeTestQualityInDiff,
   detectImportCycles,
   detectProtectedConfigEdits,
   detectSuppressionDirectivesInDiff,
-} from '../src/core/static-gates.ts';
+} from '../src/main/core/static-gates.ts';
 import {
   decomposeSpecToTasks,
   detectRepoStack,
   validateTaskGraph,
-} from '../src/core/task-decomposer.ts';
-import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
+} from '../src/main/core/task-decomposer.ts';
+import {HindsightEngine} from '../src/main/memory/hindsight-engine.ts';
 import {parseFailClosedAuditJson} from '../src/shared/validation.ts';
 import type {SpecIRContract} from '../src/shared/v4-types.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';

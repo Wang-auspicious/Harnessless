@@ -52,7 +52,7 @@ import type {
 } from '../../api/v4-types.ts';
 import type {
   DiscoveredLocalCli,
-} from '../../../../engines/local-cli-discovery.ts';
+} from '../../../../main/providers/local-cli-discovery.ts';
 import type {PendingApprovalRecord} from '../../../../shared/command-types.ts';
 import type {
   SuperAgentOverviewPayload,

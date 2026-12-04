@@ -13,7 +13,7 @@ import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,
   readBenchmarkModelEvidence,
-} from '../src/engines/benchmark-model-lock.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
 
 const gitExec = promisify(execFile);
 const git = async (cwd, ...args) =>

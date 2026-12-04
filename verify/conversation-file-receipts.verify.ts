@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {FileToolReceipts} from '../src/engines/file-tool-receipts.ts';
+import {FileToolReceipts} from '../src/main/providers/file-tool-receipts.ts';
 import {artifactUrl} from '../src/shared/conversation-files.ts';
 
 const uuid = '5c135f16-d860-4b92-9112-2b99fa699aa8';

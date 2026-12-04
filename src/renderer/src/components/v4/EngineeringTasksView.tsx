@@ -6,7 +6,7 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import {getEffectiveTaskPaths} from '../../../../engines/task-conflict-detector.ts';
+import {getEffectiveTaskPaths} from '../../../../main/orchestration/task-conflict-detector.ts';
 import type {UnifiedThreadProjection} from '../../../../shared/v4-types.ts';
 import type {
   EngineeringTaskPriority,

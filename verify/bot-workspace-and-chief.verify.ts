@@ -10,8 +10,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
-import {chiefToolSchemas} from '../src/engines/chief-tool-contract.ts';
-import {listChiefThreads} from '../src/engines/chief-thread-tools.ts';
+import {chiefToolSchemas} from '../src/main/bots/chief-tool-contract.ts';
+import {listChiefThreads} from '../src/main/bots/chief-thread-tools.ts';
 
 test('总管只在需要人处理时发通知，工具归属与重投绑定到真实消息', async () => {
   const root = mkdtempSync(join(tmpdir(), 'chief-health-'));

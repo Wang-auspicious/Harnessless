@@ -6,8 +6,8 @@ import {
   ExecutionTopologyBudget,
   topologyScopesOverlap,
   type TopologyFacts,
-} from '../src/engines/execution-topology-router.ts';
-import {fileScopesOverlap} from '../src/engines/swarm-runtime.ts';
+} from '../src/main/orchestration/execution-topology-router.ts';
+import {fileScopesOverlap} from '../src/main/bots/swarm-runtime.ts';
 const base: TopologyFacts = {
   stage: 'implementation',
   taskKind: 'feature',

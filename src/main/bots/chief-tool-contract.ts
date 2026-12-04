@@ -1,0 +1,232 @@
+import {
+  dslArray,
+  dslInteger,
+  dslBoolean,
+  dslChoice,
+  dslIdentifier,
+  dslObject,
+  dslOptional,
+  dslString,
+  type Validated,
+} from '../core/schema-dsl.ts';
+
+const title = dslString(240, 1);
+const goal = dslString(6000, 1);
+const paths = dslArray(dslString(512, 1), 0, 48);
+const mode = dslChoice('auto', 'single_worker', 'multi_agent');
+const status = dslChoice('open', 'blocked', 'in_review', 'done');
+const severity = dslChoice('critical', 'high', 'normal');
+const routing = dslObject(
+  {
+    stage: dslChoice('recon', 'contract', 'implementation', 'certification'),
+    taskKind: dslOptional(
+      dslChoice(
+        'feature',
+        'bugfix',
+        'protocol_core',
+        'refactor',
+        'db_migration',
+      ),
+    ),
+    sharedPrivateState: dslOptional(dslBoolean),
+    oneWayDoor: dslOptional(dslBoolean),
+    contractFiles: dslOptional(paths),
+  },
+  ['taskKind', 'sharedPrivateState', 'oneWayDoor', 'contractFiles'],
+);
+const subtask = dslObject(
+  {
+    role: title,
+    botId: dslIdentifier,
+    title,
+    goal,
+    fileScope: paths,
+    readOnly: dslBoolean,
+    estimatedSloc: dslOptional(dslInteger(1, 100000)),
+  },
+  ['estimatedSloc'],
+);
+const option = dslObject({id: dslIdentifier, label: title, tradeoff: goal});
+
+export const chiefToolSchemas = {
+  workspace_list_projects: dslObject({}),
+  workspace_probe_repo: dslObject({
+    repoId: dslIdentifier,
+    focusQuery: dslString(1500),
+  }),
+  thread_spawn: dslObject(
+    {
+      repoId: dslOptional(dslIdentifier),
+      sessionId: dslOptional(dslIdentifier),
+      botId: dslOptional(dslIdentifier),
+      threadKind: dslOptional(
+        dslChoice('engineering', 'bot_task', 'research', 'conversation'),
+      ),
+      slot: dslOptional(dslString(80, 1)),
+      title,
+      goal,
+      mode: dslOptional(mode),
+      targetFiles: dslOptional(paths),
+      priority: dslOptional(dslChoice('urgent', 'high', 'medium', 'low')),
+      autoStart: dslOptional(dslBoolean),
+    },
+    [
+      'repoId',
+      'sessionId',
+      'botId',
+      'threadKind',
+      'slot',
+      'mode',
+      'targetFiles',
+      'priority',
+      'autoStart',
+    ],
+  ),
+  thread_list_status: dslObject(
+    {
+      sessionId: dslOptional(dslIdentifier),
+    },
+    ['sessionId'],
+  ),
+  thread_read_report: dslObject({
+    dispatchId: dslIdentifier,
+    offset: dslInteger(0, 2147483647),
+  }),
+  thread_steer: dslObject(
+    {
+      threadId: dslIdentifier,
+      instruction: goal,
+      action: dslChoice('continue', 'pause', 'rollback', 'switch_mode'),
+      routing: dslOptional(routing),
+      checkpointId: dslOptional(dslIdentifier),
+      mode: dslOptional(mode),
+    },
+    ['checkpointId', 'mode', 'routing'],
+  ),
+  thread_fanout_subagents: dslObject(
+    {
+      threadId: dslIdentifier,
+      subtasks: dslArray(subtask, 1, 12),
+      routing: dslOptional(routing),
+    },
+    ['routing'],
+  ),
+  task_upsert: dslObject(
+    {
+      id: dslOptional(dslIdentifier),
+      threadId: dslIdentifier,
+      title,
+      description: goal,
+      status,
+      priority: dslChoice('low', 'medium', 'high', 'urgent'),
+      assigneeBotId: dslIdentifier,
+      fileScope: paths,
+    },
+    ['id'],
+  ),
+  twin_update_checkpoint: dslObject(
+    {
+      threadId: dslIdentifier,
+      nodeId: dslString(160, 1),
+      action: dslChoice('advance', 'fail', 'rollback'),
+      digest: goal,
+      commitSha: dslOptional(dslString(64, 40, /^[0-9a-f]{40,64}$/)),
+      reason: dslOptional(goal),
+    },
+    ['commitSha', 'reason'],
+  ),
+  meeting_convene: dslObject({
+    title,
+    kind: dslChoice(
+      'architecture_review',
+      'req_clarification',
+      'pr_triage',
+      'incident_postmortem',
+      'release_go_nogo',
+    ),
+    threadId: dslIdentifier,
+    participantBotIds: dslArray(dslIdentifier, 2, 5),
+    agenda: goal,
+  }),
+  note_or_adr_write: dslObject({
+    kind: dslChoice('adr', 'ai_spec', 'meeting_minutes'),
+    threadId: dslIdentifier,
+    title,
+    markdown: dslString(32000, 1),
+  }),
+  whiteboard_sync_entity: dslObject(
+    {
+      boardId: dslOptional(dslIdentifier),
+      threadId: dslIdentifier,
+      entityType: dslChoice(
+        'task',
+        'checkpoint',
+        'meeting',
+        'note',
+        'pr',
+        'adr',
+        'spec',
+      ),
+      entityId: dslString(180, 1),
+      title,
+      status: dslString(120, 1),
+    },
+    ['boardId'],
+  ),
+  verify_run_gates: dslObject({
+    threadId: dslIdentifier,
+    gateSuite: dslChoice('fast', 'full', 'ui_probe', 'benchmark'),
+  }),
+  memory_record: dslObject(
+    {
+      botId: dslIdentifier,
+      threadId: dslOptional(dslIdentifier),
+      checkpointId: dslOptional(dslString(160, 1)),
+      kind: dslChoice(
+        'rule',
+        'decision',
+        'checkpoint',
+        'architecture',
+        'incident',
+      ),
+      title,
+      summary: goal,
+      pinned: dslBoolean,
+    },
+    ['threadId', 'checkpointId'],
+  ),
+  human_escalate: dslObject({
+    threadId: dslIdentifier,
+    category: dslChoice(
+      'approvals',
+      'reviews',
+      'ci_tests',
+      'meetings',
+      'escalations',
+    ),
+    severity,
+    title,
+    question: goal,
+    options: dslArray(option, 2, 6),
+    recommendedOptionId: dslIdentifier,
+    reversibility: dslChoice('one_way', 'two_way'),
+  }),
+} as const;
+
+export type ChiefToolName = keyof typeof chiefToolSchemas;
+export type ChiefToolInput<K extends ChiefToolName> = Validated<
+  (typeof chiefToolSchemas)[K]
+>;
+
+export interface ChiefToolContext {
+  readonly composerRun?: import('../../shared/v4-types.ts').ConversationRunOptions;
+  readonly sourceSessionId: string;
+  readonly sourcePostId: string;
+  readonly channelId: string;
+  readonly language: 'zh-CN' | 'en';
+  readonly readOnly: boolean;
+  readonly authorizedRepoIds: readonly string[];
+  readonly callId?: string;
+  readonly botId?: string;
+  readonly signal?: AbortSignal;
+}

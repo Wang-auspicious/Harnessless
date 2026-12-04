@@ -2,7 +2,7 @@ import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {
   DiscoveredLocalCli,
   LocalCliId,
-} from '../../../../engines/local-cli-discovery.ts';
+} from '../../../../main/providers/local-cli-discovery.ts';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
 import type {

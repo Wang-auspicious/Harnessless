@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {build} from 'esbuild';
-import {ProviderCommentary} from '../src/engines/provider-commentary.ts';
+import {ProviderCommentary} from '../src/main/providers/provider-commentary.ts';
 import type {
   ChiefTurnLiveState,
   ChiefToolLiveEvent,

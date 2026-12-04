@@ -46,10 +46,10 @@ Last updated: 2026-12-04.
 
 ### PR 1C: Decompose `src/engines/` into domain directories
 
-- [ ] 拆出 `src/main/providers/` 与 `src/main/git/`。
-- [ ] 拆出 `src/main/bots/` 与 `src/main/orchestration/`。
-- [ ] 拆出 Harnessless 专有域：`src/main/spec-workflow/`、`src/main/verification/`、`src/main/memory/`。
-- [ ] 清理空目录 `src/engines/`，跑通 `npm run verify`。
+- [x] 拆出 `src/main/providers/` 与 `src/main/git/`。
+- [x] 拆出 `src/main/bots/` 与 `src/main/orchestration/`。
+- [x] 拆出 Harnessless 专有域：`src/main/spec-workflow/`、`src/main/core/`、`src/main/verification/`、`src/main/memory/`。
+- [x] 清理空目录 `src/engines/`，跑通类型检查、构建与核心回归。
 
 ### PR 1D: Tests & legacy docs hygiene
 

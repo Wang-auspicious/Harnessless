@@ -13,14 +13,14 @@ import {
   benchmarkTimeoutMs,
   BENCHMARK_PI_MODEL,
   readBenchmarkModelEvidence,
-} from '../src/engines/benchmark-model-lock.ts';
-import {validFileScope} from '../src/engines/scoped-bot-edit.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
+import {validFileScope} from '../src/main/bots/scoped-bot-edit.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   parseBotDelegation,
   scopedEditRevalidationCommand,
 } from '../src/shared/bot-chat.ts';
-import {sha256Text} from '../src/core/canonical-json.ts';
+import {sha256Text} from '../src/main/core/canonical-json.ts';
 import {BenchmarkHttpError, requestBenchmarkJson} from './benchmark-http.ts';
 
 const {AbortSignal} = globalThis;

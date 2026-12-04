@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
-import {BENCHMARK_MODEL_LOCK_VALUE} from '../src/engines/benchmark-model-lock.ts';
+import {BENCHMARK_MODEL_LOCK_VALUE} from '../src/main/providers/benchmark-model-lock.ts';
 import {requestBenchmarkJson} from './benchmark-http.ts';
 const [fixture, checksumFile, outArg] = process.argv.slice(2);
 if (!fixture || !checksumFile || !outArg)

@@ -5,14 +5,14 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import type {ConsistencyGateReport} from '../../../../engines/doc-consistency-gate.ts';
+import type {ConsistencyGateReport} from '../../../../main/spec-workflow/doc-consistency-gate.ts';
 import type {
   ProjectDocEntry,
   ProjectDocGroupId,
   ProjectDocReadPayload,
   ProjectDocsTreePayload,
-} from '../../../../engines/project-docs-workspace.ts';
-import type {ParsedTasksMdResult} from '../../../../engines/spec-task-graph.ts';
+} from '../../../../main/spec-workflow/project-docs-workspace.ts';
+import type {ParsedTasksMdResult} from '../../../../main/orchestration/spec-task-graph.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';

@@ -4,18 +4,18 @@ import {mkdirSync, mkdtempDisposableSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {sha256Canonical} from '../src/core/canonical-json.ts';
+import {sha256Canonical} from '../src/main/core/canonical-json.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   ApprovedRequirementsBaseline,
   MissionDecisionRecord,
   PrdDocument,
 } from '../src/shared/v3-types.ts';
-import type {DesignBody} from '../src/software-design/design-schema.ts';
-import type {DesignInputDraft} from '../src/software-design/contracts.ts';
-import type {DesignGeneration} from '../src/software-design/generator.ts';
-import type {DesignHandoffReceipt} from '../src/software-design/handoff.ts';
-import type {DesignRevision} from '../src/software-design/reviews.ts';
+import type {DesignBody} from '../src/main/spec-workflow/software-design/design-schema.ts';
+import type {DesignInputDraft} from '../src/main/spec-workflow/software-design/contracts.ts';
+import type {DesignGeneration} from '../src/main/spec-workflow/software-design/generator.ts';
+import type {DesignHandoffReceipt} from '../src/main/spec-workflow/software-design/handoff.ts';
+import type {DesignRevision} from '../src/main/spec-workflow/software-design/reviews.ts';
 
 test('published HAMA PRD reaches the native Harnessless PM plan through software design', async () => {
   using temporary = mkdtempDisposableSync(

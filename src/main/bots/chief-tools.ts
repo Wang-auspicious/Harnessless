@@ -1,0 +1,606 @@
+import {readChiefWorkerReport} from './chief-worker-reports.ts';
+import {
+  checkpointMemorySource,
+  recordCheckpointMemory,
+} from '../memory/checkpoint-memory.ts';
+import {createHash} from 'node:crypto';
+import {stat} from 'node:fs/promises';
+import type {MasterAgentEngine} from './master-agent.ts';
+import {
+  createChiefThreadHandlers,
+  getChiefThread,
+  listChiefThreads,
+} from './chief-thread-tools.ts';
+import {
+  chiefToolSchemas,
+  type ChiefToolContext,
+  type ChiefToolName,
+  type ChiefToolInput,
+} from './chief-tool-contract.ts';
+import type {ForgeStore} from '../persistence/database.ts';
+import type {
+  IGitWorktreeManager,
+  ISandboxProcessRunner,
+} from '../verification/sandbox/contracts.ts';
+import {scanRepositoriesForProbe} from '../git/repo-scanner.ts';
+import {ForgeError} from '../../shared/errors.ts';
+import type {
+  EmbeddedEntityType,
+  VendorBrandId,
+} from '../../shared/workspace-suite-types.ts';
+import {createWorkspaceTask} from '../orchestration/task-context.ts';
+import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
+import {isBotInboxConversation} from '../../shared/bot-chat.ts';
+import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
+import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
+
+const description: Record<ChiefToolName, string> = {
+  workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
+  workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
+  thread_spawn: '以隔离工作树启动一个研发线程，保留原工作区。',
+  thread_list_status: '查询实际线程、工作树、执行状态和终端。',
+  thread_read_report:
+    '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
+  thread_steer: '向已有线程提交继续、暂停、回退或切换模式的指令。',
+  thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
+  task_upsert: '在任务所属的真实工程创建或更新任务。',
+  twin_update_checkpoint: '在运行线程中更新有依据的检查点。',
+  meeting_convene: '围绕当前工程召集专家会诊，保存真实发言与会议产物。',
+  note_or_adr_write: '向当前工程写入决策、规格或会议纪要。',
+  whiteboard_sync_entity: '将工程实体投影到当前工程的白板。',
+  verify_run_gates: '在隔离工作树运行已登记的验收命令。',
+  memory_record: '持久保存有来源的工程事实或决策。',
+  human_escalate: '为不可逆的工程选择创建正式决策和收件箱项。',
+};
+
+export interface ChiefToolsOptions {
+  master: MasterAgentEngine;
+  store: ForgeStore;
+  runner: ISandboxProcessRunner;
+  worktrees: IGitWorktreeManager;
+  dataDir: string;
+}
+const check = (yes: unknown, message: string): void => {
+  if (!yes) throw new ForgeError('POLICY_DENIED', message, 403);
+};
+const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+const kindMap: Record<
+  ChiefToolInput<'whiteboard_sync_entity'>['entityType'],
+  EmbeddedEntityType
+> = {
+  task: 'task',
+  checkpoint: 'twin_checkpoint',
+  meeting: 'meeting_decision',
+  note: 'spec_ir',
+  pr: 'pr_diff',
+  adr: 'spec_ir',
+  spec: 'spec_ir',
+};
+
+export interface ChiefTools {
+  readonly definitions: readonly {
+    name: ChiefToolName;
+    description: string;
+    parameters: Record<string, unknown>;
+  }[];
+  execute(name: string, args: unknown, ctx: ChiefToolContext): Promise<unknown>;
+}
+export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
+  const {master, store, worktrees, runner} = base;
+  const db = store.db;
+  db.exec(`CREATE TABLE IF NOT EXISTS v4_chief_tool_calls(
+  id TEXT PRIMARY KEY, post_id TEXT NOT NULL, name TEXT NOT NULL, argument_hash TEXT NOT NULL,
+  state TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL)`);
+  const definitions = (Object.keys(chiefToolSchemas) as ChiefToolName[]).map(
+    name => ({
+      name,
+      description: description[name],
+      parameters: chiefToolSchemas[name].json,
+    }),
+  );
+  async function execute(
+    name: string,
+    raw: unknown,
+    ctx: ChiefToolContext,
+  ): Promise<unknown> {
+    if (!Object.hasOwn(chiefToolSchemas, name))
+      throw new ForgeError('VALIDATION_ERROR', '总管调用了未登记的工具', 400);
+    ctx.signal?.throwIfAborted();
+    const source = db
+      .prepare(
+        "SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
+      )
+      .get(ctx.sourcePostId, ctx.sourceSessionId, ctx.channelId);
+    check(source, '找不到真实的人类来源消息');
+    const sourceSession = store.v4.getSession(ctx.sourceSessionId);
+    const sessions = store.v4.listSessions();
+    const permitted = store.listRepositories().filter(repo => {
+      if (
+        isDemoWorkspacePath(repo.localPath) ||
+        !ctx.authorizedRepoIds.includes(repo.id)
+      )
+        return false;
+      const measured = master.chiefBenchmarkRepoIds.has(repo.id);
+      if (
+        !isBotInboxConversation(ctx.sourceSessionId) &&
+        (sourceSession?.repoId !== repo.id ||
+          !(
+            sourceSession.sessionKind === 'workspace' ||
+            (measured && sourceSession.sessionKind === 'benchmark')
+          ))
+      )
+        return false;
+      const related = sessions.filter(session => session.repoId === repo.id);
+      return (
+        related.length === 0 ||
+        related.some(
+          session =>
+            (session.sessionKind === 'workspace' ||
+              (measured && session.sessionKind === 'benchmark')) &&
+            !isBotInboxConversation(session.id),
+        )
+      );
+    });
+    ctx = {...ctx, authorizedRepoIds: permitted.map(repo => repo.id)};
+
+    const tool = name as ChiefToolName;
+    const args = chiefToolSchemas[tool].parse(raw);
+    const readonlyTools = new Set<ChiefToolName>([
+      'workspace_list_projects',
+      'workspace_probe_repo',
+      'thread_list_status',
+      'thread_read_report',
+    ]);
+    if (ctx.readOnly && !readonlyTools.has(tool))
+      throw new ForgeError('POLICY_DENIED', '该来源只允许读取工程状态', 403);
+    const thread = (id: string) => {
+      const t = getChiefThread(store, id);
+      const ownConversationNote =
+        tool === 'note_or_adr_write' &&
+        t &&
+        !t.repoId &&
+        t.sessionId === ctx.sourceSessionId &&
+        t.sourcePostId === ctx.sourcePostId &&
+        t.channelId === ctx.channelId;
+      if (
+        !t ||
+        (!ctx.authorizedRepoIds.includes(t.repoId) && !ownConversationNote)
+      )
+        throw new ForgeError('NOT_FOUND', '找不到当前请求可访问的线程', 404);
+      return t;
+    };
+    const bot = (id: string) => master.botWorkspaces.get(id);
+    const effectiveBrand = (id: string) => bot(id).vendorBrand as VendorBrandId;
+    const th = createChiefThreadHandlers({
+      ...base,
+      invocationSource: ctx,
+    });
+    const handlers: {
+      [K in ChiefToolName]: (input: ChiefToolInput<K>) => unknown;
+    } = {
+      ...th,
+      thread_read_report: a =>
+        readChiefWorkerReport(db, ctx.sourcePostId, a.dispatchId, a.offset),
+      workspace_list_projects: async () => {
+        const sessions = [
+          ...store.v4.listWorkspaceSessions(),
+          ...store.v4
+            .listSessions('benchmark')
+            .filter(session =>
+              master.chiefBenchmarkRepoIds.has(session.repoId),
+            ),
+        ];
+        const threads = listChiefThreads(store);
+        const visible = store
+          .listRepositories()
+          .filter(
+            r =>
+              ctx.authorizedRepoIds.includes(r.id) &&
+              !isDemoWorkspacePath(r.localPath),
+          );
+        return (
+          await Promise.all(
+            visible.map(async repo => {
+              if (
+                !(await stat(repo.localPath).catch(() => null))?.isDirectory()
+              )
+                return null;
+              const projectSessions = sessions.filter(
+                s => s.repoId === repo.id,
+              );
+              const branch = await runner.run({
+                executable: 'git',
+                args: ['branch', '--show-current'],
+                cwd: repo.localPath,
+                timeoutMs: 5000,
+              });
+              const ids = projectSessions.map(s => s.id);
+              const verified = store.suite
+                .listTasks()
+                .filter(
+                  t =>
+                    t.sessionId &&
+                    ids.includes(t.sessionId) &&
+                    t.dispatchStatus === 'verified',
+                );
+              return {
+                repoId: repo.id,
+                name: repo.name,
+                branch:
+                  branch.exitCode === 0 ? branch.stdout.trim() || null : null,
+                sessions: ids,
+                threads: threads
+                  .filter(t => t.repoId === repo.id)
+                  .map(t => ({id: t.threadId, status: t.status})),
+                decisions: listOpenFormalDecisions(db, ids),
+                verifiedTaskIds: verified.map(t => t.id),
+              };
+            }),
+          )
+        ).filter(Boolean);
+      },
+      workspace_probe_repo: async ({repoId, focusQuery}) => {
+        if (master.guestBackend?.accepts(repoId)) {
+          if (!ctx.authorizedRepoIds.includes(repoId))
+            throw new ForgeError('POLICY_DENIED', 'Unregistered guest.', 403);
+          return master.guestBackend.probe();
+        }
+        const repo = store.getRepository(repoId);
+        if (
+          !repo ||
+          !ctx.authorizedRepoIds.includes(repoId) ||
+          isDemoWorkspacePath(repo.localPath)
+        )
+          throw new ForgeError('NOT_FOUND', '未登记的工程', 404);
+        const p = await scanRepositoriesForProbe(
+          worktrees,
+          runner,
+          [repo],
+          focusQuery,
+        );
+        return {
+          repoId,
+          verifyCommand: repo.verifyCommand,
+          totalFiles: p.scannedFilesCount,
+          matches: p.matchedFiles.slice(0, 32),
+          imports: p.importEdges.slice(0, 32),
+          commands: p.detectedVerifyCommands,
+        };
+      },
+      task_upsert: a => {
+        const t = thread(a.threadId);
+        const existing = a.id ? store.suite.getTask(a.id) : null;
+        check(
+          !a.id || existing?.sessionId === t.sessionId,
+          '不能更新其他工程的任务',
+        );
+        check(
+          a.status !== 'done' || existing?.dispatchStatus === 'verified',
+          '完成状态需要已验证的派工回执',
+        );
+        const input = {
+          title: a.title,
+          description: a.description,
+          priority: a.priority,
+          status: a.status,
+          assigneeName: bot(a.assigneeBotId).name,
+          assigneeVendor: effectiveBrand(a.assigneeBotId),
+        };
+        if (existing) return store.suite.updateTask(existing.id, input);
+        return store.atomic(() => {
+          const created = createWorkspaceTask(
+            store,
+            {
+              ...input,
+              sessionId: t.sessionId,
+              linkedEntityType: 'plan',
+              linkedEntityId: t.threadId,
+            },
+            a.fileScope,
+            master.chiefBenchmarkRepoIds,
+          );
+          check(
+            created.sessionId === t.sessionId,
+            '任务未绑定发起线程的工程。',
+          );
+          return created;
+        });
+      },
+      note_or_adr_write: a =>
+        store.suite.createNote({
+          sessionId: thread(a.threadId).sessionId,
+          title: a.title,
+          kind: a.kind,
+          contentMarkdown: a.markdown,
+          authorName: bot('chief-supervisor').name,
+          vendorBrand: 'master',
+        }),
+      whiteboard_sync_entity: a => {
+        const t = thread(a.threadId);
+        // A projection draws an existing engineering record. Its persisted state wins over generated labels.
+        const card = (() => {
+          switch (a.entityType) {
+            case 'task': {
+              const record = store.suite.getTask(a.entityId);
+              if (record?.sessionId === t.sessionId)
+                return {title: record.title, status: record.status};
+              break;
+            }
+            case 'meeting': {
+              const record = store.suite.getMeetingDetail(a.entityId)?.meeting;
+              if (record?.sessionId === t.sessionId)
+                return {title: record.title, status: record.status};
+              break;
+            }
+            case 'checkpoint': {
+              const graph = master.superagent.getTwinGraph(
+                t.sessionId,
+                ctx.language,
+                t.threadId,
+              );
+              const node = graph.nodes.find(
+                node => node.id === a.entityId || node.code === a.entityId,
+              );
+              if (node) return {title: node.title, status: node.status};
+              break;
+            }
+            case 'spec': {
+              const spec = store.v4.getSpecIR(t.sessionId);
+              if (spec?.specId === a.entityId)
+                return {title: spec.specId, status: spec.status};
+              break;
+            }
+            case 'adr':
+            case 'note': {
+              const note = store.suite
+                .listNotes()
+                .find(
+                  note =>
+                    note.sessionId === t.sessionId && note.id === a.entityId,
+                );
+              if (note && (a.entityType !== 'adr' || note.kind === 'adr'))
+                return {title: note.title, status: note.kind};
+              break;
+            }
+            case 'pr': {
+              const gate = db
+                .prepare(
+                  "SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='gate' AND json_extract(data_json,'$.commitSha')=? AND json_extract(data_json,'$.exitCode')=0 AND json_extract(data_json,'$.inputsChanged')=0",
+                )
+                .get(t.threadId, a.entityId);
+              if (gate)
+                return {title: a.entityId.slice(0, 12), status: 'verified'};
+              break;
+            }
+          }
+          throw new ForgeError(
+            'NOT_FOUND',
+            '找不到属于该工程线程的白板来源记录。',
+            404,
+          );
+        })();
+        let board = a.boardId
+          ? store.suite.getWhiteboard(a.boardId)
+          : store.suite
+              .listWhiteboards()
+              .find(b => b.sessionId === t.sessionId);
+        check(
+          !a.boardId || board?.sessionId === t.sessionId,
+          '白板不属于当前线程的工程',
+        );
+        board ??= store.suite.createWhiteboard({
+          title: t.title,
+          sessionId: t.sessionId,
+        });
+        const type = kindMap[a.entityType];
+        const items = [...board.embeddedEntities];
+        const i = items.findIndex(
+          e => e.entityType === type && e.entityId === a.entityId,
+        );
+        const entry = {
+          id:
+            i >= 0
+              ? items[i]!.id
+              : 'entity-' + digest(type + '/' + a.entityId).slice(0, 16),
+          entityType: type,
+          entityId: a.entityId,
+          title: card.title,
+          subtitle: t.title,
+          status: card.status,
+          x: i >= 0 ? items[i]!.x : 24 + (items.length % 3) * 240,
+          y: i >= 0 ? items[i]!.y : 24 + Math.floor(items.length / 3) * 120,
+          width: 212,
+        };
+        if (i < 0) items.push(entry);
+        else items[i] = entry;
+        return store.suite.updateWhiteboard(board.id, {
+          embeddedEntities: items,
+        });
+      },
+      meeting_convene: async a => {
+        const t = thread(a.threadId);
+        const members = [...new Set(a.participantBotIds)].map(bot);
+        check(members.length >= 2, '会诊需要至少两位不同成员');
+        const meeting = store.suite.createMeeting({
+          sessionId: t.sessionId,
+          title: a.title,
+          kind: a.kind,
+          status: 'live',
+          agenda: [{id: 'agenda-1', title: a.agenda, done: false}],
+          participants: members.map(m => ({
+            id: m.id,
+            displayName: m.name,
+            role: m.kind,
+            vendorBrand: effectiveBrand(m.id),
+            cliId: m.primaryCli,
+            modelLabel: m.model,
+          })),
+        });
+        const round = await master.suiteEngine.runMeetingRound(meeting.id, {
+          prompt: a.agenda,
+          useLiveCli: true,
+        });
+        return {
+          meetingId: meeting.id,
+          turns: round.newTurns.map(turn => ({id: turn.id})),
+          outputs: round.newTurns.length
+            ? master.suiteEngine.distillMeetingOutputs(meeting.id)
+            : null,
+        };
+      },
+      memory_record: a => {
+        const m = bot(a.botId);
+        if (!!a.threadId !== !!a.checkpointId)
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            '记忆来源需要线程与检查点。',
+            400,
+          );
+        const origin = a.threadId ? thread(a.threadId) : null;
+        if (origin) checkpointMemorySource(store, origin.id, a.checkpointId!);
+        const anchored = origin
+          ? recordCheckpointMemory(
+              store,
+              master,
+              origin,
+              a.botId,
+              a.checkpointId!,
+              a.title,
+              a.summary,
+            )
+          : null;
+        const memory = store.suite.createMemory({
+          agentName: m.name,
+          vendorBrand: effectiveBrand(m.id),
+          kind: a.kind,
+          title: a.title,
+          summary: a.summary,
+          pinned: a.pinned,
+        });
+        const before = master.botWorkspaces.readDocument(a.botId, 'MEMORY.md');
+        const title = anchored ? a.title.replace(/[\r\n]+/g, ' ') : a.title;
+        const summary = anchored
+          ? a.summary.replace(/[\r\n]+/g, ' ')
+          : a.summary;
+        master.botWorkspaces.writeDocument(
+          a.botId,
+          'MEMORY.md',
+          before.trimEnd() +
+            '\n\n- ' +
+            title +
+            ' — ' +
+            summary +
+            ' [' +
+            memory.id +
+            ']' +
+            (anchored ? ' ' + anchored.marker : '') +
+            '\n',
+        );
+        if (anchored)
+          return {
+            ...memory,
+            checkpointSource: {
+              threadId: origin!.id,
+              checkpointId: a.checkpointId,
+              documentId: anchored.documentId,
+            },
+          };
+        return memory;
+      },
+      human_escalate: a => {
+        const t = thread(a.threadId);
+        check(a.reversibility === 'one_way', '只有不可逆决定可以打扰用户');
+        const ids = new Set(a.options.map(o => o.id));
+        check(
+          ids.size === a.options.length && ids.has(a.recommendedOptionId),
+          '决策选项或推荐无效',
+        );
+        return store.atomic(() => {
+          const id =
+              'decision-' +
+              digest(ctx.sourcePostId + canonicalJson(a)).slice(0, 20),
+            now = new Date().toISOString();
+          db.prepare(
+            `INSERT INTO v4_decision_items (id,session_id,packet_id,question,options_json,recommended_option_id,reversibility,status,source_post_id,created_at,updated_at)
+     VALUES(?,?,?,?,?,?,'one_way_door','open',?,?,?)`,
+          ).run(
+            id,
+            t.sessionId,
+            t.threadId,
+            a.question,
+            JSON.stringify(a.options),
+            a.recommendedOptionId,
+            ctx.sourcePostId,
+            now,
+            now,
+          );
+          const item = store.suite.createInboxItem({
+            sessionId: t.sessionId,
+            category: a.category,
+            severity: a.severity,
+            title: a.title,
+            body: a.question,
+            sourceLabel: t.title,
+            entityType: 'decision',
+            entityId: id,
+            vendorBrand: 'master',
+          });
+          master.collab.postAgentNotice(ctx.sourceSessionId, {
+            channelId: ctx.channelId,
+            parentPostId: ctx.sourcePostId,
+            authorName: 'Harnessless Bot',
+            modelLabel: '待决事项',
+            content:
+              a.question +
+              '\n' +
+              a.options.map(o => o.label + ' — ' + o.tradeoff).join('\n'),
+          });
+          return {decisionId: id, inboxId: item.id};
+        });
+      },
+    };
+    const run = () => (handlers[tool] as (a: typeof args) => unknown)(args);
+    if (readonlyTools.has(tool) && !ctx.callId) return run();
+    const argHash = digest(canonicalJson(args));
+    const id = digest(
+      [
+        ctx.sourceSessionId,
+        ctx.sourcePostId,
+        ctx.callId || tool + argHash,
+      ].join('/'),
+    );
+    const reserved = db
+      .prepare(
+        "INSERT OR IGNORE INTO v4_chief_tool_calls VALUES (?,?,?,?,'running',NULL,?)",
+      )
+      .run(id, ctx.sourcePostId, tool, argHash, new Date().toISOString());
+    if (!reserved.changes) {
+      const row = db
+        .prepare('SELECT * FROM v4_chief_tool_calls WHERE id=?')
+        .get(id)!;
+      check(
+        row.name === tool && row.argument_hash === argHash,
+        '同一调用编号被用于不同操作',
+      );
+      if (row.state === 'done') return JSON.parse(String(row.result_json));
+      throw new ForgeError(
+        'CONFLICT',
+        '上次工具调用未确认完成，保留已有记录',
+        409,
+      );
+    }
+    try {
+      const result = await run();
+      db.prepare(
+        "UPDATE v4_chief_tool_calls SET state='done',result_json=? WHERE id=?",
+      ).run(JSON.stringify(result ?? null), id);
+      return result;
+    } catch (error) {
+      db.prepare(
+        "UPDATE v4_chief_tool_calls SET state='failed' WHERE id=?",
+      ).run(id);
+      throw error;
+    }
+  }
+  return {definitions, execute};
+}

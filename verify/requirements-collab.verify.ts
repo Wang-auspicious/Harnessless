@@ -14,7 +14,7 @@ import * as Y from 'yjs';
 import {
   applyPrivacyMask,
   restorePrivacyMask,
-} from '../src/engines/model-gateway.ts';
+} from '../src/main/providers/model-gateway.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   BoardSceneDoc,

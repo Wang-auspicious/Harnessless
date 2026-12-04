@@ -16,7 +16,7 @@ import {
   detectActiveTaskConflicts,
   getEffectiveTaskPaths,
   type TaskScopeConflict,
-} from '../../../../engines/task-conflict-detector.ts';
+} from '../../../../main/orchestration/task-conflict-detector.ts';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import type {MasterSession, UnifiedThreadProjection} from '../../api/v4-types.ts';
 import {

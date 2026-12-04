@@ -5,15 +5,15 @@
  * `session/request_permission` governance.
  */
 
-import type {ISandboxProcessRunner} from '../../../sandbox/contracts.ts';
+import type {ISandboxProcessRunner} from '../../verification/sandbox/contracts.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
-} from '../../../engines/benchmark-model-lock.ts';
+} from '../../providers/benchmark-model-lock.ts';
 import {
   type InteractiveProcessControls,
   SandboxProcessRunner,
-} from '../../../sandbox/process-runner.ts';
+} from '../../verification/sandbox/process-runner.ts';
 import type {PermissionTier} from '../../../shared/types.ts';
 import type {
   AgentInvocationRequest,

@@ -11,9 +11,9 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {MasterAgentEngine} from '../src/engines/master-agent.ts';
-import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
-import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
+import {MasterAgentEngine} from '../src/main/bots/master-agent.ts';
+import {GitWorktreeManager} from '../src/main/git/git-worktree.ts';
+import {SandboxProcessRunner} from '../src/main/verification/sandbox/process-runner.ts';
 import type {MasterExecutionMode} from '../src/shared/v4-types.ts';
 import {ForgeStore} from '../src/main/persistence/database.ts';
 

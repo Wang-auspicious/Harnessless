@@ -6,7 +6,7 @@
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
-} from '../../../sandbox/contracts.ts';
+} from '../../verification/sandbox/contracts.ts';
 import {assertNever} from '../../../shared/errors.ts';
 import type {
   AdapterOperationalProfile,

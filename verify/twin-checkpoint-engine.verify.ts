@@ -10,7 +10,7 @@ import {
   buildSingleExecutorTwinGraph,
   rollbackTwinCheckpoint,
   toggleTwinPhaseCollapsed,
-} from '../src/core/twin-checkpoint-engine.ts';
+} from '../src/main/core/twin-checkpoint-engine.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   ProactiveRuleRecord,

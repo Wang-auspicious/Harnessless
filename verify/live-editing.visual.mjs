@@ -243,7 +243,7 @@ try {
         modelLabel: '自动回归传输夹具',
       };
     }
-    const lock = await import('../src/engines/benchmark-model-lock.ts');
+    const lock = await import('../src/main/providers/benchmark-model-lock.ts');
     const result = await lock.withPinnedBenchmarkModel(() => invoke(input));
     const receipts = lock.readBenchmarkModelEvidence();
     assert.ok(
@@ -279,7 +279,7 @@ try {
   await both;
   if (live) {
     const {readBenchmarkModelEvidence, BENCHMARK_PI_MODEL} =
-      await import('../src/engines/benchmark-model-lock.ts');
+      await import('../src/main/providers/benchmark-model-lock.ts');
     const receipts = readBenchmarkModelEvidence();
     assert.equal(
       receipts.filter(

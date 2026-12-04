@@ -13,8 +13,8 @@ import {
   type Server,
   type ServerResponse,
 } from 'node:http';
-import {spliceGhostNode} from '../../../core/twin-graph.ts';
-import type {IGitWorktreeManager} from '../../../sandbox/contracts.ts';
+import {spliceGhostNode} from '../../core/twin-graph.ts';
+import type {IGitWorktreeManager} from '../../verification/sandbox/contracts.ts';
 import {waitForCleanup} from '../../../shared/cleanup-deadline.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import {

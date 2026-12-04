@@ -11,7 +11,7 @@ import {describe, it} from 'node:test';
 import {
   canTransitionStage,
   classifyChangeTier,
-} from '../src/core/change-packet.ts';
+} from '../src/main/core/change-packet.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   AgentToolBundle,

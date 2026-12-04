@@ -1,11 +1,11 @@
 import {needsContextCompression, stalledWorker} from './runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
-import type {MasterAgentEngine} from '../../engines/master-agent.ts';
-import {listChiefThreads} from '../../engines/chief-thread-tools.ts';
+import type {MasterAgentEngine} from '../bots/master-agent.ts';
+import {listChiefThreads} from '../bots/chief-thread-tools.ts';
 import {
   publishThreadEvent,
   publishThreadSnapshot,
-} from '../../engines/thread-projection.ts';
+} from '../bots/thread-projection.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 
 interface Observation {

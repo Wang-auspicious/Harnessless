@@ -7,7 +7,7 @@
 import {randomUUID} from 'node:crypto';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
-import type {ISandboxProcessRunner} from '../../../sandbox/contracts.ts';
+import type {ISandboxProcessRunner} from '../../verification/sandbox/contracts.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import type {
   AdapterOperationalProfile,

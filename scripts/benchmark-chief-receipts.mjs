@@ -1,5 +1,5 @@
-import {sha256Text} from '../src/core/canonical-json.ts';
-import {BENCHMARK_PI_MODEL} from '../src/engines/benchmark-model-lock.ts';
+import {sha256Text} from '../src/main/core/canonical-json.ts';
+import {BENCHMARK_PI_MODEL} from '../src/main/providers/benchmark-model-lock.ts';
 
 // Check provenance, content, and tool ledger state for each observed model call.
 export function verifyChiefReceipts(

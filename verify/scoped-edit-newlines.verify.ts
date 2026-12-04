@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {parseFileEdits} from '../src/engines/scoped-bot-edit.ts';
+import {parseFileEdits} from '../src/main/bots/scoped-bot-edit.ts';
 
 test('multiline edits preserve checkout line endings and require one match', () => {
   const path = 'notes.txt';

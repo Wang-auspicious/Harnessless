@@ -16,7 +16,7 @@ import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,
-} from '../src/engines/benchmark-model-lock.ts';
+} from '../src/main/providers/benchmark-model-lock.ts';
 
 test('worker recovery shares fingerprint and checkpoint watermarks', () => {
   assert.equal(stalledWorker(2, 0.1, false), 'repeated_error_fingerprint');

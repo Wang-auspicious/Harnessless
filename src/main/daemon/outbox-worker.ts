@@ -5,10 +5,10 @@ import type {ExecutionMode} from '../../shared/v3-types.ts';
 import type {
   OrchDispatchOutboxPayload,
   OrchestrationStore,
-} from '../../orchestration/index.ts';
+} from '../orchestration/index.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import type {HindsightEngine} from '../../memory/hindsight-engine.ts';
-import type {InfraStewardEngine} from '../../engines/infra-steward.ts';
+import type {HindsightEngine} from '../memory/hindsight-engine.ts';
+import type {InfraStewardEngine} from '../orchestration/infra-steward.ts';
 
 export interface OutboxWorkerDeps {
   readonly store: ForgeStore;

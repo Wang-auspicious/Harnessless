@@ -12,9 +12,9 @@ import {
 import {
   probeAgentModelsSync,
   resolveNormalizedModelLaunch,
-} from '../src/engines/agent-model-probe.ts';
-import {invokeLocalCli} from '../src/engines/local-cli-discovery.ts';
-import {readNativeTranscriptIncremental} from '../src/engines/native-transcript-decoder.ts';
+} from '../src/main/providers/agent-model-probe.ts';
+import {invokeLocalCli} from '../src/main/providers/local-cli-discovery.ts';
+import {readNativeTranscriptIncremental} from '../src/main/providers/native-transcript-decoder.ts';
 
 test('parsePiModels parses 6-column pi --list-models table with contextWindow, maxOutput, thinking & images', () => {
   const sample = [

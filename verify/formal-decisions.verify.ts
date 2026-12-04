@@ -3,7 +3,7 @@ import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {describeWorkspaceProjects} from '../src/engines/workspace-project-summary.ts';
+import {describeWorkspaceProjects} from '../src/main/git/workspace-project-summary.ts';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 test('formal open decisions appear in the workspace without duplicating notifications', async () => {
