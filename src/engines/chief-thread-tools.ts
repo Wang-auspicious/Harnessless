@@ -1770,7 +1770,41 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
   }
 
-  async function runLightweightBotTurn(thread: Thread, instruction: string) {
+  function cliToProviderKey(cliId: string): 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli' {
+    if (cliId === 'codex') return 'codex';
+    if (cliId === 'claude') return 'claude-code';
+    if (cliId === 'opencode') return 'opencode';
+    if (cliId === 'gemini') return 'gemini-cli';
+    return 'pi';
+  }
+
+  function ensureSessionOrchRun(sess: {readonly id: string; readonly title: string}) {
+    const existing = master.orchestration
+      .listRuns(sess.id)
+      .find(r => r.status === 'active');
+    if (existing) return existing;
+    return master.orchestration.createRun({
+      sessionId: sess.id,
+      objective: sess.title || sess.id,
+      coordinatorBotId: 'chief-supervisor',
+      coordinatorHandle: 'bot:chief-supervisor',
+    });
+  }
+
+  interface LightweightOrchMeta {
+    readonly runId: string;
+    readonly taskId: string;
+    readonly dispatchId: string;
+    readonly dispatchCapability: string;
+    readonly workerHandle: string;
+    readonly providerKey: 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli';
+  }
+
+  async function runLightweightBotTurn(
+    thread: Thread,
+    instruction: string,
+    orchMeta?: LightweightOrchMeta,
+  ) {
     const bot = resolveBotIdentity(thread.botId);
     const workerId = thread.id + ':bot';
     const ts = now();
@@ -1875,6 +1909,35 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? existingSessionRow.provider_session_id
           : undefined;
 
+      const extraEnv: Record<string, string> = {
+        HARNESSLESS_THREAD_ID: thread.id,
+        HARNESSLESS_BOT_ID: bot.botId,
+        HARNESSLESS_ORCH_CLI: 'node scripts/forge-orch.mjs',
+        ...(orchMeta
+          ? {
+              HARNESSLESS_RUN_ID: orchMeta.runId,
+              HARNESSLESS_TASK_ID: orchMeta.taskId,
+              HARNESSLESS_DISPATCH_ID: orchMeta.dispatchId,
+              HARNESSLESS_DISPATCH_CAPABILITY: orchMeta.dispatchCapability,
+              HARNESSLESS_HANDLE: orchMeta.workerHandle,
+            }
+          : {}),
+      };
+
+      try {
+        master.orchestration.appendAppTurn({
+          appThreadId: thread.id,
+          role: 'user',
+          providerKey: cliToProviderKey(targetCli),
+          botId: bot.botId,
+          dispatchId: orchMeta?.dispatchId ?? null,
+          content: instruction,
+          summary: instruction.slice(0, 200),
+        });
+      } catch {
+        // Never block native CLI launch on optional audit turn append.
+      }
+
       const inv = await master.gateway.invokeAgentModel({
         onWebFetch:recordWebFetch,
         composerRun: source.composerRun,
@@ -1902,6 +1965,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         persistSession: !benchmarkModelLocked(),
         sessionFile: nativeSessionFile,
         resumeSessionId: resumeCodexId,
+        extraEnv,
         thinkingLevel: 'low',
         systemPrompt,
         userPrompt,
@@ -1990,6 +2054,54 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         kind: 'verified',
         detail: inv.modelLabel,
       });
+      try {
+        const providerKey = cliToProviderKey(targetCli);
+        const assistantTurn = master.orchestration.appendAppTurn({
+          appThreadId: thread.id,
+          role: 'assistant',
+          providerKey,
+          botId: bot.botId,
+          dispatchId: orchMeta?.dispatchId ?? null,
+          content: replyText,
+          summary: replyText.slice(0, 240),
+        });
+        master.orchestration.commitProviderTurnSync({
+          appThreadId: thread.id,
+          providerKey,
+          nativeSessionId: inv.providerSessionId ?? null,
+          resumeCursor: inv.transcriptPath ?? nativeSessionFile ?? null,
+          syncedThroughTurnSeq: assistantTurn.turnSeq,
+        });
+        if (orchMeta) {
+          master.orchestration.settleWorkerReport({
+            taskId: orchMeta.taskId,
+            dispatchId: orchMeta.dispatchId,
+            dispatchCapability: orchMeta.dispatchCapability,
+            outcome: 'succeeded',
+            result: {
+              fromHandle: orchMeta.workerHandle,
+              subject: `${bot.botName} 完成：${thread.title}`,
+              body: replyText.slice(0, 600),
+            },
+          });
+          master.orchestration.sendMessage({
+            runId: orchMeta.runId,
+            fromHandle: orchMeta.workerHandle,
+            toHandle: 'bot:chief-supervisor',
+            type: 'worker_done',
+            subject: `${bot.botName} 完成：${thread.title}`,
+            body: replyText.slice(0, 600),
+            threadId: thread.id,
+            payload: {
+              taskId: orchMeta.taskId,
+              dispatchId: orchMeta.dispatchId,
+              outcome: 'succeeded',
+            },
+          });
+        }
+      } catch {
+        // Keep thread completion atomic even if orchestration settle was already invoked via CLI.
+      }
       status(thread.id, 'done');
       return {
         ...get(thread.id),
@@ -2013,6 +2125,37 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ...info,
         error: message,
       });
+      if (orchMeta) {
+        try {
+          master.orchestration.settleWorkerReport({
+            taskId: orchMeta.taskId,
+            dispatchId: orchMeta.dispatchId,
+            dispatchCapability: orchMeta.dispatchCapability,
+            outcome: 'failed',
+            result: {
+              fromHandle: orchMeta.workerHandle,
+              subject: `${bot.botName} 失败：${thread.title}`,
+              body: message.slice(0, 600),
+            },
+          });
+          master.orchestration.sendMessage({
+            runId: orchMeta.runId,
+            fromHandle: orchMeta.workerHandle,
+            toHandle: 'bot:chief-supervisor',
+            type: 'worker_done',
+            subject: `${bot.botName} 失败：${thread.title}`,
+            body: message.slice(0, 600),
+            threadId: thread.id,
+            payload: {
+              taskId: orchMeta.taskId,
+              dispatchId: orchMeta.dispatchId,
+              outcome: 'failed',
+            },
+          });
+        } catch {
+          // Ignore duplicate settlement.
+        }
+      }
       status(thread.id, 'failed', message);
       master.chiefHeartbeat.observe({
         threadId: thread.id,
@@ -2127,8 +2270,65 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           input.autoStart ??
           (threadKind === 'conversation' || threadKind === 'bot_task');
         if (shouldAutoStart) {
-          const turnOut = await runLightweightBotTurn(get(id), input.goal);
-          return {...turnOut, reply: turnOut.reply};
+          const run = ensureSessionOrchRun(sess);
+          const providerKey = cliToProviderKey(
+            benchmarkModelLocked() ? 'pi' : bot.primaryCli,
+          );
+          const workerHandle = `bot:${bot.botId}:${id.slice(-6)}`;
+          const orchTask = master.orchestration.createTask({
+            runId: run.id,
+            title: input.title,
+            spec: input.goal,
+            assignedProvider: providerKey,
+          });
+          const dispatched = master.orchestration.dispatchTask({
+            runId: run.id,
+            taskId: orchTask.id,
+            providerKey,
+            assigneeHandle: workerHandle,
+            appThreadId: id,
+            immediateStart: true,
+            enqueueOutbox: false,
+          });
+          const orchMeta: LightweightOrchMeta = {
+            runId: run.id,
+            taskId: orchTask.id,
+            dispatchId: dispatched.dispatch.id,
+            dispatchCapability: dispatched.dispatchCapability,
+            workerHandle,
+            providerKey,
+          };
+          sql
+            .prepare(
+              "UPDATE chief_threads SET status='starting', dispatch_id=?, orca_task_id=?, updated_at=? WHERE id=?",
+            )
+            .run(dispatched.dispatch.id, orchTask.id, now(), id);
+          publishThreadSnapshot(store, master, id);
+
+          if (benchmarkModelLocked()) {
+            const turnOut = await runLightweightBotTurn(
+              get(id),
+              input.goal,
+              orchMeta,
+            );
+            return {...turnOut, reply: turnOut.reply};
+          }
+
+          // Orca non-blocking dispatch: fire worker asynchronously and return dispatch handle
+          // immediately (<50ms) so Coordinator never blocks or hits 12-minute turn timeout.
+          void runLightweightBotTurn(get(id), input.goal, orchMeta).catch(
+            () => {
+              // Error already persisted on thread, mailbox, and worker-failed event.
+            },
+          );
+          return {
+            ...get(id),
+            orchRunId: run.id,
+            orchTaskId: orchTask.id,
+            dispatchId: dispatched.dispatch.id,
+            asyncDispatched: true,
+            note: `已异步派发独立原生 CLI 线程（Dispatch ${dispatched.dispatch.id}），无需阻塞等待；结果完成后将自动回写到邮箱与左侧线程列表。`,
+          };
         }
         return get(id);
       }
