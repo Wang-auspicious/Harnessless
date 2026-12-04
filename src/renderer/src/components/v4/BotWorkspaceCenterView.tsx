@@ -26,7 +26,6 @@ import {
 import type {
   BotDocument,
   BotManifest,
-  BotThreadView,
 } from '../../../../shared/bot-workspace.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';

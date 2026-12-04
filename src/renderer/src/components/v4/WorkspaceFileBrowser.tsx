@@ -813,7 +813,9 @@ export function WorkspaceFileBrowser({
               'workspace.files.word-wrap',
               next ? 'on' : 'off',
             );
-          } catch {}
+          } catch {
+            // Storage may be unavailable in restricted contexts.
+          }
         }}
         onCopyPath={
           selected
@@ -912,7 +914,9 @@ export function WorkspaceFileBrowser({
                   'workspace.files.tree.width',
                   String(next),
                 );
-              } catch {}
+              } catch {
+                // Storage may be unavailable in restricted contexts.
+              }
             }}
             onPointerCancel={() => {
               drag.current = null;

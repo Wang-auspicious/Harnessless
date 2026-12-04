@@ -278,7 +278,7 @@ export function buildTaskLiveExecution(
       )
     : null;
   const elapsedLabel =
-    elapsedMs != null
+    elapsedMs !== null
       ? elapsedMs < 60_000
         ? `${Math.max(1, Math.round(elapsedMs / 1000))}s`
         : `${Math.floor(elapsedMs / 60_000)}m ${Math.round((elapsedMs % 60_000) / 1000)}s`

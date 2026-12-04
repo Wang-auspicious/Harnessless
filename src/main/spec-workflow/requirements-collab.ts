@@ -3698,7 +3698,7 @@ export class RequirementsCollabEngine {
           const reason = error instanceof Error ? error.message : String(error);
           // Preserve intermediate tool calls & activity persisted in v4_chief_turn_progress
           // so timeout/abort never erases the operator's audit trail.
-          let partialAttachments: PostAttachment[] = [];
+          const partialAttachments: PostAttachment[] = [];
           try {
             const progressRow = this.db
               .prepare(

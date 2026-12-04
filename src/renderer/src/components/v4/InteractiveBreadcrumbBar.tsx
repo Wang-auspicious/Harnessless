@@ -48,7 +48,6 @@ export function InteractiveBreadcrumbBar({
   onClickParent,
   onToggleTitleMenu,
   onOpenNeedsYou,
-  onOpenFullTwinGraph,
   onToggleFlow,
   onToggleDocs,
   onSteerAction,

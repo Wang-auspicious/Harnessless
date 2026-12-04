@@ -285,14 +285,6 @@ function repoShortName(pathStr?: string): string {
   return parts[parts.length - 1] ?? pathStr;
 }
 
-function compactTokenCount(val: number): string {
-  if (val >= 1000) {
-    const k = val / 1000;
-    return `${k >= 10 ? Math.round(k) : k.toFixed(1)}k`;
-  }
-  return String(val);
-}
-
 function extractStandaloneUrls(text: string): readonly string[] {
   const found = new Set<string>();
   const re = /(?:^|[\s(])(https?:\/\/[^\s)<>]+)/gi;
@@ -480,14 +472,12 @@ function MasterChatContent({
   onResolveInboxItem,
   onOpenTwinPage,
   onOpenAttentionPage,
-  onAdvanceTwin,
   onOpenProjectReference,
   focusPostId,
   chiefLiveState = null,
   chiefToolEvents = [],
   liveThreads = [],
   onOpenLiveThread,
-  onOpenTerminal,
 }: MasterChatPaneProps): ReactElement {
   const composerDraft = useSyncExternalStore(
     draftBuffer.subscribe,

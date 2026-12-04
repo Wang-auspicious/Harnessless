@@ -845,7 +845,9 @@ function discoverAgyModelsAsync(
       clearTimeout(hardTimer);
       try {
         child.kill();
-      } catch {}
+      } catch {
+        // Child process may have already exited.
+      }
       resolvePromise(parseAgyModelsOutput(buf));
     };
     const hardTimer = setTimeout(finish, 20_000);

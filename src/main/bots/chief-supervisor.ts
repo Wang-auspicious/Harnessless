@@ -34,7 +34,6 @@ import {
   benchmarkModelLocked,
   BENCHMARK_PI_MODEL,
   benchmarkTimeoutMs,
-  providerFailureCategory,
 } from '../providers/benchmark-model-lock.ts';
 import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
@@ -454,8 +453,8 @@ export class ChiefSupervisor {
     const locked = benchmarkModelLocked();
     const binding = locked ? undefined : turn.binding;
     const selectedCli = binding?.kind === 'cli' ? binding : undefined;
-    let cliId = locked ? 'pi' : (selectedCli?.cliId ?? manifest.primaryCli);
-    let model = locked
+    const cliId = locked ? 'pi' : (selectedCli?.cliId ?? manifest.primaryCli);
+    const model = locked
       ? BENCHMARK_PI_MODEL
       : (selectedCli ? selectedCli.model : manifest.model.trim()) ||
         getDiscoveredCli(cliId)?.defaultModel ||

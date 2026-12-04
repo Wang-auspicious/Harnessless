@@ -16,7 +16,6 @@ import {v4Api} from '../api/v4-client.ts';
 import {
   isQuickChatPage,
   isQuickChatRecordPage,
-  quickChatPageLabel,
   type QuickChatPage,
   type QuickChatRecordPage,
   type QuickChatRecordSelection,
@@ -62,7 +61,6 @@ import {
 } from '../components/v4/FormalDecision.tsx';
 import type {
   SwarmSnapshot,
-  SwarmThreadRecord,
   TaskPhaseId,
 } from '../../../shared/swarm-types.ts';
 import type {
@@ -421,18 +419,14 @@ export function ForgeStudioApp({
   const [preferences, setPreferences] =
     useState<StudioPreferences>(readPreferences);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [railManualExpanded, setRailManualExpanded] = useState(false);
+  const [, setRailManualExpanded] = useState(false);
   const [activeNav, setActiveNav] = useState<SidebarNavView>(
     () => readSuiteRecordLink()?.page ?? readQuickChatPageLink() ?? 'chat',
   );
   const [suiteRecord, setSuiteRecord] = useState(readSuiteRecordLink);
-  const [titleQuickHost, setTitleQuickHost] = useState<HTMLSpanElement | null>(
-    null,
-  );
-  const [pageQuickHost, setPageQuickHost] = useState<HTMLSpanElement | null>(
-    null,
-  );
-  const [quickRecords, setQuickRecords] = useState<
+  const [, setTitleQuickHost] = useState<HTMLSpanElement | null>(null);
+  const [, setPageQuickHost] = useState<HTMLSpanElement | null>(null);
+  const [, setQuickRecords] = useState<
     Partial<Record<QuickChatPage, QuickChatRecordSelection | null>>
   >({});
   const quickSelection = useMemo(() => {

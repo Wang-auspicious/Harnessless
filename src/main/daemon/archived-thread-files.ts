@@ -101,7 +101,7 @@ function archivedPath(value: unknown) {
     typeof value !== 'string' ||
     !value ||
     value.length > 1024 ||
-    /[:\x00-\x1f]/.test(value)
+    /[:\p{Cc}]/u.test(value)
   )
     return;
   const path = value.replaceAll('\\', '/');

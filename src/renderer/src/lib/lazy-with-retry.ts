@@ -1,6 +1,10 @@
-import {lazy, type ComponentType, type LazyExoticComponent} from 'react';
+import {lazy, type LazyExoticComponent} from 'react';
 
-type AnyComponent = ComponentType<any>;
+type AnyComponent = Parameters<typeof lazy>[0] extends () => Promise<{
+  default: infer C;
+}>
+  ? C
+  : never;
 type LazyFactory<T extends AnyComponent> = () => Promise<{default: T}>;
 
 export interface LazyWithRetryOptions {
@@ -52,7 +56,10 @@ function currentDocumentToken(): string {
 }
 
 function canAttemptReload(): boolean {
-  if (typeof window === 'undefined' || reloadRequestsThisDoc >= MAX_RELOAD_REQUESTS_PER_DOC) {
+  if (
+    typeof window === 'undefined' ||
+    reloadRequestsThisDoc >= MAX_RELOAD_REQUESTS_PER_DOC
+  ) {
     return false;
   }
   try {
@@ -108,7 +115,10 @@ export function lazyWithRetry<T extends AnyComponent>(
   options?: LazyWithRetryOptions,
 ): LazyExoticComponent<T> {
   const retries = Math.max(0, options?.retries ?? DEFAULT_RETRIES);
-  const baseDelayMs = Math.max(20, options?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS);
+  const baseDelayMs = Math.max(
+    20,
+    options?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
+  );
   const reloadKey = options?.reloadKey ?? 'unknown';
 
   return lazy<T>(async () => {

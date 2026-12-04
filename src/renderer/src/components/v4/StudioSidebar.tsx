@@ -309,7 +309,9 @@ export function StudioSidebar({
       const next = !prev;
       try {
         window.localStorage.setItem('harnessless.sidebar.botsCollapsed', next ? '1' : '0');
-      } catch {}
+      } catch {
+        // Storage may be unavailable in restricted contexts.
+      }
       return next;
     });
   };
@@ -318,7 +320,9 @@ export function StudioSidebar({
       const next = !prev;
       try {
         window.localStorage.setItem('harnessless.sidebar.hideSleepingBots', next ? '1' : '0');
-      } catch {}
+      } catch {
+        // Storage may be unavailable in restricted contexts.
+      }
       return next;
     });
   };
@@ -327,7 +331,9 @@ export function StudioSidebar({
       const next = !prev;
       try {
         window.localStorage.setItem('harnessless.sidebar.hideBotWorkspaces', next ? '1' : '0');
-      } catch {}
+      } catch {
+        // Storage may be unavailable in restricted contexts.
+      }
       return next;
     });
   };

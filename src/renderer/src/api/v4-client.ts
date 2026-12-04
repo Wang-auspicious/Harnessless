@@ -3,10 +3,7 @@ import type {ChatReasoningEffort, ConversationRunOptions} from '../../../shared/
  * Typed HTTP + Multiplexed SSE client for SDLC-Studio v4 (`/api/v4/*`).
  */
 
-import type {
-  LocalCliId,
-  LocalCliRegistrySnapshot,
-} from '../../../main/providers/local-cli-discovery.ts';
+import type {LocalCliRegistrySnapshot} from '../../../main/providers/local-cli-discovery.ts';
 import type {ProjectVerificationConfig} from '../../../shared/v4-types.ts';
 import type {
   ProactiveRuleRecord,
