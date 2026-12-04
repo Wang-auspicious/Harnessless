@@ -1,3 +1,4 @@
+import {readChiefWorkerReport} from './chief-worker-reports.ts';
 import {
   checkpointMemorySource,
   recordCheckpointMemory,
@@ -38,6 +39,8 @@ const description: Record<ChiefToolName, string> = {
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn: '以隔离工作树启动一个研发线程，保留原工作区。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
+  thread_read_report:
+    '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
   thread_steer: '向已有线程提交继续、暂停、回退或切换模式的指令。',
   thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
   task_upsert: '在任务所属的真实工程创建或更新任务。',
@@ -146,6 +149,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       'workspace_list_projects',
       'workspace_probe_repo',
       'thread_list_status',
+      'thread_read_report',
     ]);
     if (ctx.readOnly && !readonlyTools.has(tool))
       throw new ForgeError('POLICY_DENIED', '该来源只允许读取工程状态', 403);
@@ -175,6 +179,8 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       [K in ChiefToolName]: (input: ChiefToolInput<K>) => unknown;
     } = {
       ...th,
+      thread_read_report: a =>
+        readChiefWorkerReport(db, ctx.sourcePostId, a.dispatchId, a.offset),
       workspace_list_projects: async () => {
         const sessions = [
           ...store.v4.listWorkspaceSessions(),

@@ -255,6 +255,14 @@ function inferToolKind(item: StreamToolCallItem): NonNullable<StreamToolCallItem
 const PROJECT_TOOL_LABELS: Record<string, readonly [string, string, string, string, string, string]> = {
   workspace_list_projects: ['Listing workspace projects','Listed workspace projects','Failed to list workspace projects','正在列出工作区项目','已列出工作区项目','未能列出工作区项目'],
   workspace_probe_repo: ['Inspecting repository','Inspected repository','Failed to inspect repository','正在检查仓库','已检查仓库','未能检查仓库'],
+  thread_read_report: [
+    'Reading worker report',
+    'Read worker report',
+    'Failed to read worker report',
+    '正在读取工作回执',
+    '已读取工作回执',
+    '未能读取工作回执',
+  ],
   thread_list_status: [
     'Checking thread status',
     'Checked thread status',

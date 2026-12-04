@@ -1,3 +1,4 @@
+import {loadChiefWorkerReports} from './chief-worker-reports.ts';
 import type {ConversationActivity} from '../shared/v4-types.ts';
 import {chiefToolOutput} from './chief-tool-display.ts';
 import type {ChatReasoningEffort, ConversationRunOptions} from '../shared/v4-types.ts';
@@ -3565,14 +3566,7 @@ export class RequirementsCollabEngine {
           '当前选择的 CLI 无可用模型适配器。',
         );
       const reports = resuming
-        ? this.db
-            .prepare(
-              `SELECT t.title,d.id AS dispatchId,d.status,
-        (SELECT thread.id FROM chief_threads thread WHERE thread.dispatch_id=d.id LIMIT 1) AS threadId,
-        substr(coalesce(json_extract(t.result_json,'$.body'), d.last_failure,''),1,2400) AS result
-        FROM orch_dispatches d JOIN orch_tasks t ON t.id=d.task_id WHERE d.run_id=? ORDER BY d.created_at,d.id`,
-            )
-            .all(String(resuming.run_id))
+        ? loadChiefWorkerReports(this.db, post.id)
         : undefined;
       const reply = await this.chief.respond({
         workerReports: reports,

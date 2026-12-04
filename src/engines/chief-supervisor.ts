@@ -51,6 +51,7 @@ const readOnlyTools = new Set([
   'workspace_list_projects',
   'workspace_probe_repo',
   'thread_list_status',
+  'thread_read_report',
 ]);
 const documentOrder: readonly BotDocument[] = [
   'SOUL.md',
@@ -651,7 +652,10 @@ export class ChiefSupervisor {
             tool: pending.tool, target, displayOutput,
             callId: pending.callId,
             ok: true,
-            result: clip(JSON.stringify(result) ?? 'null', 6000),
+            result:
+              pending.tool === 'thread_read_report'
+                ? JSON.stringify(result)
+                : clip(JSON.stringify(result) ?? 'null', 6000),
             references,
           });
           state.consecutiveErrors = 0;
@@ -875,7 +879,7 @@ export class ChiefSupervisor {
           ...(turn.workerReports
             ? {
                 nextAction:
-                  'Use these settled results to complete the original request, including any requested deliverables.',
+                  'Use the settled reports as evidence for the original request. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
               }
             : {}),
           observations: notes.map((note, i) => ({
@@ -883,10 +887,17 @@ export class ChiefSupervisor {
             callId: note.callId,
             ok: note.ok,
             references: note.references,
-            result: clip(
-              note.result,
-              i >= notes.length - 2 ? 2400 : i >= notes.length - 8 ? 600 : 120,
-            ),
+            result:
+              note.tool === 'thread_read_report' && i === notes.length - 1
+                ? note.result
+                : clip(
+                    note.result,
+                    i >= notes.length - 2
+                      ? 2400
+                      : i >= notes.length - 8
+                        ? 600
+                        : 120,
+                  ),
           })),
           latestInstruction: post.content,
           currentPlan: state.planItems,

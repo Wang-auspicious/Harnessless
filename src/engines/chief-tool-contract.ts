@@ -88,6 +88,10 @@ export const chiefToolSchemas = {
     },
     ['sessionId'],
   ),
+  thread_read_report: dslObject({
+    dispatchId: dslIdentifier,
+    offset: dslInteger(0, 2147483647),
+  }),
   thread_steer: dslObject(
     {
       threadId: dslIdentifier,
