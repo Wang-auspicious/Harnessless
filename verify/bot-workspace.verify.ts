@@ -10,11 +10,13 @@ import {
 } from '../src/shared/bot-workspace.ts';
 import {ForgeError} from '../src/shared/errors.ts';
 
-it('persists five role templates and custom workspaces, checks stale edits, restores snapshots, preserves archived bots across restart', () => {
+it('persists the built-in role templates and custom workspaces, checks stale edits, restores snapshots, preserves archived bots across restart', () => {
   const data = mkdtempSync(join(tmpdir(), 'forge-bot-store-'));
   try {
     const store = new BotWorkspaceStore(data);
-    assert.equal(store.list().length, 5);
+    const defaultIds = store.list().map(bot => bot.id);
+    assert.ok(defaultIds.includes('pm-analyst'));
+    assert.equal(defaultIds.length, 6);
     assert.equal(store.list().filter(m => m.kind === 'chief').length, 1);
     assert.equal(supportsChiefToolCalling('codex'), true);
     assert.equal(
@@ -96,7 +98,7 @@ it('persists five role templates and custom workspaces, checks stale edits, rest
     boot.archive(m.id);
     boot.archive('architect-lead');
     const restarted = new BotWorkspaceStore(data);
-    assert.equal(restarted.list().length, 4);
+    assert.deepEqual(restarted.list().map(bot => bot.id).sort(), defaultIds.filter(id => id !== 'architect-lead').sort());
     assert.ok(restarted.templates().some(t => t.id === 'architect-lead'));
   } finally {
     rmSync(data, {recursive: true, force: true});
