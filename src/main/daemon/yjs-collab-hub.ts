@@ -166,15 +166,23 @@ export class YjsCollabHub {
     room.persistTimer.unref();
   }
 
+  private safeSend(room: RoomState, client: WebSocket, payload: string): void {
+    if (client.readyState !== WebSocket.OPEN) return;
+    try {
+      client.send(payload);
+    } catch {
+      room.clients.delete(client);
+      room.peers.delete(client);
+    }
+  }
+
   private broadcastPeers(room: RoomState): void {
     const payload = JSON.stringify({
       type: 'peers',
       peers: [...room.peers.values(), ...room.agents.values()],
     });
-    for (const client of room.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(payload);
-      }
+    for (const client of [...room.clients]) {
+      this.safeSend(room, client, payload);
     }
   }
 
@@ -384,9 +392,9 @@ export class YjsCollabHub {
               type: 'yjs-update',
               updateB64: msg.updateB64,
             });
-            for (const other of room.clients) {
-              if (other !== ws && other.readyState === WebSocket.OPEN) {
-                other.send(fanout);
+            for (const other of [...room.clients]) {
+              if (other !== ws) {
+                this.safeSend(room, other, fanout);
               }
             }
           } catch {

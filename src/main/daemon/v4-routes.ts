@@ -1662,8 +1662,15 @@ export async function handleV4Route(
           400,
         );
       let keepAlive: ReturnType<typeof setInterval> | undefined;
-      const stopKeepAlive = () => clearInterval(keepAlive);
+      const stopKeepAlive = (): void => {
+        if (keepAlive !== undefined) {
+          clearInterval(keepAlive);
+          keepAlive = undefined;
+        }
+      };
+      req.once('close', stopKeepAlive);
       res.once('close', stopKeepAlive);
+      res.once('error', stopKeepAlive);
       try {
         const resData = await master.collab.postToChannel(sessionId, {
           thinkingLevel: level,
@@ -1671,13 +1678,20 @@ export async function handleV4Route(
           onAccepted: () => {
             // Long-running turns can exceed HTTP clients' idle timeout. Whitespace is valid before the JSON response.
             keepAlive = setInterval(() => {
-              if (res.destroyed || res.writableEnded) return;
-              if (!res.headersSent)
-                res.writeHead(201, {
-                  'Content-Type': 'application/json; charset=utf-8',
-                  'Cache-Control': 'no-store',
-                });
-              res.write(' ');
+              if (res.destroyed || res.writableEnded) {
+                stopKeepAlive();
+                return;
+              }
+              try {
+                if (!res.headersSent)
+                  res.writeHead(201, {
+                    'Content-Type': 'application/json; charset=utf-8',
+                    'Cache-Control': 'no-store',
+                  });
+                res.write(' ');
+              } catch {
+                stopKeepAlive();
+              }
             }, 15000);
             keepAlive.unref();
           },
@@ -1701,8 +1715,10 @@ export async function handleV4Route(
           ...resData,
           detail: master.getSessionDetail(sessionId),
         };
-        if (res.headersSent) res.end(JSON.stringify(response));
-        else helpers.sendJson(res, 201, response);
+        if (!res.destroyed && !res.writableEnded) {
+          if (res.headersSent) res.end(JSON.stringify(response));
+          else helpers.sendJson(res, 201, response);
+        }
       } catch (error) {
         if (!res.headersSent) throw error;
         res.destroy();
