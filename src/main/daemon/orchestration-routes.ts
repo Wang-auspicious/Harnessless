@@ -21,6 +21,7 @@ import {
   type OrchTaskStatus,
 } from '../orchestration/index.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import {getEventLoopWatchdogSnapshot} from './event-loop-watchdog.ts';
 import {asRecord, optString, reqString} from '../../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
 
@@ -83,6 +84,7 @@ export async function handleOrchestrationRoute(
       version: ORCHESTRATION_CLI_VERSION,
       activeRunCount: runs.filter(r => r.status === 'active').length,
       totalRunCount: runs.length,
+      eventLoop: getEventLoopWatchdogSnapshot(),
     });
     return true;
   }
