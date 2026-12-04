@@ -77,8 +77,16 @@ function isDispatchActive(task: EngineeringTaskRecord): boolean {
 function formatTaskTime(iso: string): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2,'0');
-  return pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes());
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    pad(d.getMonth() + 1) +
+    '-' +
+    pad(d.getDate()) +
+    ' ' +
+    pad(d.getHours()) +
+    ':' +
+    pad(d.getMinutes())
+  );
 }
 
 /* ---------------- Pixel-crisp Enobase SVG Icons ---------------- */
@@ -270,8 +278,12 @@ export function EngineeringTasksView({
   }, [hasActiveDispatch, loadTasks, initialTasks]);
 
   const {visibleTasks, routineCount} = useMemo(() => {
-    const routine = tasks.filter(tk => !tk.group && isRoutineChatThreadTask(tk));
-    const substantive = tasks.filter(tk => tk.group || !isRoutineChatThreadTask(tk));
+    const routine = tasks.filter(
+      tk => !tk.group && isRoutineChatThreadTask(tk),
+    );
+    const substantive = tasks.filter(
+      tk => tk.group || !isRoutineChatThreadTask(tk),
+    );
     return {
       visibleTasks:
         showRoutine || substantive.length === 0 ? tasks : substantive,
@@ -280,21 +292,36 @@ export function EngineeringTasksView({
   }, [tasks, showRoutine]);
 
   const sheets = useMemo(() => {
-    const byId = new Map<string, {id:string; title:string; members:EngineeringTaskRecord[]}>();
+    const byId = new Map<
+      string,
+      {id: string; title: string; members: EngineeringTaskRecord[]}
+    >();
     for (const task of visibleTasks) {
       const id = task.group?.id ?? task.id;
       const sheet = byId.get(id);
       if (sheet) sheet.members.push(task);
-      else byId.set(id, {id, title:task.group?.title ?? task.title, members:[task]});
+      else
+        byId.set(id, {
+          id,
+          title: task.group?.title ?? task.title,
+          members: [task],
+        });
     }
     return byId;
   }, [visibleTasks]);
-  const effectiveSelectedId = selectedTaskId && (sheets.has(selectedTaskId) || tasks.some(task => task.id===selectedTaskId))
-    ? selectedTaskId : sheets.keys().next().value;
+  const effectiveSelectedId =
+    selectedTaskId &&
+    (sheets.has(selectedTaskId) ||
+      tasks.some(task => task.id === selectedTaskId))
+      ? selectedTaskId
+      : sheets.keys().next().value;
   const selectedGroup = sheets.get(effectiveSelectedId ?? '')?.members[0]?.group
-    ? sheets.get(effectiveSelectedId!) : undefined;
-  const owner = (task:EngineeringTaskRecord) =>
-    liveThreads.find(th => th.threadId===task.linkedEntityId)?.botName ?? task.group?.owner ?? task.assigneeName;
+    ? sheets.get(effectiveSelectedId!)
+    : undefined;
+  const owner = (task: EngineeringTaskRecord) =>
+    liveThreads.find(th => th.threadId === task.linkedEntityId)?.botName ??
+    task.group?.owner ??
+    task.assigneeName;
 
   const selectedTask = useMemo(
     () => tasks.find(tk => tk.id === effectiveSelectedId) ?? null,
@@ -325,7 +352,9 @@ export function EngineeringTasksView({
       return;
     }
     const res = await updateTask(task.id, patch);
-    setTasks(prev => prev.map(tk => (tk.id === task.id ? {...res.task, group:tk.group} : tk)));
+    setTasks(prev =>
+      prev.map(tk => (tk.id === task.id ? {...res.task, group: tk.group} : tk)),
+    );
   };
 
   const handleCreate = async () => {
@@ -389,7 +418,11 @@ export function EngineeringTasksView({
         fileScope: [...paths],
         language,
       });
-      setTasks(prev => prev.map(tk => (tk.id === task.id ? {...res.task, group:tk.group} : tk)));
+      setTasks(prev =>
+        prev.map(tk =>
+          tk.id === task.id ? {...res.task, group: tk.group} : tk,
+        ),
+      );
     } finally {
       activeRequests.current.delete(task.id);
     }
@@ -624,7 +657,11 @@ export function EngineeringTasksView({
           </button>
 
           {selectedTask?.group && (
-            <button type="button" className="eno-quiet-link" onClick={() => setSelectedTaskId(selectedTask.group!.id)}>
+            <button
+              type="button"
+              className="eno-quiet-link"
+              onClick={() => setSelectedTaskId(selectedTask.group!.id)}
+            >
               {selectedTask.group.title}
             </button>
           )}
@@ -756,18 +793,36 @@ export function EngineeringTasksView({
           <article className="eno-task-sheet">
             <h1>{selectedGroup.title}</h1>
             <dl className="eno-sheet-meta">
-              <dt>{t(language,'协作负责人','Collaborators')}</dt>
-              <dd>{Array.from(new Set(selectedGroup.members.map(owner))).join(' · ')}</dd>
-              <dt>{t(language,'更新时间','Updated')}</dt>
+              <dt>{t(language, '协作负责人', 'Collaborators')}</dt>
+              <dd>
+                {Array.from(new Set(selectedGroup.members.map(owner))).join(
+                  ' · ',
+                )}
+              </dd>
+              <dt>{t(language, '更新时间', 'Updated')}</dt>
               <dd>{formatTaskTime(selectedGroup.members[0]!.updatedAt)}</dd>
             </dl>
             <details open key={selectedGroup.id}>
-              <summary>{t(language,'子任务','Subtasks')} ({selectedGroup.members.length})</summary>
+              <summary>
+                {t(language, '子任务', 'Subtasks')} (
+                {selectedGroup.members.length})
+              </summary>
               {selectedGroup.members.map(task => (
-                <button type="button" className="eno-sheet-member" key={task.id} onClick={() => setSelectedTaskId(task.id)}>
-                  <StatusGlyph status={task.status} running={isDispatchActive(task)} />
-                  <span>{task.title}</span><small>{owner(task)}</small>
-                  <time dateTime={task.updatedAt}>{formatTaskTime(task.updatedAt)}</time>
+                <button
+                  type="button"
+                  className="eno-sheet-member"
+                  key={task.id}
+                  onClick={() => setSelectedTaskId(task.id)}
+                >
+                  <StatusGlyph
+                    status={task.status}
+                    running={isDispatchActive(task)}
+                  />
+                  <span>{task.title}</span>
+                  <small>{owner(task)}</small>
+                  <time dateTime={task.updatedAt}>
+                    {formatTaskTime(task.updatedAt)}
+                  </time>
                 </button>
               ))}
             </details>

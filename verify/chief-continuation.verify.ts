@@ -155,7 +155,7 @@ for (const restart of [false, true])
         const input = {
           requestId: randomUUID(),
           content: instruction,
-          composerRun: {mode:'live',cliId:'codex',model:'gpt-6.2-sol'},
+          composerRun: {mode: 'live', cliId: 'codex', model: 'gpt-6.2-sol'},
           language: 'zh-CN',
         };
         const initial = await api<{

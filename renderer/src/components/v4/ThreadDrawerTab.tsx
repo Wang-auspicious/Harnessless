@@ -782,7 +782,12 @@ function ThreadConversation({
         : t(language, '正在执行…', 'Working…'));
 
     const bridge = getBridgeConfig();
-    const archiveUrl = bridge.apiBaseUrl+'/api/v4/threads/'+encodeURIComponent(th.threadId)+'/archive.jsonl?token='+encodeURIComponent(bridge.sessionToken);
+    const archiveUrl =
+      bridge.apiBaseUrl +
+      '/api/v4/threads/' +
+      encodeURIComponent(th.threadId) +
+      '/archive.jsonl?token=' +
+      encodeURIComponent(bridge.sessionToken);
     const previousPlan = conversationMessages.filter(entry => entry.kind === 'plan').at(-1);
     const stalePlan = isRunning && !th.error && previousPlan?.kind === 'plan' &&
       previousPlan.turnKey !== turnKey ? previousPlan.items : undefined;
@@ -840,7 +845,19 @@ function ThreadConversation({
                 onSteerLiveThread ? action => void sendSteer(action) : undefined
               }
             />
-            <a className="eno-quiet-link" href={archiveUrl} download referrerPolicy="no-referrer" title={t(language,'下载完整线程记录','Download full thread log')}>JSONL ↓</a>
+            <a
+              className="eno-quiet-link"
+              href={archiveUrl}
+              download
+              referrerPolicy="no-referrer"
+              title={t(
+                language,
+                '下载完整线程记录',
+                'Download full thread log',
+              )}
+            >
+              JSONL ↓
+            </a>
             {viewMenuOpen && <div className="code-thread-view-menu" role="menu" aria-label={t(language,'对话显示','Transcript view')}>
               <TranscriptViewMenu language={language} onClose={()=>setViewMenuOpen(false)}/></div>}
           </header>

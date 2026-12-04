@@ -1946,10 +1946,15 @@ export class WorkspaceSuiteRepository {
       .all() as Row[];
     return rows.map(r => ({
       ...this.mapTask(r),
-      ...(r.group_id ? {group: {
-        id: String(r.group_id), title: String(r.group_title),
-        owner: String(r.group_owner || r.assignee_name),
-      }} : {}),
+      ...(r.group_id
+        ? {
+            group: {
+              id: String(r.group_id),
+              title: String(r.group_title),
+              owner: String(r.group_owner || r.assignee_name),
+            },
+          }
+        : {}),
     }));
   }
 

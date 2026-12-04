@@ -1441,7 +1441,8 @@ export function ForgeStudioApp({
   );
 
   const openThreadInCenter = (thread: UnifiedThreadProjection) => {
-    if (selectedSession.current !== thread.sessionId) setActiveSessionId(thread.sessionId);
+    if (selectedSession.current !== thread.sessionId)
+      setActiveSessionId(thread.sessionId);
     setActiveCenterTabId('sess-' + thread.sessionId);
     handleOpenLiveThread(thread);
     setSidebarThread(true);
@@ -3349,7 +3350,8 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'bots' ? (
             <BotWorkspaceCenterView
-              liveThreads={liveThreads} onOpenThread={openThreadInCenter}
+              liveThreads={liveThreads}
+              onOpenThread={openThreadInCenter}
               language={language}
               theme={theme}
               onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}

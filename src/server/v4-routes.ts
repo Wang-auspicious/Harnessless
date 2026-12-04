@@ -268,21 +268,41 @@ export async function handleV4Route(
     return true;
   }
 
-  const exportMatch = /^\/api\/v4\/threads\/([^/]+)\/archive\.jsonl$/.exec(path);
+  const exportMatch = /^\/api\/v4\/threads\/([^/]+)\/archive\.jsonl$/.exec(
+    path,
+  );
   if (req.method === 'GET' && exportMatch) {
     const id = decodeURIComponent(exportMatch[1]!);
     const store = master.getStore();
-    const row = store.db.prepare('SELECT transcript_path,archived_transcript_path FROM chief_threads WHERE id=?').get(id);
-    const native = [row?.archived_transcript_path,row?.transcript_path].find(
-      (p):p is string => typeof p==='string' && p.endsWith('.jsonl') && existsSync(p));
-    const log = native ? null : readThreadEventLog(store,master,id);
-    if (!native && !log) throw new ForgeError('NOT_FOUND','Thread not found',404);
-    const name = encodeURIComponent(id)+(native?'.native.jsonl':'.events.jsonl');
-    res.writeHead(200,{'Content-Type':'application/x-ndjson; charset=utf-8','Cache-Control':'no-store',
-      'Content-Disposition':`attachment; filename*=UTF-8''${name}`});
-    await pipeline(native ? createReadStream(native) : Readable.from((function* () {
-      for (const e of log!.events) yield JSON.stringify(e)+'\n';
-    })()),res);
+    const row = store.db
+      .prepare(
+        'SELECT transcript_path,archived_transcript_path FROM chief_threads WHERE id=?',
+      )
+      .get(id);
+    const native = [row?.archived_transcript_path, row?.transcript_path].find(
+      (p): p is string =>
+        typeof p === 'string' && p.endsWith('.jsonl') && existsSync(p),
+    );
+    const log = native ? null : readThreadEventLog(store, master, id);
+    if (!native && !log)
+      throw new ForgeError('NOT_FOUND', 'Thread not found', 404);
+    const name =
+      encodeURIComponent(id) + (native ? '.native.jsonl' : '.events.jsonl');
+    res.writeHead(200, {
+      'Content-Type': 'application/x-ndjson; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Disposition': `attachment; filename*=UTF-8''${name}`,
+    });
+    await pipeline(
+      native
+        ? createReadStream(native)
+        : Readable.from(
+            (function* () {
+              for (const e of log!.events) yield JSON.stringify(e) + '\n';
+            })(),
+          ),
+      res,
+    );
     return true;
   }
   const transcriptMatch = /^\/api\/v4\/threads\/([^/]+)\/transcript$/.exec(path);
@@ -1590,8 +1610,14 @@ export async function handleV4Route(
           : reqString(body, 'requestId', 80),
     });
     if (action === 'undo') {
-      const batch = master.getStore().db.prepare('SELECT run_id FROM orch_chief_batches WHERE post_id IN (SELECT post_id FROM v4_rewind_segments WHERE marker_id=?)').all(String(body.markerId));
-      for (const row of batch) master.collab.onChiefBatchReady?.(String(row.run_id));
+      const batch = master
+        .getStore()
+        .db.prepare(
+          'SELECT run_id FROM orch_chief_batches WHERE post_id IN (SELECT post_id FROM v4_rewind_segments WHERE marker_id=?)',
+        )
+        .all(String(body.markerId));
+      for (const row of batch)
+        master.collab.onChiefBatchReady?.(String(row.run_id));
     }
     helpers.sendJson(res, action === 'fork' ? 201 : 200, {
       detail: master.getSessionDetail(result.sessionId),

@@ -175,14 +175,15 @@ export function BotWorkspaceCenterView({
   onChiefChat,
   onTwin,
   onOpenModelSettings,
-  liveThreads = [], onOpenThread,
+  liveThreads = [],
+  onOpenThread,
 }: {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onChiefChat: () => void;
   readonly onTwin: (sessionId: string) => void;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
-  readonly onOpenThread?: (thread:UnifiedThreadProjection) => void;
+  readonly onOpenThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenModelSettings?: () => void;
 }): ReactElement {
   const [state, setState] = useState<BotStateResponse | null>(null);
@@ -191,7 +192,17 @@ export function BotWorkspaceCenterView({
   const [clis, setClis] = useState<readonly DiscoveredLocalCli[]>([]);
   const [selectedBotId, setSelectedBotId] =
     useState<string>('chief-supervisor');
-  const history = useMemo(() => liveThreads.filter(th => th.botId===selectedBotId || (selectedBotId==='chief-supervisor' && th.source==='chief')).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)),[liveThreads,selectedBotId]);
+  const history = useMemo(
+    () =>
+      liveThreads
+        .filter(
+          th =>
+            th.botId === selectedBotId ||
+            (selectedBotId === 'chief-supervisor' && th.source === 'chief'),
+        )
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [liveThreads, selectedBotId],
+  );
   const [centerMode, setCenterMode] = useState<'org' | 'settings'>('org');
   const [subPage, setSubPage] = useState<SettingsSubPage>(null);
   const [rightTab, setRightTab] = useState<RightPanelTab>('home');
@@ -1518,7 +1529,11 @@ export function BotWorkspaceCenterView({
                   type="button"
                   className={`bset-bot-row ${isSelected ? 'is-selected' : ''}`}
                   data-testid={`bot-roster-row-${bot.id}`}
-                  onClick={() => {setSelectedBotId(bot.id);setCenterMode('settings');setRightTab('chats');}}
+                  onClick={() => {
+                    setSelectedBotId(bot.id);
+                    setCenterMode('settings');
+                    setRightTab('chats');
+                  }}
                 >
                   <BotAvatar
                     bot={bot}
@@ -1642,7 +1657,11 @@ export function BotWorkspaceCenterView({
                   bridgeCounts={bridgeCounts}
                   selectedBotId={selectedBot.id}
                   language={language}
-                  onSelectBot={id => {setSelectedBotId(id);setCenterMode('settings');setRightTab('chats');}}
+                  onSelectBot={id => {
+                    setSelectedBotId(id);
+                    setCenterMode('settings');
+                    setRightTab('chats');
+                  }}
                   onConfigureBot={id => {
                     setSelectedBotId(id);
                     setSubPage(null);
@@ -1700,7 +1719,7 @@ export function BotWorkspaceCenterView({
                 className={`bset-seg-btn ${rightTab === 'chats' ? 'is-active' : ''}`}
                 onClick={() => setRightTab('chats')}
               >
-                {t(language,'对话','Chats')} ({history.length})
+                  {t(language, '对话', 'Chats')} ({history.length})
               </button>
             </div>
             <div className="bset-watchdog-mini">
@@ -1754,7 +1773,7 @@ export function BotWorkspaceCenterView({
                     + New chat
                   </button>
                 </div>
-                {history.length === 0 ? (
+                  {history.length === 0 ? (
                   <p className="bset-empty-row">
                     {t(
                       language,
@@ -1763,25 +1782,30 @@ export function BotWorkspaceCenterView({
                     )}
                   </p>
                 ) : (
-                  history.map(th => (
-                    <div key={th.threadId} className="bset-chat-card">
+                    history.map(th => (
+                      <div key={th.threadId} className="bset-chat-card">
                       <strong>{th.title}</strong>
                       <span>
-                        {th.repoLabel} · {th.status} · {new Date(th.updatedAt).toLocaleString(language)}
+                          {th.repoLabel} · {th.status} ·{' '}
+                          {new Date(th.updatedAt).toLocaleString(language)}
                       </span>
                       <div className="bset-chat-actions">
                         <button
                           type="button"
                           className="bset-ghost-btn is-sm"
-                          onClick={() => onOpenThread?.(th)}
+                            onClick={() => onOpenThread?.(th)}
                         >
-                          {t(language,'打开对话','Open thread')}
+                            {t(language, '打开对话', 'Open thread')}
                         </button>
                       </div>
                     </div>
                   ))
                 )}
-                <BotMailbox key={selectedBotId} botId={selectedBotId} language={language} />
+                  <BotMailbox
+                    key={selectedBotId}
+                    botId={selectedBotId}
+                    language={language}
+                  />
               </div>
             )}
           </div>

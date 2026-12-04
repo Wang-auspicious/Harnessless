@@ -138,25 +138,49 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
       ).status,
       404,
     );
-    for (const [threadId, sourceId] of [['affected',secondQuestion.id],['retained',posts[0]!.id]] as const) {
-      runtime.store.db.prepare(`INSERT INTO chief_threads
+    for (const [threadId, sourceId] of [
+      ['affected', secondQuestion.id],
+      ['retained', posts[0]!.id],
+    ] as const) {
+      runtime.store.db
+        .prepare(
+          `INSERT INTO chief_threads
         (id,session_id,source_post_id,channel_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at)
-        VALUES(?,?,?,?, '', 'critic', 'review','review','single_worker','failed','[]',datetime('now'))`)
-        .run(threadId,sid,sourceId,cid);
-      for (const kind of ['thread','task']) runtime.store.suite.createInboxItem({
-        id:threadId+'-'+kind,sessionId:sid,category:'escalations',title:'Review',body:'confirm',
-        entityType:kind,entityId:kind==='thread'?threadId:'task-'+threadId,sourceLabel:threadId,
-      });
+        VALUES(?,?,?,?, '', 'critic', 'review','review','single_worker','failed','[]',datetime('now'))`,
+        )
+        .run(threadId, sid, sourceId, cid);
+      for (const kind of ['thread', 'task'])
+        runtime.store.suite.createInboxItem({
+          id: threadId + '-' + kind,
+          sessionId: sid,
+          category: 'escalations',
+          title: 'Review',
+          body: 'confirm',
+          entityType: kind,
+          entityId: kind === 'thread' ? threadId : 'task-' + threadId,
+          sourceLabel: threadId,
+        });
     }
-    const checkProjections = async (rewound:boolean) => {
+    const checkProjections = async (rewound: boolean) => {
       const items = runtime.store.suite.listInbox().map(item => item.id);
-      const {threads} = await request<{threads:{threadId:string;archived:boolean;status:string}[]}>('threads');
-      assert.equal(threads.find(t => t.threadId==='affected')?.archived,rewound);
-      assert.equal(threads.find(t => t.threadId==='retained')?.archived,false);
-      assert.equal(threads.find(t => t.threadId==='affected')?.status,'failed');
-      for (const kind of ['thread','task']) {
-        assert.equal(items.includes('affected-'+kind),!rewound);
-        assert.ok(items.includes('retained-'+kind));
+      const {threads} = await request<{
+        threads: {threadId: string; archived: boolean; status: string}[];
+      }>('threads');
+      assert.equal(
+        threads.find(t => t.threadId === 'affected')?.archived,
+        rewound,
+      );
+      assert.equal(
+        threads.find(t => t.threadId === 'retained')?.archived,
+        false,
+      );
+      assert.equal(
+        threads.find(t => t.threadId === 'affected')?.status,
+        'failed',
+      );
+      for (const kind of ['thread', 'task']) {
+        assert.equal(items.includes('affected-' + kind), !rewound);
+        assert.ok(items.includes('retained-' + kind));
       }
     };
     const rewind = await request<Result>(

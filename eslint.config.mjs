@@ -11,6 +11,7 @@ export default [
       'release/**',
       'renderer/dist/**',
       'renderer/public/claude-grammars/**',
+      'renderer/src/components/v4/assets/claude-highlight.worker.js',
       'node_modules/**',
     ],
   },

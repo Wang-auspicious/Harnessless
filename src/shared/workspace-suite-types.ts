@@ -374,7 +374,11 @@ export interface EngineeringTaskContext {
 }
 
 export interface EngineeringTaskRecord extends EngineeringTaskContext {
-  readonly group?: {readonly id: string; readonly title: string; readonly owner: string};
+  readonly group?: {
+    readonly id: string;
+    readonly title: string;
+    readonly owner: string;
+  };
   readonly id: string;
   readonly sessionId: string | null;
   readonly title: string;

@@ -1736,15 +1736,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
   function ensureSessionOrchRun(sess: {readonly id: string; readonly title: string}) {
     return store.atomic(() => {
-      const existing = sql.prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?').get(source.sourcePostId);
-      if (existing) return master.orchestration.getRun(String(existing.run_id))!;
+      const existing = sql
+        .prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?')
+        .get(source.sourcePostId);
+      if (existing)
+        return master.orchestration.getRun(String(existing.run_id))!;
       const run = master.orchestration.createRun({
         sessionId: source.sourceSessionId,
         objective: sess.title || sess.id,
       });
-      sql.prepare("INSERT INTO orch_chief_batches VALUES (?, ?, 'collecting', ?)").run(
-        source.sourcePostId, run.id, source.language,
-      );
+      sql
+        .prepare(
+          "INSERT INTO orch_chief_batches VALUES (?, ?, 'collecting', ?)",
+        )
+        .run(source.sourcePostId, run.id, source.language);
       return run;
     });
   }
@@ -1862,7 +1867,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           ? existingSessionRow?.transcript_path ||
             join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
           : undefined;
-      if (nativeSessionFile) sql.prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?').run(nativeSessionFile,thread.id);
+      if (nativeSessionFile)
+        sql
+          .prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?')
+          .run(nativeSessionFile, thread.id);
       const resumeCodexId =
         targetCli === 'codex' && existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
@@ -1974,19 +1982,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
       // A provider can rotate its own session files after the worker exits.
       // App-owned sessions already have the lifetime of their thread.
-      if (inv.transcriptPath && inv.transcriptPath !== nativeSessionFile && inv.transcriptPath.endsWith('.jsonl')) {
-        const dir = join(ctx.dataDir,'native-sessions','archive');
-        const archived = join(dir,thread.id+'.jsonl');
-        const temporary = archived+'.'+randomUUID()+'.tmp';
+      if (
+        inv.transcriptPath &&
+        inv.transcriptPath !== nativeSessionFile &&
+        inv.transcriptPath.endsWith('.jsonl')
+      ) {
+        const dir = join(ctx.dataDir, 'native-sessions', 'archive');
+        const archived = join(dir, thread.id + '.jsonl');
+        const temporary = archived + '.' + randomUUID() + '.tmp';
         try {
-          await mkdir(dir,{recursive:true});
-          await copyFile(inv.transcriptPath,temporary);
-          await rename(temporary,archived);
-          sql.prepare('UPDATE chief_threads SET archived_transcript_path=? WHERE id=?').run(archived,thread.id);
+          await mkdir(dir, {recursive: true});
+          await copyFile(inv.transcriptPath, temporary);
+          await rename(temporary, archived);
+          sql
+            .prepare(
+              'UPDATE chief_threads SET archived_transcript_path=? WHERE id=?',
+            )
+            .run(archived, thread.id);
         } catch (error) {
-          event(thread.id,'archive-warning',{message:String(error)});
+          event(thread.id, 'archive-warning', {message: String(error)});
         } finally {
-          await rm(temporary,{force:true}).catch(() => undefined);
+          await rm(temporary, {force: true}).catch(() => undefined);
         }
       }
       if (extractedThinking) {
@@ -2242,7 +2258,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             immediateStart: true,
             enqueueOutbox: false,
           });
-          sql.prepare("UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'").run(run.id);
+          sql
+            .prepare(
+              "UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'",
+            )
+            .run(run.id);
           const orchMeta: LightweightOrchMeta = {
             runId: run.id,
             taskId: orchTask.id,

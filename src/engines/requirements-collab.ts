@@ -3472,7 +3472,9 @@ export class RequirementsCollabEngine {
   onChiefBatchReady?: (runId?: string) => void;
 
   async resumeChiefBatches(runId?: string, recovering = false) {
-    const rows = this.db.prepare(`SELECT b.*, q.id AS queue_id, q.session_id
+    const rows = this.db
+      .prepare(
+        `SELECT b.*, q.id AS queue_id, q.session_id
       FROM orch_chief_batches b
       JOIN v4_visible_channel_posts p ON p.id=b.post_id
       JOIN v4_collab_unread_queue q ON q.post_id=p.id AND q.target_agent_id='chief-supervisor'
@@ -3480,23 +3482,39 @@ export class RequirementsCollabEngine {
         (b.phase='waiting' AND NOT EXISTS (
           SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
         )) OR (? AND b.phase IN ('collecting','resuming') AND q.status='queued')
-      )`).all(runId ?? null, runId ?? null, Number(recovering));
-    await Promise.all(rows.map(async row => {
-      if (row.phase === 'waiting') {
-        const claimed = this.store.atomic(() => {
-          const result = this.db.prepare(`UPDATE orch_chief_batches SET phase='resuming'
+      )`,
+      )
+      .all(runId ?? null, runId ?? null, Number(recovering));
+    await Promise.all(
+      rows.map(async row => {
+        if (row.phase === 'waiting') {
+          const claimed = this.store.atomic(() => {
+            const result = this.db
+              .prepare(
+                `UPDATE orch_chief_batches SET phase='resuming'
             WHERE run_id=? AND phase='waiting' AND NOT EXISTS (
               SELECT 1 FROM v4_collab_unread_queue busy
               WHERE busy.session_id=? AND busy.target_agent_id='chief-supervisor' AND busy.status='processing'
-            )`).run(String(row.run_id),String(row.session_id));
-          if (result.changes)
-            this.db.prepare("UPDATE v4_collab_unread_queue SET status='queued',processed_at=NULL WHERE id=?").run(String(row.queue_id));
-          return result.changes;
-        });
-        if (!claimed) return;
-      }
-      await this.drainUnreadQueue(String(row.session_id), String(row.post_id), row.language === 'en');
-    }));
+            )`,
+              )
+              .run(String(row.run_id), String(row.session_id));
+            if (result.changes)
+              this.db
+                .prepare(
+                  "UPDATE v4_collab_unread_queue SET status='queued',processed_at=NULL WHERE id=?",
+                )
+                .run(String(row.queue_id));
+            return result.changes;
+          });
+          if (!claimed) return;
+        }
+        await this.drainUnreadQueue(
+          String(row.session_id),
+          String(row.post_id),
+          row.language === 'en',
+        );
+      }),
+    );
   }
 
   private async deliverChiefReply(
@@ -3508,7 +3526,11 @@ export class RequirementsCollabEngine {
     thinkingLevel?: ChannelPostRequest['thinkingLevel'],
   ) {
     const language = isEn ? 'en' : 'zh-CN';
-    const resuming = this.db.prepare("SELECT run_id FROM orch_chief_batches WHERE post_id=? AND phase='resuming'").get(post.id);
+    const resuming = this.db
+      .prepare(
+        "SELECT run_id FROM orch_chief_batches WHERE post_id=? AND phase='resuming'",
+      )
+      .get(post.id);
     const origin = {
       replyToSourceId: post.id,
       channelId: post.channelId,
@@ -3542,10 +3564,16 @@ export class RequirementsCollabEngine {
         throw new ChiefTransportUnavailable(
           '当前选择的 CLI 无可用模型适配器。',
         );
-      const reports = resuming ? this.db.prepare(`SELECT t.title,d.id AS dispatchId,d.status,
+      const reports = resuming
+        ? this.db
+            .prepare(
+              `SELECT t.title,d.id AS dispatchId,d.status,
         (SELECT thread.id FROM chief_threads thread WHERE thread.dispatch_id=d.id LIMIT 1) AS threadId,
         substr(coalesce(json_extract(t.result_json,'$.body'), d.last_failure,''),1,2400) AS result
-        FROM orch_dispatches d JOIN orch_tasks t ON t.id=d.task_id WHERE d.run_id=? ORDER BY d.created_at,d.id`).all(String(resuming.run_id)) : undefined;
+        FROM orch_dispatches d JOIN orch_tasks t ON t.id=d.task_id WHERE d.run_id=? ORDER BY d.created_at,d.id`,
+            )
+            .all(String(resuming.run_id))
+        : undefined;
       const reply = await this.chief.respond({
         workerReports: reports,
         session,
@@ -3581,10 +3609,13 @@ export class RequirementsCollabEngine {
       });
       this.store.atomic(() => {
         if (!this.chief.journal.replyId(post.id)) {
-          const waitingRun = 'waitingRunId' in reply ? reply.waitingRunId : undefined;
+          const waitingRun =
+            'waitingRunId' in reply ? reply.waitingRunId : undefined;
           const answer = this.postAgentNotice(session.id, {
             ...origin,
-            ...(waitingRun ? {replyToSourceId: undefined, id: 'chief-dispatch-' + post.id} : {}),
+            ...(waitingRun
+              ? {replyToSourceId: undefined, id: 'chief-dispatch-' + post.id}
+              : {}),
             modelLabel: reply.modelLabel,
             content: reply.content,
             attachments: [
@@ -3615,12 +3646,24 @@ export class RequirementsCollabEngine {
             ],
           });
           if (waitingRun) {
-            this.db.prepare("UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?").run(waitingRun);
+            this.db
+              .prepare(
+                "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
+              )
+              .run(waitingRun);
           } else {
             this.chief.journal.bindReply(post.id, answer.id);
             if (resuming) {
-              this.db.prepare("UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?").run(String(resuming.run_id));
-              this.db.prepare("UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?").run(nowIso(), String(resuming.run_id));
+              this.db
+                .prepare(
+                  "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                )
+                .run(String(resuming.run_id));
+              this.db
+                .prepare(
+                  "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
+                )
+                .run(nowIso(), String(resuming.run_id));
             }
           }
         }

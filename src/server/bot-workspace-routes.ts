@@ -379,16 +379,23 @@ export async function handleBotWorkspaceRoute(
   const body = async () => asRecord(await h.readJsonBody(req));
   if (id && action === 'mailbox' && req.method === 'GET') {
     store.get(id);
-    const before = Number(url.searchParams.get('before') ?? Number.MAX_SAFE_INTEGER);
-    if (!Number.isSafeInteger(before) || before < 1) throw new ForgeError('VALIDATION_ERROR','Invalid mailbox cursor',400);
-    const messages = hostStore.db.prepare(`SELECT m.sequence,m.type,m.subject,m.body,m.created_at AS createdAt
+    const before = Number(
+      url.searchParams.get('before') ?? Number.MAX_SAFE_INTEGER,
+    );
+    if (!Number.isSafeInteger(before) || before < 1)
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid mailbox cursor', 400);
+    const messages = hostStore.db
+      .prepare(
+        `SELECT m.sequence,m.type,m.subject,m.body,m.created_at AS createdAt
       FROM orch_messages m JOIN orch_runs r ON r.id=m.run_id WHERE m.sequence < ? AND (
         (r.coordinator_bot_id=? AND r.coordinator_handle IN (m.from_handle,m.to_handle))
         OR ('bot:' || ?) IN (m.from_handle,m.to_handle)
         OR EXISTS (SELECT 1 FROM orch_dispatches d JOIN chief_threads th ON th.dispatch_id=d.id
           WHERE d.run_id=m.run_id AND th.bot_id=? AND d.assignee_handle IN (m.from_handle,m.to_handle)))
-      ORDER BY m.sequence DESC LIMIT 51`).all(before,id,id,id);
-    return send({messages:messages.slice(0,50), more:messages.length>50});
+      ORDER BY m.sequence DESC LIMIT 51`,
+      )
+      .all(before, id, id, id);
+    return send({messages: messages.slice(0, 50), more: messages.length > 50});
   }
 
   if (

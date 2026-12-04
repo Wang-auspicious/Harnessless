@@ -10,7 +10,10 @@ import {FileToolReceipts} from './file-tool-receipts.ts';
  * hardcoded model names.
  */
 
-import {invokeCodexDecision, type CodexDecisionSession} from './codex-decision.ts';
+import {
+  invokeCodexDecision,
+  type CodexDecisionSession,
+} from './codex-decision.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
 import {ClaudePlanStream, readProviderPlan} from './conversation-plan.ts';

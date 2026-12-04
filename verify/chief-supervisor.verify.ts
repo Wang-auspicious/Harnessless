@@ -351,7 +351,10 @@ test('normal runs use the configured official CLI while locked runs use Pi and o
         },
       },
     );
-    await assert.rejects(fallback.respond(sources[1]!), /claude · sonnet.*offline/);
+    await assert.rejects(
+      fallback.respond(sources[1]!),
+      /claude · sonnet.*offline/,
+    );
     assert.deepEqual(tries, ['claude']);
     process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + BENCHMARK_PI_MODEL;
     locked = true;

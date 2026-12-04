@@ -390,7 +390,9 @@ export class SuperAgentHub {
     );
     const allUnifiedThreads = listUnifiedThreads(this.store, this.master);
 
-    const archivedIds = new Set(allUnifiedThreads.filter(t => t.archived).map(t => t.threadId));
+    const archivedIds = new Set(
+      allUnifiedThreads.filter(t => t.archived).map(t => t.threadId),
+    );
     for (const session of sessions) {
       const twin = this.getTwinGraph(session.id, language);
       const workflowTitle =
