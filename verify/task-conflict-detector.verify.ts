@@ -93,3 +93,29 @@ test('detectActiveTaskConflicts flags overlapping active tasks and ignores lande
   const handoffs = buildTaskHandoffAudit([t1, t2, tDone]);
   assert.ok(handoffs.length >= 3);
 });
+
+test('detectActiveTaskConflicts ignores overlapping idle backlog tasks that are not concurrently executing', () => {
+  const backlogA = makeTask({
+    id: 'W0-1',
+    title: 'W0-1 Disk cleanup guardrails',
+    authorizedPaths: ['internal/ui/server.go', 'internal/ui/web/app.js'],
+    status: 'open',
+    dispatchStatus: 'idle',
+  });
+  const backlogB = makeTask({
+    id: 'W0-2',
+    title: 'W0-2 Process permission feedback',
+    authorizedPaths: ['internal/ui/server.go', 'internal/ui/web/app.js'],
+    status: 'open',
+    dispatchStatus: 'idle',
+  });
+  const inReview = makeTask({
+    id: 'W0-4',
+    title: 'W0-4 Directory drilldown',
+    authorizedPaths: ['internal/ui/server.go'],
+    status: 'in_review',
+    dispatchStatus: 'idle',
+  });
+  const conflicts = detectActiveTaskConflicts([backlogA, backlogB, inReview]);
+  assert.equal(conflicts.length, 0);
+});
