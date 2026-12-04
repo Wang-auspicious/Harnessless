@@ -2251,6 +2251,13 @@ async function invokeLocalCliUnchecked(
       clearTimeout(timer);
 
       if (partial) observeLine(partial);
+      shellCalls.settleOrphanedCalls(
+        timedOut
+          ? 'CLI command timed out before tool result arrived'
+          : code !== 0 && code !== null
+            ? `CLI exited with code ${code} before tool result arrived`
+            : 'CLI stream closed before tool result arrived',
+      );
       let finalText = streamClaudePlan
         ? claudeResult
         : outputFile
