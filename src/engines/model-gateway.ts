@@ -1644,6 +1644,7 @@ export class ModelGatewayEngine {
     readonly cwd?: string;
     readonly enableTools?: boolean;
     readonly toolFree?: boolean;
+    readonly cliTimeoutMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
     readonly cliOverride?: LocalCliId;
@@ -1778,7 +1779,7 @@ export class ModelGatewayEngine {
         persistSession: input.persistSession,
         extraEnv: input.extraEnv,
         thinkingLevel,
-        timeoutMs: input.enableTools ? 900_000 : 120_000,
+        timeoutMs: input.cliTimeoutMs ?? (input.enableTools ? 900_000 : 120_000),
       });
       attempted.add(JSON.stringify([cliId, result.model]));
       if (!result.ok || (!result.text && !result.toolTraces?.some(trace=>trace.publication || trace.artifactOpen))) {
