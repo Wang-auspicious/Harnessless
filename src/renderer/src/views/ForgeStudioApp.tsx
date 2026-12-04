@@ -89,7 +89,7 @@ import {
 } from '../components/v4/SettingsModal.tsx';
 import type {BotSidebarSummaryPayload} from '../../../shared/bot-group.ts';
 import {getBotSidebarSummary} from '../components/v4/bots/botApi.ts';
-import {NewBotGroupModal} from '../components/v4/bots/BotGroupRoomView.tsx';
+import {NewBotGroupModal} from '../components/v4/bots/NewBotGroupModal.tsx';
 import {
   StudioSidebar,
   type SidebarNavView,
@@ -174,6 +174,13 @@ const EngineeringNotesDocsView = lazyWithRetry(
       default: m.EngineeringNotesDocsView,
     })),
   {reloadKey: 'EngineeringNotesDocsView'},
+);
+const RequirementSpecWorkbenchView = lazyWithRetry(
+  () =>
+    import('../components/v4/RequirementSpecWorkbenchView.tsx').then(m => ({
+      default: m.RequirementSpecWorkbenchView,
+    })),
+  {reloadKey: 'RequirementSpecWorkbenchView'},
 );
 const EngineeringTasksView = lazyWithRetry(
   () =>
@@ -3605,10 +3612,26 @@ export function ForgeStudioApp({
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'documents' ? (
-            <EngineeringNotesDocsView
-              mode="documents"
+            <RequirementSpecWorkbenchView
               language={language}
               theme={theme}
+              activeWorkspacePath={detail?.session.workspacePath ?? ''}
+              activeSessionId={activeSessionId}
+              workspaceOptions={sessions
+                .filter(s => Boolean(s.workspacePath))
+                .map(s => ({
+                  label:
+                    s.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) ||
+                    s.title,
+                  workspacePath: s.workspacePath,
+                  sessionId: s.id,
+                }))}
+              onOpenBotGroup={groupId => {
+                setActiveBotGroupId(groupId);
+                void refreshBotSidebarSummary();
+                setActiveNav('bot-group');
+              }}
+              onOpenTasks={() => setActiveNav('tasks')}
               onBackToChat={() => setActiveNav('chat')}
             />
           ) : activeNav === 'whiteboards' ? (

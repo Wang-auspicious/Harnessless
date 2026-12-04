@@ -93,7 +93,13 @@ function formatTaskTime(iso: string): string {
 
 function TaskDocGlyph(): ReactElement {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <rect
         x="2"
         y="2"
@@ -122,24 +128,62 @@ function StatusGlyph({
 }): ReactElement {
   if (status === 'done') {
     return (
-      <svg className="eno-icon is-done" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <svg
+        className="eno-icon is-done"
+        width="15"
+        height="15"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
         <circle cx="8" cy="8" r="6.2" fill="currentColor" opacity="0.16" />
-        <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.35" />
-        <path d="M5.3 8.1 7.1 9.9l3.6-3.9" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" />
+        <circle
+          cx="8"
+          cy="8"
+          r="6.2"
+          stroke="currentColor"
+          strokeWidth="1.35"
+        />
+        <path
+          d="M5.3 8.1 7.1 9.9l3.6-3.9"
+          stroke="currentColor"
+          strokeWidth="1.45"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       </svg>
     );
   }
   if (status === 'blocked') {
     return (
-      <svg className="eno-icon is-blocked" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <svg
+        className="eno-icon is-blocked"
+        width="15"
+        height="15"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
         <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M8 5v3.5M8 10.9v.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <path
+          d="M8 5v3.5M8 10.9v.3"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
       </svg>
     );
   }
   if (running) {
     return (
-      <svg className="eno-icon is-progress" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <svg
+        className="eno-icon is-progress"
+        width="15"
+        height="15"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
         <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
         <path d="M8 3.2A4.8 4.8 0 0 1 8 12.8V3.2Z" fill="currentColor" />
       </svg>
@@ -147,31 +191,75 @@ function StatusGlyph({
   }
   if (status === 'in_review') {
     return (
-      <svg className="eno-icon is-review" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <svg
+        className="eno-icon is-review"
+        width="15"
+        height="15"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
         <circle cx="8" cy="8" r="6.2" stroke="currentColor" strokeWidth="1.4" />
         <path d="M8 3.2A4.8 4.8 0 1 1 3.2 8H8V3.2Z" fill="currentColor" />
       </svg>
     );
   }
   return (
-    <svg className="eno-icon is-open" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.35" strokeDasharray="2.3 2.1" />
+    <svg
+      className="eno-icon is-open"
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r="6"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeDasharray="2.3 2.1"
+      />
     </svg>
   );
 }
 
-function PriorityGlyph({priority}: {readonly priority: EngineeringTaskPriority}): ReactElement {
+function PriorityGlyph({
+  priority,
+}: {
+  readonly priority: EngineeringTaskPriority;
+}): ReactElement {
   return (
-    <svg className={`eno-icon is-prio-${priority}`} width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      className={`eno-icon is-prio-${priority}`}
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <rect x="2" y="2" width="12" height="12" rx="3" fill="currentColor" />
-      <path d="M8 5v3.6M8 10.8v.4" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+      <path
+        d="M8 5v3.6M8 10.8v.4"
+        stroke="#ffffff"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
 function FolderGlyph(): ReactElement {
   return (
-    <svg className="eno-icon is-muted" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      className="eno-icon is-muted"
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
         d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.5h5a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3v-7Z"
         stroke="currentColor"
@@ -184,16 +272,41 @@ function FolderGlyph(): ReactElement {
 
 function PersonOutlineGlyph(): ReactElement {
   return (
-    <svg className="eno-icon is-muted" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <circle cx="8" cy="5.5" r="2.4" stroke="currentColor" strokeWidth="1.25" />
-      <path d="M3.6 13c.6-2.1 2.2-3.2 4.4-3.2s3.8 1.1 4.4 3.2" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round" />
+    <svg
+      className="eno-icon is-muted"
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        cx="8"
+        cy="5.5"
+        r="2.4"
+        stroke="currentColor"
+        strokeWidth="1.25"
+      />
+      <path
+        d="M3.6 13c.6-2.1 2.2-3.2 4.4-3.2s3.8 1.1 4.4 3.2"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
 
 function AiBotPulseGlyph(): ReactElement {
   return (
-    <svg className="eno-icon is-ai-muted" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      className="eno-icon is-ai-muted"
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <rect x="2" y="2.5" width="12" height="11" rx="3.4" fill="currentColor" />
       <circle cx="6.2" cy="8" r="1" fill="#ffffff" />
       <circle cx="9.8" cy="8" r="1" fill="#ffffff" />
@@ -297,16 +410,30 @@ export function EngineeringTasksView({
   const sheets = useMemo(() => {
     const byId = new Map<
       string,
-      {id: string; title: string; members: EngineeringTaskRecord[]}
+      {
+        id: string;
+        title: string;
+        isGroup: boolean;
+        members: EngineeringTaskRecord[];
+      }
     >();
     for (const task of visibleTasks) {
-      const id = task.group?.id ?? task.id;
+      const isChangeSpecGroup =
+        task.linkedEntityType === 'change_spec' && Boolean(task.linkedEntityId);
+      const id =
+        task.group?.id ??
+        (isChangeSpecGroup ? `change-spec:${task.linkedEntityId}` : task.id);
       const sheet = byId.get(id);
       if (sheet) sheet.members.push(task);
       else
         byId.set(id, {
           id,
-          title: task.group?.title ?? task.title,
+          title:
+            task.group?.title ??
+            (isChangeSpecGroup && task.linkedEntityLabel
+              ? task.linkedEntityLabel
+              : task.title),
+          isGroup: Boolean(task.group) || isChangeSpecGroup,
           members: [task],
         });
     }
@@ -318,9 +445,8 @@ export function EngineeringTasksView({
       tasks.some(task => task.id === selectedTaskId))
       ? selectedTaskId
       : sheets.keys().next().value;
-  const selectedGroup = sheets.get(effectiveSelectedId ?? '')?.members[0]?.group
-    ? sheets.get(effectiveSelectedId!)
-    : undefined;
+  const activeSheet = sheets.get(effectiveSelectedId ?? '');
+  const selectedGroup = activeSheet?.isGroup ? activeSheet : undefined;
   const owner = (task: EngineeringTaskRecord) =>
     liveThreads.find(th => th.threadId === task.linkedEntityId)?.botName ??
     task.group?.owner ??
@@ -455,7 +581,9 @@ export function EngineeringTasksView({
     [selectedTask],
   );
 
-  const cleanRepo = selectedTask ? cleanTaskRepoName(selectedTask.repoLabel) : '';
+  const cleanRepo = selectedTask
+    ? cleanTaskRepoName(selectedTask.repoLabel)
+    : '';
   const scopePaths = selectedTask ? getEffectiveTaskPaths(selectedTask) : [];
   const running = selectedTask ? isDispatchActive(selectedTask) : false;
 
@@ -490,12 +618,19 @@ export function EngineeringTasksView({
       actor: reporter,
       verb:
         selectedTask.linkedEntityType === 'thread'
-          ? t(language, '从编排线程创建了此任务', 'created the task from an active thread')
+          ? t(
+              language,
+              '从编排线程创建了此任务',
+              'created the task from an active thread',
+            )
           : t(language, '创建了此任务', 'created this task'),
       dateLabel: createdDate,
     });
 
-    if (selectedTask.priority === 'urgent' || selectedTask.priority === 'high') {
+    if (
+      selectedTask.priority === 'urgent' ||
+      selectedTask.priority === 'high'
+    ) {
       rows.push({
         id: 'ev-prio',
         glyph: <PriorityGlyph priority={selectedTask.priority} />,
@@ -639,10 +774,7 @@ export function EngineeringTasksView({
   }, [liveExec, language]);
 
   return (
-    <section
-      className="eno-task-page"
-      data-testid="engineering-tasks-view"
-    >
+    <section className="eno-task-page" data-testid="engineering-tasks-view">
       {/* Enobase-exact Top Breadcrumb Header */}
       <header className="eno-topbar">
         <div className="eno-breadcrumb" ref={switcherRef}>
@@ -693,9 +825,14 @@ export function EngineeringTasksView({
                         setSwitcherOpen(false);
                       }}
                     >
-                      <StatusGlyph status={tk.status} running={isDispatchActive(tk)} />
+                      <StatusGlyph
+                        status={tk.status}
+                        running={isDispatchActive(tk)}
+                      />
                       <span className="eno-switcher-title">{sheet.title}</span>
-                      {repo && <span className="eno-switcher-repo">{repo}</span>}
+                      {repo && (
+                        <span className="eno-switcher-repo">{repo}</span>
+                      )}
                     </button>
                   );
                 })}
@@ -721,7 +858,11 @@ export function EngineeringTasksView({
                       autoFocus
                       value={newTitle}
                       onChange={e => setNewTitle(e.currentTarget.value)}
-                      placeholder={t(language, '输入标题并回车…', 'Task title…')}
+                      placeholder={t(
+                        language,
+                        '输入标题并回车…',
+                        'Task title…',
+                      )}
                     />
                   </form>
                 ) : (
@@ -741,8 +882,16 @@ export function EngineeringTasksView({
                     onClick={() => setShowRoutine(v => !v)}
                   >
                     {showRoutine
-                      ? t(language, `隐藏 ${routineCount} 条纯对话回执`, `Hide ${routineCount} routine threads`)
-                      : t(language, `显示 ${routineCount} 条纯对话回执`, `Show ${routineCount} routine threads`)}
+                      ? t(
+                          language,
+                          `隐藏 ${routineCount} 条纯对话回执`,
+                          `Hide ${routineCount} routine threads`,
+                        )
+                      : t(
+                          language,
+                          `显示 ${routineCount} 条纯对话回执`,
+                          `Show ${routineCount} routine threads`,
+                        )}
                   </button>
                 )}
 
@@ -847,7 +996,8 @@ export function EngineeringTasksView({
                     ''
                   ).trim();
                   const proseLines = proseText ? proseText.split('\n') : [];
-                  const isLong = proseLines.length > 8 || proseText.length > 520;
+                  const isLong =
+                    proseLines.length > 8 || proseText.length > 520;
                   const expanded = Boolean(expandedGroupSections[task.id]);
                   const shownProse =
                     isLong && !expanded
@@ -878,7 +1028,9 @@ export function EngineeringTasksView({
                             </span>
                             {task.title}
                           </h2>
-                          <span className="eno-chrono-owner">{owner(task)}</span>
+                          <span className="eno-chrono-owner">
+                            {owner(task)}
+                          </span>
                           <div className="eno-chrono-links">
                             {task.sessionId && onOpenTaskFlow ? (
                               <button
@@ -969,7 +1121,9 @@ export function EngineeringTasksView({
           </article>
         ) : !selectedTask ? (
           <div className="eno-empty">
-            <p>{t(language, '暂无工程任务记录。', 'No engineering tasks yet.')}</p>
+            <p>
+              {t(language, '暂无工程任务记录。', 'No engineering tasks yet.')}
+            </p>
             <button
               type="button"
               className="eno-quiet-link is-strong"
@@ -1016,7 +1170,10 @@ export function EngineeringTasksView({
             )}
 
             {/* Properties — Single Vertical Column, Zero Boxes/Borders */}
-            <section className="eno-section" aria-label={t(language, '属性', 'Properties')}>
+            <section
+              className="eno-section"
+              aria-label={t(language, '属性', 'Properties')}
+            >
               <h2 className="eno-section-title">
                 {t(language, '属性', 'Properties')}
               </h2>
@@ -1032,7 +1189,8 @@ export function EngineeringTasksView({
                       value={selectedTask.status}
                       onChange={e =>
                         void persistPatch(selectedTask, {
-                          status: e.currentTarget.value as EngineeringTaskStatus,
+                          status: e.currentTarget
+                            .value as EngineeringTaskStatus,
                         })
                       }
                     >
@@ -1055,7 +1213,8 @@ export function EngineeringTasksView({
                       value={selectedTask.priority}
                       onChange={e =>
                         void persistPatch(selectedTask, {
-                          priority: e.currentTarget.value as EngineeringTaskPriority,
+                          priority: e.currentTarget
+                            .value as EngineeringTaskPriority,
                         })
                       }
                     >
@@ -1090,7 +1249,11 @@ export function EngineeringTasksView({
                   <dt>{t(language, '发起人', 'Reporter')}</dt>
                   <dd>
                     <span className="eno-avatar">
-                      <AgentBrandIcon kernelId="master" theme={theme} size={14} />
+                      <AgentBrandIcon
+                        kernelId="master"
+                        theme={theme}
+                        size={14}
+                      />
                     </span>
                     <span>Harnessless Bot</span>
                   </dd>
@@ -1115,7 +1278,9 @@ export function EngineeringTasksView({
                   <dt>{t(language, '所属项目', 'Project')}</dt>
                   <dd>
                     <FolderGlyph />
-                    <span>{cleanRepo || t(language, '当前工作区', 'Workspace')}</span>
+                    <span>
+                      {cleanRepo || t(language, '当前工作区', 'Workspace')}
+                    </span>
                   </dd>
                 </div>
               </dl>
