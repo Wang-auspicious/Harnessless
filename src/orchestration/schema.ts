@@ -18,6 +18,13 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_orch_runs_session
       ON orch_runs(session_id, updated_at DESC);
 
+    CREATE TABLE IF NOT EXISTS orch_chief_batches (
+      post_id TEXT PRIMARY KEY,
+      run_id TEXT NOT NULL UNIQUE REFERENCES orch_runs(id) ON DELETE CASCADE,
+      phase TEXT NOT NULL CHECK(phase IN ('collecting','waiting','resuming','finished')),
+      language TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS orch_tasks (
       id                 TEXT PRIMARY KEY,
       run_id             TEXT NOT NULL REFERENCES orch_runs(id) ON DELETE CASCADE,

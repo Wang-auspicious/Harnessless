@@ -275,12 +275,14 @@ function formatHandoffDelta(
 }
 
 export interface OrchestrationStoreOptions {
+  readonly onWorkerReport?: (runId: string) => void;
   readonly onOutboxEnqueued?: () => void;
   readonly cliCommand?: string;
 }
 
 export class OrchestrationStore {
   readonly db: DatabaseSync;
+  private readonly onWorkerReport?: (runId: string) => void;
   private readonly onOutboxEnqueued?: () => void;
   private readonly cliCommand: string;
   private hasEffectsOutboxTable: boolean | null = null;
@@ -288,6 +290,7 @@ export class OrchestrationStore {
   constructor(db: DatabaseSync, options: OrchestrationStoreOptions = {}) {
     this.db = db;
     this.onOutboxEnqueued = options.onOutboxEnqueued;
+    this.onWorkerReport = options.onWorkerReport;
     this.cliCommand = options.cliCommand ?? 'forge-orch';
     initOrchestrationSchema(this.db);
   }
@@ -1052,7 +1055,7 @@ export class OrchestrationStore {
     readonly settlement?: WorkerReportSettlement;
     readonly heartbeatAccepted?: boolean;
   } {
-    return this.withImmediateTxn(() => {
+    const result = this.withImmediateTxn(() => {
       const run = this.getRun(params.runId);
       if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
       const id = makeId('msg');
@@ -1088,6 +1091,8 @@ export class OrchestrationStore {
           typeof payload.dispatchId === 'string' ? payload.dispatchId : '';
         const outcome: WorkerReportOutcome =
           payload.outcome === 'failed' ? 'failed' : 'succeeded';
+        if (this.getDispatch(dispatchId)?.runId !== run.id)
+          throw new Error('Worker report does not belong to this run.');
         const settlement = this.settleWorkerReportInTxn({
           taskId,
           dispatchId,
@@ -1125,6 +1130,8 @@ export class OrchestrationStore {
 
       return {message};
     });
+    if (result.settlement?.action === 'settled') this.onWorkerReport?.(params.runId);
+    return result;
   }
 
   getMessageById(messageId: string): OrchMessageRecord | null {
