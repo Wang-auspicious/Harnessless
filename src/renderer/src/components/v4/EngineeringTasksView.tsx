@@ -229,6 +229,9 @@ export function EngineeringTasksView({
     taskId ?? null,
   );
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [expandedGroupSections, setExpandedGroupSections] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
   const [showRoutine, setShowRoutine] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -790,42 +793,179 @@ export function EngineeringTasksView({
       {/* Pure Enobase Living Document Canvas */}
       <main className="eno-canvas" data-testid="living-task-document">
         {selectedGroup ? (
-          <article className="eno-task-sheet">
+          <article
+            className="eno-task-sheet"
+            data-testid="living-task-group-document"
+          >
             <h1>{selectedGroup.title}</h1>
             <dl className="eno-sheet-meta">
+              {cleanTaskRepoName(selectedGroup.members[0]?.repoLabel) ? (
+                <>
+                  <dt>{t(language, '目标项目', 'Project')}</dt>
+                  <dd>
+                    {cleanTaskRepoName(selectedGroup.members[0]?.repoLabel)}
+                  </dd>
+                </>
+              ) : null}
               <dt>{t(language, '协作负责人', 'Collaborators')}</dt>
               <dd>
                 {Array.from(new Set(selectedGroup.members.map(owner))).join(
                   ' · ',
                 )}
               </dd>
+              <dt>{t(language, '进度', 'Progress')}</dt>
+              <dd>
+                {t(
+                  language,
+                  `${selectedGroup.members.filter(m => m.status === 'done').length} / ${selectedGroup.members.length} 已完成`,
+                  `${selectedGroup.members.filter(m => m.status === 'done').length} / ${selectedGroup.members.length} done`,
+                )}
+              </dd>
               <dt>{t(language, '更新时间', 'Updated')}</dt>
-              <dd>{formatTaskTime(selectedGroup.members[0]!.updatedAt)}</dd>
+              <dd>
+                {formatTaskTime(
+                  [...selectedGroup.members].sort((a, b) =>
+                    b.updatedAt.localeCompare(a.updatedAt),
+                  )[0]?.updatedAt ?? '',
+                )}
+              </dd>
             </dl>
-            <details open key={selectedGroup.id}>
-              <summary>
-                {t(language, '子任务', 'Subtasks')} (
-                {selectedGroup.members.length})
-              </summary>
-              {selectedGroup.members.map(task => (
-                <button
-                  type="button"
-                  className="eno-sheet-member"
-                  key={task.id}
-                  onClick={() => setSelectedTaskId(task.id)}
-                >
-                  <StatusGlyph
-                    status={task.status}
-                    running={isDispatchActive(task)}
-                  />
-                  <span>{task.title}</span>
-                  <small>{owner(task)}</small>
-                  <time dateTime={task.updatedAt}>
-                    {formatTaskTime(task.updatedAt)}
-                  </time>
-                </button>
-              ))}
-            </details>
+
+            <div className="eno-chrono-stream">
+              {[...selectedGroup.members]
+                .sort(
+                  (a, b) =>
+                    a.createdAt.localeCompare(b.createdAt) ||
+                    a.updatedAt.localeCompare(b.updatedAt) ||
+                    a.id.localeCompare(b.id),
+                )
+                .map((task, idx) => {
+                  const doc = parseTaskDocumentBody(task.description);
+                  const proseText = (
+                    doc.prose ||
+                    task.dispatchOutput ||
+                    ''
+                  ).trim();
+                  const proseLines = proseText ? proseText.split('\n') : [];
+                  const isLong = proseLines.length > 8 || proseText.length > 520;
+                  const expanded = Boolean(expandedGroupSections[task.id]);
+                  const shownProse =
+                    isLong && !expanded
+                      ? proseLines.slice(0, 8).join('\n').slice(0, 480) + '…'
+                      : proseText;
+
+                  return (
+                    <section
+                      key={task.id}
+                      className="eno-chrono-entry"
+                      data-testid={`living-task-chrono-${task.id}`}
+                    >
+                      <div className="eno-chrono-rail" aria-hidden="true">
+                        <span className="eno-chrono-time">
+                          {formatTaskTime(task.createdAt)}
+                        </span>
+                        <span className="eno-chrono-dot" />
+                      </div>
+                      <div className="eno-chrono-body">
+                        <header className="eno-chrono-head">
+                          <StatusGlyph
+                            status={task.status}
+                            running={isDispatchActive(task)}
+                          />
+                          <h2 className="eno-chrono-title">
+                            <span className="eno-chrono-idx">
+                              {String(idx + 1).padStart(2, '0')}
+                            </span>
+                            {task.title}
+                          </h2>
+                          <span className="eno-chrono-owner">{owner(task)}</span>
+                          <div className="eno-chrono-links">
+                            {task.sessionId && onOpenTaskFlow ? (
+                              <button
+                                type="button"
+                                className="eno-quiet-link"
+                                onClick={() => onOpenTaskFlow(task.sessionId!)}
+                              >
+                                Flow
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="eno-quiet-link"
+                              onClick={() => setSelectedTaskId(task.id)}
+                            >
+                              {t(language, '编辑单项', 'Edit')}
+                            </button>
+                          </div>
+                        </header>
+
+                        {shownProse ? (
+                          <div className="eno-chrono-prose">
+                            <MpMarkdown text={shownProse} />
+                            {isLong ? (
+                              <button
+                                type="button"
+                                className="eno-quiet-link"
+                                onClick={() =>
+                                  setExpandedGroupSections(prev => ({
+                                    ...prev,
+                                    [task.id]: !expanded,
+                                  }))
+                                }
+                              >
+                                {expanded
+                                  ? t(language, '收起', 'Show less')
+                                  : t(language, '展开全文', 'Show full entry')}
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <p className="eno-chrono-empty">
+                            {t(
+                              language,
+                              '暂无正文摘要，等待执行回执。',
+                              'No summary yet; waiting for execution output.',
+                            )}
+                          </p>
+                        )}
+
+                        {doc.subtasks.length > 0 ? (
+                          <ul className="eno-chrono-checklist">
+                            {doc.subtasks.map(sub => (
+                              <li
+                                key={sub.id}
+                                className={sub.done ? 'is-done' : ''}
+                              >
+                                <span aria-hidden="true">
+                                  {sub.done ? '☑' : '☐'}
+                                </span>
+                                <span>{sub.title}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+
+                        {doc.notes.length > 0 ? (
+                          <div className="eno-chrono-notes">
+                            {doc.notes.map(note => (
+                              <div key={note.id} className="eno-chrono-note">
+                                <strong>{note.author}</strong>
+                                {note.timestamp ? (
+                                  <time>
+                                    {formatTaskTime(note.timestamp) ||
+                                      note.timestamp}
+                                  </time>
+                                ) : null}
+                                <span>{note.text}</span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
+                    </section>
+                  );
+                })}
+            </div>
           </article>
         ) : !selectedTask ? (
           <div className="eno-empty">

@@ -1,4 +1,10 @@
 import {v4Fetch} from '../../../api/v4-client.ts';
+import type {
+  BotGroup,
+  BotGroupMessage,
+  BotGroupReplyMode,
+  BotSidebarSummaryPayload,
+} from '../../../../../shared/bot-group.ts';
 import type {MasterSession} from '../../../api/v4-types.ts';
 import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
 import {
@@ -697,4 +703,96 @@ export async function processUploadedAvatarImage(blob: Blob): Promise<{
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+export async function getBotSidebarSummary(): Promise<BotSidebarSummaryPayload> {
+  return v4Fetch<BotSidebarSummaryPayload>('/api/v4/bots/sidebar-summary');
+}
+
+export async function listBotGroups(): Promise<{
+  readonly groups: readonly BotGroup[];
+}> {
+  return v4Fetch('/api/v4/bot-groups');
+}
+
+export async function createBotGroup(payload: {
+  readonly name: string;
+  readonly memberBotIds: readonly string[];
+  readonly replyMode?: BotGroupReplyMode;
+  readonly projectPath?: string;
+}): Promise<{readonly group: BotGroup}> {
+  return v4Fetch('/api/v4/bot-groups', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function updateBotGroup(
+  groupId: string,
+  payload: {
+    readonly revision?: number;
+    readonly name?: string;
+    readonly replyMode?: BotGroupReplyMode;
+    readonly memberBotIds?: readonly string[];
+    readonly projectPath?: string;
+  },
+): Promise<{readonly group: BotGroup}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}`, {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export async function deleteBotGroup(
+  groupId: string,
+): Promise<{readonly deleted: string}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function listBotGroupMessages(
+  groupId: string,
+  options?: {readonly threadId?: string; readonly limit?: number},
+): Promise<{
+  readonly group: BotGroup;
+  readonly messages: readonly BotGroupMessage[];
+  readonly activeTurnCount: number;
+}> {
+  const qs = new URLSearchParams();
+  if (options?.threadId) qs.set('threadId', options.threadId);
+  if (options?.limit) qs.set('limit', String(options.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return v4Fetch(
+    `/api/v4/bot-groups/${encodeURIComponent(groupId)}/messages${suffix}`,
+  );
+}
+
+export async function sendBotGroupMessage(
+  groupId: string,
+  payload: {
+    readonly text: string;
+    readonly threadId?: string;
+    readonly authorName?: string;
+    readonly clientMessageId?: string;
+  },
+): Promise<{
+  readonly message: BotGroupMessage;
+  readonly deduplicated: boolean;
+  readonly wokenBotIds: readonly string[];
+}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}/messages`, {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function stopBotGroup(groupId: string): Promise<{
+  readonly stoppedThroughSequence: number;
+  readonly stoppedOperationIds: readonly string[];
+}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}/stop`, {
+    method: 'POST',
+    body: {},
+  });
 }

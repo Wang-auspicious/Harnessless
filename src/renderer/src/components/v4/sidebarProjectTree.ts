@@ -1,4 +1,5 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
+import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
@@ -85,6 +86,8 @@ export interface BuildSidebarProjectTreeInput {
   readonly searchQuery: string;
   readonly language: StudioLang;
   readonly nowMs?: number;
+  readonly hideBotWorkspaces?: boolean;
+  readonly registeredBotIds?: ReadonlySet<string>;
 }
 
 const PROJECT_DOT_PALETTE = [
@@ -434,9 +437,20 @@ export function buildSidebarProjectTree(
     folderNameToProjectKey.set(bucket.folderName.toLowerCase(), bucket.key);
   }
 
+  const hideBotOwned =
+    Boolean(input.hideBotWorkspaces) &&
+    Boolean(input.registeredBotIds && input.registeredBotIds.size > 0);
+  const isHiddenBotWorker = (th: UnifiedThreadProjection): boolean => {
+    if (!hideBotOwned || !input.registeredBotIds) return false;
+    if (th.threadId === input.activeLiveThreadId) return false;
+    return resolveCanonicalBotId(th.botId, input.registeredBotIds) !== null;
+  };
+  const visibleThreads = filteredThreads.filter(th => !isHiddenBotWorker(th));
+  const visibleInboxThreads = inboxThreads.filter(th => !isHiddenBotWorker(th));
+
   // Attach BOT_INBOX_SESSION_ID (or synthesize an orchestration session node if threads exist
   // without an explicit inbox session record) under the owning project!
-  const orphanThreads = filteredThreads.filter(
+  const orphanThreads = visibleThreads.filter(
     th =>
       th.sessionId !== BOT_INBOX_SESSION_ID &&
       th.sourceSessionId !== BOT_INBOX_SESSION_ID &&
@@ -444,7 +458,7 @@ export function buildSidebarProjectTree(
         s => s.id === th.sessionId || s.id === th.sourceSessionId,
       ),
   );
-  const pooledInboxThreads = [...inboxThreads, ...orphanThreads];
+  const pooledInboxThreads = [...visibleInboxThreads, ...orphanThreads];
 
   if (pooledInboxThreads.length > 0) {
     // Resolve best owning project bucket from the threads' repoId or repoLabel.
@@ -493,7 +507,7 @@ export function buildSidebarProjectTree(
   for (const bucket of projectBuckets.values()) {
     for (const s of bucket.sessions) allKnownSessionIds.add(s.id);
   }
-  for (const th of filteredThreads) {
+  for (const th of visibleThreads) {
     const ownerSessionId = allKnownSessionIds.has(th.sessionId)
       ? th.sessionId
       : allKnownSessionIds.has(th.sourceSessionId)

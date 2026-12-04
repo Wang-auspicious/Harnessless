@@ -62,13 +62,13 @@ Last updated: 2026-12-04.
 
 ### Milestone 2A: Bots, BotGroup & Sidebar hygiene
 
-- [ ] 编写并审阅 `docs/bots-and-bot-group-design.md` 与 `-review.md`。
-- [ ] 侧边栏彻底分离 `Bots` 与 `Projects`；Bot 折叠为单行汇总，展开列表设显示上限并支持隐藏休眠线程。
-- [ ] 落地真实 `BotGroup` 多 Bot 同室 `@mention` 对话与 `BotItems` 静默状态流。
-- [ ] 删除 `swarm-runtime.ts` 注入的残缺「，小队正在独立工作区内推进。」占位气泡。
+- [x] 编写并审阅 `docs/bots-and-bot-group-design.md` 与 `-review.md`。
+- [x] 侧边栏彻底分离 `Bots` 与 `Projects`；Bot 折叠为单行汇总，展开列表设显示上限并支持隐藏休眠线程。
+- [x] 落地真实 `BotGroup` 多 Bot 同室 `@mention` 对话与 `BotItems` 静默状态流。
+- [x] 删除 `swarm-runtime.ts` 注入的残缺「，小队正在独立工作区内推进。」占位气泡。
 
-### Milestone 2B: Stage 1 Requirement-to-Spec & Living Task document
+### Milestone 2B: Requirement-to-Spec workflow
 
-- [ ] 编写并审阅 `docs/stage1-spec-workflow-design.md` 与 `-review.md`。
-- [ ] 打通 M1 并行代码库摸底 → M2 `BotGroup` 零历史跨模型批判评审 → M3 目标项目 `docs/changes/<id>/` 规格包冻结。
-- [ ] 将 `Tasks` 视图重构为「同组子任务合并在一份按时间顺序推进的连续活文档」展示，时间戳精确到分钟。
+- [ ] 编写并审阅 `docs/requirement-to-spec-workflow-design.md` 与 `-review.md`。
+- [ ] 打通并行代码库摸底 → `BotGroup` 零历史跨模型批判评审 → 目标项目 `docs/changes/<id>/` 规格包冻结。
+- [x] 将 `Tasks` 视图重构为「同组子任务合并在一份按时间顺序推进的连续活文档」展示，时间戳精确到分钟。

@@ -177,6 +177,7 @@ export function BotWorkspaceCenterView({
   onOpenModelSettings,
   liveThreads = [],
   onOpenThread,
+  initialBotId = null,
 }: {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
@@ -185,13 +186,21 @@ export function BotWorkspaceCenterView({
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly onOpenThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenModelSettings?: () => void;
+  readonly initialBotId?: string | null;
 }): ReactElement {
   const [state, setState] = useState<BotStateResponse | null>(null);
   const [templatesResp, setTemplatesResp] =
     useState<BotTemplatesResponse | null>(null);
   const [clis, setClis] = useState<readonly DiscoveredLocalCli[]>([]);
-  const [selectedBotId, setSelectedBotId] =
-    useState<string>('chief-supervisor');
+  const [selectedBotId, setSelectedBotId] = useState<string>(
+    initialBotId || 'chief-supervisor',
+  );
+  useEffect(() => {
+    if (initialBotId) {
+      setSelectedBotId(initialBotId);
+      setCenterMode('settings');
+    }
+  }, [initialBotId]);
   const history = useMemo(
     () =>
       liveThreads

@@ -564,3 +564,153 @@ body[data-ds-dark-theme] .eno-icon.is-ai-muted {
 .eno-sheet-member { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0; text-align: left; color: inherit; background: transparent; border: 0; border-bottom: 1px solid color-mix(in srgb,currentColor 12%,transparent); cursor: pointer; }
 .eno-sheet-member span { flex: 1; }
 .eno-sheet-member time { font-size: .8rem; white-space: nowrap; }
+
+/* Continuous chronological living task group document */
+.eno-chrono-stream {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--eno-line);
+}
+
+.eno-chrono-entry {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 16px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--eno-line);
+}
+
+.eno-chrono-entry:last-child {
+  border-bottom: 0;
+}
+
+.eno-chrono-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.eno-chrono-time {
+  font-size: 11.5px;
+  color: var(--eno-ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.eno-chrono-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--eno-ink-3);
+  opacity: 0.5;
+}
+
+.eno-chrono-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.eno-chrono-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.eno-chrono-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--eno-ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+}
+
+.eno-chrono-idx {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--eno-ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.eno-chrono-owner {
+  font-size: 12px;
+  color: var(--eno-ink-2);
+}
+
+.eno-chrono-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eno-chrono-prose {
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--eno-ink);
+}
+
+.eno-chrono-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--eno-ink-3);
+}
+
+.eno-chrono-checklist {
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--eno-ink-2);
+}
+
+.eno-chrono-checklist li {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.eno-chrono-checklist li.is-done {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+.eno-chrono-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--eno-hover);
+  font-size: 12.5px;
+}
+
+.eno-chrono-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--eno-ink-2);
+}
+
+.eno-chrono-note strong {
+  color: var(--eno-ink);
+  font-weight: 600;
+}
+
+.eno-chrono-note time {
+  font-size: 11px;
+  color: var(--eno-ink-3);
+  font-variant-numeric: tabular-nums;
+}
