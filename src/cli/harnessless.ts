@@ -11,6 +11,10 @@ import {initProjectBaselineDocs} from '../main/spec-workflow/project-docs-worksp
 import {ReqLeadOrchestrator} from '../main/spec-workflow/req-lead-orchestrator.ts';
 import {SpecWorkflowStore} from '../main/spec-workflow/spec-workflow-store.ts';
 import {
+  formatDoctorReport,
+  runEnvironmentDoctor,
+} from './environment-doctor.ts';
+import {
   ORCHESTRATION_CLI_VERSION,
   OrchestrationStore,
   buildOrchestrationSkillGuide,
@@ -161,6 +165,24 @@ export async function runForgeOrchCli(
   if (!cmd || cmd === 'help' || boolFlag(flags, 'help')) {
     process.stdout.write(`${buildOrchestrationSkillGuide('harnessless')}\n`);
     return 0;
+  }
+
+  if (cmd === 'doctor') {
+    const dbPath = strFlag(flags, 'db') ?? process.env['HARNESSLESS_ORCH_DB'];
+    const apiUrl =
+      strFlag(flags, 'api-url') ?? process.env['HARNESSLESS_API_URL'] ?? '';
+    const apiToken =
+      strFlag(flags, 'token') ?? process.env['HARNESSLESS_API_TOKEN'] ?? '';
+    const report = await runEnvironmentDoctor({
+      workspacePath: strFlag(flags, 'workspace') ?? process.cwd(),
+      dbPath: dbPath || undefined,
+      apiUrl: apiUrl || undefined,
+      apiToken: apiToken || undefined,
+      pruneStaleGitLock: boolFlag(flags, 'prune-stale-git-lock'),
+      skipCliProbe: boolFlag(flags, 'skip-cli-probe'),
+    });
+    printOutput(asJson ? report : formatDoctorReport(report), asJson);
+    return report.ok ? 0 : 1;
   }
 
   if (cmd === 'skills' && sub === 'get') {
