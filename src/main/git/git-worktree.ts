@@ -27,6 +27,12 @@ import type {
   WorktreeHandle,
 } from '../verification/sandbox/contracts.ts';
 import {WorktreeLockManager} from './worktree-lock.ts';
+import {
+  classifyGitArgs,
+  isTransientGitLockError,
+  pruneStaleIndexLock,
+  trackGitWorktreeMutation,
+} from './worktree-mutation-tracker.ts';
 
 const WIN_RESERVED_DEVICE =
   /^(CON|CONIN\$|CONOUT\$|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
@@ -253,18 +259,44 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     this.locks = locks;
   }
 
-  private runGit(
+  private async runGit(
     cwd: string,
     args: readonly string[],
     timeoutMs?: number,
   ): Promise<ProcessRunResult> {
-    return this.runner.run({
-      executable: 'git',
-      args,
-      cwd,
-      extraEnv: {LC_ALL: 'C'},
-      timeoutMs,
-    });
+    const kind = classifyGitArgs(args);
+    const effectiveArgs =
+      kind === 'mutating' ? ['-c', 'gc.auto=0', ...args] : args;
+    const maxAttempts = kind === 'mutating' ? 3 : 2;
+    let lastResult!: ProcessRunResult;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const releaseMutation = trackGitWorktreeMutation(cwd, effectiveArgs);
+      try {
+        lastResult = await this.runner.run({
+          executable: 'git',
+          args: effectiveArgs,
+          cwd,
+          extraEnv: {LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0'},
+          timeoutMs,
+        });
+      } finally {
+        releaseMutation();
+      }
+
+      if (lastResult.exitCode === 0) return lastResult;
+      const combined = `${lastResult.stderr}\n${lastResult.stdout}`;
+      if (!isTransientGitLockError(combined) || attempt >= maxAttempts) {
+        return lastResult;
+      }
+
+      if (attempt === maxAttempts - 1) {
+        pruneStaleIndexLock(cwd);
+      }
+      await new Promise(resolveDelay => setTimeout(resolveDelay, 80 * attempt));
+    }
+
+    return lastResult;
   }
 
   resolveInside(
