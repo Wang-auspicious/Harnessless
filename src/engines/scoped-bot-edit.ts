@@ -80,7 +80,7 @@ const hashContent = (content: string) =>
 
 type EditValidation = {edits: Map<string, string>} | {reason: string};
 
-function parseFileEdits(
+export function parseFileEdits(
   text: string,
   sources: Map<string, string | null>,
 ): EditValidation {
@@ -111,6 +111,9 @@ function parseFileEdits(
       if (source === null || source === undefined)
         return {reason: '新增文件缺少完整内容'};
       next = source;
+      const crlf = source.includes('\r\n');
+      const mixed = crlf && /(^|[^\r])\n/.test(source);
+      const newline = crlf ? '\r\n' : '\n';
       for (const change of replacements) {
         if (
           !change ||
@@ -119,13 +122,16 @@ function parseFileEdits(
           typeof change.after !== 'string'
         )
           return {reason: '缺少替换所需的原文和新文'};
-        const first = next.indexOf(change.before);
-        if (first < 0 || next.indexOf(change.before, first + 1) >= 0)
+        const before = mixed
+          ? change.before
+          : change.before.replace(/\r?\n/g, newline);
+        const after = mixed
+          ? change.after
+          : change.after.replace(/\r?\n/g, newline);
+        const first = next.indexOf(before);
+        if (first < 0 || next.indexOf(before, first + 1) >= 0)
           return {reason: '原文未能唯一匹配当前文件'};
-        next =
-          next.slice(0, first) +
-          change.after +
-          next.slice(first + change.before.length);
+        next = next.slice(0, first) + after + next.slice(first + before.length);
       }
     } else {
       return {reason: '文件缺少唯一的修改方式'};
@@ -138,8 +144,12 @@ function parseFileEdits(
 }
 
 export async function executeScopedBotEdit(input: {
-  readonly onWebFetch?: Parameters<ModelGatewayEngine['invokeAgentModel']>[0]['onWebFetch'];
-  readonly onShellCalls?: Parameters<ModelGatewayEngine['invokeAgentModel']>[0]['onShellCalls'];
+  readonly onWebFetch?: Parameters<
+    ModelGatewayEngine['invokeAgentModel']
+  >[0]['onWebFetch'];
+  readonly onShellCalls?: Parameters<
+    ModelGatewayEngine['invokeAgentModel']
+  >[0]['onShellCalls'];
   readonly onPlan?: Parameters<
     ModelGatewayEngine['invokeAgentModel']
   >[0]['onPlan'];
