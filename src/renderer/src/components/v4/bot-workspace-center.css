@@ -1753,6 +1753,7 @@
   --bset-border: #e5e5e5;
   --bset-primary: #171717;
   --bset-primary-fg: #fafafa;
+  --bset-ink: var(--bset-fg);
   background: var(--bset-bg);
   color: var(--bset-fg);
 }
@@ -1765,6 +1766,7 @@
   --bset-soft: rgba(255, 255, 255, 0.045);
   --bset-hover: #262626;
   --bset-fg: #f0f0f0;
+  --bset-ink: #f0f0f0;
   --bset-muted: #a3a3a3;
   --bset-border: rgba(255, 255, 255, 0.09);
   --bset-primary: #e5e5e5;

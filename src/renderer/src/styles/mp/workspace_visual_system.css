@@ -935,7 +935,9 @@ body.studio textarea:not(.mp-composer-input):not(.mpw-input) {
 body.studio
   input:not([type='checkbox']):not([type='radio']):not(.mp-composer-input):not(
     .mpw-input
-  ):not(.wb-search input):not(.mp-branch-menu-search input):not(.wf-filter input) {
+  ):not(.wb-search input):not(.mp-branch-menu-search input):not(.wf-filter input):not(
+    .mpw-settings-search input
+  ):not(.mp-directory-search input) {
   min-height: 32px;
   border: 1px solid var(--ws-border-strong);
   border-radius: var(--ws-radius-sm);
@@ -960,7 +962,9 @@ body.studio .mp-branch-menu-search {
 }
 
 body.studio .wb-search input,
-body.studio .mp-branch-menu-search input {
+body.studio .mp-branch-menu-search input,
+body.studio .mpw-settings-search input,
+body.studio .mp-directory-search input {
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;

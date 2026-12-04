@@ -255,7 +255,7 @@ export function EngineeringWorkflowsView({
         className="suite-body"
         style={{display: 'flex', flexDirection: 'column', gap: 18}}
       >
-        <div className="suite-card" style={{overflow: 'hidden'}}>
+        <div className="suite-card" style={{overflowX: 'auto', flexShrink: 0}}>
           <table className="suite-table" data-testid="loops-suite-table">
             <thead>
               <tr>
@@ -311,9 +311,16 @@ export function EngineeringWorkflowsView({
                   <td>
                     <code
                       className="suite-pill"
+                      title={wf.triggerExpr}
                       style={{
                         fontFamily: 'var(--mp-font-mono)',
                         fontSize: 10.8,
+                        maxWidth: 168,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        display: 'inline-block',
+                        verticalAlign: 'middle',
                       }}
                     >
                       {wf.triggerExpr}
@@ -357,7 +364,14 @@ export function EngineeringWorkflowsView({
                       : 'Never'}
                   </td>
                   <td>
-                    <div style={{display: 'flex', gap: 6}}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 6,
+                        whiteSpace: 'nowrap',
+                        alignItems: 'center',
+                      }}
+                    >
                       <button
                         type="button"
                         className="cds-btn is-sm is-primary"
@@ -384,7 +398,7 @@ export function EngineeringWorkflowsView({
           </table>
         </div>
 
-        <div className="suite-card" style={{padding: 16}}>
+        <div className="suite-card" style={{padding: 16, flexShrink: 0}}>
           <div style={{fontSize: 13, fontWeight: 600, marginBottom: 10}}>
             {t(
               language,
