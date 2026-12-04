@@ -40,6 +40,7 @@ export function initChiefThreadSchema(db: DatabaseSync) {
     ['created_at', "TEXT NOT NULL DEFAULT ''"],
     ['provider_session_id', 'TEXT'],
     ['transcript_path', 'TEXT'],
+    ['archived_transcript_path', 'TEXT'],
     ['synced_turn_cursor', 'INTEGER NOT NULL DEFAULT 0'],
     ['context_window_tokens', 'INTEGER'],
     ['dispatch_id', 'TEXT'],
