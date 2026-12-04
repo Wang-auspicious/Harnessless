@@ -37,10 +37,20 @@ import {
   benchmarkModelLocked,
   readBenchmarkModelEvidence,
 } from '../providers/benchmark-model-lock.ts';
-import {acquireRuntimeOwnership, runtimeNamespace} from './runtime-ownership.ts';
+import {
+  acquireRuntimeOwnership,
+  runtimeNamespace,
+} from './runtime-ownership.ts';
+import {
+  EventLoopWatchdog,
+  setActiveEventLoopWatchdog,
+} from './event-loop-watchdog.ts';
 import {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {HamaEngine} from '../spec-workflow/requirements/hama-engine.ts';
-import {GitWorktreeManager, SandboxProcessRunner} from '../verification/sandbox/index.ts';
+import {
+  GitWorktreeManager,
+  SandboxProcessRunner,
+} from '../verification/sandbox/index.ts';
 import type {ForgeSseEvent} from '../../shared/api.ts';
 import {waitForCleanup} from '../../shared/cleanup-deadline.ts';
 import type {
@@ -136,6 +146,7 @@ export class ForgeRuntime {
   readonly httpServer: ForgeHttpServer;
 
   private readonly daemonTimers: NodeJS.Timeout[] = [];
+  readonly eventLoopWatchdog = new EventLoopWatchdog();
   private readonly activeDaemonPromises = new Set<Promise<unknown>>();
   private readonly seedDemoOnEmpty: boolean;
   private ownership: DatabaseSync | null = null;
@@ -149,7 +160,9 @@ export class ForgeRuntime {
     this.worktreesRoot = join(this.dataDir, 'worktrees');
     mkdirSync(this.worktreesRoot, {recursive: true});
 
-    this.store = new ForgeStore(join(this.dataDir, runtimeNamespace(this.dataDir)+'.sqlite'));
+    this.store = new ForgeStore(
+      join(this.dataDir, runtimeNamespace(this.dataDir) + '.sqlite'),
+    );
     this.vault = new HostSecretVault(join(this.dataDir, 'secrets.vault.json'));
     this.runner = new SandboxProcessRunner();
     this.worktrees = new GitWorktreeManager(this.runner);
@@ -335,12 +348,25 @@ export class ForgeRuntime {
       hindsight: this.hindsight,
       hama: this.hama,
     });
-    const designs = new DesignService(this.store, join(this.dataDir, 'design-inputs'));
+    const designs = new DesignService(
+      this.store,
+      join(this.dataDir, 'design-inputs'),
+    );
     const designReviews = new DesignReviewService(this.store.db, designs);
-    const designGenerator = new DesignGenerator(designs, this.store, this.adapters,
-      id => this.vault.resolveProviderForModel(this.store, id), join(this.dataDir, 'design-generations'));
+    const designGenerator = new DesignGenerator(
+      designs,
+      this.store,
+      this.adapters,
+      id => this.vault.resolveProviderForModel(this.store, id),
+      join(this.dataDir, 'design-generations'),
+    );
     this.httpServer = new ForgeHttpServer({
-      softwareDesign: {designs, designReviews, designGenerator, designHandoffs: new DesignHandoffService(this.store, designs)},
+      softwareDesign: {
+        designs,
+        designReviews,
+        designGenerator,
+        designHandoffs: new DesignHandoffService(this.store, designs),
+      },
       store: this.store,
       vault: this.vault,
       worktrees: this.worktrees,
@@ -458,6 +484,8 @@ export class ForgeRuntime {
     dreamTimer.unref();
 
     this.daemonTimers.push(watchdogTimer, dreamTimer);
+    this.eventLoopWatchdog.start();
+    setActiveEventLoopWatchdog(this.eventLoopWatchdog);
   }
 
   async stop(): Promise<void> {
@@ -495,6 +523,8 @@ export class ForgeRuntime {
       clearInterval(timer);
     }
     this.daemonTimers.length = 0;
+    this.eventLoopWatchdog.stop();
+    setActiveEventLoopWatchdog(null);
 
     if (!this.rootAbortController.signal.aborted) {
       this.rootAbortController.abort('shutdown');
