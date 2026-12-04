@@ -8,6 +8,7 @@ import {createChiefTools, type ChiefTools} from './chief-tools.ts';
 import {HeartbeatWatchdog} from '../daemon/heartbeat-watchdog.ts';
 import {BotGroupRuntime} from './bot-group-runtime.ts';
 import {BotWorkspaceStore} from './bot-workspace.ts';
+import {SpecWorkflowService} from '../spec-workflow/spec-workflow-service.ts';
 import {inferTaskPaths} from '../orchestration/task-context.ts';
 /**
  * SDLC-Studio v4 Master Agent Orchestration Engine:
@@ -496,6 +497,7 @@ export class MasterAgentEngine {
   readonly superagent: SuperAgentHub;
   readonly botWorkspaces: BotWorkspaceStore;
   readonly botGroups: BotGroupRuntime;
+  readonly specWorkflows: SpecWorkflowService;
   readonly orchestration: OrchestrationStore;
   readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
@@ -640,6 +642,12 @@ export class MasterAgentEngine {
       db: this.store.db,
       botWorkspaces: this.botWorkspaces,
       gateway: this.gateway,
+      publish: event => this.publish(event as V4SseEvent),
+    });
+    this.specWorkflows = new SpecWorkflowService({
+      db: this.store.db,
+      botWorkspaces: this.botWorkspaces,
+      botGroups: this.botGroups,
       publish: event => this.publish(event as V4SseEvent),
     });
     this.collab = new RequirementsCollabEngine({

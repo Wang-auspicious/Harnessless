@@ -1,9 +1,11 @@
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as delay} from 'node:timers/promises';
 import {BotGroupStore} from '../main/bots/bot-group-store.ts';
+import {runParallelCodebaseGrounding} from '../main/spec-workflow/codebase-grounding.ts';
 import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
 import {initProjectBaselineDocs} from '../main/spec-workflow/project-docs-workspace.ts';
 import {ReqLeadOrchestrator} from '../main/spec-workflow/req-lead-orchestrator.ts';
+import {SpecWorkflowStore} from '../main/spec-workflow/spec-workflow-store.ts';
 import {
   ORCHESTRATION_CLI_VERSION,
   OrchestrationStore,
@@ -82,6 +84,21 @@ function parseList(raw: string | undefined): string[] {
     .split(',')
     .map(s => s.trim())
     .filter(Boolean);
+}
+
+function parseKeyValueMap(
+  raw: string | undefined,
+): Record<string, string> | undefined {
+  if (!raw?.trim()) return undefined;
+  const out: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key && val) out[key] = val;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function printOutput(data: unknown, asJson: boolean): void {
@@ -312,21 +329,111 @@ async function dispatchOverHttp(
       },
     );
   }
+  if (cmd === 'req' && sub === 'ground') {
+    return callApi(apiUrl, token, 'POST', '/api/v4/orchestration/req/ground', {
+      workspacePath: strFlag(flags, 'workspace') ?? process.cwd(),
+    });
+  }
+  if (cmd === 'req' && sub === 'list') {
+    const ws = strFlag(flags, 'workspace');
+    const qs = ws ? `?workspacePath=${encodeURIComponent(ws)}` : '';
+    return callApi(
+      apiUrl,
+      token,
+      'GET',
+      `/api/v4/orchestration/req/workflows${qs}`,
+    );
+  }
+  if (cmd === 'req' && sub === 'show') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'GET',
+      `/api/v4/orchestration/req/workflows/${encodeURIComponent(id)}`,
+    );
+  }
+  if (cmd === 'req' && sub === 'readiness') {
+    const ws = strFlag(flags, 'workspace') ?? process.cwd();
+    const changeId = strFlag(flags, 'change-id') ?? positionals[2] ?? '';
+    if (!changeId) throw new Error('--change-id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'GET',
+      `/api/v4/orchestration/req/readiness?workspacePath=${encodeURIComponent(ws)}&changeId=${encodeURIComponent(changeId)}`,
+    );
+  }
   if (cmd === 'req' && sub === 'start') {
     return callApi(
       apiUrl,
       token,
       'POST',
-      '/api/v4/orchestration/req/meetings',
+      '/api/v4/orchestration/req/workflows',
       {
         workspacePath: strFlag(flags, 'workspace') ?? process.cwd(),
         changeId: strFlag(flags, 'change-id'),
         rawRequest:
           strFlag(flags, 'request') ??
-          positionals.slice(2).join(' ') ??
-          'Incremental feature request',
+          (positionals.slice(2).join(' ') || 'Incremental feature request'),
         modules: parseList(strFlag(flags, 'modules')),
+        nonGoals: parseList(strFlag(flags, 'non-goals')),
         runtimeEnvSetup: strFlag(flags, 'env'),
+      },
+    );
+  }
+  if (cmd === 'req' && sub === 'review') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/orchestration/req/workflows/${encodeURIComponent(id)}/review`,
+      {
+        botIds: parseList(strFlag(flags, 'bots')),
+        extraGuidance: strFlag(flags, 'guidance'),
+      },
+    );
+  }
+  if (cmd === 'req' && sub === 'decide') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/orchestration/req/workflows/${encodeURIComponent(id)}/decide`,
+      {
+        answers: parseKeyValueMap(strFlag(flags, 'answer')),
+        resolveFindings: parseKeyValueMap(strFlag(flags, 'resolve')),
+        confirmSpec: boolFlag(flags, 'confirm') ? true : undefined,
+        runtimeEnvSetup: strFlag(flags, 'env'),
+      },
+    );
+  }
+  if (cmd === 'req' && sub === 'freeze') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/orchestration/req/workflows/${encodeURIComponent(id)}/freeze`,
+      {},
+    );
+  }
+  if (cmd === 'req' && sub === 'handoff') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/orchestration/req/workflows/${encodeURIComponent(id)}/handoff`,
+      {
+        sessionId: strFlag(flags, 'session'),
       },
     );
   }
@@ -545,7 +652,8 @@ async function dispatchDirect(
     const group = new BotGroupStore(orch.db).createGroup({
       name: strFlag(flags, 'name') ?? '',
       memberBotIds: parseList(strFlag(flags, 'members')),
-      replyMode: strFlag(flags, 'reply-mode') === 'all' ? 'all' : 'mentions_only',
+      replyMode:
+        strFlag(flags, 'reply-mode') === 'all' ? 'all' : 'mentions_only',
       projectPath: strFlag(flags, 'project') ?? '',
     });
     return {group};
@@ -556,7 +664,9 @@ async function dispatchDirect(
     return new BotGroupStore(orch.db).stopGroup(groupId);
   }
   if (cmd === 'bot-group' && sub === 'send') {
-    throw new Error('bot-group send requires --api-url (or HARNESSLESS_API_URL) so live member turns can run.');
+    throw new Error(
+      'bot-group send requires --api-url (or HARNESSLESS_API_URL) so live member turns can run.',
+    );
   }
   if (cmd === 'run' && sub === 'create') {
     const objective = strFlag(flags, 'objective');
@@ -628,6 +738,22 @@ async function dispatchDirect(
     if (!changeDir) throw new Error('--change-dir is required');
     return {report: runConsistencyGate(changeDir)};
   }
+  if (cmd === 'req' && sub === 'ground') {
+    const ws = strFlag(flags, 'workspace') ?? process.cwd();
+    return {grounding: await runParallelCodebaseGrounding(ws)};
+  }
+  if (cmd === 'req' && sub === 'list') {
+    const wfStore = new SpecWorkflowStore(orch.db);
+    return {workflows: wfStore.list(strFlag(flags, 'workspace'))};
+  }
+  if (cmd === 'req' && sub === 'show') {
+    const id = positionals[2] ?? strFlag(flags, 'id');
+    if (!id) throw new Error('workflow id is required');
+    const wfStore = new SpecWorkflowStore(orch.db);
+    const workflow = wfStore.get(id);
+    if (!workflow) throw new Error(`RequirementSpecWorkflow not found: ${id}`);
+    return {workflow};
+  }
   if (cmd === 'req' && sub === 'start') {
     const lead = new ReqLeadOrchestrator();
     const meeting = lead.startMeeting({
@@ -635,12 +761,23 @@ async function dispatchDirect(
       changeId: strFlag(flags, 'change-id'),
       rawRequest:
         strFlag(flags, 'request') ??
-        positionals.slice(2).join(' ') ??
-        'Incremental feature request',
+        (positionals.slice(2).join(' ') || 'Incremental feature request'),
       modules: parseList(strFlag(flags, 'modules')),
       runtimeEnvSetup: strFlag(flags, 'env'),
     });
     return {meeting};
+  }
+  if (
+    cmd === 'req' &&
+    (sub === 'review' ||
+      sub === 'decide' ||
+      sub === 'freeze' ||
+      sub === 'handoff' ||
+      sub === 'readiness')
+  ) {
+    throw new Error(
+      `req ${sub} requires live daemon API (set HARNESSLESS_API_URL and HARNESSLESS_SESSION_TOKEN)`,
+    );
   }
   if (cmd === 'task' && sub === 'list') {
     const runId = strFlag(flags, 'run');

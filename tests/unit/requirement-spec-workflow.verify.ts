@@ -1,0 +1,394 @@
+import assert from 'node:assert/strict';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import {rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
+import test from 'node:test';
+import {BotGroupRuntime} from '../../src/main/bots/bot-group-runtime.ts';
+import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
+import {parseDocFrontmatter} from '../../src/main/spec-workflow/doc-consistency-gate.ts';
+import {
+  SpecWorkflowService,
+  type TaskProjectionAdapter,
+} from '../../src/main/spec-workflow/spec-workflow-service.ts';
+import {validateChangeId} from '../../src/shared/spec-workflow.ts';
+import type {EngineeringTaskRecord} from '../../src/shared/workspace-suite-types.ts';
+
+function createMemoryTaskAdapter(): TaskProjectionAdapter {
+  const tasks: EngineeringTaskRecord[] = [];
+  let seq = 1;
+  return {
+    listTasks: () => tasks,
+    createTask(
+      input: Parameters<TaskProjectionAdapter['createTask']>[0],
+    ): EngineeringTaskRecord {
+      const now = new Date().toISOString();
+      const rec: EngineeringTaskRecord = {
+        id: `task-${seq++}`,
+        sessionId: input.sessionId ?? null,
+        title: input.title,
+        description: input.description ?? '',
+        status: input.status ?? 'open',
+        priority: input.priority ?? 'high',
+        assigneeName: input.assigneeName ?? 'core-builder',
+        assigneeVendor: input.assigneeVendor ?? 'codex',
+        linkedEntityType: input.linkedEntityType ?? null,
+        linkedEntityId: input.linkedEntityId ?? null,
+        linkedEntityLabel: input.linkedEntityLabel ?? '',
+        repoLabel: input.repoLabel ?? '',
+        dueLabel: input.dueLabel ?? '',
+        repoPath: null,
+        verifyCommand: null,
+        proposedPaths: [],
+        authorizedPaths: [],
+        dispatchStatus: 'idle',
+        dispatchOutput: '',
+        dispatchRun: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      tasks.push(rec);
+      return rec;
+    },
+  };
+}
+
+test('Parallel codebase grounding handles non-Git workspace safely and rejects path traversal changeIds', async () => {
+  const ws = mkdtempSync(join(tmpdir(), 'harnessless-ground-'));
+  try {
+    mkdirSync(join(ws, 'src'), {recursive: true});
+    mkdirSync(join(ws, 'tests'), {recursive: true});
+    writeFileSync(
+      join(ws, 'package.json'),
+      JSON.stringify({
+        name: 'sample-target-app',
+        scripts: {build: 'tsc', test: 'node --test'},
+        devDependencies: {typescript: '^5.8.0'},
+      }),
+      'utf8',
+    );
+    writeFileSync(join(ws, 'tests', 'smoke.test.ts'), 'export {};\n', 'utf8');
+
+    const report = await runParallelCodebaseGrounding(ws);
+    assert.equal(report.probes.testsAndVcs.isGitRepo, false);
+    assert.equal(report.probes.testsAndVcs.testFileCount, 1);
+    assert.equal(
+      report.probes.stackAndScripts.packageName,
+      'sample-target-app',
+    );
+    assert.ok(report.probes.stackAndScripts.ecosystem.includes('TypeScript'));
+    assert.ok(report.evidenceItems.length >= 5);
+    assert.ok(
+      report.risks.some(r => r.includes('CONSTRAINTS.md')),
+      'Should flag missing baseline docs',
+    );
+
+    assert.throws(() => validateChangeId('../escape'), /Invalid changeId/);
+    assert.throws(() => validateChangeId('a/b'), /Invalid changeId/);
+    assert.throws(() => validateChangeId('a\\b'), /Invalid changeId/);
+    assert.equal(
+      validateChangeId('chg-2026-12-04-safe'),
+      'chg-2026-12-04-safe',
+    );
+  } finally {
+    await rm(ws, {recursive: true, force: true});
+  }
+});
+
+test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze SHA-256 drift detection, and idempotent task handoff', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-specwf-'));
+  const targetWs = join(scratch, 'target-project');
+  const dataDir = join(scratch, 'data');
+  mkdirSync(join(targetWs, 'src'), {recursive: true});
+  mkdirSync(dataDir, {recursive: true});
+  writeFileSync(
+    join(targetWs, 'package.json'),
+    JSON.stringify({
+      name: 'disk-sentry-demo',
+      scripts: {test: 'node --test'},
+      dependencies: {react: '^19.0.0'},
+    }),
+    'utf8',
+  );
+
+  const db = new DatabaseSync(join(dataDir, 'specwf.sqlite'));
+  try {
+    const botWorkspaces = new BotWorkspaceStore(dataDir);
+    let invokeRound = 1;
+    const seenSessionIds = new Set<string>();
+
+    const botGroups = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub gateway should not be called');
+        },
+      },
+      invokeMember: async input => {
+        seenSessionIds.add(input.sessionId);
+        const modelLabel = input.bot.model || input.bot.primaryCli || 'test';
+        if (invokeRound === 1) {
+          if (input.bot.id === 'independent-critic') {
+            return {
+              text: '- [BLOCKING] [spec.md] Missing timeout boundary for `src/scanner.ts`; specify 30s cancellation limit.',
+              modelLabel,
+            };
+          }
+          if (input.bot.id === 'architect-lead') {
+            return {
+              text: '- [ADVISORY] [tasks.md] Keep file-index write transactional.',
+              modelLabel,
+            };
+          }
+          return {text: 'APPROVE', modelLabel};
+        }
+        return {
+          text: input.bot.id === 'qa-visual-verifier' ? 'NO_REPLY' : 'APPROVE',
+          modelLabel,
+        };
+      },
+    });
+
+    const service = new SpecWorkflowService({
+      db,
+      botWorkspaces,
+      botGroups,
+    });
+
+    // 1. Start workflow -> parallel grounding + 6-doc draft in target project workspace
+    const started = await service.startWorkflow({
+      workspacePath: targetWs,
+      changeId: 'chg-scan-timeout',
+      rawRequest: 'Add bounded scan timeout and SQLite progress checkpoint',
+      requirements: [
+        {
+          reqId: 'REQ-01',
+          title: 'Enforce 30s scan cancellation boundary',
+          deltaKind: 'ADDED',
+          detail: 'Abort scan worker cleanly when elapsed time exceeds 30s',
+          owner: 'core-builder',
+          verificationCheck:
+            'Run scan CLI with 1s test timeout fixture and assert clean abort exit code 0.',
+        },
+        {
+          reqId: 'REQ-02',
+          title: 'Persist checkpoint cursor in SQLite',
+          deltaKind: 'ADDED',
+          detail:
+            'Resume interrupted directory scan from last committed cursor',
+          owner: 'core-builder',
+          verificationCheck:
+            'Query sandbox SQLite checkpoints table after restart and assert cursor persisted.',
+        },
+      ],
+      humanDecisionsNeeded: [
+        {
+          topic: 'Default timeout',
+          question: 'Should default timeout be 30s or 60s?',
+        },
+      ],
+    });
+
+    assert.equal(started.status, 'awaiting_human');
+    assert.equal(
+      started.consistencyReport?.ok,
+      true,
+      JSON.stringify(started.consistencyReport?.issues ?? []),
+    );
+    for (const rel of [
+      'docs/changes/chg-scan-timeout/proposal.md',
+      'docs/changes/chg-scan-timeout/prd.md',
+      'docs/changes/chg-scan-timeout/spec.md',
+      'docs/changes/chg-scan-timeout/tasks.md',
+      'docs/changes/chg-scan-timeout/test.md',
+      'docs/changes/chg-scan-timeout/evidence.md',
+    ]) {
+      assert.equal(existsSync(join(targetWs, rel)), true, `Missing ${rel}`);
+    }
+
+    // Cannot freeze before human decision & BotGroup review
+    assert.throws(() => service.freezeWorkflow(started.id), /unresolved human/);
+
+    // 2. Round 1 zero-history BotGroup review raises a blocking finding
+    const afterRound1 = await service.runBotGroupReview(started.id);
+    assert.ok(afterRound1.reviewGroupId);
+    assert.equal(afterRound1.reviewRounds.length, 1);
+    assert.equal(afterRound1.reviewRounds[0]!.outcome, 'changes_requested');
+    assert.equal(afterRound1.reviewRounds[0]!.blockingCount, 1);
+    assert.equal(afterRound1.reviewRounds[0]!.advisoryCount, 1);
+    assert.ok(
+      [...seenSessionIds].every(sid => sid.startsWith('bot-group-member-')),
+      'All reviewer turns must run in isolated bot-group-member-* sessions',
+    );
+
+    const blocking = afterRound1.critiqueFindings.find(
+      f => f.severity === 'blocking',
+    );
+    assert.ok(blocking);
+
+    // Resolve human question only -> still blocked by unresolved blocking critique!
+    service.submitDecision(started.id, {
+      answers: {'OQ-H1': 'Use 30s default timeout with user override.'},
+      confirmSpec: true,
+    });
+    assert.throws(
+      () => service.freezeWorkflow(started.id),
+      /unresolved blocking critique/,
+    );
+
+    // 3. Resolve blocking critique & run Round 2 review -> ready_to_freeze
+    service.submitDecision(started.id, {
+      resolveFindings: {
+        [blocking.id]:
+          'Documented 30s cancellation limit in spec.md and test.md.',
+      },
+      confirmSpec: true,
+    });
+    invokeRound = 2;
+    const afterRound2 = await service.runBotGroupReview(started.id);
+    assert.equal(afterRound2.status, 'ready_to_freeze');
+    assert.equal(afterRound2.reviewRounds.length, 2);
+    assert.equal(afterRound2.reviewRounds[1]!.outcome, 'approved');
+
+    // 4. Freeze -> all 6 docs become status=frozen with SHA-256 manifest
+    const frozen = service.freezeWorkflow(started.id);
+    assert.equal(frozen.status, 'frozen');
+    assert.equal(frozen.integrity?.ok, true);
+    assert.equal(frozen.freezeManifest?.files.length, 6);
+    const frozenSpec = readFileSync(
+      join(targetWs, 'docs/changes/chg-scan-timeout/spec.md'),
+      'utf8',
+    );
+    assert.equal(parseDocFrontmatter(frozenSpec).frontmatter?.status, 'frozen');
+
+    const readyBeforeTamper = service.checkDispatchReadiness(
+      targetWs,
+      'chg-scan-timeout',
+    );
+    assert.equal(readyBeforeTamper.ready, true);
+
+    // 5. Tamper frozen spec.md on disk -> drift immediately detected and blocks handoff!
+    writeFileSync(
+      join(targetWs, 'docs/changes/chg-scan-timeout/spec.md'),
+      `${frozenSpec}\n- Unreviewed ad-hoc scope creep\n`,
+      'utf8',
+    );
+    const readinessAfterTamper = service.checkDispatchReadiness(
+      targetWs,
+      'chg-scan-timeout',
+    );
+    assert.equal(readinessAfterTamper.ready, false);
+    assert.equal(readinessAfterTamper.integrity?.status, 'drifted');
+    assert.deepEqual(readinessAfterTamper.integrity?.modifiedFiles, [
+      'docs/changes/chg-scan-timeout/spec.md',
+    ]);
+
+    const taskAdapter = createMemoryTaskAdapter();
+    assert.throws(
+      () => service.handoffToTasks(started.id, taskAdapter),
+      /drifted/,
+    );
+
+    // 6. Re-freeze and verify strictly idempotent Living Tasks handoff
+    service.freezeWorkflow(started.id);
+    const firstHandoff = service.handoffToTasks(started.id, taskAdapter);
+    assert.equal(firstHandoff.createdCount, 2);
+    assert.equal(firstHandoff.reusedCount, 0);
+    assert.equal(firstHandoff.workflow.status, 'handed_off');
+    assert.equal(taskAdapter.listTasks().length, 2);
+    assert.equal(taskAdapter.listTasks()[0]!.linkedEntityType, 'change_spec');
+    assert.equal(
+      taskAdapter.listTasks()[0]!.linkedEntityId,
+      'chg-scan-timeout',
+    );
+
+    const secondHandoff = service.handoffToTasks(started.id, taskAdapter);
+    assert.equal(secondHandoff.createdCount, 0);
+    assert.equal(secondHandoff.reusedCount, 2);
+    assert.equal(taskAdapter.listTasks().length, 2);
+  } finally {
+    db.close();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('Live HTTP /api/v4/orchestration/req/* routes persist workflows across queries', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-specwf-http-'));
+  const dataDir = join(scratch, 'data');
+  const targetWs = join(scratch, 'repo');
+  mkdirSync(join(targetWs, 'src'), {recursive: true});
+  const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+  try {
+    await runtime.start();
+    const headers = {
+      Authorization: `Bearer ${runtime.httpServer.sessionToken}`,
+      'Content-Type': 'application/json',
+    };
+
+    const groundRes = await fetch(
+      `${runtime.httpServer.apiBaseUrl}/api/v4/orchestration/req/ground`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({workspacePath: targetWs}),
+      },
+    );
+    assert.equal(groundRes.status, 200);
+    const groundJson = (await groundRes.json()) as {
+      grounding: {projectName: string; evidenceItems: unknown[]};
+    };
+    assert.equal(groundJson.grounding.projectName, 'repo');
+    assert.ok(groundJson.grounding.evidenceItems.length >= 5);
+
+    const createRes = await fetch(
+      `${runtime.httpServer.apiBaseUrl}/api/v4/orchestration/req/workflows`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          workspacePath: targetWs,
+          changeId: 'chg-http-smoke',
+          rawRequest: 'Expose deterministic health summary endpoint',
+        }),
+      },
+    );
+    assert.equal(createRes.status, 200);
+    const {workflow} = (await createRes.json()) as {
+      workflow: {id: string; changeId: string};
+    };
+    assert.equal(workflow.changeId, 'chg-http-smoke');
+
+    const listRes = await fetch(
+      `${runtime.httpServer.apiBaseUrl}/api/v4/orchestration/req/workflows?workspacePath=${encodeURIComponent(targetWs)}`,
+      {headers},
+    );
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {workflows: Array<{id: string}>};
+    assert.equal(listJson.workflows.length, 1);
+    assert.equal(listJson.workflows[0]!.id, workflow.id);
+
+    const readinessRes = await fetch(
+      `${runtime.httpServer.apiBaseUrl}/api/v4/orchestration/req/readiness?workspacePath=${encodeURIComponent(targetWs)}&changeId=chg-http-smoke`,
+      {headers},
+    );
+    assert.equal(readinessRes.status, 200);
+    const readinessJson = (await readinessRes.json()) as {
+      readiness: {ready: boolean; reason: string};
+    };
+    assert.equal(readinessJson.readiness.ready, false);
+    assert.ok(readinessJson.readiness.reason.includes('not frozen'));
+  } finally {
+    await runtime.stop();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
