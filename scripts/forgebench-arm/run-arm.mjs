@@ -106,7 +106,7 @@ if (!v.run) {
     ).trim(),
   });
   process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = 'pi@' + MODEL;
-  const {ForgeRuntime} = await import('../../src/server/runtime.ts');
+  const {ForgeRuntime} = await import('../../src/main/daemon/runtime.ts');
   const {createChiefThreadHandlers} =
     await import('../../src/engines/chief-thread-tools.ts');
   const {readBenchmarkModelEvidence} =

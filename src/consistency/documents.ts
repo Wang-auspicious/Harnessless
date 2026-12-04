@@ -7,7 +7,7 @@ import type {
   HamaArtifactRecord,
   MissionRecord,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {publicTestEvidence} from '../testing/summary.ts';
 import type {TestExecutionEvidence} from '../shared/testing-types.ts';
 import type {QaPlanningRecord} from '../testing/qa-lead-agent.ts';

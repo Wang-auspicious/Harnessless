@@ -17,7 +17,7 @@ import {
   type ChiefToolName,
   type ChiefToolInput,
 } from './chief-tool-contract.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
@@ -31,7 +31,7 @@ import type {
 import {createWorkspaceTask} from './task-context.ts';
 import {listOpenFormalDecisions} from './formal-decisions.ts';
 import {isBotInboxConversation} from '../shared/bot-chat.ts';
-import {isDemoWorkspacePath} from '../store/workspace-path.ts';
+import {isDemoWorkspacePath} from '../main/persistence/workspace-path.ts';
 import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
 
 const description: Record<ChiefToolName, string> = {

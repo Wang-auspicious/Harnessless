@@ -4,7 +4,7 @@ import {dirname, join, relative} from 'node:path';
 import {sha256Text} from '../core/canonical-json.ts';
 import type {BotManifest} from '../shared/bot-workspace.ts';
 import type {BotCandidateReviewPage} from '../shared/swarm-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
@@ -27,7 +27,7 @@ import {
   vendorFromAttestedModel,
   type CandidateIdentity,
   type CandidateMeasurement,
-} from './runtime-watchdog.ts';
+} from '../main/daemon/runtime-watchdog.ts';
 
 const require = createRequire(import.meta.url);
 type Probe = 'browser' | 'concurrency' | 'mutation';

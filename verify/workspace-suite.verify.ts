@@ -9,9 +9,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {WorkspaceSuiteEngine} from '../src/engines/workspace-suite-engine.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {DashboardMetricsSnapshot} from '../src/shared/workspace-suite-types.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 
 test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps & Theme across SQLite reopen', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-suite-'));

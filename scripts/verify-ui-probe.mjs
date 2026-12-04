@@ -27,7 +27,7 @@ import {basename, extname, join, normalize, resolve} from 'node:path';
 import process from 'node:process';
 import {clearTimeout, setTimeout} from 'node:timers';
 import {URL} from 'node:url';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 // Keep automated headless UI geometry probe deterministic and bounded in latency;
 // live official CLI execution is verified separately in verify/live-requirements-e2e.mjs.

@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import {isBotInboxConversation} from '../shared/bot-chat.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {ChannelHistoryMarker, PostAttachment} from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
-import {parseJson} from '../store/repo-helpers.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
+import {parseJson} from '../main/persistence/repo-helpers.ts';
 
 interface HistoryAction {
   sessionId: string;

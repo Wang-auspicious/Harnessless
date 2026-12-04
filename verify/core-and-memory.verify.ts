@@ -31,7 +31,7 @@ import {
 import {HindsightEngine} from '../src/memory/hindsight-engine.ts';
 import {parseFailClosedAuditJson} from '../src/shared/validation.ts';
 import type {SpecIRContract} from '../src/shared/v4-types.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 
 describe('Core Twin-Graph, DDD & Cognitive Memory Invariants', () => {
   it('compiles collapsible Twin-Graph, isolates RewindSet, and blocks GhostNode cycles', () => {

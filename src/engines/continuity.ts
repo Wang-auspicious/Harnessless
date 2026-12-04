@@ -31,7 +31,7 @@ import type {
   IMcpStationServer,
   McpHindsightBridge,
   McpSubmissionPayload,
-} from '../adapters/contracts.ts';
+} from '../main/daemon/adapters/contracts.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import type {
   IGitWorktreeManager,
@@ -57,7 +57,7 @@ import type {
   ResumeHandoverResult,
   TakeoverStatusSnapshot,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {CompletionCertifier} from './certifier.ts';
 import type {InfraStewardEngine} from './infra-steward.ts';
 import {

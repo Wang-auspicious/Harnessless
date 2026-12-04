@@ -10,7 +10,7 @@ import {
   type Schema,
 } from '../core/schema-dsl.ts';
 import {selectHealthyAdapterForRole} from '../core/telemetry.ts';
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import {resolvePresetPolicy} from '../shared/control-schema.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
@@ -32,7 +32,7 @@ import type {
   RequirementItem,
   TraceLink,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {
   EVAL_DIMENSIONS,
   ROLES_DEFAULT,

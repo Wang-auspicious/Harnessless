@@ -2,7 +2,7 @@ import process from 'node:process';
 import {execFileSync} from 'node:child_process';
 import {mkdir, mkdtemp, readFile, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BENCHMARK_MODEL_LOCK_VALUE} from '../src/engines/benchmark-model-lock.ts';
 import {prepareDelivery} from './delivery-meetings.mjs';
 const names = process.argv.slice(2);

@@ -1,7 +1,7 @@
 import {sha256Canonical, sha256Text} from '../core/canonical-json.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {HamaArtifactRecord, MissionRecord} from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {CONSISTENCY_POLICY, type ConsistencyReport} from './contracts.ts';
 
 export const PLANNING_DOCUMENTS = [

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {describeWorkspaceProjects} from '../src/engines/workspace-project-summary.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 test('formal open decisions appear in the workspace without duplicating notifications', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'forge-formal-decisions-'));

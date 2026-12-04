@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {
   workspaceEntries,
   searchWorkspaceFiles,
-} from '../src/server/workspace-browser.ts';
+} from '../src/main/daemon/workspace-browser.ts';
 
 test('tree changes and workspace text matches come from the selected repository version', async () => {
   const root = await mkdtemp(join(tmpdir(), 'workspace-file-nav-'));

@@ -30,7 +30,7 @@ import type {
   ObservationHistoryEntry,
   ReconcileObservationInput,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {
   LOCAL_EMBEDDING_DIMS,
   LOCAL_EMBEDDING_SPACE,

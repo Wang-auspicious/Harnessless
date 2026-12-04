@@ -8,7 +8,7 @@ import type {
   SpecIRContract,
   TaskDecompositionPlan,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {validateBaseline} from './baseline.ts';
 import {revisionHash, type DesignRevision} from './reviews.ts';
 import type {DesignService} from './service.ts';

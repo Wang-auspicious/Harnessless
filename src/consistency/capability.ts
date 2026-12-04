@@ -1,4 +1,4 @@
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {analyzeBaselineImpact} from '../core/impact-analyzer.ts';
 import type {ChangeBlueprint} from '../core/spec-compiler.ts';
@@ -16,7 +16,7 @@ import type {
   MissionRecord,
   ValidationReport,
 } from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {
   artifactRef,
   documentKind,

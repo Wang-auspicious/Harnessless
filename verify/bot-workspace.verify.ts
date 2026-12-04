@@ -110,7 +110,7 @@ it('persists the built-in role templates and custom workspaces, checks stale edi
     rmSync(data, {recursive: true, force: true});
   }
 });
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 it('serves the same edited bot after a complete HTTP runtime shutdown and restart', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'forge-bot-reboot-'));

@@ -15,7 +15,7 @@ import {
   buildTaskDrilldownFlow,
   parseTasksMarkdown,
 } from '../src/engines/spec-task-graph.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 test('ReqLeadOrchestrator runs AutoGen-style Selector meeting with Human pause, generates 5+4 MDs without scope field, enforces ConsistencyGate, and feeds Execution DAG', async () => {
   const ws = mkdtempSync(join(tmpdir(), 'forge-reqlead-'));

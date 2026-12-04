@@ -15,7 +15,7 @@ import {MasterAgentEngine} from '../src/engines/master-agent.ts';
 import {GitWorktreeManager} from '../src/sandbox/git-worktree.ts';
 import {SandboxProcessRunner} from '../src/sandbox/process-runner.ts';
 import type {MasterExecutionMode} from '../src/shared/v4-types.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 
 test('WBS and delivery require real scoped changes and publish the exact reviewed Git candidate', async () => {
   const root = mkdtempSync(join(tmpdir(), 'harnessless-v4-task-delivery-'));

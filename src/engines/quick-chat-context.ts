@@ -5,7 +5,7 @@ import {
   type QuickChatScope,
 } from '../shared/quick-chat.ts';
 import type {PostAttachment} from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 
 export function quickChatAttachment(
   store: ForgeStore,

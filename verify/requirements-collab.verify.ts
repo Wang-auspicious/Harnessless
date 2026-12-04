@@ -15,7 +15,7 @@ import {
   applyPrivacyMask,
   restorePrivacyMask,
 } from '../src/engines/model-gateway.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   BoardSceneDoc,
   CollabDocSnapshot,

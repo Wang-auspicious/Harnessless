@@ -14,7 +14,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {setTimeout as delay} from 'node:timers/promises';
 import {ChatDrafts} from '../src/renderer/src/components/v4/chat-drafts.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {
   CollabPostRecord,
@@ -308,7 +308,7 @@ test('restart preserves running and queued Bot requests without launching them a
     'import assert from "node:assert/strict"; import {result} from "./result.mjs"; assert.equal(result, 42);\n',
   );
   const script = `
-    import {ForgeRuntime} from './src/server/runtime.ts';
+    import {ForgeRuntime} from './src/main/daemon/runtime.ts';
     const app = new ForgeRuntime({dataDir: process.argv[1], seedDemoOnEmpty: false});
     await app.start();
     const {session} = await app.master.onboardFolder({folderPath: process.argv[2], title:'Queued Bot'});

@@ -4,7 +4,7 @@ import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {ChiefSupervisor} from '../src/engines/chief-supervisor.ts';
 import {BENCHMARK_PI_MODEL} from '../src/engines/benchmark-model-lock.ts';
 import type {LocalCliInvokeRequest} from '../src/engines/local-cli-discovery.ts';

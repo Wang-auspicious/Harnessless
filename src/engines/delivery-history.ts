@@ -1,6 +1,6 @@
 import {lstat, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
 import {ForgeError} from '../shared/errors.ts';
 

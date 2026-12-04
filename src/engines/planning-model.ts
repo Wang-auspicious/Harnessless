@@ -1,10 +1,10 @@
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import {selectHealthyAdapterForRole} from '../core/telemetry.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {AgentRole} from '../shared/types.ts';
 import {asRecord, extractBalancedJsonObject} from '../shared/validation.ts';
 import type {MissionRecord} from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 
 export async function invokePlanningModel<T>(input: {
   store: ForgeStore;

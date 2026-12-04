@@ -21,7 +21,7 @@ import {
 import {canAutoAdvanceGate} from '../core/policy.ts';
 import {compileTwinGraph, type PhaseBlueprint} from '../core/twin-graph.ts';
 import type {ChangeBlueprint} from '../core/spec-compiler.ts';
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import type {IGitWorktreeManager} from '../sandbox/contracts.ts';
 import {ForgeError} from '../shared/errors.ts';
 import type {
@@ -34,7 +34,7 @@ import type {
 } from '../shared/types.ts';
 import type {ExecutionMode} from '../shared/v3-types.ts';
 import {asRecord, optStringArray} from '../shared/validation.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 
 export interface CreateAndPlanChangeInput {
   readonly hubId: string;

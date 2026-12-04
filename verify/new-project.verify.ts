@@ -12,7 +12,7 @@ import {
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 
 test('首页新建工程使用独立 Git，重复发送与重启沿用同一工程', async () => {

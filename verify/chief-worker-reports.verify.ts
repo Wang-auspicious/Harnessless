@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 import {OrchestrationStore} from '../src/orchestration/store.ts';
 import {
   loadChiefWorkerReports,

@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {parsePiJsonlOutput} from '../src/engines/local-cli-discovery.ts';
 import {ModelGatewayEngine} from '../src/engines/model-gateway.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 
 test('parsePiJsonlOutput preserves exact raw errorMessage on 410 ModelDeprecated (Orca agent-failure-output discipline)', () => {
   const sampleJsonl = [

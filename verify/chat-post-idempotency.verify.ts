@@ -12,7 +12,7 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {
   CollabPostRecord,
@@ -283,7 +283,7 @@ test('an interrupted accepted channel send reopens the original post after a rea
   const root = mkdtempSync(join(tmpdir(), 'harnessless-message-interrupt-'));
   const dataDir = join(root, 'data');
   const script = `
-    import {ForgeRuntime} from './src/server/runtime.ts';
+    import {ForgeRuntime} from './src/main/daemon/runtime.ts';
     const runtime = new ForgeRuntime({dataDir: process.argv[1], seedDemoOnEmpty: false});
     await runtime.start();
     const session = await runtime.master.onboardFolder({folderPath: process.argv[2], title: 'Interrupted send'});

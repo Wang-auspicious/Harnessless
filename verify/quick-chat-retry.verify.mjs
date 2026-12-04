@@ -13,7 +13,7 @@ import {
   launchHeadlessChrome,
   waitForCondition,
 } from '../scripts/verify-ui-probe.mjs';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {BOT_INBOX_SESSION_ID} from '../src/shared/bot-chat.ts';
 
 const [, , renderer, evidence, mode] = process.argv;

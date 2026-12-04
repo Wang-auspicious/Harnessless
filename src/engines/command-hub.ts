@@ -23,7 +23,7 @@ import type {
   KernelId,
   V4SseEvent,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {ModelGatewayEngine} from './model-gateway.ts';
 import type {RequirementsCollabEngine} from './requirements-collab.ts';
 

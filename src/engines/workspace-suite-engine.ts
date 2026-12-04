@@ -32,7 +32,7 @@ import type {
   VendorFleetStat,
 } from '../shared/workspace-suite-types.ts';
 import {taskReceiptVendor} from '../shared/workspace-suite-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
 import type {CoordinatorBot} from './coordinator-bot.ts';
 import type {SuperAgentHub} from './superagent-hub.ts';

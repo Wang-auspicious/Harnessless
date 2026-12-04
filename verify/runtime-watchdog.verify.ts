@@ -4,13 +4,13 @@ import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   stalledWorker,
   needsContextCompression,
   verifyCandidateSignature,
   type SignedCandidateVerdict,
-} from '../src/engines/runtime-watchdog.ts';
+} from '../src/main/daemon/runtime-watchdog.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {V4SessionDetail} from '../src/shared/v4-types.ts';
 import {

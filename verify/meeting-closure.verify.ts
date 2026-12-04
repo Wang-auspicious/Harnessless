@@ -5,14 +5,14 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import type {DiscoveredLocalCli} from '../src/engines/local-cli-discovery.ts';
 import {WorkspaceSuiteEngine} from '../src/engines/workspace-suite-engine.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {
   MeetingDetailPayload,
   MeetingDistillResult,
   MeetingParticipant,
   MeetingRecord,
 } from '../src/shared/workspace-suite-types.ts';
-import {ForgeStore} from '../src/store/database.ts';
+import {ForgeStore} from '../src/main/persistence/database.ts';
 
 function latch(): {promise: Promise<void>; resolve: () => void} {
   let resolve!: () => void;

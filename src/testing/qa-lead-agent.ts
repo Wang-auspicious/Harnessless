@@ -1,4 +1,4 @@
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import type {PhaseBlueprint} from '../core/twin-graph.ts';
 import {
   invokePlanningModel,
@@ -8,7 +8,7 @@ import {
 } from '../engines/planning-model.ts';
 import {asRecord} from '../shared/validation.ts';
 import type {MissionRecord} from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {planJointTesting, readJointTestPolicy} from './qa-lead.ts';
 
 type Policy = ReturnType<typeof readJointTestPolicy>;

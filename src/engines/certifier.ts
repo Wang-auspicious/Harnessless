@@ -1,7 +1,7 @@
 import {
   findCertifiedCandidate,
   guardCandidatePatch,
-} from './runtime-watchdog.ts';
+} from '../main/daemon/runtime-watchdog.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 import {randomBytes} from 'node:crypto';
 import {existsSync} from 'node:fs';
@@ -28,7 +28,7 @@ import {
   dslString,
   extractJsonPayload,
 } from '../core/schema-dsl.ts';
-import type {IAgentAdapterHub} from '../adapters/contracts.ts';
+import type {IAgentAdapterHub} from '../main/daemon/adapters/contracts.ts';
 import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
@@ -37,7 +37,7 @@ import type {ForgeErrorCode} from '../shared/errors.ts';
 import type {ChangeRecord, GraphNode} from '../shared/types.ts';
 import type {FailureCategory} from '../shared/v3-types.ts';
 import {parseFailClosedAuditJson} from '../shared/validation.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 
 export interface CertificationVerdict {
   readonly certificationMode?: 'live' | 'simulation';

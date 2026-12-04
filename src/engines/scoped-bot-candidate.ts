@@ -10,7 +10,7 @@ import type {
 } from '../shared/swarm-types.ts';
 import type {RepositoryEntry} from '../shared/types.ts';
 import type {VerifiedEngineeringEdit} from '../shared/workspace-suite-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {validFileScope} from './scoped-bot-edit.ts';
 import {TaskGitCandidate} from './task-git-candidate.ts';
 

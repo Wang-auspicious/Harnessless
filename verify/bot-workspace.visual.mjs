@@ -15,7 +15,7 @@ import {resolve, join} from 'node:path';
 import process from 'node:process';
 import {supportsChiefToolCalling} from '../src/shared/bot-workspace.ts';
 import {BotWorkspaceStore} from '../src/engines/bot-workspace.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   CdpClient,
   createStaticAndApiProxyServer,

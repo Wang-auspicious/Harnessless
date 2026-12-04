@@ -66,7 +66,7 @@ import type {
   UnreadQueueItem,
   V4SseEvent,
 } from '../shared/v4-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import type {CoordinatorBot} from './coordinator-bot.ts';
 import {
   historicalCoordinatorFailure,

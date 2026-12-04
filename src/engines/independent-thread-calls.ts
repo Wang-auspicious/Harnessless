@@ -1,8 +1,8 @@
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {BOT_INBOX_SESSION_ID} from '../shared/bot-chat.ts';
-import type {ForgeStore} from '../store/database.ts';
-import {workspacePathKey} from '../store/workspace-path.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
+import {workspacePathKey} from '../main/persistence/workspace-path.ts';
 import {getChiefThread} from './chief-thread-tools.ts';
 import {
   chiefToolSchemas,

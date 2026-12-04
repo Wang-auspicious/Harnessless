@@ -31,7 +31,7 @@ import {
 } from '../src/core/schema-dsl.ts';
 import {validateCompiledMissionPlan} from '../src/core/spec-validator.ts';
 import {invokePlanningModel} from '../src/engines/planning-model.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {WorktreeLockManager} from '../src/sandbox/worktree-lock.ts';
 import type {
   CreateMissionRequest,
@@ -46,7 +46,7 @@ import type {
 import type {
   AgentInvocationRequest,
   AgentInvocationResult,
-} from '../src/adapters/contracts.ts';
+} from '../src/main/daemon/adapters/contracts.ts';
 import {planQaLead} from '../src/testing/qa-lead-agent.ts';
 import {readJointTestPolicy} from '../src/testing/qa-lead.ts';
 import type {TestExecutionEvidence} from '../src/shared/testing-types.ts';

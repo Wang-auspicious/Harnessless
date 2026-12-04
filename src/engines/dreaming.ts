@@ -12,7 +12,7 @@ import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import type {IGitWorktreeManager} from '../sandbox/contracts.ts';
 import type {RehydrationCapsule} from '../shared/types.ts';
 import type {ExecutionMode} from '../shared/v3-types.ts';
-import type {ForgeStore} from '../store/database.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 
 export interface DreamConsolidationReport {
   readonly extractedPitfalls: number;

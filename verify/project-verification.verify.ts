@@ -12,7 +12,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {MasterAgentEngine} from '../src/engines/master-agent.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import type {SwarmSnapshot} from '../src/shared/swarm-types.ts';
 import type {
   CollabPostRecord,

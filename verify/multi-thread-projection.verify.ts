@@ -14,7 +14,7 @@ import {basename, delimiter, dirname, join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
 import {createChiefThreadHandlers} from '../src/engines/chief-thread-tools.ts';
-import {ForgeRuntime} from '../src/server/runtime.ts';
+import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 import {
   BENCHMARK_MODEL_LOCK_VALUE,
   BENCHMARK_PI_MODEL,

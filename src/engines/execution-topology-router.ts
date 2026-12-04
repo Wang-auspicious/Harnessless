@@ -1,5 +1,5 @@
-import {independentVendors, stalledWorker} from './runtime-watchdog.ts';
-import type {ForgeStore} from '../store/database.ts';
+import {independentVendors, stalledWorker} from '../main/daemon/runtime-watchdog.ts';
+import type {ForgeStore} from '../main/persistence/database.ts';
 import {randomUUID} from 'node:crypto';
 import {scopesOverlap as topologyScopesOverlap} from '../core/glob-scope.ts';
 import {ForgeError} from '../shared/errors.ts';
