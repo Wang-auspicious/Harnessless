@@ -24,7 +24,7 @@ npm run verify:ui-probe
 
 # 运行单模块视觉验证脚本
 node --experimental-strip-types tests/visual/bot-workspace.visual.mjs
-node --experimental-strip-types tests/visual/orca-sidebar-live-threads.visual.mjs
+node --experimental-strip-types tests/visual/delivery-history.visual.mjs
 ```
 
 每次修改 UI 组件后，先运行 `npm run build`，再执行对应视觉脚本，并用图片查看工具逐张检查生成的亮/暗主题截图，确认没有文字截断、元素重叠、小红点拉伸成胶囊或白屏后再提交。
