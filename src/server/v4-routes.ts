@@ -25,6 +25,8 @@ import {
   discoverLocalClisAsync,
   type LocalCliId,
 } from '../engines/local-cli-discovery.ts';
+import {probeAgentModelsSync} from '../engines/agent-model-probe.ts';
+import {readNativeTranscriptIncremental} from '../engines/native-transcript-decoder.ts';
 import {changeThreadMessageHistory} from '../engines/thread-message-history.ts';
 import {changeChannelHistory} from '../engines/channel-history.ts';
 import type {MasterAgentEngine} from '../engines/master-agent.ts';
@@ -246,6 +248,62 @@ export async function handleV4Route(
   if (req.method === 'GET' && path === '/api/v4/cli/detected') {
     const refresh = url.searchParams.get('refresh') === '1';
     helpers.sendJson(res, 200, await discoverLocalClisAsync(refresh));
+    return true;
+  }
+
+  if (req.method === 'GET' && path === '/api/v4/models/probe') {
+    const cli = url.searchParams.get('cli')?.trim();
+    const forceRefresh = url.searchParams.get('refresh') === '1';
+    if (cli) {
+      helpers.sendJson(res, 200, probeAgentModelsSync(cli, {forceRefresh}));
+      return true;
+    }
+    helpers.sendJson(res, 200, {
+      pi: probeAgentModelsSync('pi', {forceRefresh}),
+      codex: probeAgentModelsSync('codex', {forceRefresh}),
+    });
+    return true;
+  }
+
+  const transcriptMatch = /^\/api\/v4\/threads\/([^/]+)\/transcript$/.exec(path);
+  if (req.method === 'GET' && transcriptMatch) {
+    const threadId = decodeURIComponent(transcriptMatch[1]!);
+    const fromOffset = Math.max(
+      0,
+      Number(url.searchParams.get('offset') ?? '0') || 0,
+    );
+    const row = master.getStore().db
+      .prepare(
+        'SELECT id, model_label, provider_session_id, transcript_path, synced_turn_cursor, context_window_tokens FROM chief_threads WHERE id = ?',
+      )
+      .get(threadId) as
+      | {
+          id: string;
+          model_label: string;
+          provider_session_id?: string | null;
+          transcript_path?: string | null;
+          synced_turn_cursor?: number | null;
+          context_window_tokens?: number | null;
+        }
+      | undefined;
+    if (!row) {
+      throw new ForgeError('NOT_FOUND', `Thread ${threadId} not found`, 404);
+    }
+    const cliId: 'pi' | 'codex' = row.model_label.startsWith('codex')
+      ? 'codex'
+      : 'pi';
+    const decoded = row.transcript_path
+      ? readNativeTranscriptIncremental(row.transcript_path, cliId, fromOffset)
+      : {messages: [], nextByteOffset: fromOffset, totalBytes: 0};
+    helpers.sendJson(res, 200, {
+      threadId: row.id,
+      modelLabel: row.model_label,
+      providerSessionId: row.provider_session_id ?? null,
+      transcriptPath: row.transcript_path ?? null,
+      syncedTurnCursor: row.synced_turn_cursor ?? 0,
+      contextWindowTokens: row.context_window_tokens ?? null,
+      ...decoded,
+    });
     return true;
   }
 

@@ -115,6 +115,12 @@ function schema(store: ForgeStore) {
     ['last_summary', "TEXT NOT NULL DEFAULT ''"],
     ['active_tool', 'TEXT'],
     ['created_at', "TEXT NOT NULL DEFAULT ''"],
+    ['provider_session_id', 'TEXT'],
+    ['transcript_path', 'TEXT'],
+    ['synced_turn_cursor', 'INTEGER NOT NULL DEFAULT 0'],
+    ['context_window_tokens', 'INTEGER'],
+    ['dispatch_id', 'TEXT'],
+    ['orca_task_id', 'TEXT'],
   ] as const) {
     if (!columns.has(col)) {
       store.db.exec(`ALTER TABLE chief_threads ADD COLUMN ${col} ${def}`);
@@ -1847,6 +1853,28 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           webFetch:call.input, output:call.output, status:call.status},previous?.eventId);
         fetchEvents.set(call.id,{eventId,call});
       };
+      const targetCli = benchmarkModelLocked() ? 'pi' : bot.primaryCli;
+      const existingSessionRow = sql
+        .prepare(
+          'SELECT provider_session_id, transcript_path, synced_turn_cursor FROM chief_threads WHERE id=?',
+        )
+        .get(thread.id) as
+        | {
+            provider_session_id?: string | null;
+            transcript_path?: string | null;
+            synced_turn_cursor?: number | null;
+          }
+        | undefined;
+      const nativeSessionFile =
+        targetCli === 'pi' && !benchmarkModelLocked()
+          ? existingSessionRow?.transcript_path ||
+            join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
+          : undefined;
+      const resumeCodexId =
+        targetCli === 'codex' && existingSessionRow?.provider_session_id
+          ? existingSessionRow.provider_session_id
+          : undefined;
+
       const inv = await master.gateway.invokeAgentModel({
         onWebFetch:recordWebFetch,
         composerRun: source.composerRun,
@@ -1865,12 +1893,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
         },
         agentId: bot.gatewayAgentId,
-        cliOverride: benchmarkModelLocked() ? 'pi' : bot.primaryCli,
+        cliOverride: targetCli,
         modelOverride: benchmarkModelLocked()
           ? BENCHMARK_PI_MODEL
           : bot.model.trim() || undefined,
         cwd,
         enableTools: !benchmarkModelLocked(),
+        persistSession: !benchmarkModelLocked(),
+        sessionFile: nativeSessionFile,
+        resumeSessionId: resumeCodexId,
         thinkingLevel: 'low',
         systemPrompt,
         userPrompt,
@@ -1896,9 +1927,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
 
       sql
         .prepare(
-          'UPDATE chief_threads SET model_label=?,last_summary=?,active_tool=NULL,operation=NULL,updated_at=? WHERE id=?',
+          `UPDATE chief_threads
+              SET model_label=?,
+                  last_summary=?,
+                  active_tool=NULL,
+                  operation=NULL,
+                  provider_session_id=COALESCE(?, provider_session_id),
+                  transcript_path=COALESCE(?, transcript_path),
+                  synced_turn_cursor=COALESCE(synced_turn_cursor, 0) + 1,
+                  context_window_tokens=COALESCE(?, context_window_tokens),
+                  updated_at=?
+            WHERE id=?`,
         )
-        .run(inv.modelLabel, replyText.slice(0, 600), now(), thread.id);
+        .run(
+          inv.modelLabel,
+          replyText.slice(0, 600),
+          inv.providerSessionId ?? null,
+          inv.transcriptPath ?? nativeSessionFile ?? null,
+          inv.contextWindowTokens ?? null,
+          now(),
+          thread.id,
+        );
 
       if (extractedThinking) {
         event(thread.id, 'thinking', {

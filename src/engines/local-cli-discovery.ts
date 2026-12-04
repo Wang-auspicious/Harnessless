@@ -25,7 +25,9 @@ import {
 } from 'node:fs';
 import {createConnection} from 'node:net';
 import {homedir, tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
+import {mkdirSync} from 'node:fs';
+import {resolveNormalizedModelLaunch} from './agent-model-probe.ts';
 import {supportsChiefToolCalling} from '../shared/bot-workspace.ts';
 import {nodeExecutable} from '../sandbox/node-host.ts';
 import {
@@ -117,6 +119,10 @@ export interface LocalCliInvokeRequest {
   readonly enableTools?: boolean;
   readonly strictToolFree?: boolean;
   readonly requireProviderEvidence?: true;
+  readonly sessionFile?: string;
+  readonly resumeSessionId?: string;
+  readonly persistSession?: boolean;
+  readonly extraEnv?: Readonly<Record<string, string>>;
   readonly thinkingLevel?:
     'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 }
@@ -144,6 +150,9 @@ export interface LocalCliInvokeResult {
   readonly durationMs: number;
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly providerSessionId?: string;
+  readonly transcriptPath?: string;
+  readonly contextWindowTokens?: number;
 }
 
 export interface InteractivePtyCommandSpec {
@@ -1977,15 +1986,28 @@ async function invokeLocalCliUnchecked(
     req.cliId === 'claude' && Boolean(req.onPlan || req.onShellCalls || req.onWebFetch || req.enableTools) && !req.strictToolFree;
   const streamCodexPlan = req.cliId === 'codex' && Boolean(req.onPlan || req.onShellCalls || req.enableTools);
 
+  const normalizedLaunch = resolveNormalizedModelLaunch(
+    req.cliId,
+    model,
+    req.thinkingLevel,
+  );
+  const effectiveThinking = normalizedLaunch.thinkingLevel;
+
   if (req.cliId === 'pi') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    args.push('--no-extensions', '--no-session', '--mode', 'json');
+    const usePersistentSession = Boolean(req.sessionFile && !req.strictToolFree);
+    if (usePersistentSession && req.sessionFile) {
+      mkdirSync(dirname(req.sessionFile), {recursive: true});
+      args.push('--no-extensions', '--session', req.sessionFile, '--mode', 'json');
+    } else {
+      args.push('--no-extensions', '--no-session', '--mode', 'json');
+    }
     if (req.enableTools) {
       args.push('--tools', 'read,bash,edit,write');
-      args.push('--thinking', req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel ?? 'low');
+      if (effectiveThinking) args.push('--thinking', effectiveThinking);
     } else {
       args.push('--no-context-files', '--no-tools');
-      args.push('--thinking', req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel ?? 'off');
+      if (effectiveThinking) args.push('--thinking', effectiveThinking);
     }
     if (model) {
       const {provider, modelId} = splitProviderAndModel(model);
@@ -2065,15 +2087,22 @@ async function invokeLocalCliUnchecked(
     tempDir = mkdtempSync(join(tmpdir(), 'forge-codex-'));
     outputFile = join(tempDir, 'last-msg.txt');
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    args.push('exec');
+    const usePersistentCodex = Boolean(req.persistSession && !req.strictToolFree);
+    if (req.resumeSessionId && !req.strictToolFree) {
+      args.push('exec', 'resume', req.resumeSessionId);
+    } else {
+      args.push('exec');
+    }
     if (streamCodexPlan) args.push('--json');
     if (model) args.push('-m', model);
+    if (effectiveThinking) {
+      args.push('-c', `model_reasoning_effort="${effectiveThinking}"`);
+    }
+    args.push('-c', 'notify=[]');
+    if (!usePersistentCodex && !req.resumeSessionId) {
+      args.push('--ephemeral');
+    }
     args.push(
-      '-c',
-      `model_reasoning_effort="${req.thinkingLevel === 'max' ? 'xhigh' : req.thinkingLevel === 'off' ? 'minimal' : req.thinkingLevel ?? 'low'}"`,
-      '-c',
-      'notify=[]',
-      '--ephemeral',
       '--skip-git-repo-check',
       '--color',
       'never',
@@ -2138,6 +2167,7 @@ async function invokeLocalCliUnchecked(
   return await new Promise<LocalCliInvokeResult>(resolvePromise => {
     const child = spawn(exe, args, {
       cwd,
+      env: req.extraEnv ? {...process.env, ...req.extraEnv} : process.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       signal: req.signal,
@@ -2152,6 +2182,7 @@ async function invokeLocalCliUnchecked(
     let settled = false;
     let claudeResult = '';
     let partial = '';
+    let observedProviderSessionId: string | undefined = req.resumeSessionId;
     const shellCalls = new ShellToolCalls(req.onShellCalls);
     const fileReceipts = new FileToolReceipts();
     const webFetchReceipts = new WebFetchReceipts(req.onWebFetch);
@@ -2166,6 +2197,14 @@ async function invokeLocalCliUnchecked(
         return;
       }
       if (!event || typeof event !== 'object') return;
+      if (event.type === 'session' && typeof event.id === 'string') {
+        observedProviderSessionId = event.id;
+      } else if (
+        event.type === 'thread.started' &&
+        typeof event.thread_id === 'string'
+      ) {
+        observedProviderSessionId = event.thread_id;
+      }
       commentary.observe(event);
       shellCalls.observe(event);
       fileReceipts.observe(event);
@@ -2354,6 +2393,15 @@ async function invokeLocalCliUnchecked(
       captureOutput?.(stdout);
       resolvePromise({
         ...(observedModel ? {attestedModel: observedModel} : {}),
+        ...(observedProviderSessionId
+          ? {providerSessionId: observedProviderSessionId}
+          : {}),
+        ...(req.sessionFile && !req.strictToolFree
+          ? {transcriptPath: req.sessionFile}
+          : {}),
+        ...(normalizedLaunch.contextWindowTokens
+          ? {contextWindowTokens: normalizedLaunch.contextWindowTokens}
+          : {}),
         ok: code === 0 && !timedOut && (Boolean(finalText) || Boolean(toolTraces?.some(trace=>trace.publication || trace.artifactOpen))),
         cliId: req.cliId,
         model,
@@ -2387,7 +2435,7 @@ async function invokeLocalCliUnchecked(
       if (
         streamClaudePlan ||
         streamCodexPlan ||
-        ((req.onProgress || req.onShellCalls) && req.cliId === 'pi')
+        req.cliId === 'pi'
       ) {
         const lines = (partial + chunk).split('\n');
         partial = lines.pop() ?? '';
