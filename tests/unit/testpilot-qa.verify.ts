@@ -34,7 +34,7 @@ import {summarizeTesting} from '../../src/main/verification/testing/summary.ts';
 
 const sourceTest = `import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {a} from '../../a.mjs';
+import {a} from '../a.mjs';
 test('AC-A doubles the input', () => assert.equal(a(2), 4));
 `;
 const plan = readTestPolicy(

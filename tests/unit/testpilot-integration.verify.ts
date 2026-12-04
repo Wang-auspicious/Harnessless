@@ -161,35 +161,35 @@ const files: Record<string, [path: string, content: string]> = {
   Y: ['later.mjs', 'export const later = true;'],
   'A.tests': [
     'tests/driver.test.mjs',
-    "import { boot } from '../../boot.mjs'; import { available } from '../../database.mjs'; test('driver can reserve the first seat', async () => { await boot(); assert.equal(available(1), true); });",
+    "import { boot } from '../boot.mjs'; import { available } from '../database.mjs'; test('driver can reserve the first seat', async () => { await boot(); assert.equal(available(1), true); });",
   ],
   'B.tests': [
     'tests/math.test.mjs',
-    "import { name } from '../../math.mjs'; test('normalizes name', () => assert.equal(name(' Amy '), 'Amy'));",
+    "import { name } from '../math.mjs'; test('normalizes name', () => assert.equal(name(' Amy '), 'Amy'));",
   ],
   'C.tests': [
     'tests/service.test.mjs',
-    "import { register } from '../../service.mjs'; test('service accepts seat 2', () => assert.equal(register('A', 2), 'A confirmed'));",
+    "import { register } from '../service.mjs'; test('service accepts seat 2', () => assert.equal(register('A', 2), 'A confirmed'));",
   ],
   'D.tests': [
     'tests/stub.test.mjs',
-    "import { submit } from '../../frontend.mjs'; test('stub API renders confirmation', async () => assert.equal(await submit(async () => 'stub confirmed', 'A', 1), 'Response: stub confirmed'));",
+    "import { submit } from '../frontend.mjs'; test('stub API renders confirmation', async () => assert.equal(await submit(async () => 'stub confirmed', 'A', 1), 'Response: stub confirmed'));",
   ],
   'integration.database.tests': [
     'tests/database.test.mjs',
-    "import { available } from '../../database.mjs'; test('database rejects negative seat', () => assert.equal(available(-1), false));",
+    "import { available } from '../database.mjs'; test('database rejects negative seat', () => assert.equal(available(-1), false));",
   ],
   'integration.math.tests': [
     'tests/tools.test.mjs',
-    "import { name } from '../../math.mjs'; test('empty input stays empty', () => assert.equal(name(' '), ''));",
+    "import { name } from '../math.mjs'; test('empty input stays empty', () => assert.equal(name(' '), ''));",
   ],
   'integration.service.tests': [
     'tests/combined.test.mjs',
-    "import { register } from '../../service.mjs'; test('service calls real database and tools', () => { assert.equal(register(' Amy ', 2), 'Amy confirmed'); assert.equal(register('Amy', -1), 'unavailable'); });",
+    "import { register } from '../service.mjs'; test('service calls real database and tools', () => { assert.equal(register(' Amy ', 2), 'Amy confirmed'); assert.equal(register('Amy', -1), 'unavailable'); });",
   ],
   'integration.frontend.tests': [
     'tests/system.test.mjs',
-    "import { submit } from '../../frontend.mjs'; import { register } from '../../service.mjs'; test('real submission including first seat', async () => { assert.equal(await submit(register, ' Amy ', 1), 'Response: Amy confirmed'); assert.equal(await submit(register, 'Amy', 0), 'Response: unavailable'); });",
+    "import { submit } from '../frontend.mjs'; import { register } from '../service.mjs'; test('real submission including first seat', async () => { assert.equal(await submit(register, ' Amy ', 1), 'Response: Amy confirmed'); assert.equal(await submit(register, 'Amy', 0), 'Response: unavailable'); });",
   ],
 };
 
@@ -243,7 +243,7 @@ async function verifyIntegrationScenario(
           : code === 'C'
             ? [
                 'service.mjs',
-                `import { available } from '../../verify/database.mjs'; import { name } from '../../verify/math.mjs'; ${serviceRepaired ? '' : 'globalThis.legacyDisabled = true;'} export const register = (n, id) => available(id) ? name(n) + ' confirmed' : 'unavailable';`,
+                `import { available } from './database.mjs'; import { name } from './math.mjs'; ${serviceRepaired ? '' : 'globalThis.legacyDisabled = true;'} export const register = (n, id) => available(id) ? name(n) + ' confirmed' : 'unavailable';`,
               ]
             : files[code]!;
       const path = join(req.cwd, file);
@@ -316,7 +316,7 @@ async function verifyIntegrationScenario(
     );
     writeFileSync(
       join(repoPath, 'boot.mjs'),
-      "import { existsSync } from 'node:fs'; export const boot = async () => { if (existsSync(new URL('../../verify/service.mjs', import.meta.url))) await import('../../verify/service.mjs'); };\n",
+      "import { existsSync } from 'node:fs'; export const boot = async () => { if (existsSync(new URL('./service.mjs', import.meta.url))) await import('./service.mjs'); };\n",
     );
     await git.git(repoPath, ['add', '.testpilot-qa.json', 'boot.mjs']);
     await git.git(repoPath, [

@@ -35,7 +35,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
     [
       'import assert from "node:assert/strict";',
       'import {readFileSync, writeFileSync} from "node:fs";',
-      'import {result} from "../../verify/result.mjs";',
+      'import {result} from "./result.mjs";',
       'assert.equal(result, 42);',
       'const source = readFileSync("result.mjs", "utf8");',
       'if (source.includes("fixture-rewrite")) {',
@@ -309,7 +309,7 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
                         : editCase === 'needs-deps'
                           ? [
                               'import {existsSync} from "node:fs";',
-                              'if (!existsSync(new URL("../../verify/node_modules", import.meta.url))) {',
+                              'if (!existsSync(new URL("./node_modules", import.meta.url))) {',
                               '  throw new Error("ERR_MODULE_NOT_FOUND: fixture dependency stage missing");',
                               '}',
                               replacement,

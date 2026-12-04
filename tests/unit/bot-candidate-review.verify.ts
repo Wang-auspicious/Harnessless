@@ -90,7 +90,7 @@ test('Bot candidate pages expose pinned verified Git changes in exactly their so
       );
       writeFileSync(
         join(folder, 'verify.mjs'),
-        'import assert from "node:assert/strict"; import {result} from "../../verify/minutes.mjs"; assert.equal(result, 42);\n',
+        'import assert from "node:assert/strict"; import {result} from "./minutes.mjs"; assert.equal(result, 42);\n',
       );
       const {session} = await request<V4SessionDetail>(
         '/api/v4/onboard-folder',

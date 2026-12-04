@@ -45,7 +45,7 @@ try {
   writeFileSync(join(repo, 'balance.ts'), 'export const balance = 0;');
   writeFileSync(
     join(repo, 'check.mjs'),
-    "import assert from 'node:assert/strict'; import {balance} from '../../verify/balance.ts'; assert.equal(balance, 42);\n",
+    "import assert from 'node:assert/strict'; import {balance} from './balance.ts'; assert.equal(balance, 42);\n",
   );
   writeFileSync(
     join(repo, 'package.json'),

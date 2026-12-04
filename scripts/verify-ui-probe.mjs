@@ -30,7 +30,7 @@ import {URL} from 'node:url';
 import {ForgeRuntime} from '../src/main/daemon/runtime.ts';
 
 // Keep automated headless UI geometry probe deterministic and bounded in latency;
-// live official CLI execution is verified separately in verify/live-requirements-e2e.mjs.
+// live official CLI execution is verified separately in tests/e2e/live-requirements-e2e.mjs.
 process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
 
 const {fetch, WebSocket} = globalThis;

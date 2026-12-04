@@ -21,7 +21,7 @@ test('only an active turn renders a timer, response and its own tool events', as
         contents: `
         import {createElement} from 'react';
         import {renderToStaticMarkup} from 'react-dom/server';
-        import {ChiefTurnActivity} from '../../verify/src/renderer/src/components/v4/ClaudeStreamCards.tsx';
+        import {ChiefTurnActivity} from './src/renderer/src/components/v4/ClaudeStreamCards.tsx';
         export const render = (turn,events) => renderToStaticMarkup(createElement(ChiefTurnActivity,{turn,events,language:'en'}));
       `,
       },

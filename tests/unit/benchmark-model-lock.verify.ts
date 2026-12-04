@@ -332,7 +332,7 @@ process.stdout.write(JSON.stringify({type: 'message_end', message: {role: 'assis
         import assert from 'node:assert/strict';
         import {DatabaseSync} from 'node:sqlite';
         import {readFileSync} from 'node:fs';
-        import {verifyChiefReceipts} from '../../verify/scripts/benchmark-chief-receipts.mjs';
+        import {verifyChiefReceipts} from './scripts/benchmark-chief-receipts.mjs';
         const [dbPath,postId,modelFile]=process.argv.slice(1),db=new DatabaseSync(dbPath,{readOnly:true});
         const get=id=>db.prepare('SELECT id,session_id AS sessionId,channel_id AS channelId,author_kind AS authorKind,author_id AS authorId,content,model_label AS modelLabel FROM v4_collab_posts WHERE id=?').get(id);
         const answerId=db.prepare('SELECT reply_id FROM v4_chief_turn_progress WHERE post_id=?').get(postId).reply_id;

@@ -168,8 +168,8 @@ test('Bot coordinates concurrent repos, linked checkout overlaps, three slots, a
         join(path, 'verify.mjs'),
         [
           'import assert from "node:assert/strict";',
-          'import {result as a} from "../../verify/result.mjs";',
-          'import {result as b} from "../../verify/secondary.mjs";',
+          'import {result as a} from "./result.mjs";',
+          'import {result as b} from "./secondary.mjs";',
           'assert.ok(a === 42 || b === 42);',
         ].join('\n'),
       );
@@ -305,10 +305,10 @@ test('restart preserves running and queued Bot requests without launching them a
   );
   writeFileSync(
     join(repo, 'verify.mjs'),
-    'import assert from "node:assert/strict"; import {result} from "../../verify/result.mjs"; assert.equal(result, 42);\n',
+    'import assert from "node:assert/strict"; import {result} from "./result.mjs"; assert.equal(result, 42);\n',
   );
   const script = `
-    import {ForgeRuntime} from '../../verify/src/main/daemon/runtime.ts';
+    import {ForgeRuntime} from './src/main/daemon/runtime.ts';
     const app = new ForgeRuntime({dataDir: process.argv[1], seedDemoOnEmpty: false});
     await app.start();
     const {session} = await app.master.onboardFolder({folderPath: process.argv[2], title:'Queued Bot'});

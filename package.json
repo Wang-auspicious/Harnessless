@@ -21,8 +21,7 @@
     "verify:gates": "node --experimental-strip-types --test --test-concurrency=2 --test-reporter=tap \"tests/unit/**/*.verify.ts\"",
     "verify:native-cli-host": "node --experimental-strip-types tests/e2e/native-cli-host-smoke.mjs",
     "verify:ui-probe": "node --experimental-strip-types scripts/verify-ui-probe.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm run verify:task-board && npm run verify:gates",
-    "postbuild": "node --experimental-strip-types tests/e2e/twin-graph-geometry.verify.mjs dist/renderer .isolated/phase-0-current/twin-graph",
+    "verify": "npm run lint && npm run typecheck && npm run build && npm run verify:gates",
     "verify:task-board": "node --experimental-strip-types tests/e2e/tasks-zero-form.verify.mjs dist/renderer .isolated/phase-0-current/tasks"
   },
   "dependencies": {

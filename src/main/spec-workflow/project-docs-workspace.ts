@@ -345,8 +345,8 @@ updated_at: ${now}
 | Path | Purpose |
 | --- | --- |
 | \`src/\` | Core runtime, domain engines, storage, and HTTP APIs |
-| \`renderer/\` | Desktop UI components, views, and visual tokens |
-| \`verify/\` | Automated behavioral unit and end-to-end verification suites |
+| \`src/renderer/\` | Desktop UI components, views, and visual tokens |
+| \`tests/\` | Automated behavioral unit and end-to-end verification suites |
 
 ## Key Commands
 - Typecheck: \`npm run typecheck\`

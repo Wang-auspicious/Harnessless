@@ -78,7 +78,7 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
   );
   writeFileSync(
     join(repo, 'verify.mjs'),
-    'import assert from "node:assert/strict"; import {result} from "../../verify/result.mjs"; assert.equal(result, 42);\n',
+    'import assert from "node:assert/strict"; import {result} from "./result.mjs"; assert.equal(result, 42);\n',
   );
   let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
   try {
@@ -283,7 +283,7 @@ test('an interrupted accepted channel send reopens the original post after a rea
   const root = mkdtempSync(join(tmpdir(), 'harnessless-message-interrupt-'));
   const dataDir = join(root, 'data');
   const script = `
-    import {ForgeRuntime} from '../../verify/src/main/daemon/runtime.ts';
+    import {ForgeRuntime} from './src/main/daemon/runtime.ts';
     const runtime = new ForgeRuntime({dataDir: process.argv[1], seedDemoOnEmpty: false});
     await runtime.start();
     const session = await runtime.master.onboardFolder({folderPath: process.argv[2], title: 'Interrupted send'});

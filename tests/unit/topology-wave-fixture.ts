@@ -54,7 +54,7 @@ export async function compileWaveFixtures() {
     write('contracts/dto.ts', 'export interface DTO { id:number }\n');
     write(
       'app.ts',
-      "import type{DTO} from '../../verify/contracts/dto';export const body:DTO={id:'invalid'};\n",
+      "import type{DTO} from './contracts/dto';export const body:DTO={id:'invalid'};\n",
     );
     write(
       'tsconfig.json',
@@ -88,7 +88,7 @@ export async function compileWaveFixtures() {
     assert.ok(bad.compilers.every(c => c.exitCode !== 0));
     write(
       'app.ts',
-      "import type{DTO} from '../../verify/contracts/dto';export const body:DTO={id:7};\n",
+      "import type{DTO} from './contracts/dto';export const body:DTO={id:7};\n",
     );
     write(
       'contracts/dto.go',
