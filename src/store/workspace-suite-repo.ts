@@ -327,6 +327,44 @@ export const DEFAULT_THEME_PREFS: WorkspaceThemePrefs = {
   updatedAt: new Date(0).toISOString(),
 };
 
+export function deriveTaskGroupTitle(
+  memberTitles: readonly string[],
+  sessionTitle: string,
+  fallbackPrompt: string,
+): string {
+  const cleaned = memberTitles
+    .map(title => title.trim())
+    .filter(Boolean);
+  if (cleaned.length === 1) {
+    return cleaned[0]!;
+  }
+  if (cleaned.length >= 2) {
+    const prefixes = cleaned
+      .map(title => title.split(/[｜|:：—]| - /u)[0]?.trim() ?? '')
+      .filter(p => p.length >= 4);
+    if (prefixes.length === cleaned.length) {
+      const counts = new Map<string, number>();
+      for (const prefix of prefixes) {
+        counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+      }
+      const [topPrefix, topCount] = [...counts.entries()].sort(
+        (a, b) => b[1] - a[1],
+      )[0]!;
+      if (topCount >= Math.max(2, Math.ceil(cleaned.length / 2))) {
+        return topPrefix;
+      }
+    }
+  }
+  const cleanSession = sessionTitle.trim();
+  if (cleanSession) return cleanSession;
+  if (cleaned[0]) return cleaned[0];
+  const firstClause = fallbackPrompt
+    .trim()
+    .split(/[。！？!?\n]/u)[0]
+    ?.trim();
+  return firstClause ? firstClause.slice(0, 42) : '工程任务组';
+}
+
 export class WorkspaceSuiteRepository {
   private readonly ctx: StoreContext;
   private seeded = false;
@@ -1929,7 +1967,8 @@ export class WorkspaceSuiteRepository {
         `SELECT task.*, th.bot_id AS group_owner,
            CASE WHEN th.source_post_id <> '' THEN 'turn/' || th.source_post_id
                 WHEN plan.id IS NOT NULL THEN 'plan/' || plan.id END AS group_id,
-           coalesce(nullif(substr(trim(p.content),1,100),''),s.title,task.title) AS group_title
+           coalesce(s.title, '') AS session_title,
+           coalesce(substr(trim(p.content), 1, 140), '') AS prompt_excerpt
          FROM v4_engineering_tasks task
          LEFT JOIN chief_threads th ON task.linked_entity_type='thread' AND th.id=task.linked_entity_id
          LEFT JOIN v4_collab_posts p ON p.id=th.source_post_id
@@ -1944,13 +1983,38 @@ export class WorkspaceSuiteRepository {
          ORDER BY task.updated_at DESC, task.id`,
       )
       .all() as Row[];
+    const titlesByGroup = new Map<string, string[]>();
+    const metaByGroup = new Map<string, {sessionTitle: string; promptExcerpt: string}>();
+    for (const r of rows) {
+      if (!r.group_id) continue;
+      const gid = String(r.group_id);
+      const list = titlesByGroup.get(gid) ?? [];
+      list.push(String(r.title || ''));
+      titlesByGroup.set(gid, list);
+      if (!metaByGroup.has(gid)) {
+        metaByGroup.set(gid, {
+          sessionTitle: String(r.session_title || ''),
+          promptExcerpt: String(r.prompt_excerpt || ''),
+        });
+      }
+    }
+    const resolvedTitleByGroup = new Map<string, string>();
+    for (const [gid, memberTitles] of titlesByGroup.entries()) {
+      const meta = metaByGroup.get(gid)!;
+      resolvedTitleByGroup.set(
+        gid,
+        deriveTaskGroupTitle(memberTitles, meta.sessionTitle, meta.promptExcerpt),
+      );
+    }
     return rows.map(r => ({
       ...this.mapTask(r),
       ...(r.group_id
         ? {
             group: {
               id: String(r.group_id),
-              title: String(r.group_title),
+              title:
+                resolvedTitleByGroup.get(String(r.group_id)) ??
+                String(r.session_title || r.title),
               owner: String(r.group_owner || r.assignee_name),
             },
           }

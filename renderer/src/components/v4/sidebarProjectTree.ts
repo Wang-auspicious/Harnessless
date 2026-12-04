@@ -630,9 +630,33 @@ export function buildSidebarProjectTree(
             b.createdAt.localeCompare(a.createdAt) ||
             b.threadId.localeCompare(a.threadId),
         )[0];
+      const latestSucceededByTitle = new Map<string, string>();
+      for (const th of workers) {
+        if (
+          th.archived ||
+          (th.status !== 'done' &&
+            th.status !== 'ready' &&
+            !isWorkerThreadActive(th.status))
+        ) {
+          continue;
+        }
+        const key = th.title.trim().toLowerCase();
+        const prevTs = latestSucceededByTitle.get(key);
+        if (!prevTs || th.createdAt > prevTs) {
+          latestSucceededByTitle.set(key, th.createdAt);
+        }
+      }
+      const isSupersededFailure = (th: UnifiedThreadProjection): boolean => {
+        if (th.status !== 'failed' && th.status !== 'interrupted') return false;
+        const newerSuccess = latestSucceededByTitle.get(
+          th.title.trim().toLowerCase(),
+        );
+        return Boolean(newerSuccess && newerSuccess > th.createdAt);
+      };
       const isCurrent = (th: UnifiedThreadProjection) =>
         Boolean(normalizedQuery) ||
         (!th.archived &&
+          !isSupersededFailure(th) &&
           (isWorkerThreadActive(th.status) ||
             (th.sourcePostId || th.threadId) ===
               (latest?.sourcePostId || latest?.threadId)));
