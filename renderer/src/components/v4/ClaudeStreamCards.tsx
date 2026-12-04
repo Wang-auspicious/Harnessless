@@ -282,6 +282,12 @@ const PROJECT_TOOL_LABELS: Record<string, readonly [string, string, string, stri
   thread_spawn: ['Starting thread','Started thread','Failed to start thread','正在创建线程','已创建线程','未能创建线程'],
   thread_steer: ['Steering thread','Steered thread','Failed to steer thread','正在向线程发送指令','已向线程发送指令','未能向线程发送指令'],
   note_or_adr_write: ['Saving note or decision','Saved note or decision','Failed to save note or decision','正在保存笔记或决策','已保存笔记或决策','未能保存笔记或决策'],
+  note_or_adr_read: ['Reading note or decision','Read note or decision','Failed to read note or decision','正在读取笔记或决策','已读取笔记或决策','未能读取笔记或决策'],
+  task_upsert: ['Updating task','Updated task','Failed to update task','正在登记任务','已登记任务','未能登记任务'],
+  task_update: ['Updating task','Updated task','Failed to update task','正在更新任务','已更新任务','未能更新任务'],
+  task_list: ['Listing tasks','Listed tasks','Failed to list tasks','正在查看任务清单','已查看任务清单','未能查看任务清单'],
+  meeting_convene: ['Convening review meeting','Convened review meeting','Failed to convene meeting','正在发起协作会诊','已发起协作会诊','未能发起协作会诊'],
+  inbox_resolve: ['Resolving inbox item','Resolved inbox item','Failed to resolve inbox item','正在归档待处理项','已归档待处理项','未能归档待处理项'],
 };
 const TOOL_VERBS = {
   read:['Reading','Read','Failed to read','正在读取','读取了','未能读取'],
@@ -349,7 +355,27 @@ export function ClaudeToolActivityStack({
   readonly thinkingText?: string;
   readonly triggerTestId?: string;
 }): ReactElement | null {
-  const hasActive = items.some(
+  const cleanedItems = useMemo(() => {
+    const filtered = items.filter(it => toolIdentifier(it.name) !== 'protocol');
+    const deduped: StreamToolCallItem[] = [];
+    for (const item of filtered) {
+      const prev = deduped[deduped.length - 1];
+      if (
+        prev &&
+        toolIdentifier(prev.name) === toolIdentifier(item.name) &&
+        (prev.target ?? '') === (item.target ?? '') &&
+        prev.command === item.command &&
+        prev.state === item.state
+      ) {
+        deduped[deduped.length - 1] = item;
+      } else {
+        deduped.push(item);
+      }
+    }
+    return deduped;
+  }, [items]);
+
+  const hasActive = cleanedItems.some(
     i => i.state === 'busy' || i.state === 'pending',
   );
   const [groupOpen, setGroupOpen] = useState(defaultExpanded);
@@ -359,7 +385,7 @@ export function ClaudeToolActivityStack({
   const summary = useMemo(
     () =>
       summarizeToolCallsText(
-        items.map(it => ({
+        cleanedItems.map(it => ({
           category: it.command !== undefined ? 'bash' : inferToolCategory(it.name),
           key: it.id,
           filePath: it.target,
@@ -374,16 +400,16 @@ export function ClaudeToolActivityStack({
         })),
         language,
       ),
-    [items, language],
+    [cleanedItems, language],
   );
 
-  const totalAdded = items.reduce((n, i) => n + (i.addedLines ?? 0), 0);
-  const totalRemoved = items.reduce((n, i) => n + (i.removedLines ?? 0), 0);
+  const totalAdded = cleanedItems.reduce((n, i) => n + (i.addedLines ?? 0), 0);
+  const totalRemoved = cleanedItems.reduce((n, i) => n + (i.removedLines ?? 0), 0);
 
-  if (items.length === 0) return null;
+  if (cleanedItems.length === 0) return null;
 
-  const isSingle = items.length === 1 && !thinkingText;
-  const singleItem = isSingle ? items[0] : null;
+  const isSingle = cleanedItems.length === 1 && !thinkingText;
+  const singleItem = isSingle ? cleanedItems[0] : null;
 
 
   const toggleItem = (id: string): void => {
@@ -536,7 +562,7 @@ export function ClaudeToolActivityStack({
       <ClaudeStandaloneCard>{renderToolDetail(singleItem,true)}</ClaudeStandaloneCard> :
       <ClaudeToolGroupFrame>
         {thinkingText && <div className="code-tool-cell"><ClaudeThinkingCard thinkingText={thinkingText} isStreaming={hasActive} language={language}/></div>}
-        {items.map(item=>{
+        {cleanedItems.map(item=>{
           const open=Boolean(openIds[item.id]);
           const expandable=hasToolDetail(item);
           return <div key={item.id} className="code-tool-cell" data-state={item.state}>
