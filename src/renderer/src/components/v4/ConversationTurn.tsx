@@ -1,4 +1,4 @@
-import {ChapterScope,TranscriptChapters} from './TranscriptChapters.tsx';
+import {ChapterScope, TranscriptChapters} from './TranscriptChapters.tsx';
 import {
   useLayoutEffect,
   useRef,
@@ -10,8 +10,15 @@ import {
 import {ClaudeJumpToLatestButton} from './ClaudeStreamCards.tsx';
 import type {StudioLang} from './studioLocale.ts';
 
-export function ConversationTranscript({scope,...props}: ComponentProps<'div'> & {scope:string}) {
-  return <ChapterScope.Provider value={scope}><div {...props} className="cds-chat-column mp-chat-flow" /></ChapterScope.Provider>;
+export function ConversationTranscript({
+  scope,
+  ...props
+}: ComponentProps<'div'> & {scope: string}) {
+  return (
+    <ChapterScope.Provider value={scope}>
+      <div {...props} className="cds-chat-column mp-chat-flow" />
+    </ChapterScope.Provider>
+  );
 }
 
 export function ConversationTail({
@@ -60,7 +67,11 @@ export function ConversationTail({
   }, [scope, viewport, end]);
   return (
     <div className="chat-tail-anchor">
-      <TranscriptChapters viewport={viewport} scope={scope} language={language}/>
+      <TranscriptChapters
+        viewport={viewport}
+        scope={scope}
+        language={language}
+      />
       <ClaudeJumpToLatestButton
         visible={away}
         isStreaming={streaming}

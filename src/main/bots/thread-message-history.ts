@@ -6,7 +6,10 @@ import type {
   UnifiedThreadEventItem,
 } from '../../shared/v4-types.ts';
 import {forkConversation} from './channel-history.ts';
-import {planAttachment, readProviderPlan} from '../orchestration/conversation-plan.ts';
+import {
+  planAttachment,
+  readProviderPlan,
+} from '../orchestration/conversation-plan.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {getUnifiedThreadEvents} from './thread-projection.ts';
 

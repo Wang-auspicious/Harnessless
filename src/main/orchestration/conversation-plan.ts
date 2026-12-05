@@ -1,4 +1,7 @@
-import type {ConversationPlanItem, PostAttachment} from '../../shared/v4-types.ts';
+import type {
+  ConversationPlanItem,
+  PostAttachment,
+} from '../../shared/v4-types.ts';
 
 export function readTracePlan(attachment: {
   readonly traceMode?: unknown;
@@ -123,7 +126,8 @@ export class ClaudePlanStream {
         wroteSnapshot = true;
         steps.clear();
         plan.forEach((item, n) => {
-          const id = typeof todos[n]?.id === 'string' ? todos[n].id : 'todo-' + n;
+          const id =
+            typeof todos[n]?.id === 'string' ? todos[n].id : 'todo-' + n;
           const prior = before.get(id);
           steps.set(
             id,
@@ -169,7 +173,8 @@ export class ClaudePlanStream {
       }
     }
     const result = [...steps.values()];
-    if (!result.length && this.last === undefined && !wroteSnapshot) return null;
+    if (!result.length && this.last === undefined && !wroteSnapshot)
+      return null;
     const signature = JSON.stringify(result);
     if (signature === this.last) return null;
     this.last = signature;

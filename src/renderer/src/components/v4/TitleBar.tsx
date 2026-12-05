@@ -443,7 +443,11 @@ export function TitleBar({
           className={`mp-toolbar-button ${loopsActive ? 'is-on' : ''}`}
           data-testid="titlebar-preview-btn"
           aria-label={t(language, '自动化流程 (Loops)', 'Automation Loops')}
-          title={t(language, '打开自动化流程主页面 (Loops)', 'Open Loops main page')}
+          title={t(
+            language,
+            '打开自动化流程主页面 (Loops)',
+            'Open Loops main page',
+          )}
           onClick={() => {
             if (onOpenLoops) {
               onOpenLoops();

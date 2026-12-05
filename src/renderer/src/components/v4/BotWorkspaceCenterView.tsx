@@ -1484,7 +1484,9 @@ export function BotWorkspaceCenterView({
       className={`bot-center bset-shell theme-${theme}`}
       data-testid="agents-studio-view"
     >
-      <div className={`bset-layout ${centerMode === 'org' ? 'is-org-mode' : ''}`}>
+      <div
+        className={`bset-layout ${centerMode === 'org' ? 'is-org-mode' : ''}`}
+      >
         {/* Left Rail: Clean Monochrome Bot Roster */}
         <nav className="bset-roster" aria-label="Bots">
           <div className="bset-roster-head">
@@ -1708,116 +1710,116 @@ export function BotWorkspaceCenterView({
 
         {/* Right Panel: BotActivityPanel Mirror (shown in Bot Config mode) */}
         {centerMode === 'settings' ? (
-        <aside className="bset-activity" data-testid="bot-activity-panel">
-          <div className="bset-activity-head">
-            <div className="bset-seg" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={rightTab === 'home'}
-                className={`bset-seg-btn ${rightTab === 'home' ? 'is-active' : ''}`}
-                onClick={() => setRightTab('home')}
-              >
-                Home
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={rightTab === 'chats'}
-                className={`bset-seg-btn ${rightTab === 'chats' ? 'is-active' : ''}`}
-                onClick={() => setRightTab('chats')}
-              >
+          <aside className="bset-activity" data-testid="bot-activity-panel">
+            <div className="bset-activity-head">
+              <div className="bset-seg" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'home'}
+                  className={`bset-seg-btn ${rightTab === 'home' ? 'is-active' : ''}`}
+                  onClick={() => setRightTab('home')}
+                >
+                  Home
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === 'chats'}
+                  className={`bset-seg-btn ${rightTab === 'chats' ? 'is-active' : ''}`}
+                  onClick={() => setRightTab('chats')}
+                >
                   {t(language, '对话', 'Chats')} ({history.length})
-              </button>
+                </button>
+              </div>
+              <div className="bset-watchdog-mini">
+                <span
+                  className={`bset-status-dot ${state?.heartbeat.paused ? 'is-paused' : 'is-live'}`}
+                  title={state?.heartbeat.lastResult ?? 'Supervisor Heartbeat'}
+                />
+                <button
+                  type="button"
+                  className="bset-icon-btn"
+                  disabled={heartbeatBusy}
+                  title={
+                    state?.heartbeat.paused
+                      ? t(language, '恢复巡检', 'Resume watchdog')
+                      : t(language, '立即触发一次巡检', 'Run heartbeat now')
+                  }
+                  onClick={() =>
+                    void handleHeartbeat(
+                      state?.heartbeat.paused ? 'resume' : 'trigger',
+                    )
+                  }
+                >
+                  <CdsIcon name="Refresh" size="xs" />
+                </button>
+              </div>
             </div>
-            <div className="bset-watchdog-mini">
-              <span
-                className={`bset-status-dot ${state?.heartbeat.paused ? 'is-paused' : 'is-live'}`}
-                title={state?.heartbeat.lastResult ?? 'Supervisor Heartbeat'}
-              />
-              <button
-                type="button"
-                className="bset-icon-btn"
-                disabled={heartbeatBusy}
-                title={
-                  state?.heartbeat.paused
-                    ? t(language, '恢复巡检', 'Resume watchdog')
-                    : t(language, '立即触发一次巡检', 'Run heartbeat now')
-                }
-                onClick={() =>
-                  void handleHeartbeat(
-                    state?.heartbeat.paused ? 'resume' : 'trigger',
-                  )
-                }
-              >
-                <CdsIcon name="Refresh" size="xs" />
-              </button>
-            </div>
-          </div>
 
-          <div className="bset-activity-body">
-            {selectedBot && rightTab === 'home' ? (
-              <BotBridgePanel
-                language={language}
-                bot={selectedBot}
-                onOpenChiefChat={onChiefChat}
-                onOpenTwin={onTwin}
-                onHandOverThread={source =>
-                  setHandoverModalState({open: true, source})
-                }
-                onRefreshState={() => void refreshState(selectedBot.id)}
-              />
-            ) : (
-              <div className="bset-chats-list">
-                <div className="bset-chats-bar">
-                  <span>
-                    {t(language, '关联会话与工作树线程', 'Chats & workers')}
-                  </span>
-                  <button
-                    type="button"
-                    className="bset-primary-btn is-sm"
-                    onClick={onChiefChat}
-                  >
-                    + New chat
-                  </button>
-                </div>
+            <div className="bset-activity-body">
+              {selectedBot && rightTab === 'home' ? (
+                <BotBridgePanel
+                  language={language}
+                  bot={selectedBot}
+                  onOpenChiefChat={onChiefChat}
+                  onOpenTwin={onTwin}
+                  onHandOverThread={source =>
+                    setHandoverModalState({open: true, source})
+                  }
+                  onRefreshState={() => void refreshState(selectedBot.id)}
+                />
+              ) : (
+                <div className="bset-chats-list">
+                  <div className="bset-chats-bar">
+                    <span>
+                      {t(language, '关联会话与工作树线程', 'Chats & workers')}
+                    </span>
+                    <button
+                      type="button"
+                      className="bset-primary-btn is-sm"
+                      onClick={onChiefChat}
+                    >
+                      + New chat
+                    </button>
+                  </div>
                   {history.length === 0 ? (
-                  <p className="bset-empty-row">
-                    {t(
-                      language,
-                      '对话、审校线程与自动化运行会在此列出。',
-                      'Side chats, review threads, and automation runs appear here.',
-                    )}
-                  </p>
-                ) : (
+                    <p className="bset-empty-row">
+                      {t(
+                        language,
+                        '对话、审校线程与自动化运行会在此列出。',
+                        'Side chats, review threads, and automation runs appear here.',
+                      )}
+                    </p>
+                  ) : (
                     history.map(th => (
                       <div key={th.threadId} className="bset-chat-card">
-                      <strong>{th.title}</strong>
-                      <span>
+                        <strong>{th.title}</strong>
+                        <span>
                           {th.repoLabel} · {th.status} ·{' '}
                           {new Date(th.updatedAt).toLocaleString(language)}
-                      </span>
-                      <div className="bset-chat-actions">
-                        <button
-                          type="button"
-                          className="bset-ghost-btn is-sm"
+                        </span>
+                        <div className="bset-chat-actions">
+                          <button
+                            type="button"
+                            className="bset-ghost-btn is-sm"
                             onClick={() => onOpenThread?.(th)}
-                        >
+                          >
                             {t(language, '打开对话', 'Open thread')}
-                        </button>
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))
-                )}
+                    ))
+                  )}
                   <BotMailbox
                     key={selectedBotId}
                     botId={selectedBotId}
                     language={language}
                   />
-              </div>
-            )}
-          </div>
-        </aside>
+                </div>
+              )}
+            </div>
+          </aside>
         ) : null}
       </div>
 

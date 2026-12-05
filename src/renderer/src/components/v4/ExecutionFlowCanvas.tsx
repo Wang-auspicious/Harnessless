@@ -97,7 +97,8 @@ function buildFocusedTaskHorizontalLevel(
   const stepStatus = (idx: number): FlowNodeStatus => {
     if (isDone) return 'done';
     if (isFailed) return idx < 2 ? 'done' : idx === 2 ? 'failed' : 'pending';
-    if (isRunning) return idx === 0 ? 'done' : idx === 1 ? 'running' : 'pending';
+    if (isRunning)
+      return idx === 0 ? 'done' : idx === 1 ? 'running' : 'pending';
     return 'pending';
   };
 
@@ -112,7 +113,14 @@ function buildFocusedTaskHorizontalLevel(
       stageLabel: `${task.phaseCode} · ${isEn ? 'Step 1' : '检查点 1'}`,
       stageTone: 'ingest',
       status: stepStatus(0),
-      metricLabel: isDone || isRunning ? (isEn ? 'Baseline ready' : '基线已就绪') : (isEn ? 'Queued' : '待启动'),
+      metricLabel:
+        isDone || isRunning
+          ? isEn
+            ? 'Baseline ready'
+            : '基线已就绪'
+          : isEn
+            ? 'Queued'
+            : '待启动',
       durationLabel: '4s',
       brand: 'deepseek',
       col: 0,
@@ -122,11 +130,19 @@ function buildFocusedTaskHorizontalLevel(
       linkedTaskId: task.linkedTaskId ?? null,
       drilldownCount: 0,
       inputRows: [
-        {key: isEn ? 'Task' : '子任务', value: `${task.code} · ${task.title}`, status: 'ok'},
+        {
+          key: isEn ? 'Task' : '子任务',
+          value: `${task.code} · ${task.title}`,
+          status: 'ok',
+        },
         {key: isEn ? 'Phase' : '阶段', value: task.phaseTitle},
       ],
       outputRows: [
-        {key: isEn ? 'Status' : '状态', value: task.status, status: isDone ? 'ok' : isFailed ? 'error' : 'warn'},
+        {
+          key: isEn ? 'Status' : '状态',
+          value: task.status,
+          status: isDone ? 'ok' : isFailed ? 'error' : 'warn',
+        },
       ],
       diffSummary: null,
     },
@@ -140,7 +156,17 @@ function buildFocusedTaskHorizontalLevel(
       stageLabel: `${task.phaseCode} · ${isEn ? 'Step 2' : '检查点 2'}`,
       stageTone: 'generate',
       status: stepStatus(1),
-      metricLabel: isDone ? (isEn ? 'Committed' : '已自动提交') : isRunning ? (isEn ? 'Editing…' : '实现中…') : (isEn ? 'Pending' : '待执行'),
+      metricLabel: isDone
+        ? isEn
+          ? 'Committed'
+          : '已自动提交'
+        : isRunning
+          ? isEn
+            ? 'Editing…'
+            : '实现中…'
+          : isEn
+            ? 'Pending'
+            : '待执行',
       durationLabel: isDone ? '18s' : '—',
       brand: 'codex',
       col: 1,
@@ -150,10 +176,18 @@ function buildFocusedTaskHorizontalLevel(
       linkedTaskId: task.linkedTaskId ?? null,
       drilldownCount: 0,
       inputRows: [
-        {key: isEn ? 'Subtask' : '子任务', value: `${task.code} · ${task.title}`, status: 'ok'},
+        {
+          key: isEn ? 'Subtask' : '子任务',
+          value: `${task.code} · ${task.title}`,
+          status: 'ok',
+        },
       ],
       outputRows: [
-        {key: isEn ? 'Execution' : '执行结果', value: isDone ? 'done' : task.status, status: isDone ? 'ok' : 'muted'},
+        {
+          key: isEn ? 'Execution' : '执行结果',
+          value: isDone ? 'done' : task.status,
+          status: isDone ? 'ok' : 'muted',
+        },
       ],
       diffSummary: null,
     },
@@ -167,7 +201,17 @@ function buildFocusedTaskHorizontalLevel(
       stageLabel: `${task.phaseCode} · ${isEn ? 'Step 3' : '检查点 3'}`,
       stageTone: 'verify',
       status: stepStatus(2),
-      metricLabel: isDone ? (isEn ? 'Gate passed' : '门禁通过') : isFailed ? (isEn ? 'Blocked' : '门禁拦截') : (isEn ? 'Awaiting impl' : '等待实现'),
+      metricLabel: isDone
+        ? isEn
+          ? 'Gate passed'
+          : '门禁通过'
+        : isFailed
+          ? isEn
+            ? 'Blocked'
+            : '门禁拦截'
+          : isEn
+            ? 'Awaiting impl'
+            : '等待实现',
       durationLabel: isDone ? '12s' : '—',
       brand: 'deepseek',
       col: 2,
@@ -177,10 +221,17 @@ function buildFocusedTaskHorizontalLevel(
       linkedTaskId: task.linkedTaskId ?? null,
       drilldownCount: 0,
       inputRows: [
-        {key: isEn ? 'Gate' : '门禁套件', value: 'typecheck + unit + cold-review'},
+        {
+          key: isEn ? 'Gate' : '门禁套件',
+          value: 'typecheck + unit + cold-review',
+        },
       ],
       outputRows: [
-        {key: isEn ? 'Verdict' : '审验结论', value: isDone ? 'PASS' : isFailed ? 'BLOCKED' : 'PENDING', status: isDone ? 'ok' : isFailed ? 'error' : 'muted'},
+        {
+          key: isEn ? 'Verdict' : '审验结论',
+          value: isDone ? 'PASS' : isFailed ? 'BLOCKED' : 'PENDING',
+          status: isDone ? 'ok' : isFailed ? 'error' : 'muted',
+        },
       ],
       diffSummary: null,
     },
@@ -194,7 +245,13 @@ function buildFocusedTaskHorizontalLevel(
       stageLabel: `${task.phaseCode} · ${isEn ? 'Commit' : '检查点 4'}`,
       stageTone: 'review',
       status: stepStatus(3),
-      metricLabel: isDone ? (isEn ? 'Pinned SHA' : '已钉住 Commit') : (isEn ? 'Pending' : '待归档'),
+      metricLabel: isDone
+        ? isEn
+          ? 'Pinned SHA'
+          : '已钉住 Commit'
+        : isEn
+          ? 'Pending'
+          : '待归档',
       durationLabel: isDone ? '1s' : '—',
       brand: 'master',
       col: 3,
@@ -204,10 +261,17 @@ function buildFocusedTaskHorizontalLevel(
       linkedTaskId: task.linkedTaskId ?? null,
       drilldownCount: 0,
       inputRows: [
-        {key: isEn ? 'Ref' : '检查点引用', value: `refs/chief/checkpoints/${task.code}`},
+        {
+          key: isEn ? 'Ref' : '检查点引用',
+          value: `refs/chief/checkpoints/${task.code}`,
+        },
       ],
       outputRows: [
-        {key: isEn ? 'Commit' : '提交状态', value: isDone ? 'Committed & Pinned' : 'Pending', status: isDone ? 'ok' : 'muted'},
+        {
+          key: isEn ? 'Commit' : '提交状态',
+          value: isDone ? 'Committed & Pinned' : 'Pending',
+          status: isDone ? 'ok' : 'muted',
+        },
       ],
       diffSummary: null,
     },
@@ -347,7 +411,15 @@ export function ExecutionFlowCanvas({
       return buildTaskDrilldownFlow(overview, drillNodeId, flowInput);
     }
     return overview;
-  }, [focusedTask, sessionTitle, liveThreads, language, drillNodeId, overview, flowInput]);
+  }, [
+    focusedTask,
+    sessionTitle,
+    liveThreads,
+    language,
+    drillNodeId,
+    overview,
+    flowInput,
+  ]);
 
   const effectiveSelectedId =
     (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)
@@ -585,7 +657,9 @@ export function ExecutionFlowCanvas({
                     <div className="eflow-card-head">
                       <span className="eflow-card-icon">
                         <AgentBrandIcon
-                          kernelId={node.brand === 'code' ? 'codex' : node.brand}
+                          kernelId={
+                            node.brand === 'code' ? 'codex' : node.brand
+                          }
                           theme={theme}
                           size={15}
                         />
@@ -773,7 +847,10 @@ export function ExecutionFlowCanvas({
           {!inspectorCollapsed ? (
             <div className="eflow-io-body" data-testid="flow-inspector-io">
               {inspectorTab === 'summary' ? (
-                <div className="eflow-md-summary" data-testid="flow-task-md-summary">
+                <div
+                  className="eflow-md-summary"
+                  data-testid="flow-task-md-summary"
+                >
                   <MpMarkdown text={summaryMarkdown} />
                 </div>
               ) : inspectorTab === 'diff' ? (

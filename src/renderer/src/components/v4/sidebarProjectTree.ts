@@ -782,7 +782,12 @@ export function buildSidebarProjectTree(
 
     const botPresenceMap = new Map<
       string,
-      {brand: SidebarWorkerBrand; botId?: string; label: string; isWorking: boolean}
+      {
+        brand: SidebarWorkerBrand;
+        botId?: string;
+        label: string;
+        isWorking: boolean;
+      }
     >();
     const collectWorkerBots = (workers: readonly SidebarWorkerNode[]): void => {
       for (const w of workers) {

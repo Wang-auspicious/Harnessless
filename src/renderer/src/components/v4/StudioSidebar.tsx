@@ -274,21 +274,28 @@ export function StudioSidebar({
   const [viewsExpanded, setViewsExpanded] = useState(true);
   const [botsCollapsed, setBotsCollapsed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('harnessless.sidebar.botsCollapsed') === '1';
+      return (
+        window.localStorage.getItem('harnessless.sidebar.botsCollapsed') === '1'
+      );
     } catch {
       return false;
     }
   });
   const [hideSleepingBots, setHideSleepingBots] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('harnessless.sidebar.hideSleepingBots') === '1';
+      return (
+        window.localStorage.getItem('harnessless.sidebar.hideSleepingBots') ===
+        '1'
+      );
     } catch {
       return false;
     }
   });
   const [hideBotWorkspaces, setHideBotWorkspaces] = useState<boolean>(() => {
     try {
-      const saved = window.localStorage.getItem('harnessless.sidebar.hideBotWorkspaces');
+      const saved = window.localStorage.getItem(
+        'harnessless.sidebar.hideBotWorkspaces',
+      );
       return saved === null ? true : saved === '1';
     } catch {
       return true;
@@ -298,7 +305,10 @@ export function StudioSidebar({
     setBotsCollapsed(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.botsCollapsed', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.botsCollapsed',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
@@ -309,7 +319,10 @@ export function StudioSidebar({
     setHideSleepingBots(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.hideSleepingBots', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.hideSleepingBots',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
@@ -320,7 +333,10 @@ export function StudioSidebar({
     setHideBotWorkspaces(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.hideBotWorkspaces', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.hideBotWorkspaces',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }

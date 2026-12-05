@@ -240,18 +240,28 @@ export const ChatMarkdown = (() => {
   type InlineMatch = {index: number; length: number; nodes: MdChild[]};
 
   const fileSuffix = /\.[\p{L}\d][\p{L}\d_+-]{0,15}$/u;
-  const namedFile = /^(?:Dockerfile|Makefile|Gemfile|Jenkinsfile|Rakefile|Procfile|CMakeLists\.txt|README|LICENSE|CHANGELOG|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig|\.env(?:\.[\w-]+)?)$/i;
+  const namedFile =
+    /^(?:Dockerfile|Makefile|Gemfile|Jenkinsfile|Rakefile|Procfile|CMakeLists\.txt|README|LICENSE|CHANGELOG|CODEOWNERS|\.gitignore|\.gitattributes|\.editorconfig|\.env(?:\.[\w-]+)?)$/i;
 
   function looksLikeFilePathCode(raw: string): boolean {
-    const value = raw.trim().replace(/(?:#L[1-9]\d*(?:-L?[1-9]\d*)?|:[1-9]\d*(?::\d+|-\d+)?)$/i, '');
-    if (!value || value.length > 1024 || /[\r\n=<>"'`*?|]/.test(value) || /^(?:[a-z][\w+.-]*:\/\/|\/\/)/i.test(value)) return false;
+    const value = raw
+      .trim()
+      .replace(/(?:#L[1-9]\d*(?:-L?[1-9]\d*)?|:[1-9]\d*(?::\d+|-\d+)?)$/i, '');
+    if (
+      !value ||
+      value.length > 1024 ||
+      /[\r\n=<>"'`*?|]/.test(value) ||
+      /^(?:[a-z][\w+.-]*:\/\/|\/\/)/i.test(value)
+    )
+      return false;
     const basename = value.split(/[/\\]/).at(-1) ?? '';
     return fileSuffix.test(basename) || namedFile.test(basename);
   }
 
   // ASCII paths can directly follow Chinese prose. Quoted and Markdown paths also
   // support spaces and non-Latin directory names, with the filesystem as authority.
-  const plainFile = /(?<![\w/.:@\\~-])((?:[A-Za-z]:[/\\]|\.{1,2}[/\\]|\/?)(?:[\w.@+~-]+[/\\])*(?:[\w@+~-][\w.@+~-]*\.[A-Za-z][A-Za-z0-9_+-]{0,14}|\.(?:gitignore|gitattributes|editorconfig|env)|Dockerfile|Makefile|README|LICENSE|CODEOWNERS)(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\w/\\-]|\.[\w])/u;
+  const plainFile =
+    /(?<![\w/.:@\\~-])((?:[A-Za-z]:[/\\]|\.{1,2}[/\\]|\/?)(?:[\w.@+~-]+[/\\])*(?:[\w@+~-][\w.@+~-]*\.[A-Za-z][A-Za-z0-9_+-]{0,14}|\.(?:gitignore|gitattributes|editorconfig|env)|Dockerfile|Makefile|README|LICENSE|CODEOWNERS)(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\w/\\-]|\.[\w])/u;
 
   function firstInline(text: string): InlineMatch | null {
     const candidates: InlineMatch[] = [];
@@ -267,21 +277,52 @@ export const ChatMarkdown = (() => {
       const isFile = looksLikeFilePathCode(codeText);
       if (isFile) {
         const cleanRef = codeText.trim();
-        add(match, [h('code', {'data-mp-file-ref':cleanRef, 'data-auto-file-label':'true'}, cleanRef)]);
+        add(match, [
+          h(
+            'code',
+            {'data-mp-file-ref': cleanRef, 'data-auto-file-label': 'true'},
+            cleanRef,
+          ),
+        ]);
       } else {
         add(match, [h('code', {}, codeText)]);
       }
     }
 
     const bareFile = plainFile.exec(text);
-    if (bareFile) add(bareFile, [h('span', {'data-mp-file-ref': bareFile[1]!, 'data-auto-file-label':'true'}, bareFile[1]!)]);
+    if (bareFile)
+      add(bareFile, [
+        h(
+          'span',
+          {'data-mp-file-ref': bareFile[1]!, 'data-auto-file-label': 'true'},
+          bareFile[1]!,
+        ),
+      ]);
     // A Unicode path without delimiters can run into surrounding prose. Accept full
     // tokens at punctuation/whitespace boundaries; the workspace still confirms them.
-    const unicodeFile = /(?<![\p{L}\p{N}_/.:@\\~-])((?:[\p{L}\p{N}_.@+~-]+[/\\])*[\p{L}\p{N}_.@+~-]+\.[A-Za-z][A-Za-z0-9_+-]{0,14}(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\p{L}\p{N}_/\\-])/u.exec(text);
-    if (unicodeFile && /[\u0080-\uffff]/.test(unicodeFile[1]!) &&
-      !(bareFile && unicodeFile[1]!.endsWith(bareFile[1]!) &&
-        /^[\p{Script=Han}]+$/u.test(unicodeFile[1]!.slice(0,-bareFile[1]!.length)) && !/^[/\\]/.test(bareFile[1]!))) {
-      add(unicodeFile,[h('span',{'data-mp-file-ref':unicodeFile[1]!,'data-auto-file-label':'true'},unicodeFile[1]!)]);
+    const unicodeFile =
+      /(?<![\p{L}\p{N}_/.:@\\~-])((?:[\p{L}\p{N}_.@+~-]+[/\\])*[\p{L}\p{N}_.@+~-]+\.[A-Za-z][A-Za-z0-9_+-]{0,14}(?::[1-9]\d*(?::\d+|-\d+)?|#L[1-9]\d*(?:-L?\d+)?)?)(?![\p{L}\p{N}_/\\-])/u.exec(
+        text,
+      );
+    if (
+      unicodeFile &&
+      /[\u0080-\uffff]/.test(unicodeFile[1]!) &&
+      !(
+        bareFile &&
+        unicodeFile[1]!.endsWith(bareFile[1]!) &&
+        /^[\p{Script=Han}]+$/u.test(
+          unicodeFile[1]!.slice(0, -bareFile[1]!.length),
+        ) &&
+        !/^[/\\]/.test(bareFile[1]!)
+      )
+    ) {
+      add(unicodeFile, [
+        h(
+          'span',
+          {'data-mp-file-ref': unicodeFile[1]!, 'data-auto-file-label': 'true'},
+          unicodeFile[1]!,
+        ),
+      ]);
     }
 
     // Escaped literal \$ -> '$'
@@ -393,8 +434,17 @@ export const ChatMarkdown = (() => {
             ...inlineNodes(match[1] ?? ''),
           ),
         ]);
-      } else if (/^file:\/\//i.test(target) || looksLikeFilePathCode(target.replace(/#L(\d+)(?:-L?(\d+))?$/i, ':$1'))) {
-        add(match,[h('span',{'data-mp-file-ref':target},...inlineNodes(match[1]??''))]);
+      } else if (
+        /^file:\/\//i.test(target) ||
+        looksLikeFilePathCode(target.replace(/#L(\d+)(?:-L?(\d+))?$/i, ':$1'))
+      ) {
+        add(match, [
+          h(
+            'span',
+            {'data-mp-file-ref': target},
+            ...inlineNodes(match[1] ?? ''),
+          ),
+        ]);
       } else {
         const href = safeHref(target);
         const isCite = linkTitle === 'cite' || linkTitle === 'citation';

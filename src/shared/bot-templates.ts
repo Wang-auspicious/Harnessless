@@ -8,12 +8,7 @@ import type {
 import type {LocalCliId} from '../main/providers/local-cli-discovery.ts';
 
 export type BotRoleKind =
-  | 'chief'
-  | 'pm'
-  | 'architect'
-  | 'builder'
-  | 'critic'
-  | 'qa';
+  'chief' | 'pm' | 'architect' | 'builder' | 'critic' | 'qa';
 
 export interface BotTemplateCatalogEntry {
   readonly id: string;
@@ -319,20 +314,23 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
     watchesZh: '新增需求、规格歧义、范围蔓延与变更单影响面。',
     doesEn:
       'Runs structured requirement clarification, writes executable specs, and breaks work into disjoint x.x.x tasks.',
-    doesZh: '组织需求分析与反例追问、冻结规格文档并将大目标拆解为独立可验的 x.x.x 子任务。',
+    doesZh:
+      '组织需求分析与反例追问、冻结规格文档并将大目标拆解为独立可验的 x.x.x 子任务。',
     reportsEn:
       'Frozen requirement packs, Phase/x.x.x decomposition ledgers, and change impact diffs.',
     reportsZh: '已冻结需求规格包、Phase/x.x.x 拆解清单与变更影响面评估。',
     identityEn:
       'Product & Requirements PM Bot bridging human intent to structured engineering plans.',
-    identityZh: 'PM 需求 Bot：把模糊业务诉求收敛为可验证的规格包与多阶段任务树。',
+    identityZh:
+      'PM 需求 Bot：把模糊业务诉求收敛为可验证的规格包与多阶段任务树。',
     exampleEn:
       'Decomposed the 0-to-1 engine into 5 Phases and 32 x.x.x tasks with disjoint file leases and quantitative exit gates.',
     exampleZh:
       '将从 0 到 1 引擎拆解为 5 个 Phase 共 32 个 x.x.x 子任务，并锁定文件边界与量化退出门禁。',
     firstChatEn:
       'Interview the goal, surface hidden edge cases, and draft requirement.md + Phase WBS.',
-    firstChatZh: '梳理核心目标、列出隐藏边界与风险假设，并产出需求规格与 Phase 拆解。',
+    firstChatZh:
+      '梳理核心目标、列出隐藏边界与风险假设，并产出需求规格与 Phase 拆解。',
     avatar: 'mascot:E1',
     avatarColor: '#b3dbf4',
     avatarOutfit: 'detective',
@@ -364,8 +362,10 @@ export const BOT_TEMPLATE_CATALOG: readonly BotTemplateCatalogEntry[] = [
       '# AGENTS\n协同 `architect-lead` 冻结 Wave 0 契约，并将 Phase 任务树回传 `chief-supervisor` 调度实施。',
     heartbeatEn:
       '# HEARTBEAT\nAudit spec-to-task drift, open change requests, and unverified requirements.',
-    heartbeatZh: '# HEARTBEAT\n巡检规格漂移、未闭环变更单与缺失验收断言的任务。',
-    toolsEn: '# TOOLS\nSpec authoring, WBS decomposition, change-impact tracing.',
+    heartbeatZh:
+      '# HEARTBEAT\n巡检规格漂移、未闭环变更单与缺失验收断言的任务。',
+    toolsEn:
+      '# TOOLS\nSpec authoring, WBS decomposition, change-impact tracing.',
     toolsZh: '# TOOLS\n规格编撰、Phase/x.x.x 拆解与变更影响追踪。',
   },
   {

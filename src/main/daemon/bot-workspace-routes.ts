@@ -465,9 +465,7 @@ export async function handleBotWorkspaceRoute(
     const sessionsById = new Map(
       hostStore.v4.listConversationSessions().map(s => [s.id, s]),
     );
-    const reposById = new Map(
-      hostStore.listRepositories().map(r => [r.id, r]),
-    );
+    const reposById = new Map(hostStore.listRepositories().map(r => [r.id, r]));
     const workers = allChief
       .filter(th => {
         if (filterBotId && th.botId !== filterBotId) return false;
@@ -486,7 +484,9 @@ export async function handleBotWorkspaceRoute(
           repoId: th.repoId || null,
           projectName:
             repo?.name ||
-            (sess?.workspacePath ? basename(sess.workspacePath) : sess?.title) ||
+            (sess?.workspacePath
+              ? basename(sess.workspacePath)
+              : sess?.title) ||
             'Workspace',
           botId: th.botId,
           threadKind: th.threadKind,

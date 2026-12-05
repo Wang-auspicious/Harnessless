@@ -17,7 +17,10 @@ import {checkStructure} from '../../src/main/spec-workflow/consistency/checker.t
 import {ConsistencyCapability} from '../../src/main/spec-workflow/consistency/capability.ts';
 import {checkHistoricalSource} from '../../src/main/spec-workflow/consistency/code-checker.ts';
 import type {EngineeringDesign} from '../../src/main/spec-workflow/consistency/design.ts';
-import {gitRead, inspectSource} from '../../src/main/spec-workflow/consistency/source-baseline.ts';
+import {
+  gitRead,
+  inspectSource,
+} from '../../src/main/spec-workflow/consistency/source-baseline.ts';
 import {
   evidenceIsCurrent,
   writeDocument,
@@ -1685,9 +1688,9 @@ test('mocked live adapter output plans real Twin-Graph gates and a semantic conf
       baseCommit: change.baseCommitSha,
       tree: 'tree-fixture',
       suiteDigest: 'suite-fixture',
-      specDigest: (await import('../../src/main/core/canonical-json.ts')).sha256Text(
-        change.specMarkdown,
-      ),
+      specDigest: (
+        await import('../../src/main/core/canonical-json.ts')
+      ).sha256Text(change.specMarkdown),
       policyDigest: sha256Canonical(testedNode.testing!.suite),
       baseline: {
         id: baseline.id,

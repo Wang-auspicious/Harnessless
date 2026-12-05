@@ -332,9 +332,7 @@ export function deriveTaskGroupTitle(
   sessionTitle: string,
   fallbackPrompt: string,
 ): string {
-  const cleaned = memberTitles
-    .map(title => title.trim())
-    .filter(Boolean);
+  const cleaned = memberTitles.map(title => title.trim()).filter(Boolean);
   if (cleaned.length === 1) {
     return cleaned[0]!;
   }
@@ -1984,7 +1982,10 @@ export class WorkspaceSuiteRepository {
       )
       .all() as Row[];
     const titlesByGroup = new Map<string, string[]>();
-    const metaByGroup = new Map<string, {sessionTitle: string; promptExcerpt: string}>();
+    const metaByGroup = new Map<
+      string,
+      {sessionTitle: string; promptExcerpt: string}
+    >();
     for (const r of rows) {
       if (!r.group_id) continue;
       const gid = String(r.group_id);
@@ -2003,7 +2004,11 @@ export class WorkspaceSuiteRepository {
       const meta = metaByGroup.get(gid)!;
       resolvedTitleByGroup.set(
         gid,
-        deriveTaskGroupTitle(memberTitles, meta.sessionTitle, meta.promptExcerpt),
+        deriveTaskGroupTitle(
+          memberTitles,
+          meta.sessionTitle,
+          meta.promptExcerpt,
+        ),
       );
     }
     return rows.map(r => ({

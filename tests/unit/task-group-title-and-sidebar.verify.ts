@@ -110,8 +110,8 @@ test('sidebar folds superseded earlier failed retries into history when a newer 
     node.workerNodes.map(n => n.thread.threadId),
     ['attempt-3'],
   );
-  assert.deepEqual(
-    node.historyNodes.map(n => n.thread.threadId).sort(),
-    ['attempt-1', 'attempt-2'],
-  );
+  assert.deepEqual(node.historyNodes.map(n => n.thread.threadId).sort(), [
+    'attempt-1',
+    'attempt-2',
+  ]);
 });

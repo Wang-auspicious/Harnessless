@@ -90,10 +90,13 @@ export function ClaudeFileToolContent({
     () =>
       patch
         ? patchLines(patch, numbered)
-        : (content ?? '').replace(/(?:\r?\n)+$/, '').split(/\r?\n/).map((text, index): CodeLine => ({
-            text,
-            number: firstLine + index,
-          })),
+        : (content ?? '')
+            .replace(/(?:\r?\n)+$/, '')
+            .split(/\r?\n/)
+            .map((text, index): CodeLine => ({
+              text,
+              number: firstLine + index,
+            })),
     [patch, numbered, content, firstLine],
   );
   const source = useMemo(() => rows.map(row => row.text).join('\n'), [rows]);

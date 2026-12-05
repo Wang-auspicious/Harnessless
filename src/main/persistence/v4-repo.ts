@@ -65,7 +65,8 @@ const sessionSelect = `SELECT s.*, f.source_session_id AS fork_parent, r.name AS
 function mapSession(row: SqlRow): MasterSession {
   return {
     id: str(row, 'id'),
-    forkParentSessionId: typeof row.fork_parent === 'string' ? row.fork_parent : undefined,
+    forkParentSessionId:
+      typeof row.fork_parent === 'string' ? row.fork_parent : undefined,
     title: str(row, 'title'),
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,

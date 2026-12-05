@@ -145,7 +145,10 @@ for (const [reference, sample] of [
 ] as const) {
   test(
     `Historical ${reference}/${sample} tests execute on an isolated copy`,
-    {skip: !trusted || !history || !process.env['HARNESSLESS_TESTPILOT_PYTHON']},
+    {
+      skip:
+        !trusted || !history || !process.env['HARNESSLESS_TESTPILOT_PYTHON'],
+    },
     async () => {
       const root = makeProject();
       try {

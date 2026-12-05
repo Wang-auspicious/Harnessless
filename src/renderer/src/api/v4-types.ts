@@ -104,7 +104,7 @@ export interface CollabMessageMeta {
 
 export interface TraceProgressItem {
   readonly fileChange?: import('../../../shared/conversation-files.ts').ConversationFileChange;
-  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../shared/conversation-files.ts').ConversationFileRead;
   readonly toolInput?: Readonly<Record<string, unknown>>;
   readonly webFetch?: import('../../../shared/web-fetch-input.ts').WebFetchInput;
@@ -737,7 +737,7 @@ export interface SlackTraceSourceRef {
 export interface SlackTraceStep {
   readonly publication?: import('../../../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly artifactOpen?: import('../../../shared/conversation-files.ts').PublishedArtifactReceipt;
-  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../shared/conversation-files.ts').ConversationFileRead;
   readonly toolInput?: Readonly<Record<string, unknown>>;
   readonly webFetch?: import('../../../shared/web-fetch-input.ts').WebFetchInput;

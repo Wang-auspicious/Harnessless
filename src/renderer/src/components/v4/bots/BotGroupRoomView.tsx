@@ -124,13 +124,19 @@ interface LiveTurnStreamState {
 function sanitizeDisplayCommand(raw: string): string {
   const clean = raw.replace(/\s+/g, ' ').trim();
   if (!clean) return '';
-  if (/-EncodedCommand\b/i.test(clean) || /powershell(?:\.exe)?\s+-NoLogo/i.test(clean)) {
+  if (
+    /-EncodedCommand\b/i.test(clean) ||
+    /powershell(?:\.exe)?\s+-NoLogo/i.test(clean)
+  ) {
     return '环境初始化脚本（已隐藏内部参数）';
   }
   return clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
 }
 
-function formatDurationSeconds(ms: number | undefined, language: StudioLang): string {
+function formatDurationSeconds(
+  ms: number | undefined,
+  language: StudioLang,
+): string {
   if (!ms || ms < 500) return '';
   const sec = Math.max(1, Math.round(ms / 1000));
   return language === 'en' ? `Worked ${sec}s` : `工作了 ${sec}s`;
@@ -601,7 +607,10 @@ export function BotGroupRoomView({
                   </div>
                 ) : null}
                 {(turn.toolTraces ?? []).map((trace, idx) => (
-                  <div key={`${turn.operationId}-t-${idx}`} className="bgr-turn-trace-item">
+                  <div
+                    key={`${turn.operationId}-t-${idx}`}
+                    className="bgr-turn-trace-item"
+                  >
                     <span
                       className={`bgr-trace-dot${trace.ok ? ' is-ok' : ' is-fail'}`}
                       aria-hidden="true"

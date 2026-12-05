@@ -243,7 +243,8 @@ try {
         modelLabel: '自动回归传输夹具',
       };
     }
-    const lock = await import('../../src/main/providers/benchmark-model-lock.ts');
+    const lock =
+      await import('../../src/main/providers/benchmark-model-lock.ts');
     const result = await lock.withPinnedBenchmarkModel(() => invoke(input));
     const receipts = lock.readBenchmarkModelEvidence();
     assert.ok(

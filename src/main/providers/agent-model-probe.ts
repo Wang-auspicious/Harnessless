@@ -181,7 +181,12 @@ export function probeAgentModelsSync(
   const code = execRes.status;
 
   if (code !== 0) {
-    const captured = captureAgentFailureOutput(spec.label, code, stdout, stderr);
+    const captured = captureAgentFailureOutput(
+      spec.label,
+      code,
+      stdout,
+      stderr,
+    );
     const result: ModelProbeResult = {
       cliId,
       ok: false,
@@ -190,7 +195,8 @@ export function probeAgentModelsSync(
       probedAt: now,
       error: captured
         ? formatAgentFailureOutputForDisplay(captured)
-        : execRes.error?.message || `${spec.label} probe exited with code ${code}`,
+        : execRes.error?.message ||
+          `${spec.label} probe exited with code ${code}`,
     };
     probeCache.set(cliId, result);
     return result;
@@ -241,9 +247,7 @@ export function resolveNormalizedModelLaunch(
   }
   const probe = probeAgentModelsSync(cliId);
   const matched = modelId
-    ? probe.models.find(
-        m => m.id === modelId || m.id.endsWith(`/${modelId}`),
-      )
+    ? probe.models.find(m => m.id === modelId || m.id.endsWith(`/${modelId}`))
     : undefined;
   const thinkingLevel = normalizeThinkingLevelForModel(
     matched,

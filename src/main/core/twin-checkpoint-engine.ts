@@ -91,7 +91,9 @@ function summarizeCheckpointCounts(nodes: readonly TwinCheckpointNode[]): {
   return {total: trackable.length, passed};
 }
 
-function resolveTaskWaveIndex(task: TaskDecompositionPlan['tasks'][number]): number {
+function resolveTaskWaveIndex(
+  task: TaskDecompositionPlan['tasks'][number],
+): number {
   if (typeof task.waveIndex === 'number' && Number.isFinite(task.waveIndex)) {
     return Math.max(0, Math.floor(task.waveIndex));
   }
@@ -105,7 +107,10 @@ function buildPhaseSeedsFromPlan(
   plan: TaskDecompositionPlan,
   isEn: boolean,
 ): PhaseSeed[] {
-  const indexed = plan.tasks.map(t => ({task: t, wave: resolveTaskWaveIndex(t)}));
+  const indexed = plan.tasks.map(t => ({
+    task: t,
+    wave: resolveTaskWaveIndex(t),
+  }));
   const waves = Array.from(new Set(indexed.map(x => x.wave))).sort(
     (a, b) => a - b,
   );
@@ -136,7 +141,9 @@ function buildPhaseSeedsFromPlan(
           fileScope,
           checks,
           status:
-            rawStatus === 'completed' || rawStatus === 'passed' || rawStatus === 'done'
+            rawStatus === 'completed' ||
+            rawStatus === 'passed' ||
+            rawStatus === 'done'
               ? 'passed'
               : rawStatus === 'running' || rawStatus === 'active'
                 ? 'active'

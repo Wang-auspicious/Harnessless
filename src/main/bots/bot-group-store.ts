@@ -925,13 +925,19 @@ export class BotGroupStore {
       const stoppedOperationIds: string[] = [];
       for (const msgId of affectedIds) {
         const ops = this.db
-          .prepare('SELECT operation_id FROM bot_group_operations WHERE message_id=?')
+          .prepare(
+            'SELECT operation_id FROM bot_group_operations WHERE message_id=?',
+          )
           .all(msgId) as {operation_id: string}[];
         for (const op of ops) {
           stoppedOperationIds.push(String(op.operation_id));
         }
-        this.db.prepare('DELETE FROM bot_group_pending WHERE message_id=?').run(msgId);
-        this.db.prepare('DELETE FROM bot_group_operations WHERE message_id=?').run(msgId);
+        this.db
+          .prepare('DELETE FROM bot_group_pending WHERE message_id=?')
+          .run(msgId);
+        this.db
+          .prepare('DELETE FROM bot_group_operations WHERE message_id=?')
+          .run(msgId);
       }
       this.db
         .prepare(

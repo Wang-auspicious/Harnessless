@@ -457,7 +457,10 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
     assert.equal(calls[0]!['enableTools'], true);
     assert.equal(calls[0]!['toolsOverride'], 'read,bash');
     assert.equal(calls[0]!['persistSession'], true);
-    assert.match(String(calls[0]!['sessionFile'] ?? ''), /sessions[\\/]groups[\\/]bot-group-member-/);
+    assert.match(
+      String(calls[0]!['sessionFile'] ?? ''),
+      /sessions[\\/]groups[\\/]bot-group-member-/,
+    );
     assert.ok(calls[0]!['signal']);
     assert.equal(calls[0]!['cliOverride'], 'pi');
     assert.equal(calls[0]!['modelOverride'], 'opencode-go/deepseek-v4.1-flash');
@@ -473,7 +476,10 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
     assert.equal(calls[1]!['sessionFile'], calls[0]!['sessionFile']);
     assert.equal(calls[1]!['resumeSessionId'], 'prov-sess-critic-1');
     const persistedMsgs = runtime.listMessages(group.id);
-    assert.equal(persistedMsgs[0]?.turns[0]?.toolTraces?.[0]?.command, 'git status --short');
+    assert.equal(
+      persistedMsgs[0]?.turns[0]?.toolTraces?.[0]?.command,
+      'git status --short',
+    );
 
     process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] = '1';
     await runtime.sendMessage({
@@ -574,7 +580,9 @@ test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_
 });
 
 test('BotGroup keeps out-of-band protocolPrompt out of visible message text and rewinds atomically', async () => {
-  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-oob-rewind-');
+  const {root, db, botWorkspaces} = makeEnv(
+    'harnessless-bot-group-oob-rewind-',
+  );
   try {
     const observedPrompts: string[] = [];
     const runtime = new BotGroupRuntime({

@@ -19,7 +19,10 @@ import type {HamaEngine} from '../../src/main/spec-workflow/requirements/hama-en
 import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
-import {planJointTesting, readJointTestPolicy} from '../../src/main/verification/testing/qa-lead.ts';
+import {
+  planJointTesting,
+  readJointTestPolicy,
+} from '../../src/main/verification/testing/qa-lead.ts';
 
 const suite = (name: string, level = 'unit') => ({
   framework: 'node',

@@ -15,7 +15,10 @@ import {
 } from '../spec-workflow/consistency/documents.ts';
 import {gitRead} from '../spec-workflow/consistency/source-baseline.ts';
 import {planQaLead} from '../verification/testing/qa-lead-agent.ts';
-import {readJointTestPolicy, TEST_POLICY_PATH} from '../verification/testing/qa-lead.ts';
+import {
+  readJointTestPolicy,
+  TEST_POLICY_PATH,
+} from '../verification/testing/qa-lead.ts';
 import {sha256Canonical} from '../core/canonical-json.ts';
 import {selectTermsForRepo} from '../core/ddd.ts';
 import {analyzeBaselineImpact} from '../core/impact-analyzer.ts';

@@ -1,22 +1,44 @@
 import type {UnifiedThreadEventItem} from './v4-types.ts';
 
 /** A lightweight worker updates its original streamed reply in place after journaling its tool results. */
-export function orderedThreadReplies(events: readonly UnifiedThreadEventItem[]): UnifiedThreadEventItem[] {
+export function orderedThreadReplies(
+  events: readonly UnifiedThreadEventItem[],
+): UnifiedThreadEventItem[] {
   const result = [...events];
   for (let i = 0; i < result.length; i++) {
     const reply = result[i]!;
     const worker = reply.data.workerId;
-    if (reply.kind !== 'assistant-message' || reply.data.partial === true ||
-        typeof worker !== 'string' || !worker.endsWith(':bot')) continue;
+    if (
+      reply.kind !== 'assistant-message' ||
+      reply.data.partial === true ||
+      typeof worker !== 'string' ||
+      !worker.endsWith(':bot')
+    )
+      continue;
     let after = i;
     for (let j = i + 1; j < result.length; j++) {
       const event = result[j]!;
-      if (event.createdAt > reply.createdAt || ['instruction','steer','user_message','worker-start','worker-end','assistant-message'].includes(event.kind)) break;
-      if (event.kind === 'tool-result' && (event.data.workerId === undefined || event.data.workerId === worker)) after = j;
+      if (
+        event.createdAt > reply.createdAt ||
+        [
+          'instruction',
+          'steer',
+          'user_message',
+          'worker-start',
+          'worker-end',
+          'assistant-message',
+        ].includes(event.kind)
+      )
+        break;
+      if (
+        event.kind === 'tool-result' &&
+        (event.data.workerId === undefined || event.data.workerId === worker)
+      )
+        after = j;
     }
     if (after > i) {
-      result.splice(i,1);
-      result.splice(after,0,reply);
+      result.splice(i, 1);
+      result.splice(after, 0, reply);
       i = after;
     }
   }

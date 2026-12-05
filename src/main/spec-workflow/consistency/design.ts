@@ -1,5 +1,8 @@
 import type {ChangeBlueprint} from '../../core/spec-compiler.ts';
-import {simulationSlicePath, type TaskBlueprint} from '../../core/twin-graph.ts';
+import {
+  simulationSlicePath,
+  type TaskBlueprint,
+} from '../../core/twin-graph.ts';
 import {
   planningList,
   planningNarrative,

@@ -248,7 +248,10 @@ export function NewBotModal({
           : avatarVal.avatar,
         avatarColor: avatarVal.avatarColor,
         avatarOutfit: avatarVal.avatarOutfit,
-        reportsTo: initialPrefill?.reportsTo ?? selectedCatalog?.reportsTo ?? 'chief-supervisor',
+        reportsTo:
+          initialPrefill?.reportsTo ??
+          selectedCatalog?.reportsTo ??
+          'chief-supervisor',
         purpose: purpose.trim(),
         watches: watches.trim(),
         does: does.trim(),

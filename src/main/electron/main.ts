@@ -26,7 +26,10 @@ import {
 } from 'electron';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../daemon/runtime.ts';
-import {desktopDataDirectory,runtimeNamespace} from '../daemon/runtime-ownership.ts';
+import {
+  desktopDataDirectory,
+  runtimeNamespace,
+} from '../daemon/runtime-ownership.ts';
 import {registerElectronSafeStorage} from '../daemon/secret-vault.ts';
 
 interface PersistedWindowBounds {
@@ -467,15 +470,22 @@ async function bootstrapDesktop(): Promise<void> {
     });
   }
 
-  const requestedSession=process.argv.find(arg => /^--session=[a-z0-9_-]+$/i.test(arg))?.slice('--session='.length);
+  const requestedSession = process.argv
+    .find(arg => /^--session=[a-z0-9_-]+$/i.test(arg))
+    ?.slice('--session='.length);
   const startupHash = isSmoke
     ? (process.env['HARNESSLESS_SMOKE_HASH'] ?? '').trim().replace(/^#/, '')
-    : requestedSession ? 'chat/'+requestedSession : process.argv.includes('--delivery')
-      ? 'delivery'
-      : '';
+    : requestedSession
+      ? 'chat/' + requestedSession
+      : process.argv.includes('--delivery')
+        ? 'delivery'
+        : '';
   const pageLoaded = devUrl
     ? mainWindow.loadURL(startupHash ? `${devUrl}#${startupHash}` : devUrl)
-    : mainWindow.loadFile(htmlPath, startupHash ? {hash: startupHash} : undefined);
+    : mainWindow.loadFile(
+        htmlPath,
+        startupHash ? {hash: startupHash} : undefined,
+      );
   // Start the loopback runtime while Chromium creates its renderer. The preload
   // IPC receives the authenticated URL only after the listener is ready.
   runtimeStarted = (async () => {
@@ -520,8 +530,10 @@ async function bootstrapDesktop(): Promise<void> {
       500,
       Math.min(
         15_000,
-        Number.parseInt(process.env['HARNESSLESS_SMOKE_DELAY_MS'] ?? '2000', 10) ||
-          2000,
+        Number.parseInt(
+          process.env['HARNESSLESS_SMOKE_DELAY_MS'] ?? '2000',
+          10,
+        ) || 2000,
       ),
     );
     setTimeout(() => {

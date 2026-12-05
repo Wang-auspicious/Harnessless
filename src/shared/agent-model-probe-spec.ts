@@ -87,7 +87,9 @@ function* iterateOutputLines(output: string): Generator<string> {
   }
 }
 
-export function parseContextTokenCount(raw: string | undefined): number | undefined {
+export function parseContextTokenCount(
+  raw: string | undefined,
+): number | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim().toUpperCase();
   const match = /^(\d+(?:\.\d+)?)([KM])?$/.exec(trimmed);
@@ -120,7 +122,10 @@ function isTableWhitespace(code: number): boolean {
  * Exact 6-column table field splitter mirroring Orca `getPiModelTableFields`
  * (`orca/src/shared/commit-message-agent-spec.ts:253-275`).
  */
-export function getPiModelTableFields(line: string, maxFields: number): string[] {
+export function getPiModelTableFields(
+  line: string,
+  maxFields: number,
+): string[] {
   const fields: string[] = [];
   let tokenStart = -1;
   for (let i = 0; i <= line.length; i += 1) {
@@ -198,13 +203,15 @@ export function parseCodexModels(stdout: string): ProbedModelCapability[] {
             .filter((e): e is string => Boolean(e))
             .map(effort => ({
               id: effort,
-              label: effort === 'xhigh' ? 'Extra High' : labelFromModelId(effort),
+              label:
+                effort === 'xhigh' ? 'Extra High' : labelFromModelId(effort),
             }));
           return {
             id: model.slug!,
             provider: 'codex',
             label: model.display_name || labelFromModelId(model.slug!),
-            ...(typeof model.context_window === 'number' && model.context_window > 0
+            ...(typeof model.context_window === 'number' &&
+            model.context_window > 0
               ? {contextWindowTokens: model.context_window}
               : {}),
             ...(typeof model.max_output_tokens === 'number' &&

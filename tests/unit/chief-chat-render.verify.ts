@@ -75,12 +75,28 @@ test('only an active turn renders a timer, response and its own tool events', as
     assert.match(active, /Loan record located/);
     assert.match(active, /Inspected repository|Inspected loan.py/);
     assert.doesNotMatch(active, /1\/48|foreign_task/);
-    const ordered = render({...turn, activity: [
-      {kind:'tool', id:tool.callId, tool:tool.tool, status:'completed'},
-      {kind:'summary', id:'thought', text:'Private summary for thinking view'},
-      {kind:'commentary', id:'update', text:'Now checking the worker.'},
-      {kind:'tool', id:'steer', tool:'thread_steer', status:'failed', detail:'Dispatch gate blocked'},
-    ]}, events);
+    const ordered = render(
+      {
+        ...turn,
+        activity: [
+          {kind: 'tool', id: tool.callId, tool: tool.tool, status: 'completed'},
+          {
+            kind: 'summary',
+            id: 'thought',
+            text: 'Private summary for thinking view',
+          },
+          {kind: 'commentary', id: 'update', text: 'Now checking the worker.'},
+          {
+            kind: 'tool',
+            id: 'steer',
+            tool: 'thread_steer',
+            status: 'failed',
+            detail: 'Dispatch gate blocked',
+          },
+        ],
+      },
+      events,
+    );
     assert.doesNotMatch(ordered, /Private summary for thinking view/);
     const groups = ordered.split('Now checking the worker.');
     assert.equal(groups.length, 2);
@@ -101,18 +117,37 @@ test('public commentary stays in its provider turn and excludes the final answer
   const notes: string[] = [];
   const collector = new ProviderCommentary((_id, text) => notes.push(text));
   const message = (text: string, phase?: string) =>
-    collector.observe({type:'item.completed', item:{type:'agent_message', text, phase}});
-  const tool = () => collector.observe({type:'item.started', item:{type:'command_execution'}});
+    collector.observe({
+      type: 'item.completed',
+      item: {type: 'agent_message', text, phase},
+    });
+  const tool = () =>
+    collector.observe({
+      type: 'item.started',
+      item: {type: 'command_execution'},
+    });
   message('Working now', 'commentary');
   message('Legacy intermediate');
   tool();
   message('Final response', 'final_answer');
   tool();
   message('Unphased last response');
-  collector.observe({type:'turn.completed'});
+  collector.observe({type: 'turn.completed'});
   tool();
-  collector.observe({type:'assistant', message:{role:'assistant', content:[
-    {type:'thinking', text:'internal'}, {type:'text', text:'Looking up the file'}, {type:'tool_use'},
-  ]}});
-  assert.deepEqual(notes, ['Working now', 'Legacy intermediate', 'Looking up the file']);
+  collector.observe({
+    type: 'assistant',
+    message: {
+      role: 'assistant',
+      content: [
+        {type: 'thinking', text: 'internal'},
+        {type: 'text', text: 'Looking up the file'},
+        {type: 'tool_use'},
+      ],
+    },
+  });
+  assert.deepEqual(notes, [
+    'Working now',
+    'Legacy intermediate',
+    'Looking up the file',
+  ]);
 });

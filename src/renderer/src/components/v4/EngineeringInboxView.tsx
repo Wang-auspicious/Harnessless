@@ -18,7 +18,10 @@ import {
   type TaskScopeConflict,
 } from '../../../../main/orchestration/task-conflict-detector.ts';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
-import type {MasterSession, UnifiedThreadProjection} from '../../api/v4-types.ts';
+import type {
+  MasterSession,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
 import {
   escalateInboxToMeeting,
   escalateInboxToTask,
@@ -62,9 +65,7 @@ const PAGE_LINKS: Record<InboxPage, readonly [string, string]> = {
 };
 
 type LinkState =
-  | {kind: 'loading'}
-  | {kind: 'missing'}
-  | {kind: 'ready'; record: LinkedRecord};
+  {kind: 'loading'} | {kind: 'missing'} | {kind: 'ready'; record: LinkedRecord};
 
 export interface EngineeringInboxViewProps {
   readonly inboxItemId?: string;
@@ -109,10 +110,16 @@ function categoryIcon(item: InboxItemRecord): string {
   }
 }
 
-function categoryTone(item: InboxItemRecord): 'done' | 'danger' | 'warn' | 'info' {
+function categoryTone(
+  item: InboxItemRecord,
+): 'done' | 'danger' | 'warn' | 'info' {
   if (item.resolved) return 'done';
   if (item.severity === 'critical') return 'danger';
-  if (item.severity === 'high' || item.category === 'ci_tests' || item.category === 'escalations') {
+  if (
+    item.severity === 'high' ||
+    item.category === 'ci_tests' ||
+    item.category === 'escalations'
+  ) {
     return 'warn';
   }
   return 'info';
@@ -191,7 +198,9 @@ export function EngineeringInboxView({
   const [items, setItems] = useState<InboxItemRecord[]>(() =>
     initialItems ? [...initialItems] : [],
   );
-  const [tasksSnapshot, setTasksSnapshot] = useState<EngineeringTaskRecord[]>([]);
+  const [tasksSnapshot, setTasksSnapshot] = useState<EngineeringTaskRecord[]>(
+    [],
+  );
   const [ignoredConflicts, setIgnoredConflicts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -425,7 +434,10 @@ export function EngineeringInboxView({
 
   const {primaryVisible, routineFolded} = useMemo(() => {
     if (activeTab === 'pending') {
-      return {primaryVisible: actionablePending, routineFolded: [] as InboxItemRecord[]};
+      return {
+        primaryVisible: actionablePending,
+        routineFolded: [] as InboxItemRecord[],
+      };
     }
     if (activeTab === 'unread') {
       const primary = unreadItems.filter(
@@ -437,17 +449,29 @@ export function EngineeringInboxView({
       return {primaryVisible: primary, routineFolded: routine};
     }
     if (activeTab === 'done') {
-      return {primaryVisible: doneItems, routineFolded: [] as InboxItemRecord[]};
+      return {
+        primaryVisible: doneItems,
+        routineFolded: [] as InboxItemRecord[],
+      };
     }
     // 'all'
     const primary = dedupedItems.filter(
-      item => !isRoutineWorkerReceipt(item) || item.resolved || item.id === activeId,
+      item =>
+        !isRoutineWorkerReceipt(item) || item.resolved || item.id === activeId,
     );
     const routine = dedupedItems.filter(
-      item => isRoutineWorkerReceipt(item) && !item.resolved && item.id !== activeId,
+      item =>
+        isRoutineWorkerReceipt(item) && !item.resolved && item.id !== activeId,
     );
     return {primaryVisible: primary, routineFolded: routine};
-  }, [activeTab, actionablePending, unreadItems, doneItems, dedupedItems, activeId]);
+  }, [
+    activeTab,
+    actionablePending,
+    unreadItems,
+    doneItems,
+    dedupedItems,
+    activeId,
+  ]);
 
   const quickChatItem =
     primaryVisible.find(item => item.id === activeId) ??
@@ -458,7 +482,9 @@ export function EngineeringInboxView({
   }, [onQuickChatRecordChange, quickChatItem]);
 
   const showingApprovals =
-    (activeTab === 'pending' || activeTab === 'all' || activeTab === 'unread') &&
+    (activeTab === 'pending' ||
+      activeTab === 'all' ||
+      activeTab === 'unread') &&
     superagentItems.length > 0;
   const showingConflicts =
     (activeTab === 'pending' || activeTab === 'all') &&
@@ -501,27 +527,29 @@ export function EngineeringInboxView({
           ? t(language, '昨天', 'Yesterday')
           : dateLabel.format(new Date(day));
 
-  const tabs: readonly {id: InboxTab; zh: string; en: string; count: number}[] = [
-    {id: 'pending', zh: '待处理', en: 'Needs you', count: pendingTotalCount},
-    {id: 'unread', zh: '未读', en: 'Unread', count: unreadItems.length},
-    {id: 'done', zh: '已完成', en: 'Archive', count: doneItems.length},
-    {
-      id: 'all',
-      zh: '全部',
-      en: 'All',
-      count: dedupedItems.length + superagentItems.length + scopeConflicts.length,
-    },
-    ...(entityThreadCount > 0
-      ? [
-          {
-            id: 'entities' as const,
-            zh: '跨实体消息',
-            en: 'Messages',
-            count: entityThreadCount,
-          },
-        ]
-      : []),
-  ];
+  const tabs: readonly {id: InboxTab; zh: string; en: string; count: number}[] =
+    [
+      {id: 'pending', zh: '待处理', en: 'Needs you', count: pendingTotalCount},
+      {id: 'unread', zh: '未读', en: 'Unread', count: unreadItems.length},
+      {id: 'done', zh: '已完成', en: 'Archive', count: doneItems.length},
+      {
+        id: 'all',
+        zh: '全部',
+        en: 'All',
+        count:
+          dedupedItems.length + superagentItems.length + scopeConflicts.length,
+      },
+      ...(entityThreadCount > 0
+        ? [
+            {
+              id: 'entities' as const,
+              zh: '跨实体消息',
+              en: 'Messages',
+              count: entityThreadCount,
+            },
+          ]
+        : []),
+    ];
 
   const renderInboxItem = (item: InboxItemRecord, muted = false) => {
     const link = links[item.id];
@@ -578,7 +606,11 @@ export function EngineeringInboxView({
                   <button
                     type="button"
                     className="eng-inbox-icon-btn"
-                    title={t(language, '在 Bot 对话中处理', 'Handle in Bot chat')}
+                    title={t(
+                      language,
+                      '在 Bot 对话中处理',
+                      'Handle in Bot chat',
+                    )}
                     onClick={e => {
                       e.stopPropagation();
                       onFocusInChat(item.sessionId!);
@@ -941,18 +973,18 @@ export function EngineeringInboxView({
                         'Inbox zero. New blockers and decisions will appear in Bot chat and here.',
                       )
                     : activeTab === 'unread'
-                      ? t(language, '没有未读消息。', 'No unread notifications.')
+                      ? t(
+                          language,
+                          '没有未读消息。',
+                          'No unread notifications.',
+                        )
                       : activeTab === 'done'
                         ? t(
                             language,
                             '暂无已归档记录。在 Bot 主对话里处理过的事项会自动归档到这里。',
                             'No archived items yet. Items handled in Bot chat archive here automatically.',
                           )
-                        : t(
-                            language,
-                            '收件箱为空。',
-                            'No notifications yet.',
-                          )}
+                        : t(language, '收件箱为空。', 'No notifications yet.')}
                 </p>
                 {activeTab === 'pending' && routinePending.length > 0 && (
                   <button

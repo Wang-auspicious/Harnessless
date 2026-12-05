@@ -6,7 +6,13 @@ import type {
 } from '../../../../shared/workspace-suite-types.ts';
 
 export type UnifiedTriageFilter =
-  'all' | 'pending' | 'unread' | 'done' | 'needs_you' | 'entities' | InboxCategory;
+  | 'all'
+  | 'pending'
+  | 'unread'
+  | 'done'
+  | 'needs_you'
+  | 'entities'
+  | InboxCategory;
 
 export interface InboxSourceContext {
   readonly liveThreads?: readonly {
@@ -38,7 +44,10 @@ export function isOpaqueInternalId(label: string | null | undefined): boolean {
 export function cleanInboxTitle(rawTitle: string): string {
   const trimmed = rawTitle.trim();
   const stripped = trimmed
-    .replace(/^(?:工作者回执|需要复核|Worker receipt|Needs review)\s*[·:：-]\s*/i, '')
+    .replace(
+      /^(?:工作者回执|需要复核|Worker receipt|Needs review)\s*[·:：-]\s*/i,
+      '',
+    )
     .trim();
   return stripped || trimmed;
 }
@@ -48,7 +57,11 @@ export function isRoutineWorkerReceipt(item: InboxItemRecord): boolean {
   if (item.category !== 'reviews') return false;
   if (/^工作者回执\s*[·:：-]/i.test(item.title)) return true;
   if (item.id.startsWith('delivery-')) return true;
-  if (/问候线程|只读工程复核|纯通信类任务|早上好[！!]?\s*——/.test(`${item.title} ${item.body}`)) {
+  if (
+    /问候线程|只读工程复核|纯通信类任务|早上好[！!]?\s*——/.test(
+      `${item.title} ${item.body}`,
+    )
+  ) {
     return true;
   }
   return false;
@@ -59,7 +72,7 @@ export function isResolvedInBotChat(item: InboxItemRecord): boolean {
     item.resolved &&
     Boolean(
       item.resolutionNote &&
-        /Bot\s*主对话|Bot\s*对话|Bot\s*chat|主对话/i.test(item.resolutionNote),
+      /Bot\s*主对话|Bot\s*对话|Bot\s*chat|主对话/i.test(item.resolutionNote),
     )
   );
 }
@@ -132,7 +145,10 @@ export function stripMarkdownToSummary(raw: string, maxLen = 110): string {
   // Drop markdown table lines / flattened pipe tables
   text = text
     .split('\n')
-    .filter(line => !/^\s*\|.*\|\s*$/.test(line) && !/\|[\s:-]*---[\s:-]*\|/.test(line))
+    .filter(
+      line =>
+        !/^\s*\|.*\|\s*$/.test(line) && !/\|[\s:-]*---[\s:-]*\|/.test(line),
+    )
     .join(' ');
   text = text.replace(/\|[^|\n]*\|[\s:-]*---[\s\S]*$/, '');
   // Strip inline markdown formatting

@@ -1,5 +1,11 @@
-import {workspaceFileEvent, type WorkspaceFileRequest} from '../components/v4/workspace-file-navigation.ts';
-import type {ChatReasoningEffort, ConversationRunOptions} from '../../../shared/v4-types.ts';
+import {
+  workspaceFileEvent,
+  type WorkspaceFileRequest,
+} from '../components/v4/workspace-file-navigation.ts';
+import type {
+  ChatReasoningEffort,
+  ConversationRunOptions,
+} from '../../../shared/v4-types.ts';
 import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
 import {
   Suspense,
@@ -59,10 +65,7 @@ import {
   FormalDecisionAnswer,
   FormalDecisionList,
 } from '../components/v4/FormalDecision.tsx';
-import type {
-  SwarmSnapshot,
-  TaskPhaseId,
-} from '../../../shared/swarm-types.ts';
+import type {SwarmSnapshot, TaskPhaseId} from '../../../shared/swarm-types.ts';
 import type {
   SuperAgentAttentionItem,
   SuperAgentOverviewPayload,
@@ -913,10 +916,19 @@ export function ForgeStudioApp({
       if (threadList) setLiveThreads(threadList.threads);
       if (inboxData) setInlineInboxItems(inboxData.items);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
-        const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(window.location.hash)?.[1];
-        const lastChat = requested && boot.sessions.some(session => session.id === requested)
-          ? {sessionId:requested,channel:'requirements'} : chatDrafts.getLocation();
-        if (requested) window.history.replaceState(null,'',window.location.pathname+window.location.search);
+        const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(
+          window.location.hash,
+        )?.[1];
+        const lastChat =
+          requested && boot.sessions.some(session => session.id === requested)
+            ? {sessionId: requested, channel: 'requirements'}
+            : chatDrafts.getLocation();
+        if (requested)
+          window.history.replaceState(
+            null,
+            '',
+            window.location.pathname + window.location.search,
+          );
         if (
           lastChat &&
           (lastChat.sessionId === null ||
@@ -1318,7 +1330,9 @@ export function ForgeStudioApp({
             );
             if (index < 0) return [...prev, threadEv];
             if (
-              !['plan-updated','tool-call','assistant-message'].includes(threadEv.kind) ||
+              !['plan-updated', 'tool-call', 'assistant-message'].includes(
+                threadEv.kind,
+              ) ||
               prev[index]!.createdAt > threadEv.createdAt
             )
               return prev;
@@ -1420,7 +1434,10 @@ export function ForgeStudioApp({
     setPreferences(prev => {
       const next = {...prev, ...patch};
       try {
-        window.localStorage.setItem('harnessless.v4.prefs', JSON.stringify(next));
+        window.localStorage.setItem(
+          'harnessless.v4.prefs',
+          JSON.stringify(next),
+        );
       } catch {
         // Ignore storage errors.
       }
@@ -1473,12 +1490,21 @@ export function ForgeStudioApp({
             res.events.map(event => [String(event.id), event]),
           );
           for (const event of live) {
-            if (event.threadId !== threadId || res.hiddenEventIds?.includes(String(event.id))) continue;
+            if (
+              event.threadId !== threadId ||
+              res.hiddenEventIds?.includes(String(event.id))
+            )
+              continue;
             const stored = history.get(String(event.id));
             if (
               !stored ||
-              (['plan-updated','tool-call','assistant-message'].includes(event.kind) &&
-                (event.createdAt > stored.createdAt || (event.createdAt === stored.createdAt && stored.data.partial === true && event.data.partial !== true)))
+              (['plan-updated', 'tool-call', 'assistant-message'].includes(
+                event.kind,
+              ) &&
+                (event.createdAt > stored.createdAt ||
+                  (event.createdAt === stored.createdAt &&
+                    stored.data.partial === true &&
+                    event.data.partial !== true)))
             ) {
               history.set(String(event.id), event);
             }
@@ -2353,23 +2379,42 @@ export function ForgeStudioApp({
     });
   };
 
-  const handleThreadHistory = async (sessionId:string, threadId:string, postId:string, action:'rewind'|'fork', tail?:string) => {
+  const handleThreadHistory = async (
+    sessionId: string,
+    threadId: string,
+    postId: string,
+    action: 'rewind' | 'fork',
+    tail?: string,
+  ) => {
     const version = selectionVersion.current;
     let reason = '';
-    const ok = await withBusy(async () => {
-      const result = await v4Api.changeThreadHistory(sessionId,threadId,postId,action,tail);
-      if (selectionVersion.current !== version) return;
-      if (action === 'fork') {
-        await loadBootstrap();
-        setActiveCenterTabId('sess-'+result.sessionId);
-        handleSelectSession(result.sessionId);
-        setActiveChannel(result.channelId);
-        applySessionDetail(result.detail);
-      } else {
-        if (selectedSession.current === sessionId) applySessionDetail(result.detail);
-        if (focusedLiveThreadIdRef.current === threadId) await loadFocusedThreadEvents(threadId);
-      }
-    }, message => {reason = message;});
+    const ok = await withBusy(
+      async () => {
+        const result = await v4Api.changeThreadHistory(
+          sessionId,
+          threadId,
+          postId,
+          action,
+          tail,
+        );
+        if (selectionVersion.current !== version) return;
+        if (action === 'fork') {
+          await loadBootstrap();
+          setActiveCenterTabId('sess-' + result.sessionId);
+          handleSelectSession(result.sessionId);
+          setActiveChannel(result.channelId);
+          applySessionDetail(result.detail);
+        } else {
+          if (selectedSession.current === sessionId)
+            applySessionDetail(result.detail);
+          if (focusedLiveThreadIdRef.current === threadId)
+            await loadFocusedThreadEvents(threadId);
+        }
+      },
+      message => {
+        reason = message;
+      },
+    );
     if (!ok && reason) throw new Error(reason);
     return ok;
   };
@@ -3028,21 +3073,42 @@ export function ForgeStudioApp({
     {added: 0, removed: 0},
   );
 
-  const fileScopeKey=(activeSessionId??'')+':'+(sidebarThread?focusedLiveThreadId??'':'');
-  const [fileNavigation,setFileNavigation]=useState<{scope:string; request:WorkspaceFileRequest}>();
-  useEffect(()=>{
-    const navigate=(event:Event)=>{
+  const fileScopeKey =
+    (activeSessionId ?? '') +
+    ':' +
+    (sidebarThread ? (focusedLiveThreadId ?? '') : '');
+  const [fileNavigation, setFileNavigation] = useState<{
+    scope: string;
+    request: WorkspaceFileRequest;
+  }>();
+  useEffect(() => {
+    const navigate = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
-      const request:WorkspaceFileRequest=event.detail;
-      if (!request?.sessionId || !request.path || (request.sessionId!==activeSessionId && request.sessionId!==focusedLiveThread?.sessionId && request.sessionId!==focusedLiveThread?.sourceSessionId)) return;
+      const request: WorkspaceFileRequest = event.detail;
+      if (
+        !request?.sessionId ||
+        !request.path ||
+        (request.sessionId !== activeSessionId &&
+          request.sessionId !== focusedLiveThread?.sessionId &&
+          request.sessionId !== focusedLiveThread?.sourceSessionId)
+      )
+        return;
       event.preventDefault();
-      setFileNavigation({scope:fileScopeKey,request});
-      setActiveNav('chat');setActiveTab('doc');setInspectorOpen(true);
+      setFileNavigation({scope: fileScopeKey, request});
+      setActiveNav('chat');
+      setActiveTab('doc');
+      setInspectorOpen(true);
     };
-    window.addEventListener(workspaceFileEvent,navigate);
-    return ()=>window.removeEventListener(workspaceFileEvent,navigate);
-  },[activeSessionId,focusedLiveThread?.sessionId,focusedLiveThread?.sourceSessionId,fileScopeKey]);
-  const fileRequest=fileNavigation?.scope===fileScopeKey?fileNavigation.request:undefined;
+    window.addEventListener(workspaceFileEvent, navigate);
+    return () => window.removeEventListener(workspaceFileEvent, navigate);
+  }, [
+    activeSessionId,
+    focusedLiveThread?.sessionId,
+    focusedLiveThread?.sourceSessionId,
+    fileScopeKey,
+  ]);
+  const fileRequest =
+    fileNavigation?.scope === fileScopeKey ? fileNavigation.request : undefined;
   const inspectorVisible = activeNav === 'chat' && inspectorOpen;
   // Never auto-collapse the left sidebar when opening Flow/Docs/Board panels.
   const effectiveRailMode = false;
@@ -3209,7 +3275,9 @@ export function ForgeStudioApp({
           handleSelectNav('bot-group');
         }}
         onOpenBotWorker={worker => {
-          const matched = liveThreads.find(th => th.threadId === worker.threadId);
+          const matched = liveThreads.find(
+            th => th.threadId === worker.threadId,
+          );
           if (matched) {
             openThreadInCenter(matched);
           } else {
@@ -3264,527 +3332,533 @@ export function ForgeStudioApp({
         >
           <Suspense fallback={<PaneLoadingFallback language={language} />}>
             {inspectorVisible && activeTab === 'delivery' ? (
-            <section className="delivery-chat-container">
-              <div className="delivery-chat-heading">
-                <div className="delivery-chat-title">
-                  <span className="delivery-chat-avatar" aria-hidden="true">
-                    <StarburstMark size={18} prismatic />
-                  </span>
-                  <div>
-                    <strong>交付对话</strong>
-                    <span>真实运行归档 · Harnessless Bot</span>
+              <section className="delivery-chat-container">
+                <div className="delivery-chat-heading">
+                  <div className="delivery-chat-title">
+                    <span className="delivery-chat-avatar" aria-hidden="true">
+                      <StarburstMark size={18} prismatic />
+                    </span>
+                    <div>
+                      <strong>交付对话</strong>
+                      <span>真实运行归档 · Harnessless Bot</span>
+                    </div>
                   </div>
+                  <button type="button" onClick={() => setInspectorOpen(false)}>
+                    <span aria-hidden="true">←</span>返回当前聊天
+                  </button>
                 </div>
-                <button type="button" onClick={() => setInspectorOpen(false)}>
-                  <span aria-hidden="true">←</span>返回当前聊天
-                </button>
-              </div>
-              <div id="delivery-conversation" />
-            </section>
-          ) : activeNav === 'chat' &&
-            sidebarThread &&
-            (activeThreadRootId || focusedLiveThreadId) ? (
-            <ThreadDrawerTab
-              unreadQueue={detail?.unreadQueue}
-              key={focusedLiveThreadId ?? activeThreadRootId}
-              draftBuffer={chatDrafts.forChannel(
-                activeSessionId,
-                `thread:${focusedLiveThreadId ?? activeThreadRootId}`,
-              )}
-              rootPost={
-                detail?.posts?.find(post => post.id === activeThreadRootId) ??
-                null
-              }
-              replies={
-                detail?.posts?.filter(
-                  post =>
-                    post.parentPostId === activeThreadRootId &&
-                    activeThreadRootId !== null,
-                ) ?? []
-              }
-              focusedLiveThread={focusedLiveThread}
-              focusedThreadEvents={focusedThreadEvents}
-              chiefLiveState={chiefLiveState}
-              onSteerLiveThread={handleSteerLiveThread} detectedClis={detectedClis} gateway={gateway} kernels={kernels}
-              agents={gateway?.agents ?? []}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onReplyThread={handleReplyThread}
-              onThreadHistory={handleThreadHistory}
-              onOpenTab={openInspectorTab}
-              onReact={handleReactPost}
-              onToggleResolve={handleToggleResolveThread}
-              breadcrumbContext={{
-                projectName:
-                  detail?.session.workspacePath
-                    ?.trim()
-                    .replace(/[\\/]+$/, '')
-                    .split(/[\\/]/)
-                    .pop() ||
-                  focusedLiveThread?.repoLabel ||
-                  null,
-                parentTitle:
-                  detail?.session.title ||
-                  t(language, 'Bot 编排任务', 'Bot orchestration'),
-                inspectorOpen: inspectorVisible,
-                activeTab,
-                onBackToParent: () => {
-                  setSidebarThread(false);
-                  setFocusedLiveThreadId(null);
-                  setActiveThreadRootId(null);
-                },
-                onToggleFlow: () => {
-                  toggleInspectorTab('dag');
-                },
-                onToggleDocs: () => {
-                  toggleInspectorTab('doc');
-                },
-              }}
-            />
-          ) : activeNav === 'chat' ? (
-            <MasterChatPane
+                <div id="delivery-conversation" />
+              </section>
+            ) : activeNav === 'chat' &&
+              sidebarThread &&
+              (activeThreadRootId || focusedLiveThreadId) ? (
+              <ThreadDrawerTab
+                unreadQueue={detail?.unreadQueue}
+                key={focusedLiveThreadId ?? activeThreadRootId}
+                draftBuffer={chatDrafts.forChannel(
+                  activeSessionId,
+                  `thread:${focusedLiveThreadId ?? activeThreadRootId}`,
+                )}
+                rootPost={
+                  detail?.posts?.find(post => post.id === activeThreadRootId) ??
+                  null
+                }
+                replies={
+                  detail?.posts?.filter(
+                    post =>
+                      post.parentPostId === activeThreadRootId &&
+                      activeThreadRootId !== null,
+                  ) ?? []
+                }
+                focusedLiveThread={focusedLiveThread}
+                focusedThreadEvents={focusedThreadEvents}
+                chiefLiveState={chiefLiveState}
+                onSteerLiveThread={handleSteerLiveThread}
+                detectedClis={detectedClis}
+                gateway={gateway}
+                kernels={kernels}
+                agents={gateway?.agents ?? []}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onReplyThread={handleReplyThread}
+                onThreadHistory={handleThreadHistory}
+                onOpenTab={openInspectorTab}
+                onReact={handleReactPost}
+                onToggleResolve={handleToggleResolveThread}
+                breadcrumbContext={{
+                  projectName:
+                    detail?.session.workspacePath
+                      ?.trim()
+                      .replace(/[\\/]+$/, '')
+                      .split(/[\\/]/)
+                      .pop() ||
+                    focusedLiveThread?.repoLabel ||
+                    null,
+                  parentTitle:
+                    detail?.session.title ||
+                    t(language, 'Bot 编排任务', 'Bot orchestration'),
+                  inspectorOpen: inspectorVisible,
+                  activeTab,
+                  onBackToParent: () => {
+                    setSidebarThread(false);
+                    setFocusedLiveThreadId(null);
+                    setActiveThreadRootId(null);
+                  },
+                  onToggleFlow: () => {
+                    toggleInspectorTab('dag');
+                  },
+                  onToggleDocs: () => {
+                    toggleInspectorTab('doc');
+                  },
+                }}
+              />
+            ) : activeNav === 'chat' ? (
+              <MasterChatPane
                 onRenameSession={handleRenameSession}
-              draftBuffer={currentDraftBuffer}
-              session={detail?.session ?? null}
-              specRevision={detail?.specIR.revision ?? 0}
-              messages={detail?.messages ?? []}
-              posts={detail?.posts ?? []}
-              delegationSpans={detail?.delegationSpans}
-              channels={detail?.channels ?? []}
-              agents={gateway?.agents ?? []}
-              collabDoc={detail?.collabDoc}
-              collabFeed={detail?.collabFeed ?? []}
-              pins={detail?.pins ?? []}
-              diffs={detail?.diffs ?? []}
-              kernels={kernels}
-              detectedClis={detectedClis}
-              gateway={gateway}
-              recentSessions={sessions}
-              unreadQueue={detail?.unreadQueue ?? []}
-              pendingCommandApprovals={pendingCommandApprovals}
-              onResolveCommandApproval={handleResolveCommandApproval}
-              swarmSnapshot={swarmSnapshot}
-              chiefLiveState={chiefLiveState}
-              chiefToolEvents={chiefToolEvents}
-              liveThreads={liveThreads}
-              onOpenLiveThread={handleOpenLiveThread}
-              onResumeSwarmThread={handleResumeSwarmThread}
-              onDispatchSwarmThread={handleDispatchSwarmThread}
-              sessionCount={sessions.length}
-              pendingApprovalsCount={pendingApprovalsCount}
-              inspectorOpen={inspectorOpen}
-              activeTab={activeTab}
-              activeChannel={activeChannel}
-              theme={theme}
-              language={language}
-              prefillMention={prefillMention}
-              busy={busy || chatPending}
-              errorText={errorText ?? sessionLoadError}
-              onDismissError={() => {
-                setErrorText(null);
-                setSessionLoadError(null);
-              }}
-              onDemoRun={handleDemoRun}
-              onOpenFolderPrompt={handleOpenFolderPrompt}
-              onSelectWorkspaceFolder={handleOnboardFolder}
-              onClearWorkspaceFolder={handleNewSession}
-              onSelectChannel={handleSelectChannel}
-              onToggleTab={toggleInspectorTab}
-              onOpenTab={openInspectorTab}
-              onOpenSettings={openSettings}
-              onSendTurn={handleSendTurn}
-              onPostMessage={handlePostMessage}
-              onPostHistory={handlePostHistory}
-              historyMarkers={detail?.historyMarkers}
-              onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
-              onReactPost={handleReactPost}
-              onToggleResolveThread={handleToggleResolveThread}
-              onSelectPollOption={handleSelectPollOption}
-              onSaveMockupHtml={handleSaveMockupHtml}
-              onSubmitGrilling={handleSubmitGrilling}
-              onRerunQuantize={handleRunQuantize}
-              onApplyQueuedComments={handleApplyQueuedComments}
-              onToggleCommentQueue={(blockId, commentId) =>
-                handleUpdateDocComment(blockId, commentId, 'toggle_queue')
-              }
-              twinGraph={twinGraph}
-              superagentOverview={superagentOverview}
-              inlineInboxItems={inlineInboxItems}
-              onResolveSuperagent={(item, optId) =>
-                handleResolveAttention(
-                  item,
-                  optId === 'reject' ? 'reject' : 'approve',
-                )
-              }
-              onOpenFormalDecision={handleOpenFormalDecision}
-              onResolveInboxItem={handleResolveInboxItemInChat}
-              onOpenTwinPage={() => handleSelectNav('twin')}
-              onOpenAttentionPage={() => handleSelectNav('attention')}
-              onAdvanceTwin={handleAdvanceTwin}
-              onSelectSessionId={sid => {
-                setActiveCenterTabId(`sess-${sid}`);
-                void handleSelectSession(sid);
-              }}
-              onOpenProjectReference={handleOpenProjectReference}
-              focusPostId={
-                navHistory[navCursor]?.sessionId === activeSessionId
-                  ? navHistory[navCursor]?.chatAnchor?.postId
-                  : undefined
-              }
-            />
-          ) : activeNav === 'dashboard' ? (
-            <EngineeringDashboardView
-              overview={superagentOverview}
-              language={language}
-              theme={theme}
-              busy={busy}
-              onRefresh={() => loadBootstrap()}
-              onFocusWorkflow={sid => {
-                setActiveNav('chat');
-                setActiveCenterTabId(`sess-${sid}`);
-                void handleSelectSession(sid);
-              }}
-              onOpenTwinForWorkflow={sid => {
-                setActiveSessionId(sid);
-                void loadSessionDetail(sid);
-                setActiveNav('chat');
-                setActiveTab('dag');
-                setInspectorOpen(true);
-              }}
-              onOpenPage={page => handleSelectNav(page)}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'bot-group' && activeBotGroupId ? (
-            <BotGroupRoomView
-              groupId={activeBotGroupId}
-              bots={botSidebarSummary?.bots ?? []}
-              language={language}
-              onGroupChanged={() => void refreshBotSidebarSummary()}
-              onGroupDeleted={deletedId => {
-                if (activeBotGroupId === deletedId) {
-                  setActiveBotGroupId(null);
-                  handleSelectNav('chat');
+                draftBuffer={currentDraftBuffer}
+                session={detail?.session ?? null}
+                specRevision={detail?.specIR.revision ?? 0}
+                messages={detail?.messages ?? []}
+                posts={detail?.posts ?? []}
+                delegationSpans={detail?.delegationSpans}
+                channels={detail?.channels ?? []}
+                agents={gateway?.agents ?? []}
+                collabDoc={detail?.collabDoc}
+                collabFeed={detail?.collabFeed ?? []}
+                pins={detail?.pins ?? []}
+                diffs={detail?.diffs ?? []}
+                kernels={kernels}
+                detectedClis={detectedClis}
+                gateway={gateway}
+                recentSessions={sessions}
+                unreadQueue={detail?.unreadQueue ?? []}
+                pendingCommandApprovals={pendingCommandApprovals}
+                onResolveCommandApproval={handleResolveCommandApproval}
+                swarmSnapshot={swarmSnapshot}
+                chiefLiveState={chiefLiveState}
+                chiefToolEvents={chiefToolEvents}
+                liveThreads={liveThreads}
+                onOpenLiveThread={handleOpenLiveThread}
+                onResumeSwarmThread={handleResumeSwarmThread}
+                onDispatchSwarmThread={handleDispatchSwarmThread}
+                sessionCount={sessions.length}
+                pendingApprovalsCount={pendingApprovalsCount}
+                inspectorOpen={inspectorOpen}
+                activeTab={activeTab}
+                activeChannel={activeChannel}
+                theme={theme}
+                language={language}
+                prefillMention={prefillMention}
+                busy={busy || chatPending}
+                errorText={errorText ?? sessionLoadError}
+                onDismissError={() => {
+                  setErrorText(null);
+                  setSessionLoadError(null);
+                }}
+                onDemoRun={handleDemoRun}
+                onOpenFolderPrompt={handleOpenFolderPrompt}
+                onSelectWorkspaceFolder={handleOnboardFolder}
+                onClearWorkspaceFolder={handleNewSession}
+                onSelectChannel={handleSelectChannel}
+                onToggleTab={toggleInspectorTab}
+                onOpenTab={openInspectorTab}
+                onOpenSettings={openSettings}
+                onSendTurn={handleSendTurn}
+                onPostMessage={handlePostMessage}
+                onPostHistory={handlePostHistory}
+                historyMarkers={detail?.historyMarkers}
+                onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
+                onReactPost={handleReactPost}
+                onToggleResolveThread={handleToggleResolveThread}
+                onSelectPollOption={handleSelectPollOption}
+                onSaveMockupHtml={handleSaveMockupHtml}
+                onSubmitGrilling={handleSubmitGrilling}
+                onRerunQuantize={handleRunQuantize}
+                onApplyQueuedComments={handleApplyQueuedComments}
+                onToggleCommentQueue={(blockId, commentId) =>
+                  handleUpdateDocComment(blockId, commentId, 'toggle_queue')
                 }
-                void refreshBotSidebarSummary();
-              }}
-            />
-          ) : activeNav === 'bots' ? (
-            <BotWorkspaceCenterView
-              initialBotId={activeBotId}
-              liveThreads={liveThreads}
-              onOpenThread={openThreadInCenter}
-              language={language}
-              theme={theme}
-              onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
-              onOpenModelSettings={() => openSettings('models')}
-              onTwin={sid => {
-                setActiveSessionId(sid);
-                void loadSessionDetail(sid);
-                setActiveNav('chat');
-                setActiveTab('dag');
-                setInspectorOpen(true);
-              }}
-            />
-          ) : activeNav === 'twin' ? (
-            <TwinGraphView
-              graph={twinGraph}
-              plan={
-                detail && detail.session.id === twinGraph?.sessionId
-                  ? detail.activePlan
-                  : null
-              }
-              language={language}
-              theme={theme}
-              busy={busy}
-              onAdvance={handleAdvanceTwin}
-              onRollback={handleRollbackTwin}
-              onTogglePhase={handleToggleTwinPhase}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'attention' ? (
-            <EngineeringInboxView
-              inboxItemId={
-                suiteRecord?.page === 'attention' ? suiteRecord.id : undefined
-              }
-              onQuickChatRecordChange={quickSelection.attention}
-              superagentItems={superagentOverview?.needsYou ?? []}
-              liveThreads={liveThreads}
-              sessions={sessions}
-              onInboxItemsChange={setInlineInboxItems}
-              language={language}
-              theme={theme}
-              busy={busy}
-              onResolveSuperagent={(item, optId) =>
-                handleResolveAttention(
-                  item,
-                  optId === 'reject' ? 'reject' : 'approve',
-                )
-              }
-              onOpenFormalDecision={handleOpenFormalDecision}
-              onFocusInChat={sid => {
-                setActiveNav('chat');
-                setActiveCenterTabId(`sess-${sid}`);
-                void handleSelectSession(sid);
-              }}
-              onOpenRecord={(page, id, inboxItemId) => {
-                if (page === 'workflows') {
-                  handleSelectNav(page);
-                  return;
+                twinGraph={twinGraph}
+                superagentOverview={superagentOverview}
+                inlineInboxItems={inlineInboxItems}
+                onResolveSuperagent={(item, optId) =>
+                  handleResolveAttention(
+                    item,
+                    optId === 'reject' ? 'reject' : 'approve',
+                  )
                 }
-                openSuiteRecord(page, id, {
-                  nav: 'attention',
-                  sessionId: activeSessionId,
-                  recordId: inboxItemId,
-                });
-              }}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'messages' ? (
-            <EngineeringMessagesView
-              language={language}
-              theme={theme}
-              onOpenPage={page => handleSelectNav(page)}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'matrix' ? (
-            <ThreadMatrixView
-              language={language}
-              theme={theme}
-              swarmThreads={swarmSnapshot?.threads ?? []}
-              sessions={sessions}
-              activeSessionId={activeSessionId}
-              onSelectSession={sid => {
-                setActiveNav('chat');
-                setActiveCenterTabId(`sess-${sid}`);
-                void handleSelectSession(sid);
-              }}
-              onOpenSwarmThread={tid => {
-                const match = (swarmSnapshot?.threads ?? []).find(
-                  th => th.threadId === tid,
-                );
-                setActiveNav('chat');
-                openInspectorTab('thread', {
-                  threadId: match?.rootPostId ?? tid,
-                });
-              }}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'meetings' ? (
-            <EngineeringMeetingsView
-              onQuickChatRecordChange={quickSelection.meetings}
-              language={language}
-              theme={theme}
-              meetingId={
-                suiteRecord?.page === 'meetings' ? suiteRecord.id : undefined
-              }
-              onSelectMeeting={id => openSuiteRecord('meetings', id)}
-              onOpenPage={openSuiteRecord}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'tasks' ? (
-            <EngineeringTasksView
-              activeSessionId={activeSessionId}
-              onQuickChatRecordChange={quickSelection.tasks}
-              key={suiteRecord?.page === 'tasks' ? suiteRecord.id : 'tasks'}
-              language={language}
-              theme={theme}
-              taskId={
-                suiteRecord?.page === 'tasks' ? suiteRecord.id : undefined
-              }
-              liveThreads={liveThreads}
-              onOpenInbox={() => setActiveNav('attention')}
-              onOpenTaskFlow={sid => {
-                setActiveSessionId(sid);
-                void loadSessionDetail(sid);
-                setActiveNav('chat');
-                openInspectorTab('dag');
-              }}
-              onOpenMeeting={id => openSuiteRecord('meetings', id)}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'notes' ? (
-            <EngineeringNotesDocsView
-              onQuickChatRecordChange={quickSelection.notes}
-              key={suiteRecord?.page === 'notes' ? suiteRecord.id : 'notes'}
-              mode="notes"
-              language={language}
-              theme={theme}
-              noteId={
-                suiteRecord?.page === 'notes' ? suiteRecord.id : undefined
-              }
-              onOpenMeeting={id => openSuiteRecord('meetings', id)}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'documents' ? (
-            <RequirementSpecWorkbenchView
-              language={language}
-              theme={theme}
-              activeWorkspacePath={detail?.session.workspacePath ?? ''}
-              activeSessionId={activeSessionId}
-              workspaceOptions={sessions
-                .filter(s => Boolean(s.workspacePath))
-                .map(s => ({
-                  label:
-                    s.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) ||
-                    s.title,
-                  workspacePath: s.workspacePath,
-                  sessionId: s.id,
-                }))}
-              onOpenBotGroup={groupId => {
-                setActiveBotGroupId(groupId);
-                void refreshBotSidebarSummary();
-                setActiveNav('bot-group');
-              }}
-              onOpenTasks={() => setActiveNav('tasks')}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'whiteboards' ? (
-            <EngineeringWhiteboardsView
-              boardId={
-                suiteRecord?.page === 'whiteboards' ? suiteRecord.id : undefined
-              }
-              onQuickChatRecordChange={quickSelection.whiteboards}
-              onOpenEntity={(boardId, page, id) =>
-                openSuiteRecord(page, id, {
-                  nav: 'whiteboards',
-                  sessionId: activeSessionId,
-                  recordId: boardId,
-                })
-              }
-              language={language}
-              theme={theme}
-              twinGraph={twinGraph}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'workflows' ? (
-            <EngineeringWorkflowsView
-              resetKey={loopsResetKey}
-              language={language}
-              theme={theme}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'memory' ? (
-            <EngineeringMemoryView
-              language={language}
-              theme={theme}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'apps' ? (
-            <AppLibraryView
-              detectedClis={detectedClis}
-              language={language}
-              theme={theme}
-              onOpenSettings={openSettings}
-              onBackToChat={() => setActiveNav('chat')}
-            />
-          ) : activeNav === 'triage' ? (
-            <FeedbackTriageView
-              theme={theme}
-              language={language}
-              customTopics={localizeTriageTopics(triageTopics, language)}
-              onCreateTopic={input => {
-                const created: TriageTopic = {
-                  id: `triage-${Date.now()}`,
-                  title: input.title,
-                  category: input.category,
-                  status: 'open',
-                  severity: input.severity,
-                  author: 'human',
-                  participants: ['human', 'master'],
-                  votes: 1,
-                  tags: input.tags,
-                  body: input.body,
-                  createdAt: new Date().toISOString(),
-                  replies: [],
-                };
-                persistTopics([created, ...triageTopics]);
-              }}
-              onVoteTopic={id => {
-                persistTopics(
-                  triageTopics.map(t =>
-                    t.id === id ? {...t, votes: t.votes + 1} : t,
-                  ),
-                );
-              }}
-              onToggleResolved={id => {
-                persistTopics(
-                  triageTopics.map(t =>
-                    t.id === id
-                      ? {
-                          ...t,
-                          status: t.status === 'resolved' ? 'open' : 'resolved',
-                        }
-                      : t,
-                  ),
-                );
-              }}
-              onReplyTopic={(id, body) => {
-                persistTopics(
-                  triageTopics.map(t =>
-                    t.id === id
-                      ? {
-                          ...t,
-                          replies: [
-                            ...t.replies,
-                            {
-                              id: `rep-${Date.now()}`,
-                              author: 'human',
-                              body,
-                              createdAt: new Date().toISOString(),
-                            },
-                          ],
-                        }
-                      : t,
-                  ),
-                );
-              }}
-              onDispatchToMaster={topic => {
-                setActiveNav('chat');
-                void handleSendTurn(
-                  t(
-                    language,
-                    `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
-                    `Investigate triage topic "${topic.title}":\n${topic.body}`,
-                  ),
-                  {targetKernel: 'master', action: 'chat'},
-                );
-              }}
-              pins={detail?.pins ?? []}
-              findings={detail?.latestShip?.findings ?? []}
-              collabFeed={detail?.collabFeed ?? []}
-            />
-          ) : (
-            <LibraryViews
-              view={activeNav}
-              detail={detail}
-              sessions={sessions}
-              kernels={kernels}
-              roleRouting={roleRouting}
-              hostedApps={hostedApps}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onBackToChat={tab => {
-                setActiveNav('chat');
-                if (tab) {
-                  setActiveTab(tab);
+                onOpenFormalDecision={handleOpenFormalDecision}
+                onResolveInboxItem={handleResolveInboxItemInChat}
+                onOpenTwinPage={() => handleSelectNav('twin')}
+                onOpenAttentionPage={() => handleSelectNav('attention')}
+                onAdvanceTwin={handleAdvanceTwin}
+                onSelectSessionId={sid => {
+                  setActiveCenterTabId(`sess-${sid}`);
+                  void handleSelectSession(sid);
+                }}
+                onOpenProjectReference={handleOpenProjectReference}
+                focusPostId={
+                  navHistory[navCursor]?.sessionId === activeSessionId
+                    ? navHistory[navCursor]?.chatAnchor?.postId
+                    : undefined
+                }
+              />
+            ) : activeNav === 'dashboard' ? (
+              <EngineeringDashboardView
+                overview={superagentOverview}
+                language={language}
+                theme={theme}
+                busy={busy}
+                onRefresh={() => loadBootstrap()}
+                onFocusWorkflow={sid => {
+                  setActiveNav('chat');
+                  setActiveCenterTabId(`sess-${sid}`);
+                  void handleSelectSession(sid);
+                }}
+                onOpenTwinForWorkflow={sid => {
+                  setActiveSessionId(sid);
+                  void loadSessionDetail(sid);
+                  setActiveNav('chat');
+                  setActiveTab('dag');
                   setInspectorOpen(true);
+                }}
+                onOpenPage={page => handleSelectNav(page)}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'bot-group' && activeBotGroupId ? (
+              <BotGroupRoomView
+                groupId={activeBotGroupId}
+                bots={botSidebarSummary?.bots ?? []}
+                language={language}
+                onGroupChanged={() => void refreshBotSidebarSummary()}
+                onGroupDeleted={deletedId => {
+                  if (activeBotGroupId === deletedId) {
+                    setActiveBotGroupId(null);
+                    handleSelectNav('chat');
+                  }
+                  void refreshBotSidebarSummary();
+                }}
+              />
+            ) : activeNav === 'bots' ? (
+              <BotWorkspaceCenterView
+                initialBotId={activeBotId}
+                liveThreads={liveThreads}
+                onOpenThread={openThreadInCenter}
+                language={language}
+                theme={theme}
+                onChiefChat={() => handleSelectSession(BOT_INBOX_SESSION_ID)}
+                onOpenModelSettings={() => openSettings('models')}
+                onTwin={sid => {
+                  setActiveSessionId(sid);
+                  void loadSessionDetail(sid);
+                  setActiveNav('chat');
+                  setActiveTab('dag');
+                  setInspectorOpen(true);
+                }}
+              />
+            ) : activeNav === 'twin' ? (
+              <TwinGraphView
+                graph={twinGraph}
+                plan={
+                  detail && detail.session.id === twinGraph?.sessionId
+                    ? detail.activePlan
+                    : null
                 }
-              }}
-              onSelectSession={handleSelectSession}
-              onOnboardFolder={handleOnboardFolder}
-              onDemoRun={handleDemoRun}
-              onProbeKernels={handleProbeKernels}
-              onUpdateRouting={handleUpdateRouting}
-              onPostCollab={handlePostCollab}
-              onControlApp={handleControlApp}
-              onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
-              onOpenSettings={openSettings}
-              onSwitchToLegacy={onSwitchToLegacy}
-              onReportFinding={handleSendFindingToTriage}
-            />
-          )}
+                language={language}
+                theme={theme}
+                busy={busy}
+                onAdvance={handleAdvanceTwin}
+                onRollback={handleRollbackTwin}
+                onTogglePhase={handleToggleTwinPhase}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'attention' ? (
+              <EngineeringInboxView
+                inboxItemId={
+                  suiteRecord?.page === 'attention' ? suiteRecord.id : undefined
+                }
+                onQuickChatRecordChange={quickSelection.attention}
+                superagentItems={superagentOverview?.needsYou ?? []}
+                liveThreads={liveThreads}
+                sessions={sessions}
+                onInboxItemsChange={setInlineInboxItems}
+                language={language}
+                theme={theme}
+                busy={busy}
+                onResolveSuperagent={(item, optId) =>
+                  handleResolveAttention(
+                    item,
+                    optId === 'reject' ? 'reject' : 'approve',
+                  )
+                }
+                onOpenFormalDecision={handleOpenFormalDecision}
+                onFocusInChat={sid => {
+                  setActiveNav('chat');
+                  setActiveCenterTabId(`sess-${sid}`);
+                  void handleSelectSession(sid);
+                }}
+                onOpenRecord={(page, id, inboxItemId) => {
+                  if (page === 'workflows') {
+                    handleSelectNav(page);
+                    return;
+                  }
+                  openSuiteRecord(page, id, {
+                    nav: 'attention',
+                    sessionId: activeSessionId,
+                    recordId: inboxItemId,
+                  });
+                }}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'messages' ? (
+              <EngineeringMessagesView
+                language={language}
+                theme={theme}
+                onOpenPage={page => handleSelectNav(page)}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'matrix' ? (
+              <ThreadMatrixView
+                language={language}
+                theme={theme}
+                swarmThreads={swarmSnapshot?.threads ?? []}
+                sessions={sessions}
+                activeSessionId={activeSessionId}
+                onSelectSession={sid => {
+                  setActiveNav('chat');
+                  setActiveCenterTabId(`sess-${sid}`);
+                  void handleSelectSession(sid);
+                }}
+                onOpenSwarmThread={tid => {
+                  const match = (swarmSnapshot?.threads ?? []).find(
+                    th => th.threadId === tid,
+                  );
+                  setActiveNav('chat');
+                  openInspectorTab('thread', {
+                    threadId: match?.rootPostId ?? tid,
+                  });
+                }}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'meetings' ? (
+              <EngineeringMeetingsView
+                onQuickChatRecordChange={quickSelection.meetings}
+                language={language}
+                theme={theme}
+                meetingId={
+                  suiteRecord?.page === 'meetings' ? suiteRecord.id : undefined
+                }
+                onSelectMeeting={id => openSuiteRecord('meetings', id)}
+                onOpenPage={openSuiteRecord}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'tasks' ? (
+              <EngineeringTasksView
+                activeSessionId={activeSessionId}
+                onQuickChatRecordChange={quickSelection.tasks}
+                key={suiteRecord?.page === 'tasks' ? suiteRecord.id : 'tasks'}
+                language={language}
+                theme={theme}
+                taskId={
+                  suiteRecord?.page === 'tasks' ? suiteRecord.id : undefined
+                }
+                liveThreads={liveThreads}
+                onOpenInbox={() => setActiveNav('attention')}
+                onOpenTaskFlow={sid => {
+                  setActiveSessionId(sid);
+                  void loadSessionDetail(sid);
+                  setActiveNav('chat');
+                  openInspectorTab('dag');
+                }}
+                onOpenMeeting={id => openSuiteRecord('meetings', id)}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'notes' ? (
+              <EngineeringNotesDocsView
+                onQuickChatRecordChange={quickSelection.notes}
+                key={suiteRecord?.page === 'notes' ? suiteRecord.id : 'notes'}
+                mode="notes"
+                language={language}
+                theme={theme}
+                noteId={
+                  suiteRecord?.page === 'notes' ? suiteRecord.id : undefined
+                }
+                onOpenMeeting={id => openSuiteRecord('meetings', id)}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'documents' ? (
+              <RequirementSpecWorkbenchView
+                language={language}
+                theme={theme}
+                activeWorkspacePath={detail?.session.workspacePath ?? ''}
+                activeSessionId={activeSessionId}
+                workspaceOptions={sessions
+                  .filter(s => Boolean(s.workspacePath))
+                  .map(s => ({
+                    label:
+                      s.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) ||
+                      s.title,
+                    workspacePath: s.workspacePath,
+                    sessionId: s.id,
+                  }))}
+                onOpenBotGroup={groupId => {
+                  setActiveBotGroupId(groupId);
+                  void refreshBotSidebarSummary();
+                  setActiveNav('bot-group');
+                }}
+                onOpenTasks={() => setActiveNav('tasks')}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'whiteboards' ? (
+              <EngineeringWhiteboardsView
+                boardId={
+                  suiteRecord?.page === 'whiteboards'
+                    ? suiteRecord.id
+                    : undefined
+                }
+                onQuickChatRecordChange={quickSelection.whiteboards}
+                onOpenEntity={(boardId, page, id) =>
+                  openSuiteRecord(page, id, {
+                    nav: 'whiteboards',
+                    sessionId: activeSessionId,
+                    recordId: boardId,
+                  })
+                }
+                language={language}
+                theme={theme}
+                twinGraph={twinGraph}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'workflows' ? (
+              <EngineeringWorkflowsView
+                resetKey={loopsResetKey}
+                language={language}
+                theme={theme}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'memory' ? (
+              <EngineeringMemoryView
+                language={language}
+                theme={theme}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'apps' ? (
+              <AppLibraryView
+                detectedClis={detectedClis}
+                language={language}
+                theme={theme}
+                onOpenSettings={openSettings}
+                onBackToChat={() => setActiveNav('chat')}
+              />
+            ) : activeNav === 'triage' ? (
+              <FeedbackTriageView
+                theme={theme}
+                language={language}
+                customTopics={localizeTriageTopics(triageTopics, language)}
+                onCreateTopic={input => {
+                  const created: TriageTopic = {
+                    id: `triage-${Date.now()}`,
+                    title: input.title,
+                    category: input.category,
+                    status: 'open',
+                    severity: input.severity,
+                    author: 'human',
+                    participants: ['human', 'master'],
+                    votes: 1,
+                    tags: input.tags,
+                    body: input.body,
+                    createdAt: new Date().toISOString(),
+                    replies: [],
+                  };
+                  persistTopics([created, ...triageTopics]);
+                }}
+                onVoteTopic={id => {
+                  persistTopics(
+                    triageTopics.map(t =>
+                      t.id === id ? {...t, votes: t.votes + 1} : t,
+                    ),
+                  );
+                }}
+                onToggleResolved={id => {
+                  persistTopics(
+                    triageTopics.map(t =>
+                      t.id === id
+                        ? {
+                            ...t,
+                            status:
+                              t.status === 'resolved' ? 'open' : 'resolved',
+                          }
+                        : t,
+                    ),
+                  );
+                }}
+                onReplyTopic={(id, body) => {
+                  persistTopics(
+                    triageTopics.map(t =>
+                      t.id === id
+                        ? {
+                            ...t,
+                            replies: [
+                              ...t.replies,
+                              {
+                                id: `rep-${Date.now()}`,
+                                author: 'human',
+                                body,
+                                createdAt: new Date().toISOString(),
+                              },
+                            ],
+                          }
+                        : t,
+                    ),
+                  );
+                }}
+                onDispatchToMaster={topic => {
+                  setActiveNav('chat');
+                  void handleSendTurn(
+                    t(
+                      language,
+                      `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
+                      `Investigate triage topic "${topic.title}":\n${topic.body}`,
+                    ),
+                    {targetKernel: 'master', action: 'chat'},
+                  );
+                }}
+                pins={detail?.pins ?? []}
+                findings={detail?.latestShip?.findings ?? []}
+                collabFeed={detail?.collabFeed ?? []}
+              />
+            ) : (
+              <LibraryViews
+                view={activeNav}
+                detail={detail}
+                sessions={sessions}
+                kernels={kernels}
+                roleRouting={roleRouting}
+                hostedApps={hostedApps}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onBackToChat={tab => {
+                  setActiveNav('chat');
+                  if (tab) {
+                    setActiveTab(tab);
+                    setInspectorOpen(true);
+                  }
+                }}
+                onSelectSession={handleSelectSession}
+                onOnboardFolder={handleOnboardFolder}
+                onDemoRun={handleDemoRun}
+                onProbeKernels={handleProbeKernels}
+                onUpdateRouting={handleUpdateRouting}
+                onPostCollab={handlePostCollab}
+                onControlApp={handleControlApp}
+                onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
+                onOpenSettings={openSettings}
+                onSwitchToLegacy={onSwitchToLegacy}
+                onReportFinding={handleSendFindingToTriage}
+              />
+            )}
           </Suspense>
         </RecoverableErrorBoundary>
         {activeNav === 'chat' && detail ? (
@@ -3828,113 +3902,126 @@ export function ForgeStudioApp({
         >
           <Suspense fallback={<PaneLoadingFallback language={language} />}>
             <RightWorkspacePane
-            fileRequest={fileRequest}
-            fileSessionId={fileRequest?.sessionId ?? (sidebarThread?focusedLiveThread?.sessionId:undefined) ?? activeSessionId ?? undefined}
-            fileThreadId={fileRequest ? fileRequest.threadId : (sidebarThread?focusedLiveThread?.threadId:undefined)}
-            isOpen={inspectorVisible}
-            widthPx={rightWidthPx}
-            isDragging={isDraggingSplitter}
-            paneDock={paneDock}
-            paneFill={paneFill}
-            onPaneDockChange={next => {
-              setPaneDock(next);
-              setPaneFill(false);
-            }}
-            onPaneFillChange={next => setPaneFill(next)}
-            onPaneSplit={() => {
-              setPaneFill(false);
-              if (paneDock === 'top' || paneDock === 'bottom') {
-                setPaneDock('right');
+              fileRequest={fileRequest}
+              fileSessionId={
+                fileRequest?.sessionId ??
+                (sidebarThread ? focusedLiveThread?.sessionId : undefined) ??
+                activeSessionId ??
+                undefined
               }
-              const avail = Math.max(
-                640,
-                window.innerWidth - (sidebarCollapsed ? 16 : 244),
-              );
-              setRightWidthPx(Math.round(avail / 2));
-            }}
-            onOpenNewWindow={() => {
-              const url = new URL(window.location.href);
-              if (activeSessionId) {
-                url.searchParams.set('session', activeSessionId);
+              fileThreadId={
+                fileRequest
+                  ? fileRequest.threadId
+                  : sidebarThread
+                    ? focusedLiveThread?.threadId
+                    : undefined
               }
-              if (focusedLiveThreadId) {
-                url.searchParams.set('thread', focusedLiveThreadId);
-              }
-              url.searchParams.set('tab', activeTab);
-              url.searchParams.set('popout', '1');
-              window.open(url.toString(), '_blank', 'width=980,height=780');
-            }}
-            onStartResize={handleSplitterMouseDown}
-            onClose={() => {
-              setPaneFill(false);
-              setInspectorOpen(false);
-              setRailManualExpanded(false);
-            }}
-            activeTab={activeTab}
-            activeChannel={activeChannel}
-            activeProfileMemberId={activeProfileMemberId}
-            onSelectTab={openInspectorTab}
-            onMentionMember={handleMentionHandle}
-            onClonePersona={handleClonePersona}
-            onDeleteMember={handleDeleteMember}
-            onOpenSettings={() => openSettings('models')}
-            detail={detail}
-            agents={gateway?.agents ?? []}
-            chatDrafts={chatDrafts}
-            activeThreadRootId={activeThreadRootId}
-            liveThreads={liveThreads}
-            focusedLiveThread={focusedLiveThread}
-            focusedThreadEvents={focusedThreadEvents}
-            chiefLiveState={chiefLiveState}
-            onSelectLiveThread={handleOpenLiveThread}
-            onClearFocusedLiveThread={() => {
-              setFocusedLiveThreadId(null);
-              setActiveThreadRootId(null);
-            }}
-            onSteerLiveThread={handleSteerLiveThread} detectedClis={detectedClis} gateway={gateway}
-            focusedDocBlockId={focusedDocBlockId}
-            kernels={kernels}
-            roleRouting={roleRouting}
-            theme={theme}
-            language={language}
-            selfApprovalBlockedMsg={selfApprovalBlockedMsg}
-            busy={busy}
-            onSaveDocBlock={handleSaveDocBlock}
-            onAddDocComment={handleAddDocComment}
-            onUpdateDocComment={handleUpdateDocComment}
-            onApplyQueuedComments={async (prompt, commentIds) => {
-              await handleApplyQueuedComments(prompt, commentIds);
-            }}
-            onRunNestedCouncil={handleRunNestedCouncil}
-            onCompilePrdToSpec={handleCompilePrdToSpec}
-            onReplyThread={handleReplyThread}
+              isOpen={inspectorVisible}
+              widthPx={rightWidthPx}
+              isDragging={isDraggingSplitter}
+              paneDock={paneDock}
+              paneFill={paneFill}
+              onPaneDockChange={next => {
+                setPaneDock(next);
+                setPaneFill(false);
+              }}
+              onPaneFillChange={next => setPaneFill(next)}
+              onPaneSplit={() => {
+                setPaneFill(false);
+                if (paneDock === 'top' || paneDock === 'bottom') {
+                  setPaneDock('right');
+                }
+                const avail = Math.max(
+                  640,
+                  window.innerWidth - (sidebarCollapsed ? 16 : 244),
+                );
+                setRightWidthPx(Math.round(avail / 2));
+              }}
+              onOpenNewWindow={() => {
+                const url = new URL(window.location.href);
+                if (activeSessionId) {
+                  url.searchParams.set('session', activeSessionId);
+                }
+                if (focusedLiveThreadId) {
+                  url.searchParams.set('thread', focusedLiveThreadId);
+                }
+                url.searchParams.set('tab', activeTab);
+                url.searchParams.set('popout', '1');
+                window.open(url.toString(), '_blank', 'width=980,height=780');
+              }}
+              onStartResize={handleSplitterMouseDown}
+              onClose={() => {
+                setPaneFill(false);
+                setInspectorOpen(false);
+                setRailManualExpanded(false);
+              }}
+              activeTab={activeTab}
+              activeChannel={activeChannel}
+              activeProfileMemberId={activeProfileMemberId}
+              onSelectTab={openInspectorTab}
+              onMentionMember={handleMentionHandle}
+              onClonePersona={handleClonePersona}
+              onDeleteMember={handleDeleteMember}
+              onOpenSettings={() => openSettings('models')}
+              detail={detail}
+              agents={gateway?.agents ?? []}
+              chatDrafts={chatDrafts}
+              activeThreadRootId={activeThreadRootId}
+              liveThreads={liveThreads}
+              focusedLiveThread={focusedLiveThread}
+              focusedThreadEvents={focusedThreadEvents}
+              chiefLiveState={chiefLiveState}
+              onSelectLiveThread={handleOpenLiveThread}
+              onClearFocusedLiveThread={() => {
+                setFocusedLiveThreadId(null);
+                setActiveThreadRootId(null);
+              }}
+              onSteerLiveThread={handleSteerLiveThread}
+              detectedClis={detectedClis}
+              gateway={gateway}
+              focusedDocBlockId={focusedDocBlockId}
+              kernels={kernels}
+              roleRouting={roleRouting}
+              theme={theme}
+              language={language}
+              selfApprovalBlockedMsg={selfApprovalBlockedMsg}
+              busy={busy}
+              onSaveDocBlock={handleSaveDocBlock}
+              onAddDocComment={handleAddDocComment}
+              onUpdateDocComment={handleUpdateDocComment}
+              onApplyQueuedComments={async (prompt, commentIds) => {
+                await handleApplyQueuedComments(prompt, commentIds);
+              }}
+              onRunNestedCouncil={handleRunNestedCouncil}
+              onCompilePrdToSpec={handleCompilePrdToSpec}
+              onReplyThread={handleReplyThread}
               onThreadHistory={handleThreadHistory}
-            onToggleResolveThread={handleToggleResolveThread}
-            onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
-            onReactPost={handleReactPost}
-            onSaveMockupHtml={handleSaveMockupHtml}
-            onSelectPollOption={handleSelectPollOption}
-            onDecompose={handleDecompose}
-            onMutateTasks={handleMutateTasks}
-            onExecuteTasks={handleExecuteTasks}
-            onSaveBoard={handleSaveBoard}
-            onCreatePin={handleCreatePin}
-            onResolvePin={handleResolvePin}
-            onRunQuantize={handleRunQuantize}
-            onRunShip={handleRunShip}
-            onApproveAndDeliver={handleApproveAndDeliver}
-            onMergeDelivery={handleMergeDelivery}
-            onRejectAndPin={handleRejectAndPin}
-            onSendFindingToTriage={handleSendFindingToTriage}
-            onProbeKernels={handleProbeKernels}
-            onUpdateRouting={handleUpdateRouting}
-            onPostCollab={handlePostCollab}
-            twinGraph={twinGraph}
-            onRollbackTwin={handleRollbackTwin}
-            onOpenFullTwinGraph={() => handleSelectNav('twin')}
-            focusedFlowTask={focusedFlowTask}
-            onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
-          />
+              onToggleResolveThread={handleToggleResolveThread}
+              onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
+              onReactPost={handleReactPost}
+              onSaveMockupHtml={handleSaveMockupHtml}
+              onSelectPollOption={handleSelectPollOption}
+              onDecompose={handleDecompose}
+              onMutateTasks={handleMutateTasks}
+              onExecuteTasks={handleExecuteTasks}
+              onSaveBoard={handleSaveBoard}
+              onCreatePin={handleCreatePin}
+              onResolvePin={handleResolvePin}
+              onRunQuantize={handleRunQuantize}
+              onRunShip={handleRunShip}
+              onApproveAndDeliver={handleApproveAndDeliver}
+              onMergeDelivery={handleMergeDelivery}
+              onRejectAndPin={handleRejectAndPin}
+              onSendFindingToTriage={handleSendFindingToTriage}
+              onProbeKernels={handleProbeKernels}
+              onUpdateRouting={handleUpdateRouting}
+              onPostCollab={handlePostCollab}
+              twinGraph={twinGraph}
+              onRollbackTwin={handleRollbackTwin}
+              onOpenFullTwinGraph={() => handleSelectNav('twin')}
+              focusedFlowTask={focusedFlowTask}
+              onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
+            />
           </Suspense>
         </RecoverableErrorBoundary>
       ) : null}
@@ -4101,11 +4188,7 @@ export function ForgeStudioApp({
                   {
                     id: 'apps' as const,
                     kind: 'CLI',
-                    title: t(
-                      language,
-                      '本机 CLI 与连接 (Apps)',
-                      'CLIs & Apps',
-                    ),
+                    title: t(language, '本机 CLI 与连接 (Apps)', 'CLIs & Apps'),
                     sub: t(
                       language,
                       '本机自动检测官方 CLI 与模型路由',

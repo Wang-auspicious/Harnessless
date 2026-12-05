@@ -96,9 +96,17 @@ export function SidebarBotsSection({
         );
         return;
       }
-      if (ev.type === 'v4.bot_group.message' || ev.type === 'v4.bot_group.stopped') {
+      if (
+        ev.type === 'v4.bot_group.message' ||
+        ev.type === 'v4.bot_group.stopped'
+      ) {
         const msg = data['message'] as
-          | {readonly turns?: readonly {readonly botId?: string; readonly status?: string}[]}
+          | {
+              readonly turns?: readonly {
+                readonly botId?: string;
+                readonly status?: string;
+              }[];
+            }
           | undefined;
         if (ev.type === 'v4.bot_group.stopped') {
           setLiveBotActivity({});
@@ -241,11 +249,15 @@ export function SidebarBotsSection({
                 <span className="sbs-row-name">{bot.name}</span>
                 {formatShortAge(bot.updatedAt) ? (
                   <span className="sbs-row-age">
-                    {liveBotActivity[bot.botId] ? 'now' : formatShortAge(bot.updatedAt)}
+                    {liveBotActivity[bot.botId]
+                      ? 'now'
+                      : formatShortAge(bot.updatedAt)}
                   </span>
                 ) : null}
               </span>
-              {liveBotActivity[bot.botId] || bot.activeActivity || bot.latestPreview ? (
+              {liveBotActivity[bot.botId] ||
+              bot.activeActivity ||
+              bot.latestPreview ? (
                 <span
                   className={`sbs-row-sub${
                     liveBotActivity[bot.botId] || bot.signal === 'working'
@@ -515,37 +527,33 @@ export function SidebarBotsSection({
         <div className="sbs-list" data-testid="sidebar-bots-list">
           {visibleBots.map(renderBotRow)}
           {regularGroups.map(renderGroupRow)}
-          {specReviewGroups.length === 1
-            ? renderGroupRow(specReviewGroups[0]!)
-            : specReviewGroups.length > 1 ? (
-                <div
-                  className="sbs-spec-folder"
-                  data-testid="sidebar-spec-review-folder"
-                >
-                  <button
-                    type="button"
-                    className="sbs-spec-folder-toggle"
-                    aria-expanded={specFolderOpen}
-                    onClick={() => setSpecGroupsExpanded(prev => !prev)}
-                  >
-                    <CdsIcon
-                      name={specFolderOpen ? 'CaretDown' : 'CaretRight'}
-                      size="xs"
-                    />
-                    <span>
-                      {t(language, 'Spec 评审记录', 'Spec reviews')}
-                    </span>
-                    <span className="sbs-count">
-                      {specReviewGroups.length}
-                    </span>
-                  </button>
-                  {specFolderOpen ? (
-                    <div className="sbs-spec-folder-list">
-                      {specReviewGroups.map(renderGroupRow)}
-                    </div>
-                  ) : null}
+          {specReviewGroups.length === 1 ? (
+            renderGroupRow(specReviewGroups[0]!)
+          ) : specReviewGroups.length > 1 ? (
+            <div
+              className="sbs-spec-folder"
+              data-testid="sidebar-spec-review-folder"
+            >
+              <button
+                type="button"
+                className="sbs-spec-folder-toggle"
+                aria-expanded={specFolderOpen}
+                onClick={() => setSpecGroupsExpanded(prev => !prev)}
+              >
+                <CdsIcon
+                  name={specFolderOpen ? 'CaretDown' : 'CaretRight'}
+                  size="xs"
+                />
+                <span>{t(language, 'Spec 评审记录', 'Spec reviews')}</span>
+                <span className="sbs-count">{specReviewGroups.length}</span>
+              </button>
+              {specFolderOpen ? (
+                <div className="sbs-spec-folder-list">
+                  {specReviewGroups.map(renderGroupRow)}
                 </div>
               ) : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </section>

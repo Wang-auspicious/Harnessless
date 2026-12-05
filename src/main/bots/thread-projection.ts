@@ -2,7 +2,10 @@ import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
 import {readFileChange} from '../../shared/conversation-files.ts';
 import {orderedThreadReplies} from '../../shared/thread-conversation.ts';
-import {archivedThreadFileScope, restoreArchivedToolDetails} from '../daemon/archived-thread-files.ts';
+import {
+  archivedThreadFileScope,
+  restoreArchivedToolDetails,
+} from '../daemon/archived-thread-files.ts';
 import {
   detectNativeTranscriptCli,
   readNativeTranscriptIncremental,
@@ -390,7 +393,9 @@ function projectSwarmRow(
     repoId: sess?.repoId ?? '',
     repoLabel:
       repo?.name ||
-      (th.sessionId === BOT_INBOX_SESSION_ID ? 'Harnessless Bot' : sess?.title || ''),
+      (th.sessionId === BOT_INBOX_SESSION_ID
+        ? 'Harnessless Bot'
+        : sess?.title || ''),
     botId,
     botName: identity.botName,
     vendorBrand: identity.vendorBrand,
@@ -540,7 +545,9 @@ function projectNativeTranscriptEvents(
       } else if (block.type === 'tool-call') {
         const callId = block.toolCallId ?? eventId;
         const inputObj =
-          block.input && typeof block.input === 'object' && !Array.isArray(block.input)
+          block.input &&
+          typeof block.input === 'object' &&
+          !Array.isArray(block.input)
             ? (block.input as Record<string, unknown>)
             : undefined;
         const pathCandidate =
@@ -633,12 +640,18 @@ export function readThreadEventLog(
         'SELECT transcript_path, archived_transcript_path FROM chief_threads WHERE id=?',
       )
       .get(threadId) as
-      | {transcript_path?: string | null; archived_transcript_path?: string | null}
+      | {
+          transcript_path?: string | null;
+          archived_transcript_path?: string | null;
+        }
       | undefined;
     const nativeFile = [
       pathRow?.archived_transcript_path,
       pathRow?.transcript_path,
-    ].find((p): p is string => typeof p === 'string' && p.trim().length > 0 && existsSync(p));
+    ].find(
+      (p): p is string =>
+        typeof p === 'string' && p.trim().length > 0 && existsSync(p),
+    );
     if (nativeFile) {
       const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
       if (nativeEvents.length > 0) {
@@ -662,8 +675,15 @@ export function readThreadEventLog(
         createdAt: String(r.created_at),
       };
     });
-    const archived = events.some(event => event.kind === 'tool-call' && event.data.path) && archivedThreadFileScope(store, thread);
-    return {thread, events:orderedThreadReplies(archived ? restoreArchivedToolDetails(archived, events) : events)};
+    const archived =
+      events.some(event => event.kind === 'tool-call' && event.data.path) &&
+      archivedThreadFileScope(store, thread);
+    return {
+      thread,
+      events: orderedThreadReplies(
+        archived ? restoreArchivedToolDetails(archived, events) : events,
+      ),
+    };
   }
 
   const posts = store.db
@@ -696,8 +716,11 @@ export function readThreadEventLog(
         const items = readTracePlan(att);
         if (items) {
           events.push({
-            id: postId + ':' + att.id, threadId, kind: 'plan-updated',
-            summary: String(att.title ?? ''), data: {items, postId, planId: att.id},
+            id: postId + ':' + att.id,
+            threadId,
+            kind: 'plan-updated',
+            summary: String(att.title ?? ''),
+            data: {items, postId, planId: att.id},
             createdAt: String(p.updated_at ?? createdAt),
           });
           continue;
@@ -727,24 +750,45 @@ export function readThreadEventLog(
             summary: stepLabel || stepDetail.slice(0, 140),
             data: {
               callId: stepId,
-              ...(change ? {fileChange:change,path:change.path,output:change.patch,diffAdd:change.added,diffDel:change.removed} : {}),
-              ...(step.publication ? {publication:step.publication} : {}),
-              ...(step.artifactOpen ? {artifactOpen:step.artifactOpen} : {}),
-              ...(step.staged !== undefined ? {staged:step.staged} : {}),
-              toolName: stepLabel, fileRead:step.fileRead, fileEvidence:step.fileEvidence, toolInput:step.toolInput,
+              ...(change
+                ? {
+                    fileChange: change,
+                    path: change.path,
+                    output: change.patch,
+                    diffAdd: change.added,
+                    diffDel: change.removed,
+                  }
+                : {}),
+              ...(step.publication ? {publication: step.publication} : {}),
+              ...(step.artifactOpen ? {artifactOpen: step.artifactOpen} : {}),
+              ...(step.staged !== undefined ? {staged: step.staged} : {}),
+              toolName: stepLabel,
+              fileRead: step.fileRead,
+              fileEvidence: step.fileEvidence,
+              toolInput: step.toolInput,
               webFetch: step.webFetch,
-              ...(step.webFetch ? {output:step.detail} : {}),
+              ...(step.webFetch ? {output: step.detail} : {}),
               shell: step.shell,
-              ...(!change ? {path: typeof step.target === 'string' ? step.target : firstPath} : {}),
+              ...(!change
+                ? {
+                    path:
+                      typeof step.target === 'string' ? step.target : firstPath,
+                  }
+                : {}),
               text: stepDetail,
               status: String(step.status ?? 'done'),
             },
-            createdAt: step.shell || step.webFetch ? String(p.updated_at ?? createdAt) : createdAt,
+            createdAt:
+              step.shell || step.webFetch
+                ? String(p.updated_at ?? createdAt)
+                : createdAt,
           });
         }
       }
     }
-    const activity = parsedAtts.find(att => att.kind === 'tool_trace' && Array.isArray(att.activity))?.activity;
+    const activity = parsedAtts.find(
+      att => att.kind === 'tool_trace' && Array.isArray(att.activity),
+    )?.activity;
     if (Array.isArray(activity)) {
       for (const block of activity) {
         if (!block || typeof block.id !== 'string') continue;
@@ -754,13 +798,34 @@ export function readThreadEventLog(
             events.push(trace);
             traceEvents.delete(block.id);
           } else if (typeof block.tool === 'string') {
-            events.push({id: postId + ':' + block.id, threadId, kind: 'tool-call', summary: block.tool,
-              data: {callId:block.id, toolName: block.tool, status: block.status, path: block.target, detail: block.detail}, createdAt});
+            events.push({
+              id: postId + ':' + block.id,
+              threadId,
+              kind: 'tool-call',
+              summary: block.tool,
+              data: {
+                callId: block.id,
+                toolName: block.tool,
+                status: block.status,
+                path: block.target,
+                detail: block.detail,
+              },
+              createdAt,
+            });
           }
-        } else if ((block.kind === 'commentary' || block.kind === 'summary') && typeof block.text === 'string') {
-          events.push({id: postId + ':' + block.id, threadId,
-            kind: block.kind === 'commentary' ? 'assistant-message' : 'thinking',
-            summary: block.text.slice(0, 140), data: {text: block.text, phase: block.kind}, createdAt});
+        } else if (
+          (block.kind === 'commentary' || block.kind === 'summary') &&
+          typeof block.text === 'string'
+        ) {
+          events.push({
+            id: postId + ':' + block.id,
+            threadId,
+            kind:
+              block.kind === 'commentary' ? 'assistant-message' : 'thinking',
+            summary: block.text.slice(0, 140),
+            data: {text: block.text, phase: block.kind},
+            createdAt,
+          });
         }
       }
     }
@@ -812,7 +877,12 @@ export function readThreadEventLog(
         data: {
           authorName: String(p.author_name),
           model: String(p.model_label),
-          attachments:parsedAtts.filter(att=>att.kind==='html_mockup'||att.kind==='markdown_doc'||att.kind==='file'),
+          attachments: parsedAtts.filter(
+            att =>
+              att.kind === 'html_mockup' ||
+              att.kind === 'markdown_doc' ||
+              att.kind === 'file',
+          ),
           text: content,
         },
         createdAt,
@@ -822,18 +892,41 @@ export function readThreadEventLog(
   return {thread, events};
 }
 
-export function getUnifiedThreadEvents(store: ForgeStore, master: MasterAgentEngine, threadId: string) {
+export function getUnifiedThreadEvents(
+  store: ForgeStore,
+  master: MasterAgentEngine,
+  threadId: string,
+) {
   const stream = readThreadEventLog(store, master, threadId);
   if (!stream) return null;
   const {thread, events} = stream;
-  if (thread.goal && !events.some(e => e.kind === 'instruction' && (!e.data.action || e.data.action === 'spawn'))) {
-    events.unshift({id:'thread-prompt', threadId, kind:'instruction', summary:thread.goal,
-      data:{instruction:thread.goal, action:'spawn'}, createdAt:thread.createdAt});
+  if (
+    thread.goal &&
+    !events.some(
+      e =>
+        e.kind === 'instruction' &&
+        (!e.data.action || e.data.action === 'spawn'),
+    )
+  ) {
+    events.unshift({
+      id: 'thread-prompt',
+      threadId,
+      kind: 'instruction',
+      summary: thread.goal,
+      data: {instruction: thread.goal, action: 'spawn'},
+      createdAt: thread.createdAt,
+    });
   }
-  const hidden = store.db.prepare('SELECT event_id FROM v4_thread_hidden_events WHERE thread_id=?').all(threadId);
+  const hidden = store.db
+    .prepare('SELECT event_id FROM v4_thread_hidden_events WHERE thread_id=?')
+    .all(threadId);
   const hiddenEventIds = hidden.map(row => String(row.event_id));
   const blocked = new Set(hiddenEventIds);
-  return {thread, events:events.filter(event => !blocked.has(String(event.id))), hiddenEventIds};
+  return {
+    thread,
+    events: events.filter(event => !blocked.has(String(event.id))),
+    hiddenEventIds,
+  };
 }
 
 export function publishThreadSnapshot(
