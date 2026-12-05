@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import type {
   BotActivitySnapshot,
   BotBridgeThreadSummary,
@@ -9,6 +9,8 @@ import type {
 } from '../../../../../shared/bot-system.ts';
 import type {BotManifest} from '../../../../../shared/bot-workspace.ts';
 import {t, type StudioLang} from '../studioLocale.ts';
+import {CdsIcon} from '../CdsIcon.tsx';
+import {ClaudeTooltip} from '../ClaudeUiPrimitives.tsx';
 import {botApi} from './botApi.ts';
 import type {HandoverTargetSource} from './HandToBotModal.tsx';
 
@@ -34,14 +36,12 @@ function addHoursIso(hours: number): string {
 export function BotBridgePanel({
   language,
   bot,
-  onOpenChiefChat,
   onOpenTwin,
   onHandOverThread,
   onRefreshState,
 }: {
   readonly language: StudioLang;
   readonly bot: BotManifest;
-  readonly onOpenChiefChat: () => void;
   readonly onOpenTwin: (sessionId: string) => void;
   readonly onHandOverThread: (source: HandoverTargetSource) => void;
   readonly onRefreshState: () => void;
@@ -61,7 +61,9 @@ export function BotBridgePanel({
   const [commentDraft, setCommentDraft] = useState('');
 
   // New deliverable form
-  const [showNewItem, setShowNewItem] = useState(false);
+  const [form, setForm] = useState<'item' | 'thread' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const detailRequest = useRef(0);
   const [newItemTitle, setNewItemTitle] = useState('');
   const [newItemDoneMeans, setNewItemDoneMeans] = useState('');
   const [newItemPriority, setNewItemPriority] =
@@ -70,7 +72,6 @@ export function BotBridgePanel({
   const [newItemAskOptions, setNewItemAskOptions] = useState('');
 
   // Quick thread dispatch form
-  const [showDispatch, setShowDispatch] = useState(false);
   const [dispatchTitle, setDispatchTitle] = useState('');
   const [dispatchGoal, setDispatchGoal] = useState('');
   const [dispatchItemUid, setDispatchItemUid] = useState('');
@@ -96,12 +97,14 @@ export function BotBridgePanel({
 
   const loadItemDetail = useCallback(
     async (uid: string) => {
+      const request = ++detailRequest.current;
       setSelectedItemUid(uid);
+      setSelectedEvents([]);
       try {
         const res = await botApi.getItemDetail(bot.id, uid);
-        setSelectedEvents(res.events);
-      } catch {
-        setSelectedEvents([]);
+        if (request === detailRequest.current) setSelectedEvents(res.events);
+      } catch (err) {
+        if (request === detailRequest.current) setError(String(err));
       }
     },
     [bot.id],
@@ -150,7 +153,7 @@ export function BotBridgePanel({
     setNewItemDoneMeans('');
     setNewItemAskQ('');
     setNewItemAskOptions('');
-    setShowNewItem(false);
+    setForm(null);
     await loadActivity();
     onRefreshState();
   };
@@ -166,29 +169,38 @@ export function BotBridgePanel({
     setDispatchTitle('');
     setDispatchGoal('');
     setDispatchItemUid('');
-    setShowDispatch(false);
+    setForm(null);
     await loadActivity();
     onRefreshState();
   };
 
+  const runAction = async (action: () => Promise<void>) => {
+    setSaving(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const renderThreadCard = (th: BotBridgeThreadSummary) => (
-    <div key={th.id} className="bot-bridge-thread-card">
-      <div className="bot-bridge-thread-top">
-        <strong>{th.title}</strong>
-        <span className={`bot-status-pill is-${th.status}`}>{th.status}</span>
-      </div>
-      <div className="bot-bridge-thread-meta">
-        <span>{th.repoLabel}</span>
-        {th.branch && <span>· {th.branch}</span>}
-        {th.soulRevision && (
-          <span className="bot-mini-pill">
-            SOUL {th.soulRevision.slice(0, 7)}
-          </span>
-        )}
-        {th.itemNumber && (
-          <span className="bot-mini-pill">#{th.itemNumber}</span>
-        )}
-      </div>
+    <details key={th.id} className="bot-bridge-thread-card">
+      <summary>
+        <div className="bot-bridge-thread-top">
+          <strong>{th.title}</strong>
+          <span className={`bot-status-pill is-${th.status}`}>{th.status}</span>
+        </div>
+        <div className="bot-bridge-thread-meta">
+          <span>{th.repoLabel}</span>
+          {th.branch && <span>· {th.branch}</span>}
+          {th.itemNumber && (
+            <span className="bot-muted-sub">#{th.itemNumber}</span>
+          )}
+        </div>
+      </summary>
       {th.lastSummary && (
         <p className="bot-bridge-thread-summary">{th.lastSummary}</p>
       )}
@@ -221,80 +233,77 @@ export function BotBridgePanel({
           {t(language, '移交给其他 Bot…', 'Hand to Bot…')}
         </button>
       </div>
-    </div>
+    </details>
   );
 
   return (
     <div className="bot-bridge-workspace">
-      <div className="bot-bridge-toolbar">
-        <div className="bot-bridge-metrics">
-          <span
-            className={`bot-runtime-pill is-${activity?.runtimeStatus ?? 'idle'}`}
-          >
-            {activity?.statusReason ?? t(language, '就绪', 'Ready')}
-          </span>
-          <span
-            className="bot-mini-pill"
-            title={t(language, '角色权限边界', 'Role permission tier')}
-          >
-            {bot.id === 'chief-supervisor' || bot.kind === 'chief'
-              ? t(language, '调度编排层', 'Orchestrator')
-              : bot.kind === 'builder'
-                ? t(language, '工作树读写', 'Worktree RW')
-                : t(language, '只读审查/分析', 'Read-only')}
-          </span>
-          <span
-            className="bot-mini-pill"
-            title={t(
-              language,
-              '原生 CLI 严格绑定（禁止静默回退）',
-              'Pinned native CLI (no silent fallback)',
+      {!selectedItem && (
+        <header className="bset-panel-tools">
+          <strong>{t(language, '交付项', 'Items')}</strong>
+          <div className="bset-panel-controls">
+            {!form && Boolean(activity?.items.length) && (
+              <label className="bset-panel-filter">
+                <CdsIcon name="Filter" size="xs" />
+                <select
+                  aria-label={t(language, '筛选交付项', 'Filter items')}
+                  value={filter}
+                  onChange={event =>
+                    setFilter(event.target.value as ItemFilter)
+                  }
+                >
+                  <option value="all">{t(language, '全部', 'All')}</option>
+                  {(
+                    ['needs_you', 'working', 'waiting', 'planned'] as const
+                  ).map(status => (
+                    <option key={status} value={status}>
+                      {t(
+                        language,
+                        STATUS_LABELS[status].zh,
+                        STATUS_LABELS[status].en,
+                      )}
+                    </option>
+                  ))}
+                  <option value="closed">
+                    {t(language, '已完结', 'Closed')}
+                  </option>
+                </select>
+              </label>
             )}
-          >
-            {bot.primaryCli} · {bot.model || 'default'}
-          </span>
-          <span className="bot-mini-pill">
-            {t(language, '待决策', 'Needs you')}: {activity?.needsYouCount ?? 0}
-          </span>
-          <span className="bot-mini-pill">
-            {t(language, '名下线程', 'Threads')}:{' '}
-            {activity?.activeThreads.length ?? 0}
-          </span>
-          <span className="bot-mini-pill">
-            SOUL rev{' '}
-            {(activity?.activeSoulRevision ?? bot.soulRevision ?? '').slice(
-              0,
-              8,
-            ) || 'init'}
-          </span>
-        </div>
+            <ClaudeTooltip
+              title={t(
+                language,
+                '新建交付项或派发线程',
+                'Create an item or dispatch a thread',
+              )}
+              align="end"
+            >
+              <label className="bset-add-control">
+                <CdsIcon name="Add" size="small" />
+                <select
+                  aria-label={t(language, '新建', 'Create')}
+                  value=""
+                  onChange={e =>
+                    setForm(e.target.value === 'thread' ? 'thread' : 'item')
+                  }
+                >
+                  <option value="" disabled>
+                    {t(language, '新建', 'Create')}
+                  </option>
+                  <option value="item">
+                    {t(language, '新建交付项', 'New item')}
+                  </option>
+                  <option value="thread">
+                    {t(language, '派发线程', 'Dispatch thread')}
+                  </option>
+                </select>
+              </label>
+            </ClaudeTooltip>
+          </div>
+        </header>
+      )}
 
-        <div className="bot-bridge-actions">
-          <button
-            type="button"
-            className="bot-btn-secondary"
-            onClick={() => setShowNewItem(v => !v)}
-          >
-            {t(language, '+ 新增交付项 / 问询', '+ New Item / Ask')}
-          </button>
-          <button
-            type="button"
-            className="bot-btn-secondary"
-            onClick={() => setShowDispatch(v => !v)}
-          >
-            {t(language, '+ 派发并发线程', '+ Dispatch Thread')}
-          </button>
-          <button
-            type="button"
-            className="bot-btn-primary"
-            onClick={onOpenChiefChat}
-          >
-            {t(language, '与总管/Bot 对话', 'Open Bot Chat')}
-          </button>
-        </div>
-      </div>
-
-      {showNewItem && (
+      {form === 'item' && (
         <div className="bot-inline-form-card">
           <h4>
             {t(
@@ -362,15 +371,15 @@ export function BotBridgePanel({
             <button
               type="button"
               className="bot-btn-secondary"
-              onClick={() => setShowNewItem(false)}
+              onClick={() => setForm(null)}
             >
               {t(language, '取消', 'Cancel')}
             </button>
             <button
               type="button"
               className="bot-btn-primary"
-              disabled={!newItemTitle.trim()}
-              onClick={() => void handleCreateItem()}
+              disabled={saving || !newItemTitle.trim()}
+              onClick={() => void runAction(handleCreateItem)}
             >
               {t(language, '创建交付项', 'Create Item')}
             </button>
@@ -378,15 +387,9 @@ export function BotBridgePanel({
         </div>
       )}
 
-      {showDispatch && (
+      {form === 'thread' && (
         <div className="bot-inline-form-card">
-          <h4>
-            {t(
-              language,
-              `从 ${bot.name} 派发新线程（自动绑定 SOUL rev）`,
-              `Dispatch Thread from ${bot.name} (Pinned SOUL)`,
-            )}
-          </h4>
+          <h4>{t(language, '派发线程', 'Dispatch thread')}</h4>
           <div className="bot-form-two-col">
             <input
               type="text"
@@ -422,15 +425,15 @@ export function BotBridgePanel({
             <button
               type="button"
               className="bot-btn-secondary"
-              onClick={() => setShowDispatch(false)}
+              onClick={() => setForm(null)}
             >
               {t(language, '取消', 'Cancel')}
             </button>
             <button
               type="button"
               className="bot-btn-primary"
-              disabled={!dispatchTitle.trim() || !dispatchGoal.trim()}
-              onClick={() => void handleDispatchThread()}
+              disabled={saving || !dispatchTitle.trim() || !dispatchGoal.trim()}
+              onClick={() => void runAction(handleDispatchThread)}
             >
               {t(language, '立即派发', 'Dispatch Thread')}
             </button>
@@ -438,297 +441,269 @@ export function BotBridgePanel({
         </div>
       )}
 
-      {error && <p className="bot-inline-error">{error}</p>}
+      {error && (
+        <p className="bot-inline-error" role="alert">
+          {error}{' '}
+          <button
+            type="button"
+            className="bset-ghost-btn"
+            onClick={() => void loadActivity()}
+          >
+            {t(language, '重试', 'Retry')}
+          </button>
+        </p>
+      )}
 
-      <div className="bot-bridge-grid">
-        {/* Left/Main: Items & Needs You */}
-        <div className="bot-bridge-col">
-          <div className="bot-category-chips">
-            {(
-              [
-                ['all', t(language, '全部交付', 'All')],
-                ['needs_you', t(language, '待决策', 'Needs you')],
-                ['working', t(language, '推进中', 'Working')],
-                ['waiting', t(language, '等待中', 'Waiting')],
-                ['planned', t(language, '已规划', 'Planned')],
-                ['closed', t(language, '已完结', 'Closed')],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={`bot-chip-btn ${filter === k ? 'is-active' : ''}`}
-                onClick={() => setFilter(k)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="bot-items-list">
-            {loading && !activity && (
-              <p className="bot-muted-sub">
-                {t(language, '加载中…', 'Loading…')}
-              </p>
-            )}
-            {filteredItems.map(item => {
-              const stLabel = STATUS_LABELS[item.status];
-              const isSelected = selectedItemUid === item.uid;
-              return (
-                <div
-                  key={item.uid}
-                  className={`bot-item-card ${isSelected ? 'is-selected' : ''} ${item.status === 'needs_you' ? 'is-needs-you' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="bot-item-header-btn"
-                    onClick={() => void loadItemDetail(item.uid)}
-                  >
-                    <div className="bot-item-title-row">
-                      <span className="bot-item-num">#{item.number}</span>
-                      <strong>{item.title}</strong>
-                      <span className={`bot-status-pill is-${item.status}`}>
-                        {t(language, stLabel.zh, stLabel.en)}
-                      </span>
-                    </div>
-                    {item.doneMeans && (
-                      <div className="bot-item-done-means">
-                        {t(language, '完成标准：', 'Done means: ')}
-                        {item.doneMeans}
-                      </div>
-                    )}
-                    <div className="bot-item-meta-line">
-                      <span>{item.priority}</span>
-                      <span>
-                        · {item.links.length} {t(language, '关联引用', 'links')}
-                      </span>
-                      {item.snoozeUntil && (
-                        <span>
-                          · {t(language, '延后至', 'Snoozed until')}{' '}
-                          {new Date(item.snoozeUntil).toLocaleDateString()}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-
-                  {item.status === 'needs_you' &&
-                    item.ask &&
-                    !item.ask.answered && (
-                      <div className="bot-needs-you-card">
-                        <div className="bot-needs-you-q">
-                          {item.ask.question}
-                        </div>
-                        {item.ask.options && item.ask.options.length > 0 && (
-                          <div className="bot-ask-options">
-                            {item.ask.options.map(opt => {
-                              const rec = item.ask?.recommended === opt;
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  className={`bot-chip-btn ${rec ? 'is-recommended' : ''}`}
-                                  onClick={() => void handleAnswer(item, opt)}
-                                >
-                                  {opt}
-                                  {rec
-                                    ? t(language, ' (推荐)', ' (Recommended)')
-                                    : ''}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-                        <div className="bot-ask-reply-row">
-                          <input
-                            type="text"
-                            value={replyDraftByUid[item.uid] ?? ''}
-                            onChange={e =>
-                              setReplyDraftByUid(prev => ({
-                                ...prev,
-                                [item.uid]: e.target.value,
-                              }))
-                            }
-                            placeholder={t(
-                              language,
-                              '或输入自定义回复后继续执行…',
-                              'Or type custom decision reply…',
-                            )}
-                          />
-                          <button
-                            type="button"
-                            className="bot-btn-primary"
-                            disabled={!(replyDraftByUid[item.uid] ?? '').trim()}
-                            onClick={() =>
-                              void handleAnswer(
-                                item,
-                                replyDraftByUid[item.uid] ?? '',
-                              )
-                            }
-                          >
-                            {t(language, '回复并继续', 'Reply')}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                </div>
-              );
-            })}
-            {filteredItems.length === 0 && (
-              <div className="bot-empty-box">
-                {t(
-                  language,
-                  '当前筛选下暂无交付项，可点击上方“新增交付项”或“交接工作区”开始。',
-                  'No items match this filter yet. Add a deliverable item or hand over a thread.',
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Item Detail Drawer inline */}
-          {selectedItem && (
-            <div className="bot-item-detail-drawer">
-              <div className="bot-item-detail-head">
-                <div>
-                  <strong>
-                    #{selectedItem.number} {selectedItem.title}
-                  </strong>
-                  <span className="bot-muted-sub">
-                    SOUL rev {(selectedItem.soulRevision || '').slice(0, 8)}
-                  </span>
-                </div>
-                <div className="bot-item-detail-controls">
-                  <select
-                    value={selectedItem.status}
-                    onChange={async e => {
-                      await botApi.setItemStatus(
-                        bot.id,
-                        selectedItem.uid,
-                        e.target.value as BotItemStatus,
-                      );
-                      await loadActivity();
-                      await loadItemDetail(selectedItem.uid);
-                      onRefreshState();
-                    }}
-                  >
-                    {(Object.keys(STATUS_LABELS) as BotItemStatus[]).map(st => (
-                      <option key={st} value={st}>
-                        {t(
-                          language,
-                          STATUS_LABELS[st].zh,
-                          STATUS_LABELS[st].en,
-                        )}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="bot-chip-btn"
-                    onClick={async () => {
-                      await botApi.snoozeItem(
-                        bot.id,
-                        selectedItem.uid,
-                        selectedItem.snoozeUntil ? null : addHoursIso(24),
-                      );
-                      await loadActivity();
-                      await loadItemDetail(selectedItem.uid);
-                    }}
-                  >
-                    {selectedItem.snoozeUntil
-                      ? t(language, '取消延后', 'Unsnooze')
-                      : t(language, '延后 1 天', 'Snooze 24h')}
-                  </button>
-                  <button
-                    type="button"
-                    className="bot-icon-btn"
-                    onClick={() => setSelectedItemUid(null)}
-                  >
-                    ✕
-                  </button>
-                </div>
-              </div>
-
-              {selectedItem.description && (
-                <p className="bot-item-detail-desc">
-                  {selectedItem.description}
-                </p>
-              )}
-
-              {selectedItem.links.length > 0 && (
-                <div className="bot-item-links-list">
-                  {selectedItem.links.map(l => (
-                    <span key={l.id} className="bot-mini-pill">
-                      [{l.kind}] {l.title}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <div className="bot-item-timeline">
-                {selectedEvents.map(ev => (
-                  <div key={ev.id} className="bot-timeline-row">
-                    <span className="bot-timeline-badge">{ev.kind}</span>
-                    <strong>{ev.actorName}</strong>
-                    <span>{ev.body}</span>
-                    <time>{new Date(ev.createdAt).toLocaleTimeString()}</time>
-                  </div>
-                ))}
-              </div>
-
-              <div className="bot-ask-reply-row">
-                <input
-                  type="text"
-                  value={commentDraft}
-                  onChange={e => setCommentDraft(e.target.value)}
-                  placeholder={t(
-                    language,
-                    '补充备注或指引…',
-                    'Add comment or steer note…',
-                  )}
-                />
+      {!form && !selectedItem && (
+        <div className="bot-items-list">
+          {loading && !activity && (
+            <p className="bot-muted-sub">
+              {t(language, '加载中…', 'Loading…')}
+            </p>
+          )}
+          {filteredItems.map(item => {
+            const stLabel = STATUS_LABELS[item.status];
+            return (
+              <div key={item.uid} className="bot-item-row">
                 <button
                   type="button"
-                  className="bot-btn-secondary"
-                  disabled={!commentDraft.trim()}
-                  onClick={async () => {
-                    await botApi.commentItem(
-                      bot.id,
-                      selectedItem.uid,
-                      commentDraft.trim(),
-                    );
+                  className="bset-thread-row"
+                  onClick={() => {
                     setCommentDraft('');
-                    await loadItemDetail(selectedItem.uid);
+                    void loadItemDetail(item.uid);
                   }}
                 >
-                  {t(language, '留言', 'Comment')}
+                  <CdsIcon
+                    name={item.status === 'done' ? 'Check' : 'ListBullet'}
+                    size="small"
+                  />
+                  <span className="bset-row-copy">
+                    <strong>{item.title}</strong>
+                    <small>
+                      #{item.number} · {t(language, stLabel.zh, stLabel.en)}
+                    </small>
+                  </span>
+                  <CdsIcon name="CaretRight" size="xs" />
                 </button>
               </div>
+            );
+          })}
+          {activity && !error && filteredItems.length === 0 && (
+            <div className="bset-panel-empty" role="status">
+              <CdsIcon name="ListBullet" size="md" />
+              <span>
+                {filter === 'all'
+                  ? t(language, '暂无交付项', 'No items yet')
+                  : t(
+                      language,
+                      '没有符合筛选条件的交付项',
+                      'No matching items',
+                    )}
+              </span>
             </div>
           )}
         </div>
-
-        {/* Right Column: Live Threads, Up Next Suggestions & Bot Chats */}
-        <div className="bot-bridge-col">
-          <section className="bot-bridge-section">
-            <div className="bot-bridge-section-head">
+      )}
+      {selectedItem && (
+        <div className="bot-item-detail-drawer">
+          <button
+            className="bset-back-link"
+            type="button"
+            onClick={() => setSelectedItemUid(null)}
+          >
+            <CdsIcon name="ArrowLeft" size="xs" />
+            {t(language, '交付项', 'Items')}
+          </button>
+          <div className="bot-item-detail-head">
+            <div>
               <strong>
-                {t(language, 'Bot 托管运行中线程', 'Managed Active Threads')}
+                #{selectedItem.number} {selectedItem.title}
               </strong>
-              <span className="bot-mini-pill">
-                {activity?.activeThreads.length ?? 0}
-              </span>
             </div>
-            {(activity?.activeThreads ?? []).map(renderThreadCard)}
-            {(activity?.activeThreads.length ?? 0) === 0 && (
-              <p className="bot-muted-sub">
-                {t(
-                  language,
-                  '暂未挂载运行中线程，可通过“派发并发线程”或“交接工作区”接入。',
-                  'No active threads under this bot yet.',
-                )}
-              </p>
-            )}
-          </section>
+            <div className="bot-item-detail-controls">
+              <select
+                value={selectedItem.status}
+                onChange={async e => {
+                  await botApi.setItemStatus(
+                    bot.id,
+                    selectedItem.uid,
+                    e.target.value as BotItemStatus,
+                  );
+                  await loadActivity();
+                  await loadItemDetail(selectedItem.uid);
+                  onRefreshState();
+                }}
+              >
+                {(Object.keys(STATUS_LABELS) as BotItemStatus[]).map(st => (
+                  <option key={st} value={st}>
+                    {t(language, STATUS_LABELS[st].zh, STATUS_LABELS[st].en)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="bot-chip-btn"
+                onClick={async () => {
+                  await botApi.snoozeItem(
+                    bot.id,
+                    selectedItem.uid,
+                    selectedItem.snoozeUntil ? null : addHoursIso(24),
+                  );
+                  await loadActivity();
+                  await loadItemDetail(selectedItem.uid);
+                }}
+              >
+                {selectedItem.snoozeUntil
+                  ? t(language, '取消延后', 'Unsnooze')
+                  : t(language, '延后 1 天', 'Snooze 24h')}
+              </button>
+            </div>
+          </div>
 
+          {selectedItem.status === 'needs_you' &&
+            selectedItem.ask &&
+            !selectedItem.ask.answered && (
+              <div className="bot-needs-you-card">
+                <div className="bot-needs-you-q">
+                  {selectedItem.ask.question}
+                </div>
+                {selectedItem.ask.options &&
+                  selectedItem.ask.options.length > 0 && (
+                    <div className="bot-ask-options">
+                      {selectedItem.ask.options.map(opt => {
+                        const rec = selectedItem.ask?.recommended === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            disabled={saving}
+                            className={`bot-chip-btn ${rec ? 'is-recommended' : ''}`}
+                            onClick={() =>
+                              void runAction(() =>
+                                handleAnswer(selectedItem, opt),
+                              )
+                            }
+                          >
+                            {opt}
+                            {rec
+                              ? t(language, ' (推荐)', ' (Recommended)')
+                              : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                <div className="bot-ask-reply-row">
+                  <input
+                    type="text"
+                    value={replyDraftByUid[selectedItem.uid] ?? ''}
+                    onChange={e =>
+                      setReplyDraftByUid(prev => ({
+                        ...prev,
+                        [selectedItem.uid]: e.target.value,
+                      }))
+                    }
+                    placeholder={t(
+                      language,
+                      '或输入自定义回复后继续执行…',
+                      'Or type custom decision reply…',
+                    )}
+                  />
+                  <button
+                    type="button"
+                    className="bot-btn-primary"
+                    disabled={
+                      saving ||
+                      !(replyDraftByUid[selectedItem.uid] ?? '').trim()
+                    }
+                    onClick={() =>
+                      void runAction(() =>
+                        handleAnswer(
+                          selectedItem,
+                          replyDraftByUid[selectedItem.uid] ?? '',
+                        ),
+                      )
+                    }
+                  >
+                    {t(language, '回复并继续', 'Reply')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {selectedItem.doneMeans && (
+            <p className="bot-muted-sub">
+              {t(language, '完成标准', 'Done when')} · {selectedItem.doneMeans}
+            </p>
+          )}
+          {selectedItem.description && (
+            <p className="bot-item-detail-desc">{selectedItem.description}</p>
+          )}
+
+          {selectedItem.links.length > 0 && (
+            <div className="bot-item-links-list">
+              {selectedItem.links.map(l => (
+                <span key={l.id} className="bot-muted-sub">
+                  [{l.kind}] {l.title}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div className="bot-item-timeline">
+            {selectedEvents.map(ev => (
+              <div key={ev.id} className="bot-timeline-row">
+                <span className="bot-timeline-badge">{ev.kind}</span>
+                <strong>{ev.actorName}</strong>
+                <span>{ev.body}</span>
+                <time>{new Date(ev.createdAt).toLocaleTimeString()}</time>
+              </div>
+            ))}
+          </div>
+
+          <div className="bot-ask-reply-row">
+            <input
+              type="text"
+              value={commentDraft}
+              onChange={e => setCommentDraft(e.target.value)}
+              placeholder={t(
+                language,
+                '补充备注或指引…',
+                'Add comment or steer note…',
+              )}
+            />
+            <button
+              type="button"
+              className="bot-btn-secondary"
+              disabled={!commentDraft.trim()}
+              onClick={async () => {
+                await botApi.commentItem(
+                  bot.id,
+                  selectedItem.uid,
+                  commentDraft.trim(),
+                );
+                setCommentDraft('');
+                await loadItemDetail(selectedItem.uid);
+              }}
+            >
+              {t(language, '留言', 'Comment')}
+            </button>
+          </div>
+        </div>
+      )}
+      {!form && !selectedItem && (
+        <>
+          {Boolean(activity?.activeThreads.length) && (
+            <section className="bot-bridge-section">
+              <div className="bot-bridge-section-head">
+                <strong>{t(language, '运行中的线程', 'Active threads')}</strong>
+                <span className="bot-muted-sub">
+                  {activity?.activeThreads.length ?? 0}
+                </span>
+              </div>
+              {(activity?.activeThreads ?? []).map(renderThreadCard)}
+            </section>
+          )}
           {(activity?.suggestions.length ?? 0) > 0 && (
             <section className="bot-bridge-section">
               <div className="bot-bridge-section-head">
@@ -772,32 +747,8 @@ export function BotBridgePanel({
               ))}
             </section>
           )}
-
-          <section className="bot-bridge-section">
-            <div className="bot-bridge-section-head">
-              <strong>
-                {t(language, '会话与线程入口', 'Bot Chats & Workers')}
-              </strong>
-            </div>
-            <div className="bot-chats-list">
-              {(activity?.chats ?? []).map(chat => (
-                <button
-                  key={chat.id}
-                  type="button"
-                  className="bot-chat-link-row"
-                  onClick={onOpenChiefChat}
-                >
-                  <div>
-                    <strong>{chat.title}</strong>
-                    <span className="bot-mini-pill">{chat.kind}</span>
-                  </div>
-                  <p>{chat.preview}</p>
-                </button>
-              ))}
-            </div>
-          </section>
-        </div>
-      </div>
+        </>
+      )}
     </div>
   );
 }

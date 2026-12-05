@@ -1,4 +1,5 @@
-import {BotMailbox} from './bots/BotMailbox.tsx';
+import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
+import {BotConversationList} from './bots/BotConversationList.tsx';
 import type {UnifiedThreadProjection} from '../../../../shared/v4-types.ts';
 import {
   useCallback,
@@ -200,17 +201,18 @@ export function BotWorkspaceCenterView({
       setCenterMode('settings');
     }
   }, [initialBotId]);
-  const history = useMemo(
-    () =>
-      liveThreads
-        .filter(
-          th =>
-            th.botId === selectedBotId ||
-            (selectedBotId === 'chief-supervisor' && th.source === 'chief'),
-        )
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
-    [liveThreads, selectedBotId],
-  );
+  const history = useMemo(() => {
+    const selectedIds = new Set([selectedBotId]);
+    return liveThreads
+      .filter(
+        th =>
+          resolveCanonicalBotId(th.botId, selectedIds) === selectedBotId ||
+          (!th.botId &&
+            th.source === 'chief' &&
+            selectedBotId === 'chief-supervisor'),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }, [liveThreads, selectedBotId]);
   const [centerMode, setCenterMode] = useState<'org' | 'settings'>('org');
   const [subPage, setSubPage] = useState<SettingsSubPage>(null);
   const [rightTab, setRightTab] = useState<RightPanelTab>('home');
@@ -1542,7 +1544,6 @@ export function BotWorkspaceCenterView({
                   onClick={() => {
                     setSelectedBotId(bot.id);
                     setCenterMode('settings');
-                    setRightTab('chats');
                   }}
                 >
                   <BotAvatar
@@ -1655,7 +1656,7 @@ export function BotWorkspaceCenterView({
                     className="bset-primary-btn is-sm"
                     onClick={onChiefChat}
                   >
-                    {t(language, '打开对话', 'Open chat')}
+                    {t(language, '打开总管对话', 'Open chief chat')}
                   </button>
                 </div>
               </nav>
@@ -1670,7 +1671,6 @@ export function BotWorkspaceCenterView({
                   onSelectBot={id => {
                     setSelectedBotId(id);
                     setCenterMode('settings');
-                    setRightTab('chats');
                   }}
                   onConfigureBot={id => {
                     setSelectedBotId(id);
@@ -1720,7 +1720,7 @@ export function BotWorkspaceCenterView({
                   className={`bset-seg-btn ${rightTab === 'home' ? 'is-active' : ''}`}
                   onClick={() => setRightTab('home')}
                 >
-                  Home
+                  {t(language, '动态', 'Activity')}
                 </button>
                 <button
                   type="button"
@@ -1729,32 +1729,39 @@ export function BotWorkspaceCenterView({
                   className={`bset-seg-btn ${rightTab === 'chats' ? 'is-active' : ''}`}
                   onClick={() => setRightTab('chats')}
                 >
-                  {t(language, '对话', 'Chats')} ({history.length})
+                  {t(language, '对话', 'Chats')}
+                  {history.length > 0 && (
+                    <span className="bset-tab-count">{history.length}</span>
+                  )}
                 </button>
               </div>
-              <div className="bset-watchdog-mini">
-                <span
-                  className={`bset-status-dot ${state?.heartbeat.paused ? 'is-paused' : 'is-live'}`}
-                  title={state?.heartbeat.lastResult ?? 'Supervisor Heartbeat'}
-                />
-                <button
-                  type="button"
-                  className="bset-icon-btn"
-                  disabled={heartbeatBusy}
-                  title={
-                    state?.heartbeat.paused
-                      ? t(language, '恢复巡检', 'Resume watchdog')
-                      : t(language, '立即触发一次巡检', 'Run heartbeat now')
-                  }
-                  onClick={() =>
-                    void handleHeartbeat(
-                      state?.heartbeat.paused ? 'resume' : 'trigger',
-                    )
-                  }
-                >
-                  <CdsIcon name="Refresh" size="xs" />
-                </button>
-              </div>
+              {selectedBot?.kind === 'chief' && (
+                <div className="bset-watchdog-mini">
+                  <span
+                    className={`bset-status-dot ${state?.heartbeat.paused ? 'is-paused' : 'is-live'}`}
+                    title={
+                      state?.heartbeat.lastResult ?? 'Supervisor Heartbeat'
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="bset-icon-btn"
+                    disabled={heartbeatBusy}
+                    title={
+                      state?.heartbeat.paused
+                        ? t(language, '恢复巡检', 'Resume watchdog')
+                        : t(language, '立即触发一次巡检', 'Run heartbeat now')
+                    }
+                    onClick={() =>
+                      void handleHeartbeat(
+                        state?.heartbeat.paused ? 'resume' : 'trigger',
+                      )
+                    }
+                  >
+                    <CdsIcon name="Refresh" size="xs" />
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="bset-activity-body">
@@ -1762,7 +1769,7 @@ export function BotWorkspaceCenterView({
                 <BotBridgePanel
                   language={language}
                   bot={selectedBot}
-                  onOpenChiefChat={onChiefChat}
+                  key={selectedBot.id}
                   onOpenTwin={onTwin}
                   onHandOverThread={source =>
                     setHandoverModalState({open: true, source})
@@ -1770,53 +1777,13 @@ export function BotWorkspaceCenterView({
                   onRefreshState={() => void refreshState(selectedBot.id)}
                 />
               ) : (
-                <div className="bset-chats-list">
-                  <div className="bset-chats-bar">
-                    <span>
-                      {t(language, '关联会话与工作树线程', 'Chats & workers')}
-                    </span>
-                    <button
-                      type="button"
-                      className="bset-primary-btn is-sm"
-                      onClick={onChiefChat}
-                    >
-                      + New chat
-                    </button>
-                  </div>
-                  {history.length === 0 ? (
-                    <p className="bset-empty-row">
-                      {t(
-                        language,
-                        '对话、审校线程与自动化运行会在此列出。',
-                        'Side chats, review threads, and automation runs appear here.',
-                      )}
-                    </p>
-                  ) : (
-                    history.map(th => (
-                      <div key={th.threadId} className="bset-chat-card">
-                        <strong>{th.title}</strong>
-                        <span>
-                          {th.repoLabel} · {th.status} ·{' '}
-                          {new Date(th.updatedAt).toLocaleString(language)}
-                        </span>
-                        <div className="bset-chat-actions">
-                          <button
-                            type="button"
-                            className="bset-ghost-btn is-sm"
-                            onClick={() => onOpenThread?.(th)}
-                          >
-                            {t(language, '打开对话', 'Open thread')}
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                  <BotMailbox
-                    key={selectedBotId}
-                    botId={selectedBotId}
-                    language={language}
-                  />
-                </div>
+                <BotConversationList
+                  key={selectedBotId}
+                  botId={selectedBotId}
+                  language={language}
+                  threads={history}
+                  onOpenThread={onOpenThread}
+                />
               )}
             </div>
           </aside>

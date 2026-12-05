@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS bot_group_pending (
 
 重构 [`StudioSidebar.tsx`](../src/renderer/src/components/v4/StudioSidebar.tsx) 与 [`sidebarProjectTree.ts`](../src/renderer/src/components/v4/sidebarProjectTree.ts)：
 
+Bot 配置页的右栏参照 Orca Electron 的 `BotActivityPanel` 和 `BotChatsPanel`。动态页只呈现所选 Bot 的交付项、实际运行的线程和下一步建议。空闲时显示一条空态，新增交付项和派发线程共用加号入口。对话页按最近活动排序，可搜索标题、项目和摘要，点击整行打开原线程，子线程默认折叠。角色权限、模型和 SOUL 设置集中在中栏。
+
 1. **顶部导航收敛**：保留 `Inbox`、`Tasks`、`Loops`（原顶层独立 `Agents` 导航收口到 `Bots` 分区标题右侧的「管理 / 新建」入口，避免双入口割裂）。
 2. **独立 `Bots` 分区（位于 `Projects` 之上）**：
    - **折叠态（单行汇总）**：分区标题行内嵌紧凑头像条（`BotCollapsedPreview`），按紧急度排序 `attention > unread > working > idle`，右侧只显示一个聚合状态徽标（例如 `1 需确认` 或 `2 运行中`），整个 `Bots` 分区折叠后仅占 **1 行高度（32px）**。
