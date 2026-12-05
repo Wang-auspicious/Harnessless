@@ -187,6 +187,31 @@ export const BOT_SIDEBAR_WORKER_CAPS = {
   step: 8,
 } as const;
 
+const WORKER_SIGNAL_PRIORITY: Readonly<
+  Record<'needs-attention' | 'active' | 'settled', number>
+> = {
+  'needs-attention': 0,
+  active: 1,
+  settled: 2,
+};
+
+/** The workers a bot's thread list leads with: waiting on the owner first, then running ones,
+ *  then the settled rest, each tier keeping the given order. */
+export function rankWorkersByLive<
+  T extends {readonly needsAttention: boolean; readonly active: boolean},
+>(workers: readonly T[]): T[] {
+  const rankOf = (worker: T): number =>
+    worker.needsAttention
+      ? WORKER_SIGNAL_PRIORITY['needs-attention']
+      : worker.active
+        ? WORKER_SIGNAL_PRIORITY.active
+        : WORKER_SIGNAL_PRIORITY.settled;
+  return workers
+    .map((worker, index) => ({worker, index, rank: rankOf(worker)}))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(entry => entry.worker);
+}
+
 export function botGroupMemberSessionId(
   groupId: string,
   botId: string,

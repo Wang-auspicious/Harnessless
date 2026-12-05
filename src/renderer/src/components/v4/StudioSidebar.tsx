@@ -21,6 +21,7 @@ import type {
   UnifiedThreadProjection,
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {visibleWithOverflow} from '../../../../shared/sidebar-list-overflow.ts';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
 import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
@@ -1016,11 +1017,12 @@ export function StudioSidebar({
                         expandedWorkflows[foldKey] ?? defaultExpanded;
                       const showAllWorkers =
                         expandedWorkerLists[foldKey] ?? false;
-                      const visibleWorkers = showAllWorkers
-                        ? currentWorkers
-                        : currentWorkers.slice(0, 5);
-                      const hiddenWorkerCount =
-                        currentWorkers.length - visibleWorkers.length;
+                      const workerPage = visibleWithOverflow(
+                        currentWorkers,
+                        showAllWorkers ? currentWorkers.length : 5,
+                      );
+                      const visibleWorkers = workerPage.visible;
+                      const hiddenWorkerCount = workerPage.hiddenCount;
                       const totalChildCount =
                         node.totalWorkerCount + node.forkChildren.length;
 
@@ -1133,10 +1135,12 @@ export function StudioSidebar({
                                       `${node.totalWorkerCount} threads`,
                                     )}
                               </span>
-                              <CdsIcon
-                                name={isExpanded ? 'CaretDown' : 'CaretRight'}
-                                size="xs"
-                              />
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={isExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                             </button>
                           ) : null}
 
@@ -1145,7 +1149,7 @@ export function StudioSidebar({
                               className="cds-tree-workers"
                               data-testid={`sidebar-session-workers-${s.id}`}
                             >
-                              {visibleWorkers.map(worker =>
+                              {visibleWorkers.map((worker: SidebarWorkerNode) =>
                                 renderWorkerNode(worker, s.id, 3),
                               )}
                               {archivedWorkers.length > 0 && (
@@ -1191,7 +1195,7 @@ export function StudioSidebar({
                                     }))
                                   }
                                 >
-                                  {t(language, '收起', 'Show less')}
+                                  {t(language, '收起', 'Show fewer')}
                                 </button>
                               ) : null}
                             </div>
@@ -1368,12 +1372,12 @@ export function StudioSidebar({
                                 }))
                               }
                             >
-                              <CdsIcon
-                                name={
-                                  folderExpanded ? 'CaretDown' : 'CaretRight'
-                                }
-                                size="xs"
-                              />
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={folderExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                               <span
                                 className="sbs-project-mark"
                                 style={{

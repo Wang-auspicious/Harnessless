@@ -1,8 +1,8 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import {
-  BOT_SIDEBAR_WORKER_CAPS,
-  rankBotsBySignal,
   botHomeRoomId,
+  rankBotsBySignal,
+  rankWorkersByLive,
   type BotSidebarBotSummary,
   type BotSidebarGroupSummary,
   type BotSidebarSummaryPayload,
@@ -13,6 +13,14 @@ import {CdsIcon} from '../CdsIcon.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from '../AgentAvatar.tsx';
 import {BotAvatar} from './BotAvatar.tsx';
+import {
+  botThreadSteps,
+  capBotWorkerLines,
+  observeBotActiveThread,
+  pruneBotActiveThreadMemory,
+  pruneBotThreadPaging,
+  setBotThreadSteps,
+} from './sidebar-thread-caps.ts';
 import './sidebar-bots-section.css';
 
 export interface SidebarBotsSectionProps {
@@ -54,6 +62,15 @@ function sanitizeActivity(raw: string): string {
   return clean.length > 84 ? `${clean.slice(0, 84)}…` : clean;
 }
 
+/** What a folded bot row's right edge says: its most urgent live thread's status, or none. */
+function botFoldLiveStatus(
+  bot: BotSidebarBotSummary,
+): 'attention' | 'working' | null {
+  if (bot.attentionCount > 0) return 'attention';
+  if (bot.workingCount > 0) return 'working';
+  return null;
+}
+
 export function SidebarBotsSection({
   summary,
   activeBotId,
@@ -72,17 +89,17 @@ export function SidebarBotsSection({
   onOpenCreateGroup,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
-  const [openTree, setOpenTree] = useState<{
-    botId: string;
-    workers: boolean;
-  } | null>(null);
+  // Every bot owns its fold; opening one never folds another.
+  const [openBotIds, setOpenBotIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
-  const [workerPageLimits, setWorkerPageLimits] = useState<
-    Readonly<Record<string, number>>
-  >({});
   const [liveBotActivity, setLiveBotActivity] = useState<
     Readonly<Record<string, string>>
   >({});
+  // Paging steps live outside React so a scroll or fold cannot drop them; this counter only
+  // tells the list a step changed.
+  const [, setPagingVersion] = useState(0);
 
   useEffect(() => {
     return v4Api.subscribeEvents(ev => {
@@ -157,6 +174,18 @@ export function SidebarBotsSection({
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
+  // A bot's threads in one merged order: waiting on the owner leads, then running, then the rest.
+  const mergedWorkersByBot = useMemo(() => {
+    const map = new Map<string, readonly BotSidebarWorkerSummary[]>();
+    for (const bot of bots) {
+      map.set(
+        bot.botId,
+        rankWorkersByLive([...bot.runningWorkers, ...bot.finishedWorkers]),
+      );
+    }
+    return map;
+  }, [bots]);
+
   const rankedCollapsedBots = useMemo(
     () => rankBotsBySignal(bots).slice(0, 4),
     [bots],
@@ -201,11 +230,30 @@ export function SidebarBotsSection({
     return {regularGroups: regular, specReviewGroups: spec};
   }, [visibleGroups, needle]);
 
-  const specFolderOpen =
-    specGroupsExpanded ||
-    specReviewGroups.some(
-      g => g.groupId === activeBotGroupId || g.signal === 'working',
+  // A thread the owner just opened unfolds its bot once; a fold the owner chose stays.
+  useEffect(() => {
+    if (!activeLiveThreadId) return;
+    const owner = bots.find(b =>
+      [...b.runningWorkers, ...b.finishedWorkers].some(
+        w => w.threadId === activeLiveThreadId,
+      ),
     );
+    if (!owner) return;
+    if (observeBotActiveThread(owner.botId, activeLiveThreadId)) {
+      setOpenBotIds(prev => {
+        if (prev.has(owner.botId)) return prev;
+        const next = new Set(prev);
+        next.add(owner.botId);
+        return next;
+      });
+    }
+  }, [activeLiveThreadId, bots]);
+
+  const listedBotIds = useMemo(() => new Set(bots.map(b => b.botId)), [bots]);
+  useEffect(() => {
+    pruneBotThreadPaging(listedBotIds);
+    pruneBotActiveThreadMemory(listedBotIds);
+  }, [listedBotIds]);
 
   const urgencyLabel =
     totals.attention > 0
@@ -218,39 +266,47 @@ export function SidebarBotsSection({
         ? t(language, `${totals.working} 运行中`, `${totals.working} working`)
         : null;
 
+  const toggleBot = (botId: string): void => {
+    setOpenBotIds(prev => {
+      const next = new Set(prev);
+      if (next.has(botId)) {
+        next.delete(botId);
+      } else {
+        next.add(botId);
+      }
+      return next;
+    });
+  };
+
+  const stepBot = (botId: string, steps: number): void => {
+    setBotThreadSteps(botId, steps);
+    setPagingVersion(version => version + 1);
+  };
+
   const renderBotRow = (bot: BotSidebarBotSummary): ReactElement => {
-    const totalWorkers = bot.runningTotal + bot.finishedTotal;
+    const allWorkers = mergedWorkersByBot.get(bot.botId) ?? [];
+    const totalWorkers = allWorkers.length;
     const isHome =
       activeBotGroupId === botHomeRoomId(bot.botId) ||
       (chiefHomeActive && bot.botId === 'chief-supervisor');
-    const ownsSelection = [...bot.runningWorkers, ...bot.finishedWorkers].some(
+    const ownsSelection = allWorkers.some(
       w => w.threadId === activeLiveThreadId,
     );
     const searchHit = Boolean(
       needle &&
-      [...bot.runningWorkers, ...bot.finishedWorkers].some(worker =>
-        worker.title.toLowerCase().includes(needle),
-      ),
+      allWorkers.some(worker => worker.title.toLowerCase().includes(needle)),
     );
-    const isExpanded = searchHit || openTree?.botId === bot.botId;
+    // A search lists a bot's hits in place; otherwise only the owner's own fold decides.
+    const isExpanded = needle ? searchHit : openBotIds.has(bot.botId);
     const isActive =
       (!isExpanded && (isHome || ownsSelection)) || activeBotId === bot.botId;
-    const showWorkers = searchHit || (isExpanded && Boolean(openTree?.workers));
-    const extraLimit = workerPageLimits[bot.botId] ?? 0;
-    const runningCap = BOT_SIDEBAR_WORKER_CAPS.runningShown + extraLimit;
-    const finishedCap = BOT_SIDEBAR_WORKER_CAPS.finishedShown + extraLimit;
-    const shown = (workers: readonly BotSidebarWorkerSummary[], cap: number) =>
-      workers.filter(
-        (worker, index) =>
-          (!needle && index < cap) ||
-          worker.threadId === activeLiveThreadId ||
-          (needle && worker.title.toLowerCase().includes(needle)),
-      );
-    const shownRunning = shown(bot.runningWorkers, runningCap);
-    const shownFinished = shown(bot.finishedWorkers, finishedCap);
-    const hiddenCount =
-      Math.max(0, bot.runningTotal - shownRunning.length) +
-      Math.max(0, bot.finishedTotal - shownFinished.length);
+    const steps = botThreadSteps(bot.botId);
+    const capped = capBotWorkerLines(allWorkers, steps, activeLiveThreadId);
+    const shownWorkers = needle
+      ? allWorkers.filter(worker => worker.title.toLowerCase().includes(needle))
+      : capped.visible;
+    const hiddenCount = needle ? 0 : capped.hiddenCount;
+    const liveMark = botFoldLiveStatus(bot);
 
     return (
       <div
@@ -260,19 +316,12 @@ export function SidebarBotsSection({
       >
         <div
           className={`sbs-row${isActive ? ' is-active' : ''}${bot.paused ? ' is-dimmed' : ''}`}
+          aria-expanded={totalWorkers > 0 ? isExpanded : undefined}
         >
           <button
             type="button"
             className="sbs-row-main"
-            onClick={() => {
-              setOpenTree(current =>
-                current?.botId === bot.botId
-                  ? null
-                  : {botId: bot.botId, workers: false},
-              );
-              setWorkerPageLimits({});
-              onOpenBot(bot.botId);
-            }}
+            onClick={() => onOpenBot(bot.botId)}
             title={bot.name}
           >
             <span className="sbs-avatar-wrap">
@@ -324,30 +373,41 @@ export function SidebarBotsSection({
             </span>
           </button>
 
-          <button
-            type="button"
-            className="sbs-fold-btn"
-            data-testid={`sidebar-bot-fold-${bot.botId}`}
-            aria-expanded={isExpanded}
-            title={
-              isExpanded
-                ? t(language, '收起线程', 'Collapse workers')
-                : t(
-                    language,
-                    `展开线程 (${totalWorkers})`,
-                    `Expand workers (${totalWorkers})`,
-                  )
-            }
-            onClick={e => {
-              e.stopPropagation();
-              setOpenTree(
-                isExpanded ? null : {botId: bot.botId, workers: false},
-              );
-              setWorkerPageLimits({});
-            }}
-          >
-            <CdsIcon name={isExpanded ? 'CaretDown' : 'CaretRight'} size="xs" />
-          </button>
+          {totalWorkers > 0 ? (
+            <button
+              type="button"
+              className="sbs-fold-btn"
+              data-testid={`sidebar-bot-fold-${bot.botId}`}
+              aria-expanded={isExpanded}
+              aria-label={
+                isExpanded
+                  ? t(language, '收起线程', 'Collapse threads')
+                  : t(
+                      language,
+                      `展开线程 (${totalWorkers})`,
+                      `Expand threads (${totalWorkers})`,
+                    )
+              }
+              onClick={e => {
+                e.stopPropagation();
+                toggleBot(bot.botId);
+              }}
+            >
+              {liveMark ? (
+                <span
+                  className="sbs-fold-mark"
+                  data-mark={liveMark}
+                  aria-hidden="true"
+                />
+              ) : null}
+              <span
+                className="sbs-fold-chevron"
+                data-open={isExpanded || undefined}
+              >
+                <CdsIcon name="CaretDown" size="xs" />
+              </span>
+            </button>
+          ) : null}
         </div>
 
         {isExpanded ? (
@@ -366,77 +426,63 @@ export function SidebarBotsSection({
                 <span>{t(language, '主聊天', 'Home chat')}</span>
                 <time>{formatShortAge(bot.homeUpdatedAt)}</time>
               </button>
-              {totalWorkers > 0 && (
-                <button
-                  type="button"
-                  className="sbs-home-fold"
-                  aria-label={t(
-                    language,
-                    `工作线程（${totalWorkers}）`,
-                    `Workers (${totalWorkers})`,
-                  )}
-                  aria-expanded={showWorkers}
-                  onClick={() =>
-                    setOpenTree({botId: bot.botId, workers: !showWorkers})
-                  }
-                >
-                  <CdsIcon
-                    name={showWorkers ? 'CaretDown' : 'CaretRight'}
-                    size="xs"
-                  />
-                </button>
-              )}
             </div>
-            {showWorkers &&
-              [...shownRunning, ...shownFinished].map(worker => (
-                <button
-                  key={worker.threadId}
-                  type="button"
-                  data-testid={`sidebar-bot-worker-${worker.threadId}`}
-                  className={`sbs-worker-row${activeLiveThreadId === worker.threadId ? ' is-active' : ''}`}
-                  onClick={() => onOpenWorker(worker)}
-                  title={`${worker.title} · ${worker.projectName}`}
-                >
-                  <span
-                    className={`sbs-worker-dot${worker.needsAttention ? ' is-attention' : worker.active ? ' is-active' : ''}`}
-                    aria-hidden="true"
-                  />
-                  {worker.modelLabel && (
-                    <AgentBrandIcon
-                      kernelId={normalizeVendorBrand(worker.modelLabel)}
-                      size={12}
-                      theme={theme}
-                    />
-                  )}
-                  <span className="sbs-worker-title">{worker.title}</span>
-                  {worker.projectName && (
-                    <span
-                      className="sbs-project-mark"
-                      aria-label={worker.projectName}
-                    >
-                      {worker.projectName.slice(0, 1)}
-                    </span>
-                  )}
-                </button>
-              ))}
-            {showWorkers && hiddenCount > 0 ? (
+            {shownWorkers.map(worker => (
               <button
+                key={worker.threadId}
                 type="button"
-                className="sbs-more-btn"
-                onClick={() =>
-                  setWorkerPageLimits(prev => ({
-                    ...prev,
-                    [bot.botId]:
-                      (prev[bot.botId] ?? 0) + BOT_SIDEBAR_WORKER_CAPS.step,
-                  }))
-                }
+                data-testid={`sidebar-bot-worker-${worker.threadId}`}
+                className={`sbs-worker-row${activeLiveThreadId === worker.threadId ? ' is-active' : ''}`}
+                onClick={() => onOpenWorker(worker)}
+                title={`${worker.title} · ${worker.projectName}`}
               >
-                {t(
-                  language,
-                  `展开其余 ${hiddenCount} 条`,
-                  `Show ${hiddenCount} more`,
+                <span
+                  className={`sbs-worker-dot${worker.needsAttention ? ' is-attention' : worker.active ? ' is-active' : ''}`}
+                  aria-hidden="true"
+                />
+                {worker.modelLabel && (
+                  <AgentBrandIcon
+                    kernelId={normalizeVendorBrand(worker.modelLabel)}
+                    size={12}
+                    theme={theme}
+                  />
+                )}
+                <span className="sbs-worker-title">{worker.title}</span>
+                {worker.projectName && (
+                  <span
+                    className="sbs-project-mark"
+                    aria-label={worker.projectName}
+                  >
+                    {worker.projectName.slice(0, 1)}
+                  </span>
                 )}
               </button>
+            ))}
+            {hiddenCount > 0 || steps > 0 ? (
+              <div className="sbs-paging">
+                {hiddenCount > 0 ? (
+                  <button
+                    type="button"
+                    className="sbs-paging-link"
+                    onClick={() => stepBot(bot.botId, steps + 1)}
+                  >
+                    {t(
+                      language,
+                      `展开其余 ${hiddenCount} 条`,
+                      `Show ${hiddenCount} more`,
+                    )}
+                  </button>
+                ) : null}
+                {steps > 0 ? (
+                  <button
+                    type="button"
+                    className="sbs-paging-link"
+                    onClick={() => stepBot(bot.botId, 0)}
+                  >
+                    {t(language, '收起', 'Show fewer')}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -523,7 +569,12 @@ export function SidebarBotsSection({
           aria-expanded={!collapsed}
           onClick={onToggleCollapsed}
         >
-          <CdsIcon name={collapsed ? 'CaretRight' : 'CaretDown'} size="xs" />
+          <span
+            className="sbs-header-chevron"
+            data-open={!collapsed || undefined}
+          >
+            <CdsIcon name="CaretDown" size="xs" />
+          </span>
           <span>Bots</span>
           <span className="sbs-count">
             {totals.totalBots + totals.totalGroups}
@@ -670,17 +721,25 @@ export function SidebarBotsSection({
               <button
                 type="button"
                 className="sbs-spec-folder-toggle"
-                aria-expanded={specFolderOpen}
+                aria-expanded={
+                  specGroupsExpanded ||
+                  specReviewGroups.some(
+                    g =>
+                      g.groupId === activeBotGroupId || g.signal === 'working',
+                  )
+                }
                 onClick={() => setSpecGroupsExpanded(prev => !prev)}
               >
-                <CdsIcon
-                  name={specFolderOpen ? 'CaretDown' : 'CaretRight'}
-                  size="xs"
-                />
+                <span
+                  className="sbs-spec-folder-chevron"
+                  data-open={specGroupsExpanded || undefined}
+                >
+                  <CdsIcon name="CaretDown" size="xs" />
+                </span>
                 <span>{t(language, 'Spec 评审记录', 'Spec reviews')}</span>
                 <span className="sbs-count">{specReviewGroups.length}</span>
               </button>
-              {specFolderOpen ? (
+              {specGroupsExpanded ? (
                 <div className="sbs-spec-folder-list">
                   {specReviewGroups.map(renderGroupRow)}
                 </div>

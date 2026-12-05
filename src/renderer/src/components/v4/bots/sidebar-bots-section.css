@@ -403,6 +403,9 @@
   cursor: pointer;
   text-align: left;
 }
+.sbs-spec-folder-toggle .sbs-count {
+  margin-inline-start: auto;
+}
 
 .sbs-spec-folder-toggle:hover {
   background: var(--ws-surface-hover);
@@ -443,9 +446,15 @@
   position: absolute;
   right: 5px;
   top: 4px;
-  width: 20px;
-  height: 18px;
-  justify-content: center;
+  bottom: 4px;
+  width: auto;
+  min-width: 20px;
+  height: auto;
+  align-self: stretch;
+  justify-content: flex-end;
+  gap: 3px;
+  padding: 0 4px;
+  border-radius: 5px;
   opacity: 0;
   background: var(--ws-sidebar);
 }
@@ -453,6 +462,64 @@
 .sbs-row:focus-within .sbs-fold-btn,
 .sbs-row .sbs-fold-btn[aria-expanded="true"] {
   opacity: 1;
+}
+.sbs-fold-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+.sbs-fold-mark[data-mark='attention'] {
+  background: var(--cds-accent-amber, #d97706);
+}
+.sbs-fold-mark[data-mark='working'] {
+  background: var(--cds-accent-green, #10b981);
+}
+.sbs-fold-chevron,
+.sbs-header-chevron,
+.sbs-spec-folder-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: transform 120ms ease;
+}
+.sbs-fold-chevron[data-open]:not([data-open='false']),
+.sbs-header-chevron[data-open]:not([data-open='false']),
+.sbs-spec-folder-chevron[data-open]:not([data-open='false']) {
+  transform: rotate(0deg);
+}
+.sbs-fold-chevron:not([data-open]),
+.sbs-header-chevron:not([data-open]),
+.sbs-spec-folder-chevron:not([data-open]) {
+  transform: rotate(-90deg);
+}
+.sbs-paging {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: 16px;
+  padding: 1px 0;
+  font-size: 10.5px;
+  color: var(--ws-ink-muted);
+}
+.sbs-paging-link {
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.sbs-paging-link:hover {
+  color: var(--ws-ink);
+  background: var(--ws-surface-hover);
+}
+.sbs-paging-link + .sbs-paging-link::before {
+  content: '·';
+  margin-inline-end: 4px;
+  color: var(--ws-ink-muted);
 }
 .sbs-row-age,
 .sbs-home time {
@@ -517,6 +584,7 @@
   .sbs-row .sbs-fold-btn {
     position: static;
     opacity: 1;
+    align-self: auto;
   }
 }
 
