@@ -95,6 +95,10 @@ import {
 } from '../components/v4/StudioSidebar.tsx';
 import {TitleBar, type CenterWorkspaceTab} from '../components/v4/TitleBar.tsx';
 import {ThemesModal} from '../components/v4/ThemesModal.tsx';
+import {
+  WorkspaceItemDialog,
+  type WorkspaceItem,
+} from '../components/v4/WorkspaceItemDialog.tsx';
 import {t, type StudioLang} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
 import {
@@ -499,6 +503,7 @@ export function ForgeStudioApp({
   const [infoDialog, setInfoDialog] = useState<StudioInfoDialogKind | null>(
     null,
   );
+  const [managedItem, setManagedItem] = useState<WorkspaceItem | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);
   const [folderDraftPath, setFolderDraftPath] = useState('.');
   const [preferredMode, setPreferredMode] = useState<SessionMode>(
@@ -1658,6 +1663,10 @@ export function ForgeStudioApp({
       setInspectorOpen(true);
       pushHistory({nav: 'chat', sessionId: next.session.id});
     });
+  };
+
+  const handleRenameSession = (session: MasterSession) => {
+    setManagedItem({kind: 'conversation', id: session.id, name: session.title});
   };
 
   const handleOnboardFolder = async (folderPath: string): Promise<void> => {
@@ -3110,6 +3119,7 @@ export function ForgeStudioApp({
       />
 
       <StudioSidebar
+        onManageItem={setManagedItem}
         onOpenDelivery={() => openInspectorTab('delivery')}
         mode={detail?.session.mode ?? preferredMode}
         onChangeMode={m => void handleModeChange(m)}
@@ -3334,6 +3344,7 @@ export function ForgeStudioApp({
             />
           ) : activeNav === 'chat' ? (
             <MasterChatPane
+                onRenameSession={handleRenameSession}
               draftBuffer={currentDraftBuffer}
               session={detail?.session ?? null}
               specRevision={detail?.specIR.revision ?? 0}
@@ -4187,6 +4198,40 @@ export function ForgeStudioApp({
         }}
       />
 
+      {managedItem && (
+        <WorkspaceItemDialog
+          key={managedItem.id}
+          item={managedItem}
+          language={language}
+          busy={busy}
+          onClose={() => setManagedItem(null)}
+          onSave={async name => {
+            await withBusy(async () => {
+              if (managedItem.kind === 'project') {
+                await v4Api.manageProject(managedItem.id, name);
+              } else if (name === undefined) {
+                await v4Api.removeConversation(managedItem.id);
+              } else {
+                await v4Api.patchSession(managedItem.id, {title: name});
+              }
+              const active = sessions.find(
+                s => s.id === selectedSession.current,
+              );
+              if (
+                active &&
+                (managedItem.kind === 'project'
+                  ? active.repoId === managedItem.id
+                  : active.id === managedItem.id)
+              ) {
+                if (name === undefined) setActiveSessionId(null);
+                else await loadSessionDetail(active.id);
+              }
+              setManagedItem(null);
+              await loadBootstrap();
+            });
+          }}
+        />
+      )}
       {folderDialogOpen ? (
         <div
           className="mpw-perm-confirm"

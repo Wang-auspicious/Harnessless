@@ -833,10 +833,26 @@ export async function handleV4Route(
     return true;
   }
 
+  const projectMatch = /^\/api\/v4\/projects\/([^/]+)$/.exec(path);
+  if (projectMatch && (method === 'PATCH' || method === 'DELETE')) {
+    const title =
+      method === 'PATCH'
+        ? reqString(asRecord(await helpers.readJsonBody(req)), 'title', 200)
+        : undefined;
+    master.manageProject(decodeURIComponent(projectMatch[1]!), title);
+    helpers.sendJson(res, 200, {ok: true});
+    return true;
+  }
+
   // Session-scoped routes
   const sessionRootMatch = /^\/api\/v4\/sessions\/([^/]+)$/.exec(path);
   if (sessionRootMatch) {
     const sessionId = decodeURIComponent(sessionRootMatch[1]!);
+    if (method === 'DELETE') {
+      master.removeConversation(sessionId);
+      helpers.sendJson(res, 200, {ok: true});
+      return true;
+    }
     if (method === 'GET') {
       helpers.sendJson(res, 200, master.getSessionDetail(sessionId));
       return true;

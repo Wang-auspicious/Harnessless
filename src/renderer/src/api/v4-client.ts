@@ -257,6 +257,17 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}`,
     ),
 
+  removeConversation: (id: string) =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(id)}`, {method: 'DELETE'}),
+
+  manageProject: (id: string, title?: string) =>
+    v4Fetch(
+      `/api/v4/projects/${encodeURIComponent(id)}`,
+      title === undefined
+        ? {method: 'DELETE'}
+        : {method: 'PATCH', body: {title}},
+    ),
+
   patchSession: (
     sessionId: string,
     body: {

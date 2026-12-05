@@ -453,7 +453,11 @@ export function listUnifiedThreads(
             )
             .all(sessionId, sessionId)
         : store.db
-            .prepare('SELECT * FROM chief_threads ORDER BY updated_at DESC, id')
+            .prepare(
+              `SELECT * FROM chief_threads t WHERE NOT EXISTS (
+                SELECT 1 FROM v4_removed_conversations WHERE session_id IN (t.session_id,t.source_session_id)
+              ) ORDER BY updated_at DESC, id`,
+            )
             .all()
     ) as Record<string, unknown>[];
 

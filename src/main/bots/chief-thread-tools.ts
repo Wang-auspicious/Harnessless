@@ -32,6 +32,7 @@ import type {
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
 import type {ChiefToolContext, ChiefToolInput} from './chief-tool-contract.ts';
+import {isPlanningBot} from './chief-stage-routing.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
@@ -2205,7 +2206,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
       const effectiveMode = input.mode ?? 'single_worker';
-      const requestedKind = input.threadKind;
+      const requestedKind =
+        input.threadKind ??
+        (isPlanningBot(input.botId) && !scope.length ? 'bot_task' : undefined);
       const lightweight =
         !input.repoId ||
         ((requestedKind === 'bot_task' ||

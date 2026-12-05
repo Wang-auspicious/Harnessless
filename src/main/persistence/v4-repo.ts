@@ -57,6 +57,11 @@ function nowIso(): string {
   return new Date().toISOString();
 }
 
+const sessionSelect = `SELECT s.*, f.source_session_id AS fork_parent, r.name AS project_name
+  FROM v4_master_sessions s
+  LEFT JOIN v4_conversation_forks f ON f.session_id=s.id
+  LEFT JOIN repositories r ON r.id=s.repo_id`;
+
 function mapSession(row: SqlRow): MasterSession {
   return {
     id: str(row, 'id'),
@@ -65,6 +70,7 @@ function mapSession(row: SqlRow): MasterSession {
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,
     workspacePath: str(row, 'workspace_path'),
+    projectName: nullableStr(row, 'project_name') ?? undefined,
     sessionKind: str(row, 'session_kind') as MasterSession['sessionKind'],
     hubId: str(row, 'hub_id'),
     repoId: str(row, 'repo_id'),
@@ -382,7 +388,7 @@ export class V4Repository {
 
   getSession(id: string): MasterSession | null {
     const row = this.ctx.db
-      .prepare('SELECT s.*, f.source_session_id AS fork_parent FROM v4_master_sessions s LEFT JOIN v4_conversation_forks f ON f.session_id=s.id WHERE s.id = ?')
+      .prepare(`${sessionSelect} WHERE s.id = ?`)
       .get(id) as SqlRow | undefined;
     return row ? mapSession(row) : null;
   }
@@ -402,8 +408,9 @@ export class V4Repository {
   listSessions(kind?: MasterSession['sessionKind']): MasterSession[] {
     const rows = this.ctx.db
       .prepare(
-        `SELECT s.*, f.source_session_id AS fork_parent FROM v4_master_sessions s LEFT JOIN v4_conversation_forks f ON f.session_id=s.id
-      ${kind ? 'WHERE session_kind = ?' : ''} ORDER BY updated_at DESC, s.id`,
+        `${sessionSelect}
+         WHERE NOT EXISTS (SELECT 1 FROM v4_removed_conversations WHERE session_id=s.id)
+         ${kind ? 'AND s.session_kind = ?' : ''} ORDER BY s.updated_at DESC, s.id`,
       )
       .all(...(kind ? [kind] : [])) as SqlRow[];
     return rows.map(mapSession);

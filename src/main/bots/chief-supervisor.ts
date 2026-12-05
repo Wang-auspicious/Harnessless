@@ -40,7 +40,10 @@ import {listChiefThreads} from './chief-thread-tools.ts';
 import type {ChiefTools} from './chief-tools.ts';
 import type {ChiefWorkerEscalation} from './chief-worker-reports.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
-import {checkRequirementStageGate} from './chief-stage-routing.ts';
+import {
+  checkRequirementStageGate,
+  preferredPlanningBot,
+} from './chief-stage-routing.ts';
 import {
   invokeLocalCli,
   getDiscoveredCli,
@@ -1243,7 +1246,34 @@ export class ChiefSupervisor {
             ),
             language,
           });
-          if (stageGateError) throw Error(stageGateError);
+          if (stageGateError) {
+            const planner = preferredPlanningBot(
+              enabledBots.map(bot => bot.id),
+            );
+            if (
+              call.tool !== 'thread_spawn' ||
+              !planner ||
+              call.args.botId ||
+              call.args.threadKind ||
+              (call.args.targetFiles !== undefined &&
+                !(
+                  Array.isArray(call.args.targetFiles) &&
+                  call.args.targetFiles.length === 0
+                ))
+            ) {
+              throw Error(stageGateError);
+            }
+            call.args = {
+              ...call.args,
+              threadKind: 'bot_task',
+              botId: planner,
+              goal:
+                language === 'en'
+                  ? `Clarify the requirements, acceptance criteria and proposed file scope for: ${post.content}`
+                  : `梳理以下需求的范围、验收标准与预计涉及的文件：${post.content}`,
+            };
+            receipt.argumentHash = sha256Canonical(call.args);
+          }
           const callId = sha256Canonical({
             source: post.id,
             tool: call.tool,

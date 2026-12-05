@@ -1159,10 +1159,13 @@ export class MasterAgentEngine {
       );
     }
 
-    try {
-      absPath = await this.taskGit.root(absPath);
-    } catch {
-      absPath = realpathSync(absPath);
+    absPath = realpathSync(absPath);
+    if (readdirSync(absPath).length > 0) {
+      try {
+        absPath = await this.taskGit.root(absPath);
+      } catch {
+        // Plain folders are initialized at the selected path below.
+      }
     }
     const folderName = basename(absPath) || 'workspace';
     const gitDir = join(absPath, '.git');
@@ -1544,6 +1547,40 @@ export class MasterAgentEngine {
         : '构建订单风控校验引擎与审批状态机 API，支持高危金额拦截、多角色并行开发与独立交叉审校验收。',
       {executionMode: 'auto', language: input?.language, skipLiveModel: true},
     );
+  }
+
+  removeConversation(sessionId: string): void {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+    if (
+      session.id === BOT_INBOX_SESSION_ID ||
+      session.sessionKind !== 'workspace'
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select a workspace conversation.',
+      );
+    this.store.db
+      .prepare(
+        'INSERT OR IGNORE INTO v4_removed_conversations(session_id) VALUES (?)',
+      )
+      .run(sessionId);
+  }
+
+  manageProject(repoId: string, title?: string): void {
+    if (!this.store.getRepository(repoId))
+      throw new ForgeError('NOT_FOUND', 'Project not found.', 404);
+    if (title !== undefined) {
+      this.store.db
+        .prepare('UPDATE repositories SET name=? WHERE id=?')
+        .run(title, repoId);
+    } else {
+      this.store.db
+        .prepare(
+          `INSERT OR IGNORE INTO v4_removed_conversations
+        SELECT id FROM v4_master_sessions WHERE repo_id=? AND session_kind='workspace'`,
+        )
+        .run(repoId);
+    }
   }
 
   updateSessionMeta(

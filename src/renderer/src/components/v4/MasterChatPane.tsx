@@ -179,6 +179,7 @@ export interface MasterChatPaneProps {
   readonly errorText: string | null;
   readonly onDismissError: () => void;
   readonly onDemoRun: () => Promise<void>;
+  readonly onRenameSession: (session: MasterSession) => void;
   readonly onOpenFolderPrompt: () => Promise<void>;
   readonly onSelectWorkspaceFolder?: (folderPath: string) => Promise<void>;
   readonly onClearWorkspaceFolder?: () => void;
@@ -355,6 +356,7 @@ function MasterChatContent({
   onDismissError: dismissGeneralError,
   onDemoRun,
   onOpenFolderPrompt,
+  onRenameSession,
   onSelectWorkspaceFolder,
   onClearWorkspaceFolder,
   onToggleTab,
@@ -2291,7 +2293,7 @@ function MasterChatContent({
     >
       <header className="mpw-header" ref={headerRef}>
         <InteractiveBreadcrumbBar
-          projectName={activeFolderLabel}
+          projectName={session?.projectName || activeFolderLabel}
           currentTitle={
             session
               ? localizeSessionTitle(session.title, language)
@@ -2377,8 +2379,11 @@ function MasterChatContent({
               onClick={() => {
                 setThreadMenuOpen(false);
                 setSessionSubmenu(null);
-                void onOpenFolderPrompt();
+                if (session) onRenameSession(session);
               }}
+              disabled={
+                !session || workspaceBot || session.sessionKind !== 'workspace'
+              }
             >
               <span>{t(language, '重命名', 'Rename')}</span>
               <kbd>R</kbd>

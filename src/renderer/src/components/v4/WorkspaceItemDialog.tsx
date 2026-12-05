@@ -1,0 +1,102 @@
+import {useEffect, useRef, useState} from 'react';
+import {t, type StudioLang} from './studioLocale.ts';
+import './message-actions.css';
+
+export interface WorkspaceItem {
+  kind: 'project' | 'conversation';
+  id: string;
+  name: string;
+}
+
+export function WorkspaceItemDialog({
+  item,
+  language,
+  busy,
+  onClose,
+  onSave,
+}: {
+  item: WorkspaceItem;
+  language: StudioLang;
+  busy: boolean;
+  onClose: () => void;
+  onSave: (name?: string) => Promise<void>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState(item.name);
+  const [removing, setRemoving] = useState(false);
+  const project = item.kind === 'project';
+  const remove = project
+    ? t(language, '移除项目', 'Remove project')
+    : t(language, '移除对话', 'Remove conversation');
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="history-dialog"
+      aria-labelledby="workspace-item-title"
+      onClose={onClose}
+    >
+      <form
+        className="history-dialog-content"
+        onSubmit={event => {
+          event.preventDefault();
+          if (!busy && (removing || name.trim()))
+            void onSave(removing ? undefined : name.trim());
+        }}
+      >
+        <h2 id="workspace-item-title">
+          {removing
+            ? remove
+            : project
+              ? t(language, '管理项目', 'Manage project')
+              : t(language, '管理对话', 'Manage conversation')}
+        </h2>
+        {removing ? (
+          <p>
+            {project
+              ? t(
+                  language,
+                  `从工作区移除「${item.name}」及其对话？本地文件会保留。`,
+                  `Remove “${item.name}” and its conversations from the workspace? Local files will be kept.`,
+                )
+              : t(
+                  language,
+                  `从工作区移除对话「${item.name}」？`,
+                  `Remove “${item.name}” from the workspace?`,
+                )}
+          </p>
+        ) : (
+          <input
+            className="mpw-rename-input"
+            aria-label={t(language, '名称', 'Name')}
+            autoFocus
+            maxLength={200}
+            value={name}
+            onFocus={event => event.target.select()}
+            onChange={event => setName(event.target.value)}
+          />
+        )}
+        <footer>
+          {!removing && (
+            <button type="button" onClick={() => setRemoving(true)}>
+              {remove}…
+            </button>
+          )}
+          <button type="button" onClick={onClose}>
+            {t(language, '取消', 'Cancel')}
+          </button>
+          <button
+            type="submit"
+            disabled={
+              busy || (!removing && (!name.trim() || name.trim() === item.name))
+            }
+          >
+            {removing ? remove : t(language, '保存名称', 'Save name')}
+          </button>
+        </footer>
+      </form>
+    </dialog>
+  );
+}

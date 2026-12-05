@@ -22,6 +22,7 @@ import type {
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
+import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
@@ -183,6 +184,7 @@ export interface StudioSidebarProps {
   }) => Promise<void>;
   readonly sessions: readonly MasterSession[];
   readonly activeSessionId: string | null;
+  readonly onManageItem: (item: WorkspaceItem) => void;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onNewSession: () => void;
   readonly onOnboardFolder: (folderPath: string) => Promise<void>;
@@ -240,6 +242,7 @@ export function StudioSidebar({
   sessions,
   activeSessionId,
   onSelectSession,
+  onManageItem,
   onNewSession,
   onOpenFolderPrompt,
   catchupOnly,
@@ -1090,6 +1093,26 @@ export function StudioSidebar({
                               </div>
                             </button>
 
+                            {!node.isOrchestrationInbox && (
+                              <button
+                                type="button"
+                                className="cds-ws-folder-add cds-session-manage"
+                                title={t(
+                                  language,
+                                  '管理对话',
+                                  'Manage conversation',
+                                )}
+                                onClick={() =>
+                                  onManageItem({
+                                    kind: 'conversation',
+                                    id: s.id,
+                                    name: s.title,
+                                  })
+                                }
+                              >
+                                …
+                              </button>
+                            )}
                             {hasChildren ? (
                               <button
                                 type="button"
@@ -1400,6 +1423,27 @@ export function StudioSidebar({
                                 </span>
                               )}
                               <div className="cds-ws-folder-hover-actions">
+                                {project.repoIds[0] &&
+                                  !project.isCrossRepoBucket && (
+                                    <button
+                                      type="button"
+                                      className="cds-ws-folder-add"
+                                      title={t(
+                                        language,
+                                        '管理项目',
+                                        'Manage project',
+                                      )}
+                                      onClick={() =>
+                                        onManageItem({
+                                          kind: 'project',
+                                          id: project.repoIds[0]!,
+                                          name: project.folderName,
+                                        })
+                                      }
+                                    >
+                                      …
+                                    </button>
+                                  )}
                                 {project.isActiveProject ? (
                                   <button
                                     type="button"

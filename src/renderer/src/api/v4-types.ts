@@ -27,6 +27,7 @@ export type SessionMode = 'solo' | 'team';
 export type SessionExecutionMode = 'auto' | 'live' | 'local';
 
 export interface MasterSession {
+  readonly projectName?: string;
   readonly forkParentSessionId?: string;
   readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
