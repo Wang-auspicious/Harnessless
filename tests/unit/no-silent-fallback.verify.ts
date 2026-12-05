@@ -27,7 +27,9 @@ test('parsePiJsonlOutput preserves exact raw errorMessage on 410 ModelDeprecated
   const parsed = parsePiJsonlOutput(sampleJsonl);
   assert.equal(parsed.text, '');
   assert.ok(
-    parsed.failure && parsed.failure.includes('410') && parsed.failure.includes('ModelDeprecated'),
+    parsed.failure &&
+      parsed.failure.includes('410') &&
+      parsed.failure.includes('ModelDeprecated'),
     `Expected raw 410 ModelDeprecated error to be preserved, got: ${String(parsed.failure)}`,
   );
 });
@@ -36,7 +38,9 @@ test('ModelGatewayEngine never silently falls back across CLIs when cliOverride 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hl-no-fallback-'));
   try {
     const store = new ForgeStore(path.join(tmpDir, 'test.sqlite'));
-    const noopRunner = {} as ConstructorParameters<typeof ModelGatewayEngine>[0]['runner'];
+    const noopRunner = {} as ConstructorParameters<
+      typeof ModelGatewayEngine
+    >[0]['runner'];
     const gateway = new ModelGatewayEngine({
       store,
       runner: noopRunner,
@@ -52,14 +56,20 @@ test('ModelGatewayEngine never silently falls back across CLIs when cliOverride 
       toolFree: true,
     });
     assert.equal(res.text, null);
-    assert.equal(res.providerName, 'pi', 'Must NOT silently switch providerName from pi to codex/claude');
+    assert.equal(
+      res.providerName,
+      'pi',
+      'Must NOT silently switch providerName from pi to codex/claude',
+    );
     assert.equal(
       res.modelLabel,
       'pi · opencode-go/beam-free',
       'Model label must stay pinned to the exact requested CLI/model',
     );
     assert.ok(
-      res.error && !res.error.includes('claude ·') && !res.error.includes('codex ·'),
+      res.error &&
+        !res.error.includes('claude ·') &&
+        !res.error.includes('codex ·'),
       `Error must belong to pi, never a fallback CLI. Got: ${String(res.error)}`,
     );
     store.close();

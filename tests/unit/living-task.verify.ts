@@ -14,7 +14,8 @@ test('filters out routine greeting threads while keeping real engineering tasks'
   assert.equal(
     isRoutineChatThreadTask({
       title: 'architect-lead 问候线程 1/3',
-      description: '作为 architect-lead：向人类工程负责人发送一句“早上好”。仅输出问候语，不修改任何文件，不运行测试。',
+      description:
+        '作为 architect-lead：向人类工程负责人发送一句“早上好”。仅输出问候语，不修改任何文件，不运行测试。',
       linkedEntityType: 'thread',
       authorizedPaths: [],
       proposedPaths: [],
@@ -63,10 +64,13 @@ test('round-trips living document prose, sub-tasks, and activity notes cleanly',
 
   const serialized = serializeTaskDocumentBody(parsed);
   const reparsed = parseTaskDocumentBody(serialized);
-  assert.deepEqual(reparsed.subtasks.map(s => [s.title, s.done]), [
-    ['对齐规格文档中的 50 元封顶口径', true],
-    ['更新 test_loan.py 逾期边界断言', false],
-  ]);
+  assert.deepEqual(
+    reparsed.subtasks.map(s => [s.title, s.done]),
+    [
+      ['对齐规格文档中的 50 元封顶口径', true],
+      ['更新 test_loan.py 逾期边界断言', false],
+    ],
+  );
   assert.equal(reparsed.notes[0]!.text, '已确认新规格要求封顶 50 元。');
 });
 

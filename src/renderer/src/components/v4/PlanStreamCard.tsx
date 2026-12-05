@@ -97,7 +97,10 @@ export function PlanStreamCard({
   const closing = !visible && last?.id === planId;
   useEffect(() => {
     if (!closing) return;
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.reduceMotion === 'true') {
+    if (
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      document.documentElement.dataset.reduceMotion === 'true'
+    ) {
       setLast(null);
       return;
     }

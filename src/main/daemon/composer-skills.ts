@@ -47,12 +47,17 @@ async function scanSkills(
         const name = folder.name;
         const rawDescription =
           /^description:\s*([^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*)/m
-            .exec(header)?.[1]?.trim()
+            .exec(header)?.[1]
+            ?.trim()
             .replace(/^[|>][-+]?\s*/, '')
             .replace(/\s+/g, ' ') ?? '';
         let description = rawDescription.replace(/^["']|["']$/g, '');
         if (rawDescription.startsWith('"')) {
-          try { description = JSON.parse(rawDescription) as string; } catch { /* Unquoted YAML escapes. */ }
+          try {
+            description = JSON.parse(rawDescription) as string;
+          } catch {
+            /* Unquoted YAML escapes. */
+          }
         }
         return [
           {
@@ -90,11 +95,11 @@ export async function composerSkills(home = homedir()) {
   for (const [id, installs] of Object.entries(manifest ?? {})) {
     if (!Array.isArray(installs)) continue;
     const install = installs.find(
-        item =>
-          item.scope !== 'project' &&
-          item.scope !== 'local' &&
-          typeof item.installPath === 'string',
-      );
+      item =>
+        item.scope !== 'project' &&
+        item.scope !== 'local' &&
+        typeof item.installPath === 'string',
+    );
     if (install?.installPath)
       sources.push(
         scanSkills(join(install.installPath, 'skills'), id.split('@')[0]),

@@ -265,11 +265,7 @@ export function InteractiveBreadcrumbBar({
               className={`cds-split-seg ${isDocsActive ? 'is-active' : ''}`}
               data-testid="v4-open-doc-btn"
               aria-pressed={isDocsActive}
-              title={t(
-                language,
-                '浏览工作区文件',
-                'Browse workspace files',
-              )}
+              title={t(language, '浏览工作区文件', 'Browse workspace files')}
               onClick={onToggleDocs}
             >
               <CdsIcon name="File" size="xs" />

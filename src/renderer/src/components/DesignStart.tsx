@@ -5,10 +5,7 @@ import type {
   DesignInputDraft,
   WorkspaceInventory,
 } from '../../../main/spec-workflow/software-design/contracts.ts';
-import type {
-  RepositoryEntry,
-  ModelProviderConfig,
-} from '../../../shared/types';
+import type {RepositoryEntry, ModelProviderConfig} from '../../../shared/types';
 import type {DesignGeneration} from '../../../main/spec-workflow/software-design/generator.ts';
 import {forgeApi} from '../api/client';
 import {DesignReviewPanel} from './DesignReviewPanel';

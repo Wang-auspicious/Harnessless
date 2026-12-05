@@ -1068,11 +1068,13 @@ async function runInteractiveChecks(cdp) {
   zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('chat-feed-and-files'));
 
   // Docs opens the current workspace's filesystem browser.
-  await cdp.evaluate(`document.querySelector('[data-testid="v4-open-doc-btn"]')?.click()`);
+  await cdp.evaluate(
+    'document.querySelector(\'[data-testid="v4-open-doc-btn"]\')?.click()',
+  );
   await waitForCondition(
     cdp,
     'Workspace file tree opens in the inspector',
-    `Boolean(document.querySelector('[data-testid="workspace-file-browser"] .wf-tree'))`,
+    'Boolean(document.querySelector(\'[data-testid="workspace-file-browser"] .wf-tree\'))',
     15_000,
   );
   zeroCjkAudit.push(await scanVisibleCjkAndOverleaf('workspace-files'));

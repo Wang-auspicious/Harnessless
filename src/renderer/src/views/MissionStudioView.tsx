@@ -1412,13 +1412,29 @@ export function MissionStudioView(props: {
                     {hamaDetail?.baseline && (
                       <div className="surface-card">
                         <div className="surface-card-body">
-                          <DesignStart key={hamaDetail.baseline.id} baseline={hamaDetail.baseline}
-                            workspaces={hubRepos.filter(r => !detail.mission.configOverrides.targetRepoIds?.length || detail.mission.configOverrides.targetRepoIds.includes(r.id))}
-                            providers={snapshot.providers} onReturnToHama={revision => {
+                          <DesignStart
+                            key={hamaDetail.baseline.id}
+                            baseline={hamaDetail.baseline}
+                            workspaces={hubRepos.filter(
+                              r =>
+                                !detail.mission.configOverrides.targetRepoIds
+                                  ?.length ||
+                                detail.mission.configOverrides.targetRepoIds.includes(
+                                  r.id,
+                                ),
+                            )}
+                            providers={snapshot.providers}
+                            onReturnToHama={revision => {
                               setTitleInput(revision.body.title);
-                              setRawIntent(revision.decisions.filter(d => d.scope === 'requirements').flatMap(d => d.findings.map(f => f.evidence)).join('\n'));
+                              setRawIntent(
+                                revision.decisions
+                                  .filter(d => d.scope === 'requirements')
+                                  .flatMap(d => d.findings.map(f => f.evidence))
+                                  .join('\n'),
+                              );
                               setActiveTab('overview');
-                            }} />
+                            }}
+                          />
                         </div>
                       </div>
                     )}

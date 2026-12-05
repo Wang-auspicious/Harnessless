@@ -80,8 +80,16 @@ export class RecoverableErrorBoundary extends Component<
     const title =
       this.props.title ??
       (chunkFailure
-        ? t(language, '界面模块资源已更新或加载失败', 'View module failed to load')
-        : t(language, '当前局部视图发生异常', 'This view hit a rendering error'));
+        ? t(
+            language,
+            '界面模块资源已更新或加载失败',
+            'View module failed to load',
+          )
+        : t(
+            language,
+            '当前局部视图发生异常',
+            'This view hit a rendering error',
+          ));
     const description =
       this.props.description ??
       (chunkFailure

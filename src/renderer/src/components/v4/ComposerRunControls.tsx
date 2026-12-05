@@ -355,7 +355,9 @@ export function ComposerRunControls({
               />
             ) : null}
             <span className="mpw-perm-label" id={idPrefix + '-model-label'}>
-              {(runOptions.model && activeEntry?.provider ? activeEntry.provider + ' · ' + runOptions.model : runOptions.model) ||
+              {(runOptions.model && activeEntry?.provider
+                ? activeEntry.provider + ' · ' + runOptions.model
+                : runOptions.model) ||
                 (coordinator?.resolvedModelLabel
                   ? localizeResolvedModelLabel(
                       coordinator.resolvedModelLabel,

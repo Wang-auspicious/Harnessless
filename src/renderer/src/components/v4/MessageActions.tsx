@@ -77,7 +77,7 @@ export function MessageActions<T extends ActionMessage>({
     }
   };
   const human = post.authorKind === 'human';
-  const chapter=useChapterPin(post.id,post.content);
+  const chapter = useChapterPin(post.id, post.content);
   const [showReceipt, setShowReceipt] = useState(false);
   const read = Boolean(post.readBy?.length);
   const receiptLabel = read
@@ -250,7 +250,11 @@ export function MessageActions<T extends ActionMessage>({
     </span>
   );
   return (
-    <div className="history-actions" data-chapter-anchor={post.id} data-align={human ? 'user' : 'assistant'}>
+    <div
+      className="history-actions"
+      data-chapter-anchor={post.id}
+      data-align={human ? 'user' : 'assistant'}
+    >
       {historyError && (
         <span className="history-error" role="alert">
           {historyError}
@@ -399,11 +403,29 @@ export function MessageActions<T extends ActionMessage>({
           <CdsIcon name="ArrowSplitRight" size="small" />
         </button>
       </ActionTip>
-      {!human && chapter.available && <ActionTip title={chapter.pinned ? t(language,'取消固定章节','Unpin chapter') : t(language,'固定为章节','Pin as chapter')}>
-        <button type="button" className="history-action" aria-pressed={chapter.pinned}
-          aria-label={chapter.pinned ? t(language,'取消固定章节','Unpin chapter') : t(language,'固定为章节','Pin as chapter')} onClick={chapter.toggle}>
-          <CdsIcon name={chapter.pinned?'PinFilled':'Pin'} size="small"/>
-        </button></ActionTip>}
+      {!human && chapter.available && (
+        <ActionTip
+          title={
+            chapter.pinned
+              ? t(language, '取消固定章节', 'Unpin chapter')
+              : t(language, '固定为章节', 'Pin as chapter')
+          }
+        >
+          <button
+            type="button"
+            className="history-action"
+            aria-pressed={chapter.pinned}
+            aria-label={
+              chapter.pinned
+                ? t(language, '取消固定章节', 'Unpin chapter')
+                : t(language, '固定为章节', 'Pin as chapter')
+            }
+            onClick={chapter.toggle}
+          >
+            <CdsIcon name={chapter.pinned ? 'PinFilled' : 'Pin'} size="small" />
+          </button>
+        </ActionTip>
+      )}
       {!human && time}
       {human && (
         <dialog

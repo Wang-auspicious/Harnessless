@@ -455,7 +455,9 @@ export class CoordinatorBot {
             sourcePostId: post.id,
             run: (thread, _goal, _spec, onPlan, onShellCalls, onWebFetch) =>
               executeScopedBotEdit({
-                onPlan, onShellCalls, onWebFetch,
+                onPlan,
+                onShellCalls,
+                onWebFetch,
                 gateway,
                 runner,
                 worktrees,
@@ -541,13 +543,22 @@ export class CoordinatorBot {
       botExecution: {
         kind: 'analysis',
         sourcePostId: post.id,
-        run: async (thread, taskGoal, _spec, onPlan, onShellCalls, onWebFetch): Promise<BotThreadResult> => {
+        run: async (
+          thread,
+          taskGoal,
+          _spec,
+          onPlan,
+          onShellCalls,
+          onWebFetch,
+        ): Promise<BotThreadResult> => {
           const agent = candidates.find(
             candidate => candidate.id === thread.activeAgentId,
           );
           if (agent) {
             const outcome = await gateway.invokeAgentModel({
-              onPlan, onShellCalls, onWebFetch,
+              onPlan,
+              onShellCalls,
+              onWebFetch,
               agentId: agent.id,
               allowCli,
               toolFree: true,

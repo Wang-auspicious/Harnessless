@@ -276,11 +276,21 @@ async function dispatchOverHttp(
       const st = boolFlag(flags, 'all')
         ? 'all'
         : (strFlag(flags, 'status') ?? 'active');
-      return callApi(apiUrl, token, 'GET', `${base}?status=${encodeURIComponent(st)}`);
+      return callApi(
+        apiUrl,
+        token,
+        'GET',
+        `${base}?status=${encodeURIComponent(st)}`,
+      );
     }
     if (action === 'show') {
       if (!itemRef) throw new Error('item uid or number is required');
-      return callApi(apiUrl, token, 'GET', `${base}/${encodeURIComponent(itemRef)}`);
+      return callApi(
+        apiUrl,
+        token,
+        'GET',
+        `${base}/${encodeURIComponent(itemRef)}`,
+      );
     }
     if (action === 'add') {
       return callApi(apiUrl, token, 'POST', base, {
@@ -324,7 +334,10 @@ async function dispatchOverHttp(
         `${base}/${encodeURIComponent(itemRef)}/status`,
         {
           status: nextStatus,
-          note: strFlag(flags, 'note') ?? strFlag(flags, 'reason') ?? strFlag(flags, 'comment'),
+          note:
+            strFlag(flags, 'note') ??
+            strFlag(flags, 'reason') ??
+            strFlag(flags, 'comment'),
           ask: askQuestion
             ? {
                 question: askQuestion,
@@ -362,7 +375,10 @@ async function dispatchOverHttp(
       'POST',
       `/api/v4/bots/${encodeURIComponent(botId)}/dispatch`,
       {
-        title: strFlag(flags, 'title') ?? strFlag(flags, 'spec')?.slice(0, 64) ?? 'Worker Task',
+        title:
+          strFlag(flags, 'title') ??
+          strFlag(flags, 'spec')?.slice(0, 64) ??
+          'Worker Task',
         goal: strFlag(flags, 'spec') ?? strFlag(flags, 'goal') ?? '',
         repoId: strFlag(flags, 'repo'),
         sessionId: strFlag(flags, 'session'),
@@ -812,9 +828,9 @@ async function dispatchDirect(
     const itemRef = positionals[3] ?? strFlag(flags, 'item') ?? '';
     const bridge = new BotBridgeStore(orch.db);
     if (action === 'list') {
-      const st = (boolFlag(flags, 'all')
-        ? 'all'
-        : (strFlag(flags, 'status') ?? 'active')) as
+      const st = (
+        boolFlag(flags, 'all') ? 'all' : (strFlag(flags, 'status') ?? 'active')
+      ) as
         | 'all'
         | 'active'
         | 'planned'
@@ -866,13 +882,17 @@ async function dispatchDirect(
           : action === 'cancel'
             ? 'canceled'
             : (strFlag(flags, 'status') ?? 'working')
-      ) as 'planned' | 'working' | 'waiting' | 'needs_you' | 'done' | 'canceled';
+      ) as
+        'planned' | 'working' | 'waiting' | 'needs_you' | 'done' | 'canceled';
       return {
         item: bridge.setItemStatus({
           botId,
           uid: itemRef,
           status,
-          note: strFlag(flags, 'note') ?? strFlag(flags, 'reason') ?? strFlag(flags, 'comment'),
+          note:
+            strFlag(flags, 'note') ??
+            strFlag(flags, 'reason') ??
+            strFlag(flags, 'comment'),
           actorKind: 'bot',
           actorId: botId,
           actorName: strFlag(flags, 'actor-name') ?? botId,

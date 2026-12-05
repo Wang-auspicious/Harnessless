@@ -52,7 +52,10 @@ export function clampVisualName(
   if (!raw) return '';
   const cleaned = raw
     .replace(/\s+/g, ' ')
-    .replace(/^(?:工作者回执|需要复核|待复核|协同会话|工程会话)\s*[·:：-]\s*/i, '')
+    .replace(
+      /^(?:工作者回执|需要复核|待复核|协同会话|工程会话)\s*[·:：-]\s*/i,
+      '',
+    )
     .replace(/\s*\(fork(?:\s*\d+)?\)\s*$/i, '')
     .replace(/\s*（分叉）\s*$/i, '')
     .trim();

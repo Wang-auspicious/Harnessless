@@ -9,7 +9,10 @@ test('requirements-collab excludes internal protocol self-repair entries from us
     'utf8',
   );
   assert.match(src, /filter\(note => note\.tool !== 'protocol'\)/);
-  assert.match(src, /const visibleObs = obs\.filter\(note => note\.tool !== 'protocol'\)/);
+  assert.match(
+    src,
+    /const visibleObs = obs\.filter\(note => note\.tool !== 'protocol'\)/,
+  );
 });
 
 test('ClaudeStreamCards maps task_upsert and filters legacy protocol repair rows', () => {

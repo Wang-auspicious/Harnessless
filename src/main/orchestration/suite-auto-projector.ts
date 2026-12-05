@@ -209,7 +209,9 @@ export class SuiteAutoProjector {
               : 'open';
         const vendor =
           node.assignedKernel === 'gemini-cli' ? 'gemini' : node.assignedKernel;
-        const proposedPaths = (Array.isArray(node.fileScope) ? node.fileScope : [])
+        const proposedPaths = (
+          Array.isArray(node.fileScope) ? node.fileScope : []
+        )
           .filter(path => validFileScope([path]))
           .slice(0, 4);
         const nodeRevision = sha256Canonical([

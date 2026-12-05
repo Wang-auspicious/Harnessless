@@ -32,6 +32,7 @@ import type {
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
 import type {ChiefToolContext, ChiefToolInput} from './chief-tool-contract.ts';
+import {isPlanningBot} from './chief-stage-routing.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
@@ -53,7 +54,10 @@ import {
   BENCHMARK_PI_MODEL,
   benchmarkModelLocked,
 } from '../providers/benchmark-model-lock.ts';
-import {invokeLocalCli, type PiTokenUsage} from '../providers/local-cli-discovery.ts';
+import {
+  invokeLocalCli,
+  type PiTokenUsage,
+} from '../providers/local-cli-discovery.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {WebFetchCall} from '../providers/web-fetch-receipts.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
@@ -450,7 +454,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   const git = new TaskGitCandidate(runner);
   const root = join(ctx.dataDir, 'worktrees', 'chief');
   const now = () => new Date().toISOString();
-  function event(threadId: string, kind: string, payload: unknown, existingId?: number) {
+  function event(
+    threadId: string,
+    kind: string,
+    payload: unknown,
+    existingId?: number,
+  ) {
     const createdAt = now();
     if (benchmarkModelLocked()) {
       const log = join(ctx.dataDir, 'chief-logs', threadId + '.log');
@@ -468,11 +477,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ].includes(kind)
     )
       master.chiefHeartbeat.observe({threadId, kind: 'progress', detail: kind});
-    const eventId = existingId ?? Number(sql.prepare(
-        'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
-        ).run(threadId, kind, JSON.stringify(payload), createdAt).lastInsertRowid);
+    const eventId =
+      existingId ??
+      Number(
+        sql
+          .prepare(
+            'INSERT INTO chief_thread_events(thread_id,kind,data_json,created_at) VALUES (?,?,?,?)',
+          )
+          .run(threadId, kind, JSON.stringify(payload), createdAt)
+          .lastInsertRowid,
+      );
     if (existingId !== undefined) {
-      sql.prepare('UPDATE chief_thread_events SET data_json=?, created_at=? WHERE thread_id=? AND kind=? AND id=?')
+      sql
+        .prepare(
+          'UPDATE chief_thread_events SET data_json=?, created_at=? WHERE thread_id=? AND kind=? AND id=?',
+        )
         .run(JSON.stringify(payload), createdAt, threadId, kind, existingId);
     }
     const data =
@@ -480,7 +499,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         ? (payload as Record<string, unknown>)
         : {};
     if (kind === 'assistant-message' && data.partial === true) {
-      publishThreadEvent(master,get(threadId).sessionId,{id:eventId,threadId,kind,data,summary:String(data.text ?? ''),createdAt});
+      publishThreadEvent(master, get(threadId).sessionId, {
+        id: eventId,
+        threadId,
+        kind,
+        data,
+        summary: String(data.text ?? ''),
+        createdAt,
+      });
       return eventId;
     }
     const textHint =
@@ -704,7 +730,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       conflict('检测到超出授权文件作用域的未提交改动，拒绝自动提交。');
     }
     await git.git(thread.worktreePath, ['add', '-A']);
-    const cleanSummary = summary.replace(/[\r\n]+/g, ' ').trim().slice(0, 140) || 'autonomous checkpoint';
+    const cleanSummary =
+      summary
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 140) || 'autonomous checkpoint';
     await git.git(thread.worktreePath, [
       '-c',
       'user.name=Harnessless Bot',
@@ -1015,13 +1045,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       );
     }
     const files = (
-      await git.git(worktreePath, [
-        'ls-tree',
-        '-r',
-        '--name-only',
-        '-z',
-        head,
-      ])
+      await git.git(worktreePath, ['ls-tree', '-r', '--name-only', '-z', head])
     )
       .split('\0')
       .filter(Boolean);
@@ -1144,7 +1168,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             sourceSessionId: source.sourceSessionId,
             sourceChannelId: source.channelId,
             kind: specs.some(s => !s.readOnly) ? 'write' : 'analysis',
-            run: async (worker, _goal, request, onPlan, onShellCalls, onWebFetch) => {
+            run: async (
+              worker,
+              _goal,
+              request,
+              onPlan,
+              onShellCalls,
+              onWebFetch,
+            ) => {
               const spec = specs[dispatchSpecs.indexOf(request)]!;
               const workerId = worker.threadId;
               requestOrder.set(workerId, dispatchSpecs.indexOf(request));
@@ -1167,13 +1198,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     });
                   }, persistentAsk)
                 : source.composerRun
-                  ? {invokeAgentModel: (input: Parameters<ModelGatewayEngine['invokeAgentModel']>[0]) =>
-                      master.gateway.invokeAgentModel({
-                        ...input,
-                        composerRun: source.composerRun?.mode === 'live' && spec.botId && bot.botId !== (source.botId ?? 'chief-supervisor')
-                          ? {mode: 'live', cliId: bot.primaryCli, model: bot.model.trim() || undefined}
-                          : source.composerRun,
-                      })}
+                  ? {
+                      invokeAgentModel: (
+                        input: Parameters<
+                          ModelGatewayEngine['invokeAgentModel']
+                        >[0],
+                      ) =>
+                        master.gateway.invokeAgentModel({
+                          ...input,
+                          composerRun:
+                            source.composerRun?.mode === 'live' &&
+                            spec.botId &&
+                            bot.botId !== (source.botId ?? 'chief-supervisor')
+                              ? {
+                                  mode: 'live',
+                                  cliId: bot.primaryCli,
+                                  model: bot.model.trim() || undefined,
+                                }
+                              : source.composerRun,
+                        }),
+                    }
                   : master.gateway;
               const workerAgentId = bot.gatewayAgentId;
               const info = {
@@ -1190,7 +1234,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 if (!spec.readOnly) {
                   // The scoped writer uses its own verified Git worktree and returns a candidate ref.
                   const result = await executeScopedBotEdit({
-                    onPlan, onShellCalls, onWebFetch,
+                    onPlan,
+                    onShellCalls,
+                    onWebFetch,
                     gateway: workerGateway,
                     runner,
                     worktrees,
@@ -1274,7 +1320,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   }
                 }
                 const result = await workerGateway.invokeAgentModel({
-                  onPlan, onShellCalls, onWebFetch,
+                  onPlan,
+                  onShellCalls,
+                  onWebFetch,
                   agentId: workerAgentId,
                   allowCli: true,
                   toolFree: true,
@@ -1762,7 +1810,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
   }
 
-  function cliToProviderKey(cliId: string): 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli' {
+  function cliToProviderKey(
+    cliId: string,
+  ): 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli' {
     if (cliId === 'codex') return 'codex';
     if (cliId === 'claude') return 'claude-code';
     if (cliId === 'opencode') return 'opencode';
@@ -1770,7 +1820,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     return 'pi';
   }
 
-  function ensureSessionOrchRun(sess: {readonly id: string; readonly title: string}) {
+  function ensureSessionOrchRun(sess: {
+    readonly id: string;
+    readonly title: string;
+  }) {
     return store.atomic(() => {
       const existing = sql
         .prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?')
@@ -1796,7 +1849,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     readonly dispatchId: string;
     readonly dispatchCapability: string;
     readonly workerHandle: string;
-    readonly providerKey: 'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli';
+    readonly providerKey:
+      'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli';
   }
 
   async function runLightweightBotTurn(
@@ -1829,9 +1883,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     });
 
     let partialReplyId: number | undefined;
-    const onResponseText = (text:string) => {
+    const onResponseText = (text: string) => {
       if (!text && partialReplyId === undefined) return;
-      partialReplyId = event(thread.id,'assistant-message',{text,workerId,botName:bot.botName,partial:true},partialReplyId);
+      partialReplyId = event(
+        thread.id,
+        'assistant-message',
+        {text, workerId, botName: bot.botName, partial: true},
+        partialReplyId,
+      );
     };
     try {
       const sess = store.v4.getSession(thread.sessionId);
@@ -1877,14 +1936,38 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           })
         : `线程标题：${thread.title}\n${thread.slot ? `序号槽位：${thread.slot}\n` : ''}当前任务：\n${instruction}`;
 
-      const shellEvents = new Map<string,{eventId:number;call: import('../providers/shell-tool-trace.ts').ShellCall}>();
-      const fetchEvents = new Map<string,{eventId:number;call:WebFetchCall}>();
-      const recordWebFetch = (call:WebFetchCall) => {
-        const previous=fetchEvents.get(call.id);
-        if (previous?.call.status===call.status && previous.call.output===call.output) return;
-        const eventId=event(thread.id,'tool-call',{workerId,callId:call.id,toolName:'WebFetch',
-          webFetch:call.input, output:call.output, status:call.status},previous?.eventId);
-        fetchEvents.set(call.id,{eventId,call});
+      const shellEvents = new Map<
+        string,
+        {
+          eventId: number;
+          call: import('../providers/shell-tool-trace.ts').ShellCall;
+        }
+      >();
+      const fetchEvents = new Map<
+        string,
+        {eventId: number; call: WebFetchCall}
+      >();
+      const recordWebFetch = (call: WebFetchCall) => {
+        const previous = fetchEvents.get(call.id);
+        if (
+          previous?.call.status === call.status &&
+          previous.call.output === call.output
+        )
+          return;
+        const eventId = event(
+          thread.id,
+          'tool-call',
+          {
+            workerId,
+            callId: call.id,
+            toolName: 'WebFetch',
+            webFetch: call.input,
+            output: call.output,
+            status: call.status,
+          },
+          previous?.eventId,
+        );
+        fetchEvents.set(call.id, {eventId, call});
       };
       const targetCli = benchmarkModelLocked() ? 'pi' : bot.primaryCli;
       const existingSessionRow = sql
@@ -1942,11 +2025,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       }
 
       const inv = await master.gateway.invokeAgentModel({
-        onWebFetch:recordWebFetch,
+        onWebFetch: recordWebFetch,
         composerRun: source.composerRun,
-        onCommentary: (_id,text) => {
-          event(thread.id,'assistant-message',{text,workerId,botName:bot.botName,phase:'commentary'},partialReplyId);
-          partialReplyId=undefined;
+        onCommentary: (_id, text) => {
+          event(
+            thread.id,
+            'assistant-message',
+            {text, workerId, botName: bot.botName, phase: 'commentary'},
+            partialReplyId,
+          );
+          partialReplyId = undefined;
         },
         onResponseText,
         onPlan: items => event(thread.id, 'plan-updated', {items, workerId}),
@@ -1954,8 +2042,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           for (const call of calls) {
             const prev = shellEvents.get(call.id);
             if (prev?.call === call) continue;
-            const eventId = event(thread.id,'tool-call',{workerId,toolName:call.toolName,shell:call.shell,status:call.state},prev?.eventId);
-            shellEvents.set(call.id,{eventId,call});
+            const eventId = event(
+              thread.id,
+              'tool-call',
+              {
+                workerId,
+                toolName: call.toolName,
+                shell: call.shell,
+                status: call.state,
+              },
+              prev?.eventId,
+            );
+            shellEvents.set(call.id, {eventId, call});
           }
         },
         agentId: bot.gatewayAgentId,
@@ -1974,9 +2072,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         userPrompt,
       });
 
-      for (const [index,trace] of (inv.toolTraces ?? []).entries()) {
-        if (trace.webFetch) recordWebFetch({id:trace.callId ?? 'fetch-'+index,input:trace.webFetch,
-          output:trace.summary,status:trace.ok?'done':'failed'});
+      for (const [index, trace] of (inv.toolTraces ?? []).entries()) {
+        if (trace.webFetch)
+          recordWebFetch({
+            id: trace.callId ?? 'fetch-' + index,
+            input: trace.webFetch,
+            output: trace.summary,
+            status: trace.ok ? 'done' : 'failed',
+          });
       }
       const rawReply = inv.text?.trim() ?? '';
       const thinkMatch = rawReply.match(/<think>([\s\S]*?)<\/think>/i);
@@ -1984,7 +2087,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const replyText = rawReply
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
         .trim();
-      if (inv.mode === 'local-deterministic' || (!replyText && !inv.toolTraces?.some(trace=>trace.publication || trace.artifactOpen))) {
+      if (
+        inv.mode === 'local-deterministic' ||
+        (!replyText &&
+          !inv.toolTraces?.some(
+            trace => trace.publication || trace.artifactOpen,
+          ))
+      ) {
         throw new ForgeError(
           'ADAPTER_UNAVAILABLE',
           inv.error || `${bot.botName} 未从配置模型返回有效输出。`,
@@ -2054,24 +2163,57 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         model: inv.modelLabel,
         summary: `${bot.botName} 已完成响应 (${inv.modelLabel})`,
       });
-      const attachments=(inv.toolTraces??[]).flatMap(trace=>trace.publication ? [{id:'artifact-'+trace.publication.id+'-'+trace.callId,kind:'file',title:trace.publication.title,publication:trace.publication}]:[]);
-      for (const trace of inv.toolTraces??[]) {
-        if (!trace.fileChange && !trace.fileRead && !trace.toolInput && !trace.publication && !trace.artifactOpen && trace.toolName !== 'Artifact') continue;
-        event(thread.id,'tool-result',{
-          workerId,callId:trace.callId,toolName:trace.toolName,status:trace.ok?'completed':'failed',
-          path:trace.fileChange?.path ?? trace.fileRead?.path,output:trace.fileChange?.patch ?? trace.summary,
-          fileRead:trace.fileRead, toolInput:trace.toolInput,
-          diffAdd:trace.fileChange?.added,diffDel:trace.fileChange?.removed,fileChange:trace.fileChange,
-          publication:trace.publication,artifactOpen:trace.artifactOpen,
+      const attachments = (inv.toolTraces ?? []).flatMap(trace =>
+        trace.publication
+          ? [
+              {
+                id: 'artifact-' + trace.publication.id + '-' + trace.callId,
+                kind: 'file',
+                title: trace.publication.title,
+                publication: trace.publication,
+              },
+            ]
+          : [],
+      );
+      for (const trace of inv.toolTraces ?? []) {
+        if (
+          !trace.fileChange &&
+          !trace.fileRead &&
+          !trace.toolInput &&
+          !trace.publication &&
+          !trace.artifactOpen &&
+          trace.toolName !== 'Artifact'
+        )
+          continue;
+        event(thread.id, 'tool-result', {
+          workerId,
+          callId: trace.callId,
+          toolName: trace.toolName,
+          status: trace.ok ? 'completed' : 'failed',
+          path: trace.fileChange?.path ?? trace.fileRead?.path,
+          output: trace.fileChange?.patch ?? trace.summary,
+          fileRead: trace.fileRead,
+          toolInput: trace.toolInput,
+          diffAdd: trace.fileChange?.added,
+          diffDel: trace.fileChange?.removed,
+          fileChange: trace.fileChange,
+          publication: trace.publication,
+          artifactOpen: trace.artifactOpen,
         });
       }
-      event(thread.id, 'assistant-message', {
-        workerId,attachments,
-        botId: bot.botId,
-        botName: bot.botName,
-        model: inv.modelLabel,
-        text: replyText,
-      }, partialReplyId);
+      event(
+        thread.id,
+        'assistant-message',
+        {
+          workerId,
+          attachments,
+          botId: bot.botId,
+          botName: bot.botName,
+          model: inv.modelLabel,
+          text: replyText,
+        },
+        partialReplyId,
+      );
       event(thread.id, 'worker-end', {
         ...info,
         model: inv.modelLabel,
@@ -2205,7 +2347,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
       const effectiveMode = input.mode ?? 'single_worker';
-      const requestedKind = input.threadKind;
+      const requestedKind =
+        input.threadKind ??
+        (isPlanningBot(input.botId) && !scope.length ? 'bot_task' : undefined);
       const lightweight =
         !input.repoId ||
         ((requestedKind === 'bot_task' ||

@@ -588,7 +588,8 @@ export class BotGroupRuntime {
       const outcome = this.customInvoke
         ? await this.customInvoke(invokeInput)
         : await this.defaultInvokeMember(invokeInput);
-      const durationMs = outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
+      const durationMs =
+        outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
       if (outcome.providerSessionId || outcome.transcriptPath) {
         this.store.updateMemberSession(
@@ -738,7 +739,9 @@ export class BotGroupRuntime {
       toolsOverride: allowTools ? 'read,bash' : undefined,
       cliOverride: input.bot.primaryCli,
       modelOverride: input.bot.model || undefined,
-      cwd: input.group.projectPath || this.botWorkspaces.botDirectory(input.bot.id),
+      cwd:
+        input.group.projectPath ||
+        this.botWorkspaces.botDirectory(input.bot.id),
       sessionFile: input.sessionFile,
       persistSession: true,
       resumeSessionId: input.member.providerSessionId,
@@ -749,7 +752,10 @@ export class BotGroupRuntime {
       onShellCalls: calls => {
         const latest = calls.at(-1);
         if (!latest) return;
-        const cmd = latest.shell.command?.trim() || latest.shell.description?.trim() || latest.toolName;
+        const cmd =
+          latest.shell.command?.trim() ||
+          latest.shell.description?.trim() ||
+          latest.toolName;
         input.onActivity?.(`${latest.toolName}: ${cmd}`);
         input.onStream?.({
           liveCommand: cmd,

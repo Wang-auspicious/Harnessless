@@ -233,14 +233,24 @@ export function BotBridgePanel({
           >
             {activity?.statusReason ?? t(language, '就绪', 'Ready')}
           </span>
-          <span className="bot-mini-pill" title={t(language, '角色权限边界', 'Role permission tier')}>
+          <span
+            className="bot-mini-pill"
+            title={t(language, '角色权限边界', 'Role permission tier')}
+          >
             {bot.id === 'chief-supervisor' || bot.kind === 'chief'
               ? t(language, '调度编排层', 'Orchestrator')
               : bot.kind === 'builder'
                 ? t(language, '工作树读写', 'Worktree RW')
                 : t(language, '只读审查/分析', 'Read-only')}
           </span>
-          <span className="bot-mini-pill" title={t(language, '原生 CLI 严格绑定（禁止静默回退）', 'Pinned native CLI (no silent fallback)')}>
+          <span
+            className="bot-mini-pill"
+            title={t(
+              language,
+              '原生 CLI 严格绑定（禁止静默回退）',
+              'Pinned native CLI (no silent fallback)',
+            )}
+          >
             {bot.primaryCli} · {bot.model || 'default'}
           </span>
           <span className="bot-mini-pill">

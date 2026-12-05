@@ -22,7 +22,11 @@ async function runCli(args: readonly string[]): Promise<unknown> {
   const cliPath = resolve('dist/cli/harnessless.mjs');
   const target = existsSync(cliPath)
     ? [cliPath, ...args]
-    : ['--experimental-strip-types', resolve('src/cli/harnessless.ts'), ...args];
+    : [
+        '--experimental-strip-types',
+        resolve('src/cli/harnessless.ts'),
+        ...args,
+      ];
   const {stdout} = await execFileAsync(process.execPath, target, {
     encoding: 'utf8',
     timeout: 15_000,

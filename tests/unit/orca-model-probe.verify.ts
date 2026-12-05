@@ -54,7 +54,11 @@ test('parseCodexModels & parseContextTokenCount normalize Codex reasoning levels
           display_name: 'GPT-6 Luna',
           context_window: 1_000_000,
           default_reasoning_level: 'medium',
-          supported_reasoning_levels: [{effort: 'low'}, {effort: 'medium'}, {effort: 'high'}],
+          supported_reasoning_levels: [
+            {effort: 'low'},
+            {effort: 'medium'},
+            {effort: 'high'},
+          ],
         },
       ],
     }),
@@ -69,7 +73,9 @@ test('parseCodexModels & parseContextTokenCount normalize Codex reasoning levels
 test('live probeAgentModelsSync discovers Pi & Codex models and persists native Pi JSONL session', async () => {
   const piProbe = probeAgentModelsSync('pi', {forceRefresh: true});
   assert.equal(piProbe.ok, true, `Pi live probe failed: ${piProbe.error}`);
-  assert.ok(piProbe.models.some(m => m.id === 'opencode-go/deepseek-v4.1-flash'));
+  assert.ok(
+    piProbe.models.some(m => m.id === 'opencode-go/deepseek-v4.1-flash'),
+  );
 
   const launch = resolveNormalizedModelLaunch(
     'pi',
@@ -94,18 +100,31 @@ test('live probeAgentModelsSync discovers Pi & Codex models and persists native 
       timeoutMs: 45_000,
     });
     assert.equal(res.ok, true, `Pi invocation failed: ${res.stderr}`);
-    assert.ok(fs.existsSync(sessionFile), 'Native Pi .jsonl session file must exist on disk');
-    assert.ok(res.providerSessionId, 'providerSessionId must be captured from Pi session header');
+    assert.ok(
+      fs.existsSync(sessionFile),
+      'Native Pi .jsonl session file must exist on disk',
+    );
+    assert.ok(
+      res.providerSessionId,
+      'providerSessionId must be captured from Pi session header',
+    );
 
     const decoded = readNativeTranscriptIncremental(sessionFile, 'pi', 0);
-    assert.ok(decoded.messages.length >= 2, 'Decoded JSONL must contain user + assistant messages');
+    assert.ok(
+      decoded.messages.length >= 2,
+      'Decoded JSONL must contain user + assistant messages',
+    );
     assert.ok(decoded.nextByteOffset > 0);
     const secondRead = readNativeTranscriptIncremental(
       sessionFile,
       'pi',
       decoded.nextByteOffset,
     );
-    assert.equal(secondRead.messages.length, 0, 'Incremental read at EOF must return 0 duplicates');
+    assert.equal(
+      secondRead.messages.length,
+      0,
+      'Incremental read at EOF must return 0 duplicates',
+    );
   } finally {
     fs.rmSync(tmpDir, {recursive: true, force: true});
   }

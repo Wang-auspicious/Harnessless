@@ -1,4 +1,7 @@
-import type {ChatReasoningEffort, ConversationRunOptions} from '../../../shared/v4-types.ts';
+import type {
+  ChatReasoningEffort,
+  ConversationRunOptions,
+} from '../../../shared/v4-types.ts';
 /**
  * Typed HTTP + Multiplexed SSE client for SDLC-Studio v4 (`/api/v4/*`).
  */
@@ -257,6 +260,17 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}`,
     ),
 
+  removeConversation: (id: string) =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(id)}`, {method: 'DELETE'}),
+
+  manageProject: (id: string, title?: string) =>
+    v4Fetch(
+      `/api/v4/projects/${encodeURIComponent(id)}`,
+      title === undefined
+        ? {method: 'DELETE'}
+        : {method: 'PATCH', body: {title}},
+    ),
+
   patchSession: (
     sessionId: string,
     body: {
@@ -456,24 +470,57 @@ export const v4Api = {
       body: body ?? {},
     }),
 
-  resolveConversationFiles:(sessionId:string,refs:readonly string[],threadId?:string)=>
-    v4Fetch<Record<string,import('../../../shared/conversation-files.ts').ConversationFileTarget|null>>(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId??'')}`,{method:'POST',body:{references:refs}}),
-  readConversationFile:(sessionId:string,path:string,threadId?:string)=>
-    v4Fetch<{path:string;content:string}>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId??'')}&path=${encodeURIComponent(path)}`),
-  workspaceRoot:(sessionId:string,threadId?:string)=>
-    v4Fetch<{name:string}>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=root&thread=${encodeURIComponent(threadId??'')}`),
-  workspaceTree:(sessionId:string,path:string,threadId?:string)=>
-    v4Fetch<import('../../../shared/workspace-browser.ts').WorkspaceTreeEntry[]>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=tree&thread=${encodeURIComponent(threadId??'')}&path=${encodeURIComponent(path)}`),
-  searchWorkspaceFiles:(sessionId:string,query:string,threadId?:string)=>
-    v4Fetch<import('../../../shared/workspace-browser.ts').WorkspaceTreeEntry[]>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=search&thread=${encodeURIComponent(threadId??'')}&q=${encodeURIComponent(query)}`),
-  workspacePreview:(sessionId:string,path:string,threadId?:string)=>
-    v4Fetch<import('../../../shared/workspace-browser.ts').WorkspacePreview>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=preview&thread=${encodeURIComponent(threadId??'')}&path=${encodeURIComponent(path)}`),
-  workspaceAsset:async(sessionId:string,path:string,threadId:string|undefined,signal:AbortSignal)=>{
-    const cfg=getBridgeConfig();
-    const response=await fetch(`${cfg.apiBaseUrl}/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=asset&thread=${encodeURIComponent(threadId??'')}&path=${encodeURIComponent(path)}`,
-      {signal,headers:{Authorization:'Bearer '+cfg.sessionToken}});
-    if(!response.ok)throw new Error('HTTP '+response.status);
+  resolveConversationFiles: (
+    sessionId: string,
+    refs: readonly string[],
+    threadId?: string,
+  ) =>
+    v4Fetch<
+      Record<
+        string,
+        | import('../../../shared/conversation-files.ts').ConversationFileTarget
+        | null
+      >
+    >(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId ?? '')}`,
+      {method: 'POST', body: {references: refs}},
+    ),
+  readConversationFile: (sessionId: string, path: string, threadId?: string) =>
+    v4Fetch<{path: string; content: string}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
+    ),
+  workspaceRoot: (sessionId: string, threadId?: string) =>
+    v4Fetch<{name: string}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=root&thread=${encodeURIComponent(threadId ?? '')}`,
+    ),
+  workspaceTree: (sessionId: string, path: string, threadId?: string) =>
+    v4Fetch<
+      import('../../../shared/workspace-browser.ts').WorkspaceTreeEntry[]
+    >(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=tree&thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
+    ),
+  searchWorkspaceFiles: (sessionId: string, query: string, threadId?: string) =>
+    v4Fetch<
+      import('../../../shared/workspace-browser.ts').WorkspaceTreeEntry[]
+    >(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=search&thread=${encodeURIComponent(threadId ?? '')}&q=${encodeURIComponent(query)}`,
+    ),
+  workspacePreview: (sessionId: string, path: string, threadId?: string) =>
+    v4Fetch<import('../../../shared/workspace-browser.ts').WorkspacePreview>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=preview&thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
+    ),
+  workspaceAsset: async (
+    sessionId: string,
+    path: string,
+    threadId: string | undefined,
+    signal: AbortSignal,
+  ) => {
+    const cfg = getBridgeConfig();
+    const response = await fetch(
+      `${cfg.apiBaseUrl}/api/v4/sessions/${encodeURIComponent(sessionId)}/conversation-files?view=asset&thread=${encodeURIComponent(threadId ?? '')}&path=${encodeURIComponent(path)}`,
+      {signal, headers: {Authorization: 'Bearer ' + cfg.sessionToken}},
+    );
+    if (!response.ok) throw new Error('HTTP ' + response.status);
     return response.blob();
   },
   listFiles: (
@@ -1292,10 +1339,25 @@ export const v4Api = {
         : '/api/v4/threads',
     ),
 
-  changeThreadHistory: (sessionId:string,threadId:string,anchor:string,action:'fork'|'rewind', expectedLastPostId?:string):
-    Promise<{sessionId:string;channelId:string;draft:string;detail:V4SessionDetail}> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(anchor)}/${action}`,
-      {method:'POST',body:{expectedLastPostId,requestId:crypto.randomUUID()}}),
+  changeThreadHistory: (
+    sessionId: string,
+    threadId: string,
+    anchor: string,
+    action: 'fork' | 'rewind',
+    expectedLastPostId?: string,
+  ): Promise<{
+    sessionId: string;
+    channelId: string;
+    draft: string;
+    detail: V4SessionDetail;
+  }> =>
+    v4Fetch(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(anchor)}/${action}`,
+      {
+        method: 'POST',
+        body: {expectedLastPostId, requestId: crypto.randomUUID()},
+      },
+    ),
 
   getThreadEvents: (
     threadId: string,

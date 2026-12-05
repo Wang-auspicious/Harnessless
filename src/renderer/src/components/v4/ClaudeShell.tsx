@@ -46,10 +46,7 @@ export function shellTitle(
         : language === 'en'
           ? 'Prepared'
           : '已初始化',
-      summary:
-        language === 'en'
-          ? 'workspace environment'
-          : '工作区环境',
+      summary: language === 'en' ? 'workspace environment' : '工作区环境',
     };
   }
   const shell = item.name.toLowerCase().includes('powershell')
@@ -302,7 +299,10 @@ export function ClaudeShellCommand({
   powershell: boolean;
 }): ReactElement {
   const displayCommand = sanitizeEncodedPowerShell(command);
-  const lines = useClaudeSyntax(displayCommand, powershell ? 'powershell' : 'bash');
+  const lines = useClaudeSyntax(
+    displayCommand,
+    powershell ? 'powershell' : 'bash',
+  );
   return (
     <div dir="ltr" className="claude-shell-command">
       <span className="claude-shell-prompt" aria-hidden="true">

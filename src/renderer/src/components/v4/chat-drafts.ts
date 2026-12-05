@@ -1,4 +1,7 @@
-import type {ChatReasoningEffort, ConversationRunOptions} from '../../../../shared/v4-types.ts';
+import type {
+  ChatReasoningEffort,
+  ConversationRunOptions,
+} from '../../../../shared/v4-types.ts';
 import type {PostAttachment} from '../../api/v4-types.ts';
 
 /** The destination and normalized payload are bound on the first send attempt. */
@@ -138,8 +141,16 @@ function readIntent(
         ? {
             content: payload.content,
             attachments,
-            ...(payload.thinkingLevel ? {thinkingLevel: payload.thinkingLevel as ChatReasoningEffort} : {}),
-            ...(record(payload.composerRun) ? {composerRun: record(payload.composerRun) as ConversationRunOptions} : {}),
+            ...(payload.thinkingLevel
+              ? {thinkingLevel: payload.thinkingLevel as ChatReasoningEffort}
+              : {}),
+            ...(record(payload.composerRun)
+              ? {
+                  composerRun: record(
+                    payload.composerRun,
+                  ) as ConversationRunOptions,
+                }
+              : {}),
           }
         : undefined,
   };

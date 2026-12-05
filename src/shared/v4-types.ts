@@ -21,6 +21,7 @@ export type MasterStage =
   'intent' | 'spec' | 'tasks' | 'executing' | 'review' | 'delivered';
 
 export interface MasterSession {
+  readonly projectName?: string;
   readonly forkParentSessionId?: string;
   readonly sessionKind: 'workspace' | 'demo' | 'benchmark';
   readonly id: string;
@@ -96,7 +97,7 @@ export interface CollabEventMeta {
 
 export interface TraceSummaryItem {
   readonly fileChange?: import('./conversation-files.ts').ConversationFileChange;
-  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('./conversation-files.ts').ConversationFileRead;
   readonly toolInput?: Readonly<Record<string, unknown>>;
   readonly webFetch?: import('./web-fetch-input.ts').WebFetchInput;
@@ -806,7 +807,14 @@ export interface ConversationRunOptions {
 
 export type ConversationActivity =
   | {kind: 'summary' | 'commentary'; id: string; text: string}
-  | {kind: 'tool'; id: string; tool: string; status: 'started' | 'completed' | 'failed'; target?:string; detail?: string};
+  | {
+      kind: 'tool';
+      id: string;
+      tool: string;
+      status: 'started' | 'completed' | 'failed';
+      target?: string;
+      detail?: string;
+    };
 
 export interface ChiefTurnLiveState {
   readonly activity?: readonly ConversationActivity[];
@@ -1040,7 +1048,7 @@ export interface SlackTraceSourceRef {
 export interface SlackTraceStep {
   readonly publication?: import('./conversation-files.ts').PublishedArtifactReceipt;
   readonly artifactOpen?: import('./conversation-files.ts').PublishedArtifactReceipt;
-  readonly fileEvidence?: 'archived-base'|'archived-diff';
+  readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('./conversation-files.ts').ConversationFileRead;
   readonly toolInput?: Readonly<Record<string, unknown>>;
   readonly webFetch?: import('./web-fetch-input.ts').WebFetchInput;
@@ -1061,7 +1069,10 @@ export interface ShellToolTrace {
   readonly output?: string;
   readonly exitCode?: number;
   readonly truncated?: boolean;
-  readonly toolUseResult?: {readonly gitOperation?: unknown; readonly returnCodeInterpretation?: string};
+  readonly toolUseResult?: {
+    readonly gitOperation?: unknown;
+    readonly returnCodeInterpretation?: string;
+  };
   readonly runInBackground?: boolean;
 }
 

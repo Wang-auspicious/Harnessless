@@ -6,10 +6,7 @@ import {
   type ReactElement,
 } from 'react';
 import type {BootstrapSnapshot, ForgeSseEvent} from '../../shared/api.ts';
-import type {
-  PermissionTier,
-  TranscriptMessage,
-} from '../../shared/types.ts';
+import type {PermissionTier, TranscriptMessage} from '../../shared/types.ts';
 import {forgeApi} from './api/client.ts';
 import {
   ActivityIcon,

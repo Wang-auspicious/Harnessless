@@ -42,7 +42,10 @@ import {MediaPreviewTab} from './MediaPreviewTab.tsx';
 import {MemberProfileTab} from './MemberProfileTab.tsx';
 import {MountedKernelsTab} from './MountedKernelsTab.tsx';
 import {TasksPlanTab} from './TasksPlanTab.tsx';
-import {ThreadDrawerTab,type ThreadDrawerTabProps} from './ThreadDrawerTab.tsx';
+import {
+  ThreadDrawerTab,
+  type ThreadDrawerTabProps,
+} from './ThreadDrawerTab.tsx';
 import {VerifyHtmlTab} from './VerifyHtmlTab.tsx';
 import {
   localizeAgentName,
@@ -211,7 +214,9 @@ export interface RightWorkspacePaneProps {
 const EMPTY_BOARD: BoardSceneDoc = {nodes: [], edges: [], revision: 0};
 
 export function RightWorkspacePane({
-  fileSessionId, fileThreadId, fileRequest,
+  fileSessionId,
+  fileThreadId,
+  fileRequest,
   isOpen,
   widthPx,
   isDragging,
@@ -412,125 +417,133 @@ export function RightWorkspacePane({
         onMouseDown={onStartResize}
       />
 
-      {activeTab !== 'doc' && <header className="mp-inspector-header is-claude-pane-header">
-        {isThreadPane ? (
-          <div className="mp-pane-title-bar">
-            {focusedLiveThread && focusedThreadTitle ? (
+      {activeTab !== 'doc' && (
+        <header className="mp-inspector-header is-claude-pane-header">
+          {isThreadPane ? (
+            <div className="mp-pane-title-bar">
+              {focusedLiveThread && focusedThreadTitle ? (
+                <button
+                  type="button"
+                  className="mp-pane-back-btn"
+                  data-testid="pane-thread-back"
+                  title={t(
+                    language,
+                    '返回后台线程列表',
+                    'Back to background tasks',
+                  )}
+                  onClick={() => onClearFocusedLiveThread?.()}
+                >
+                  <CdsIcon name="CaretLeft" size="xs" />
+                  <span className="mp-pane-back-title">
+                    {focusedThreadTitle}
+                  </span>
+                </button>
+              ) : (
+                <span className="mp-pane-heading">
+                  {t(language, '后台线程', 'Background tasks')}
+                </span>
+              )}
+            </div>
+          ) : isContextualView ? (
+            <div className="sd-inspector-context-bar">
               <button
                 type="button"
                 className="mp-pane-back-btn"
-                data-testid="pane-thread-back"
-                title={t(
-                  language,
-                  '返回后台线程列表',
-                  'Back to background tasks',
-                )}
-                onClick={() => onClearFocusedLiveThread?.()}
+                onClick={() =>
+                  onSelectTab(activeTab === 'verify' ? 'code' : 'doc')
+                }
               >
                 <CdsIcon name="CaretLeft" size="xs" />
-                <span className="mp-pane-back-title">{focusedThreadTitle}</span>
+                <span className="mp-pane-back-title">{contextualTitle}</span>
               </button>
-            ) : (
-              <span className="mp-pane-heading">
-                {t(language, '后台线程', 'Background tasks')}
-              </span>
-            )}
-          </div>
-        ) : isContextualView ? (
-          <div className="sd-inspector-context-bar">
-            <button
-              type="button"
-              className="mp-pane-back-btn"
-              onClick={() =>
-                onSelectTab(activeTab === 'verify' ? 'code' : 'doc')
-              }
+            </div>
+          ) : (
+            <div
+              className="mpw-workspace-tabs"
+              role="tablist"
+              aria-label={t(
+                language,
+                '右侧协同工作区',
+                'Right collaborative workspace',
+              )}
             >
-              <CdsIcon name="CaretLeft" size="xs" />
-              <span className="mp-pane-back-title">{contextualTitle}</span>
-            </button>
-          </div>
-        ) : (
-          <div
-            className="mpw-workspace-tabs"
-            role="tablist"
-            aria-label={t(
-              language,
-              '右侧协同工作区',
-              'Right collaborative workspace',
-            )}
-          >
-            {tabs.map(tb => (
-              <div
-                key={tb.id}
-                className={`mpw-workspace-tab ${activeTab === tb.id ? 'is-active' : ''}`}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tb.id}
-                  className="mpw-workspace-tab-select"
-                  onClick={() => onSelectTab(tb.id)}
+              {tabs.map(tb => (
+                <div
+                  key={tb.id}
+                  className={`mpw-workspace-tab ${activeTab === tb.id ? 'is-active' : ''}`}
                 >
-                  <span>{tb.label}</span>
-                  {tb.badge !== undefined ? (
-                    <span
-                      className="sd-pill"
-                      style={{marginLeft: 5, height: 16, fontSize: 10}}
-                    >
-                      {tb.badge}
-                    </span>
-                  ) : null}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === tb.id}
+                    className="mpw-workspace-tab-select"
+                    onClick={() => onSelectTab(tb.id)}
+                  >
+                    <span>{tb.label}</span>
+                    {tb.badge !== undefined ? (
+                      <span
+                        className="sd-pill"
+                        style={{marginLeft: 5, height: 16, fontSize: 10}}
+                      >
+                        {tb.badge}
+                      </span>
+                    ) : null}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
-        <div className="mp-inspector-actions">
-          {isThreadPane && !focusedLiveThread ? (
+          <div className="mp-inspector-actions">
+            {isThreadPane && !focusedLiveThread ? (
+              <button
+                type="button"
+                className="mp-toolbar-button"
+                data-testid="pane-clear-finished"
+                aria-label={t(
+                  language,
+                  '清除已完成任务',
+                  'Clear finished tasks',
+                )}
+                title={
+                  hideFinishedTasks
+                    ? t(language, '显示已完成任务', 'Show finished tasks')
+                    : t(language, '清除已完成任务', 'Clear finished tasks')
+                }
+                onClick={() => setHideFinishedTasks(v => !v)}
+              >
+                <CdsIcon name="Trash" size="small" />
+              </button>
+            ) : null}
+
+            <ClaudePaneArrangeMenu
+              dock={paneDock}
+              expanded={paneExpanded}
+              language={language}
+              onDockChange={handleDockChange}
+              onToggleExpand={handleToggleExpand}
+              onOpenNewWindow={() => {
+                if (onOpenNewWindow) {
+                  onOpenNewWindow();
+                } else {
+                  window.open(window.location.href, '_blank');
+                }
+              }}
+            />
+
             <button
               type="button"
               className="mp-toolbar-button"
-              data-testid="pane-clear-finished"
-              aria-label={t(language, '清除已完成任务', 'Clear finished tasks')}
-              title={
-                hideFinishedTasks
-                  ? t(language, '显示已完成任务', 'Show finished tasks')
-                  : t(language, '清除已完成任务', 'Clear finished tasks')
-              }
-              onClick={() => setHideFinishedTasks(v => !v)}
+              data-testid="pane-view-close"
+              aria-label="Close workspace panel"
+              title={t(language, '关闭面板', 'Close')}
+              onClick={onClose}
             >
-              <CdsIcon name="Trash" size="small" />
+              <CdsIcon name="X" size="small" />
             </button>
-          ) : null}
-
-          <ClaudePaneArrangeMenu
-            dock={paneDock}
-            expanded={paneExpanded}
-            language={language}
-            onDockChange={handleDockChange}
-            onToggleExpand={handleToggleExpand}
-            onOpenNewWindow={() => {
-              if (onOpenNewWindow) {
-                onOpenNewWindow();
-              } else {
-                window.open(window.location.href, '_blank');
-              }
-            }}
-          />
-
-          <button
-            type="button"
-            className="mp-toolbar-button"
-            data-testid="pane-view-close"
-            aria-label="Close workspace panel"
-            title={t(language, '关闭面板', 'Close')}
-            onClick={onClose}
-          >
-            <CdsIcon name="X" size="small" />
-          </button>
-        </div>
-      </header>}
+          </div>
+        </header>
+      )}
 
       <section className="mp-inspector-panel">
         <RecoverableErrorBoundary
@@ -540,233 +553,258 @@ export function RightWorkspacePane({
           resetKey={`${activeTab}:${fileSessionId ?? detail?.session.id ?? ''}:${focusedLiveThread?.threadId ?? activeThreadRootId ?? ''}`}
         >
           <Suspense fallback={<PaneLoadingFallback language={language} />}>
-          {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
-          {activeTab === 'doc' && <WorkspaceFileBrowser key={(fileSessionId??detail?.session.id??'')+':'+(fileThreadId??'')}
-            sessionId={fileSessionId??detail?.session.id} threadId={fileThreadId} request={fileRequest}
-            rootLabel={focusedLiveThread?.repoLabel || detail?.session.workspacePath?.split(/[\\/]/).filter(Boolean).at(-1) || detail?.session.title}
-            paneExpanded={paneExpanded} onPaneExpand={handleToggleExpand}
-            language={language} dark={theme==='dark'} onClose={onClose}/>}
-          {activeTab === 'thread' ? (
-            <ThreadDrawerTab
-              unreadQueue={detail?.unreadQueue}
-              draftBuffer={chatDrafts.forChannel(
-                focusedLiveThread?.sessionId ?? rootPost?.sessionId ?? null,
-                `thread:${focusedLiveThread?.threadId ?? rootPost?.id ?? ''}`,
-              )}
-              rootPost={rootPost}
-              replies={threadReplies}
-              liveThreads={
-                hideFinishedTasks
-                  ? liveThreads.filter(
-                      th =>
-                        th.status === 'running' ||
-                        th.status === 'starting' ||
-                        th.status === 'queued' ||
-                        th.status === 'monitoring' ||
-                        th.status === 'waiting' ||
-                        th.status === 'awaiting_human' ||
-                        th.status === 'stalled',
-                    )
-                  : liveThreads
-              }
-              onSelectLiveThread={onSelectLiveThread}
-              focusedLiveThread={focusedLiveThread}
-              focusedThreadEvents={focusedThreadEvents}
-              chiefLiveState={chiefLiveState}
-              onSteerLiveThread={onSteerLiveThread} detectedClis={detectedClis} gateway={gateway} kernels={kernels}
-              agents={agents}
-              channelTitle={
-                activeChannelObj
-                  ? language === 'en'
-                    ? activeChannelObj.slug
-                    : activeChannelObj.title
-                  : undefined
-              }
-              theme={theme}
-              language={language}
-              busy={busy}
-              onReplyThread={onReplyThread}
-              onThreadHistory={onThreadHistory}
-              onToggleResolve={onToggleResolveThread}
-              onReact={onReactPost}
-              onRecoverWorkspaceQuery={onRecoverWorkspaceQuery}
-              onOpenTab={onSelectTab}
-            />
-          ) : null}
-
-          {activeTab === 'board' ? (
-            detail ? (
-              <BoardSpecTab
-                sessionId={detail.session.id}
-                board={detail.board ?? EMPTY_BOARD}
-                specIR={detail.specIR}
-                quantization={detail.quantization}
-                pins={detail.pins}
+            {activeTab === 'delivery' && <DeliveryHistoryPane theme={theme} />}
+            {activeTab === 'doc' && (
+              <WorkspaceFileBrowser
+                key={
+                  (fileSessionId ?? detail?.session.id ?? '') +
+                  ':' +
+                  (fileThreadId ?? '')
+                }
+                sessionId={fileSessionId ?? detail?.session.id}
+                threadId={fileThreadId}
+                request={fileRequest}
+                rootLabel={
+                  focusedLiveThread?.repoLabel ||
+                  detail?.session.workspacePath
+                    ?.split(/[\\/]/)
+                    .filter(Boolean)
+                    .at(-1) ||
+                  detail?.session.title
+                }
+                paneExpanded={paneExpanded}
+                onPaneExpand={handleToggleExpand}
+                language={language}
+                dark={theme === 'dark'}
+                onClose={onClose}
+              />
+            )}
+            {activeTab === 'thread' ? (
+              <ThreadDrawerTab
+                unreadQueue={detail?.unreadQueue}
+                draftBuffer={chatDrafts.forChannel(
+                  focusedLiveThread?.sessionId ?? rootPost?.sessionId ?? null,
+                  `thread:${focusedLiveThread?.threadId ?? rootPost?.id ?? ''}`,
+                )}
+                rootPost={rootPost}
+                replies={threadReplies}
+                liveThreads={
+                  hideFinishedTasks
+                    ? liveThreads.filter(
+                        th =>
+                          th.status === 'running' ||
+                          th.status === 'starting' ||
+                          th.status === 'queued' ||
+                          th.status === 'monitoring' ||
+                          th.status === 'waiting' ||
+                          th.status === 'awaiting_human' ||
+                          th.status === 'stalled',
+                      )
+                    : liveThreads
+                }
+                onSelectLiveThread={onSelectLiveThread}
+                focusedLiveThread={focusedLiveThread}
+                focusedThreadEvents={focusedThreadEvents}
+                chiefLiveState={chiefLiveState}
+                onSteerLiveThread={onSteerLiveThread}
+                detectedClis={detectedClis}
+                gateway={gateway}
+                kernels={kernels}
+                agents={agents}
+                channelTitle={
+                  activeChannelObj
+                    ? language === 'en'
+                      ? activeChannelObj.slug
+                      : activeChannelObj.title
+                    : undefined
+                }
                 theme={theme}
                 language={language}
                 busy={busy}
-                onSaveBoard={onSaveBoard}
-                onCreatePin={input => onCreatePin(input)}
-                onResolvePin={onResolvePin}
-                onRunQuantize={onRunQuantize}
+                onReplyThread={onReplyThread}
+                onThreadHistory={onThreadHistory}
+                onToggleResolve={onToggleResolveThread}
+                onReact={onReactPost}
+                onRecoverWorkspaceQuery={onRecoverWorkspaceQuery}
+                onOpenTab={onSelectTab}
               />
-            ) : (
-              <p className="mp-inspector-empty">
-                {t(
-                  language,
-                  '打开项目后可在此编辑架构拓扑白板并与 Spec 契约联动。',
-                  'Open a project to collaborate on the architecture canvas.',
-                )}
-              </p>
-            )
-          ) : null}
+            ) : null}
 
-          {activeTab === 'preview' ? (
-            <MediaPreviewTab
-              posts={posts}
-              busy={busy}
-              language={language}
-              onOpenTab={onSelectTab}
-              onSaveMockupHtml={onSaveMockupHtml}
-              onSelectPollOption={onSelectPollOption}
-            />
-          ) : null}
+            {activeTab === 'board' ? (
+              detail ? (
+                <BoardSpecTab
+                  sessionId={detail.session.id}
+                  board={detail.board ?? EMPTY_BOARD}
+                  specIR={detail.specIR}
+                  quantization={detail.quantization}
+                  pins={detail.pins}
+                  theme={theme}
+                  language={language}
+                  busy={busy}
+                  onSaveBoard={onSaveBoard}
+                  onCreatePin={input => onCreatePin(input)}
+                  onResolvePin={onResolvePin}
+                  onRunQuantize={onRunQuantize}
+                />
+              ) : (
+                <p className="mp-inspector-empty">
+                  {t(
+                    language,
+                    '打开项目后可在此编辑架构拓扑白板并与 Spec 契约联动。',
+                    'Open a project to collaborate on the architecture canvas.',
+                  )}
+                </p>
+              )
+            ) : null}
 
-          {activeTab === 'code' ? (
-            <CodeDiffTab
-              onOpenVerification={
-                detail?.session.repoId ? () => onSelectTab('verify') : undefined
-              }
-              sessionId={detail?.session.id ?? null}
-              diffs={detail?.diffs ?? []}
-              pins={detail?.pins ?? []}
-              language={language}
-              busy={busy}
-              onCreateCodePin={input =>
-                onCreatePin({
-                  surfaceType: 'code_diff',
-                  anchorJson: JSON.stringify({
-                    filePath: input.filePath,
-                    line: input.line,
-                  }),
-                  promptText: input.promptText,
-                })
-              }
-            />
-          ) : null}
+            {activeTab === 'preview' ? (
+              <MediaPreviewTab
+                posts={posts}
+                busy={busy}
+                language={language}
+                onOpenTab={onSelectTab}
+                onSaveMockupHtml={onSaveMockupHtml}
+                onSelectPollOption={onSelectPollOption}
+              />
+            ) : null}
 
-          {activeTab === 'tasks' ? (
-            <TasksPlanTab
-              plan={detail?.activePlan ?? null}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onDecompose={onDecompose}
-              onMutate={onMutateTasks}
-              onExecute={onExecuteTasks}
-            />
-          ) : null}
-
-          {activeTab === 'verify' ? (
-            <VerifyHtmlTab
-              latestShip={detail?.latestShip ?? null}
-              verificationSessionId={
-                detail?.session.repoId ? detail.session.id : undefined
-              }
-              verifiedCandidate={detail?.activePlan?.verifiedCandidate}
-              coderKernel={primaryCoderKernel}
-              theme={theme}
-              language={language}
-              selfApprovalBlockedMsg={selfApprovalBlockedMsg}
-              busy={busy}
-              onRunShip={onRunShip}
-              onApproveAndDeliver={onApproveAndDeliver}
-              deliveryReady={detail?.session.stage === 'delivered'}
-              onMergeDelivery={onMergeDelivery}
-              onRejectAndPin={onRejectAndPin}
-              onSendFindingToTriage={onSendFindingToTriage}
-            />
-          ) : null}
-
-          {activeTab === 'kernels' ? (
-            <MountedKernelsTab
-              sessionId={detail?.session.id ?? null}
-              kernels={kernels}
-              roleRouting={roleRouting}
-              collabFeed={detail?.collabFeed ?? []}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onProbeKernels={onProbeKernels}
-              onUpdateRouting={onUpdateRouting}
-              onPostCollab={onPostCollab}
-            />
-          ) : null}
-
-          {activeTab === 'dag' ? (
-            <ExecutionFlowCanvas
-              sessionTitle={
-                detail?.session.title ||
-                t(language, '执行总览', 'Execution Overview')
-              }
-              liveThreads={liveThreads.filter(
-                th =>
-                  detail &&
-                  (th.sessionId === detail.session.id ||
-                    th.sourceSessionId === detail.session.id),
-              )}
-              activePlan={detail?.activePlan ?? null}
-              twinGraph={twinGraph}
-              focusedTask={focusedFlowTask}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onSelectLiveThread={onSelectLiveThread}
-              onRollbackCheckpoint={
-                onRollbackTwin
-                  ? async cpId => {
-                      await onRollbackTwin(cpId, 'Rollback from Flow canvas');
-                    }
-                  : undefined
-              }
-              onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
-              onOpenDocs={() => onSelectTab('doc')}
-              onClearFocusedTask={onClearFocusedFlowTask}
-            />
-          ) : null}
-
-          {activeTab === 'profile' ? (
-            <MemberProfileTab
-              member={activeMember}
-              fallbackAuthor={
-                fallbackAuthorPost
-                  ? {
-                      id: fallbackAuthorPost.authorId,
-                      name: fallbackAuthorPost.authorName,
-                      kind: fallbackAuthorPost.authorKind,
-                      avatar: fallbackAuthorPost.authorAvatar,
-                      modelLabel: fallbackAuthorPost.modelLabel,
-                    }
-                  : null
-              }
-              posts={posts}
-              channels={detail?.channels ?? []}
-              collabDoc={detail?.collabDoc}
-              theme={theme}
-              language={language}
-              busy={busy}
-              onMention={h => onMentionMember?.(h)}
-              onClonePersona={onClonePersona}
-              onDeleteMember={onDeleteMember}
-              onOpenSettings={() => onOpenSettings?.()}
-              onJumpToPost={(_chId, threadId) => {
-                if (threadId) {
-                  onSelectTab('thread', {threadId});
+            {activeTab === 'code' ? (
+              <CodeDiffTab
+                onOpenVerification={
+                  detail?.session.repoId
+                    ? () => onSelectTab('verify')
+                    : undefined
                 }
-              }}
-            />
-          ) : null}
-        </Suspense>
+                sessionId={detail?.session.id ?? null}
+                diffs={detail?.diffs ?? []}
+                pins={detail?.pins ?? []}
+                language={language}
+                busy={busy}
+                onCreateCodePin={input =>
+                  onCreatePin({
+                    surfaceType: 'code_diff',
+                    anchorJson: JSON.stringify({
+                      filePath: input.filePath,
+                      line: input.line,
+                    }),
+                    promptText: input.promptText,
+                  })
+                }
+              />
+            ) : null}
+
+            {activeTab === 'tasks' ? (
+              <TasksPlanTab
+                plan={detail?.activePlan ?? null}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onDecompose={onDecompose}
+                onMutate={onMutateTasks}
+                onExecute={onExecuteTasks}
+              />
+            ) : null}
+
+            {activeTab === 'verify' ? (
+              <VerifyHtmlTab
+                latestShip={detail?.latestShip ?? null}
+                verificationSessionId={
+                  detail?.session.repoId ? detail.session.id : undefined
+                }
+                verifiedCandidate={detail?.activePlan?.verifiedCandidate}
+                coderKernel={primaryCoderKernel}
+                theme={theme}
+                language={language}
+                selfApprovalBlockedMsg={selfApprovalBlockedMsg}
+                busy={busy}
+                onRunShip={onRunShip}
+                onApproveAndDeliver={onApproveAndDeliver}
+                deliveryReady={detail?.session.stage === 'delivered'}
+                onMergeDelivery={onMergeDelivery}
+                onRejectAndPin={onRejectAndPin}
+                onSendFindingToTriage={onSendFindingToTriage}
+              />
+            ) : null}
+
+            {activeTab === 'kernels' ? (
+              <MountedKernelsTab
+                sessionId={detail?.session.id ?? null}
+                kernels={kernels}
+                roleRouting={roleRouting}
+                collabFeed={detail?.collabFeed ?? []}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onProbeKernels={onProbeKernels}
+                onUpdateRouting={onUpdateRouting}
+                onPostCollab={onPostCollab}
+              />
+            ) : null}
+
+            {activeTab === 'dag' ? (
+              <ExecutionFlowCanvas
+                sessionTitle={
+                  detail?.session.title ||
+                  t(language, '执行总览', 'Execution Overview')
+                }
+                liveThreads={liveThreads.filter(
+                  th =>
+                    detail &&
+                    (th.sessionId === detail.session.id ||
+                      th.sourceSessionId === detail.session.id),
+                )}
+                activePlan={detail?.activePlan ?? null}
+                twinGraph={twinGraph}
+                focusedTask={focusedFlowTask}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onSelectLiveThread={onSelectLiveThread}
+                onRollbackCheckpoint={
+                  onRollbackTwin
+                    ? async cpId => {
+                        await onRollbackTwin(cpId, 'Rollback from Flow canvas');
+                      }
+                    : undefined
+                }
+                onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
+                onOpenDocs={() => onSelectTab('doc')}
+                onClearFocusedTask={onClearFocusedFlowTask}
+              />
+            ) : null}
+
+            {activeTab === 'profile' ? (
+              <MemberProfileTab
+                member={activeMember}
+                fallbackAuthor={
+                  fallbackAuthorPost
+                    ? {
+                        id: fallbackAuthorPost.authorId,
+                        name: fallbackAuthorPost.authorName,
+                        kind: fallbackAuthorPost.authorKind,
+                        avatar: fallbackAuthorPost.authorAvatar,
+                        modelLabel: fallbackAuthorPost.modelLabel,
+                      }
+                    : null
+                }
+                posts={posts}
+                channels={detail?.channels ?? []}
+                collabDoc={detail?.collabDoc}
+                theme={theme}
+                language={language}
+                busy={busy}
+                onMention={h => onMentionMember?.(h)}
+                onClonePersona={onClonePersona}
+                onDeleteMember={onDeleteMember}
+                onOpenSettings={() => onOpenSettings?.()}
+                onJumpToPost={(_chId, threadId) => {
+                  if (threadId) {
+                    onSelectTab('thread', {threadId});
+                  }
+                }}
+              />
+            ) : null}
+          </Suspense>
         </RecoverableErrorBoundary>
       </section>
     </aside>

@@ -41,8 +41,14 @@ function buildTaskMarkdown(
     : t(language, '工作区作用域', 'Workspace scope');
   const checks = node.acceptanceChecks?.length
     ? node.acceptanceChecks.map(c => `- [ ] ${c}`).join('\n')
-    : t(language, '- 门禁与单测校验通过后自动记录检查点提交', '- Verified by gate suite & committed as checkpoint');
-  const sha = node.checkpointHash ? `\`${node.checkpointHash.slice(0, 10)}\`` : '—';
+    : t(
+        language,
+        '- 门禁与单测校验通过后自动记录检查点提交',
+        '- Verified by gate suite & committed as checkpoint',
+      );
+  const sha = node.checkpointHash
+    ? `\`${node.checkpointHash.slice(0, 10)}\``
+    : '—';
   return [
     `### ${node.code.replace(/^T/i, '')} · ${node.title}`,
     '',
@@ -51,7 +57,13 @@ function buildTaskMarkdown(
     `- **${t(language, '文件域', 'File Scope')}**: ${scope}`,
     '',
     `#### ${t(language, '任务规格摘要', 'Spec Summary')}`,
-    node.description || node.outputContract || t(language, '按契约边界执行并产出可回滚检查点。', 'Execute within contract boundaries with rollbackable checkpoint.'),
+    node.description ||
+      node.outputContract ||
+      t(
+        language,
+        '按契约边界执行并产出可回滚检查点。',
+        'Execute within contract boundaries with rollbackable checkpoint.',
+      ),
     '',
     `#### ${t(language, '验收断言', 'Verification')}`,
     checks,
@@ -136,9 +148,10 @@ export function CenterEdgeTaskDrawer({
               : tk.status === 'failed'
                 ? 'failed'
                 : 'pending';
-        const scope = Array.isArray(tk.fileScope) && tk.fileScope.length
-          ? tk.fileScope.map(f => `\`${f}\``).join(', ')
-          : '—';
+        const scope =
+          Array.isArray(tk.fileScope) && tk.fileScope.length
+            ? tk.fileScope.map(f => `\`${f}\``).join(', ')
+            : '—';
         arr.push({
           id: tk.id || `plan-t-${idx}`,
           code,
@@ -179,7 +192,7 @@ export function CenterEdgeTaskDrawer({
   const pct = Math.round((doneCount / Math.max(1, allTasks.length)) * 100);
   const isOpen = hovered || pinned;
   const previewTask = previewTaskId
-    ? allTasks.find(tk => tk.id === previewTaskId) ?? null
+    ? (allTasks.find(tk => tk.id === previewTaskId) ?? null)
     : null;
 
   const handleEnter = (): void => {
@@ -302,7 +315,9 @@ export function CenterEdgeTaskDrawer({
           ) : (
             groups.map(grp => {
               const folded = collapsedPhases.has(grp.code);
-              const gDone = grp.tasks.filter(tk => tk.status === 'passed').length;
+              const gDone = grp.tasks.filter(
+                tk => tk.status === 'passed',
+              ).length;
               return (
                 <section key={grp.code} className="ced-phase-group">
                   <button
@@ -350,7 +365,9 @@ export function CenterEdgeTaskDrawer({
                               onOpenTaskInFlow(task);
                             }}
                           >
-                            <span className={`ced-task-dot is-${task.status}`} />
+                            <span
+                              className={`ced-task-dot is-${task.status}`}
+                            />
                             <span className="ced-task-code">{task.code}</span>
                             <span className="ced-task-name">{task.title}</span>
                           </button>

@@ -13,7 +13,9 @@ import {
 test('dynamic import failure detector classifies chunk and syntax load errors accurately', () => {
   assert.equal(
     isKnownDynamicImportFailure(
-      new TypeError('Failed to fetch dynamically imported module: ./RightWorkspacePane.js'),
+      new TypeError(
+        'Failed to fetch dynamically imported module: ./RightWorkspacePane.js',
+      ),
     ),
     true,
   );
@@ -24,7 +26,10 @@ test('dynamic import failure detector classifies chunk and syntax load errors ac
   const chunkErr = new Error('Loading chunk 42 failed');
   chunkErr.name = 'ChunkLoadError';
   assert.equal(isKnownDynamicImportFailure(chunkErr), true);
-  assert.equal(isKnownDynamicImportFailure(new Error('ordinary runtime bug')), false);
+  assert.equal(
+    isKnownDynamicImportFailure(new Error('ordinary runtime bug')),
+    false,
+  );
 
   const wrapped = new LazyChunkLoadError(chunkErr, 'RightWorkspacePane');
   assert.equal(isLazyChunkLoadError(wrapped), true);
@@ -38,14 +43,19 @@ test('lazyWithRetry recovers from transient dynamic import failure without reloa
     async () => {
       calls += 1;
       if (calls === 1) {
-        throw new TypeError('Failed to fetch dynamically imported module: ./Flow.js');
+        throw new TypeError(
+          'Failed to fetch dynamically imported module: ./Flow.js',
+        );
       }
       return {default: () => null};
     },
     {retries: 2, baseDelayMs: 20, reloadKey: 'FlowTest'},
   );
   // Invoke React.lazy's internal payload initializer directly to verify retry behavior.
-  const payload = (LazyComp as unknown as {_payload: unknown; _init: (p: unknown) => unknown});
+  const payload = LazyComp as unknown as {
+    _payload: unknown;
+    _init: (p: unknown) => unknown;
+  };
   try {
     payload._init(payload._payload);
   } catch (promiseOrErr) {
@@ -73,9 +83,21 @@ test('no raw React.lazy calls remain in renderer views and primary panes are err
       `${rel} must use lazyWithRetry instead of raw React.lazy`,
     );
   }
-  const appSrc = readFileSync(join(process.cwd(), 'src/renderer/src/App.tsx'), 'utf8');
-  const studioSrc = readFileSync(join(process.cwd(), 'src/renderer/src/views/ForgeStudioApp.tsx'), 'utf8');
-  const rightSrc = readFileSync(join(process.cwd(), 'src/renderer/src/components/v4/RightWorkspacePane.tsx'), 'utf8');
+  const appSrc = readFileSync(
+    join(process.cwd(), 'src/renderer/src/App.tsx'),
+    'utf8',
+  );
+  const studioSrc = readFileSync(
+    join(process.cwd(), 'src/renderer/src/views/ForgeStudioApp.tsx'),
+    'utf8',
+  );
+  const rightSrc = readFileSync(
+    join(
+      process.cwd(),
+      'src/renderer/src/components/v4/RightWorkspacePane.tsx',
+    ),
+    'utf8',
+  );
   assert.match(appSrc, /RecoverableErrorBoundary/);
   assert.match(studioSrc, /boundaryId="workspace-main"/);
   assert.match(studioSrc, /boundaryId="right-workspace-pane"/);

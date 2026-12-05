@@ -1,7 +1,10 @@
 import {randomUUID} from 'node:crypto';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import type {ChannelHistoryMarker, PostAttachment} from '../../shared/v4-types.ts';
+import type {
+  ChannelHistoryMarker,
+  PostAttachment,
+} from '../../shared/v4-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {parseJson} from '../persistence/repo-helpers.ts';
 

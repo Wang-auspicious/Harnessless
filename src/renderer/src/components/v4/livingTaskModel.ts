@@ -45,7 +45,8 @@ export interface LiveExecutionSnapshot {
 
 export interface TaskActivityEvent {
   readonly id: string;
-  readonly kind: 'created' | 'status' | 'scope' | 'agent' | 'comment' | 'verified';
+  readonly kind:
+    'created' | 'status' | 'scope' | 'agent' | 'comment' | 'verified';
   readonly actor: string;
   readonly actorVendor?: VendorBrandId;
   readonly actionText: string;
@@ -61,10 +62,21 @@ const NOTES_HEADING_RE = /\n*##\s*(?:Notes|备注|讨论记录)\s*\n/i;
  * shouldn't pollute the Engineering Tasks living-document index by default.
  */
 export function isRoutineChatThreadTask(
-  task: Pick<EngineeringTaskRecord, 'title' | 'description' | 'linkedEntityType' | 'authorizedPaths' | 'proposedPaths'>,
+  task: Pick<
+    EngineeringTaskRecord,
+    | 'title'
+    | 'description'
+    | 'linkedEntityType'
+    | 'authorizedPaths'
+    | 'proposedPaths'
+  >,
 ): boolean {
   const combined = `${task.title} ${task.description}`;
-  if (/问候线程\s*\d+\/\d+|仅输出问候语|纯通信任务|不修改任何文件，不运行测试/.test(combined)) {
+  if (
+    /问候线程\s*\d+\/\d+|仅输出问候语|纯通信任务|不修改任何文件，不运行测试/.test(
+      combined,
+    )
+  ) {
     return true;
   }
   if (
@@ -78,14 +90,18 @@ export function isRoutineChatThreadTask(
   return false;
 }
 
-export function cleanTaskRepoName(repoLabel: string | null | undefined): string {
+export function cleanTaskRepoName(
+  repoLabel: string | null | undefined,
+): string {
   const raw = (repoLabel ?? '').trim();
   if (!raw) return '';
   // Trim noisy timestamp suffixes like `harnessless-qa-loan-20261202-215720` -> `harnessless-qa-loan`
   return raw.replace(/-\d{8}-\d{6}$/, '');
 }
 
-export function parseTaskDocumentBody(rawDescription: string): ParsedTaskDocument {
+export function parseTaskDocumentBody(
+  rawDescription: string,
+): ParsedTaskDocument {
   const raw = (rawDescription ?? '').replace(/\r\n/g, '\n').trim();
   if (!raw) {
     return {prose: '', subtasks: [], notes: []};
@@ -193,7 +209,9 @@ export function findLinkedThread(
 ): UnifiedThreadProjection | null {
   if (task.linkedEntityType === 'thread' && task.linkedEntityId) {
     const exact = liveThreads.find(
-      th => th.threadId === task.linkedEntityId || (th as {id?: string}).id === task.linkedEntityId,
+      th =>
+        th.threadId === task.linkedEntityId ||
+        (th as {id?: string}).id === task.linkedEntityId,
     );
     if (exact) return exact;
   }
@@ -308,7 +326,7 @@ export function buildTaskLiveExecution(
       label:
         language === 'en'
           ? `Applying scoped edits to ${paths[0]}`
-          : `在授权文件域内实施修改`,
+          : '在授权文件域内实施修改',
       state:
         state === 'idle'
           ? 'pending'
@@ -460,13 +478,14 @@ export function buildTaskActivityTimeline(
             : '完成门禁验证并附带回执'
           : language === 'en'
             ? `moved status to ${task.status}`
-            : `更新了当前执行状态`,
-      quote: (
-        linkedThread?.error ||
-        linkedThread?.lastSummary ||
-        task.dispatchOutput ||
-        ''
-      ).trim() || undefined,
+            : '更新了当前执行状态',
+      quote:
+        (
+          linkedThread?.error ||
+          linkedThread?.lastSummary ||
+          task.dispatchOutput ||
+          ''
+        ).trim() || undefined,
       timestamp: task.dispatchRun?.finishedAt || task.updatedAt,
     });
   }
