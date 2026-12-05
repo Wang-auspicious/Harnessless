@@ -6,6 +6,7 @@ import {
 } from '../../src/shared/sidebar-list-overflow.ts';
 import {
   BOT_SIDEBAR_WORKER_CAPS,
+  pruneSidebarWorkers,
   rankWorkersByLive,
 } from '../../src/shared/bot-group.ts';
 import {
@@ -75,4 +76,58 @@ test('observeBotActiveThread unfolds on a change the row sees and stays quiet wh
   assert.equal(observeBotActiveThread('bot-x', 'thread-2'), true);
   assert.equal(observeBotActiveThread('bot-x', null), true);
   assert.equal(observeBotActiveThread('bot-x', null), false);
+});
+
+test('pruneSidebarWorkers drops superseded failures and old settled threads', () => {
+  const workers = [
+    {
+      title: 'W0-4',
+      status: 'running',
+      active: true,
+      updatedAt: '2026-12-05T09:00:00Z',
+    },
+    {
+      title: 'rename archerfish',
+      status: 'failed',
+      active: false,
+      updatedAt: '2026-12-04T09:00:00Z',
+    },
+    {
+      title: 'rename loggerhead',
+      status: 'failed',
+      active: false,
+      updatedAt: '2026-12-04T08:00:00Z',
+    },
+    {
+      title: 'rename fangtooth',
+      status: 'failed',
+      active: false,
+      updatedAt: '2026-12-04T07:00:00Z',
+    },
+    {
+      title: 'verify ui',
+      status: 'done',
+      active: false,
+      updatedAt: '2026-12-05T08:00:00Z',
+    },
+    {
+      title: 'verify docs',
+      status: 'done',
+      active: false,
+      updatedAt: '2026-12-05T07:00:00Z',
+    },
+    {
+      title: 'verify old',
+      status: 'done',
+      active: false,
+      updatedAt: '2026-12-01T07:00:00Z',
+    },
+  ];
+  const kept = pruneSidebarWorkers(workers);
+  const titles = kept.map(w => w.title);
+  assert.ok(titles.includes('W0-4'));
+  assert.ok(!titles.includes('verify old'));
+  // Failed renames have no stronger sibling, so they compete for the two settled slots; only the newest two survive.
+  assert.equal(kept.filter(w => !w.active).length, 2);
+  assert.ok(!titles.includes('rename fangtooth'));
 });

@@ -89,8 +89,8 @@ export function SidebarBotsSection({
   onOpenCreateGroup,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
-  // Every bot owns its fold; opening one never folds another.
-  const [openBotIds, setOpenBotIds] = useState<ReadonlySet<string>>(
+  // Each bot's home chat owns its worker fold; opening one never folds another.
+  const [openThreadIds, setOpenThreadIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
@@ -230,7 +230,7 @@ export function SidebarBotsSection({
     return {regularGroups: regular, specReviewGroups: spec};
   }, [visibleGroups, needle]);
 
-  // A thread the owner just opened unfolds its bot once; a fold the owner chose stays.
+  // A thread the owner just opened unfolds its home chat once; a fold the owner chose stays.
   useEffect(() => {
     if (!activeLiveThreadId) return;
     const owner = bots.find(b =>
@@ -240,7 +240,7 @@ export function SidebarBotsSection({
     );
     if (!owner) return;
     if (observeBotActiveThread(owner.botId, activeLiveThreadId)) {
-      setOpenBotIds(prev => {
+      setOpenThreadIds(prev => {
         if (prev.has(owner.botId)) return prev;
         const next = new Set(prev);
         next.add(owner.botId);
@@ -266,8 +266,8 @@ export function SidebarBotsSection({
         ? t(language, `${totals.working} 运行中`, `${totals.working} working`)
         : null;
 
-  const toggleBot = (botId: string): void => {
-    setOpenBotIds(prev => {
+  const toggleHomeThreads = (botId: string): void => {
+    setOpenThreadIds(prev => {
       const next = new Set(prev);
       if (next.has(botId)) {
         next.delete(botId);
@@ -297,7 +297,7 @@ export function SidebarBotsSection({
       allWorkers.some(worker => worker.title.toLowerCase().includes(needle)),
     );
     // A search lists a bot's hits in place; otherwise only the owner's own fold decides.
-    const isExpanded = needle ? searchHit : openBotIds.has(bot.botId);
+    const isExpanded = needle ? searchHit : openThreadIds.has(bot.botId);
     const isActive =
       (!isExpanded && (isHome || ownsSelection)) || activeBotId === bot.botId;
     const steps = botThreadSteps(bot.botId);
@@ -372,120 +372,121 @@ export function SidebarBotsSection({
               ) : null}
             </span>
           </button>
-
-          {totalWorkers > 0 ? (
-            <button
-              type="button"
-              className="sbs-fold-btn"
-              data-testid={`sidebar-bot-fold-${bot.botId}`}
-              aria-expanded={isExpanded}
-              aria-label={
-                isExpanded
-                  ? t(language, '收起线程', 'Collapse threads')
-                  : t(
-                      language,
-                      `展开线程 (${totalWorkers})`,
-                      `Expand threads (${totalWorkers})`,
-                    )
-              }
-              onClick={e => {
-                e.stopPropagation();
-                toggleBot(bot.botId);
-              }}
-            >
-              {liveMark ? (
-                <span
-                  className="sbs-fold-mark"
-                  data-mark={liveMark}
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span
-                className="sbs-fold-chevron"
-                data-open={isExpanded || undefined}
-              >
-                <CdsIcon name="CaretDown" size="xs" />
-              </span>
-            </button>
-          ) : null}
         </div>
 
-        {isExpanded ? (
-          <div
-            className="sbs-workers"
-            data-testid={`sidebar-bot-workers-${bot.botId}`}
-          >
-            <div className={`sbs-home-line${isHome ? ' is-active' : ''}`}>
+        <div
+          className="sbs-workers"
+          data-testid={`sidebar-bot-workers-${bot.botId}`}
+        >
+          <div className={`sbs-home-line${isHome ? ' is-active' : ''}`}>
+            <button
+              type="button"
+              className="sbs-home"
+              aria-current={isHome ? 'page' : undefined}
+              onClick={() => onOpenBot(bot.botId)}
+            >
+              <CdsIcon name="Home" size="xs" />
+              <span>{t(language, '主聊天', 'Home chat')}</span>
+              <time>{formatShortAge(bot.homeUpdatedAt)}</time>
+            </button>
+            {totalWorkers > 0 ? (
               <button
                 type="button"
-                className="sbs-home"
-                aria-current={isHome ? 'page' : undefined}
-                onClick={() => onOpenBot(bot.botId)}
+                className="sbs-fold-btn"
+                data-testid={`sidebar-bot-fold-${bot.botId}`}
+                aria-expanded={isExpanded}
+                aria-label={
+                  isExpanded
+                    ? t(language, '收起线程', 'Collapse threads')
+                    : t(
+                        language,
+                        `展开线程 (${totalWorkers})`,
+                        `Expand threads (${totalWorkers})`,
+                      )
+                }
+                onClick={e => {
+                  e.stopPropagation();
+                  toggleHomeThreads(bot.botId);
+                }}
               >
-                <CdsIcon name="Home" size="xs" />
-                <span>{t(language, '主聊天', 'Home chat')}</span>
-                <time>{formatShortAge(bot.homeUpdatedAt)}</time>
-              </button>
-            </div>
-            {shownWorkers.map(worker => (
-              <button
-                key={worker.threadId}
-                type="button"
-                data-testid={`sidebar-bot-worker-${worker.threadId}`}
-                className={`sbs-worker-row${activeLiveThreadId === worker.threadId ? ' is-active' : ''}`}
-                onClick={() => onOpenWorker(worker)}
-                title={`${worker.title} · ${worker.projectName}`}
-              >
-                <span
-                  className={`sbs-worker-dot${worker.needsAttention ? ' is-attention' : worker.active ? ' is-active' : ''}`}
-                  aria-hidden="true"
-                />
-                {worker.modelLabel && (
-                  <AgentBrandIcon
-                    kernelId={normalizeVendorBrand(worker.modelLabel)}
-                    size={12}
-                    theme={theme}
-                  />
-                )}
-                <span className="sbs-worker-title">{worker.title}</span>
-                {worker.projectName && (
+                {liveMark ? (
                   <span
-                    className="sbs-project-mark"
-                    aria-label={worker.projectName}
-                  >
-                    {worker.projectName.slice(0, 1)}
-                  </span>
-                )}
+                    className="sbs-fold-mark"
+                    data-mark={liveMark}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <span
+                  className="sbs-fold-chevron"
+                  data-open={isExpanded || undefined}
+                >
+                  <CdsIcon name="CaretDown" size="xs" />
+                </span>
               </button>
-            ))}
-            {hiddenCount > 0 || steps > 0 ? (
-              <div className="sbs-paging">
-                {hiddenCount > 0 ? (
-                  <button
-                    type="button"
-                    className="sbs-paging-link"
-                    onClick={() => stepBot(bot.botId, steps + 1)}
-                  >
-                    {t(
-                      language,
-                      `展开其余 ${hiddenCount} 条`,
-                      `Show ${hiddenCount} more`,
-                    )}
-                  </button>
-                ) : null}
-                {steps > 0 ? (
-                  <button
-                    type="button"
-                    className="sbs-paging-link"
-                    onClick={() => stepBot(bot.botId, 0)}
-                  >
-                    {t(language, '收起', 'Show fewer')}
-                  </button>
-                ) : null}
-              </div>
             ) : null}
           </div>
-        ) : null}
+          {isExpanded ? (
+            <>
+              {shownWorkers.map(worker => (
+                <button
+                  key={worker.threadId}
+                  type="button"
+                  data-testid={`sidebar-bot-worker-${worker.threadId}`}
+                  className={`sbs-worker-row${activeLiveThreadId === worker.threadId ? ' is-active' : ''}`}
+                  onClick={() => onOpenWorker(worker)}
+                  title={`${worker.title} · ${worker.projectName}`}
+                >
+                  <span
+                    className={`sbs-worker-dot${worker.needsAttention ? ' is-attention' : worker.active ? ' is-active' : ''}`}
+                    aria-hidden="true"
+                  />
+                  {worker.modelLabel && (
+                    <AgentBrandIcon
+                      kernelId={normalizeVendorBrand(worker.modelLabel)}
+                      size={12}
+                      theme={theme}
+                    />
+                  )}
+                  <span className="sbs-worker-title">{worker.title}</span>
+                  {worker.projectName && (
+                    <span
+                      className="sbs-project-mark"
+                      aria-label={worker.projectName}
+                    >
+                      {worker.projectName.slice(0, 1)}
+                    </span>
+                  )}
+                </button>
+              ))}
+              {hiddenCount > 0 || steps > 0 ? (
+                <div className="sbs-paging">
+                  {hiddenCount > 0 ? (
+                    <button
+                      type="button"
+                      className="sbs-paging-link"
+                      onClick={() => stepBot(bot.botId, steps + 1)}
+                    >
+                      {t(
+                        language,
+                        `展开其余 ${hiddenCount} 条`,
+                        `Show ${hiddenCount} more`,
+                      )}
+                    </button>
+                  ) : null}
+                  {steps > 0 ? (
+                    <button
+                      type="button"
+                      className="sbs-paging-link"
+                      onClick={() => stepBot(bot.botId, 0)}
+                    >
+                      {t(language, '收起', 'Show fewer')}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
       </div>
     );
   };

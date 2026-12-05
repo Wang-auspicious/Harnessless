@@ -23,6 +23,7 @@ import {
 } from '../../shared/bot-system.ts';
 import {
   botHomeRoomId,
+  pruneSidebarWorkers,
   resolveCanonicalBotId,
   type BotGroupReplyMode,
   type BotSidebarBotSummary,
@@ -1056,11 +1057,13 @@ export function buildBotSidebarSummary(
       needsYou: 0,
       activeWork: 0,
     };
-    const allWorkers = (workersByBot.get(bot.id) ?? []).sort((a, b) => {
-      if (a.needsAttention !== b.needsAttention)
-        return a.needsAttention ? -1 : 1;
-      return b.updatedAt.localeCompare(a.updatedAt);
-    });
+    const allWorkers = pruneSidebarWorkers(workersByBot.get(bot.id) ?? []).sort(
+      (a, b) => {
+        if (a.needsAttention !== b.needsAttention)
+          return a.needsAttention ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      },
+    );
     const runningWorkers = allWorkers.filter(w => w.active);
     const finishedWorkers = allWorkers.filter(w => !w.active);
     const workerAttention = runningWorkers.filter(w => w.needsAttention).length;

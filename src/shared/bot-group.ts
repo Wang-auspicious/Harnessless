@@ -212,6 +212,50 @@ export function rankWorkersByLive<
     .map(entry => entry.worker);
 }
 
+/** The settled threads worth a sidebar row: an active or newer same-title thread supersedes an
+ *  old failure, and only the most recent few settled threads stay at all. */
+export function pruneSidebarWorkers<
+  T extends {
+    readonly title: string;
+    readonly status: string;
+    readonly active: boolean;
+    readonly updatedAt: string;
+  },
+>(
+  workers: readonly T[],
+  settledLimit = BOT_SIDEBAR_WORKER_CAPS.finishedShown,
+): T[] {
+  const strongerByTitle = new Map<string, number>();
+  for (const worker of workers) {
+    const key = worker.title.trim().toLowerCase();
+    if (
+      worker.active ||
+      (worker.status !== 'failed' && worker.status !== 'interrupted')
+    ) {
+      const seen = strongerByTitle.get(key) ?? -Infinity;
+      strongerByTitle.set(key, Math.max(seen, Date.parse(worker.updatedAt)));
+    }
+  }
+  const settled = workers
+    .filter(worker => !worker.active)
+    .filter(worker => {
+      const key = worker.title.trim().toLowerCase();
+      const strongerAt = strongerByTitle.get(key);
+      return (
+        strongerAt === undefined || strongerAt <= Date.parse(worker.updatedAt)
+      );
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const keepSettled = new Set(
+    settled
+      .slice(0, Math.max(0, settledLimit))
+      .map(worker => worker.updatedAt + worker.title),
+  );
+  return workers.filter(
+    worker => worker.active || keepSettled.has(worker.updatedAt + worker.title),
+  );
+}
+
 export function botGroupMemberSessionId(
   groupId: string,
   botId: string,

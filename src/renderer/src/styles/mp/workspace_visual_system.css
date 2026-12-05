@@ -6810,6 +6810,25 @@ body.studio #studio-sidebar .nav-session-fold {
   cursor: pointer;
   text-align: start;
 }
+body.studio #studio-sidebar .nav-session-fold-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack {
+  margin-inline-start: auto;
+  padding-inline-end: 2px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar-inner {
+  width: 11px;
+  height: 11px;
+}
 body.studio #studio-sidebar .nav-thread-line .cds-tree-worker-title {
   flex: 1;
   min-width: 0;

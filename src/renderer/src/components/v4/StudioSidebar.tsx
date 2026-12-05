@@ -36,6 +36,31 @@ import {
   type SidebarWorkerNode,
 } from './sidebarProjectTree.ts';
 
+function dedupeWorkerBots(
+  workers: readonly SidebarWorkerNode[],
+): readonly SidebarProjectBotPresence[] {
+  const byKey = new Map<string, SidebarProjectBotPresence>();
+  const visit = (node: SidebarWorkerNode): void => {
+    const key = node.thread.botId || node.brand;
+    const label = node.thread.botName || node.thread.modelLabel || node.brand;
+    const isWorking = node.isSpinning || node.isActive;
+    const seen = byKey.get(key);
+    if (!seen) {
+      byKey.set(key, {
+        brand: node.brand,
+        botId: node.thread.botId || undefined,
+        label,
+        isWorking,
+      });
+    } else if (isWorking && !seen.isWorking) {
+      byKey.set(key, {...seen, isWorking: true});
+    }
+    node.children.forEach(visit);
+  };
+  workers.forEach(visit);
+  return [...byKey.values()];
+}
+
 function InboxTrayIcon(): ReactElement {
   return (
     <svg
@@ -1122,7 +1147,7 @@ export function StudioSidebar({
                                 }));
                               }}
                             >
-                              <span>
+                              <span className="nav-session-fold-label">
                                 {hasForks
                                   ? t(
                                       language,
@@ -1131,10 +1156,17 @@ export function StudioSidebar({
                                     )
                                   : t(
                                       language,
-                                      `${node.totalWorkerCount} 个线程`,
-                                      `${node.totalWorkerCount} threads`,
+                                      `${node.totalWorkerCount} 个智能体`,
+                                      `${node.totalWorkerCount} agents`,
                                     )}
                               </span>
+                              {!isExpanded && node.workerNodes.length > 0 ? (
+                                <ProjectBotAvatarStack
+                                  bots={dedupeWorkerBots(node.workerNodes)}
+                                  theme={theme}
+                                  compact
+                                />
+                              ) : null}
                               <span
                                 className="cds-fold-chevron"
                                 data-open={isExpanded || undefined}
