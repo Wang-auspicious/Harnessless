@@ -1,4 +1,5 @@
 import {readChiefWorkerReport} from './chief-worker-reports.ts';
+import {terminalApprovalFor} from '../providers/claude-terminal.ts';
 import {
   checkpointMemorySource,
   recordCheckpointMemory,
@@ -538,6 +539,24 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       worker_approval_review: a => {
         const worker = thread(a.threadId);
         const registry = master.commands.registry;
+        const native = terminalApprovalFor(worker.id, a.approvalId);
+        if (native) {
+          const dispatch = master.orchestration.getDispatch(native.dispatchId);
+          const active =
+            worker.status === 'running' &&
+            dispatch?.status === 'dispatched' &&
+            !dispatch.capabilityRevokedAt &&
+            master.orchestration.getLatestDispatchForTask(dispatch.taskId)
+              ?.id === dispatch.id;
+          return {
+            approval: {
+              ...native.current(),
+              approvalId: a.approvalId,
+              revision: 1,
+            },
+            mayAllow: active && registry.coordinatorApprovalsEnabled(),
+          };
+        }
         registry.settleWorkerApprovals();
         const approval = registry.getApproval(worker.sessionId, a.approvalId);
         if (!approval || approval.threadId !== worker.id)
@@ -557,6 +576,38 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           !ctx.botId || ctx.botId === 'chief-supervisor',
           '仅协调器可以答复工作线程的审批请求',
         );
+        const native = terminalApprovalFor(worker.id, a.approvalId);
+        if (native) {
+          const dispatch = master.orchestration.getDispatch(native.dispatchId);
+          check(
+            dispatch?.status === 'dispatched' &&
+              !dispatch.capabilityRevokedAt &&
+              master.orchestration.getLatestDispatchForTask(dispatch.taskId)
+                ?.id === dispatch.id,
+            '该审批的工作线程派发已结束',
+          );
+          check(
+            a.revision === 1 && Boolean(a.reason?.trim()),
+            '代答必须提供当前版本和具体原因',
+          );
+          check(
+            a.decision !== 'approve' ||
+              master.commands.registry.coordinatorApprovalsEnabled(),
+            '协调器暂无代批权限',
+          );
+          native.answer(
+            a.decision === 'approve' ? 'allow' : 'deny',
+            'coordinator',
+            a.reason ?? '',
+          );
+          return {
+            approval: {
+              ...native.current(),
+              approvalId: a.approvalId,
+              revision: 2,
+            },
+          };
+        }
         return master.commands.registry.resolveApproval(
           {
             sessionId: worker.sessionId,

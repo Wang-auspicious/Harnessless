@@ -798,6 +798,7 @@ export interface UnifiedThreadEventItem {
 export type ChatReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
 export interface ConversationRunOptions {
+  readonly claudeTerminal?: true;
   readonly cliId?: import('../main/providers/local-cli-discovery.ts').LocalCliId;
   readonly model?: string;
   readonly providerId?: string;

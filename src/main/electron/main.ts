@@ -1,4 +1,11 @@
 import {asRecord, reqEnum, reqString} from '../../shared/validation.ts';
+import {answerNativeProviderPrompt} from '../providers/native-provider-prompts.ts';
+import {
+  terminalSnapshot,
+  writeClaudeTerminal,
+  resizeClaudeTerminal,
+} from '../providers/claude-terminal.ts';
+import {parseNativeProviderAnswer} from '../../shared/native-provider-prompt.ts';
 /**
  * Electron 44 Desktop Main Process:
  * Boots `ForgeRuntime` on loopback, enforces hardened WebPreferences
@@ -260,6 +267,60 @@ async function bootstrapDesktop(): Promise<void> {
       platform: process.platform,
     };
   });
+
+  ipcMain.handle(
+    'harnessless:answer-native-provider-prompt',
+    (ev, id: unknown, answer: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(
+          ev.senderFrame,
+          allowedFileUrl,
+          allowedDevOrigin,
+        ) ||
+        typeof id !== 'string'
+      )
+        throw new Error('Untrusted provider prompt caller.');
+      return answerNativeProviderPrompt(id, parseNativeProviderAnswer(answer));
+    },
+  );
+  for (const action of ['read', 'write', 'resize'] as const) {
+    ipcMain.handle(
+      'harnessless:' + action + '-claude-terminal',
+      (ev, id: unknown, value: unknown, fromKeyboard: unknown) => {
+        if (
+          !runtime ||
+          ev.sender !== mainWindow?.webContents ||
+          ev.senderFrame !== ev.sender.mainFrame ||
+          !isTrustedSenderFrame(
+            ev.senderFrame,
+            allowedFileUrl,
+            allowedDevOrigin,
+          ) ||
+          typeof id !== 'string'
+        )
+          throw new Error('Untrusted terminal caller.');
+        if (
+          action === 'read' &&
+          typeof value === 'number' &&
+          Number.isSafeInteger(value) &&
+          value >= 0
+        )
+          return terminalSnapshot(id, value);
+        if (action === 'write' && typeof value === 'string')
+          return writeClaudeTerminal(id, value, fromKeyboard === true);
+        if (
+          action === 'resize' &&
+          typeof value === 'number' &&
+          typeof fromKeyboard === 'number'
+        )
+          return resizeClaudeTerminal(id, value, fromKeyboard);
+        throw new Error('Invalid terminal request.');
+      },
+    );
+  }
 
   ipcMain.handle(
     'harnessless:resolve-command-approval',

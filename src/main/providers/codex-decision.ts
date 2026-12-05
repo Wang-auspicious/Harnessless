@@ -2,6 +2,9 @@ import {spawn} from 'node:child_process';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import {tmpdir} from 'node:os';
 import {createInterface} from 'node:readline';
+import {CodexNativeQuestions} from './codex-native-questions.ts';
+import {nativeProviderImages} from './native-provider-images.ts';
+import {ShellToolCalls} from './shell-tool-trace.ts';
 import type {
   LocalCliInvokeRequest,
   LocalCliInvokeResult,
@@ -12,6 +15,9 @@ interface CodexItem {
   type?: string;
   text?: string;
   phase?: string;
+  command?: string;
+  aggregatedOutput?: string;
+  exitCode?: number;
 }
 interface RpcEvent {
   id?: number | string;
@@ -24,6 +30,7 @@ interface RpcEvent {
     model?: string;
   };
   params?: {
+    requestId?: string | number;
     plan?: unknown;
     itemId?: string;
     summaryIndex?: number;
@@ -35,25 +42,33 @@ interface RpcEvent {
   };
 }
 
-function openConnection(executable: string, prefix: string[]) {
-  const cwd = tmpdir();
+function openConnection(
+  executable: string,
+  prefix: string[],
+  tools?: LocalCliInvokeRequest,
+) {
+  const cwd = tools?.cwd || tmpdir();
   const args = [...prefix, 'app-server', '--listen', 'stdio://'];
-  for (const feature of [
-    'shell_tool',
-    'unified_exec',
-    'apps',
-    'plugins',
-    'hooks',
-    'multi_agent',
-    'browser_use',
-    'computer_use',
-    'image_generation',
-    'standalone_web_search',
-  ]) {
+  for (const feature of tools
+    ? []
+    : [
+        'shell_tool',
+        'unified_exec',
+        'apps',
+        'plugins',
+        'hooks',
+        'multi_agent',
+        'browser_use',
+        'computer_use',
+        'image_generation',
+        'standalone_web_search',
+      ]) {
     args.push('--disable', feature);
   }
+  if (tools) args.push('--enable', 'default_mode_request_user_input');
   const child = spawn(executable, args, {
     cwd,
+    env: tools?.extraEnv ? {...process.env, ...tools.extraEnv} : process.env,
     windowsHide: true,
     stdio: 'pipe',
   });
@@ -104,7 +119,7 @@ function openConnection(executable: string, prefix: string[]) {
       return;
     }
     if (!ev || typeof ev !== 'object') return;
-    if (ev.method && ev.id !== undefined) {
+    if (!tools && ev.method && ev.id !== undefined) {
       connection.send({
         id: ev.id,
         error: {
@@ -135,6 +150,7 @@ export class CodexDecisionSession {
     req: LocalCliInvokeRequest,
     model: string,
   ): Promise<LocalCliInvokeResult> {
+    const tools = req.enableTools && !req.strictToolFree ? req : undefined;
     if (this.connection?.handleLine)
       throw new Error('Concurrent Codex decision on the same session.');
     const identity = JSON.stringify([
@@ -142,6 +158,7 @@ export class CodexDecisionSession {
       prefix,
       model,
       req.systemPrompt,
+      tools?.cwd,
     ]);
     if (
       !this.connection ||
@@ -149,13 +166,13 @@ export class CodexDecisionSession {
       identity !== this.identity
     ) {
       this.close();
-      this.connection = openConnection(executable, prefix);
+      this.connection = openConnection(executable, prefix, tools);
       this.identity = identity;
     }
     const conn = this.connection;
     const started = Date.now();
     const send = conn.send;
-    const cwd = tmpdir();
+    const cwd = tools?.cwd || tmpdir();
     const warm = Boolean(conn.threadId);
     const turnRequest = conn.nextRequestId++;
     let turnId = '';
@@ -163,12 +180,36 @@ export class CodexDecisionSession {
     let commentary = false;
     let lastSummaryPart: string | undefined;
     let commentarySerial = 0;
+    let hasNativeImage = false;
+    const shellCalls = new ShellToolCalls(req.onShellCalls);
     return await new Promise<LocalCliInvokeResult>(resolve => {
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let activeSince = Date.now();
+      let remainingMs = req.timeoutMs ?? 180000;
+      const armTimer = () => {
+        activeSince = Date.now();
+        timer = setTimeout(
+          () => finish('Codex 模型请求超时。', true),
+          Math.max(0, remainingMs),
+        );
+      };
+      const questions = tools?.onNativePrompt
+        ? new CodexNativeQuestions(tools.onNativePrompt, waiting => {
+            if (waiting) {
+              clearTimeout(timer);
+              remainingMs -= Date.now() - activeSince;
+            } else if (!settled) armTimer();
+          })
+        : undefined;
       const finish = (error = '', timedOut = false) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        questions?.close();
+        shellCalls.settleOrphanedCalls(
+          error || 'Codex closed this turn before a shell result arrived.',
+        );
         req.signal?.removeEventListener('abort', abort);
         conn.handleLine = undefined;
         conn.handleFailure = undefined;
@@ -176,7 +217,7 @@ export class CodexDecisionSession {
         if (error) conn.close();
         resolve({
           ...(error ? {} : {attestedModel: model}),
-          ok: !error && Boolean(final.trim()),
+          ok: !error && (Boolean(final.trim()) || hasNativeImage),
           cliId: 'codex',
           model,
           text: final.trim(),
@@ -184,13 +225,26 @@ export class CodexDecisionSession {
           durationMs: Date.now() - started,
           exitCode: error ? null : 0,
           timedOut,
+          ...(hasNativeImage ? {hasNativeImage} : {}),
+          ...(tools ? {providerSessionId: conn.threadId || undefined} : {}),
+          ...(shellCalls.calls.size
+            ? {
+                toolTraces: [...shellCalls.calls.values()].map(call => ({
+                  callId: call.id,
+                  toolName: call.toolName,
+                  shell: call.shell,
+                  summary:
+                    call.shell.description ||
+                    call.shell.command ||
+                    call.toolName,
+                  ok: call.state === 'done',
+                })),
+              }
+            : {}),
         });
       };
       const abort = () => finish('Codex 请求已中止。');
-      const timer = setTimeout(
-        () => finish('Codex 模型请求超时。', true),
-        req.timeoutMs ?? 180000,
-      );
+      armTimer();
       conn.handleFailure = finish;
       if (req.signal?.aborted) return abort();
       req.signal?.addEventListener('abort', abort, {once: true});
@@ -208,7 +262,7 @@ export class CodexDecisionSession {
             threadId: conn.threadId,
             effort,
             summary: 'auto',
-            environments: [],
+            ...(tools ? {} : {environments: []}),
             input: [
               {
                 type: 'text',
@@ -220,10 +274,73 @@ export class CodexDecisionSession {
         });
       };
       conn.handleLine = ev => {
+        if (tools && ev.method && ev.id !== undefined) {
+          const id = ev.id;
+          if (
+            ev.method === 'item/tool/requestUserInput' &&
+            ev.params?.threadId === conn.threadId &&
+            ev.params.turnId === turnId &&
+            questions?.receive(
+              id,
+              ev.params,
+              result => send({id, result}),
+              () => {
+                send({
+                  id: conn.nextRequestId++,
+                  method: 'turn/interrupt',
+                  params: {threadId: conn.threadId, turnId},
+                });
+              },
+            )
+          )
+            return;
+          if (
+            ev.method === 'item/commandExecution/requestApproval' ||
+            ev.method === 'item/fileChange/requestApproval'
+          ) {
+            send({id, result: {decision: 'decline'}});
+          } else {
+            send({
+              id,
+              error: {
+                code: -32601,
+                message: 'This server request is unavailable in this host.',
+              },
+            });
+          }
+          return;
+        }
+        if (
+          ev.method === 'serverRequest/resolved' &&
+          ev.params?.threadId === conn.threadId &&
+          ev.params?.requestId !== undefined
+        ) {
+          questions?.settle(ev.params.requestId, 'cancelled');
+          return;
+        }
         if (ev.error) return finish(ev.error.message || 'Codex 请求失败。');
         if (ev.id === 1) {
           send({method: 'initialized'});
-          send({id: 2, method: 'config/read', params: {includeLayers: false}});
+          if (tools)
+            send({
+              id: 3,
+              method: req.resumeSessionId ? 'thread/resume' : 'thread/start',
+              params: {
+                ...(req.resumeSessionId
+                  ? {threadId: req.resumeSessionId}
+                  : {ephemeral: !req.persistSession}),
+                model,
+                cwd,
+                developerInstructions: req.systemPrompt,
+                allowProviderModelFallback: false,
+              },
+            });
+          else
+            send({
+              id: 2,
+              method: 'config/read',
+              params: {includeLayers: false},
+            });
         } else if (ev.id === 2) {
           const config: Record<string, unknown> = {
             web_search: 'disabled',
@@ -269,6 +386,31 @@ export class CodexDecisionSession {
             return;
           if (incoming) turnId = incoming;
           const p = ev.params;
+          if (
+            p.item?.type === 'commandExecution' &&
+            (ev.method === 'item/started' || ev.method === 'item/completed')
+          ) {
+            shellCalls.observe({
+              type: ev.method.replace('/', '.'),
+              item: {
+                ...p.item,
+                type: 'command_execution',
+                aggregated_output: p.item.aggregatedOutput,
+                exit_code: p.item.exitCode,
+              },
+            });
+          }
+          if (ev.method === 'item/completed' && req.onNativeImage) {
+            for (const image of nativeProviderImages(
+              'codex',
+              {type: 'item.completed', item: p.item},
+              cwd,
+              conn.threadId,
+            )) {
+              hasNativeImage = true;
+              req.onNativeImage(image);
+            }
+          }
           if (ev.method === 'turn/plan/updated' && req.onPlan) {
             const plan = readProviderPlan(p.plan);
             if (plan) req.onPlan(plan);
@@ -310,7 +452,7 @@ export class CodexDecisionSession {
             return finish('Codex 未能使用所选模型 ' + model + '。');
           if (ev.method === 'turn/completed') {
             finish(
-              p.turn?.status === 'completed' && final.trim()
+              p.turn?.status === 'completed' && (final.trim() || hasNativeImage)
                 ? ''
                 : p.turn?.error?.message || 'Codex 未返回完整答复。',
             );

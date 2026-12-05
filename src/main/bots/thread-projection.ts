@@ -2,6 +2,8 @@ import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
 import {readFileChange} from '../../shared/conversation-files.ts';
 import {orderedThreadReplies} from '../../shared/thread-conversation.ts';
+import {providerRecord} from '../../shared/native-provider-prompt.ts';
+import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.ts';
 import {
   archivedThreadFileScope,
   restoreArchivedToolDetails,
@@ -652,12 +654,6 @@ export function readThreadEventLog(
       (p): p is string =>
         typeof p === 'string' && p.trim().length > 0 && existsSync(p),
     );
-    if (nativeFile) {
-      const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
-      if (nativeEvents.length > 0) {
-        return {thread, events: orderedThreadReplies(nativeEvents)};
-      }
-    }
     const rows = store.db
       .prepare(
         'SELECT id, thread_id, kind, data_json, created_at FROM chief_thread_events WHERE thread_id=? ORDER BY id ASC',
@@ -665,7 +661,16 @@ export function readThreadEventLog(
       .all(threadId) as Record<string, unknown>[];
     const events: UnifiedThreadEventItem[] = rows.map(r => {
       const kind = String(r.kind);
-      const data = safeJson(r.data_json);
+      let data = safeJson(r.data_json);
+      if (kind === 'native-prompt') {
+        const prompt = providerRecord(data.prompt);
+        if (
+          prompt.status === 'pending' &&
+          typeof prompt.id === 'string' &&
+          !isNativeProviderPromptLive(prompt.id)
+        )
+          data = {...data, prompt: {...prompt, status: 'worker-ended'}};
+      }
       return {
         id: Number(r.id),
         threadId,
@@ -675,6 +680,23 @@ export function readThreadEventLog(
         createdAt: String(r.created_at),
       };
     });
+    if (nativeFile) {
+      const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
+      if (nativeEvents.length > 0) {
+        const providerEvents = events.filter(
+          event =>
+            event.kind === 'native-prompt' || event.kind === 'native-image',
+        );
+        return {
+          thread,
+          events: orderedThreadReplies(
+            [...nativeEvents, ...providerEvents].sort((a, b) =>
+              a.createdAt.localeCompare(b.createdAt),
+            ),
+          ),
+        };
+      }
+    }
     const archived =
       events.some(event => event.kind === 'tool-call' && event.data.path) &&
       archivedThreadFileScope(store, thread);

@@ -67,7 +67,7 @@ await esbuild({
     js: '#!/usr/bin/env node',
   },
   sourcemap: true,
-  external: ['node:sqlite'],
+  external: ['node:sqlite', '@lydell/node-pty'],
 });
 
 await viteBuild({

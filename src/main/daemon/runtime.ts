@@ -1,4 +1,5 @@
 import {DesignService} from '../spec-workflow/software-design/service.ts';
+import {closeClaudeTerminals} from '../providers/claude-terminal.ts';
 import {DesignGenerator} from '../spec-workflow/software-design/generator.ts';
 import {DesignReviewService} from '../spec-workflow/software-design/reviews.ts';
 import {DesignHandoffService} from '../spec-workflow/software-design/handoff.ts';
@@ -546,6 +547,7 @@ export class ForgeRuntime {
   private async stopOwnedRuntime(): Promise<void> {
     executionBudget(this.store).close();
     stopPersistentPi(this.store);
+    await closeClaudeTerminals();
     await this.master.chiefHeartbeat.stop();
     await stopChiefThreadQueue(this.store);
     for (const timer of this.daemonTimers) {

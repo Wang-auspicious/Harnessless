@@ -1297,9 +1297,12 @@ export function ForgeStudioApp({
             );
             if (index < 0) return [...prev, threadEv];
             if (
-              !['plan-updated', 'tool-call', 'assistant-message'].includes(
-                threadEv.kind,
-              ) ||
+              ![
+                'plan-updated',
+                'tool-call',
+                'assistant-message',
+                'native-prompt',
+              ].includes(threadEv.kind) ||
               prev[index]!.createdAt > threadEv.createdAt
             )
               return prev;
@@ -1463,11 +1466,27 @@ export function ForgeStudioApp({
             )
               continue;
             const stored = history.get(String(event.id));
+            const livePromptStatus = (
+              event.data as {prompt?: {status?: unknown}} | undefined
+            )?.prompt?.status;
+            const storedPromptStatus = (
+              stored?.data as {prompt?: {status?: unknown}} | undefined
+            )?.prompt?.status;
+            if (
+              event.kind === 'native-prompt' &&
+              livePromptStatus === 'pending' &&
+              storedPromptStatus &&
+              storedPromptStatus !== 'pending'
+            )
+              continue;
             if (
               !stored ||
-              (['plan-updated', 'tool-call', 'assistant-message'].includes(
-                event.kind,
-              ) &&
+              ([
+                'plan-updated',
+                'tool-call',
+                'assistant-message',
+                'native-prompt',
+              ].includes(event.kind) &&
                 (event.createdAt > stored.createdAt ||
                   (event.createdAt === stored.createdAt &&
                     stored.data.partial === true &&

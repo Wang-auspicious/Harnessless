@@ -16,6 +16,20 @@ export function parseComposerRun(
     if (input[key] !== undefined) options[key] = reqString(input, key, 240);
   }
   const {cliId, mode, thinkingLevel} = input;
+  if (input.claudeTerminal !== undefined) {
+    if (
+      input.claudeTerminal !== true ||
+      cliId !== 'claude' ||
+      input.providerId ||
+      mode === 'local'
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Claude terminal requires the native Claude CLI.',
+        400,
+      );
+    options.claudeTerminal = true;
+  }
   if (cliId !== undefined) {
     if (
       typeof cliId !== 'string' ||

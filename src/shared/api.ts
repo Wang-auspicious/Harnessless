@@ -440,6 +440,20 @@ export interface ForgePreloadBridge {
   readonly storageNamespace?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
   readonly platform?: string;
+  answerNativeProviderPrompt?(
+    id: string,
+    answer: import('./native-provider-prompt.ts').NativeProviderAnswer,
+  ): Promise<void>;
+  readClaudeTerminal?(
+    id: string,
+    offset: number,
+  ): Promise<import('./native-provider-prompt.ts').NativeTerminalSnapshot>;
+  resizeClaudeTerminal?(id: string, cols: number, rows: number): Promise<void>;
+  writeClaudeTerminal?(
+    id: string,
+    text: string,
+    fromKeyboard: boolean,
+  ): Promise<void>;
   resolveCommandApproval?(
     input: import('./command-types.ts').ApprovalReplyInput,
   ): Promise<{

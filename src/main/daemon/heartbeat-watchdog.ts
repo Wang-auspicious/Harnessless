@@ -7,6 +7,7 @@ import {
   publishThreadSnapshot,
 } from '../bots/thread-projection.ts';
 import type {ForgeStore} from '../persistence/database.ts';
+import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.ts';
 
 interface Observation {
   threadId: string;
@@ -241,6 +242,21 @@ export class HeartbeatWatchdog {
           timeoutSeconds * 1000;
       const failed = t.status === 'failed' && h.last_signal === 'failed';
       if (!failed && !overdue) continue;
+      if (
+        overdue &&
+        (t.terminalId ||
+          db
+            .prepare(
+              "SELECT json_extract(data_json,'$.prompt.id') AS id FROM chief_thread_events WHERE thread_id=? AND kind='native-prompt' AND json_extract(data_json,'$.prompt.status')='pending'",
+            )
+            .all(t.id)
+            .some(
+              row =>
+                typeof row.id === 'string' &&
+                isNativeProviderPromptLive(row.id),
+            ))
+      )
+        continue;
       if (overdue) {
         publishThreadSnapshot(this.store, this.master, t.id);
         publishThreadEvent(this.master, t.sessionId, {
