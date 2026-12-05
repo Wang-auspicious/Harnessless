@@ -172,6 +172,7 @@ export interface CommandDispatchRequest {
   readonly args: Readonly<Record<string, unknown>>;
   readonly actor: CommandActor;
   readonly threadId?: string;
+  readonly sourcePostId?: string;
   readonly expectedRevision?: number;
   readonly idempotencyKey?: string;
   readonly confirmed?: boolean;
@@ -186,7 +187,22 @@ export interface InverseCommandRef {
 export type ApprovalStatus =
   'pending' | 'approved' | 'rejected' | 'expired' | 'stale';
 
+export type ApprovalAnswer = 'approve' | 'reject';
+
+export interface ApprovalReplyInput {
+  readonly sessionId: string;
+  readonly approvalId: string;
+  readonly action: ApprovalAnswer;
+  readonly expectedApprovalRevision?: number;
+  readonly note?: string;
+}
+
 export interface PendingApprovalRecord {
+  readonly revision: number;
+  readonly sourcePostId?: string;
+  readonly answeredBy?: 'person' | 'coordinator' | 'auto' | 'worker-ended';
+  readonly expiresAt?: string;
+  readonly coordinatorMayAllow: boolean;
   readonly approvalId: string;
   readonly sessionId: string;
   readonly commandId: string;

@@ -1,4 +1,5 @@
 import {DesignService} from '../spec-workflow/software-design/service.ts';
+import {closeClaudeTerminals} from '../providers/claude-terminal.ts';
 import {DesignGenerator} from '../spec-workflow/software-design/generator.ts';
 import {DesignReviewService} from '../spec-workflow/software-design/reviews.ts';
 import {DesignHandoffService} from '../spec-workflow/software-design/handoff.ts';
@@ -116,6 +117,7 @@ export interface ForgeRuntimeOptions {
   readonly guestBackend?: ProductGuestBackend;
   readonly dataDir: string;
   readonly seedDemoOnEmpty?: boolean;
+  readonly desktopApprovalTransport?: boolean;
   readonly sessionToken?: string;
   readonly maxConcurrentSlots?: number;
   readonly collabBridge?: NativeRuntimeBridge;
@@ -384,6 +386,7 @@ export class ForgeRuntime {
       master: this.master,
       worktreesRoot: this.worktreesRoot,
       sessionToken: options.sessionToken,
+      desktopApprovalTransport: options.desktopApprovalTransport,
     });
   }
 
@@ -505,7 +508,12 @@ export class ForgeRuntime {
     }, 180_000);
     dreamTimer.unref();
 
-    this.daemonTimers.push(watchdogTimer, dreamTimer);
+    this.master.commands.registry.settleWorkerApprovals();
+    const approvalTimer = setInterval(
+      () => this.master.commands.registry.settleWorkerApprovals(),
+      1000,
+    );
+    this.daemonTimers.push(watchdogTimer, dreamTimer, approvalTimer);
     this.eventLoopWatchdog.start();
     setActiveEventLoopWatchdog(this.eventLoopWatchdog);
   }
@@ -539,6 +547,7 @@ export class ForgeRuntime {
   private async stopOwnedRuntime(): Promise<void> {
     executionBudget(this.store).close();
     stopPersistentPi(this.store);
+    await closeClaudeTerminals();
     await this.master.chiefHeartbeat.stop();
     await stopChiefThreadQueue(this.store);
     for (const timer of this.daemonTimers) {

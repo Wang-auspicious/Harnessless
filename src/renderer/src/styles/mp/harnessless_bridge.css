@@ -2176,61 +2176,6 @@ svg[data-cds="Spark"] {
   color: var(--mp-text) !important;
 }
 
-.sd-offscreen-approval-pill {
-  position: sticky;
-  top: 8px;
-  z-index: 12;
-  align-self: center;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--mp-rule-strong);
-  background: var(--mp-panel);
-  color: var(--mp-text);
-  font-size: 12px;
-  font-weight: 500;
-  box-shadow: var(--mp-shadow-sheet);
-  cursor: pointer;
-}
-
-.sd-offscreen-approval-pill:hover {
-  background: var(--mp-selected);
-}
-
-.sd-inline-approval-row {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 24px;
-  border-top: 1px solid var(--mp-rule);
-  border-bottom: 1px solid var(--mp-rule);
-  background: var(--mp-panel-subtle);
-}
-
-.sd-inline-approval-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--mp-text-secondary);
-}
-
-.sd-inline-approval-summary {
-  margin: 0;
-  font-size: 13px;
-  color: var(--mp-text);
-}
-
-.sd-inline-approval-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .mpw-stream {
   overflow-anchor: auto;
 }

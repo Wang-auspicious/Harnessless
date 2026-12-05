@@ -15,7 +15,6 @@ export interface InteractiveBreadcrumbBarProps {
   readonly statusTone?: BreadcrumbStatusTone;
   readonly statusLabel?: string;
   readonly statusDetail?: string;
-  readonly needsYouCount?: number;
   readonly inspectorOpen: boolean;
   readonly activeTab: WorkspaceTabId;
   readonly showDocButton?: boolean;
@@ -24,7 +23,6 @@ export interface InteractiveBreadcrumbBarProps {
   readonly onClickProject?: () => void;
   readonly onClickParent?: () => void;
   readonly onToggleTitleMenu?: () => void;
-  readonly onOpenNeedsYou?: () => void;
   readonly onOpenFullTwinGraph?: () => void;
   readonly onToggleFlow: () => void;
   readonly onToggleDocs: () => void;
@@ -38,7 +36,6 @@ export function InteractiveBreadcrumbBar({
   statusTone = 'idle',
   statusLabel,
   statusDetail,
-  needsYouCount = 0,
   inspectorOpen,
   activeTab,
   showDocButton = true,
@@ -47,7 +44,6 @@ export function InteractiveBreadcrumbBar({
   onClickProject,
   onClickParent,
   onToggleTitleMenu,
-  onOpenNeedsYou,
   onToggleFlow,
   onToggleDocs,
   onSteerAction,
@@ -220,24 +216,6 @@ export function InteractiveBreadcrumbBar({
       </div>
 
       <div className="mpw-header-actions cds-topbar-right">
-        {needsYouCount > 0 && onOpenNeedsYou ? (
-          <button
-            type="button"
-            className="cds-header-pill is-attention"
-            data-testid="header-needs-you-pill"
-            onClick={onOpenNeedsYou}
-          >
-            <span className="cds-attention-dot" aria-hidden="true" />
-            <span>
-              {t(
-                language,
-                `${needsYouCount} 待拍板`,
-                `${needsYouCount} need you`,
-              )}
-            </span>
-          </button>
-        ) : null}
-
         <div
           className="cds-split-switcher"
           role="group"

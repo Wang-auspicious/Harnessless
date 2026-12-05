@@ -1,3 +1,6 @@
+import {execFile} from 'node:child_process';
+import {promisify} from 'node:util';
+import {fileURLToPath} from 'node:url';
 /**
  * Verification Gate: Upstream ChangePacket tier/stage domain machine &
  * Unified Typed Command Registry with 3-tier Progressive Disclosure.
@@ -40,6 +43,251 @@ async function apiJson<T>(
   const parsed = (await res.json()) as T;
   return {status: res.status, body: parsed};
 }
+
+it('keeps a session approval through restart and fences worker answers by version and authority', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-approval-journal-'));
+  let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+  try {
+    await runtime.start();
+    const session = runtime.store.v4.createSession({
+      title: 'Approval journal',
+      workspacePath: dataDir,
+      mode: 'team',
+      executionMode: 'local',
+      hubId: 'hub-local',
+      repoId: 'repo-local',
+    });
+    const channels = runtime.master.collab.listChannels(session.id);
+    const source = runtime.master.collab.postAgentNotice(session.id, {
+      content: 'A request in this conversation',
+      channelId: channels.at(-1)?.id,
+    });
+    const block = runtime.master.collab.getCollabDoc(session.id).blocks[0]!;
+    const worker = {id: 'qa-worker-bot', kind: 'agent'} as const;
+    const person = {id: 'human', kind: 'human'} as const;
+    const coordinator = {
+      id: 'chief-supervisor',
+      kind: 'agent',
+      role: 'master',
+    } as const;
+    runtime.store.db
+      .prepare(
+        `INSERT INTO chief_threads(id,session_id,repo_id,bot_id,title,goal,mode,status,scope_json,updated_at)
+      VALUES(?,?,?,?,?,?,?,'running','[]',?)`,
+      )
+      .run(
+        'worker-approval-test',
+        session.id,
+        'repo-local',
+        worker.id,
+        'Approval worker',
+        'Edit docs',
+        'single_worker',
+        new Date().toISOString(),
+      );
+    let registry = runtime.master.commands.registry;
+    const request = {
+      sessionId: session.id,
+      commandId: 'doc.block.edit',
+      args: {blockId: block.id, markdown: 'Approved documentation'},
+      actor: worker,
+      threadId: 'worker-approval-test',
+      sourcePostId: source.id,
+      idempotencyKey: 'open-approval-once',
+    };
+    const projectRequest = {...request, threadId: undefined};
+    const first = await registry.dispatch(projectRequest);
+    assert.equal(first.status, 'pending_approval');
+    const item = first.approval;
+    assert.equal(item.sourcePostId, source.id);
+    assert.equal(item.revision, 1);
+    assert.equal(item.expiresAt, undefined);
+    const auditPost = runtime.store.db
+      .prepare('SELECT channel_id FROM v4_collab_posts WHERE id=?')
+      .get(item.postId!);
+    assert.equal(auditPost?.channel_id, source.channelId);
+    const retry = await registry.dispatch(projectRequest);
+    assert.equal(retry.status, 'pending_approval');
+    assert.equal(retry.approval.approvalId, item.approvalId);
+    await runtime.stop();
+    runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    await runtime.start();
+    registry = runtime.master.commands.registry;
+    registry.settleWorkerApprovals(
+      new Date(Date.now() + 86_400_000).toISOString(),
+    );
+    assert.equal(
+      registry.getApproval(session.id, item.approvalId)?.status,
+      'pending',
+    );
+    await registry.resolveApproval({
+      sessionId: session.id,
+      approvalId: item.approvalId,
+      expectedApprovalRevision: 1,
+      action: 'reject',
+      actor: person,
+    });
+    runtime.store.db
+      .prepare("UPDATE chief_threads SET status='running' WHERE id=?")
+      .run(request.threadId);
+    const delegated = await registry.dispatch({
+      ...request,
+      idempotencyKey: 'delegated-approval',
+    });
+    assert.equal(delegated.status, 'pending_approval');
+    const answer = {
+      sessionId: session.id,
+      approvalId: delegated.approval.approvalId,
+      expectedApprovalRevision: 1,
+      action: 'approve',
+    } as const;
+    await assert.rejects(
+      registry.resolveApproval(
+        {
+          ...answer,
+          actor: coordinator,
+          note: 'The change is scoped to a documentation block.',
+        },
+        request.threadId,
+      ),
+      /authorized coordinator/,
+    );
+    registry.setCoordinatorApprovals(true);
+    await assert.rejects(
+      registry.resolveApproval(
+        {...answer, actor: coordinator},
+        request.threadId,
+      ),
+      /with a reason/,
+    );
+    await assert.rejects(
+      registry.resolveApproval(
+        {...answer, actor: coordinator, note: 'Other worker'},
+        'unrelated-worker',
+      ),
+      /authorized coordinator/,
+    );
+    const allowed = await registry.resolveApproval(
+      {
+        ...answer,
+        actor: coordinator,
+        note: 'The change is scoped to a documentation block.',
+      },
+      request.threadId,
+    );
+    assert.equal(allowed.approval.answeredBy, 'coordinator');
+    assert.equal(allowed.approval.revision, 2);
+    assert.equal(
+      runtime.master.collab
+        .getCollabDoc(session.id)
+        .blocks.find(b => b.id === block.id)?.markdown,
+      'Approved documentation',
+    );
+    await assert.rejects(
+      registry.resolveApproval({...answer, action: 'reject', actor: person}),
+      /moved on/,
+    );
+    const run = runtime.orchestration.createRun({
+      sessionId: session.id,
+      objective: 'Worker approval timeout',
+    });
+    const task = runtime.orchestration.createTask({
+      runId: run.id,
+      title: 'Review spec wording',
+      spec: 'Request permission for a canonical doc edit.',
+    });
+    const {dispatch, dispatchCapability} = runtime.orchestration.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'pi',
+      assigneeHandle: 'bot:qa-worker-bot',
+      immediateStart: true,
+      enqueueOutbox: false,
+    });
+    runtime.store.db
+      .prepare('UPDATE chief_threads SET dispatch_id=? WHERE id=?')
+      .run(dispatch.id, request.threadId);
+    const route = `/api/v4/orchestration/runs/${run.id}/worker-approvals`;
+    const payload = {
+      dispatchId: dispatch.id,
+      requestId: 'worker-approval-deadline',
+      commandId: request.commandId,
+      args: {...request.args, markdown: 'Must remain unapplied'},
+    };
+    const invalid = await apiJson(
+      runtime.httpServer.apiBaseUrl,
+      runtime.httpServer.sessionToken,
+      'POST',
+      route,
+      {...payload, dispatchCapability: 'wrong-capability'},
+    );
+    assert.equal(invalid.status, 403);
+
+    const cli = fileURLToPath(
+      new URL('../../src/cli/harnessless.ts', import.meta.url),
+    );
+    const {stdout} = await promisify(execFile)(
+      process.execPath,
+      [
+        '--experimental-strip-types',
+        cli,
+        'approval',
+        'request',
+        '--run',
+        run.id,
+        '--dispatch-id',
+        dispatch.id,
+        '--dispatch-capability',
+        dispatchCapability,
+        '--request-id',
+        payload.requestId,
+        '--command',
+        payload.commandId,
+        '--args',
+        JSON.stringify(payload.args),
+        '--wait',
+        '--timeout-ms',
+        '1000',
+        '--json',
+      ],
+      {
+        env: {
+          ...process.env,
+          HARNESSLESS_API_URL: runtime.httpServer.apiBaseUrl,
+          HARNESSLESS_API_TOKEN: runtime.httpServer.sessionToken,
+        },
+        timeout: 10_000,
+        windowsHide: true,
+      },
+    );
+    const timed = (JSON.parse(stdout) as {approval: PendingApprovalRecord})
+      .approval;
+    assert.equal(timed.status, 'expired');
+    assert.equal(timed.answeredBy, 'auto');
+    assert.equal(timed.revision, 2);
+    assert.equal(
+      registry.getApproval(session.id, timed.approvalId)?.status,
+      'expired',
+    );
+    await assert.rejects(
+      registry.resolveApproval({
+        ...answer,
+        approvalId: timed.approvalId,
+        actor: person,
+      }),
+      /moved on/,
+    );
+    assert.equal(
+      runtime.master.collab
+        .getCollabDoc(session.id)
+        .blocks.find(b => b.id === block.id)?.markdown,
+      'Approved documentation',
+    );
+  } finally {
+    await runtime.stop();
+    rmSync(dataDir, {recursive: true, force: true});
+  }
+});
 
 describe('ChangePacket State Machine & Unified Typed Command Registry', () => {
   it('classifies 10 greenfield & brownfield intents into T0..T3 and enforces legal stage transitions', () => {
@@ -398,12 +646,22 @@ describe('ChangePacket State Machine & Unified Typed Command Registry', () => {
       });
       assert.equal(freezePending2.status, 'pending_approval');
       if (freezePending2.status === 'pending_approval') {
-        const resolved = await registry.resolveApproval({
+        const firstAnswer = registry.resolveApproval({
           sessionId: session.id,
           approvalId: freezePending2.approval.approvalId,
           action: 'approve',
           actor: {id: 'human', kind: 'human'},
         });
+        await assert.rejects(
+          registry.resolveApproval({
+            sessionId: session.id,
+            approvalId: freezePending2.approval.approvalId,
+            action: 'reject',
+            actor: {id: 'other-window', kind: 'human'},
+          }),
+          /already/,
+        );
+        const resolved = await firstAnswer;
         assert.equal(resolved.approval.status, 'approved');
         assert.equal(
           runtime.master.commands.getPacket(session.id, 'pkt-test-1')?.stage,

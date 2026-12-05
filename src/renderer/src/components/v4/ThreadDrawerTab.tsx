@@ -33,6 +33,7 @@ import {
 import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
 import {useRef} from 'react';
 import {ThreadComposer} from './ThreadComposer.tsx';
+import {NativeClaudeTerminal} from './NativeClaudeTerminal.tsx';
 import {
   useComposerRun,
   hasCliEffort,
@@ -76,6 +77,11 @@ import {
   type StreamToolCallItem,
 } from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {
+  NativeProviderPromptCard,
+  NativeProviderPromptReceipt,
+} from './approval/NativeProviderPromptCard.tsx';
+import type {NativeProviderPrompt} from '../../../../shared/native-provider-prompt.ts';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
 import {
   localizeAgentName,
@@ -345,8 +351,14 @@ function ThreadConversation({
   const sendSteer = async (
     action: 'continue' | 'pause' | 'retry',
     customInstruction?: string,
+    options = nextRun,
   ): Promise<void> => {
-    if (!focusedLiveThread || !onSteerLiveThread || steering) return;
+    if (
+      !focusedLiveThread ||
+      !onSteerLiveThread ||
+      (steering && action !== 'pause')
+    )
+      return;
     setSteering(true);
     setSteerError('');
     try {
@@ -354,7 +366,7 @@ function ThreadConversation({
         focusedLiveThread.threadId,
         action,
         customInstruction?.trim() || undefined,
-        action === 'pause' ? undefined : nextRun,
+        action === 'pause' ? undefined : options,
       );
       if (customInstruction)
         draftBuffer.update(draft =>
@@ -513,6 +525,8 @@ function ThreadConversation({
       {run: StreamToolCallItem[]; index: number}
     >();
     type StreamEntry =
+      | {id: string; kind: 'native-image'; url: string; alt?: string}
+      | {id: string; kind: 'native-prompt'; prompt: NativeProviderPrompt}
       | {id: string; kind: 'summary'; text: string}
       | {id: string; kind: 'user' | 'assistant'; text: string}
       | {id: string; kind: 'files'; attachments: PostAttachment[]}
@@ -525,6 +539,7 @@ function ThreadConversation({
           owner: string;
         };
     const conversationMessages: StreamEntry[] = [];
+    let pendingNativePrompt: NativeProviderPrompt | undefined;
     const planPositions = new Map<string, number>();
     const finished = new Set<string>();
     const addTool = (item: StreamToolCallItem) => {
@@ -641,6 +656,35 @@ function ThreadConversation({
             items,
             owner,
           );
+        continue;
+      }
+      if (ev.kind === 'native-prompt') {
+        const prompt = ev.data.prompt as NativeProviderPrompt | undefined;
+        if (prompt?.id) {
+          if (prompt.status === 'pending') pendingNativePrompt ??= prompt;
+          else
+            conversationMessages.push({
+              id: String(ev.id),
+              kind: 'native-prompt',
+              prompt,
+            });
+        }
+        continue;
+      }
+      if (ev.kind === 'native-image') {
+        const image = ev.data.image as
+          {url?: unknown; alt?: unknown} | undefined;
+        if (
+          typeof image?.url === 'string' &&
+          /^data:image\/(?:png|jpeg|gif|webp);base64,/.test(image.url)
+        ) {
+          conversationMessages.push({
+            id: String(ev.id),
+            kind: 'native-image',
+            url: image.url,
+            alt: typeof image.alt === 'string' ? image.alt : undefined,
+          });
+        }
         continue;
       }
       const richText =
@@ -992,7 +1036,21 @@ function ThreadConversation({
               >
                 {visibleEntries.map(msg => (
                   <Fragment key={msg.id}>
-                    {msg.kind === 'files' ? (
+                    {msg.kind === 'native-image' ? (
+                      <img
+                        className="mp-chat-image native-provider-image"
+                        src={msg.url}
+                        alt={
+                          msg.alt ??
+                          t(language, '原生输出图片', 'Native output image')
+                        }
+                      />
+                    ) : msg.kind === 'native-prompt' ? (
+                      <NativeProviderPromptReceipt
+                        prompt={msg.prompt}
+                        language={language}
+                      />
+                    ) : msg.kind === 'files' ? (
                       <ConversationFileReceipts
                         attachments={msg.attachments}
                         {...tails.get(msg.id)}
@@ -1100,6 +1158,20 @@ function ThreadConversation({
             {steerError}
           </div>
         )}
+        {th.terminalId && (
+          <NativeClaudeTerminal
+            key={th.terminalId}
+            terminalId={th.terminalId}
+            language={language}
+          />
+        )}
+        {pendingNativePrompt && (
+          <NativeProviderPromptCard
+            key={pendingNativePrompt.id}
+            prompt={pendingNativePrompt}
+            language={language}
+          />
+        )}
         {onSteerLiveThread ? (
           <ThreadComposer
             key={th.threadId}
@@ -1115,7 +1187,9 @@ function ThreadConversation({
               .at(-1)}
             value={text}
             setValue={setText}
-            disabled={steering || busy}
+            disabled={
+              (steering && !th.terminalId && !pendingNativePrompt) || busy
+            }
             language={language}
             modelLabel={
               th.modelLabel ||
@@ -1133,6 +1207,27 @@ function ThreadConversation({
             }
           />
         ) : null}
+        {onSteerLiveThread &&
+          !th.terminalId &&
+          th.source === 'chief' &&
+          th.threadKind !== 'engineering' && (
+            <button
+              type="button"
+              className="eno-quiet-link"
+              disabled={steering || isRunning}
+              onClick={() =>
+                void sendSteer('continue', text, {
+                  mode: 'live',
+                  cliId: 'claude',
+                  model:
+                    nextRun?.cliId === 'claude' ? nextRun.model : undefined,
+                  claudeTerminal: true,
+                })
+              }
+            >
+              {t(language, '打开 Claude 终端', 'Open Claude terminal')}
+            </button>
+          )}
       </div>
     );
   }

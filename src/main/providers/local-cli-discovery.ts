@@ -1,5 +1,16 @@
+import {
+  isRetiredPiModel,
+  isModelDeprecatedError,
+} from '../../shared/retired-cli-models.ts';
 import {ProviderCommentary} from './provider-commentary.ts';
 import {FileToolReceipts} from './file-tool-receipts.ts';
+import {ClaudeNativePrompts} from './claude-native-prompts.ts';
+import {runClaudeTerminal} from './claude-terminal.ts';
+import {
+  nativeProviderImages,
+  type NativeProviderImage,
+} from './native-provider-images.ts';
+import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
 /**
  * Magpie-Inspired Zero-Config Local CLI & Model Discovery + Direct Native Invocation.
  *
@@ -125,6 +136,10 @@ export function setRuntimeCliBridgeEnv(
 }
 
 export interface LocalCliInvokeRequest {
+  readonly claudeTerminal?: {threadId: string; workerDispatchId?: string};
+  readonly onNativeTerminal?: (terminalId: string) => void;
+  readonly onNativeImage?: (image: NativeProviderImage) => void;
+  readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onWebFetch?: (
     call: import('./web-fetch-receipts.ts').WebFetchCall,
   ) => void;
@@ -165,6 +180,8 @@ export interface PiTokenUsage {
 }
 
 export interface LocalCliInvokeResult {
+  readonly terminalExit?: true;
+  readonly hasNativeImage?: boolean;
   readonly attestedModel?: string;
   readonly usage?: PiTokenUsage | null;
   readonly ok: boolean;
@@ -1276,6 +1293,7 @@ function pickRecommendedFromClis(clis: readonly DiscoveredLocalCli[]): {
   return {cliId: null, model: null};
 }
 
+const retiredPiModels = new Set<string>();
 let cachedSnapshot: LocalCliRegistrySnapshot | null = null;
 let cachedAtMs = 0;
 let cachedHasAsyncProbes = false;
@@ -1329,16 +1347,17 @@ function buildSnapshotFromProbes(
             piMeta.defaultRef,
           )
         : [];
-      models = mergeAndSortPiModels(cliModels, piMeta);
+      models = mergeAndSortPiModels(cliModels, piMeta).map(model =>
+        isRetiredPiModel(model.id) || retiredPiModels.has(model.id)
+          ? {...model, reachable: false}
+          : model,
+      );
       const liveModels = models.filter(
         m => m.reachable !== false && m.authReady !== false,
       );
       authReady = liveModels.length > 0 || piMeta.authProviders.size > 0;
       defaultModel =
-        liveModels.find(m => m.isUserDefault)?.id ??
-        liveModels[0]?.id ??
-        piMeta.defaultRef ??
-        '';
+        liveModels.find(m => m.isUserDefault)?.id ?? liveModels[0]?.id ?? '';
       fastModel =
         liveModels.find(m => m.isUserDefault)?.id ??
         liveModels.find(m => /flash|mini|fast|haiku/i.test(m.id))?.id ??
@@ -2040,13 +2059,33 @@ async function invokeLocalCliUnchecked(
       exitCode: null,
       timedOut: false,
     };
-  if (req.cliId === 'codex' && req.strictToolFree) {
+  if (
+    req.cliId === 'codex' &&
+    (req.strictToolFree || (req.enableTools && req.onNativePrompt))
+  ) {
+    const request =
+      !req.strictToolFree && runtimeCliBridgeEnv
+        ? {...req, extraEnv: {...runtimeCliBridgeEnv, ...req.extraEnv}}
+        : req;
     return invokeCodexDecision(
       cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath,
       cli.directNodeEntry ? [cli.directNodeEntry] : [],
-      req,
+      request,
       model,
     );
+  }
+  if (req.claudeTerminal) {
+    if (req.cliId !== 'claude' || req.strictToolFree)
+      throw new Error(
+        'Claude terminal requires a tool-enabled native Claude session.',
+      );
+    const launch = buildInteractivePtySpec('claude', {model});
+    const bridge = runtimeCliBridgeEnv ?? {};
+    return runClaudeTerminal(launch, req, model, {
+      ...process.env,
+      ...bridge,
+      ...req.extraEnv,
+    });
   }
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${req.userPrompt.trim()}`
@@ -2062,12 +2101,20 @@ async function invokeLocalCliUnchecked(
   const streamClaudePlan =
     req.cliId === 'claude' &&
     Boolean(
-      req.onPlan || req.onShellCalls || req.onWebFetch || req.enableTools,
+      req.onPlan ||
+      req.onShellCalls ||
+      req.onWebFetch ||
+      req.enableTools ||
+      req.onNativePrompt ||
+      req.onNativeImage,
     ) &&
     !req.strictToolFree;
+  const claudeHost = streamClaudePlan && req.enableTools && req.onNativePrompt;
   const streamCodexPlan =
     req.cliId === 'codex' &&
-    Boolean(req.onPlan || req.onShellCalls || req.enableTools);
+    Boolean(
+      req.onPlan || req.onShellCalls || req.enableTools || req.onNativeImage,
+    );
 
   const normalizedLaunch = resolveNormalizedModelLaunch(
     req.cliId,
@@ -2258,6 +2305,17 @@ async function invokeLocalCliUnchecked(
         '--print',
       );
       stdinText = combinedPrompt;
+    } else if (claudeHost) {
+      args.push(
+        '--print',
+        '--input-format',
+        'stream-json',
+        '--permission-prompt-tool',
+        'stdio',
+      );
+      if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
+      if (req.toolsOverride !== undefined)
+        args.push('--tools', req.toolsOverride);
     } else args.push('-p', combinedPrompt);
   } else {
     args = [combinedPrompt];
@@ -2287,6 +2345,8 @@ async function invokeLocalCliUnchecked(
     let stderr = '';
     let settled = false;
     let claudeResult = '';
+    let claudeResultFailed = false;
+    let hasNativeImage = false;
     let partial = '';
     let observedProviderSessionId: string | undefined = req.resumeSessionId;
     const shellCalls = new ShellToolCalls(req.onShellCalls);
@@ -2295,6 +2355,26 @@ async function invokeLocalCliUnchecked(
     const claudeToolOrder = new Set<string>();
     const commentary = new ProviderCommentary(req.onCommentary);
     const claudePlan = new ClaudePlanStream();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let activeSince = Date.now();
+    let remainingMs = timeoutMs;
+    const nativePrompts = claudeHost
+      ? new ClaudeNativePrompts(
+          line => {
+            if (settled || child.stdin.destroyed || child.stdin.writableEnded)
+              return false;
+            child.stdin.write(line);
+            return true;
+          },
+          claudeHost,
+          waiting => {
+            if (waiting) {
+              clearTimeout(timer);
+              remainingMs -= Date.now() - activeSince;
+            } else if (!settled) armTimer();
+          },
+        )
+      : undefined;
     const observeLine = (line: string) => {
       let event;
       try {
@@ -2310,6 +2390,20 @@ async function invokeLocalCliUnchecked(
         typeof event.thread_id === 'string'
       ) {
         observedProviderSessionId = event.thread_id;
+      } else if (streamClaudePlan && typeof event.session_id === 'string') {
+        observedProviderSessionId = event.session_id;
+      }
+      nativePrompts?.observe(event, observedProviderSessionId);
+      if (req.onNativeImage) {
+        for (const image of nativeProviderImages(
+          req.cliId,
+          event,
+          cwd,
+          observedProviderSessionId,
+        )) {
+          hasNativeImage = true;
+          req.onNativeImage(image);
+        }
       }
       commentary.observe(event);
       shellCalls.observe(event);
@@ -2327,8 +2421,13 @@ async function invokeLocalCliUnchecked(
         }
       }
       if (streamClaudePlan && event?.type === 'result') {
+        claudeResultFailed = event.is_error === true;
         if (!event.is_error && typeof event.result === 'string')
           claudeResult = event.result;
+        if (nativePrompts) {
+          nativePrompts.close();
+          child.stdin.end();
+        }
         return;
       }
       if (streamClaudePlan && req.onPlan) {
@@ -2357,6 +2456,7 @@ async function invokeLocalCliUnchecked(
       clearTimeout(timer);
 
       if (partial) observeLine(partial);
+      nativePrompts?.close();
       shellCalls.settleOrphanedCalls(
         timedOut
           ? 'CLI command timed out before tool result arrived'
@@ -2393,7 +2493,13 @@ async function invokeLocalCliUnchecked(
           }
         }
         finalText = cleaned;
-        if (parsed.failure) stderr = parsed.failure;
+        if (parsed.failure) {
+          stderr = parsed.failure;
+          if (isModelDeprecatedError(stderr)) {
+            retiredPiModels.add(model);
+            cachedSnapshot = null;
+          }
+        }
         usage = parsed.usage;
         thinking = parsed.thinking || undefined;
         toolTraces =
@@ -2590,6 +2696,7 @@ async function invokeLocalCliUnchecked(
       }
       captureOutput?.(stdout);
       resolvePromise({
+        ...(hasNativeImage ? {hasNativeImage} : {}),
         ...(observedModel ? {attestedModel: observedModel} : {}),
         ...(observedProviderSessionId
           ? {providerSessionId: observedProviderSessionId}
@@ -2603,7 +2710,9 @@ async function invokeLocalCliUnchecked(
         ok:
           code === 0 &&
           !timedOut &&
+          !claudeResultFailed &&
           (Boolean(finalText) ||
+            hasNativeImage ||
             Boolean(
               toolTraces?.some(
                 trace => trace.publication || trace.artifactOpen,
@@ -2622,14 +2731,21 @@ async function invokeLocalCliUnchecked(
       });
     };
 
-    const timer = setTimeout(() => {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // Ignore.
-      }
-      finish(null, true);
-    }, timeoutMs);
+    function armTimer(): void {
+      activeSince = Date.now();
+      timer = setTimeout(
+        () => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Ignore.
+          }
+          finish(null, true);
+        },
+        Math.max(0, remainingMs),
+      );
+    }
+    armTimer();
 
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -2655,10 +2771,18 @@ async function invokeLocalCliUnchecked(
       finish(code, false);
     });
 
-    if (stdinText !== null) {
-      child.stdin.write(stdinText);
+    if (nativePrompts) {
+      child.stdin.write(
+        JSON.stringify({
+          type: 'user',
+          session_id: req.resumeSessionId ?? '',
+          parent_tool_use_id: null,
+          message: {role: 'user', content: combinedPrompt},
+        }) + '\n',
+      );
+    } else {
+      child.stdin.end(stdinText ?? undefined);
     }
-    child.stdin.end();
   }).finally(() => {
     if (tempDir) {
       try {

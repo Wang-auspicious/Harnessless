@@ -1,4 +1,5 @@
 import {readChiefWorkerReport} from './chief-worker-reports.ts';
+import {terminalApprovalFor} from '../providers/claude-terminal.ts';
 import {
   checkpointMemorySource,
   recordCheckpointMemory,
@@ -54,6 +55,10 @@ const description: Record<ChiefToolName, string> = {
   whiteboard_sync_entity: '将工程实体投影到当前工程的白板。',
   verify_run_gates: '在隔离工作树运行已登记的验收命令。',
   memory_record: '持久保存有来源的工程事实或决策。',
+  worker_approval_review:
+    '读取工作线程的审批、待执行的准确参数和当前可用授权。',
+  worker_approval_answer:
+    '答复当前项目工作线程的审批请求。必须有理由。本人审批、权限开关与请求版本由运行时校验。',
   human_escalate: '为不可逆的工程选择创建正式决策和收件箱项。',
 };
 
@@ -154,6 +159,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       'workspace_probe_repo',
       'thread_list_status',
       'thread_read_report',
+      'worker_approval_review',
     ]);
     if (ctx.readOnly && !readonlyTools.has(tool))
       throw new ForgeError('POLICY_DENIED', '该来源只允许读取工程状态', 403);
@@ -529,6 +535,90 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             },
           };
         return memory;
+      },
+      worker_approval_review: a => {
+        const worker = thread(a.threadId);
+        const registry = master.commands.registry;
+        const native = terminalApprovalFor(worker.id, a.approvalId);
+        if (native) {
+          const dispatch = master.orchestration.getDispatch(native.dispatchId);
+          const active =
+            worker.status === 'running' &&
+            dispatch?.status === 'dispatched' &&
+            !dispatch.capabilityRevokedAt &&
+            master.orchestration.getLatestDispatchForTask(dispatch.taskId)
+              ?.id === dispatch.id;
+          return {
+            approval: {
+              ...native.current(),
+              approvalId: a.approvalId,
+              revision: 1,
+            },
+            mayAllow: active && registry.coordinatorApprovalsEnabled(),
+          };
+        }
+        registry.settleWorkerApprovals();
+        const approval = registry.getApproval(worker.sessionId, a.approvalId);
+        if (!approval || approval.threadId !== worker.id)
+          throw new ForgeError('NOT_FOUND', '此工作线程没有该审批请求', 404);
+        return {
+          approval,
+          mayAllow:
+            approval.status === 'pending' &&
+            approval.coordinatorMayAllow &&
+            registry.coordinatorApprovalsEnabled(),
+        };
+      },
+      worker_approval_answer: a => {
+        const worker = thread(a.threadId);
+        check(worker.status === 'running', '工作线程已结束');
+        check(
+          !ctx.botId || ctx.botId === 'chief-supervisor',
+          '仅协调器可以答复工作线程的审批请求',
+        );
+        const native = terminalApprovalFor(worker.id, a.approvalId);
+        if (native) {
+          const dispatch = master.orchestration.getDispatch(native.dispatchId);
+          check(
+            dispatch?.status === 'dispatched' &&
+              !dispatch.capabilityRevokedAt &&
+              master.orchestration.getLatestDispatchForTask(dispatch.taskId)
+                ?.id === dispatch.id,
+            '该审批的工作线程派发已结束',
+          );
+          check(
+            a.revision === 1 && Boolean(a.reason?.trim()),
+            '代答必须提供当前版本和具体原因',
+          );
+          check(
+            a.decision !== 'approve' ||
+              master.commands.registry.coordinatorApprovalsEnabled(),
+            '协调器暂无代批权限',
+          );
+          native.answer(
+            a.decision === 'approve' ? 'allow' : 'deny',
+            'coordinator',
+            a.reason ?? '',
+          );
+          return {
+            approval: {
+              ...native.current(),
+              approvalId: a.approvalId,
+              revision: 2,
+            },
+          };
+        }
+        return master.commands.registry.resolveApproval(
+          {
+            sessionId: worker.sessionId,
+            approvalId: a.approvalId,
+            expectedApprovalRevision: a.revision,
+            action: a.decision,
+            note: a.reason,
+            actor: {id: 'chief-supervisor', kind: 'agent', role: 'master'},
+          },
+          worker.id,
+        );
       },
       human_escalate: a => {
         const t = thread(a.threadId);

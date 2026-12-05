@@ -22,7 +22,12 @@ import {
 } from '../orchestration/index.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {getEventLoopWatchdogSnapshot} from './event-loop-watchdog.ts';
-import {asRecord, optString, reqString} from '../../shared/validation.ts';
+import {
+  asRecord,
+  optString,
+  reqEnum,
+  reqString,
+} from '../../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
 
 const reqLeadByMaster = new WeakMap<MasterAgentEngine, ReqLeadOrchestrator>();
@@ -284,6 +289,137 @@ export async function handleOrchestrationRoute(
       delivery,
       messages: delivery?.messages ?? [],
     });
+    return true;
+  }
+
+  const approvalMatch =
+    /^\/api\/v4\/orchestration\/runs\/([^/]+)\/worker-approvals(?:\/([^/]+))?$/.exec(
+      path,
+    );
+  if (approvalMatch && req.method === 'POST') {
+    const runId = decodeURIComponent(approvalMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const dispatch = orch.getActiveWorkerDispatch(
+      runId,
+      reqString(body, 'dispatchId', 120),
+      reqString(body, 'dispatchCapability', 160),
+    );
+    if (!dispatch)
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'An active dispatch capability is required.',
+        403,
+      );
+    const worker = orch.db
+      .prepare(
+        `SELECT id, session_id, bot_id, source_post_id, source_session_id
+      FROM chief_threads WHERE dispatch_id=? AND status='running'`,
+      )
+      .get(dispatch.id);
+    if (!worker)
+      throw new ForgeError(
+        'CONFLICT',
+        'The dispatch is not attached to a running work thread.',
+        409,
+      );
+    const sessionId = String(worker.session_id);
+    const threadId = String(worker.id);
+    const registry = master.commands.registry;
+    if (approvalMatch[2]) {
+      const approval = registry
+        .listApprovals(sessionId)
+        .find(
+          item =>
+            item.approvalId === decodeURIComponent(approvalMatch[2]!) &&
+            item.threadId === threadId,
+        );
+      if (!approval)
+        throw new ForgeError(
+          'NOT_FOUND',
+          'Approval not found for this worker.',
+          404,
+        );
+      helpers.sendJson(res, 200, {approval});
+      return true;
+    }
+
+    const commandId = reqEnum(body, 'commandId', [
+      'doc.block.edit',
+      'packet.spec.freeze',
+    ] as const);
+    const requestId = reqString(body, 'requestId', 120);
+    const timeout = body.timeoutMs;
+    if (
+      timeout !== undefined &&
+      (typeof timeout !== 'number' ||
+        !Number.isInteger(timeout) ||
+        timeout < 1000 ||
+        timeout > 600_000)
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Worker approval timeout must be between 1000 and 600000 ms.',
+        400,
+      );
+    const idempotencyKey = `worker:${dispatch.id}:${requestId}`;
+    const result = await registry.dispatch(
+      {
+        sessionId,
+        commandId,
+        threadId,
+        idempotencyKey,
+        args: asRecord(body.args, 'args'),
+        sourcePostId:
+          worker.source_session_id === sessionId && worker.source_post_id
+            ? String(worker.source_post_id)
+            : undefined,
+        actor: {
+          id: String(worker.bot_id),
+          kind: 'agent',
+          role: commandId === 'packet.spec.freeze' ? 'architect' : undefined,
+        },
+      },
+      {
+        workerDeadline:
+          timeout === undefined ? undefined : new Date(Date.now() + timeout),
+        workerDispatchId: dispatch.id,
+      },
+    );
+
+    if (result.status !== 'pending_approval') {
+      helpers.sendJson(res, result.status === 'rejected' ? 409 : 200, result);
+      return true;
+    }
+    const approval = result.approval;
+    const subject = 'Worker permission request ' + approval.approvalId;
+    const seen = orch.db
+      .prepare(
+        "SELECT 1 FROM orch_messages WHERE run_id=? AND subject=? AND type='escalation'",
+      )
+      .get(runId, subject);
+    if (!seen && approval.status === 'pending') {
+      orch.sendMessage({
+        runId,
+        fromHandle: dispatch.assigneeHandle,
+        type: 'escalation',
+        priority: 'high',
+        subject,
+        threadId,
+        body: JSON.stringify({
+          approvalId: approval.approvalId,
+          revision: approval.revision,
+          threadId,
+          commandId,
+          expiresAt: approval.expiresAt || null,
+          mayAllow:
+            approval.coordinatorMayAllow &&
+            registry.coordinatorApprovalsEnabled(),
+        }),
+        payload: {dispatchId: dispatch.id, approvalId: approval.approvalId},
+      });
+      master.collab.onChiefBatchReady?.(runId);
+    }
+    helpers.sendJson(res, 202, {approval});
     return true;
   }
 

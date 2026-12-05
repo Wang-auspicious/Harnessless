@@ -27,6 +27,23 @@ const bridge: ForgePreloadBridge = {
   storageNamespace: config?.storageNamespace,
   hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
   platform: config?.platform,
+  answerNativeProviderPrompt: (id, answer) =>
+    ipcRenderer.invoke('harnessless:answer-native-provider-prompt', id, answer),
+  readClaudeTerminal: (id, offset) =>
+    ipcRenderer.invoke('harnessless:read-claude-terminal', id, offset),
+  resizeClaudeTerminal: (id, cols, rows) =>
+    ipcRenderer.invoke('harnessless:resize-claude-terminal', id, cols, rows),
+  writeClaudeTerminal: (id, text, fromKeyboard) =>
+    ipcRenderer.invoke(
+      'harnessless:write-claude-terminal',
+      id,
+      text,
+      fromKeyboard,
+    ),
+  resolveCommandApproval: input =>
+    ipcRenderer.invoke('harnessless:resolve-command-approval', input),
+  coordinatorApprovalSetting: enabled =>
+    ipcRenderer.invoke('harnessless:coordinator-approval-setting', enabled),
   copyMessage: (text, html) =>
     ipcRenderer.invoke('harnessless:copy-message', text, html),
   pickDirectory: () => ipcRenderer.invoke('harnessless:pick-directory'),

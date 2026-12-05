@@ -1,3 +1,4 @@
+import type {BotGroupTurn} from '../../../../../shared/bot-group.ts';
 import {v4Fetch} from '../../../api/v4-client.ts';
 import type {
   BotGroup,
@@ -705,6 +706,13 @@ export async function processUploadedAvatarImage(blob: Blob): Promise<{
   }
 }
 
+export function openBotHomeRoom(botId: string) {
+  return v4Fetch<{room: BotGroup}>(
+    `/api/v4/bots/${encodeURIComponent(botId)}/home`,
+    {method: 'POST'},
+  );
+}
+
 export async function getBotSidebarSummary(): Promise<BotSidebarSummaryPayload> {
   return v4Fetch<BotSidebarSummaryPayload>('/api/v4/bots/sidebar-summary');
 }
@@ -771,6 +779,7 @@ export async function listBotGroupMessages(
 export async function sendBotGroupMessage(
   groupId: string,
   payload: {
+    readonly composerRun?: BotGroupTurn['composerRun'];
     readonly text: string;
     readonly threadId?: string;
     readonly authorName?: string;

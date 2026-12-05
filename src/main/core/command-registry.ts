@@ -4,6 +4,7 @@ import type {
   AgentToolBundle,
   AgentToolSpec,
   ApprovalStatus,
+  ApprovalReplyInput,
   CommandActor,
   CommandActorKind,
   CommandArgSchema,
@@ -88,6 +89,7 @@ export interface RegisteredCommand {
     args: Readonly<Record<string, unknown>>,
     ctx: CommandExecutionContext,
   ) => void;
+  readonly coordinatorMayAllow?: true;
   readonly formatApprovalSummary?: (
     args: Readonly<Record<string, unknown>>,
   ) => string;
@@ -103,6 +105,7 @@ export interface CommandRegistryOptions {
     approval: PendingApprovalRecord,
   ) => string | undefined | Promise<string | undefined>;
   readonly onCommandExecuted?: (audit: CommandAuditRecord) => void;
+  readonly onApprovalChanged?: (sessionId: string, commandId: string) => void;
 }
 
 function toJsonSchemaProps(schema: CommandArgSchema): {
@@ -225,16 +228,20 @@ function commandErrorCodeFromError(err: unknown): {
  */
 export class CommandRegistry {
   private readonly db: DatabaseSync;
+  private readonly resolvingApprovals = new Set<string>();
   private readonly commands = new Map<string, RegisteredCommand>();
   private readonly onPendingApprovalCreated?: (
     approval: PendingApprovalRecord,
   ) => string | undefined | Promise<string | undefined>;
   private readonly onCommandExecuted?: (audit: CommandAuditRecord) => void;
 
+  private readonly onApprovalChanged?: CommandRegistryOptions['onApprovalChanged'];
+
   constructor(options: CommandRegistryOptions) {
     this.db = options.db;
     this.onPendingApprovalCreated = options.onPendingApprovalCreated;
     this.onCommandExecuted = options.onCommandExecuted;
+    this.onApprovalChanged = options.onApprovalChanged;
   }
 
   register(command: RegisteredCommand): void {
@@ -594,6 +601,26 @@ export class CommandRegistry {
   private mapApprovalRow(row: SqlRow): PendingApprovalRecord {
     return {
       approvalId: str(row, 'approval_id'),
+      revision: row.status === 'pending' ? 1 : 2,
+      answeredBy:
+        row.response_kind === 'person' ||
+        row.response_kind === 'coordinator' ||
+        row.response_kind === 'auto' ||
+        row.response_kind === 'worker-ended'
+          ? row.response_kind
+          : undefined,
+      sourcePostId: optRowStr(row, 'source_post_id'),
+      expiresAt:
+        row.status === 'pending' ? optRowStr(row, 'expires_at') : undefined,
+      coordinatorMayAllow: Boolean(
+        row.worker_scope === 1 &&
+        this.commands.get(str(row, 'command_id'))?.coordinatorMayAllow &&
+        this.approvalWorker(
+          str(row, 'session_id'),
+          optRowStr(row, 'thread_id'),
+          str(row, 'actor_id'),
+        ),
+      ),
       sessionId: str(row, 'session_id'),
       commandId: str(row, 'command_id'),
       actorId: str(row, 'actor_id'),
@@ -668,7 +695,40 @@ export class CommandRegistry {
     return false;
   }
 
-  async dispatch(req: CommandDispatchRequest): Promise<CommandDispatchResult> {
+  async dispatch(
+    req: CommandDispatchRequest,
+    options?: {
+      readonly workerDeadline?: Date;
+      readonly workerDispatchId?: string;
+      readonly requireApproval?: boolean;
+      readonly untrustedTransport?: boolean;
+    },
+  ): Promise<CommandDispatchResult> {
+    if (
+      req.idempotencyKey?.startsWith('approval:') &&
+      !(
+        req.confirmed &&
+        this.resolvingApprovals.has(
+          req.idempotencyKey.slice('approval:'.length),
+        )
+      )
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'This idempotency key is reserved for approval receipts.',
+        400,
+      );
+    if (
+      req.sourcePostId &&
+      !this.db
+        .prepare('SELECT 1 FROM v4_collab_posts WHERE session_id=? AND id=?')
+        .get(req.sessionId, req.sourcePostId)
+    )
+      throw new ForgeError(
+        'NOT_FOUND',
+        'Approval source post is not in this session.',
+        404,
+      );
     const executionId = `exec-${randomUUID().slice(0, 12)}`;
     const inputHash = sha256Canonical({
       commandId: req.commandId,
@@ -768,6 +828,34 @@ export class CommandRegistry {
       }
     }
 
+    if (req.idempotencyKey) {
+      const requested = this.db
+        .prepare(
+          'SELECT * FROM v4_command_approvals WHERE session_id=? AND request_key=?',
+        )
+        .get(req.sessionId, req.idempotencyKey) as SqlRow | undefined;
+      if (requested) {
+        const approval = this.mapApprovalRow(requested);
+        if (
+          approval.commandId !== req.commandId ||
+          approval.actorId !== req.actor.id ||
+          approval.threadId !== req.threadId ||
+          approval.sourcePostId !== req.sourcePostId ||
+          sha256Canonical(approval.args) !== sha256Canonical(req.args)
+        )
+          throw new ForgeError(
+            'IDEMPOTENCY_CONFLICT',
+            'This request key belongs to another approval.',
+            409,
+          );
+        return {
+          status: 'pending_approval',
+          executionId: approval.approvalId,
+          commandId: req.commandId,
+          approval,
+        };
+      }
+    }
     const currentRevision = cmd.readRevision
       ? cmd.readRevision(req.sessionId, req.args)
       : 0;
@@ -814,7 +902,16 @@ export class CommandRegistry {
       }
     }
 
-    if (this.needsInlineApproval(cmd, req.actor, Boolean(req.confirmed))) {
+    const gatedWrite =
+      entry.riskTier === 'R2_MILESTONE_CONFIRM' ||
+      entry.riskTier === 'R3_EXTERNAL_OR_DESTRUCTIVE';
+    if (
+      (options?.requireApproval && gatedWrite) ||
+      this.needsInlineApproval(cmd, req.actor, Boolean(req.confirmed))
+    ) {
+      const worker =
+        (!options?.untrustedTransport || Boolean(options.workerDispatchId)) &&
+        this.approvalWorker(req.sessionId, req.threadId, req.actor.id);
       const approvalId = `appr-${randomUUID().slice(0, 10)}`;
       const payloadHash = sha256Canonical({
         commandId: entry.id,
@@ -827,6 +924,10 @@ export class CommandRegistry {
       const createdAt = nowIso();
       let approval: PendingApprovalRecord = {
         approvalId,
+        revision: 1,
+        sourcePostId: req.sourcePostId,
+        coordinatorMayAllow: Boolean(worker && cmd.coordinatorMayAllow),
+        expiresAt: worker ? options?.workerDeadline?.toISOString() : undefined,
         sessionId: req.sessionId,
         commandId: entry.id,
         actorId: req.actor.id,
@@ -846,8 +947,8 @@ export class CommandRegistry {
           `INSERT INTO v4_command_approvals
            (approval_id, session_id, command_id, actor_id, thread_id, post_id,
             target_lock_key, expected_revision, payload_hash, input_json, summary,
-            risk_tier, status, created_at)
-           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+            risk_tier, status, created_at, source_post_id, request_key, expires_at, worker_scope, worker_dispatch_id)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           approval.approvalId,
@@ -862,6 +963,11 @@ export class CommandRegistry {
           approval.summary,
           approval.riskTier,
           approval.createdAt,
+          approval.sourcePostId ?? null,
+          req.idempotencyKey ?? null,
+          approval.expiresAt ?? null,
+          worker ? 1 : 0,
+          options?.workerDispatchId ?? null,
         );
 
       if (this.onPendingApprovalCreated) {
@@ -894,6 +1000,7 @@ export class CommandRegistry {
         createdAt,
       });
 
+      this.onApprovalChanged?.(approval.sessionId, approval.commandId);
       return {
         status: 'pending_approval',
         executionId,
@@ -961,17 +1068,19 @@ export class CommandRegistry {
     }
   }
 
-  async resolveApproval(input: {
-    readonly sessionId: string;
-    readonly approvalId: string;
-    readonly action: 'approve' | 'reject';
-    readonly actor: CommandActor;
-    readonly note?: string;
-  }): Promise<{
+  async resolveApproval(
+    input: ApprovalReplyInput & {
+      readonly actor: CommandActor;
+    },
+    coordinatorThreadId?: string,
+  ): Promise<{
     readonly approval: PendingApprovalRecord;
     readonly execution?: CommandDispatchResult;
   }> {
-    if (input.actor.kind !== 'human') {
+    if (
+      input.actor.kind !== 'human' &&
+      !(input.actor.kind === 'agent' && coordinatorThreadId)
+    ) {
       throw new ForgeError(
         'POLICY_DENIED',
         'Only a human actor may approve or reject command approvals',
@@ -994,7 +1103,48 @@ export class CommandRegistry {
       );
     }
 
-    const approval = this.mapApprovalRow(row);
+    this.settleWorkerApprovals();
+    const approval = this.getApproval(input.sessionId, input.approvalId)!;
+    const answeredBy = coordinatorThreadId ? 'coordinator' : 'person';
+    const note = input.note?.trim();
+    const matchingAnswer =
+      approval.status ===
+        (input.action === 'approve' ? 'approved' : 'rejected') &&
+      approval.decidedBy === input.actor.id &&
+      approval.decisionNote === note &&
+      input.expectedApprovalRevision === 1;
+    if (matchingAnswer && approval.answeredBy === answeredBy) return {approval};
+    if (
+      coordinatorThreadId &&
+      (row.worker_scope !== 1 ||
+        approval.threadId !== coordinatorThreadId ||
+        !this.approvalWorker(
+          approval.sessionId,
+          approval.threadId,
+          approval.actorId,
+        ) ||
+        approval.actorId === input.actor.id ||
+        !note ||
+        !(approval.riskTier === 'R2_MILESTONE_CONFIRM') ||
+        (input.action === 'approve' &&
+          !(
+            approval.coordinatorMayAllow && this.coordinatorApprovalsEnabled()
+          )))
+    ) {
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'This worker approval requires a person or an authorized coordinator with a reason.',
+        403,
+      );
+    }
+    if (
+      input.expectedApprovalRevision !== undefined &&
+      approval.revision !== input.expectedApprovalRevision
+    )
+      throw new ForgeError('CONFLICT', 'This approval has moved on.', 409, {
+        currentRevision: approval.revision,
+        status: approval.status,
+      });
     if (approval.status !== 'pending') {
       throw new ForgeError(
         'CONFLICT',
@@ -1004,108 +1154,155 @@ export class CommandRegistry {
       );
     }
 
-    const now = nowIso();
-    if (input.action === 'reject') {
-      this.db
-        .prepare(
-          `UPDATE v4_command_approvals
-           SET status = 'rejected', decided_by = ?, decision_note = ?, decided_at = ?
-           WHERE approval_id = ?`,
-        )
-        .run(input.actor.id, input.note ?? null, now, approval.approvalId);
-      return {
-        approval: {
-          ...approval,
-          status: 'rejected',
-          decidedBy: input.actor.id,
-          decisionNote: input.note,
-          decidedAt: now,
-        },
-      };
-    }
-
-    const cmd = this.commands.get(approval.commandId);
-    if (!cmd) {
-      throw new ForgeError(
-        'NOT_FOUND',
-        `Command "${approval.commandId}" is no longer registered`,
-        404,
-      );
-    }
-
-    const recomputedHash = sha256Canonical({
-      commandId: approval.commandId,
-      args: approval.args,
-      expectedRevision: approval.expectedRevision,
-    });
-    const currentRevision = cmd.readRevision
-      ? cmd.readRevision(approval.sessionId, approval.args)
-      : 0;
-    if (
-      recomputedHash !== approval.payloadHash ||
-      currentRevision !== approval.expectedRevision
-    ) {
-      this.db
-        .prepare(
-          `UPDATE v4_command_approvals
-           SET status = 'stale', decided_by = ?, decision_note = ?, decided_at = ?
-           WHERE approval_id = ?`,
-        )
-        .run(
-          input.actor.id,
-          `State drifted from rev ${approval.expectedRevision} to rev ${currentRevision}`,
-          now,
-          approval.approvalId,
-        );
+    if (this.resolvingApprovals.has(approval.approvalId)) {
       throw new ForgeError(
         'CONFLICT',
-        `Approval "${approval.approvalId}" is stale: state changed from rev ${approval.expectedRevision} to rev ${currentRevision}`,
+        'This approval already has an answer in progress.',
         409,
         {commandErrorCode: 'CONFLICT_STALE_APPROVAL'},
       );
     }
+    this.resolvingApprovals.add(approval.approvalId);
+    try {
+      const now = nowIso();
+      if (input.action === 'reject') {
+        this.db
+          .prepare(
+            `UPDATE v4_command_approvals
+           SET status = 'rejected', decided_by = ?, decision_note = ?, decided_at = ?, response_kind = ?
+           WHERE approval_id = ?`,
+          )
+          .run(
+            input.actor.id,
+            note ?? null,
+            now,
+            answeredBy,
+            approval.approvalId,
+          );
+        this.onApprovalChanged?.(approval.sessionId, approval.commandId);
+        return {
+          approval: {
+            ...approval,
+            status: 'rejected',
+            revision: 2,
+            answeredBy,
+            expiresAt: undefined,
+            decidedBy: input.actor.id,
+            decisionNote: note,
+            decidedAt: now,
+          },
+        };
+      }
 
-    const execution = await this.dispatch({
-      sessionId: approval.sessionId,
-      commandId: approval.commandId,
-      args: approval.args,
-      actor: input.actor,
-      threadId: approval.threadId,
-      expectedRevision: approval.expectedRevision,
-      confirmed: true,
-    });
+      const cmd = this.commands.get(approval.commandId);
+      if (!cmd) {
+        throw new ForgeError(
+          'NOT_FOUND',
+          `Command "${approval.commandId}" is no longer registered`,
+          404,
+        );
+      }
 
-    if (execution.status === 'rejected') {
-      throw new ForgeError('CONFLICT', execution.errorMessage, 409, {
-        commandErrorCode: execution.errorCode,
+      const receipt = this.db
+        .prepare(
+          "SELECT * FROM v4_command_audit WHERE session_id=? AND idempotency_key=? AND status='executed'",
+        )
+        .get(approval.sessionId, `approval:${approval.approvalId}`);
+      const recomputedHash = sha256Canonical({
+        commandId: approval.commandId,
+        args: approval.args,
+        expectedRevision: approval.expectedRevision,
       });
-    }
+      const currentRevision = cmd.readRevision
+        ? cmd.readRevision(approval.sessionId, approval.args)
+        : 0;
+      if (
+        recomputedHash !== approval.payloadHash ||
+        (!receipt && currentRevision !== approval.expectedRevision)
+      ) {
+        this.db
+          .prepare(
+            `UPDATE v4_command_approvals
+           SET status = 'stale', decided_by = ?, decision_note = ?, decided_at = ?, response_kind = ?
+           WHERE approval_id = ?`,
+          )
+          .run(
+            input.actor.id,
+            `State drifted from rev ${approval.expectedRevision} to rev ${currentRevision}`,
+            now,
+            answeredBy,
+            approval.approvalId,
+          );
+        this.onApprovalChanged?.(approval.sessionId, approval.commandId);
+        throw new ForgeError(
+          'CONFLICT',
+          `Approval "${approval.approvalId}" is stale: state changed from rev ${approval.expectedRevision} to rev ${currentRevision}`,
+          409,
+          {commandErrorCode: 'CONFLICT_STALE_APPROVAL'},
+        );
+      }
 
-    this.db
-      .prepare(
-        `UPDATE v4_command_approvals
-         SET status = 'approved', decided_by = ?, decision_note = ?, executed_execution_id = ?, decided_at = ?
+      const audit = receipt ? this.mapAuditRow(receipt) : undefined;
+      const execution = audit
+        ? {
+            status: 'replayed' as const,
+            executionId: audit.executionId,
+            commandId: audit.commandId,
+            targetLockKey: audit.targetLockKey,
+            resultRevision: audit.resultRevision ?? 0,
+            output: audit.output,
+            undoable: Boolean(audit.inverseCommand) && !audit.undoneAt,
+          }
+        : await this.dispatch({
+            sessionId: approval.sessionId,
+            commandId: approval.commandId,
+            args: approval.args,
+            actor: input.actor,
+            threadId: approval.threadId,
+            expectedRevision: approval.expectedRevision,
+            idempotencyKey: `approval:${approval.approvalId}`,
+            confirmed: true,
+          });
+
+      if (execution.status === 'rejected') {
+        throw new ForgeError('CONFLICT', execution.errorMessage, 409, {
+          commandErrorCode: execution.errorCode,
+        });
+      }
+
+      this.db
+        .prepare(
+          `UPDATE v4_command_approvals
+         SET status = 'approved', decided_by = ?, decision_note = ?, executed_execution_id = ?, decided_at = ?, response_kind = ?
          WHERE approval_id = ?`,
-      )
-      .run(
-        input.actor.id,
-        input.note ?? null,
-        execution.executionId,
-        now,
-        approval.approvalId,
-      );
+        )
+        .run(
+          input.actor.id,
+          note ?? null,
+          execution.executionId,
+          now,
+          answeredBy,
+          approval.approvalId,
+        );
 
-    return {
-      approval: {
-        ...approval,
-        status: 'approved',
-        decidedBy: input.actor.id,
-        decisionNote: input.note,
-        executedExecutionId: execution.executionId,
-        decidedAt: now,
-      },
-      execution,
-    };
+      this.onApprovalChanged?.(approval.sessionId, approval.commandId);
+      return {
+        approval: {
+          ...approval,
+          status: 'approved',
+          revision: 2,
+          answeredBy,
+          expiresAt: undefined,
+          decidedBy: input.actor.id,
+          decisionNote: note,
+          executedExecutionId: execution.executionId,
+          decidedAt: now,
+        },
+        execution,
+      };
+    } finally {
+      this.resolvingApprovals.delete(approval.approvalId);
+    }
   }
 
   async undo(input: {
@@ -1316,10 +1513,94 @@ export class CommandRegistry {
     };
   }
 
+  private approvalWorker(
+    sessionId: string,
+    threadId: string | undefined,
+    actorId: string,
+  ): boolean {
+    if (!threadId) return false;
+    return Boolean(
+      this.db
+        .prepare(
+          `SELECT 1 FROM chief_threads
+      WHERE id=? AND session_id=? AND bot_id=? AND status='running'`,
+        )
+        .get(threadId, sessionId, actorId),
+    );
+  }
+
+  getApproval(
+    sessionId: string,
+    approvalId: string,
+  ): PendingApprovalRecord | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM v4_command_approvals WHERE session_id=? AND approval_id=?',
+      )
+      .get(sessionId, approvalId) as SqlRow | undefined;
+    return row ? this.mapApprovalRow(row) : null;
+  }
+
+  coordinatorApprovalsEnabled(): boolean {
+    return (
+      this.db
+        .prepare(
+          "SELECT value_json FROM v4_settings_kv WHERE key='coordinator_approvals_enabled'",
+        )
+        .get()?.value_json === 'true'
+    );
+  }
+
+  setCoordinatorApprovals(enabled: boolean): void {
+    this.db
+      .prepare(
+        `INSERT INTO v4_settings_kv(key,value_json,updated_at) VALUES('coordinator_approvals_enabled',?,?)
+      ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`,
+      )
+      .run(JSON.stringify(enabled), nowIso());
+  }
+
+  settleWorkerApprovals(now = nowIso()): void {
+    const due = this.db
+      .prepare(
+        `SELECT a.approval_id,
+      CASE WHEN a.expires_at <= ? THEN 'expired' ELSE 'stale' END AS next_status
+      FROM v4_command_approvals a
+      WHERE a.status='pending' AND a.worker_scope=1 AND (
+        a.expires_at <= ? OR NOT EXISTS (
+          SELECT 1 FROM chief_threads t WHERE t.id=a.thread_id AND t.session_id=a.session_id
+            AND t.bot_id=a.actor_id AND t.status='running'
+            AND (a.worker_dispatch_id IS NULL OR (t.dispatch_id=a.worker_dispatch_id AND EXISTS (
+              SELECT 1 FROM orch_dispatches d WHERE d.id=a.worker_dispatch_id AND d.status='dispatched' AND d.capability_revoked_at IS NULL
+            )))
+        ))`,
+      )
+      .all(now, now);
+    const settle = this.db
+      .prepare(`UPDATE v4_command_approvals SET status=?, response_kind=?, decided_at=?
+      WHERE approval_id=? AND status='pending' RETURNING session_id,command_id`);
+    for (const item of due) {
+      const id = String(item.approval_id);
+      if (this.resolvingApprovals.has(id)) continue;
+      const result = settle.get(
+        item.next_status as string,
+        item.next_status === 'expired' ? 'auto' : 'worker-ended',
+        now,
+        id,
+      );
+      if (result)
+        this.onApprovalChanged?.(
+          String(result.session_id),
+          String(result.command_id),
+        );
+    }
+  }
+
   listApprovals(
     sessionId: string,
     status?: ApprovalStatus,
   ): readonly PendingApprovalRecord[] {
+    this.settleWorkerApprovals();
     const rows = status
       ? (this.db
           .prepare(

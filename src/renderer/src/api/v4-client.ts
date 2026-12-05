@@ -1127,18 +1127,29 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/approvals${status ? `?status=${encodeURIComponent(status)}` : ''}`,
     ),
 
-  resolveCommandApproval: (
+  resolveCommandApproval: async (
     sessionId: string,
     approvalId: string,
-    body: {readonly action: 'approve' | 'reject'; readonly note?: string},
-  ): Promise<{
-    readonly approval: PendingApprovalRecord;
-    readonly execution?: CommandDispatchResult;
-  }> =>
-    v4Fetch(
+    body: {
+      readonly action: 'approve' | 'reject';
+      readonly note?: string;
+      readonly expectedApprovalRevision?: number;
+    },
+  ): Promise<{readonly approval: PendingApprovalRecord}> => {
+    if (window.harnessless?.resolveCommandApproval) {
+      const revision = body.expectedApprovalRevision ?? 1;
+      return window.harnessless.resolveCommandApproval({
+        sessionId,
+        approvalId,
+        ...body,
+        expectedApprovalRevision: revision,
+      });
+    }
+    return v4Fetch(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/commands/approvals/${encodeURIComponent(approvalId)}`,
       {method: 'POST', body},
-    ),
+    );
+  },
 
   listPackets: (
     sessionId: string,

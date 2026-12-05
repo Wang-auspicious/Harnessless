@@ -1,3 +1,4 @@
+import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
 import type {
   BotSidebarSummaryPayload,
@@ -27,6 +28,7 @@ import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
   buildSidebarProjectTree,
+  formatRelativeCompact,
   resolveProjectDotColor,
   type SidebarProjectBotPresence,
   type SidebarSessionNode,
@@ -469,23 +471,23 @@ export function StudioSidebar({
   const primaryPages: readonly NavEntry[] = [
     {
       id: 'attention',
-      label: 'Inbox',
+      label: t(language, '收件箱', 'Inbox'),
       icon: 'InboxTray',
       badge: needsYouCount > 0 ? needsYouCount : undefined,
     },
     {
       id: 'tasks',
-      label: 'Tasks',
+      label: t(language, '任务', 'Tasks'),
       icon: 'Check',
     },
     {
       id: 'documents',
-      label: 'Specs',
+      label: t(language, '规格', 'Specs'),
       icon: 'Document',
     },
     {
       id: 'workflows',
-      label: 'Loops',
+      label: t(language, '自动化', 'Loops'),
       icon: 'Play',
     },
   ];
@@ -668,21 +670,16 @@ export function StudioSidebar({
     >
       <div className="mpw-sidebar">
         <div className="cds-sidebar-brand" data-testid="sidebar-brand-header">
-          <div className="cds-sidebar-brand-left">
-            <span className="cds-brand-spark" aria-hidden="true" />
-            <span className="cds-brand-title">Harnessless</span>
-          </div>
+          <button
+            type="button"
+            className="sidebar-search-entry"
+            data-testid="sidebar-quick-search"
+            onClick={() => onOpenSearch?.()}
+          >
+            <CdsIcon name="Search" size="small" />
+            {t(language, '搜索', 'Search')}
+          </button>
           <div className="cds-sidebar-brand-actions">
-            <button
-              type="button"
-              className="cds-brand-icon-btn"
-              data-testid="sidebar-quick-search"
-              title={t(language, '搜索 (Ctrl+K)', 'Search (Ctrl+K)')}
-              aria-label={t(language, '搜索', 'Search')}
-              onClick={() => onOpenSearch?.()}
-            >
-              <CdsIcon name="Search" size="small" />
-            </button>
             <button
               type="button"
               className="cds-brand-icon-btn"
@@ -723,10 +720,16 @@ export function StudioSidebar({
         </div>
 
         <SidebarBotsSection
+          theme={theme}
           summary={botSidebarSummary}
           activeBotId={activeNav === 'bots' ? activeBotId : null}
           activeBotGroupId={activeNav === 'bot-group' ? activeBotGroupId : null}
-          activeLiveThreadId={activeLiveThreadId}
+          activeLiveThreadId={activeNav === 'chat' ? activeLiveThreadId : null}
+          chiefHomeActive={
+            activeNav === 'chat' &&
+            activeSessionId === BOT_INBOX_SESSION_ID &&
+            !activeLiveThreadId
+          }
           collapsed={botsCollapsed}
           hideSleeping={hideSleepingBots}
           language={language}
@@ -774,9 +777,8 @@ export function StudioSidebar({
             <div className="cds-side-section-head cds-projects-threads-head">
               <div className="cds-pt-left">
                 <CdsIcon name="Layers" size="xs" />
-                <span className="cds-pt-title">Projects</span>
-                <span className="cds-pt-count">
-                  {projectTree.totalThreadCount}
+                <span className="cds-pt-title">
+                  {t(language, '项目', 'Projects')}
                 </span>
                 {projectTree.activeWorkerCount > 0 ? (
                   <span className="cds-proj-live-pill">
@@ -896,7 +898,6 @@ export function StudioSidebar({
                         language,
                         displayBot,
                       );
-                      const isWorking = node.isSpinning || node.isActive;
                       const tooltipParts = [
                         displayTitle,
                         [
@@ -918,7 +919,7 @@ export function StudioSidebar({
                         >
                           <button
                             type="button"
-                            className={`cds-tree-worker-row is-two-line ${isSelected ? 'is-active' : ''}`}
+                            className={`cds-tree-worker-row nav-thread-line ${isSelected ? 'is-active' : ''}`}
                             data-testid={`sidebar-live-thread-${th.threadId}`}
                             data-thread-status={th.status}
                             title={tooltipParts.join('\n')}
@@ -934,58 +935,29 @@ export function StudioSidebar({
                               }
                             }}
                           >
-                            <div className="cds-row-line1">
-                              <span
-                                className={`cds-tree-worker-brand ${isWorking ? 'is-working' : ''}`}
-                                aria-hidden="true"
-                              >
-                                <span className="cds-tree-worker-brand-inner">
-                                  <AgentBrandIcon
-                                    kernelId={node.brand}
-                                    theme={theme}
-                                    size={12}
-                                  />
-                                </span>
-                                <span
-                                  className="cds-tree-worker-presence"
-                                  data-thread-status={th.status}
-                                />
-                              </span>
-                              <span className="cds-tree-worker-title">
-                                {displayTitle}
-                              </span>
-                            </div>
-                            <div className="cds-row-line2">
-                              {workspaceName ? (
-                                <span className="cds-row-ws-pill">
-                                  <span
-                                    className="cds-row-ws-dot"
-                                    style={{
-                                      background:
-                                        resolveProjectDotColor(workspaceName),
-                                    }}
-                                  />
-                                  {workspaceName}
-                                </span>
-                              ) : null}
-                              {th.branch || th.modelLabel ? (
-                                <span className="cds-row-meta-text">
-                                  {th.branch || th.modelLabel}
-                                </span>
-                              ) : null}
-                              {node.statusTag ? (
-                                <span
-                                  className="cds-tree-worker-tag"
-                                  data-thread-status={th.status}
-                                >
-                                  {node.statusTag}
-                                </span>
-                              ) : node.durationLabel ? (
-                                <span className="cds-tree-worker-meta">
-                                  {node.durationLabel}
-                                </span>
-                              ) : null}
-                            </div>
+                            <span
+                              className="sbs-worker-dot"
+                              data-status={th.status}
+                              aria-hidden="true"
+                            />
+                            <AgentBrandIcon
+                              kernelId={node.brand}
+                              theme={theme}
+                              size={12}
+                            />
+                            <span className="cds-tree-worker-title">
+                              {displayTitle}
+                            </span>
+                            <span className="nav-thread-model">
+                              {th.modelLabel}
+                            </span>
+                            <time>
+                              {formatRelativeCompact(
+                                th.updatedAt,
+                                language,
+                                Date.now(),
+                              )}
+                            </time>
                           </button>
 
                           {node.children.length > 0 ? (
@@ -1011,6 +983,7 @@ export function StudioSidebar({
                       showWorkspaceBadge = false,
                     ): ReactElement => {
                       const s = node.session;
+                      const foldKey = node.rowKey;
                       const dot = sessionStatusDot(s.stage);
                       const status =
                         node.activeWorkerCount > 0
@@ -1029,33 +1002,31 @@ export function StudioSidebar({
                       const hasForks =
                         !showWorkspaceBadge && node.forkChildren.length > 0;
                       const hasChildren = hasWorkers || hasForks;
+                      const currentWorkers = [
+                        ...node.workerNodes,
+                        ...node.historyNodes.filter(w => !w.thread.archived),
+                      ];
+                      const archivedWorkers = node.historyNodes.filter(
+                        w => w.thread.archived,
+                      );
                       const defaultExpanded =
-                        s.id === activeSessionId ||
-                        node.activeWorkerCount > 0 ||
-                        hasWorkers ||
-                        hasForks;
+                        Boolean(searchQuery.trim()) ||
+                        (node.totalWorkerCount === 1 && !hasForks);
                       const isExpanded =
-                        expandedWorkflows[s.id] ?? defaultExpanded;
-                      const showAllWorkers = expandedWorkerLists[s.id] ?? false;
+                        expandedWorkflows[foldKey] ?? defaultExpanded;
+                      const showAllWorkers =
+                        expandedWorkerLists[foldKey] ?? false;
                       const visibleWorkers = showAllWorkers
-                        ? node.workerNodes
-                        : node.workerNodes.slice(0, 8);
+                        ? currentWorkers
+                        : currentWorkers.slice(0, 5);
                       const hiddenWorkerCount =
-                        node.workerNodes.length - visibleWorkers.length;
+                        currentWorkers.length - visibleWorkers.length;
                       const totalChildCount =
                         node.totalWorkerCount + node.forkChildren.length;
 
-                      const sessionSubParts = [
-                        node.forkBadge ? 'fork' : null,
-                        node.totalWorkerCount > 0
-                          ? `${node.totalWorkerCount} threads`
-                          : null,
-                        node.relativeTimeLabel || t(language, '就绪', 'ready'),
-                      ].filter(Boolean);
-
                       return (
                         <div
-                          key={s.id}
+                          key={foldKey}
                           className={`cds-wf-item ${depth > 0 ? 'is-fork-child' : ''} ${hasChildren ? 'has-fork-children' : ''}`}
                           data-session-id={s.id}
                           data-fork-parent={s.forkParentSessionId}
@@ -1064,7 +1035,7 @@ export function StudioSidebar({
                           <div className="cds-wf-row-shell">
                             <button
                               type="button"
-                              className={`cds-wf-row is-two-line ${isSelected ? 'is-active' : ''}`}
+                              className={`cds-wf-row nav-session-line ${isSelected ? 'is-active' : ''}`}
                               data-status={status}
                               onClick={() => {
                                 onSelectNav('chat');
@@ -1090,23 +1061,11 @@ export function StudioSidebar({
                                   )}
                                 </span>
                               </div>
-                              <div className="cds-row-line2">
-                                {showWorkspaceBadge ? (
-                                  <span className="cds-row-ws-pill">
-                                    <span
-                                      className="cds-row-ws-dot"
-                                      style={{
-                                        background:
-                                          resolveProjectDotColor(projectName),
-                                      }}
-                                    />
-                                    {projectName}
-                                  </span>
-                                ) : null}
-                                <span className="cds-row-meta-text">
-                                  {sessionSubParts.join(' · ')}
-                                </span>
-                              </div>
+                              <time className="nav-session-time">
+                                {showWorkspaceBadge
+                                  ? projectName
+                                  : node.relativeTimeLabel}
+                              </time>
                             </button>
 
                             {!node.isOrchestrationInbox && (
@@ -1129,47 +1088,57 @@ export function StudioSidebar({
                                 …
                               </button>
                             )}
-                            {hasChildren ? (
-                              <button
-                                type="button"
-                                className={`cds-wf-fork-toggle ${isExpanded ? 'is-open' : ''}`}
-                                aria-expanded={isExpanded}
-                                aria-label={t(
-                                  language,
-                                  isExpanded
-                                    ? `收起 ${totalChildCount} 条子线程`
-                                    : `展开 ${totalChildCount} 条子线程`,
-                                  isExpanded
-                                    ? `Collapse ${totalChildCount} child threads`
-                                    : `Expand ${totalChildCount} child threads`,
-                                )}
-                                title={t(
-                                  language,
-                                  isExpanded
-                                    ? '收起子线程'
-                                    : `展开子线程 (${totalChildCount})`,
-                                  isExpanded
-                                    ? 'Collapse threads'
-                                    : `Expand threads (${totalChildCount})`,
-                                )}
-                                onClick={e => {
-                                  e.stopPropagation();
-                                  setExpandedWorkflows(prev => ({
-                                    ...prev,
-                                    [s.id]: !isExpanded,
-                                  }));
-                                }}
-                              >
-                                <span className="cds-wf-fork-count">
-                                  {totalChildCount}
-                                </span>
-                                <CdsIcon
-                                  name={isExpanded ? 'CaretDown' : 'CaretRight'}
-                                  size="xs"
-                                />
-                              </button>
-                            ) : null}
                           </div>
+                          {hasChildren ? (
+                            <button
+                              type="button"
+                              className={`nav-session-fold ${isExpanded ? 'is-open' : ''}`}
+                              aria-expanded={isExpanded}
+                              aria-label={t(
+                                language,
+                                isExpanded
+                                  ? `收起 ${totalChildCount} 条子线程`
+                                  : `展开 ${totalChildCount} 条子线程`,
+                                isExpanded
+                                  ? `Collapse ${totalChildCount} child threads`
+                                  : `Expand ${totalChildCount} child threads`,
+                              )}
+                              title={t(
+                                language,
+                                isExpanded
+                                  ? '收起子线程'
+                                  : `展开子线程 (${totalChildCount})`,
+                                isExpanded
+                                  ? 'Collapse threads'
+                                  : `Expand threads (${totalChildCount})`,
+                              )}
+                              onClick={e => {
+                                e.stopPropagation();
+                                setExpandedWorkflows(prev => ({
+                                  ...prev,
+                                  [foldKey]: !isExpanded,
+                                }));
+                              }}
+                            >
+                              <span>
+                                {hasForks
+                                  ? t(
+                                      language,
+                                      `${totalChildCount} 个子项`,
+                                      `${totalChildCount} entries`,
+                                    )
+                                  : t(
+                                      language,
+                                      `${node.totalWorkerCount} 个线程`,
+                                      `${node.totalWorkerCount} threads`,
+                                    )}
+                              </span>
+                              <CdsIcon
+                                name={isExpanded ? 'CaretDown' : 'CaretRight'}
+                                size="xs"
+                              />
+                            </button>
+                          ) : null}
 
                           {isExpanded && hasWorkers ? (
                             <div
@@ -1179,16 +1148,16 @@ export function StudioSidebar({
                               {visibleWorkers.map(worker =>
                                 renderWorkerNode(worker, s.id, 3),
                               )}
-                              {node.historyNodes.length > 0 && (
+                              {archivedWorkers.length > 0 && (
                                 <details
                                   className="cds-tree-history"
                                   key={s.id}
                                 >
                                   <summary className="cds-tree-more-btn">
                                     {t(language, '历史线程', 'Thread history')}{' '}
-                                    ({node.historyNodes.length})
+                                    ({archivedWorkers.length})
                                   </summary>
-                                  {node.historyNodes.map(worker =>
+                                  {archivedWorkers.map(worker =>
                                     renderWorkerNode(worker, s.id, 3),
                                   )}
                                 </details>
@@ -1200,7 +1169,7 @@ export function StudioSidebar({
                                   onClick={() =>
                                     setExpandedWorkerLists(prev => ({
                                       ...prev,
-                                      [s.id]: true,
+                                      [foldKey]: true,
                                     }))
                                   }
                                 >
@@ -1211,14 +1180,14 @@ export function StudioSidebar({
                                   )}
                                 </button>
                               ) : showAllWorkers &&
-                                node.workerNodes.length > 8 ? (
+                                currentWorkers.length > 5 ? (
                                 <button
                                   type="button"
                                   className="cds-tree-more-btn"
                                   onClick={() =>
                                     setExpandedWorkerLists(prev => ({
                                       ...prev,
-                                      [s.id]: false,
+                                      [foldKey]: false,
                                     }))
                                   }
                                 >
@@ -1375,9 +1344,9 @@ export function StudioSidebar({
 
                     return projectTree.projects.map(project => {
                       const folderExpanded =
-                        expandedWorkflows[`ws:${project.key}`] ?? true;
-                      const projectItemCount =
-                        project.totalSessionCount + project.totalWorkerCount;
+                        expandedWorkflows[`ws:${project.key}`] ??
+                        (project.isActiveProject ||
+                          Boolean(searchQuery.trim()));
 
                       return (
                         <div
@@ -1405,39 +1374,23 @@ export function StudioSidebar({
                                 }
                                 size="xs"
                               />
+                              <span
+                                className="sbs-project-mark"
+                                style={{
+                                  color: resolveProjectDotColor(
+                                    project.folderName,
+                                  ),
+                                }}
+                                aria-hidden="true"
+                              >
+                                {project.folderName.slice(0, 1)}
+                              </span>
                               <span className="cds-ws-folder-name">
                                 {project.folderName}
                               </span>
                             </button>
 
                             <div className="cds-ws-folder-actions">
-                              {project.activeWorkerCount > 0 ? (
-                                <span
-                                  className="cds-ws-folder-badge is-live"
-                                  title={t(
-                                    language,
-                                    `${project.activeWorkerCount} 条线程运行中`,
-                                    `${project.activeWorkerCount} active`,
-                                  )}
-                                >
-                                  {project.activeWorkerCount}
-                                </span>
-                              ) : project.attentionCount > 0 ? (
-                                <span
-                                  className="cds-ws-folder-badge is-attention"
-                                  title={t(
-                                    language,
-                                    `${project.attentionCount} 项待处理`,
-                                    `${project.attentionCount} need attention`,
-                                  )}
-                                >
-                                  {project.attentionCount}
-                                </span>
-                              ) : (
-                                <span className="cds-ws-folder-count">
-                                  {projectItemCount}
-                                </span>
-                              )}
                               <div className="cds-ws-folder-hover-actions">
                                 {project.repoIds[0] &&
                                   !project.isCrossRepoBucket && (

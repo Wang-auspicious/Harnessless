@@ -1,3 +1,4 @@
+import type {ConversationRunOptions} from './v4-types.ts';
 export type BotGroupReplyMode = 'mentions_only' | 'all';
 
 export type BotGroupOperationStatus =
@@ -14,6 +15,10 @@ export interface BotGroupToolTrace {
 export interface BotGroupMember {
   readonly botId: string;
   readonly sessionId: string;
+  readonly nativeSessions?: Readonly<
+    Record<string, {providerSessionId?: string; sessionFile?: string}>
+  >;
+  readonly nativeCli?: ConversationRunOptions['cliId'];
   readonly joinedAt: string;
   readonly stoppedThroughSequence: number;
   readonly providerSessionId?: string;
@@ -52,6 +57,7 @@ export interface BotGroup {
 }
 
 export interface BotGroupTurn {
+  readonly composerRun?: ConversationRunOptions;
   readonly operationId: string;
   readonly botId: string;
   readonly botName: string;
@@ -105,13 +111,28 @@ export interface BotSidebarWorkerSummary {
   readonly title: string;
   readonly status: string;
   readonly projectName: string;
+  readonly modelLabel?: string;
   readonly branch: string | null;
   readonly updatedAt: string;
   readonly needsAttention: boolean;
   readonly active: boolean;
 }
 
+export function botHomeRoomId(botId: string): string {
+  return `home-${botId}`;
+}
+
+export function botHomeSessionId(botId: string): string {
+  return `bot-home-session-${botId}`;
+}
+
+export function isBotHomeRoom(roomId: string): boolean {
+  return roomId.startsWith('home-');
+}
+
 export interface BotSidebarBotSummary {
+  readonly primaryCli?: ConversationRunOptions['cliId'];
+  readonly model?: string;
   readonly botId: string;
   readonly name: string;
   readonly kind: string;
@@ -126,6 +147,7 @@ export interface BotSidebarBotSummary {
   readonly latestPreview: string;
   readonly activeActivity?: string;
   readonly updatedAt: string;
+  readonly homeUpdatedAt?: string;
   readonly runningWorkers: readonly BotSidebarWorkerSummary[];
   readonly finishedWorkers: readonly BotSidebarWorkerSummary[];
   readonly runningTotal: number;

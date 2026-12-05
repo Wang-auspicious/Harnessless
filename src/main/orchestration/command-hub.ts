@@ -102,6 +102,8 @@ export class UpstreamCommandHub {
     this.registry = new CommandRegistry({
       db: this.db,
       onPendingApprovalCreated: approval => this.postInlineApproval(approval),
+      onApprovalChanged: (sessionId, commandId) =>
+        this.publish({type: 'v4.command.updated', sessionId, commandId}),
       onCommandExecuted: audit => {
         this.publish({
           type: 'v4.command.updated',
@@ -118,21 +120,29 @@ export class UpstreamCommandHub {
     approval: PendingApprovalRecord,
   ): string | undefined {
     try {
+      const source = approval.sourcePostId
+        ? this.approvalSourcePost(approval.sessionId, approval.sourcePostId)
+        : null;
       const post = this.collab.postAgentNotice(approval.sessionId, {
-        parentPostId: approval.threadId ?? null,
+        id: 'approval-item-' + approval.approvalId,
+        channelId: source ? String(source.channel_id) : undefined,
         authorId: approval.actorId,
         authorName: 'Coordinator',
         modelLabel: `Approval Gate · ${approval.riskTier}`,
-        content: [
-          `**Approval requested** for \`${approval.commandId}\` (rev ${approval.expectedRevision})`,
-          approval.summary,
-          `Approval ID: \`${approval.approvalId}\``,
-        ].join('\n'),
+        content: approval.summary,
       });
       return post.id;
     } catch {
       return undefined;
     }
+  }
+
+  private approvalSourcePost(sessionId: string, postId: string) {
+    return this.db
+      .prepare(
+        'SELECT channel_id FROM v4_collab_posts WHERE session_id=? AND id=?',
+      )
+      .get(sessionId, postId);
   }
 
   private mapPacketRow(row: SqlRow): ChangePacketRecord {
@@ -1467,6 +1477,7 @@ export class UpstreamCommandHub {
           },
         },
       },
+      coordinatorMayAllow: true,
       resolveTargetLockKey: (_s, args) => `doc:blk:${String(args['blockId'])}`,
       readRevision: (sessionId, args) => {
         try {

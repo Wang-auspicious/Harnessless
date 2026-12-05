@@ -756,6 +756,22 @@ export class OrchestrationStore {
     return row ? mapDispatch(row) : null;
   }
 
+  getActiveWorkerDispatch(
+    runId: string,
+    dispatchId: string,
+    capability: string,
+  ): OrchDispatchRecord | null {
+    const dispatch = this.getDispatch(dispatchId);
+    return dispatch?.runId === runId &&
+      dispatch.status === 'dispatched' &&
+      dispatch.capabilityHash &&
+      !dispatch.capabilityRevokedAt &&
+      capabilityMatches(dispatch.capabilityHash, capability) &&
+      this.getLatestDispatchForTask(dispatch.taskId)?.id === dispatch.id
+      ? dispatch
+      : null;
+  }
+
   getLatestDispatchForTask(taskId: string): OrchDispatchRecord | null {
     const row = this.db
       .prepare(

@@ -2,6 +2,9 @@ import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {
   botGroupMemberSessionId,
+  botHomeRoomId,
+  botHomeSessionId,
+  isBotHomeRoom,
   type BotGroup,
   type BotGroupLatest,
   type BotGroupMember,
@@ -194,7 +197,7 @@ export class BotGroupStore {
   listGroups(): BotGroup[] {
     const rows = this.db
       .prepare(
-        'SELECT * FROM bot_groups ORDER BY sidebar_order ASC, updated_at DESC',
+        "SELECT * FROM bot_groups WHERE id NOT GLOB 'home-*' ORDER BY sidebar_order ASC, updated_at DESC",
       )
       .all() as Record<string, unknown>[];
     return rows.map(r => this.hydrateGroup(r));
@@ -235,11 +238,37 @@ export class BotGroupStore {
         400,
       );
     }
-    const id = `grp-${randomUUID().slice(0, 10)}`;
+    return this.insertRoom(
+      `grp-${randomUUID().slice(0, 10)}`,
+      name,
+      uniqueBotIds,
+      input.replyMode ?? 'mentions_only',
+      input.projectPath ?? '',
+    );
+  }
+
+  openHome(botId: string, name: string, homePath: string): BotGroup {
+    const id = botHomeRoomId(botId);
+    return this.transaction(
+      () =>
+        this.getGroup(id) ??
+        this.insertRoom(id, name, [botId], 'all', homePath),
+    );
+  }
+
+  private insertRoom(
+    id: string,
+    name: string,
+    botIds: readonly string[],
+    replyMode: BotGroupReplyMode,
+    projectPath: string,
+  ): BotGroup {
     const now = nowIso();
-    const members: BotGroupMember[] = uniqueBotIds.map(botId => ({
+    const members: BotGroupMember[] = botIds.map(botId => ({
       botId,
-      sessionId: botGroupMemberSessionId(id, botId),
+      sessionId: isBotHomeRoom(id)
+        ? botHomeSessionId(botId)
+        : botGroupMemberSessionId(id, botId),
       joinedAt: now,
       stoppedThroughSequence: 0,
     }));
@@ -253,7 +282,7 @@ export class BotGroupStore {
       )?.m ?? -1,
     );
     const record: StoredGroupRecord = {
-      projectPath: (input.projectPath ?? '').trim(),
+      projectPath: projectPath.trim(),
       members,
       formerSessionIds: [],
       threads: [],
@@ -264,15 +293,7 @@ export class BotGroupStore {
         `INSERT INTO bot_groups (id, name, reply_mode, revision, sidebar_order, record_json, created_at, updated_at)
          VALUES (?, ?, ?, 1, ?, ?, ?, ?)`,
       )
-      .run(
-        id,
-        name,
-        input.replyMode === 'all' ? 'all' : 'mentions_only',
-        maxOrder + 1,
-        JSON.stringify(record),
-        now,
-        now,
-      );
+      .run(id, name, replyMode, maxOrder + 1, JSON.stringify(record), now, now);
     return this.requireGroup(id);
   }
 
@@ -287,6 +308,12 @@ export class BotGroupStore {
       readonly sidebarOrder?: number;
     },
   ): BotGroup {
+    if (isBotHomeRoom(groupId))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'A bot home has a fixed owner.',
+        400,
+      );
     return this.transaction(() => {
       const current = this.requireGroup(groupId);
       if (patch.revision !== undefined && patch.revision !== current.revision) {
@@ -379,6 +406,8 @@ export class BotGroupStore {
     botId: string,
     sessionId: string,
     patch: {
+      readonly cli?: BotGroupMember['nativeCli'];
+      readonly previousCli?: BotGroupMember['nativeCli'];
       readonly providerSessionId?: string;
       readonly sessionFile?: string;
     },
@@ -391,10 +420,14 @@ export class BotGroupStore {
         if (member.botId !== botId || member.sessionId !== sessionId) {
           return member;
         }
+        const previousCli = member.nativeCli ?? patch.previousCli;
+        const sameCli = !patch.cli || patch.cli === previousCli;
         const nextProvider =
-          patch.providerSessionId ?? member.providerSessionId;
+          patch.providerSessionId ??
+          (sameCli ? member.providerSessionId : undefined);
         const nextFile = patch.sessionFile ?? member.sessionFile;
         if (
+          (!patch.cli || patch.cli === member.nativeCli) &&
           nextProvider === member.providerSessionId &&
           nextFile === member.sessionFile
         ) {
@@ -403,7 +436,27 @@ export class BotGroupStore {
         changed = true;
         return {
           ...member,
-          ...(nextProvider ? {providerSessionId: nextProvider} : {}),
+          ...(patch.cli
+            ? {
+                nativeCli: patch.cli,
+                nativeSessions: {
+                  ...member.nativeSessions,
+                  ...(previousCli
+                    ? {
+                        [previousCli]: {
+                          providerSessionId: member.providerSessionId,
+                          sessionFile: member.sessionFile,
+                        },
+                      }
+                    : {}),
+                  [patch.cli]: {
+                    providerSessionId: nextProvider,
+                    sessionFile: nextFile,
+                  },
+                },
+              }
+            : {}),
+          providerSessionId: nextProvider,
           ...(nextFile ? {sessionFile: nextFile} : {}),
         };
       });

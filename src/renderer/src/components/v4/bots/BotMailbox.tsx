@@ -39,14 +39,12 @@ export function BotMailbox({
       current = false;
     };
   }, [botId, before, attempt]);
+  if (!error && !messages.length) return null;
   return (
-    <section className="bset-mailbox">
-      <h3>{t(language, '邮箱', 'Mailbox')}</h3>
-      {!error && !messages.length && (
-        <p>{t(language, '暂无邮件', 'No messages yet')}</p>
-      )}
+    <details className="bset-mailbox">
+      <summary>{t(language, '邮箱', 'Mailbox')}</summary>
       {messages.map(m => (
-        <details className="bset-chat-card" key={m.sequence}>
+        <details className="bset-mail-entry" key={m.sequence}>
           <summary>{m.subject}</summary>
           <small>
             {m.type} · {new Date(m.createdAt).toLocaleString(language)}
@@ -67,6 +65,6 @@ export function BotMailbox({
           </button>
         </p>
       )}
-    </section>
+    </details>
   );
 }

@@ -1,3 +1,9 @@
+import {
+  botHomeRoomId,
+  botHomeSessionId,
+  type BotGroupLatest,
+} from '../../shared/bot-group.ts';
+import {BOT_INBOX_SESSION_ID} from '../../shared/bot-chat.ts';
 import {randomUUID} from 'node:crypto';
 import {mkdirSync} from 'node:fs';
 import {basename, join} from 'node:path';
@@ -1185,7 +1191,11 @@ export class BotBridgeStore {
     };
   }
 
-  listChats(botId: string, botName: string): BotChatSummary[] {
+  listChats(
+    botId: string,
+    botName: string,
+    botCreatedAt: string,
+  ): BotChatSummary[] {
     const rows = this.db
       .prepare(
         'SELECT * FROM bot_chats WHERE bot_id=? ORDER BY updated_at DESC',
@@ -1206,15 +1216,29 @@ export class BotBridgeStore {
       updatedAt: String(r.updated_at),
     }));
     if (!items.some(c => c.kind === 'home')) {
+      const room = tableExists(this.db, 'bot_groups')
+        ? this.db
+            .prepare(
+              'SELECT record_json, created_at FROM bot_groups WHERE id=?',
+            )
+            .get(botHomeRoomId(botId))
+        : undefined;
+      const latest = parseJsonObject<{latest?: BotGroupLatest}>(
+        room?.record_json,
+      )?.latest;
       items.unshift({
-        id: `home-${botId}`,
+        id: botHomeRoomId(botId),
         title: `${botName} Home Chat`,
         kind: 'home',
-        sessionId: 'bot-inbox',
+        sessionId:
+          botId === 'chief-supervisor'
+            ? BOT_INBOX_SESSION_ID
+            : botHomeSessionId(botId),
         status: 'ready',
-        preview: 'Direct coordinator & specialist channel',
+        preview: latest?.preview ?? '',
         unreadCount: 0,
-        updatedAt: nowIso(),
+        updatedAt:
+          latest?.createdAt ?? String(room?.created_at ?? botCreatedAt),
       });
     }
     return items;
@@ -1351,7 +1375,7 @@ export class BotBridgeStore {
     ).length;
     const completedCount = items.filter(i => i.status === 'done').length;
 
-    const chats = this.listChats(bot.id, bot.name);
+    const chats = this.listChats(bot.id, bot.name, bot.createdAt);
     for (const t of activeThreads.slice(0, 8)) {
       if (!chats.some(c => c.threadId === t.id)) {
         chats.push({

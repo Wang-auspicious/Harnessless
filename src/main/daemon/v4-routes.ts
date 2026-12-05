@@ -1,3 +1,4 @@
+import {parseComposerRun} from './composer-run-options.ts';
 import {
   browserFilePreview,
   browserFileReference,
@@ -64,7 +65,6 @@ import type {
   CommandDomain,
 } from '../../shared/command-types.ts';
 import type {
-  ConversationRunOptions,
   AgentBindingKind,
   AgentRoleKey,
   ArtifactPinStatus,
@@ -88,70 +88,13 @@ import type {
 import {asRecord, optString, reqString} from '../../shared/validation.ts';
 
 export interface V4RouteHelpers {
+  readonly desktopApprovalTransport?: boolean;
   readonly readJsonBody: (req: IncomingMessage) => Promise<unknown>;
   readonly sendJson: (
     res: ServerResponse,
     statusCode: number,
     payload: unknown,
   ) => void;
-}
-
-function parseComposerRun(raw: unknown): ConversationRunOptions | undefined {
-  if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    throw new ForgeError('VALIDATION_ERROR', 'Invalid composer settings', 400);
-  const input = raw as Record<string, unknown>;
-  const options = {} as {
-    -readonly [K in keyof ConversationRunOptions]: ConversationRunOptions[K];
-  };
-  for (const key of ['model', 'providerId'] as const) {
-    if (input[key] !== undefined) options[key] = reqString(input, key, 240);
-  }
-  const {cliId, mode, thinkingLevel} = input;
-  if (cliId !== undefined) {
-    if (
-      typeof cliId !== 'string' ||
-      ![
-        'agy',
-        'codex',
-        'pi',
-        'claude',
-        'gemini',
-        'cursor',
-        'opencode',
-        'kimi',
-        'hermes',
-      ].includes(cliId)
-    )
-      throw new ForgeError('VALIDATION_ERROR', 'Unknown CLI selection', 400);
-    options.cliId = cliId as NonNullable<ConversationRunOptions['cliId']>;
-  }
-  if (mode !== undefined) {
-    if (mode !== 'auto' && mode !== 'live' && mode !== 'local')
-      throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
-    options.mode = mode;
-  }
-  if (thinkingLevel !== undefined) {
-    if (
-      thinkingLevel !== 'low' &&
-      thinkingLevel !== 'medium' &&
-      thinkingLevel !== 'high' &&
-      thinkingLevel !== 'xhigh' &&
-      thinkingLevel !== 'max'
-    )
-      throw new ForgeError('VALIDATION_ERROR', 'Invalid reasoning effort', 400);
-    options.thinkingLevel = thinkingLevel;
-  }
-  if (
-    (options.cliId && options.providerId) ||
-    (options.providerId && !options.model)
-  )
-    throw new ForgeError(
-      'VALIDATION_ERROR',
-      'Choose a single model connection',
-      400,
-    );
-  return options;
 }
 
 const VALID_MODES: readonly MasterSessionMode[] = ['solo', 'team'];
@@ -2217,17 +2160,33 @@ export async function handleV4Route(
       Number.isFinite(body['expectedRevision'])
         ? body['expectedRevision']
         : undefined;
-    const result = await master.commands.registry.dispatch({
-      sessionId,
-      commandId,
-      args,
-      actor,
-      threadId: optString(body, 'threadId', '', 120) || undefined,
-      expectedRevision,
-      idempotencyKey: optString(body, 'idempotencyKey', '', 200) || undefined,
-      confirmed:
-        typeof body['confirmed'] === 'boolean' ? body['confirmed'] : undefined,
-    });
+    const key = optString(body, 'idempotencyKey', '', 200);
+    if (key?.startsWith('approval:') || key?.startsWith('worker:'))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'This idempotency key is reserved for approval receipts.',
+        400,
+      );
+    const result = await master.commands.registry.dispatch(
+      {
+        sessionId,
+        commandId,
+        args,
+        actor,
+        threadId: optString(body, 'threadId', '', 120) || undefined,
+        sourcePostId: optString(body, 'sourcePostId', '', 160) || undefined,
+        expectedRevision,
+        idempotencyKey: key || undefined,
+        confirmed:
+          !helpers.desktopApprovalTransport &&
+          actor.kind === 'human' &&
+          body['confirmed'] === true,
+      },
+      {
+        requireApproval: helpers.desktopApprovalTransport,
+        untrustedTransport: true,
+      },
+    );
     if (result.status === 'pending_approval') {
       helpers.sendJson(res, 202, result);
       return true;
@@ -2336,6 +2295,12 @@ export async function handleV4Route(
   const cmdApprovalActionMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/commands\/approvals\/([^/]+)$/.exec(path);
   if (method === 'POST' && cmdApprovalActionMatch) {
+    if (helpers.desktopApprovalTransport)
+      throw new ForgeError(
+        'POLICY_DENIED',
+        'Answer this request from the desktop approval controls.',
+        403,
+      );
     const sessionId = decodeURIComponent(cmdApprovalActionMatch[1]!);
     const approvalId = decodeURIComponent(cmdApprovalActionMatch[2]!);
     const body = asRecord(await helpers.readJsonBody(req));
@@ -2362,6 +2327,10 @@ export async function handleV4Route(
       sessionId,
       approvalId,
       action,
+      expectedApprovalRevision:
+        typeof body.expectedApprovalRevision === 'number'
+          ? body.expectedApprovalRevision
+          : undefined,
       actor,
       note: optString(body, 'note', '', 1000) || undefined,
     });

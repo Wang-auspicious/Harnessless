@@ -110,9 +110,14 @@ export function ComposerToolbar({
   );
 }
 
-export function ComposerSeat({children, ...props}: ComponentProps<'div'>) {
+export function ComposerSeat({
+  children,
+  prompt,
+  ...props
+}: ComponentProps<'div'> & {prompt?: ReactNode}) {
   return (
     <div {...props} className="mpw-composer-seat">
+      {prompt}
       <div className="mpw-composer-stack">{children}</div>
     </div>
   );

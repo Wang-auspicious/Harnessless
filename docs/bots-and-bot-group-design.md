@@ -166,6 +166,10 @@ CREATE TABLE IF NOT EXISTS bot_group_pending (
 
 重构 [`StudioSidebar.tsx`](../src/renderer/src/components/v4/StudioSidebar.tsx) 与 [`sidebarProjectTree.ts`](../src/renderer/src/components/v4/sidebarProjectTree.ts)：
 
+左侧导航按 Bot 或群最近活动排列。点击专家 Bot 或它的「主聊天」进入专属会话；总管继续使用工程收件对话。专家主聊天复用房间消息与原生 CLI 执行链，由固定的单一 Bot 回复，独立保存于该 Bot 的 `sessions/home/`。侧栏按当前移交绑定或线程所属 Bot 显示工作线程。项目视图按工作区会话聚合线程；来自总管且只有仓库归属的线程分别进入对应项目，未知归属进入编排工作区。
+
+Bot 配置页的右栏参照 Orca Electron 的 `BotActivityPanel` 和 `BotChatsPanel`。动态页只呈现所选 Bot 的交付项、实际运行的线程和下一步建议。空闲时显示一条空态，新增交付项和派发线程共用加号入口。对话页按最近活动排序，可搜索标题、项目和摘要，点击整行打开原线程，子线程默认折叠。角色权限、模型和 SOUL 设置集中在中栏。
+
 1. **顶部导航收敛**：保留 `Inbox`、`Tasks`、`Loops`（原顶层独立 `Agents` 导航收口到 `Bots` 分区标题右侧的「管理 / 新建」入口，避免双入口割裂）。
 2. **独立 `Bots` 分区（位于 `Projects` 之上）**：
    - **折叠态（单行汇总）**：分区标题行内嵌紧凑头像条（`BotCollapsedPreview`），按紧急度排序 `attention > unread > working > idle`，右侧只显示一个聚合状态徽标（例如 `1 需确认` 或 `2 运行中`），整个 `Bots` 分区折叠后仅占 **1 行高度（32px）**。
@@ -232,3 +236,17 @@ CREATE TABLE IF NOT EXISTS bot_group_pending (
    - 核验打开历史 `DiskSentry W0-4` 线程时「，小队正在独立工作区内推进。」残缺气泡彻底消失。
    - 核验新建 3 成员 `BotGroup` 群聊并发送 `@PM Bot @架构 Bot` 触发同室对话与人工 Stop。
    - 核验 `Tasks` 中 `DiskSentry 产品审查会` 渲染为单份按分钟时间轴连续展示的活文档，且全流程 0 console error、0 未捕获异常、0 白屏。
+
+### 主聊天、模型与等待确认
+
+侧栏一次展开一个 Bot。打开主聊天时，历史工作线程折叠，用户可以逐批展开。输入框下选择的原生 CLI、模型和推理强度随本轮消息保存；同一 Bot 在不同 CLI 的原生会话分别续接。
+
+命令审批停靠在来源会话的输入框上方，一次显示一个请求。关闭窗口或离开对话后，未回答的审批仍保存在 SQLite，返回时可继续处理。命令审批和不可逆规格决定由本人确认。可逆规格决定沿用现有推荐项授权。跨项目通知由收件箱集中管理。
+
+命令审批的普通文本视图移植自 Orca 的 `NativeChatApprovalCard`、`native-chat-approval-card-frame`、`NativeChatApprovalOption` 和 `NativeChatPromptStrip`。使用相同版本的 Lucide 图标。收起仅折叠请求，详细参数超出三行才显示详情开关。项目与聊天标题栏不再重复显示同一审批计数。
+
+### 审批的会话记录
+
+审批保存在来源会话。会话记录用同一个审批 ID 锚定请求与结果。答复带请求版本，提交后保留答复者、理由和命令执行回执。桌面答复来自受信任的 Electron IPC。协调器工具须校验工作线程归属、正在运行的执行和理由，且只有启用代答后才可允许标明可委托的编辑。规格冻结、项目审批和不可逆决定保留本人确认。
+
+项目审批跨退出与重启等待。工作线程结束时其审批随之关闭。工作线程可以用当前派发凭证通过编排 CLI 请求审批，并显式指定等待期限。运行时据此记录超时，超时不执行命令。Orca 对 Claude 的原生倒计时还会读取工具结果确定结案原因，当前 headless CLI 传输尚未接入该事件。

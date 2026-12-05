@@ -1,3 +1,4 @@
+import {isModelDeprecatedError} from '../../shared/retired-cli-models.ts';
 /**
  * Unified Model Gateway, Provider/Account Pooling, Routing Groups, Named Profiles,
  * Agent Persona Bindings, External Connectors, and Local Privacy Secret Masking.
@@ -552,6 +553,8 @@ export function restorePrivacyMask(
 // Return a reason the operator can act on without persisting the raw transcript.
 function cliFailure(result: LocalCliInvokeResult): string {
   const target = [result.cliId, result.model].filter(Boolean).join(' · ');
+  if (isModelDeprecatedError(result.stderr))
+    return `${target} 已下线，请在输入框下方切换模型。`;
   if (result.timedOut) return `${target}: request timed out`;
   if (
     /model_not_found|model_not_in_accessible_catalog|unknown model/i.test(
@@ -579,6 +582,8 @@ function cliFailure(result: LocalCliInvokeResult): string {
 }
 
 export interface ModelInvocationResult {
+  readonly terminalExit?: true;
+  readonly hasNativeImage?: boolean;
   readonly attestedModel?: string;
   readonly mode: 'live-api' | 'live-cli' | 'local-deterministic';
   readonly modelLabel: string;
@@ -1630,6 +1635,10 @@ export class ModelGatewayEngine {
    * masquerading as a live external model when no key or CLI is configured.
    */
   async invokeAgentModel(input: {
+    readonly claudeTerminal?: LocalCliInvokeRequest['claudeTerminal'];
+    readonly onNativeTerminal?: LocalCliInvokeRequest['onNativeTerminal'];
+    readonly onNativeImage?: LocalCliInvokeRequest['onNativeImage'];
+    readonly onNativePrompt?: LocalCliInvokeRequest['onNativePrompt'];
     readonly onWebFetch?: LocalCliInvokeRequest['onWebFetch'];
     readonly onCommentary?: LocalCliInvokeRequest['onCommentary'];
     readonly onResponseText?: (text: string) => void;
@@ -1744,6 +1753,8 @@ export class ModelGatewayEngine {
       let responseText = '';
       let nextTextAt = 0;
       const result = await invokeLocalCli({
+        claudeTerminal: input.claudeTerminal,
+        onNativeTerminal: input.onNativeTerminal,
         cliId,
         model,
         systemPrompt,
@@ -1753,6 +1764,8 @@ export class ModelGatewayEngine {
           ? {requirePinnedPi: true}
           : {}),
         strictToolFree: input.toolFree,
+        onNativePrompt: input.onNativePrompt,
+        onNativeImage: input.onNativeImage,
         onWebFetch: input.onWebFetch,
         onCommentary:
           input.onCommentary &&
@@ -1800,6 +1813,8 @@ export class ModelGatewayEngine {
       if (
         !result.ok ||
         (!result.text &&
+          !result.terminalExit &&
+          !result.hasNativeImage &&
           !result.toolTraces?.some(
             trace => trace.publication || trace.artifactOpen,
           ))
@@ -1812,6 +1827,8 @@ export class ModelGatewayEngine {
         modelLabel: `${result.cliId} · ${result.model}`,
         attestedModel: result.attestedModel,
         providerName: result.cliId,
+        terminalExit: result.terminalExit,
+        hasNativeImage: result.hasNativeImage,
         text: restorePrivacyMask(result.text, tokenMap),
         thinking: result.thinking,
         toolTraces: result.toolTraces,

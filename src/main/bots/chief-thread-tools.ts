@@ -89,7 +89,8 @@ const initialized = new WeakSet<ForgeStore>();
 function schema(store: ForgeStore) {
   if (initialized.has(store)) return;
   store.db.exec(`
-    UPDATE chief_threads SET status='paused', operation=NULL,error='运行时中断，需重新核对工作树'
+    UPDATE chief_threads SET status='paused', operation=NULL, terminal_id=NULL,
+      error='运行时中断，需重新核对工作树'
       WHERE operation IS NOT NULL OR status IN ('starting','running');
   `);
   initialized.add(store);
@@ -365,6 +366,7 @@ function under(root: string, path: string) {
 type RuntimeServices = Omit<ChiefThreadToolContext, 'invocationSource'>;
 const queueRuns = new WeakMap<ForgeStore, Promise<void>>();
 const stoppedQueues = new WeakSet<ForgeStore>();
+const nativeBotTurns = new WeakMap<ForgeStore, Map<string, AbortController>>();
 export function resumeChiefThreadQueue(
   services: RuntimeServices,
 ): Promise<void> {
@@ -473,6 +475,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         'worker-end',
         'assistant-message',
         'tool-call',
+        'native-prompt',
         'checkpoint',
       ].includes(kind)
     )
@@ -490,7 +493,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (existingId !== undefined) {
       sql
         .prepare(
-          'UPDATE chief_thread_events SET data_json=?, created_at=? WHERE thread_id=? AND kind=? AND id=?',
+          "UPDATE chief_thread_events SET data_json=?, created_at=CASE WHEN kind='native-prompt' THEN created_at ELSE ? END WHERE thread_id=? AND kind=? AND id=?",
         )
         .run(JSON.stringify(payload), createdAt, threadId, kind, existingId);
     }
@@ -1859,6 +1862,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     orchMeta?: LightweightOrchMeta,
   ) {
     const bot = resolveBotIdentity(thread.botId);
+    const targetCli = benchmarkModelLocked()
+      ? 'pi'
+      : (source.composerRun?.cliId ?? bot.primaryCli);
+    const claudeTerminal =
+      targetCli === 'claude' && source.composerRun?.claudeTerminal === true;
+    const activeTurns =
+      nativeBotTurns.get(store) ?? new Map<string, AbortController>();
+    nativeBotTurns.set(store, activeTurns);
+    if (activeTurns.has(thread.id)) conflict('此会话已有一个原生 CLI 调用。');
+    const nativeTurn =
+      targetCli === 'claude' || targetCli === 'codex'
+        ? new AbortController()
+        : undefined;
+    if (nativeTurn) activeTurns.set(thread.id, nativeTurn);
     const workerId = thread.id + ':bot';
     const ts = now();
     sql
@@ -1969,7 +1986,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         fetchEvents.set(call.id, {eventId, call});
       };
-      const targetCli = benchmarkModelLocked() ? 'pi' : bot.primaryCli;
       const existingSessionRow = sql
         .prepare(
           'SELECT provider_session_id, transcript_path, synced_turn_cursor FROM chief_threads WHERE id=?',
@@ -1990,8 +2006,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         sql
           .prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?')
           .run(nativeSessionFile, thread.id);
-      const resumeCodexId =
-        targetCli === 'codex' && existingSessionRow?.provider_session_id
+      const resumeProviderId =
+        ((targetCli === 'codex' && /^codex\s*[:·]/i.test(thread.modelLabel)) ||
+          (targetCli === 'claude' &&
+            /^claude(?:-code)?\s*[:·]/i.test(thread.modelLabel))) &&
+        existingSessionRow?.provider_session_id
           ? existingSessionRow.provider_session_id
           : undefined;
 
@@ -2024,7 +2043,76 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         // Never block native CLI launch on optional audit turn append.
       }
 
+      const nativePromptEvents = new Map<string, number>();
+      const terminalDispatchId = claudeTerminal
+        ? sql
+            .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+            .get(thread.id)?.dispatch_id
+        : undefined;
+      const terminalDispatch =
+        typeof terminalDispatchId === 'string'
+          ? master.orchestration.getDispatch(terminalDispatchId)
+          : null;
       const inv = await master.gateway.invokeAgentModel({
+        claudeTerminal: claudeTerminal
+          ? {
+              threadId: thread.id,
+              workerDispatchId:
+                terminalDispatch?.status === 'dispatched'
+                  ? terminalDispatch.id
+                  : undefined,
+            }
+          : undefined,
+        onNativeTerminal: terminalId => {
+          sql
+            .prepare('UPDATE chief_threads SET terminal_id=? WHERE id=?')
+            .run(terminalId, thread.id);
+          publishThreadSnapshot(store, master, thread.id);
+        },
+        onNativeImage: image =>
+          event(thread.id, 'native-image', {image, workerId}),
+        onNativePrompt: prompt => {
+          const existing = nativePromptEvents.get(prompt.id);
+          const eventId = event(
+            thread.id,
+            'native-prompt',
+            {prompt, workerId},
+            existing,
+          );
+          nativePromptEvents.set(prompt.id, eventId);
+          if (
+            !existing &&
+            terminalDispatch?.status === 'dispatched' &&
+            prompt.source === 'terminal' &&
+            prompt.status === 'pending'
+          ) {
+            try {
+              master.orchestration.sendMessage({
+                runId: terminalDispatch.runId,
+                fromHandle: terminalDispatch.assigneeHandle,
+                type: 'escalation',
+                priority: 'high',
+                subject: 'Claude terminal permission request',
+                threadId: thread.id,
+                body: JSON.stringify({
+                  toolName: prompt.toolName,
+                  approvalId: prompt.id,
+                  revision: 1,
+                  threadId: thread.id,
+                  mayAllow:
+                    master.commands.registry.coordinatorApprovalsEnabled(),
+                }),
+                payload: {
+                  dispatchId: terminalDispatch.id,
+                  approvalId: prompt.id,
+                },
+              });
+              master.collab.onChiefBatchReady?.(terminalDispatch.runId);
+            } catch {
+              // A stale dispatch must never crash the native prompt poll timer.
+            }
+          }
+        },
         onWebFetch: recordWebFetch,
         composerRun: source.composerRun,
         onCommentary: (_id, text) => {
@@ -2057,20 +2145,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
         },
         agentId: bot.gatewayAgentId,
+        signal: nativeTurn?.signal,
         cliOverride: targetCli,
         modelOverride: benchmarkModelLocked()
           ? BENCHMARK_PI_MODEL
-          : bot.model.trim() || undefined,
+          : targetCli === bot.primaryCli
+            ? bot.model.trim() || undefined
+            : undefined,
         cwd,
         enableTools: !benchmarkModelLocked(),
         persistSession: !benchmarkModelLocked(),
         sessionFile: nativeSessionFile,
-        resumeSessionId: resumeCodexId,
+        resumeSessionId: resumeProviderId,
         extraEnv,
         thinkingLevel: 'low',
         systemPrompt,
         userPrompt,
       });
+      nativeTurn?.signal.throwIfAborted();
 
       for (const [index, trace] of (inv.toolTraces ?? []).entries()) {
         if (trace.webFetch)
@@ -2090,6 +2182,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (
         inv.mode === 'local-deterministic' ||
         (!replyText &&
+          !inv.terminalExit &&
+          !inv.hasNativeImage &&
           !inv.toolTraces?.some(
             trace => trace.publication || trace.artifactOpen,
           ))
@@ -2265,6 +2359,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         modelLabel: inv.modelLabel,
       };
     } catch (error) {
+      if (nativeTurn?.signal.aborted) {
+        sql
+          .prepare(
+            'UPDATE chief_threads SET operation=NULL,active_tool=NULL WHERE id=?',
+          )
+          .run(thread.id);
+        event(thread.id, 'interrupted', {workerId});
+        return {...get(thread.id), reply: ''};
+      }
       const message = error instanceof Error ? error.message : String(error);
       sql
         .prepare(
@@ -2333,6 +2436,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         master.collab.onChiefBatchReady?.(orchMeta.runId);
       }
       throw error;
+    } finally {
+      if (nativeTurn) activeTurns.delete(thread.id);
+      if (claudeTerminal) {
+        sql
+          .prepare('UPDATE chief_threads SET terminal_id=NULL WHERE id=?')
+          .run(thread.id);
+        publishThreadSnapshot(store, master, thread.id);
+      }
     }
   }
 
@@ -2724,6 +2835,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       event(thread.id, 'instruction', input);
       if (input.action === 'pause') {
         stopPersistentPi(store, thread.id);
+        nativeBotTurns.get(store)?.get(thread.id)?.abort();
+        sql
+          .prepare('UPDATE chief_threads SET terminal_id=NULL WHERE id=?')
+          .run(thread.id);
         status(thread.id, 'paused');
         return get(thread.id);
       }

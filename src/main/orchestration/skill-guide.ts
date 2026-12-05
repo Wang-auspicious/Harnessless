@@ -77,6 +77,8 @@ ${cli} dispatch fail --dispatch <dispatch_id> --error "<reason>" --json
 \`\`\`bash
 ${cli} send --run <run_id> --from <handle> [--to <handle>] --type <status|worker_done|heartbeat|escalation|handoff|question|decision_gate> --subject "<subject>" [--body "<body>"] [--task-id <id>] [--dispatch-id <id>] [--dispatch-capability <token>] [--outcome succeeded|failed] [--files-modified "a.ts,b.ts"] --json
 ${cli} check --run <run_id> [--ack <delivery_id>] [--generation <n>] [--peek] [--wait] [--timeout-ms 30000] --json
+${cli} approval request --run <run_id> --dispatch-id <id> --dispatch-capability <token> --request-id <stable-id> --command <doc.block.edit|packet.spec.freeze> --args '<json>' [--wait] [--timeout-ms 120000] --json
+${cli} approval status --run <run_id> --dispatch-id <id> --dispatch-capability <token> --id <approval_id> --json
 ${cli} ask --run <run_id> --dispatch-id <id> --from <handle> (--question "<q>" | --resume <msg_id>) [--options "opt1,opt2"] [--wait] [--timeout-ms 600000] --json
 ${cli} reply --id <msg_id> --from <handle> --body "<answer>" [--generation <n>] --json
 \`\`\`

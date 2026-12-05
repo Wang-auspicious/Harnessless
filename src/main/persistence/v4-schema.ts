@@ -22,6 +22,7 @@ export function initV4Schema(db: DatabaseSync): void {
       'ALTER TABLE repositories ADD COLUMN verify_command_revision INTEGER NOT NULL DEFAULT 0',
     );
   }
+  migrateCommandApprovals(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS v4_removed_conversations (
       session_id TEXT PRIMARY KEY REFERENCES v4_master_sessions(id) ON DELETE CASCADE
@@ -499,11 +500,21 @@ export function initV4Schema(db: DatabaseSync): void {
       decision_note TEXT,
       executed_execution_id TEXT,
       created_at TEXT NOT NULL,
-      decided_at TEXT
+      decided_at TEXT,
+      source_post_id TEXT,
+      request_key TEXT,
+      response_kind TEXT,
+      expires_at TEXT,
+      worker_dispatch_id TEXT,
+      worker_scope INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE INDEX IF NOT EXISTS idx_v4_cmd_approvals_session
       ON v4_command_approvals(session_id, status, created_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_v4_cmd_approval_request
+      ON v4_command_approvals(session_id, request_key) WHERE request_key IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_v4_cmd_approval_deadline
+      ON v4_command_approvals(expires_at) WHERE status='pending' AND expires_at IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS v4_swarm_threads (
       thread_id TEXT PRIMARY KEY,
@@ -670,4 +681,23 @@ export function initV4Schema(db: DatabaseSync): void {
       SELECT 1 FROM v4_decision_items d JOIN v4_rewound_posts r ON r.post_id=d.source_post_id
       WHERE i.entity_type='decision' AND d.id=i.entity_id
     );`);
+}
+
+function migrateCommandApprovals(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(v4_command_approvals)').all();
+  if (!columns.length) return;
+  if (!columns.some(column => column.name === 'worker_scope'))
+    db.exec(
+      'ALTER TABLE v4_command_approvals ADD COLUMN worker_scope INTEGER NOT NULL DEFAULT 0',
+    );
+  for (const name of [
+    'source_post_id',
+    'request_key',
+    'response_kind',
+    'expires_at',
+    'worker_dispatch_id',
+  ]) {
+    if (!columns.some(column => column.name === name))
+      db.exec(`ALTER TABLE v4_command_approvals ADD COLUMN ${name} TEXT`);
+  }
 }

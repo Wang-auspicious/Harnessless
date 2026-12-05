@@ -1,6 +1,5 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
-import {clampVisualName} from '../../../../shared/naming-budget.ts';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
 import type {
@@ -32,6 +31,7 @@ export interface SidebarWorkerNode {
 }
 
 export interface SidebarSessionNode {
+  readonly rowKey: string;
   readonly session: MasterSession;
   readonly isOrchestrationInbox: boolean;
   readonly baseTitle: string;
@@ -378,16 +378,10 @@ export function buildSidebarProjectTree(
 
   const filteredThreads = allMergedThreads.filter(matchesThreadQuery);
 
-  const inboxThreads = filteredThreads.filter(
-    th =>
-      th.sessionId === BOT_INBOX_SESSION_ID ||
-      th.sourceSessionId === BOT_INBOX_SESSION_ID,
-  );
-
   // Build repoId -> projectKey lookup from real workspace sessions so inbox/cross-repo
   // orchestration sessions attach right inside their owning repository project!
   const repoIdToProjectKey = new Map<string, string>();
-  const folderNameToProjectKey = new Map<string, string>();
+  const folderNameToProjectKey = new Map<string, string | null>();
   const projectBuckets = new Map<
     string,
     {
@@ -436,7 +430,11 @@ export function buildSidebarProjectTree(
       bucket.repoIds.add(s.repoId);
       repoIdToProjectKey.set(s.repoId, bucket.key);
     }
-    folderNameToProjectKey.set(bucket.folderName.toLowerCase(), bucket.key);
+    const name = bucket.folderName.toLowerCase();
+    if (!folderNameToProjectKey.has(name))
+      folderNameToProjectKey.set(name, bucket.key);
+    else if (folderNameToProjectKey.get(name) !== bucket.key)
+      folderNameToProjectKey.set(name, null);
   }
 
   const hideBotOwned =
@@ -448,76 +446,49 @@ export function buildSidebarProjectTree(
     return resolveCanonicalBotId(th.botId, input.registeredBotIds) !== null;
   };
   const visibleThreads = filteredThreads.filter(th => !isHiddenBotWorker(th));
-  const visibleInboxThreads = inboxThreads.filter(th => !isHiddenBotWorker(th));
-
-  // Attach BOT_INBOX_SESSION_ID (or synthesize an orchestration session node if threads exist
-  // without an explicit inbox session record) under the owning project!
-  const orphanThreads = visibleThreads.filter(
-    th =>
-      th.sessionId !== BOT_INBOX_SESSION_ID &&
-      th.sourceSessionId !== BOT_INBOX_SESSION_ID &&
-      !workspaceSessions.some(
-        s => s.id === th.sessionId || s.id === th.sourceSessionId,
-      ),
-  );
-  const pooledInboxThreads = [...visibleInboxThreads, ...orphanThreads];
-
-  if (pooledInboxThreads.length > 0) {
-    // Resolve best owning project bucket from the threads' repoId or repoLabel.
-    let targetKey: string | null = null;
-    for (const th of pooledInboxThreads) {
-      if (th.repoId && repoIdToProjectKey.has(th.repoId)) {
-        targetKey = repoIdToProjectKey.get(th.repoId)!;
-        break;
-      }
-      if (th.repoLabel) {
-        const byName = folderNameToProjectKey.get(th.repoLabel.toLowerCase());
-        if (byName) {
-          targetKey = byName;
-          break;
-        }
-      }
-    }
-    const targetBucket = targetKey
-      ? projectBuckets.get(targetKey)!
-      : ensureBucket('', defaultBucketLabel, true);
-
-    const effectiveInbox: MasterSession = inboxSession ?? {
-      id: BOT_INBOX_SESSION_ID,
-      title: t(input.language, 'Bot 编排任务', 'Bot orchestration'),
-      mode: 'team',
-      executionMode: 'local',
-      workspacePath: targetBucket.folderPath,
-      sessionKind: 'workspace',
-      hubId: '',
-      repoId: [...targetBucket.repoIds][0] ?? '',
-      stage: 'executing',
-      term: 1,
-      crPassed: false,
-      activePlanId: null,
-      createdAt: pooledInboxThreads[0]!.createdAt,
-      updatedAt: pooledInboxThreads[0]!.updatedAt,
-    };
-    if (!targetBucket.sessions.some(s => s.id === effectiveInbox.id)) {
-      targetBucket.sessions.push(effectiveInbox);
-    }
-  }
-
-  // 3. Map worker threads to their parent session IDs and build recursive Level-3/4 worker trees.
   const workersBySessionId = new Map<string, UnifiedThreadProjection[]>();
-  const allKnownSessionIds = new Set<string>();
-  for (const bucket of projectBuckets.values()) {
-    for (const s of bucket.sessions) allKnownSessionIds.add(s.id);
-  }
+  const inboxByProject = new Map<string, UnifiedThreadProjection[]>();
   for (const th of visibleThreads) {
-    const ownerSessionId = allKnownSessionIds.has(th.sessionId)
+    const sessionId = workspaceSessionIdSet.has(th.sessionId)
       ? th.sessionId
-      : allKnownSessionIds.has(th.sourceSessionId)
+      : workspaceSessionIdSet.has(th.sourceSessionId)
         ? th.sourceSessionId
-        : BOT_INBOX_SESSION_ID;
-    const list = workersBySessionId.get(ownerSessionId) ?? [];
-    list.push(th);
-    workersBySessionId.set(ownerSessionId, list);
+        : null;
+    if (sessionId) {
+      const siblings = workersBySessionId.get(sessionId) ?? [];
+      siblings.push(th);
+      workersBySessionId.set(sessionId, siblings);
+      continue;
+    }
+    const projectKey = th.repoId
+      ? repoIdToProjectKey.get(th.repoId)
+      : folderNameToProjectKey.get(th.repoLabel.toLowerCase());
+    const bucket =
+      (projectKey && projectBuckets.get(projectKey)) ||
+      ensureBucket('', defaultBucketLabel, true);
+    const siblings = inboxByProject.get(bucket.key) ?? [];
+    if (!siblings.length) {
+      bucket.sessions.push(
+        inboxSession ?? {
+          id: BOT_INBOX_SESSION_ID,
+          title: t(input.language, 'Bot 编排任务', 'Bot orchestration'),
+          mode: 'team',
+          executionMode: 'local',
+          workspacePath: bucket.folderPath,
+          sessionKind: 'workspace',
+          hubId: '',
+          repoId: th.repoId,
+          stage: 'executing',
+          term: 1,
+          crPassed: false,
+          activePlanId: null,
+          createdAt: th.createdAt,
+          updatedAt: th.updatedAt,
+        },
+      );
+    }
+    siblings.push(th);
+    inboxByProject.set(bucket.key, siblings);
   }
 
   const buildWorkerTree = (
@@ -566,7 +537,7 @@ export function buildSidebarProjectTree(
         ),
       ).map(c => buildNode(c, nextSeen));
       return {
-        thread: {...th, title: clampVisualName(th.title)},
+        thread: th,
         brand: resolveWorkerBrand(th.vendorBrand, th.botId),
         isActive,
         isSpinning,
@@ -638,7 +609,10 @@ export function buildSidebarProjectTree(
       const nextSeen = new Set(seen);
       nextSeen.add(s.id);
 
-      const workers = workersBySessionId.get(s.id) ?? [];
+      const workers =
+        (s.id === BOT_INBOX_SESSION_ID
+          ? inboxByProject.get(bucket.key)
+          : workersBySessionId.get(s.id)) ?? [];
       const latest = workers
         .filter(th => !th.archived)
         .sort(
@@ -714,10 +688,13 @@ export function buildSidebarProjectTree(
         0,
       );
       const summary = wfSummaryById.get(s.id);
-      const {baseTitle: rawBaseTitle, forkBadge} = parseForkTitle(s);
-      const baseTitle = clampVisualName(rawBaseTitle);
+      const {baseTitle, forkBadge} = parseForkTitle(s);
 
       return {
+        rowKey:
+          s.id === BOT_INBOX_SESSION_ID
+            ? JSON.stringify([bucket.key, s.id])
+            : s.id,
         session: s,
         isOrchestrationInbox: s.id === BOT_INBOX_SESSION_ID,
         baseTitle,
@@ -760,7 +737,8 @@ export function buildSidebarProjectTree(
     const hasActiveSession = (nodes: readonly SidebarSessionNode[]): boolean =>
       nodes.some(
         n =>
-          n.session.id === input.activeSessionId ||
+          (n.session.id !== BOT_INBOX_SESSION_ID &&
+            n.session.id === input.activeSessionId) ||
           hasActiveSession(n.forkChildren) ||
           n.workerNodes.some(
             w => w.thread.threadId === input.activeLiveThreadId,
