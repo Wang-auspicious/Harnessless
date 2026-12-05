@@ -1,9 +1,6 @@
 /**
- * Native CLI JSONL transcript decoders & incremental byte-offset reader.
- * Architecture parity reference:
- * - Orca `src/main/native-chat/transcript-line-decoders-omp.ts` (lines 31-155)
- * - Orca `src/main/native-chat/transcript-line-decoders-codex.ts` (lines 17-140)
- * - Orca `src/main/native-chat/session-file-resolver.ts` (lines 87-160)
+ * Native CLI JSONL transcript decoders & incremental byte-offset reader
+ * for Pi, Codex, and Claude Code session files.
  */
 
 import {closeSync, existsSync, openSync, readSync, statSync} from 'node:fs';
@@ -71,8 +68,7 @@ function toolResultToText(content: unknown): string {
 }
 
 /**
- * Decodes one Pi/OMP JSONL session line into a structured NativeTranscriptMessage.
- * Mirrors Orca `decodeOmpTranscriptLine` (`transcript-line-decoders-omp.ts:31-129`).
+ * Decodes one Pi JSONL session line into a structured NativeTranscriptMessage.
  */
 export function decodePiTranscriptLine(
   line: string,
@@ -84,7 +80,10 @@ export function decodePiTranscriptLine(
   } catch {
     return null;
   }
-  if (!record || (record.type !== 'message' && record.type !== 'custom_message')) {
+  if (
+    !record ||
+    (record.type !== 'message' && record.type !== 'custom_message')
+  ) {
     return null;
   }
 
@@ -160,7 +159,11 @@ export function decodePiTranscriptLine(
     for (const raw of message.content) {
       const part = asRecord(raw);
       if (!part) continue;
-      if (part.type === 'text' && typeof part.text === 'string' && part.text.trim()) {
+      if (
+        part.type === 'text' &&
+        typeof part.text === 'string' &&
+        part.text.trim()
+      ) {
         blocks.push({type: 'text', text: part.text});
       } else if (
         part.type === 'thinking' &&
@@ -183,7 +186,10 @@ export function decodePiTranscriptLine(
   const errorMessage = extractString(message.errorMessage) ?? undefined;
 
   if (blocks.length === 0) {
-    if (role === 'assistant' && (stopReason === 'aborted' || stopReason === 'error')) {
+    if (
+      role === 'assistant' &&
+      (stopReason === 'aborted' || stopReason === 'error')
+    ) {
       return {
         id,
         role: 'system',
@@ -233,7 +239,8 @@ export function decodeCodexTranscriptLine(
 
   const timestamp = parseTimestamp(record.timestamp);
   const payload = asRecord(record.payload) ?? record;
-  const id = extractString(payload.id) ?? extractString(record.id) ?? fallbackId;
+  const id =
+    extractString(payload.id) ?? extractString(record.id) ?? fallbackId;
 
   if (record.type === 'response_item' || !record.payload) {
     if (payload.type === 'message') {
@@ -352,12 +359,83 @@ export interface IncrementalTranscriptReadResult {
 }
 
 /**
- * Incremental byte-offset JSONL reader mirroring Orca `transcript-incremental-reader.ts`.
+ * Decodes one Claude Code JSONL session line into a structured NativeTranscriptMessage.
+ */
+export function decodeClaudeTranscriptLine(
+  line: string,
+  fallbackId: string,
+): NativeTranscriptMessage | null {
+  let record: Record<string, unknown> | null = null;
+  try {
+    record = asRecord(JSON.parse(line));
+  } catch {
+    return null;
+  }
+  if (!record || record.isMeta === true) return null;
+  const type = extractString(record.type);
+  if (type !== 'user' && type !== 'assistant') return null;
+
+  const id = extractString(record.uuid) ?? fallbackId;
+  const timestamp = parseTimestamp(record.timestamp);
+  const message = asRecord(record.message);
+  if (!message) return null;
+
+  const blocks: NativeTranscriptBlock[] = [];
+  if (typeof message.content === 'string' && message.content.trim()) {
+    blocks.push({type: 'text', text: message.content});
+  } else if (Array.isArray(message.content)) {
+    for (const raw of message.content) {
+      const item = asRecord(raw);
+      if (!item) continue;
+      if (
+        item.type === 'text' &&
+        typeof item.text === 'string' &&
+        item.text.trim()
+      ) {
+        blocks.push({type: 'text', text: item.text});
+      } else if (
+        item.type === 'thinking' &&
+        typeof item.thinking === 'string' &&
+        item.thinking.trim()
+      ) {
+        blocks.push({type: 'thinking', text: item.thinking});
+      } else if (item.type === 'tool_use') {
+        blocks.push({
+          type: 'tool-call',
+          name: extractString(item.name) ?? 'tool',
+          input: item.input,
+          ...(typeof item.id === 'string' ? {toolCallId: item.id} : {}),
+        });
+      } else if (item.type === 'tool_result') {
+        blocks.push({
+          type: 'tool-result',
+          output: toolResultToText(item.content),
+          ...(item.is_error === true ? {isError: true} : {}),
+          ...(typeof item.tool_use_id === 'string'
+            ? {toolCallId: item.tool_use_id}
+            : {}),
+        });
+      }
+    }
+  }
+  if (blocks.length === 0) return null;
+  const hasOnlyToolResults = blocks.every(b => b.type === 'tool-result');
+  return {
+    id,
+    role: hasOnlyToolResults ? 'tool' : type,
+    blocks,
+    timestamp,
+    source: 'transcript',
+  };
+}
+
+/**
+ * Incremental byte-offset JSONL reader.
  * Reads only newly appended complete lines since `fromByteOffset`.
  */
 export function readNativeTranscriptIncremental(
   filePath: string,
-  cliId: 'pi' | 'codex',
+  cliId: 'pi' | 'codex' | 'claude',
   fromByteOffset = 0,
 ): IncrementalTranscriptReadResult {
   if (!filePath || !existsSync(filePath)) {
@@ -388,7 +466,11 @@ export function readNativeTranscriptIncremental(
   const completeSlice = rawBuf.subarray(0, lastNewline + 1).toString('utf8');
   const nextByteOffset = start + lastNewline + 1;
   const decoder =
-    cliId === 'codex' ? decodeCodexTranscriptLine : decodePiTranscriptLine;
+    cliId === 'codex'
+      ? decodeCodexTranscriptLine
+      : cliId === 'claude'
+        ? decodeClaudeTranscriptLine
+        : decodePiTranscriptLine;
   const messages: NativeTranscriptMessage[] = [];
   const lines = completeSlice.split(/\r?\n/);
   for (let idx = 0; idx < lines.length; idx++) {
@@ -398,4 +480,14 @@ export function readNativeTranscriptIncremental(
     if (msg) messages.push(msg);
   }
   return {messages, nextByteOffset, totalBytes: stat.size};
+}
+
+export function detectNativeTranscriptCli(
+  modelLabel: string,
+  filePath: string,
+): 'pi' | 'codex' | 'claude' {
+  const raw = `${modelLabel} ${filePath}`.toLowerCase();
+  if (raw.includes('codex') || raw.includes('rollout')) return 'codex';
+  if (raw.includes('claude')) return 'claude';
+  return 'pi';
 }

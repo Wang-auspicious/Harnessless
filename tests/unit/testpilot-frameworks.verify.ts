@@ -17,7 +17,7 @@ import type {TestPlan} from '../../src/shared/testing-types.ts';
 import {executeTestSuite} from '../../src/main/verification/testing/executor.ts';
 
 const modules = process.env['TESTPILOT_VERIFY_NODE_MODULES'];
-const trusted = process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] === '1';
+const trusted = process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] === '1';
 const history = process.env['TESTPILOT_VERIFY_HISTORY_ROOT'];
 
 async function execute(
@@ -54,7 +54,7 @@ function linkModules(root: string) {
 
 test(
   'pytest executes a real test and reports line and branch coverage',
-  {skip: !trusted || !process.env['FORGEOPS_TESTPILOT_PYTHON']},
+  {skip: !trusted || !process.env['HARNESSLESS_TESTPILOT_PYTHON']},
   async () => {
     const root = makeProject();
     try {
@@ -145,7 +145,7 @@ for (const [reference, sample] of [
 ] as const) {
   test(
     `Historical ${reference}/${sample} tests execute on an isolated copy`,
-    {skip: !trusted || !history || !process.env['FORGEOPS_TESTPILOT_PYTHON']},
+    {skip: !trusted || !history || !process.env['HARNESSLESS_TESTPILOT_PYTHON']},
     async () => {
       const root = makeProject();
       try {
@@ -313,7 +313,7 @@ test(
       };
       writeFileSync(
         join(root, 'playwright.config.cjs'),
-        `const config = ${JSON.stringify(configuration)}; config.use.baseURL = process.env.FORGEOPS_TEST_BASE_URL; module.exports = config;`,
+        `const config = ${JSON.stringify(configuration)}; config.use.baseURL = process.env.HARNESSLESS_TEST_BASE_URL; module.exports = config;`,
       );
       const html = `<form><label>Name<input name="student"></label><button>Register</button></form><div role="status"></div><script>
       document.querySelector('form').onsubmit = async event => {
@@ -353,7 +353,7 @@ test(
           const invalid = observe();
           await page.getByRole('button', {name: 'Register'}).click();
           const firstResponse = await invalid;
-          expect((await firstResponse.json()).revision).toBe(process.env.FORGEOPS_EXPECTED_REVISION);
+          expect((await firstResponse.json()).revision).toBe(process.env.HARNESSLESS_EXPECTED_REVISION);
           await expect(page.getByRole('status')).toHaveText('Name required', {timeout: 2000});
           await page.getByLabel('Name').fill('Ada');
           const valid = observe();
@@ -362,7 +362,7 @@ test(
           await expect(page.getByRole('status')).toHaveText('Registered Ada');
           expect(networkErrors).toEqual([]);
         } finally {
-          await info.attach('forgeops-browser-diagnostics', {body: JSON.stringify({consoleErrors, networkErrors}), contentType: 'application/json'});
+          await info.attach('harnessless-browser-diagnostics', {body: JSON.stringify({consoleErrors, networkErrors}), contentType: 'application/json'});
         }
       });`,
       );

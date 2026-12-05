@@ -796,3 +796,17 @@ export async function stopBotGroup(groupId: string): Promise<{
     body: {},
   });
 }
+
+export async function rewindBotGroup(
+  groupId: string,
+  messageId: string,
+): Promise<{
+  readonly removedCount: number;
+  readonly removedText: string;
+  readonly stoppedOperationIds: readonly string[];
+}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}/rewind`, {
+    method: 'POST',
+    body: {messageId},
+  });
+}

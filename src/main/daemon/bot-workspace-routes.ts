@@ -1160,6 +1160,12 @@ export async function handleBotGroupRoute(
     const outcome = await master.botGroups.stopGroup(groupId);
     return send(outcome);
   }
+  if (groupId && action === 'rewind' && req.method === 'POST') {
+    const b = await body();
+    const messageId = reqString(b, 'messageId', 200);
+    const outcome = await master.botGroups.rewindGroup(groupId, messageId);
+    return send(outcome);
+  }
 
   throw new ForgeError('NOT_FOUND', 'Unknown bot-group route', 404);
 }

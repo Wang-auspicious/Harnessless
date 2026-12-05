@@ -105,7 +105,7 @@ export function parseTestResult(
             for (const attachment of rows(attempt['attachments'])) {
               const body = attachment['body'];
               if (
-                attachment['name'] !== 'forgeops-browser-diagnostics' ||
+                attachment['name'] !== 'harnessless-browser-diagnostics' ||
                 attachment['contentType'] !== 'application/json' ||
                 typeof body !== 'string' ||
                 body.length > 16_384

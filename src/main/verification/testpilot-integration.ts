@@ -318,7 +318,7 @@ export async function executeIntegration(input: {
         change.worktreePath,
         identity,
         node.fileScope,
-        `refs/forgeops/testpilot/${change.id}/${epoch}/${group.id}/${node.attemptCount + 1}`,
+        `refs/harnessless/testpilot/${change.id}/${epoch}/${group.id}/${node.attemptCount + 1}`,
         input.assertCurrent,
       );
     }

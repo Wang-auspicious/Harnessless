@@ -32,8 +32,8 @@ test('filters out routine greeting threads while keeping real engineering tasks'
     false,
   );
   assert.equal(
-    cleanTaskRepoName('forgeops-qa-loan-20261202-215720'),
-    'forgeops-qa-loan',
+    cleanTaskRepoName('harnessless-qa-loan-20261202-215720'),
+    'harnessless-qa-loan',
   );
 });
 
@@ -83,9 +83,9 @@ test('builds live execution steps and activity timeline from task state', () => 
     linkedEntityType: 'thread',
     linkedEntityId: 'th-1',
     linkedEntityLabel: 'th-1',
-    repoLabel: 'forgeops-qa-loan-20261202-215720',
+    repoLabel: 'harnessless-qa-loan-20261202-215720',
     dueLabel: '',
-    repoPath: 'd:/workspaces/forgeops-qa-loan',
+    repoPath: 'd:/workspaces/harnessless-qa-loan',
     authorizedPaths: ['loan.py', 'test_loan.py'],
     proposedPaths: [],
     verifyCommand: 'pytest -q',

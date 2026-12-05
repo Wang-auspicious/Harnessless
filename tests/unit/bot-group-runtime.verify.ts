@@ -541,3 +541,56 @@ test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_
     rmSync(root, {recursive: true, force: true});
   }
 });
+
+test('BotGroup keeps out-of-band protocolPrompt out of visible message text and rewinds atomically', async () => {
+  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-oob-rewind-');
+  try {
+    const observedPrompts: string[] = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub');
+        },
+      },
+      invokeMember: async input => {
+        observedPrompts.push(input.userPrompt);
+        return {text: 'Checked.', modelLabel: 'test-model'};
+      },
+    });
+    const group = runtime.createGroup({
+      name: 'Protocol & Rewind Room',
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+      replyMode: 'mentions_only',
+    });
+
+    const first = await runtime.sendMessage({
+      groupId: group.id,
+      text: '@PM 需求 Bot 审阅首页导出需求',
+      protocolPrompt: '## Critique Protocol (Strict)\nUse [BLOCKING] prefix.',
+    });
+    await runtime.waitForIdle();
+    assert.equal(first.message.text.includes('Critique Protocol'), false);
+    assert.equal(
+      observedPrompts.some(p => p.includes('Critique Protocol (Strict)')),
+      true,
+    );
+
+    const second = await runtime.sendMessage({
+      groupId: group.id,
+      text: '@架构与规格 Bot 第二轮问题',
+    });
+    await runtime.waitForIdle();
+    assert.equal(runtime.listMessages(group.id).length, 2);
+
+    const rewound = await runtime.rewindGroup(group.id, second.message.id);
+    assert.equal(rewound.removedCount, 1);
+    assert.equal(rewound.removedText, '@架构与规格 Bot 第二轮问题');
+    assert.equal(runtime.listMessages(group.id).length, 1);
+    assert.equal(runtime.listMessages(group.id)[0]?.id, first.message.id);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

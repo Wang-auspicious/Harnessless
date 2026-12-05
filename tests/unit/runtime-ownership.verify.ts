@@ -15,7 +15,11 @@ import {createInterface} from 'node:readline';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
-import {acquireRuntimeOwnership} from '../../src/main/daemon/runtime-ownership.ts';
+import {
+  acquireRuntimeOwnership,
+  desktopDataDirectory,
+  runtimeNamespace,
+} from '../../src/main/daemon/runtime-ownership.ts';
 import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {V4SessionDetail} from '../../src/shared/v4-types.ts';
 
@@ -202,5 +206,31 @@ test('runtime ownership remains exclusive across processes and is released on pr
         retryDelay: 50,
       });
     }
+  }
+});
+
+test('desktopDataDirectory always resolves harnessless-v2.2 and copies legacy v2.2 store safely once', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'harnessless-migrate-profile-'));
+  try {
+    const legacyDir = join(profile, 'legacyapp-v2.2');
+    mkdirSync(join(legacyDir, 'bots', 'chief-supervisor'), {recursive: true});
+    writeFileSync(join(legacyDir, 'legacyapp.sqlite'), 'sqlite-sentinel-bytes');
+    writeFileSync(
+      join(legacyDir, 'bots', 'chief-supervisor', 'bot.manifest.json'),
+      JSON.stringify({id: 'chief-supervisor'}),
+    );
+    const resolved = desktopDataDirectory(profile);
+    assert.equal(resolved, join(profile, 'harnessless-v2.2'));
+    assert.equal(runtimeNamespace(resolved), 'harnessless');
+    assert.equal(
+      readFileSync(join(resolved, 'harnessless.sqlite'), 'utf8'),
+      'sqlite-sentinel-bytes',
+    );
+    assert.equal(
+      readFileSync(join(legacyDir, 'legacyapp.sqlite'), 'utf8'),
+      'sqlite-sentinel-bytes',
+    );
+  } finally {
+    rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 50});
   }
 });

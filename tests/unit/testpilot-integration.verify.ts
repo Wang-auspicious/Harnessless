@@ -198,8 +198,8 @@ async function verifyIntegrationScenario(
   exhaustBudget: boolean,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'forge-bottom-up-'));
-  const previous = process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-  process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = '1';
+  const previous = process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+  process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = '1';
   const store = new ForgeStore(':memory:');
   const runner = new SandboxProcessRunner();
   const worktrees = new GitWorktreeManager(runner);
@@ -572,8 +572,8 @@ async function verifyIntegrationScenario(
     await engine.abortAll();
     store.close();
     if (previous === undefined)
-      delete process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-    else process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = previous;
+      delete process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+    else process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = previous;
     rmSync(root, {
       recursive: true,
       force: true,

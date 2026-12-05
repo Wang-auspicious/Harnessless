@@ -1,7 +1,12 @@
+import {existsSync} from 'node:fs';
+import {basename} from 'node:path';
 import {readFileChange} from '../../shared/conversation-files.ts';
 import {orderedThreadReplies} from '../../shared/thread-conversation.ts';
 import {archivedThreadFileScope, restoreArchivedToolDetails} from '../daemon/archived-thread-files.ts';
-import {basename} from 'node:path';
+import {
+  detectNativeTranscriptCli,
+  readNativeTranscriptIncremental,
+} from '../providers/native-transcript-decoder.ts';
 import {readTracePlan} from '../orchestration/conversation-plan.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
@@ -488,6 +493,128 @@ export function listUnifiedThreads(
   );
 }
 
+const SYNTHETIC_THREAD_CHATTER = new Set([
+  '已发起实时模型调用。',
+  'Requested a live model response.',
+  '已受理只读派工，正在请求统筹模型制定分工。',
+  'Accepted for read-only delegation. Requesting a plan from the coordinator model.',
+]);
+
+function isSyntheticThreadChatter(text: string): boolean {
+  return SYNTHETIC_THREAD_CHATTER.has(text.trim());
+}
+
+function projectNativeTranscriptEvents(
+  thread: UnifiedThreadProjection,
+  filePath: string,
+): UnifiedThreadEventItem[] {
+  const cliId = detectNativeTranscriptCli(thread.modelLabel, filePath);
+  const {messages} = readNativeTranscriptIncremental(filePath, cliId, 0);
+  if (messages.length === 0) return [];
+  const events: UnifiedThreadEventItem[] = [];
+  const toolCallsById = new Map<string, UnifiedThreadEventItem>();
+  let seq = 0;
+  for (const msg of messages) {
+    const createdAt =
+      msg.timestamp !== null
+        ? new Date(msg.timestamp).toISOString()
+        : thread.createdAt;
+    for (const block of msg.blocks) {
+      seq += 1;
+      const eventId = `native:${msg.id}:${seq}`;
+      if (block.type === 'thinking') {
+        const text = block.text.trim();
+        if (!text) continue;
+        events.push({
+          id: eventId,
+          threadId: thread.threadId,
+          kind: 'thinking',
+          summary: text.slice(0, 140),
+          data: {text},
+          createdAt,
+        });
+      } else if (block.type === 'tool-call') {
+        const callId = block.toolCallId ?? eventId;
+        const inputObj =
+          block.input && typeof block.input === 'object' && !Array.isArray(block.input)
+            ? (block.input as Record<string, unknown>)
+            : undefined;
+        const pathCandidate =
+          typeof inputObj?.['path'] === 'string'
+            ? inputObj['path']
+            : typeof inputObj?.['file_path'] === 'string'
+              ? inputObj['file_path']
+              : undefined;
+        const commandCandidate =
+          typeof inputObj?.['command'] === 'string'
+            ? inputObj['command']
+            : typeof block.input === 'string'
+              ? block.input
+              : undefined;
+        const item: UnifiedThreadEventItem = {
+          id: eventId,
+          threadId: thread.threadId,
+          kind: 'tool-call',
+          summary: block.name,
+          data: {
+            callId,
+            toolName: block.name,
+            toolInput: block.input,
+            ...(pathCandidate ? {path: pathCandidate} : {}),
+            ...(commandCandidate ? {command: commandCandidate} : {}),
+            status: 'done',
+          },
+          createdAt,
+        };
+        toolCallsById.set(callId, item);
+        events.push(item);
+      } else if (block.type === 'tool-result') {
+        const callId = block.toolCallId;
+        const existing = callId ? toolCallsById.get(callId) : undefined;
+        if (existing) {
+          Object.assign(existing.data, {
+            output: block.output,
+            isError: block.isError === true,
+            status: block.isError === true ? 'failed' : 'done',
+          });
+        } else {
+          events.push({
+            id: eventId,
+            threadId: thread.threadId,
+            kind: 'tool-result',
+            summary: block.output.slice(0, 140) || 'tool-result',
+            data: {
+              callId: callId ?? eventId,
+              output: block.output,
+              isError: block.isError === true,
+              status: block.isError === true ? 'failed' : 'done',
+            },
+            createdAt,
+          });
+        }
+      } else if (block.type === 'text') {
+        const text = block.text.trim();
+        if (!text || isSyntheticThreadChatter(text)) continue;
+        const kind =
+          msg.role === 'user'
+            ? 'user_message'
+            : msg.role === 'reasoning'
+              ? 'thinking'
+              : 'assistant-message';
+        events.push({
+          id: eventId,
+          threadId: thread.threadId,
+          kind,
+          summary: text.slice(0, 240),
+          data: {text},
+          createdAt,
+        });
+      }
+    }
+  }
+  return events;
+}
+
 export function readThreadEventLog(
   store: ForgeStore,
   master: MasterAgentEngine,
@@ -497,6 +624,23 @@ export function readThreadEventLog(
   if (!thread) return null;
 
   if (thread.source === 'chief' && ensureChiefTablesReadable(store)) {
+    const pathRow = store.db
+      .prepare(
+        'SELECT transcript_path, archived_transcript_path FROM chief_threads WHERE id=?',
+      )
+      .get(threadId) as
+      | {transcript_path?: string | null; archived_transcript_path?: string | null}
+      | undefined;
+    const nativeFile = [
+      pathRow?.archived_transcript_path,
+      pathRow?.transcript_path,
+    ].find((p): p is string => typeof p === 'string' && p.trim().length > 0 && existsSync(p));
+    if (nativeFile) {
+      const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
+      if (nativeEvents.length > 0) {
+        return {thread, events: orderedThreadReplies(nativeEvents)};
+      }
+    }
     const rows = store.db
       .prepare(
         'SELECT id, thread_id, kind, data_json, created_at FROM chief_thread_events WHERE thread_id=? ORDER BY id ASC',
@@ -642,7 +786,17 @@ export function readThreadEventLog(
         },
         createdAt,
       });
-    } else if (content.trim() || parsedAtts.some(att=>att.kind==='file'||att.kind==='html_mockup'||att.kind==='markdown_doc') || !parsedAtts.some(att => att.traceMode === 'plan')) {
+    } else if (
+      !isSyntheticThreadChatter(content) &&
+      (content.trim() ||
+        parsedAtts.some(
+          att =>
+            att.kind === 'file' ||
+            att.kind === 'html_mockup' ||
+            att.kind === 'markdown_doc',
+        ) ||
+        !parsedAtts.some(att => att.traceMode === 'plan'))
+    ) {
       events.push({
         id: postId,
         threadId,

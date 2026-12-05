@@ -1,6 +1,6 @@
 # TestPilot-QA 配置与运行
 
-TestPilot-QA 读取目标仓库基线提交中的 `.testpilot-qa.json`。运行端需使用 Node.js 24 或更高版本。在受信任的工作站上，宿主进程设置 `FORGEOPS_ALLOW_TRUSTED_TESTPILOT=1` 后可运行已登记且配置了该文件的仓库。Git 工作树提供版本与文件交接隔离。目标测试可执行程序仍以宿主用户身份运行，适用范围限于可信源码、测试配置和依赖。生成测试通过现有 Agent Adapter Hub 调用，使用当前 Mission 的模型和权限配置。
+TestPilot-QA 读取目标仓库基线提交中的 `.testpilot-qa.json`。运行端需使用 Node.js 24 或更高版本。在受信任的工作站上，宿主进程设置 `HARNESSLESS_ALLOW_TRUSTED_TESTPILOT=1` 后可运行已登记且配置了该文件的仓库。Git 工作树提供版本与文件交接隔离。目标测试可执行程序仍以宿主用户身份运行，适用范围限于可信源码、测试配置和依赖。生成测试通过现有 Agent Adapter Hub 调用，使用当前 Mission 的模型和权限配置。
 
 策略键采用 `<阶段代码>/<开发任务代码>`。冻结 FR 编译后的功能任务通常为 `P1/1.1`、`P1/1.2`，NFR 或集成任务通常位于 `P2`。请以联合计划中的任务代码为准。下面是一个 Node 套件配置。
 
@@ -30,7 +30,7 @@ TestPilot-QA 读取目标仓库基线提交中的 `.testpilot-qa.json`。运行�
 | 框架 | 目标环境 |
 | --- | --- |
 | Node | Node.js 24+ 内置测试运行器 |
-| pytest | `pytest`、`pytest-json-report`，使用覆盖率时加 `pytest-cov`。可用 `FORGEOPS_TESTPILOT_PYTHON` 指定 Python 解释器 |
+| pytest | `pytest`、`pytest-json-report`，使用覆盖率时加 `pytest-cov`。可用 `HARNESSLESS_TESTPILOT_PYTHON` 指定 Python 解释器 |
 | Vitest | 目标仓库配置 Vitest，覆盖率需要对应 provider |
 | Jest | 目标仓库配置 Jest 及对应转换器 |
 | Playwright | `@playwright/test` 和已安装的浏览器，通过目标 `playwright.config.*` 的 `webServer`、`baseURL` 和 `screenshot` 管理应用与截图。设置 `reuseExistingServer: false` 以便实验独占自己的服务 |
@@ -53,8 +53,8 @@ node --test verify/testpilot-qa.verify.ts
 python -m venv .isolated/testpilot-python
 & .isolated/testpilot-python/Scripts/python.exe -m pip install pytest pytest-json-report pytest-cov
 npm install --prefix .isolated/testpilot-frameworks --no-save --ignore-scripts vitest@3 jest@30 @vitest/coverage-v8@3 @playwright/test@1.57.0
-$env:FORGEOPS_ALLOW_TRUSTED_TESTPILOT = '1'
-$env:FORGEOPS_TESTPILOT_PYTHON = (Resolve-Path .isolated/testpilot-python/Scripts/python.exe).Path
+$env:HARNESSLESS_ALLOW_TRUSTED_TESTPILOT = '1'
+$env:HARNESSLESS_TESTPILOT_PYTHON = (Resolve-Path .isolated/testpilot-python/Scripts/python.exe).Path
 $env:TESTPILOT_VERIFY_NODE_MODULES = (Resolve-Path .isolated/testpilot-frameworks/node_modules).Path
 $env:TESTPILOT_VERIFY_BROWSER_CHANNEL = 'msedge'
 node --test verify/testpilot-frameworks.verify.ts
@@ -109,7 +109,7 @@ Playwright 的双服务实验复用上面的框架验证环境。采用测试数
 | v2 策略加顶层 `"mode": "hybrid"` | QA Lead 在现有配置内补充，原有任务和集成组的约束优先 |
 | 混合模式的模型输出连续两次失败且配置合法 | 人工配置回退，记录来源和原因，仍须满足必需 AC 的验证计划检查 |
 
-模型生成的套件需要 `scenario` 和 `expectedBehavior`。适配器、仓库测试框架和本地 Worker 执行所需依赖沿用现有配置。真实测试执行仍需为可信项目启用 `FORGEOPS_ALLOW_TRUSTED_TESTPILOT=1`。在线语义检查失败时会暂停规划。模拟模式使用独立的离线响应，模型检查标记为 `NOT_RUN`。
+模型生成的套件需要 `scenario` 和 `expectedBehavior`。适配器、仓库测试框架和本地 Worker 执行所需依赖沿用现有配置。真实测试执行仍需为可信项目启用 `HARNESSLESS_ALLOW_TRUSTED_TESTPILOT=1`。在线语义检查失败时会暂停规划。模拟模式使用独立的离线响应，模型检查标记为 `NOT_RUN`。
 
 ### 运行示例
 

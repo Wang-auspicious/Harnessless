@@ -81,7 +81,7 @@ export function isRoutineChatThreadTask(
 export function cleanTaskRepoName(repoLabel: string | null | undefined): string {
   const raw = (repoLabel ?? '').trim();
   if (!raw) return '';
-  // Trim noisy timestamp suffixes like `forgeops-qa-loan-20261202-215720` -> `forgeops-qa-loan`
+  // Trim noisy timestamp suffixes like `harnessless-qa-loan-20261202-215720` -> `harnessless-qa-loan`
   return raw.replace(/-\d{8}-\d{6}$/, '');
 }
 

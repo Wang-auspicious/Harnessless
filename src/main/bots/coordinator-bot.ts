@@ -505,11 +505,6 @@ export class CoordinatorBot {
       );
       return 0;
     }
-    notice(
-      isEn
-        ? 'Accepted for read-only delegation. Requesting a plan from the coordinator model.'
-        : '已受理只读派工，正在请求统筹模型制定分工。',
-    );
 
     let tasks: DispatchSwarmThreadInput[] = [];
     try {
@@ -551,16 +546,6 @@ export class CoordinatorBot {
             candidate => candidate.id === thread.activeAgentId,
           );
           if (agent) {
-            collab.postAgentNotice(session.id, {
-              channelId: post.channelId,
-              parentPostId: thread.rootPostId,
-              authorId: agent.id,
-              authorName: agent.displayName,
-              modelLabel: 'Bot Dispatch',
-              content: isEn
-                ? 'Requested a live model response.'
-                : '已发起实时模型调用。',
-            });
             const outcome = await gateway.invokeAgentModel({
               onPlan, onShellCalls, onWebFetch,
               agentId: agent.id,

@@ -947,7 +947,7 @@ export class ContinuityEngine {
         !this.testPilot ||
         !this.runner ||
         change.executionMode !== 'live' ||
-        process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+        process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
       ) {
         this.blockTestPilotNode(
           change,
@@ -1564,7 +1564,7 @@ export class ContinuityEngine {
             change.worktreePath,
             module.identity,
             module.scope,
-            `refs/forgeops/testpilot/${change.id}/${epoch}/${node.id}/${node.attemptCount + 1}`,
+            `refs/harnessless/testpilot/${change.id}/${epoch}/${node.id}/${node.attemptCount + 1}`,
             assertCurrent,
           );
       }
@@ -3207,7 +3207,7 @@ export class ContinuityEngine {
 
     for (const task of taskNodes) {
       const safeCode = task.code.replace(/[^A-Za-z0-9_-]/g, '_');
-      const slicePath = `.forgeops/slices/${safeCode}.md`;
+      const slicePath = `.harnessless/slices/${safeCode}.md`;
       const matched: CausalDiffFile[] = [];
 
       for (const [filePath, fileObj] of remaining.entries()) {

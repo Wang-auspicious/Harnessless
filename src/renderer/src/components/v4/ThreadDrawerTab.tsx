@@ -1,7 +1,5 @@
 import {getBridgeConfig} from '../../api/v4-client.ts';
 import {postToolActivity} from './post-tool-activity.ts';
-import {BotAvatar} from './bots/BotAvatar.tsx';
-import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {useEffect} from 'react';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {useTranscriptView} from './transcript-view.ts';
@@ -373,54 +371,10 @@ function ThreadConversation({
         }}
       />
     );
-    const postMeta = post as Partial<CollabPostRecord>;
-    const speakerBot =
-      post.authorKind === 'human'
-        ? null
-        : resolveBotVisual(focusedLiveThread?.botId || postMeta.authorId);
-    const assistantHeading =
-      post.authorKind === 'human' ? undefined : (
-        <div className="mp-chat-speaker-quiet">
-          {speakerBot ? (
-            <span className="bot-speaker-mascot" aria-hidden="true">
-              <BotAvatar
-                avatar={speakerBot.avatar}
-                avatarColor={speakerBot.avatarColor}
-                avatarOutfit={speakerBot.avatarOutfit}
-                name={
-                  language === 'zh-CN' ? speakerBot.nameZh : speakerBot.nameEn
-                }
-                size={20}
-                rounded="circle"
-              />
-            </span>
-          ) : null}
-          <span className="cds-assistant-name">
-            {focusedLiveThread?.botName ||
-              (speakerBot
-                ? language === 'zh-CN'
-                  ? speakerBot.nameZh
-                  : speakerBot.nameEn
-                : postMeta.authorName || 'Bot')}
-          </span>
-          {(postMeta.modelLabel || focusedLiveThread?.modelLabel) ? (
-            <span
-              style={{
-                fontSize: 11,
-                color: 'var(--cds-ink-muted)',
-                fontFamily: 'var(--mp-font-mono)',
-              }}
-            >
-              {postMeta.modelLabel || focusedLiveThread?.modelLabel}
-            </span>
-          ) : null}
-        </div>
-      );
     return (
       <ConversationTurn
         key={post.id}
         human={post.authorKind === 'human'}
-        heading={assistantHeading}
         actions={actions}
         testId={testId}
       >
@@ -547,11 +501,13 @@ function ThreadConversation({
         cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       }
       if (!cleaned) return;
-      // Never re-render the initial dispatch boilerplate as an assistant reply
+      // Never re-render synthetic dispatch chatter as an assistant reply
       if (
         kind === 'assistant' &&
         (cleaned.startsWith('已派发只读分析「') ||
           cleaned.startsWith('已派发线程「') ||
+          cleaned === '已发起实时模型调用。' ||
+          cleaned === 'Requested a live model response.' ||
           cleaned === promptInstruction)
       ) {
         return;
@@ -806,7 +762,7 @@ function ThreadConversation({
                         : t(language, '就绪', 'Ready')
               }
               statusDetail={[
-                th.botName ? `${th.botName}` : '',
+                th.modelLabel ? `${th.modelLabel}` : '',
                 th.branch ? `branch ${th.branch}` : '',
                 th.lastSummary || '',
               ]

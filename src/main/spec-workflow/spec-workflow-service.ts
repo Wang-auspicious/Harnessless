@@ -392,7 +392,7 @@ export class SpecWorkflowService {
     this.store.save(reviewingWf);
     this.emit('v4.spec_workflow.updated', {workflow: reviewingWf});
 
-    const prompt = this.buildReviewPrompt(
+    const {visibleText, protocolPrompt} = this.buildReviewPrompt(
       reviewingWf,
       participants,
       nextRound,
@@ -402,7 +402,8 @@ export class SpecWorkflowService {
     const sent = await this.botGroups.sendMessage({
       groupId,
       threadId: reviewThreadId,
-      text: prompt,
+      text: visibleText,
+      protocolPrompt,
       authorName: 'Spec Workflow Gate',
       clientMessageId: `spec-review-${existing.id}-r${nextRound}-${Date.now()}`,
     });
@@ -1161,7 +1162,7 @@ export class SpecWorkflowService {
     participants: readonly SpecReviewParticipant[],
     round: number,
     extraGuidance?: string,
-  ): string {
+  ): {readonly visibleText: string; readonly protocolPrompt: string} {
     const mentions = participants.map(p => `@${p.botName}`).join(' ');
     const evidenceLines = workflow.grounding.evidenceItems
       .map(e => `- [${e.id}] (${e.category}) \`${e.path}\`: ${e.summary}`)
@@ -1181,12 +1182,25 @@ export class SpecWorkflowService {
       .map(f => `- ${f.id} (${f.targetDoc}): ${f.resolution}`)
       .join('\n');
 
-    return [
-      `${mentions}`,
-      `[Zero-History Spec Review · Round ${round}]`,
+    const visibleText = [
+      mentions,
+      `**Spec 评审 · 第 ${round} 轮** · \`${workflow.projectName}\` (\`docs/changes/${workflow.changeId}/\`)`,
+      '',
+      `需求：${workflow.rawRequest}`,
+      workflow.requirements.length > 0
+        ? workflow.requirements
+            .slice(0, 5)
+            .map(r => `- **${r.reqId}** ${r.title}`)
+            .join('\n')
+        : '',
+      extraGuidance?.trim() ? `\n补充关注：${extraGuidance.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const protocolPrompt = [
       `Target Project: ${workflow.projectName} (${workflow.workspacePath})`,
       `Change Package: docs/changes/${workflow.changeId}/`,
-      `Raw Request: ${workflow.rawRequest}`,
       `Non-Goals: ${workflow.nonGoals.join('; ')}`,
       '',
       '## Parallel Grounding Evidence',
@@ -1204,14 +1218,16 @@ export class SpecWorkflowService {
         : '',
       '',
       '## Critique Protocol (Strict)',
-      'You are reviewing with zero prior chat history in a tool-free room. All grounding evidence and draft requirements are already provided inline above; review directly from this context and cite the listed files or spec docs.',
-      'Start each finding on its own line using one of these exact prefixes:',
+      'You are reviewing with zero prior chat history in a tool-free room. All grounding evidence and draft requirements are provided inline above; review directly from this context and cite listed files or spec docs.',
+      'Be concise (at most 5 findings total, 1-2 lines each). Start each finding on its own line using one of these exact prefixes:',
       '[BLOCKING] [spec.md] <defect + concrete fix>',
       '[ADVISORY] [test.md] <non-blocking suggestion>',
       'If there are no blocking defects, reply APPROVE (or NO_REPLY if another reviewer already covered your domain).',
     ]
       .filter(line => line !== '')
       .join('\n');
+
+    return {visibleText, protocolPrompt};
   }
 
   private inferRuntimeEnvSetup(grounding: CodebaseGroundingReport): string {

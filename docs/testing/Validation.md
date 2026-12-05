@@ -86,8 +86,8 @@ node --test --test-concurrency=1 verify/engineering-consistency.verify.ts verify
 为宿主配置可用模型后，以下命令用真实适配器跑到原生 Mission 的 Pre-Coding Gate 并核对 QA 调用事件。完整在线 Coding、真实测试和既有独立 JQA/SQA 认证使用[原生 Mission 运行示例](./README.md#运行示例)。
 
 ```powershell
-$env:FORGEOPS_VERIFY_LIVE_MODEL = '1'
-$env:FORGEOPS_VERIFY_LEAD_MODEL = '<已配置的模型标识>'
+$env:HARNESSLESS_VERIFY_LIVE_MODEL = '1'
+$env:HARNESSLESS_VERIFY_LEAD_MODEL = '<已配置的模型标识>'
 node --test --test-name-pattern='configured provider' verify/engineering-consistency.verify.ts
 ```
 
