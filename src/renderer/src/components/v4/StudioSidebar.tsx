@@ -22,7 +22,6 @@ import type {
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
-import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
@@ -69,7 +68,6 @@ function ProjectBotAvatarStack({
       data-testid="sidebar-project-bot-stack"
     >
       {visible.map(bot => {
-        const botVis = resolveBotVisual(bot.botId);
         return (
           <span
             key={bot.botId || bot.brand}
@@ -79,22 +77,11 @@ function ProjectBotAvatarStack({
             }
           >
             <span className="cds-proj-bot-avatar-inner">
-              {botVis ? (
-                <BotAvatar
-                  avatar={botVis.avatar}
-                  avatarColor={botVis.avatarColor}
-                  avatarOutfit={botVis.avatarOutfit}
-                  name={bot.label}
-                  size={compact ? 15 : 14}
-                  rounded="circle"
-                />
-              ) : (
-                <AgentBrandIcon
-                  kernelId={bot.brand}
-                  theme={theme}
-                  size={compact ? 13 : 11}
-                />
-              )}
+              <AgentBrandIcon
+                kernelId={bot.brand}
+                theme={theme}
+                size={compact ? 13 : 11}
+              />
             </span>
           </span>
         );
@@ -1385,10 +1372,6 @@ export function StudioSidebar({
                             </button>
 
                             <div className="cds-ws-folder-actions">
-                              <ProjectBotAvatarStack
-                                bots={project.bots}
-                                theme={theme}
-                              />
                               {project.activeWorkerCount > 0 ? (
                                 <span
                                   className="cds-ws-folder-badge is-live"

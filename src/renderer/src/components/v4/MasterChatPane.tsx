@@ -64,7 +64,6 @@ import type {
   TaskPhaseId,
 } from '../../../../shared/swarm-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
-import {AgentAvatarStack} from './AgentAvatarStack.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
@@ -323,99 +322,6 @@ function isBotOrchestratorPost(post: CollabPostRecord): boolean {
   );
 }
 
-function inferProviderKeyFromText(
-  raw: string | null | undefined,
-): BotDelegationSpan['providerKey'] | null {
-  const s = (raw ?? '').toLowerCase();
-  if (!s) return null;
-  if (s.includes('codex') || s.includes('openai') || s.includes('gpt-'))
-    return 'codex';
-  if (s.includes('claude') || s.includes('anthropic')) return 'claude-code';
-  if (s.includes('gemini')) return 'gemini-cli';
-  if (s.includes('opencode')) return 'opencode';
-  if (s.includes('deepseek')) return 'deepseek';
-  if (s === 'pi' || s.includes('pi-')) return 'pi';
-  return null;
-}
-
-function providerLabelForKey(key: BotDelegationSpan['providerKey']): string {
-  switch (key) {
-    case 'codex':
-      return 'Codex';
-    case 'claude-code':
-      return 'Claude Code';
-    case 'gemini-cli':
-      return 'Gemini CLI';
-    case 'opencode':
-      return 'OpenCode';
-    case 'deepseek':
-      return 'DeepSeek';
-    case 'pi':
-      return 'Pi';
-    default:
-      return 'Native API';
-  }
-}
-
-function deriveDelegationSpansForPost(
-  post: CollabPostRecord,
-  sessionDelegationSpans: readonly BotDelegationSpan[],
-  swarmThreads: readonly SwarmThreadRecord[],
-  isLatestBotPost: boolean,
-): readonly BotDelegationSpan[] {
-  if (!isBotOrchestratorPost(post)) return [];
-  if (sessionDelegationSpans.length > 0 && isLatestBotPost) {
-    return sessionDelegationSpans;
-  }
-  const linkedThreads = swarmThreads.filter(
-    th =>
-      th.rootPostId === post.id ||
-      (post.parentPostId && th.sourcePostId === post.parentPostId),
-  );
-  const spans: Array<{
-    providerKey: BotDelegationSpan['providerKey'];
-    startTurn: number;
-    endTurn: number;
-    agentLabel: string;
-    dispatchIds: string[];
-  }> = [];
-  let round = 0;
-  for (const th of linkedThreads) {
-    const provider = inferProviderKeyFromText(
-      `${th.activeAgentId} ${th.subagents.join(' ')}`,
-    );
-    if (!provider) continue;
-    round += 1;
-    const prev = spans[spans.length - 1];
-    if (prev && prev.providerKey === provider) {
-      prev.endTurn = round;
-      prev.dispatchIds.push(th.threadId);
-    } else {
-      spans.push({
-        providerKey: provider,
-        startTurn: round,
-        endTurn: round,
-        agentLabel: providerLabelForKey(provider),
-        dispatchIds: [th.threadId],
-      });
-    }
-  }
-  if (spans.length > 0) return spans;
-  const fallbackProvider = inferProviderKeyFromText(post.modelLabel);
-  if (fallbackProvider) {
-    return [
-      {
-        providerKey: fallbackProvider,
-        startTurn: 1,
-        endTurn: 1,
-        agentLabel: providerLabelForKey(fallbackProvider),
-        dispatchIds: [],
-      },
-    ];
-  }
-  return [];
-}
-
 export function MasterChatPane(props:MasterChatPaneProps):ReactElement {
   const receipts=useMemo(()=>props.posts.filter(post=>post.authorKind!=='human').flatMap(post=>post.attachments),[props.posts]);
   return <ConversationFiles key={props.session?.id} sessionId={props.session?.id} attachments={receipts} language={props.language??'zh-CN'}><MasterChatContent {...props}/></ConversationFiles>;
@@ -425,7 +331,7 @@ function MasterChatContent({
   session,
   messages,
   posts,
-  delegationSpans = [],
+  delegationSpans: _delegationSpans = [],
   channels,
   agents,
   collabDoc,
@@ -2900,7 +2806,11 @@ function MasterChatContent({
                       ? localizeSessionTitle(session.title, language)
                       : t(language, '新建研发流程', 'New workflow')
                   }
-                  botName={t(language, '工程 Bot', 'Engineering Bot')}
+                  botName={
+                    session?.id === BOT_INBOX_SESSION_ID
+                      ? t(language, 'Harnessless Bot', 'Harnessless Bot')
+                      : t(language, '原生工作线程', 'Native Thread')
+                  }
                   theme={theme}
                   language={language}
                   busy={busy}
@@ -3044,6 +2954,7 @@ function MasterChatContent({
                       ) : (
                         <ConversationTurn human={false} actions={messageActions} testId={`collab-post-${post.id}`}
                           heading={
+                            session?.id === BOT_INBOX_SESSION_ID ? (
                           <div className="mp-chat-speaker-quiet">
                             {(() => {
                               const botVis =
@@ -3109,24 +3020,6 @@ function MasterChatContent({
                                 language,
                               )}
                             </button>
-                            {(() => {
-                              const latestBotPostId = [...posts]
-                                .reverse()
-                                .find(isBotOrchestratorPost)?.id;
-                              const postSpans = deriveDelegationSpansForPost(
-                                post,
-                                delegationSpans,
-                                swarmSnapshot?.threads ?? [],
-                                post.id === latestBotPostId,
-                              );
-                              return postSpans.length > 0 ? (
-                                <AgentAvatarStack
-                                  spans={postSpans}
-                                  theme={theme}
-                                  language={language}
-                                />
-                              ) : null;
-                            })()}
                             <HistoricalQueryAction
                               post={post}
                               language={language}
@@ -3139,7 +3032,7 @@ function MasterChatContent({
                               </span>
                             ) : null}
                           </div>
-
+                            ) : undefined
                           }>
 
                             {(() => {
@@ -3340,6 +3233,7 @@ function MasterChatContent({
                                 : `bot-work-${post.id}`
                             }
                             heading={
+                              session?.id === BOT_INBOX_SESSION_ID ? (
                               <div className="mp-chat-speaker-quiet">
                                 {summaryVis ? (
                                   <span
@@ -3368,6 +3262,7 @@ function MasterChatContent({
                                     : t(language, 'Harnessless Bot', 'Harnessless Bot')}
                                 </span>
                               </div>
+                              ) : undefined
                             }
                             actions={
                               summaryPost ? (

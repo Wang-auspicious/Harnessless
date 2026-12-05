@@ -1,4 +1,4 @@
-import {useMemo, useState, type ReactElement} from 'react';
+import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import {
   BOT_SIDEBAR_WORKER_CAPS,
   rankBotsBySignal,
@@ -7,6 +7,7 @@ import {
   type BotSidebarSummaryPayload,
   type BotSidebarWorkerSummary,
 } from '../../../../../shared/bot-group.ts';
+import {v4Api} from '../../../api/v4-client.ts';
 import {CdsIcon} from '../CdsIcon.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
@@ -29,6 +30,26 @@ export interface SidebarBotsSectionProps {
   readonly onOpenBotManager: () => void;
 }
 
+function formatShortAge(iso: string | undefined): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (sec < 60) return 'now';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h`;
+  return `${Math.floor(hr / 24)}d`;
+}
+
+function sanitizeActivity(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (/-EncodedCommand\b/i.test(clean)) return '环境初始化中…';
+  return clean.length > 84 ? `${clean.slice(0, 84)}…` : clean;
+}
+
 export function SidebarBotsSection({
   summary,
   activeBotId,
@@ -48,9 +69,63 @@ export function SidebarBotsSection({
   const [expandedBots, setExpandedBots] = useState<
     Readonly<Record<string, boolean>>
   >({});
+  const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
   const [workerPageLimits, setWorkerPageLimits] = useState<
     Readonly<Record<string, number>>
   >({});
+  const [liveBotActivity, setLiveBotActivity] = useState<
+    Readonly<Record<string, string>>
+  >({});
+
+  useEffect(() => {
+    return v4Api.subscribeEvents(ev => {
+      const data = ev as unknown as Record<string, unknown>;
+      if (ev.type === 'v4.bot_group.turn_stream') {
+        const botId = typeof data['botId'] === 'string' ? data['botId'] : '';
+        const rawActivity =
+          typeof data['liveCommand'] === 'string' && data['liveCommand'].trim()
+            ? `bash: ${data['liveCommand'].trim()}`
+            : typeof data['activity'] === 'string'
+              ? data['activity']
+              : '';
+        if (!botId || !rawActivity) return;
+        const clean = sanitizeActivity(rawActivity);
+        if (!clean) return;
+        setLiveBotActivity(prev =>
+          prev[botId] === clean ? prev : {...prev, [botId]: clean},
+        );
+        return;
+      }
+      if (ev.type === 'v4.bot_group.message' || ev.type === 'v4.bot_group.stopped') {
+        const msg = data['message'] as
+          | {readonly turns?: readonly {readonly botId?: string; readonly status?: string}[]}
+          | undefined;
+        if (ev.type === 'v4.bot_group.stopped') {
+          setLiveBotActivity({});
+          return;
+        }
+        if (msg?.turns?.length) {
+          setLiveBotActivity(prev => {
+            let changed = false;
+            const next = {...prev};
+            for (const turn of msg.turns!) {
+              if (
+                turn.botId &&
+                turn.status &&
+                turn.status !== 'running' &&
+                turn.status !== 'queued' &&
+                turn.botId in next
+              ) {
+                delete next[turn.botId];
+                changed = true;
+              }
+            }
+            return changed ? next : prev;
+          });
+        }
+      }
+    });
+  }, []);
 
   const bots = summary?.bots ?? [];
   const groups = summary?.groups ?? [];
@@ -88,6 +163,22 @@ export function SidebarBotsSection({
       g => g.signal !== null || g.groupId === activeBotGroupId,
     );
   }, [groups, hideSleeping, activeBotGroupId]);
+
+  const {regularGroups, specReviewGroups} = useMemo(() => {
+    const regular: BotSidebarGroupSummary[] = [];
+    const spec: BotSidebarGroupSummary[] = [];
+    for (const g of visibleGroups) {
+      if (/^Spec\s*评审/i.test(g.name)) spec.push(g);
+      else regular.push(g);
+    }
+    return {regularGroups: regular, specReviewGroups: spec};
+  }, [visibleGroups]);
+
+  const specFolderOpen =
+    specGroupsExpanded ||
+    specReviewGroups.some(
+      g => g.groupId === activeBotGroupId || g.signal === 'working',
+    );
 
   const urgencyLabel =
     totals.attention > 0
@@ -134,10 +225,10 @@ export function SidebarBotsSection({
                 avatarColor={bot.avatarColor}
                 avatarOutfit={bot.avatarOutfit}
                 name={bot.name}
-                size={22}
+                size={32}
                 rounded="square"
               />
-              {bot.signal ? (
+              {bot.signal && bot.signal !== 'working' ? (
                 <span
                   className="sbs-status-dot"
                   data-signal={bot.signal}
@@ -146,9 +237,28 @@ export function SidebarBotsSection({
               ) : null}
             </span>
             <span className="sbs-row-text">
-              <span className="sbs-row-name">{bot.name}</span>
-              {bot.latestPreview ? (
-                <span className="sbs-row-sub">{bot.latestPreview}</span>
+              <span className="sbs-row-head">
+                <span className="sbs-row-name">{bot.name}</span>
+                {formatShortAge(bot.updatedAt) ? (
+                  <span className="sbs-row-age">
+                    {liveBotActivity[bot.botId] ? 'now' : formatShortAge(bot.updatedAt)}
+                  </span>
+                ) : null}
+              </span>
+              {liveBotActivity[bot.botId] || bot.activeActivity || bot.latestPreview ? (
+                <span
+                  className={`sbs-row-sub${
+                    liveBotActivity[bot.botId] || bot.signal === 'working'
+                      ? ' is-live'
+                      : bot.signal === 'attention'
+                        ? ' is-attention'
+                        : ''
+                  }`}
+                >
+                  {liveBotActivity[bot.botId] ||
+                    bot.activeActivity ||
+                    bot.latestPreview}
+                </span>
               ) : null}
             </span>
           </button>
@@ -261,18 +371,29 @@ export function SidebarBotsSection({
                     avatarColor={member.avatarColor}
                     avatarOutfit={member.avatarOutfit}
                     name={member.name}
-                    size={15}
+                    size={19}
                     rounded="circle"
                   />
                 </span>
               ))}
-              {group.signal ? (
+              {group.signal && group.signal !== 'working' ? (
                 <span className="sbs-status-dot" data-signal={group.signal} />
               ) : null}
             </span>
             <span className="sbs-row-text">
-              <span className="sbs-row-name">{group.name}</span>
-              <span className="sbs-row-sub">
+              <span className="sbs-row-head">
+                <span className="sbs-row-name">{group.name}</span>
+                {formatShortAge(group.updatedAt) ? (
+                  <span className="sbs-row-age">
+                    {group.signal === 'working'
+                      ? 'now'
+                      : formatShortAge(group.updatedAt)}
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className={`sbs-row-sub${group.signal === 'working' ? ' is-live' : ''}`}
+              >
                 {group.latestPreview ||
                   t(
                     language,
@@ -392,8 +513,39 @@ export function SidebarBotsSection({
 
       {!collapsed ? (
         <div className="sbs-list" data-testid="sidebar-bots-list">
-          {visibleGroups.map(renderGroupRow)}
           {visibleBots.map(renderBotRow)}
+          {regularGroups.map(renderGroupRow)}
+          {specReviewGroups.length === 1
+            ? renderGroupRow(specReviewGroups[0]!)
+            : specReviewGroups.length > 1 ? (
+                <div
+                  className="sbs-spec-folder"
+                  data-testid="sidebar-spec-review-folder"
+                >
+                  <button
+                    type="button"
+                    className="sbs-spec-folder-toggle"
+                    aria-expanded={specFolderOpen}
+                    onClick={() => setSpecGroupsExpanded(prev => !prev)}
+                  >
+                    <CdsIcon
+                      name={specFolderOpen ? 'CaretDown' : 'CaretRight'}
+                      size="xs"
+                    />
+                    <span>
+                      {t(language, 'Spec 评审记录', 'Spec reviews')}
+                    </span>
+                    <span className="sbs-count">
+                      {specReviewGroups.length}
+                    </span>
+                  </button>
+                  {specFolderOpen ? (
+                    <div className="sbs-spec-folder-list">
+                      {specReviewGroups.map(renderGroupRow)}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
         </div>
       ) : null}
     </section>

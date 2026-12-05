@@ -3,7 +3,9 @@ import {test} from 'node:test';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
 import {
+  loadChiefWorkerEscalations,
   loadChiefWorkerReports,
+  markEscalationsDelivered,
   readChiefWorkerReport,
 } from '../../src/main/bots/chief-worker-reports.ts';
 
@@ -85,6 +87,76 @@ test('the resumed chief receives complete reports or an explicit, source-scoped 
       () => readChiefWorkerReport(store.db, 'source', id, 0),
       /回执/,
     );
+  } finally {
+    store.close();
+  }
+});
+
+test('high-priority worker escalations surface immediately alongside in-flight siblings and mark delivered once', () => {
+  const store = new ForgeStore(':memory:');
+  try {
+    const orch = new OrchestrationStore(store.db);
+    const run = orch.createRun({objective: 'Multi-workspace check'});
+    const taskA = orch.createTask({
+      runId: run.id,
+      title: 'Workspace A',
+      spec: 'Check repo A',
+    });
+    const taskB = orch.createTask({
+      runId: run.id,
+      title: 'Workspace B',
+      spec: 'Check repo B',
+    });
+    const dispA = orch.dispatchTask({
+      runId: run.id,
+      taskId: taskA.id,
+      providerKey: 'pi',
+      assigneeHandle: 'bot:pm-analyst:a',
+      immediateStart: true,
+      enqueueOutbox: false,
+    });
+    orch.dispatchTask({
+      runId: run.id,
+      taskId: taskB.id,
+      providerKey: 'pi',
+      assigneeHandle: 'bot:pm-analyst:b',
+      immediateStart: true,
+      enqueueOutbox: false,
+    });
+
+    // Worker A fails while Worker B is still dispatched
+    orch.failDispatch(dispA.dispatch.id, '502 Connection error');
+    orch.sendMessage({
+      runId: run.id,
+      fromHandle: 'bot:pm-analyst:a',
+      toHandle: 'bot:chief-supervisor',
+      type: 'escalation',
+      priority: 'high',
+      subject: '[HIGH] Worker 失败：Workspace A',
+      body: '502 Connection error',
+      threadId: 'chief-a',
+      payload: {
+        taskId: taskA.id,
+        dispatchId: dispA.dispatch.id,
+        threadId: 'chief-a',
+        botId: 'pm-analyst',
+      },
+    });
+
+    const firstRead = loadChiefWorkerEscalations(store.db, run.id);
+    assert.equal(firstRead.inFlightWorkers, 1);
+    assert.equal(firstRead.escalations.length, 1);
+    assert.equal(firstRead.escalations[0]?.dispatchId, dispA.dispatch.id);
+    assert.equal(firstRead.escalations[0]?.threadId, 'chief-a');
+    assert.match(firstRead.escalations[0]?.error ?? '', /502 Connection error/);
+
+    markEscalationsDelivered(
+      store.db,
+      firstRead.escalations.map(e => e.messageId),
+    );
+    const secondRead = loadChiefWorkerEscalations(store.db, run.id);
+    assert.equal(secondRead.escalations.length, 0);
+    assert.equal(secondRead.inFlightWorkers, 1);
   } finally {
     store.close();
   }

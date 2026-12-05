@@ -279,8 +279,8 @@ const PROJECT_TOOL_LABELS: Record<string, readonly [string, string, string, stri
     '已派发子任务',
     '未能派发子任务',
   ],
-  thread_spawn: ['Starting thread','Started thread','Failed to start thread','正在创建线程','已创建线程','未能创建线程'],
-  thread_steer: ['Steering thread','Steered thread','Failed to steer thread','正在向线程发送指令','已向线程发送指令','未能向线程发送指令'],
+  thread_spawn: ['Starting thread','Started thread','Failed to start thread','正在启动子线程','已启动子线程','未能启动子线程'],
+  thread_steer: ['Continuing thread','Continued thread','Failed to continue thread','正在推进工作线程','继续推进了工作线程','未能推进工作线程'],
   note_or_adr_write: ['Saving note or decision','Saved note or decision','Failed to save note or decision','正在保存笔记或决策','已保存笔记或决策','未能保存笔记或决策'],
   note_or_adr_read: ['Reading note or decision','Read note or decision','Failed to read note or decision','正在读取笔记或决策','已读取笔记或决策','未能读取笔记或决策'],
   task_upsert: ['Updating task','Updated task','Failed to update task','正在登记任务','已登记任务','未能登记任务'],
@@ -322,8 +322,9 @@ function formatToolVerbAndSummary(item: StreamToolCallItem, kind: NonNullable<St
     const name=item.name.replace(/^mcp__[^_]+__/,'').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/[_-]+/g,' ').trim().toLowerCase();
     if (name && name !== 'tool') return {verb:verb+' '+name,summary:target && target!==item.name ? target : ''};
   }
-  const summary = target && toolIdentifier(target) !== id ? target :
+  const rawSummary = target && toolIdentifier(target) !== id ? target :
     remainder !== item.name && remainder !== '(error)' ? remainder : !project && kind === 'mcp' ? item.name : '';
+  const summary = /^chief-[0-9a-f]{10,}$/i.test(rawSummary.trim()) ? '' : rawSummary;
   return {verb,summary};
 }
 function visibleToolInput(item:StreamToolCallItem): [string,string][] {

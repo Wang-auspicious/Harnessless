@@ -127,8 +127,8 @@
 .sbs-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin-top: 2px;
+  gap: 2px;
+  margin-top: 4px;
 }
 
 .sbs-entry {
@@ -140,9 +140,10 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  border-radius: 7px;
-  min-height: 30px;
+  padding: 5px 6px;
+  border-radius: 8px;
+  min-height: 42px;
+  transition: background-color 120ms ease;
 }
 
 .sbs-row:hover {
@@ -203,19 +204,19 @@
 .sbs-group-faces {
   display: inline-flex;
   align-items: center;
-  width: 24px;
-  height: 22px;
+  width: 32px;
+  height: 32px;
   position: relative;
   flex: 0 0 auto;
 }
 
 .sbs-group-face {
   position: absolute;
-  width: 15px;
-  height: 15px;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
   overflow: hidden;
-  border: 1px solid var(--cds-surface-sidebar, var(--cds-bg));
+  border: 1.5px solid var(--cds-surface-sidebar, var(--cds-bg));
 }
 
 .sbs-group-face:nth-child(1) {
@@ -237,23 +238,46 @@
   flex: 1 1 auto;
 }
 
+.sbs-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
 .sbs-row-name {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--cds-ink);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  line-height: 1.25;
+  line-height: 1.3;
+}
+
+.sbs-row-age {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--cds-ink-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .sbs-row-sub {
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--cds-ink-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  line-height: 1.25;
+  line-height: 1.3;
+}
+
+.sbs-row-sub.is-live {
+  color: var(--cds-accent-green, #059669);
+}
+
+.sbs-row-sub.is-attention {
+  color: var(--cds-accent-amber, #d97706);
 }
 
 .sbs-fold-btn {
@@ -357,4 +381,38 @@
 .sbs-more-btn:hover {
   color: var(--cds-ink-primary);
   background: var(--cds-surface-hover);
+}
+
+.sbs-spec-folder {
+  display: flex;
+  flex-direction: column;
+  margin-top: 2px;
+}
+
+.sbs-spec-folder-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--cds-ink-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sbs-spec-folder-toggle:hover {
+  background: var(--cds-surface-hover);
+  color: var(--cds-ink);
+}
+
+.sbs-spec-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-left: 8px;
 }

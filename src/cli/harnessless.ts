@@ -4,6 +4,7 @@ import {
   closeHardenedDatabase,
   openHardenedDatabase,
 } from '../main/persistence/sqlite-hardening.ts';
+import {BotBridgeStore} from '../main/bots/bot-bridge.ts';
 import {BotGroupStore} from '../main/bots/bot-group-store.ts';
 import {runParallelCodebaseGrounding} from '../main/spec-workflow/codebase-grounding.ts';
 import {runConsistencyGate} from '../main/spec-workflow/doc-consistency-gate.ts';
@@ -239,6 +240,141 @@ async function dispatchOverHttp(
   const [cmd, sub] = positionals;
   if (cmd === 'status') {
     return callApi(apiUrl, token, 'GET', '/api/v4/orchestration/status');
+  }
+  if (cmd === 'repo' && sub === 'list') {
+    return callApi(apiUrl, token, 'GET', '/api/v4/bots/repos');
+  }
+  if (cmd === 'worktree' && sub === 'ps') {
+    const params = new URLSearchParams();
+    const since = strFlag(flags, 'since');
+    if (since) {
+      const m = /^(\d+)d$/i.exec(since.trim());
+      if (m) params.set('sinceDays', m[1]!);
+    }
+    if (strFlag(flags, 'bot')) params.set('botId', strFlag(flags, 'bot')!);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    return callApi(apiUrl, token, 'GET', `/api/v4/bots/worktree-ps${qs}`);
+  }
+  if (cmd === 'bot' && sub === 'list') {
+    return callApi(apiUrl, token, 'GET', '/api/v4/bots');
+  }
+  if (cmd === 'bot' && (sub === 'chats' || sub === 'work')) {
+    const botId = strFlag(flags, 'bot') ?? 'chief-supervisor';
+    return callApi(
+      apiUrl,
+      token,
+      'GET',
+      `/api/v4/bots/${encodeURIComponent(botId)}/activity`,
+    );
+  }
+  if (cmd === 'bot' && sub === 'item') {
+    const action = positionals[2] ?? 'list';
+    const botId = strFlag(flags, 'bot') ?? 'chief-supervisor';
+    const itemRef = positionals[3] ?? strFlag(flags, 'item') ?? '';
+    const base = `/api/v4/bots/${encodeURIComponent(botId)}/items`;
+    if (action === 'list') {
+      const st = boolFlag(flags, 'all')
+        ? 'all'
+        : (strFlag(flags, 'status') ?? 'active');
+      return callApi(apiUrl, token, 'GET', `${base}?status=${encodeURIComponent(st)}`);
+    }
+    if (action === 'show') {
+      if (!itemRef) throw new Error('item uid or number is required');
+      return callApi(apiUrl, token, 'GET', `${base}/${encodeURIComponent(itemRef)}`);
+    }
+    if (action === 'add') {
+      return callApi(apiUrl, token, 'POST', base, {
+        title: strFlag(flags, 'title') ?? positionals.slice(3).join(' '),
+        description: strFlag(flags, 'description') ?? '',
+        doneMeans: strFlag(flags, 'done-means') ?? '',
+        status: strFlag(flags, 'status') ?? 'working',
+        priority: strFlag(flags, 'priority') ?? 'medium',
+        createdBy: strFlag(flags, 'from') ?? 'bot',
+      });
+    }
+    if (action === 'comment') {
+      if (!itemRef) throw new Error('item uid or number is required');
+      return callApi(
+        apiUrl,
+        token,
+        'POST',
+        `${base}/${encodeURIComponent(itemRef)}/comment`,
+        {
+          body: strFlag(flags, 'text') ?? strFlag(flags, 'body') ?? '',
+          actorKind: 'bot',
+          actorId: botId,
+          actorName: strFlag(flags, 'actor-name') ?? botId,
+        },
+      );
+    }
+    if (action === 'set' || action === 'done' || action === 'cancel') {
+      if (!itemRef) throw new Error('item uid or number is required');
+      const nextStatus =
+        action === 'done'
+          ? 'done'
+          : action === 'cancel'
+            ? 'canceled'
+            : (strFlag(flags, 'status') ?? 'working');
+      const askQuestion = strFlag(flags, 'ask');
+      const options = parseList(strFlag(flags, 'options'));
+      return callApi(
+        apiUrl,
+        token,
+        'POST',
+        `${base}/${encodeURIComponent(itemRef)}/status`,
+        {
+          status: nextStatus,
+          note: strFlag(flags, 'note') ?? strFlag(flags, 'reason') ?? strFlag(flags, 'comment'),
+          ask: askQuestion
+            ? {
+                question: askQuestion,
+                options: options.length ? options : undefined,
+                recommended: strFlag(flags, 'recommended'),
+              }
+            : undefined,
+          actorKind: 'bot',
+          actorId: botId,
+          actorName: strFlag(flags, 'actor-name') ?? botId,
+        },
+      );
+    }
+    if (action === 'link') {
+      if (!itemRef) throw new Error('item uid or number is required');
+      return callApi(
+        apiUrl,
+        token,
+        'POST',
+        `${base}/${encodeURIComponent(itemRef)}/link`,
+        {
+          kind: strFlag(flags, 'kind') ?? 'thread',
+          refId: strFlag(flags, 'ref') ?? positionals[4] ?? '',
+          title: strFlag(flags, 'title') ?? strFlag(flags, 'ref') ?? 'Link',
+          href: strFlag(flags, 'href') ?? '',
+        },
+      );
+    }
+  }
+  if (cmd === 'orchestration' && sub === 'worker-start') {
+    const botId = strFlag(flags, 'bot') ?? 'chief-supervisor';
+    return callApi(
+      apiUrl,
+      token,
+      'POST',
+      `/api/v4/bots/${encodeURIComponent(botId)}/dispatch`,
+      {
+        title: strFlag(flags, 'title') ?? strFlag(flags, 'spec')?.slice(0, 64) ?? 'Worker Task',
+        goal: strFlag(flags, 'spec') ?? strFlag(flags, 'goal') ?? '',
+        repoId: strFlag(flags, 'repo'),
+        sessionId: strFlag(flags, 'session'),
+        itemUid: strFlag(flags, 'item'),
+        threadKind: strFlag(flags, 'kind') ?? 'bot_task',
+      },
+    );
+  }
+  if (cmd === 'orchestration' && sub === 'worker-list') {
+    const botId = strFlag(flags, 'bot');
+    const qs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
+    return callApi(apiUrl, token, 'GET', `/api/v4/bots/worktree-ps${qs}`);
   }
   if (cmd === 'bot-group' && sub === 'list') {
     return callApi(apiUrl, token, 'GET', '/api/v4/bot-groups');
@@ -669,6 +805,80 @@ async function dispatchDirect(
       activeRunCount: runs.filter(r => r.status === 'active').length,
       totalRunCount: runs.length,
     };
+  }
+  if (cmd === 'bot' && sub === 'item') {
+    const action = positionals[2] ?? 'list';
+    const botId = strFlag(flags, 'bot') ?? 'chief-supervisor';
+    const itemRef = positionals[3] ?? strFlag(flags, 'item') ?? '';
+    const bridge = new BotBridgeStore(orch.db);
+    if (action === 'list') {
+      const st = (boolFlag(flags, 'all')
+        ? 'all'
+        : (strFlag(flags, 'status') ?? 'active')) as
+        | 'all'
+        | 'active'
+        | 'planned'
+        | 'working'
+        | 'waiting'
+        | 'needs_you'
+        | 'done'
+        | 'canceled';
+      return {items: bridge.listItems(botId, st)};
+    }
+    if (action === 'show') {
+      if (!itemRef) throw new Error('item uid is required');
+      return bridge.getItem(botId, itemRef);
+    }
+    if (action === 'add') {
+      return {
+        item: bridge.createItem({
+          botId,
+          title: strFlag(flags, 'title') ?? positionals.slice(3).join(' '),
+          description: strFlag(flags, 'description') ?? '',
+          doneMeans: strFlag(flags, 'done-means') ?? '',
+          status: (strFlag(flags, 'status') ?? 'working') as
+            | 'planned'
+            | 'working'
+            | 'waiting'
+            | 'needs_you'
+            | 'done'
+            | 'canceled',
+          createdBy: strFlag(flags, 'from') ?? 'bot',
+        }),
+      };
+    }
+    if (action === 'comment') {
+      if (!itemRef) throw new Error('item uid is required');
+      return bridge.commentItem({
+        botId,
+        uid: itemRef,
+        body: strFlag(flags, 'text') ?? strFlag(flags, 'body') ?? '',
+        actorKind: 'bot',
+        actorId: botId,
+        actorName: strFlag(flags, 'actor-name') ?? botId,
+      });
+    }
+    if (action === 'done' || action === 'cancel' || action === 'set') {
+      if (!itemRef) throw new Error('item uid is required');
+      const status = (
+        action === 'done'
+          ? 'done'
+          : action === 'cancel'
+            ? 'canceled'
+            : (strFlag(flags, 'status') ?? 'working')
+      ) as 'planned' | 'working' | 'waiting' | 'needs_you' | 'done' | 'canceled';
+      return {
+        item: bridge.setItemStatus({
+          botId,
+          uid: itemRef,
+          status,
+          note: strFlag(flags, 'note') ?? strFlag(flags, 'reason') ?? strFlag(flags, 'comment'),
+          actorKind: 'bot',
+          actorId: botId,
+          actorName: strFlag(flags, 'actor-name') ?? botId,
+        }),
+      };
+    }
   }
   if (cmd === 'bot-group' && sub === 'list') {
     return {groups: new BotGroupStore(orch.db).listGroups()};

@@ -105,6 +105,19 @@ export interface CliToolTraceItem {
   readonly ok: boolean;
 }
 
+let runtimeCliBridgeEnv: Readonly<Record<string, string>> | null = null;
+
+export function setRuntimeCliBridgeEnv(
+  env: {readonly apiUrl: string; readonly apiToken: string} | null,
+): void {
+  runtimeCliBridgeEnv = env
+    ? {
+        HARNESSLESS_API_URL: env.apiUrl,
+        HARNESSLESS_API_TOKEN: env.apiToken,
+      }
+    : null;
+}
+
 export interface LocalCliInvokeRequest {
   readonly onWebFetch?: (call: import('./web-fetch-receipts.ts').WebFetchCall) => void;
   readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
@@ -120,6 +133,7 @@ export interface LocalCliInvokeRequest {
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly enableTools?: boolean;
+  readonly toolsOverride?: string;
   readonly strictToolFree?: boolean;
   readonly decisionSession?: CodexDecisionSession;
   readonly decisionDelta?: string;
@@ -2014,7 +2028,7 @@ async function invokeLocalCliUnchecked(
       args.push('--no-extensions', '--no-session', '--mode', 'json');
     }
     if (req.enableTools) {
-      args.push('--tools', 'read,bash,edit,write');
+      args.push('--tools', req.toolsOverride?.trim() || 'read,bash,edit,write');
       if (effectiveThinking) args.push('--thinking', effectiveThinking);
     } else {
       args.push('--no-context-files', '--no-tools');
@@ -2177,10 +2191,17 @@ async function invokeLocalCliUnchecked(
     args = [combinedPrompt];
   }
 
+  const mergedEnv: NodeJS.ProcessEnv =
+    req.enableTools && runtimeCliBridgeEnv
+      ? {...process.env, ...runtimeCliBridgeEnv, ...(req.extraEnv ?? {})}
+      : req.extraEnv
+        ? {...process.env, ...req.extraEnv}
+        : process.env;
+
   return await new Promise<LocalCliInvokeResult>(resolvePromise => {
     const child = spawn(exe, args, {
       cwd,
-      env: req.extraEnv ? {...process.env, ...req.extraEnv} : process.env,
+      env: mergedEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       signal: req.signal,

@@ -374,6 +374,54 @@ export class BotGroupStore {
     });
   }
 
+  updateMemberSession(
+    groupId: string,
+    botId: string,
+    sessionId: string,
+    patch: {
+      readonly providerSessionId?: string;
+      readonly sessionFile?: string;
+    },
+  ): BotGroup | null {
+    return this.transaction(() => {
+      const current = this.getGroup(groupId);
+      if (!current) return null;
+      let changed = false;
+      const nextMembers = current.members.map(member => {
+        if (member.botId !== botId || member.sessionId !== sessionId) {
+          return member;
+        }
+        const nextProvider =
+          patch.providerSessionId ?? member.providerSessionId;
+        const nextFile = patch.sessionFile ?? member.sessionFile;
+        if (
+          nextProvider === member.providerSessionId &&
+          nextFile === member.sessionFile
+        ) {
+          return member;
+        }
+        changed = true;
+        return {
+          ...member,
+          ...(nextProvider ? {providerSessionId: nextProvider} : {}),
+          ...(nextFile ? {sessionFile: nextFile} : {}),
+        };
+      });
+      if (!changed) return current;
+      const record: StoredGroupRecord = {
+        projectPath: current.projectPath,
+        members: nextMembers,
+        formerSessionIds: current.formerSessionIds,
+        threads: current.threads,
+        latest: current.latest,
+      };
+      this.db
+        .prepare('UPDATE bot_groups SET record_json=?, updated_at=? WHERE id=?')
+        .run(JSON.stringify(record), nowIso(), groupId);
+      return this.getGroup(groupId);
+    });
+  }
+
   deleteGroup(groupId: string): void {
     this.transaction(() => {
       this.requireGroup(groupId);

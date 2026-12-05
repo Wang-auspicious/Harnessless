@@ -1642,7 +1642,9 @@ export class ModelGatewayEngine {
     readonly allowCli?: boolean;
     readonly cwd?: string;
     readonly enableTools?: boolean;
+    readonly toolsOverride?: string;
     readonly toolFree?: boolean;
+    readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
@@ -1769,6 +1771,8 @@ export class ModelGatewayEngine {
           })));
         }),
         enableTools: input.toolFree ? false : input.enableTools,
+        toolsOverride: input.toolFree ? undefined : input.toolsOverride,
+        signal: input.signal,
         sessionFile: input.sessionFile,
         resumeSessionId: input.resumeSessionId,
         persistSession: input.persistSession,
@@ -1799,8 +1803,8 @@ export class ModelGatewayEngine {
     if (run?.cliId && !allowLiveCli) {
       throw new ForgeError('ADAPTER_UNAVAILABLE','当前运行环境已关闭所选 CLI。',503);
     }
-    // Orca fail-fast discipline: never silently fall through to a different CLI or model
-    // when a caller or Bot explicitly selected a CLI (mirrors orca/skills/orchestration/SKILL.md:48).
+    // Fail-fast discipline: never silently fall through to a different CLI or model
+    // when a caller or Bot explicitly selected a CLI.
     if (allowLiveCli && chosenCli) {
       const requestedModel = run?.model ?? input.modelOverride;
       const response = await tryCli(chosenCli, requestedModel);

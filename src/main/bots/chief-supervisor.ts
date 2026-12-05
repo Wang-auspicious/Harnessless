@@ -38,6 +38,7 @@ import {
 import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
 import type {ChiefTools} from './chief-tools.ts';
+import type {ChiefWorkerEscalation} from './chief-worker-reports.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {checkRequirementStageGate} from './chief-stage-routing.ts';
 import {
@@ -77,6 +78,8 @@ type ChiefTurn = {
       };
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly workerReports?: readonly Record<string, unknown>[];
+  readonly workerEscalations?: readonly ChiefWorkerEscalation[];
+  readonly inFlightWorkers?: number;
   readonly readOnly?: boolean;
   readonly signal?: AbortSignal;
 };
@@ -579,13 +582,23 @@ export class ChiefSupervisor {
       post.content,
     );
     if (state.stopped) throw new ChiefTurnStopped(state.stopped);
-    if (state.answer)
+    if (
+      state.answer &&
+      !turn.workerReports?.length &&
+      !turn.workerEscalations?.length
+    )
       return {
         ...state.answer,
         activity: state.activity,
         planItems: state.planItems,
         tools: state.observations,
       };
+    if (
+      state.answer &&
+      (turn.workerReports?.length || turn.workerEscalations?.length)
+    ) {
+      state.answer = null;
+    }
     const totalSteps = this.maxSteps * this.maxSlices;
     const totalMs = this.runRemainingMs
       ? state.elapsed + this.runRemainingMs()
@@ -986,12 +999,23 @@ export class ChiefSupervisor {
           history,
           attachments,
           workerReports: turn.workerReports,
-          ...(turn.workerReports
+          ...(turn.workerEscalations?.length
             ? {
-                nextAction:
-                  'Use the settled reports as evidence for the original request. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
+                workerEscalations: turn.workerEscalations,
+                inFlightWorkers: turn.inFlightWorkers ?? 0,
               }
             : {}),
+          ...(turn.workerEscalations?.length
+            ? {
+                nextAction:
+                  'A worker escalated a high-priority failure. Diagnose the concrete error from workerEscalations/workerReports: if recoverable (e.g., transient connection/gateway error, bad model route, or incomplete instruction), immediately retry or steer that worker (thread_steer with action="continue" or thread_spawn replacement, max 2 retries per task) so it self-heals while sibling workers continue; otherwise report the exact error honestly without faking success.',
+              }
+            : turn.workerReports
+              ? {
+                  nextAction:
+                    'Use the settled reports as evidence for the original request. If any worker failed with a recoverable error, self-heal with thread_steer/thread_spawn; otherwise summarize verified evidence concisely. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
+                }
+              : {}),
           observations: notes.map((note, i) => ({
             tool: note.tool,
             callId: note.callId,
@@ -1097,7 +1121,7 @@ export class ChiefSupervisor {
               receipt => this.journal.attest(receipt),
             ),
           );
-        // Orca fail-fast rule: never silently switch Chief Bot to a different CLI on error.
+        // Fail-fast rule: never silently switch Chief Bot to a different CLI on error.
         const raw = await invokeStep();
         sentObservations = notes.length;
         signal.throwIfAborted();

@@ -1,4 +1,8 @@
-import {loadChiefWorkerReports} from '../bots/chief-worker-reports.ts';
+import {
+  loadChiefWorkerEscalations,
+  loadChiefWorkerReports,
+  markEscalationsDelivered,
+} from '../bots/chief-worker-reports.ts';
 import type {ConversationActivity} from '../../shared/v4-types.ts';
 import {chiefToolOutput} from '../bots/chief-tool-display.ts';
 import type {ChatReasoningEffort, ConversationRunOptions} from '../../shared/v4-types.ts';
@@ -3480,8 +3484,13 @@ export class RequirementsCollabEngine {
       JOIN v4_visible_channel_posts p ON p.id=b.post_id
       JOIN v4_collab_unread_queue q ON q.post_id=p.id AND q.target_agent_id='chief-supervisor'
       WHERE (? IS NULL OR b.run_id=?) AND (
-        (b.phase='waiting' AND NOT EXISTS (
-          SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
+        (b.phase='waiting' AND (
+          NOT EXISTS (
+            SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
+          ) OR EXISTS (
+            SELECT 1 FROM orch_messages m
+            WHERE m.run_id=b.run_id AND m.type='escalation' AND m.priority='high' AND m.delivered_at IS NULL
+          )
         )) OR (? AND b.phase IN ('collecting','resuming') AND q.status='queued')
       )`,
       )
@@ -3568,8 +3577,13 @@ export class RequirementsCollabEngine {
       const reports = resuming
         ? loadChiefWorkerReports(this.db, post.id)
         : undefined;
+      const escalationBatch = resuming
+        ? loadChiefWorkerEscalations(this.db, String(resuming.run_id))
+        : undefined;
       const reply = await this.chief.respond({
         workerReports: reports,
+        workerEscalations: escalationBatch?.escalations,
+        inFlightWorkers: escalationBatch?.inFlightWorkers,
         session,
         post,
         language,
@@ -3605,10 +3619,20 @@ export class RequirementsCollabEngine {
         if (!this.chief.journal.replyId(post.id)) {
           const waitingRun =
             'waitingRunId' in reply ? reply.waitingRunId : undefined;
+          const existingDispatchNotice = waitingRun
+            ? this.db
+                .prepare('SELECT id FROM v4_collab_posts WHERE id=?')
+                .get('chief-dispatch-' + post.id)
+            : undefined;
           const answer = this.postAgentNotice(session.id, {
             ...origin,
             ...(waitingRun
-              ? {replyToSourceId: undefined, id: 'chief-dispatch-' + post.id}
+              ? {
+                  replyToSourceId: undefined,
+                  id: existingDispatchNotice
+                    ? `chief-dispatch-${post.id}-${Date.now()}`
+                    : 'chief-dispatch-' + post.id,
+                }
               : {}),
             modelLabel: reply.modelLabel,
             content: reply.content,
@@ -3643,6 +3667,12 @@ export class RequirementsCollabEngine {
                 : []),
             ],
           });
+          if (escalationBatch?.escalations.length) {
+            markEscalationsDelivered(
+              this.db,
+              escalationBatch.escalations.map(e => e.messageId),
+            );
+          }
           if (waitingRun) {
             this.db
               .prepare(
@@ -3650,18 +3680,37 @@ export class RequirementsCollabEngine {
               )
               .run(waitingRun);
           } else {
-            this.chief.journal.bindReply(post.id, answer.id);
-            if (resuming) {
+            const stillRunning = resuming
+              ? Number(
+                  (
+                    this.db
+                      .prepare(
+                        "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+                      )
+                      .get(String(resuming.run_id)) as {cnt?: number} | undefined
+                  )?.cnt ?? 0,
+                )
+              : 0;
+            if (resuming && stillRunning > 0) {
               this.db
                 .prepare(
-                  "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                  "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
                 )
                 .run(String(resuming.run_id));
-              this.db
-                .prepare(
-                  "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
-                )
-                .run(nowIso(), String(resuming.run_id));
+            } else {
+              this.chief.journal.bindReply(post.id, answer.id);
+              if (resuming) {
+                this.db
+                  .prepare(
+                    "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                  )
+                  .run(String(resuming.run_id));
+                this.db
+                  .prepare(
+                    "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
+                  )
+                  .run(nowIso(), String(resuming.run_id));
+              }
             }
           }
         }

@@ -2159,6 +2159,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         } catch {
           // Ignore duplicate settlement.
         }
+        try {
+          master.orchestration.sendMessage({
+            runId: orchMeta.runId,
+            fromHandle: orchMeta.workerHandle,
+            toHandle: 'bot:chief-supervisor',
+            type: 'escalation',
+            priority: 'high',
+            subject: `[HIGH] Worker 失败：${thread.title}`,
+            body: message.slice(0, 800),
+            threadId: thread.id,
+            payload: {
+              taskId: orchMeta.taskId,
+              dispatchId: orchMeta.dispatchId,
+              threadId: thread.id,
+              botId: bot.botId,
+              outcome: 'failed',
+            },
+          });
+        } catch {
+          // Best-effort escalation; never block failure recording.
+        }
       }
       status(thread.id, 'failed', message);
       master.chiefHeartbeat.observe({
@@ -2166,6 +2187,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         kind: 'failed',
         detail: message.slice(0, 600),
       });
+      if (orchMeta) {
+        master.collab.onChiefBatchReady?.(orchMeta.runId);
+      }
       throw error;
     }
   }
@@ -2323,8 +2347,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             return {...turnOut, reply: turnOut.reply};
           }
 
-          // Orca non-blocking dispatch: fire worker asynchronously and return dispatch handle
-          // immediately (<50ms) so Coordinator never blocks or hits 12-minute turn timeout.
+          // Non-blocking dispatch: fire worker asynchronously and return dispatch handle
+          // immediately (<50ms) so Coordinator never blocks or hits turn timeouts.
           void runLightweightBotTurn(get(id), input.goal, orchMeta)
             .catch(() => undefined)
             .finally(() => master.collab.onChiefBatchReady?.(run.id));

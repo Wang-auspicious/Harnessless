@@ -25,10 +25,33 @@ const localized: Record<string, string> = {
   Committing: '正在提交',
   'No matches': '没有匹配项',
 };
+const ENCODED_PS_RE = /(?:^|\s)-(?:EncodedCommand|enc)\s+[A-Za-z0-9+/=]{24,}/i;
+
+function sanitizeEncodedPowerShell(raw: string): string {
+  if (!ENCODED_PS_RE.test(raw)) return raw;
+  return 'PowerShell 环境初始化脚本（已自动折叠内部编码参数）';
+}
+
 export function shellTitle(
   item: Partial<ShellToolTrace> & {name: string; state: string},
   language: StudioLang,
 ) {
+  if (item.command && ENCODED_PS_RE.test(item.command)) {
+    const pending = item.state === 'busy' || item.state === 'pending';
+    return {
+      verb: pending
+        ? language === 'en'
+          ? 'Preparing'
+          : '正在初始化'
+        : language === 'en'
+          ? 'Prepared'
+          : '已初始化',
+      summary:
+        language === 'en'
+          ? 'workspace environment'
+          : '工作区环境',
+    };
+  }
   const shell = item.name.toLowerCase().includes('powershell')
     ? 'PowerShell'
     : 'Bash';
@@ -278,7 +301,8 @@ export function ClaudeShellCommand({
   command: string;
   powershell: boolean;
 }): ReactElement {
-  const lines = useClaudeSyntax(command, powershell ? 'powershell' : 'bash');
+  const displayCommand = sanitizeEncodedPowerShell(command);
+  const lines = useClaudeSyntax(displayCommand, powershell ? 'powershell' : 'bash');
   return (
     <div dir="ltr" className="claude-shell-command">
       <span className="claude-shell-prompt" aria-hidden="true">
@@ -287,7 +311,7 @@ export function ClaudeShellCommand({
       </span>
       <pre
         data-clamp={
-          command.length > 300 || command.split('\n').length > 10
+          displayCommand.length > 300 || displayCommand.split('\n').length > 10
             ? 'true'
             : undefined
         }
@@ -299,7 +323,7 @@ export function ClaudeShellCommand({
                 <ClaudeTokenLine tokens={line} text="" />
               </span>
             ))
-          : command}
+          : displayCommand}
       </pre>
     </div>
   );

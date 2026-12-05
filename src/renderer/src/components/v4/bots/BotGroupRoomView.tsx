@@ -14,6 +14,7 @@ import type {
   BotGroupTurn,
   BotSidebarBotSummary,
 } from '../../../../../shared/bot-group.ts';
+import {v4Api} from '../../../api/v4-client.ts';
 import {CdsIcon} from '../CdsIcon.tsx';
 import {ComposerInput, ComposerSeat} from '../ConversationComposer.tsx';
 import {
@@ -112,6 +113,29 @@ function collapsePreviewText(raw: string): {
   return {preview, isLong: true};
 }
 
+interface LiveTurnStreamState {
+  readonly activity?: string;
+  readonly liveCommand?: string;
+  readonly liveText?: string;
+  readonly toolCount?: number;
+  readonly startedAt?: number;
+}
+
+function sanitizeDisplayCommand(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  if (/-EncodedCommand\b/i.test(clean) || /powershell(?:\.exe)?\s+-NoLogo/i.test(clean)) {
+    return '环境初始化脚本（已隐藏内部参数）';
+  }
+  return clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
+}
+
+function formatDurationSeconds(ms: number | undefined, language: StudioLang): string {
+  if (!ms || ms < 500) return '';
+  const sec = Math.max(1, Math.round(ms / 1000));
+  return language === 'en' ? `Worked ${sec}s` : `工作了 ${sec}s`;
+}
+
 function isHandoffPauseNotice(msg: BotGroupMessage): boolean {
   return (
     msg.author.kind === 'system' &&
@@ -140,6 +164,12 @@ export function BotGroupRoomView({
   const [expandedTurns, setExpandedTurns] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [expandedTraces, setExpandedTraces] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [liveStreams, setLiveStreams] = useState<
+    Readonly<Record<string, LiveTurnStreamState>>
+  >({});
   const [editingMembers, setEditingMembers] = useState(false);
   const [memberDraft, setMemberDraft] = useState<string[]>([]);
 
@@ -166,11 +196,53 @@ export function BotGroupRoomView({
   }, [loadRoom]);
 
   useEffect(() => {
+    const unsubscribe = v4Api.subscribeEvents(ev => {
+      const data = ev as unknown as Record<string, unknown>;
+      if (data['groupId'] !== groupId) return;
+      if (ev.type === 'v4.bot_group.turn_stream') {
+        const opId = String(data['operationId'] ?? '');
+        if (!opId) return;
+        setLiveStreams(prev => ({
+          ...prev,
+          [opId]: {
+            ...prev[opId],
+            ...(typeof data['activity'] === 'string'
+              ? {activity: data['activity']}
+              : {}),
+            ...(typeof data['liveCommand'] === 'string'
+              ? {liveCommand: data['liveCommand']}
+              : {}),
+            ...(typeof data['liveText'] === 'string'
+              ? {liveText: data['liveText']}
+              : {}),
+            ...(typeof data['toolCount'] === 'number'
+              ? {toolCount: data['toolCount']}
+              : {}),
+            ...(typeof data['startedAt'] === 'number'
+              ? {startedAt: data['startedAt']}
+              : {}),
+          },
+        }));
+        return;
+      }
+      if (
+        ev.type === 'v4.bot_group.message' ||
+        ev.type === 'v4.bot_group.updated' ||
+        ev.type === 'v4.bot_group.stopped'
+      ) {
+        void loadRoom();
+        onGroupChanged?.();
+      }
+    });
+    return unsubscribe;
+  }, [groupId, loadRoom, onGroupChanged]);
+
+  useEffect(() => {
     const interval = window.setInterval(
       () => {
         void loadRoom();
       },
-      activeTurnCount > 0 ? 1500 : 5000,
+      activeTurnCount > 0 ? 2500 : 8000,
     );
     return () => window.clearInterval(interval);
   }, [loadRoom, activeTurnCount]);
@@ -390,6 +462,15 @@ export function BotGroupRoomView({
     });
   };
 
+  const toggleExpandTraces = (operationId: string) => {
+    setExpandedTraces(prev => {
+      const next = new Set(prev);
+      if (next.has(operationId)) next.delete(operationId);
+      else next.add(operationId);
+      return next;
+    });
+  };
+
   const lastMessageId = messages.at(-1)?.id;
 
   const renderTurn = (
@@ -398,20 +479,27 @@ export function BotGroupRoomView({
   ): ReactElement | null => {
     if (turn.quiet) return null;
     const isWorking = turn.status === 'queued' || turn.status === 'running';
+    const stream = isWorking ? liveStreams[turn.operationId] : undefined;
+    const durationText = formatDurationSeconds(turn.durationMs, language);
     const statusText =
       turn.status === 'queued'
         ? t(language, '排队中…', 'Queued…')
         : turn.status === 'running'
-          ? t(language, '回复中…', 'Replying…')
+          ? stream?.liveCommand
+            ? sanitizeDisplayCommand(stream.liveCommand)
+            : t(language, '回复中…', 'Replying…')
           : turn.status === 'stopped'
             ? t(language, '已停止', 'Stopped')
             : turn.status === 'interrupted'
               ? t(language, '重启中断', 'Interrupted')
               : turn.status === 'failed'
                 ? turn.error || t(language, '回复失败', 'Failed')
-                : '';
+                : durationText;
 
     const rawReply = (turn.reply ?? '').trim();
+    const traceCount = turn.toolTraces?.length ?? 0;
+    const hasProcessDetails = traceCount > 0 || Boolean(turn.thinking?.trim());
+    const tracesOpen = expandedTraces.has(turn.operationId);
     const isExpanded = expandedTurns.has(turn.operationId);
     const {preview, isLong} = collapsePreviewText(rawReply);
     const displayedReply = isExpanded ? rawReply : preview;
@@ -488,6 +576,46 @@ export function BotGroupRoomView({
         actions={actions}
         testId={`bot-group-turn-${turn.botId}`}
       >
+        {hasProcessDetails ? (
+          <div className="bgr-turn-trace">
+            <button
+              type="button"
+              className="bgr-turn-trace-toggle"
+              onClick={() => toggleExpandTraces(turn.operationId)}
+            >
+              <span>
+                {traceCount > 0
+                  ? language === 'en'
+                    ? `Ran ${traceCount} command${traceCount === 1 ? '' : 's'}`
+                    : `已运行 ${traceCount} 条命令`
+                  : t(language, '查看推理过程', 'View reasoning')}
+                {durationText ? ` · ${durationText}` : ''}
+              </span>
+              <span aria-hidden="true">{tracesOpen ? '▾' : '▸'}</span>
+            </button>
+            {tracesOpen ? (
+              <div className="bgr-turn-trace-list">
+                {turn.thinking?.trim() ? (
+                  <div className="bgr-turn-thinking">
+                    {turn.thinking.trim().slice(0, 1200)}
+                  </div>
+                ) : null}
+                {(turn.toolTraces ?? []).map((trace, idx) => (
+                  <div key={`${turn.operationId}-t-${idx}`} className="bgr-turn-trace-item">
+                    <span
+                      className={`bgr-trace-dot${trace.ok ? ' is-ok' : ' is-fail'}`}
+                      aria-hidden="true"
+                    />
+                    <span className="bgr-trace-tool">{trace.toolName}</span>
+                    <code className="bgr-trace-cmd">
+                      {sanitizeDisplayCommand(trace.command || trace.summary)}
+                    </code>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {rawReply ? (
           <div className="mp-chat-answer">
             <MpMarkdown
@@ -508,7 +636,17 @@ export function BotGroupRoomView({
           </div>
         ) : isWorking ? (
           <div className="bgr-working-placeholder">
-            {t(language, '正在整理观点…', 'Drafting response…')}
+            {stream?.liveText?.trim() ? (
+              <div className="mp-chat-answer">
+                <MpMarkdown text={stream.liveText.trim()} />
+              </div>
+            ) : (
+              <span>
+                {stream?.liveCommand
+                  ? `${t(language, '正在执行', 'Running')}: ${sanitizeDisplayCommand(stream.liveCommand)}`
+                  : t(language, '正在整理观点…', 'Drafting response…')}
+              </span>
+            )}
           </div>
         ) : null}
       </ConversationTurn>

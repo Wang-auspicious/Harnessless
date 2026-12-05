@@ -146,14 +146,13 @@ export function BotWorkGroup({
         <details>
           <summary>
             <span className="cds-bot-work-summary-title">
-              <span className="cds-bot-work-status-dot" aria-hidden="true" />
-              {t(language, '后台执行', 'Background runs')}
-            </span>
-            <span className="cds-bot-work-summary-progress">
-              <strong>
-                {completed}/{dedupedWorkers.length}
-              </strong>{' '}
-              {t(language, '已完成', 'done')}
+              {completed === dedupedWorkers.length
+                ? language === 'en'
+                  ? `Ran ${dedupedWorkers.length} sub-thread${dedupedWorkers.length === 1 ? '' : 's'}`
+                  : `已完成 ${dedupedWorkers.length} 个子线程`
+                : language === 'en'
+                  ? `Running ${dedupedWorkers.length} sub-threads (${completed}/${dedupedWorkers.length} done)`
+                  : `子线程执行 ${completed}/${dedupedWorkers.length}`}
             </span>
             <span className="cds-bot-work-summary-trail">
               {dedupedWorkers.slice(0, 3).map(({entry}, index) => (
@@ -165,7 +164,7 @@ export function BotWorkGroup({
             </span>
             {failed > 0 && (
               <span className="is-failed">
-                {failed} {t(language, '项未完成', 'failed')}
+                {failed} {t(language, '项失败', 'failed')}
               </span>
             )}
             {waiting > 0 && (

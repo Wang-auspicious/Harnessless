@@ -562,37 +562,53 @@ body.studio .cds-decision-foot {
   gap: 8px;
 }
 
-/* Work disclosure group inside MasterChatPane */
+/* Work disclosure group inside MasterChatPane — quiet native-chat inline row */
 body.studio .cds-bot-work {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin-top: 8px;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 body.studio .cds-bot-work > details {
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+body.studio .cds-bot-work > details[open] {
   border: 1px solid var(--yj-b1);
-  border-radius: 12px;
   background: var(--yj-card);
-  box-shadow:
-    inset 0 1px 0 var(--yj-hl),
-    var(--yj-sh-card);
   overflow: hidden;
 }
 
 body.studio .cds-bot-work > details > summary {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 9px 13px;
+  gap: 6px;
+  padding: 4px 2px;
   font-size: 12.5px;
-  font-weight: 560;
-  color: var(--ac-text-primary);
+  font-weight: 500;
+  color: var(--ac-text-secondary);
   cursor: pointer;
   list-style: none;
-  background: var(--yj-section);
-  transition: background-color 140ms ease;
+  background: transparent;
+  border-radius: 6px;
+  transition: color 140ms ease, background-color 140ms ease;
+}
+
+body.studio .cds-bot-work > details[open] > summary {
+  display: flex;
+  padding: 8px 12px;
+  border-radius: 0;
+  background: transparent;
+}
+
+body.studio .cds-bot-work > details > summary:hover {
+  color: var(--ac-text-primary);
 }
 
 body.studio .cds-bot-work > details > summary::-webkit-details-marker {
@@ -602,7 +618,7 @@ body.studio .cds-bot-work > details > summary::-webkit-details-marker {
 body.studio .cds-bot-work > details > summary::before {
   content: '▸';
   display: inline-block;
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--ac-text-muted);
   transition: transform 160ms ease;
 }
@@ -614,14 +630,12 @@ body.studio .cds-bot-work > details[open] > summary::before {
 body.studio .cds-bot-work > details > summary span + span {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--ac-card-bg);
-  border: 1px solid var(--yj-b1);
-  font-size: 11px;
-  font-weight: 540;
-  color: var(--ac-text-secondary);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--ac-text-muted);
 }
 
 body.studio .cds-bot-worker {
@@ -783,21 +797,24 @@ body.studio .cds-bot-work > details > summary > .is-failed,
 body.studio .cds-bot-work > details > summary > .is-waiting {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 20px;
-  padding: 0 7px;
-  border: 1px solid var(--yj-b1);
-  border-radius: 999px;
-  background: var(--ac-card-bg);
-  font-size: 11px;
-  font-weight: 540;
-  color: var(--ac-text-secondary);
+  gap: 4px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--ac-text-muted);
 }
 body.studio .cds-bot-work > details > summary > .cds-bot-work-summary-title {
-  padding-inline-start: 0;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ac-text-primary);
+  font-weight: 520;
+  color: var(--ac-text-secondary);
+}
+body.studio .cds-bot-work > details > summary > .cds-bot-work-summary-trail::before {
+  content: '·';
+  margin-inline-end: 2px;
+  color: var(--ac-text-muted);
 }
 body.studio .cds-bot-work-status-dot,
 body.studio .cds-bot-worker-dot {
