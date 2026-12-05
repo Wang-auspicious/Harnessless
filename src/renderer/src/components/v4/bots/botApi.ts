@@ -705,6 +705,13 @@ export async function processUploadedAvatarImage(blob: Blob): Promise<{
   }
 }
 
+export function openBotHomeRoom(botId: string) {
+  return v4Fetch<{room: BotGroup}>(
+    `/api/v4/bots/${encodeURIComponent(botId)}/home`,
+    {method: 'POST'},
+  );
+}
+
 export async function getBotSidebarSummary(): Promise<BotSidebarSummaryPayload> {
   return v4Fetch<BotSidebarSummaryPayload>('/api/v4/bots/sidebar-summary');
 }

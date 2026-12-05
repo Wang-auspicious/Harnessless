@@ -1,6 +1,7 @@
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename} from 'node:path';
 import type {MasterAgentEngine} from '../bots/master-agent.ts';
+import {listUnifiedThreads} from '../bots/thread-projection.ts';
 import {listChiefThreads} from '../bots/chief-thread-tools.ts';
 import {resolveBotBridgeForHost} from '../bots/bot-bridge.ts';
 import {botDocumentName, type BotSettings} from '../bots/bot-workspace.ts';
@@ -20,6 +21,7 @@ import {
   type BotScheduleConfig,
 } from '../../shared/bot-system.ts';
 import {
+  botHomeRoomId,
   resolveCanonicalBotId,
   type BotGroupReplyMode,
   type BotSidebarBotSummary,
@@ -389,6 +391,9 @@ export async function handleBotWorkspaceRoute(
     return true;
   };
   const body = async () => asRecord(await h.readJsonBody(req));
+  if (id && action === 'home' && sub.length === 2 && req.method === 'POST') {
+    return send({room: master.botGroups.openHome(id)});
+  }
   if (id && action === 'mailbox' && req.method === 'GET') {
     store.get(id);
     const before = Number(
@@ -1017,41 +1022,33 @@ export function buildBotSidebarSummary(
     workersByBot.set(canonical, list);
   };
 
-  const allChiefThreads = listChiefThreads(hostStore);
-  for (const s of hostStore.v4.listConversationSessions()) {
-    const projectName =
-      hostStore.getRepository(s.repoId)?.name ||
-      (s.workspacePath ? basename(s.workspacePath) : s.title);
-    for (const th of allChiefThreads.filter(t => t.sessionId === s.id)) {
-      const status = String(th.status || 'idle');
-      addWorker(th.botId, {
-        threadId: th.id,
-        sessionId: s.id,
-        title: th.title,
-        status,
-        projectName,
-        branch: th.branch ?? null,
-        updatedAt: th.updatedAt || s.updatedAt,
-        needsAttention: ATTENTION_WORKER_STATUSES.has(status),
-        active: ACTIVE_WORKER_STATUSES.has(status),
-      });
-    }
-    for (const sw of master.swarm.listThreads(s.id)) {
-      const status = String(sw.status || 'idle');
-      addWorker(sw.activeAgentId || 'chief-supervisor', {
-        threadId: sw.threadId,
-        sessionId: s.id,
-        title: sw.title,
-        status,
-        projectName,
-        branch: null,
-        updatedAt: sw.updatedAt || s.updatedAt,
-        needsAttention: ATTENTION_WORKER_STATUSES.has(status),
-        active: ACTIVE_WORKER_STATUSES.has(status),
-      });
+  const threads = listUnifiedThreads(hostStore, master);
+  const workspaceSessions = new Set(
+    hostStore.v4.listSessions('workspace').map(session => session.id),
+  );
+  const owners = new Map<string, string>();
+  for (const bot of bots) {
+    for (const binding of bridge.listWorkBindings(bot.id)) {
+      owners.set(binding.source + ':' + binding.externalId, bot.id);
     }
   }
-
+  for (const th of threads) {
+    if (th.archived || !workspaceSessions.has(th.sessionId)) continue;
+    const owner = owners.get(th.source + '_thread:' + th.threadId) || th.botId;
+    addWorker(owner, {
+      threadId: th.threadId,
+      sessionId: th.sessionId,
+      title: th.title,
+      status: th.status,
+      projectName: th.repoLabel,
+      modelLabel: th.modelLabel,
+      branch: th.branch,
+      updatedAt: th.updatedAt,
+      needsAttention: ATTENTION_WORKER_STATUSES.has(th.status),
+      active: ACTIVE_WORKER_STATUSES.has(th.status),
+    });
+  }
+  const groups = master.botGroups.listGroups();
   const botSummaries: BotSidebarBotSummary[] = bots.map(bot => {
     const counts = countsMap.get(bot.id) ?? {
       items: 0,
@@ -1079,8 +1076,25 @@ export function buildBotSidebarSummary(
         : workingCount > 0
           ? 'working'
           : null;
-    const newest = allWorkers[0];
-    const newestRunningChief = allChiefThreads.find(
+    const newest = allWorkers.reduce<BotSidebarWorkerSummary | undefined>(
+      (last, worker) =>
+        !last || worker.updatedAt > last.updatedAt ? worker : last,
+      undefined,
+    );
+    const home = master.botGroups.store.getGroup(botHomeRoomId(bot.id));
+    const latestRoom = [
+      home,
+      ...groups.filter(g => g.members.some(m => m.botId === bot.id)),
+    ]
+      .filter(g => g?.latest)
+      .sort((a, b) =>
+        b!.latest!.createdAt.localeCompare(a!.latest!.createdAt),
+      )[0];
+    const roomMessage = latestRoom?.latest;
+    const roomIsLatest =
+      roomMessage && (!newest || roomMessage.createdAt >= newest.updatedAt);
+
+    const newestRunningChief = threads.find(
       th =>
         th.botId === bot.id &&
         ACTIVE_WORKER_STATUSES.has(String(th.status || '')),
@@ -1100,7 +1114,7 @@ export function buildBotSidebarSummary(
             ? `执行中 · ${newestRunningChief.title}`
             : counts.needsYou > 0
               ? `有 ${counts.needsYou} 个事项待你确认`
-              : newest?.status === 'failed'
+              : !roomIsLatest && newest?.status === 'failed'
                 ? `失败 · ${newest.title}`
                 : undefined;
     return {
@@ -1115,35 +1129,43 @@ export function buildBotSidebarSummary(
       attentionCount,
       unreadCount: 0,
       workingCount,
-      latestPreview: activeActivity || newest?.title || bot.model || '',
+      latestPreview:
+        liveGroupActivity ||
+        (roomIsLatest
+          ? latestRoom?.id === home?.id
+            ? roomMessage.preview
+            : `${latestRoom?.name} · ${roomMessage.preview}`
+          : newest?.title) ||
+        '',
       activeActivity,
-      updatedAt: newest?.updatedAt || bot.updatedAt,
+      updatedAt: roomIsLatest
+        ? roomMessage.createdAt
+        : newest?.updatedAt || bot.updatedAt,
       runningWorkers,
       finishedWorkers,
+      homeUpdatedAt: home?.latest?.createdAt,
       runningTotal: runningWorkers.length,
       finishedTotal: finishedWorkers.length,
     };
   });
 
-  const groupSummaries: BotSidebarGroupSummary[] = master.botGroups
-    .listGroups()
-    .map(group => {
-      const activeTurnCount = master.botGroups.store.countActiveOperations(
-        group.id,
-      );
-      return {
-        groupId: group.id,
-        name: group.name,
-        replyMode: group.replyMode,
-        memberBotIds: group.members.map(m => m.botId),
-        activeTurnCount,
-        signal: activeTurnCount > 0 ? 'working' : null,
-        latestPreview: group.latest
-          ? `${group.latest.authorName}: ${group.latest.preview}`
-          : '',
-        updatedAt: group.latest?.createdAt || group.updatedAt,
-      };
-    });
+  const groupSummaries: BotSidebarGroupSummary[] = groups.map(group => {
+    const activeTurnCount = master.botGroups.store.countActiveOperations(
+      group.id,
+    );
+    return {
+      groupId: group.id,
+      name: group.name,
+      replyMode: group.replyMode,
+      memberBotIds: group.members.map(m => m.botId),
+      activeTurnCount,
+      signal: activeTurnCount > 0 ? 'working' : null,
+      latestPreview: group.latest
+        ? `${group.latest.authorName}: ${group.latest.preview}`
+        : '',
+      updatedAt: group.latest?.createdAt || group.updatedAt,
+    };
+  });
 
   return {
     bots: botSummaries,

@@ -279,3 +279,31 @@ test('session sidebar keeps concurrent work and latest siblings visible and arch
     'rewound',
   ]);
 });
+
+test('inbox workers with distinct repository ids stay in their own project even with identical folder names', () => {
+  const tree = buildSidebarProjectTree({
+    sessions: [
+      makeSession({id: 'sa', repoId: 'a', workspacePath: '/left/app'}),
+      makeSession({id: 'sb', repoId: 'b', workspacePath: '/right/app'}),
+    ],
+    liveThreads: [
+      makeThread({threadId: 'wa', repoId: 'a', repoLabel: 'app'}),
+      makeThread({threadId: 'wb', repoId: 'b', repoLabel: 'app'}),
+    ],
+    swarmThreads: [],
+    activeSessionId: null,
+    catchupOnly: false,
+    searchQuery: '',
+    language: 'en',
+  });
+  for (const [path, id] of [
+    ['/left/app', 'wa'],
+    ['/right/app', 'wb'],
+  ]) {
+    const project = tree.projects.find(p => p.folderPath === path);
+    assert.deepEqual(
+      project?.sessions.flatMap(s => s.workerNodes.map(w => w.thread.threadId)),
+      [id],
+    );
+  }
+});

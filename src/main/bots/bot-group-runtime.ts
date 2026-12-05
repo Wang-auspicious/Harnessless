@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {
+  isBotHomeRoom,
   MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
   MAX_GROUP_HANDOFFS_PER_ROOT,
@@ -142,13 +143,22 @@ export class BotGroupRuntime {
     return join(
       this.botWorkspaces.botDirectory(botId),
       'sessions',
-      'groups',
+      sessionId.startsWith('bot-home-session-') ? 'home' : 'groups',
       `${safeSession}.jsonl`,
     );
   }
 
   listGroups(): BotGroup[] {
     return this.store.listGroups();
+  }
+
+  openHome(botId: string): BotGroup {
+    const bot = this.botWorkspaces.get(botId);
+    return this.store.openHome(
+      bot.id,
+      bot.name,
+      this.botWorkspaces.botDirectory(bot.id),
+    );
   }
 
   getGroup(groupId: string): BotGroup {
@@ -250,6 +260,12 @@ export class BotGroupRuntime {
   }
 
   async deleteGroup(groupId: string): Promise<void> {
+    if (isBotHomeRoom(groupId))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'A bot home cannot be removed as a group.',
+        400,
+      );
     await this.stopGroup(groupId);
     this.store.deleteGroup(groupId);
     this.emit('v4.bot_group.deleted', {groupId});
@@ -314,10 +330,16 @@ export class BotGroupRuntime {
       const bots = this.botWorkspaces.list();
       const botsById = new Map(bots.map(b => [b.id, b]));
       const candidates = this.memberCandidates(group, botsById);
-      const targetIds = botGroupOwnerTargets(
-        text,
-        candidates,
-        group.replyMode,
+      if (isBotHomeRoom(group.id) && threadId)
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'A home chat has one native session.',
+          400,
+        );
+      const targetIds = (
+        isBotHomeRoom(group.id)
+          ? group.members.map(member => member.botId)
+          : botGroupOwnerTargets(text, candidates, group.replyMode)
       ).filter(id => {
         const bot = botsById.get(id);
         return Boolean(bot && bot.status !== 'paused');
@@ -336,13 +358,15 @@ export class BotGroupRuntime {
         const turn = this.buildTurnRecord(bot, member.sessionId);
         turns.push(turn);
         const quotedHistory = botGroupContext(history, member.sessionId);
-        const ctx = botGroupTurnBody({
-          roomName: group.name,
-          botName: bot.name,
-          quotedHistory,
-          instructionText: text,
-          protocolPrompt: input.protocolPrompt,
-        });
+        const ctx = isBotHomeRoom(group.id)
+          ? text
+          : botGroupTurnBody({
+              roomName: group.name,
+              botName: bot.name,
+              quotedHistory,
+              instructionText: text,
+              protocolPrompt: input.protocolPrompt,
+            });
         pendingContexts.set(turn.operationId, ctx);
       }
 
@@ -531,15 +555,20 @@ export class BotGroupRuntime {
         .filter((name): name is string => Boolean(name));
       const soul = this.botWorkspaces.readDocument(bot.id, 'SOUL.md');
       const systemPrompt = [
-        `You are "${bot.name}" participating in the shared multi-bot room "${group.name}".`,
+        isBotHomeRoom(group.id)
+          ? `You are "${bot.name}" in your private Home chat with the user. Respond directly to the user.`
+          : `You are "${bot.name}" participating in the shared multi-bot room "${group.name}".`,
         peerNames.length > 0
           ? `Other room members: ${peerNames.join(', ')}.`
           : '',
-        'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
+        !isBotHomeRoom(group.id) &&
+          'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
         'Inspection & read-only discipline: you may use read-only file/shell inspection (`read`, `bash` read commands) to verify real source files, tests, or git state before making claims. Never edit project source files directly inside a group room; code edits must be delegated to isolated worktree workers.',
         'Conciseness rule: lead with your core conclusion in 1 sentence, followed by crisp evidence-backed bullets (prefer under ~180 words unless a spec requires exact items). Do not repeat points already settled.',
-        'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
-        `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
+        !isBotHomeRoom(group.id) &&
+          'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
+        !isBotHomeRoom(group.id) &&
+          `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
         soul ? `\n---\n${soul.slice(0, 3000)}` : '',
       ]
         .filter(Boolean)
@@ -694,12 +723,13 @@ export class BotGroupRuntime {
           groupId: delivery.groupId,
           message: settledMsg,
         });
-        await this.handOffMentions(
-          delivery.groupId,
-          delivery.messageId,
-          delivery.operationId,
-          cleanedReply,
-        );
+        if (!isBotHomeRoom(delivery.groupId))
+          await this.handOffMentions(
+            delivery.groupId,
+            delivery.messageId,
+            delivery.operationId,
+            cleanedReply,
+          );
       }
     } catch (error) {
       if (!controller.signal.aborted) {

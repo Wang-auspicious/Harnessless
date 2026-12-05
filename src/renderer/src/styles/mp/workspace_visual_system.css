@@ -148,7 +148,7 @@ body.studio {
  * 1. Rounded island shell (clean sidebar well + rounded main & right cards)
  * ---------------------------------------------------------------------------- */
 body.studio .mp-shell {
-  --mp-sidebar-width: 212px;
+  --mp-sidebar-width: clamp(232px, 20vw, 280px);
   --hrd-well: var(--ws-sidebar);
   --hrd-center-bg: var(--ws-surface);
   --hrd-right-bg: var(--ws-surface);
@@ -5475,7 +5475,7 @@ body.studio .cds-tree-more-btn:hover {
 
 @media (max-width: 1100px) {
   body.studio .mp-shell {
-    --mp-sidebar-width: 204px;
+    --mp-sidebar-width: 228px;
   }
 
   body.studio .mp-inspector {
@@ -6711,3 +6711,112 @@ body.studio .mp-chat-user-stack > .mp-chat-bubble {
   border-radius:calc(var(--cds-radius,6px) + 4px);
 }
 body.studio .mp-chat-flow > .chat-end-sentinel { height:1px; margin:0; }
+
+body.studio .sidebar-search-entry {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: 10px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--mp-r6);
+  background: var(--ws-surface-hover);
+  color: var(--ws-ink-secondary);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+body.studio #studio-sidebar .cds-ws-folder-head {
+  border-radius: var(--mp-r6);
+}
+body.studio #studio-sidebar .cds-ws-folder-head:hover,
+body.studio #studio-sidebar .cds-wf-row-shell:hover,
+body.studio #studio-sidebar .nav-thread-line:hover,
+body.studio #studio-sidebar .nav-session-fold:hover {
+  background: var(--ws-surface-hover);
+}
+body.studio #studio-sidebar .cds-ws-project-children,
+body.studio #studio-sidebar .cds-wf-fork-children {
+  border-inline-start: 0;
+  margin-inline-start: 0;
+  padding-inline-start: 6px;
+}
+body.studio #studio-sidebar .cds-tree-worker-item::before,
+body.studio #studio-sidebar .cds-tree-worker-item::after {
+  content: none;
+}
+body.studio #studio-sidebar .cds-wf-row-shell {
+  border-radius: var(--mp-r6);
+}
+body.studio #studio-sidebar .nav-session-line,
+body.studio #studio-sidebar .nav-thread-line,
+body.studio #studio-sidebar .nav-session-fold {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 26px;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: var(--mp-r4);
+  font-size: var(--mp-text-footnote);
+  line-height: 1.35;
+}
+body.studio #studio-sidebar .nav-session-line {
+  min-height: 31px;
+}
+body.studio #studio-sidebar .nav-session-line .cds-row-line1 {
+  flex: 1;
+  min-width: 0;
+}
+body.studio #studio-sidebar .cds-wf-item .cds-session-manage {
+  position: absolute;
+  right: 2px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--ws-sidebar);
+}
+body.studio #studio-sidebar .cds-wf-row-shell:hover .cds-session-manage,
+body.studio #studio-sidebar .cds-wf-row-shell:focus-within .cds-session-manage {
+  opacity: 1;
+  pointer-events: auto;
+}
+body.studio #studio-sidebar .nav-session-fold {
+  width: calc(100% - 20px);
+  margin-inline-start: 20px;
+  justify-content: space-between;
+  color: var(--ws-ink-muted);
+  background: transparent;
+  cursor: pointer;
+  text-align: start;
+}
+body.studio #studio-sidebar .nav-thread-line .cds-tree-worker-title {
+  flex: 1;
+  min-width: 0;
+}
+body.studio #studio-sidebar .nav-thread-line time,
+.nav-session-time,
+.nav-thread-model {
+  color: var(--ws-ink-muted);
+  font-size: var(--mp-text-caption);
+  white-space: nowrap;
+}
+.nav-thread-model {
+  max-width: 32%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+body.studio #studio-sidebar .cds-tree-workers {
+  padding-inline-start: 20px;
+}
+body.studio #studio-sidebar .nav-thread-line.is-active {
+  background: var(--ws-surface-active);
+}
+.sbs-worker-dot[data-status='running'],
+.sbs-worker-dot[data-status='starting'] {
+  background: var(--ac-series-3);
+}

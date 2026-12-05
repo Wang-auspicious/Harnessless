@@ -23,6 +23,69 @@ function makeEnv(prefix: string) {
   return {root, db, botWorkspaces};
 }
 
+test('each bot home reopens its own native session without joining group membership or handing off mentions', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-home-chat-');
+  try {
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected model invocation');
+        },
+      },
+      invokeMember: async input => {
+        assert.equal(input.sessionId, 'bot-home-session-pm-analyst');
+        assert.equal(
+          input.sessionFile,
+          join(
+            botWorkspaces.botDirectory('pm-analyst'),
+            'sessions',
+            'home',
+            'bot-home-session-pm-analyst.jsonl',
+          ),
+        );
+        return {
+          text: '@架构与规格 Bot',
+          modelLabel: 'fixture',
+          providerSessionId: 'native-home-1',
+        };
+      },
+    });
+    const home = runtime.openHome('pm-analyst');
+    const other = runtime.openHome('architect-lead');
+    const group = runtime.createGroup({
+      name: 'Design',
+      memberBotIds: ['pm-analyst', 'architect-lead'],
+    });
+    await runtime.sendMessage({
+      groupId: home.id,
+      text: '@架构与规格 Bot 这是一条私聊',
+    });
+    await runtime.waitForIdle();
+    assert.equal(
+      runtime.openHome('pm-analyst').members[0]?.providerSessionId,
+      'native-home-1',
+    );
+    assert.deepEqual(
+      runtime.listGroups().map(g => g.id),
+      [group.id],
+    );
+    assert.equal(runtime.listMessages(other.id).length, 0);
+    assert.equal(runtime.listMessages(group.id).length, 0);
+    assert.equal(runtime.listMessages(home.id).length, 1);
+    assert.throws(() =>
+      runtime.updateGroup(home.id, {
+        memberBotIds: ['pm-analyst', 'architect-lead'],
+      }),
+    );
+    await assert.rejects(runtime.deleteGroup(home.id));
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('BotGroup persists isolated member sessions, idempotent send, NO_REPLY quiet turns, and @mention handoff', async () => {
   const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-');
   try {

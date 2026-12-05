@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS bot_group_pending (
 
 重构 [`StudioSidebar.tsx`](../src/renderer/src/components/v4/StudioSidebar.tsx) 与 [`sidebarProjectTree.ts`](../src/renderer/src/components/v4/sidebarProjectTree.ts)：
 
+左侧导航按 Bot 或群最近活动排列。点击专家 Bot 或它的「主聊天」进入专属会话；总管继续使用工程收件对话。专家主聊天复用房间消息与原生 CLI 执行链，由固定的单一 Bot 回复，独立保存于该 Bot 的 `sessions/home/`。侧栏按当前移交绑定或线程所属 Bot 显示工作线程。项目视图按工作区会话聚合线程；来自总管且只有仓库归属的线程分别进入对应项目，未知归属进入编排工作区。
+
 Bot 配置页的右栏参照 Orca Electron 的 `BotActivityPanel` 和 `BotChatsPanel`。动态页只呈现所选 Bot 的交付项、实际运行的线程和下一步建议。空闲时显示一条空态，新增交付项和派发线程共用加号入口。对话页按最近活动排序，可搜索标题、项目和摘要，点击整行打开原线程，子线程默认折叠。角色权限、模型和 SOUL 设置集中在中栏。
 
 1. **顶部导航收敛**：保留 `Inbox`、`Tasks`、`Loops`（原顶层独立 `Agents` 导航收口到 `Bots` 分区标题右侧的「管理 / 新建」入口，避免双入口割裂）。

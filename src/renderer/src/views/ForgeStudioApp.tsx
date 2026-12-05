@@ -88,7 +88,10 @@ import {
   type SettingsPageId,
   type StudioPreferences,
 } from '../components/v4/SettingsModal.tsx';
-import type {BotSidebarSummaryPayload} from '../../../shared/bot-group.ts';
+import {
+  botHomeRoomId,
+  type BotSidebarSummaryPayload,
+} from '../../../shared/bot-group.ts';
 import {getBotSidebarSummary} from '../components/v4/bots/botApi.ts';
 import {NewBotGroupModal} from '../components/v4/bots/NewBotGroupModal.tsx';
 import {
@@ -1539,6 +1542,17 @@ export function ForgeStudioApp({
     },
     [loadFocusedThreadEvents],
   );
+
+  const openBotHome = (botId: string) => {
+    setActiveBotId(botId);
+    if (botId === 'chief-supervisor') {
+      setActiveBotGroupId(null);
+      handleSelectSession(BOT_INBOX_SESSION_ID);
+    } else {
+      setActiveBotGroupId(botHomeRoomId(botId));
+      handleSelectNav('bot-group');
+    }
+  };
 
   const openThreadInCenter = (thread: UnifiedThreadProjection) => {
     if (selectedSession.current !== thread.sessionId)
@@ -3265,11 +3279,7 @@ export function ForgeStudioApp({
         botSidebarSummary={botSidebarSummary}
         activeBotId={activeBotId}
         activeBotGroupId={activeBotGroupId}
-        onOpenBot={botId => {
-          setActiveBotId(botId);
-          setActiveBotGroupId(null);
-          handleSelectNav('bots');
-        }}
+        onOpenBot={openBotHome}
         onOpenBotGroup={groupId => {
           setActiveBotGroupId(groupId);
           handleSelectNav('bot-group');
@@ -3280,10 +3290,18 @@ export function ForgeStudioApp({
           );
           if (matched) {
             openThreadInCenter(matched);
-          } else {
-            setActiveCenterTabId(`sess-${worker.sessionId}`);
-            void handleSelectSession(worker.sessionId);
+            return;
           }
+          void v4Api
+            .getThreadEvents(worker.threadId)
+            .then(({thread}) => {
+              setLiveThreads(prev => [
+                ...prev.filter(th => th.threadId !== thread.threadId),
+                thread,
+              ]);
+              openThreadInCenter(thread);
+            })
+            .catch(err => setErrorText(String(err)));
         }}
         onOpenCreateBotGroup={() => setNewBotGroupOpen(true)}
         onToggleRail={() => setRailManualExpanded(prev => !prev)}
@@ -3528,6 +3546,7 @@ export function ForgeStudioApp({
               />
             ) : activeNav === 'bot-group' && activeBotGroupId ? (
               <BotGroupRoomView
+                key={activeBotGroupId}
                 groupId={activeBotGroupId}
                 bots={botSidebarSummary?.bots ?? []}
                 language={language}
@@ -3542,6 +3561,7 @@ export function ForgeStudioApp({
               />
             ) : activeNav === 'bots' ? (
               <BotWorkspaceCenterView
+                onOpenBotHome={openBotHome}
                 initialBotId={activeBotId}
                 liveThreads={liveThreads}
                 onOpenThread={openThreadInCenter}

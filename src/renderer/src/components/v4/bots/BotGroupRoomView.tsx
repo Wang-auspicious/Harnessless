@@ -14,6 +14,7 @@ import type {
   BotGroupTurn,
   BotSidebarBotSummary,
 } from '../../../../../shared/bot-group.ts';
+import {isBotHomeRoom} from '../../../../../shared/bot-group.ts';
 import {v4Api} from '../../../api/v4-client.ts';
 import {CdsIcon} from '../CdsIcon.tsx';
 import {ComposerInput, ComposerSeat} from '../ConversationComposer.tsx';
@@ -29,6 +30,7 @@ import {BotAvatar} from './BotAvatar.tsx';
 import {
   deleteBotGroup,
   listBotGroupMessages,
+  openBotHomeRoom,
   rewindBotGroup,
   sendBotGroupMessage,
   stopBotGroup,
@@ -158,6 +160,11 @@ export function BotGroupRoomView({
   onGroupChanged,
   onGroupDeleted,
 }: BotGroupRoomViewProps): ReactElement {
+  const homeBotId = isBotHomeRoom(groupId)
+    ? groupId.slice('home-'.length)
+    : null;
+  const homeName = bots.find(bot => bot.botId === homeBotId)?.name;
+  const initialized = useRef<string | null>(null);
   const [group, setGroup] = useState<BotGroup | null>(null);
   const [messages, setMessages] = useState<readonly BotGroupMessage[]>([]);
   const [activeTurnCount, setActiveTurnCount] = useState(0);
@@ -187,6 +194,10 @@ export function BotGroupRoomView({
 
   const loadRoom = useCallback(async () => {
     try {
+      if (homeBotId && initialized.current !== groupId) {
+        await openBotHomeRoom(homeBotId);
+        initialized.current = groupId;
+      }
       const res = await listBotGroupMessages(groupId, {limit: 200});
       setGroup(res.group);
       setMessages(res.messages);
@@ -195,7 +206,7 @@ export function BotGroupRoomView({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [groupId]);
+  }, [groupId, homeBotId]);
 
   useEffect(() => {
     void loadRoom();
@@ -274,14 +285,14 @@ export function BotGroupRoomView({
   }, [messages]);
 
   const mentionOptions = useMemo(() => {
-    if (mentionQuery === null) return [];
+    if (homeBotId || mentionQuery === null) return [];
     const q = mentionQuery.toLowerCase();
     const list: {id: string; name: string; bot?: BotSidebarBotSummary}[] = [
       {id: 'everyone', name: 'everyone'},
       ...memberBots.map(b => ({id: b.botId, name: b.name, bot: b})),
     ];
     return list.filter(item => item.name.toLowerCase().includes(q));
-  }, [mentionQuery, memberBots]);
+  }, [homeBotId, mentionQuery, memberBots]);
 
   const handleDraftChange = (next: string) => {
     setDraft(next);
@@ -670,29 +681,37 @@ export function BotGroupRoomView({
       <header className="bgr-header">
         <div className="bgr-header-left">
           <h1 className="bgr-title">
-            {group?.name || t(language, 'Bot 群聊', 'Bot Group')}
+            {homeBotId
+              ? `${homeName || group?.name || ''} · ${t(language, '主聊天', 'Home chat')}`
+              : group?.name || t(language, 'Bot 群聊', 'Bot Group')}
           </h1>
-          <div className="bgr-member-strip">
-            {memberBots.map(bot => (
-              <button
-                key={bot.botId}
-                type="button"
-                className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
-                title={t(language, `点名 @${bot.name}`, `Mention @${bot.name}`)}
-                onClick={() => insertMention(bot.name)}
-              >
-                <BotAvatar
-                  avatar={bot.avatar}
-                  avatarColor={bot.avatarColor}
-                  avatarOutfit={bot.avatarOutfit}
-                  name={bot.name}
-                  size={16}
-                  rounded="circle"
-                />
-                <span>{bot.name}</span>
-              </button>
-            ))}
-          </div>
+          {!homeBotId && (
+            <div className="bgr-member-strip">
+              {memberBots.map(bot => (
+                <button
+                  key={bot.botId}
+                  type="button"
+                  className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
+                  title={t(
+                    language,
+                    `点名 @${bot.name}`,
+                    `Mention @${bot.name}`,
+                  )}
+                  onClick={() => insertMention(bot.name)}
+                >
+                  <BotAvatar
+                    avatar={bot.avatar}
+                    avatarColor={bot.avatarColor}
+                    avatarOutfit={bot.avatarOutfit}
+                    name={bot.name}
+                    size={16}
+                    rounded="circle"
+                  />
+                  <span>{bot.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         <div className="bgr-header-actions">
@@ -707,33 +726,37 @@ export function BotGroupRoomView({
               {t(language, '停止回复', 'Stop')}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="bgr-btn"
-            data-testid="bot-group-reply-mode-btn"
-            onClick={() => void handleToggleReplyMode()}
-          >
-            {group?.replyMode === 'all'
-              ? t(language, '全员回复', 'All reply')
-              : t(language, '仅 @ 回复', '@mentions only')}
-          </button>
-          <button
-            type="button"
-            className="bgr-btn"
-            onClick={() => {
-              setMemberDraft((group?.members ?? []).map(m => m.botId));
-              setEditingMembers(true);
-            }}
-          >
-            {t(language, '成员', 'Members')}
-          </button>
-          <button
-            type="button"
-            className="bgr-btn"
-            onClick={() => void handleDelete()}
-          >
-            {t(language, '删除', 'Delete')}
-          </button>
+          {!homeBotId && (
+            <>
+              <button
+                type="button"
+                className="bgr-btn"
+                data-testid="bot-group-reply-mode-btn"
+                onClick={() => void handleToggleReplyMode()}
+              >
+                {group?.replyMode === 'all'
+                  ? t(language, '全员回复', 'All reply')
+                  : t(language, '仅 @ 回复', '@mentions only')}
+              </button>
+              <button
+                type="button"
+                className="bgr-btn"
+                onClick={() => {
+                  setMemberDraft((group?.members ?? []).map(m => m.botId));
+                  setEditingMembers(true);
+                }}
+              >
+                {t(language, '成员', 'Members')}
+              </button>
+              <button
+                type="button"
+                className="bgr-btn"
+                onClick={() => void handleDelete()}
+              >
+                {t(language, '删除', 'Delete')}
+              </button>
+            </>
+          )}
         </div>
       </header>
 
@@ -751,11 +774,13 @@ export function BotGroupRoomView({
 
           {messages.length === 0 ? (
             <div className="bgr-empty">
-              {t(
-                language,
-                '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立会话中读取上下文并按需 @接力。',
-                'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
-              )}
+              {homeBotId
+                ? t(language, '开始主聊天', 'Start a conversation')
+                : t(
+                    language,
+                    '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立会话中读取上下文并按需 @接力。',
+                    'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
+                  )}
             </div>
           ) : null}
 
@@ -920,29 +945,41 @@ export function BotGroupRoomView({
               <div className="mpw-card is-claude-pill">
                 <ComposerInput
                   add={
-                    <button
-                      type="button"
-                      className="mpw-add is-claude-plus"
-                      aria-label={t(language, '点名成员', 'Mention member')}
-                      title={t(language, '点名成员 (@)', 'Mention member (@)')}
-                      onClick={() => {
-                        setMentionQuery(prev => (prev === null ? '' : null));
-                        setMentionIndex(0);
-                        inputRef.current?.focus();
-                      }}
-                    >
-                      <CdsIcon name="Add" size="small" />
-                    </button>
+                    !homeBotId && (
+                      <button
+                        type="button"
+                        className="mpw-add is-claude-plus"
+                        aria-label={t(language, '点名成员', 'Mention member')}
+                        title={t(
+                          language,
+                          '点名成员 (@)',
+                          'Mention member (@)',
+                        )}
+                        onClick={() => {
+                          setMentionQuery(prev => (prev === null ? '' : null));
+                          setMentionIndex(0);
+                          inputRef.current?.focus();
+                        }}
+                      >
+                        <CdsIcon name="Add" size="small" />
+                      </button>
+                    )
                   }
                   field={{
                     ref: inputRef,
                     value: draft,
                     'data-testid': 'bot-group-composer',
-                    placeholder: t(
-                      language,
-                      '输入 @点名成员 或直接发消息，支持 Markdown…',
-                      'Mention @Bot or send a message (Markdown supported)…',
-                    ),
+                    placeholder: homeBotId
+                      ? t(
+                          language,
+                          `给 ${homeName || group?.name || 'Bot'} 发消息…`,
+                          `Message ${homeName || group?.name || 'bot'}…`,
+                        )
+                      : t(
+                          language,
+                          '输入 @点名成员 或直接发消息，支持 Markdown…',
+                          'Mention @Bot or send a message (Markdown supported)…',
+                        ),
                     onChange: e => handleDraftChange(e.currentTarget.value),
                     onKeyDown: onComposerKeyDown,
                   }}

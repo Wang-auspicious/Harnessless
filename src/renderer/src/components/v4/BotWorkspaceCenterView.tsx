@@ -173,6 +173,7 @@ export function BotWorkspaceCenterView({
   language,
   theme,
   onChiefChat,
+  onOpenBotHome,
   onTwin,
   onOpenModelSettings,
   liveThreads = [],
@@ -182,6 +183,7 @@ export function BotWorkspaceCenterView({
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onChiefChat: () => void;
+  readonly onOpenBotHome: (botId: string) => void;
   readonly onTwin: (sessionId: string) => void;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly onOpenThread?: (thread: UnifiedThreadProjection) => void;
@@ -1654,9 +1656,9 @@ export function BotWorkspaceCenterView({
                   <button
                     type="button"
                     className="bset-primary-btn is-sm"
-                    onClick={onChiefChat}
+                    onClick={() => onOpenBotHome(selectedBot.id)}
                   >
-                    {t(language, '打开总管对话', 'Open chief chat')}
+                    {t(language, '打开主聊天', 'Open home chat')}
                   </button>
                 </div>
               </nav>

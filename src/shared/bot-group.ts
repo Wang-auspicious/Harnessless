@@ -105,10 +105,23 @@ export interface BotSidebarWorkerSummary {
   readonly title: string;
   readonly status: string;
   readonly projectName: string;
+  readonly modelLabel?: string;
   readonly branch: string | null;
   readonly updatedAt: string;
   readonly needsAttention: boolean;
   readonly active: boolean;
+}
+
+export function botHomeRoomId(botId: string): string {
+  return `home-${botId}`;
+}
+
+export function botHomeSessionId(botId: string): string {
+  return `bot-home-session-${botId}`;
+}
+
+export function isBotHomeRoom(roomId: string): boolean {
+  return roomId.startsWith('home-');
 }
 
 export interface BotSidebarBotSummary {
@@ -126,6 +139,7 @@ export interface BotSidebarBotSummary {
   readonly latestPreview: string;
   readonly activeActivity?: string;
   readonly updatedAt: string;
+  readonly homeUpdatedAt?: string;
   readonly runningWorkers: readonly BotSidebarWorkerSummary[];
   readonly finishedWorkers: readonly BotSidebarWorkerSummary[];
   readonly runningTotal: number;
