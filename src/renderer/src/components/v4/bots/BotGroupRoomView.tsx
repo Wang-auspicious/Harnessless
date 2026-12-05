@@ -356,7 +356,9 @@ export function BotGroupRoomView({
               cliId,
               model: model || undefined,
               thinkingLevel: hasCliEffort(cliId)
-                ? (run.thinkingLevel ?? 'high')
+                ? run.thinkingLevel === 'max' && cliId !== 'claude'
+                  ? 'high'
+                  : (run.thinkingLevel ?? 'high')
                 : undefined,
             }
           : undefined,

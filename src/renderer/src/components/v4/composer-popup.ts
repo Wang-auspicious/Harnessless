@@ -2,46 +2,109 @@ export interface AnchoredPopupPos {
   readonly left: number;
   readonly top?: number;
   readonly bottom?: number;
+  readonly maxHeight: number;
+}
+
+export interface AnchoredPopupPlacement {
+  readonly pos: AnchoredPopupPos;
+  readonly side: 'right' | 'left' | 'above' | 'below';
+}
+
+const MARGIN = 10;
+const GAP = 2;
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(value, Math.max(min, max)));
+}
+
+function verticalFromAnchor(anchor: DOMRect): {
+  readonly top?: number;
+  readonly bottom?: number;
+  readonly maxHeight: number;
+} {
+  const above = anchor.top - GAP - MARGIN;
+  const below = window.innerHeight - anchor.bottom - GAP - MARGIN;
+  const maxHeight = Math.max(120, Math.floor(Math.max(above, below)));
+  if (above >= below) {
+    return {
+      bottom: Math.round(window.innerHeight - anchor.top + GAP),
+      maxHeight,
+    };
+  }
+  return {
+    top: Math.round(Math.min(anchor.bottom + GAP, window.innerHeight - MARGIN)),
+    maxHeight,
+  };
+}
+
+function fromHorizontalAnchor(
+  anchor: DOMRect,
+  width: number,
+): AnchoredPopupPlacement {
+  const rightSpace = window.innerWidth - anchor.right - GAP - MARGIN;
+  const leftSpace = anchor.left - GAP - MARGIN;
+  const side =
+    rightSpace >= width || rightSpace >= leftSpace ? 'right' : 'left';
+  const left =
+    side === 'right'
+      ? Math.min(anchor.right + GAP, window.innerWidth - width - MARGIN)
+      : Math.max(MARGIN, anchor.left - GAP - width);
+  const maxHeight = Math.max(
+    120,
+    Math.floor(window.innerHeight - anchor.top - MARGIN),
+  );
+  return {
+    pos: {
+      left: Math.round(clamp(left, MARGIN, window.innerWidth - width - MARGIN)),
+      top: Math.round(Math.min(anchor.top, window.innerHeight - MARGIN)),
+      maxHeight,
+    },
+    side,
+  };
 }
 
 export function anchorAboveRect(
   triggerEl: HTMLElement | null,
   estWidth: number,
-  estHeight: number,
+  _estHeight: number,
   alignRight = false,
 ): AnchoredPopupPos {
   if (!triggerEl) {
-    return {left: 16, bottom: 48};
+    return {left: MARGIN, bottom: 48, maxHeight: window.innerHeight - 96};
   }
   const rect = triggerEl.getBoundingClientRect();
-  const margin = 10;
-  const rawLeft = alignRight ? rect.right - estWidth : rect.left;
-  const left = Math.max(
-    margin,
-    Math.min(rawLeft, window.innerWidth - estWidth - margin),
-  );
-  // Anchor bottom-edge directly 6px above the clicked trigger button (exact
-  // Auto-grow straight up from the bottom control row.
-  if (rect.top >= Math.min(180, estHeight + 48)) {
-    return {
-      left: Math.round(left),
-      bottom: Math.max(8, Math.round(window.innerHeight - rect.top + 6)),
-    };
-  }
+  const width = Math.min(estWidth, window.innerWidth - MARGIN * 2);
+  const rawLeft = alignRight ? rect.right - width : rect.left;
+  const left = clamp(rawLeft, MARGIN, window.innerWidth - width - MARGIN);
   return {
     left: Math.round(left),
-    top: Math.round(
-      Math.min(
-        rect.bottom + 6,
-        Math.max(42, window.innerHeight - estHeight - margin),
-      ),
-    ),
+    ...verticalFromAnchor(rect),
   };
 }
 
-export function popupPosToStyle(pos: AnchoredPopupPos): React.CSSProperties {
-  if (pos.bottom !== undefined) {
-    return {left: pos.left, bottom: pos.bottom, top: 'auto'};
+export function anchorSiblingPopup(
+  triggerEl: HTMLElement | null,
+  width: number,
+  _height: number,
+): AnchoredPopupPlacement {
+  if (!triggerEl) {
+    return {
+      pos: {left: MARGIN, bottom: 48, maxHeight: window.innerHeight - 96},
+      side: 'right',
+    };
   }
-  return {left: pos.left, top: pos.top ?? 200};
+  return fromHorizontalAnchor(
+    triggerEl.getBoundingClientRect(),
+    Math.min(width, window.innerWidth - MARGIN * 2),
+  );
+}
+
+export function popupPosToStyle(pos: AnchoredPopupPos): React.CSSProperties {
+  return {
+    left: pos.left,
+    ...(pos.bottom !== undefined
+      ? {bottom: pos.bottom, top: 'auto'}
+      : {top: pos.top ?? MARGIN, bottom: 'auto'}),
+    maxHeight: pos.maxHeight,
+  };
 }

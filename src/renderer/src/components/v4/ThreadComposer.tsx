@@ -60,7 +60,10 @@ export function ThreadComposer({
   messageChars?: number;
 }) {
   const [popup, setPopup] = useState<'add' | 'slash' | null>(null);
-  const [placement, setPlacement] = useState<AnchoredPopupPos>({left: 8});
+  const [placement, setPlacement] = useState<AnchoredPopupPos>({
+    left: 8,
+    maxHeight: window.innerHeight - 20,
+  });
   const [skillsOnly, setSkillsOnly] = useState(false);
   const [index, setIndex] = useState(0);
   const host = useRef<HTMLDivElement>(null);

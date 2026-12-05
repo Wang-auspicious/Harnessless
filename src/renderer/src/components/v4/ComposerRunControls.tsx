@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import {
   useEffect,
   useId,
@@ -11,12 +12,14 @@ import type {
   ConversationRunOptions,
   AgentPersonaRecord,
 } from '../../../../shared/v4-types.ts';
-import {ComposerToolbar} from './ConversationComposer.tsx';
+import {ComposerToolbar, hasCliEffort} from './ConversationComposer.tsx';
 import type {ModelCatalogEntry} from './composer-models.ts';
 import {
   anchorAboveRect,
+  anchorSiblingPopup,
   popupPosToStyle,
   type AnchoredPopupPos,
+  type AnchoredPopupPlacement,
 } from './composer-popup.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -71,7 +74,6 @@ const EFFORT_LEVELS: readonly {
 
 const MODEL_PIN_LIMIT = 6;
 const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v2';
-const ULTRACODE_STORAGE_KEY = 'mp:composer:ultracode:v1';
 
 export function ComposerRunControls({
   modelCatalog,
@@ -112,13 +114,38 @@ export function ComposerRunControls({
   const uid = useId();
   const idPrefix = thread ? 'thread-composer-' + uid : 'composer';
   const [activePopup, setActivePopup] = useState<Menu | null>(null);
-  const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({left: 0});
+  const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
+    left: 10,
+    maxHeight: window.innerHeight - 20,
+  });
+  const [siblingPlacement, setSiblingPlacement] =
+    useState<AnchoredPopupPlacement>({
+      pos: {left: 10, maxHeight: window.innerHeight - 20},
+      side: 'right',
+    });
   const root = useRef<HTMLDivElement>(null);
   const activeCli =
     activeEntry?.cliId ?? runOptions.cliId ?? coordinator?.harnessId;
-  const canSelectMax = ['claude', 'claude-code', 'agy'].includes(
-    activeCli ?? '',
+  const effortLevels = useMemo(
+    () =>
+      EFFORT_LEVELS.filter(
+        lvl =>
+          lvl.value !== 'max' ||
+          (activeEntry?.supportsEffort === true &&
+            ['claude', 'claude-code', 'agy'].includes(activeCli ?? '')),
+      ),
+    [activeCli, activeEntry?.supportsEffort],
   );
+  const supportedEffortValues = effortLevels.map(lvl => lvl.value);
+  const requestedEffort =
+    runOptions.thinkingLevel === 'xhigh'
+      ? 'extra'
+      : (runOptions.thinkingLevel ?? 'high');
+  const effort: EffortLevelValue = supportedEffortValues.includes(
+    requestedEffort,
+  )
+    ? requestedEffort
+    : 'high';
   const executionLabel =
     executionMode === 'live'
       ? t(language, '实时', 'Live')
@@ -135,6 +162,16 @@ export function ComposerRunControls({
     setPopupPos(anchorAboveRect(anchor, width, height, align));
     setActivePopup(current => (current === id ? null : id));
     setModelMoreOpen(false);
+    setEffortSubmenuOpen(false);
+  }
+  function openSiblingPopup(id: 'effort' | 'more', _width: number): void {
+    if (id === 'effort') {
+      setModelMoreOpen(false);
+      setEffortSubmenuOpen(true);
+    } else {
+      setEffortSubmenuOpen(false);
+      setModelMoreOpen(true);
+    }
   }
   useEffect(() => {
     if (!activePopup) return;
@@ -160,20 +197,27 @@ export function ComposerRunControls({
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const modelOpeningFocus = useRef<'current' | 'first' | 'last'>('current');
   const effortBtnRef = useRef<HTMLButtonElement | null>(null);
+  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [modelMoreOpen, setModelMoreOpen] = useState(false);
   const [effortSubmenuOpen, setEffortSubmenuOpen] = useState(false);
-  const [ultracode, setUltracode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(ULTRACODE_STORAGE_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const effort: EffortLevelValue =
-    runOptions.thinkingLevel === 'xhigh'
-      ? 'extra'
-      : (runOptions.thinkingLevel ?? 'high');
+  useEffect(() => {
+    if (activePopup !== 'model' || (!effortSubmenuOpen && !modelMoreOpen))
+      return;
+    const anchor = effortSubmenuOpen
+      ? effortTriggerRef.current
+      : moreTriggerRef.current;
+    if (!anchor) return;
+    const update = () => {
+      setSiblingPlacement(
+        anchorSiblingPopup(anchor, effortSubmenuOpen ? 280 : 320, 320),
+      );
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [activePopup, effortSubmenuOpen, modelMoreOpen]);
   const setEffort = (value: EffortLevelValue) =>
     setRunOptions({thinkingLevel: value === 'extra' ? 'xhigh' : value});
   const [pinnedModelKeys, setPinnedModelKeys] = useState<string[] | null>(
@@ -284,15 +328,32 @@ export function ComposerRunControls({
 
   function selectModel(entry: ModelCatalogEntry) {
     closeModelMenu();
+    const nextCli = entry.cliId ?? undefined;
+    const supportsEffort = entry.providerId
+      ? entry.supportsEffort === true
+      : hasCliEffort(nextCli);
+    const nextMax =
+      supportsEffort &&
+      ['claude', 'claude-code', 'agy'].includes(nextCli ?? '');
+    const requested =
+      runOptions.thinkingLevel === 'xhigh'
+        ? 'extra'
+        : (runOptions.thinkingLevel ?? 'high');
+    const allowed: readonly EffortLevelValue[] = nextMax
+      ? ['low', 'medium', 'high', 'extra', 'max']
+      : supportsEffort
+        ? ['low', 'medium', 'high', 'extra']
+        : [];
+    const nextEffort = allowed.includes(requested) ? requested : 'high';
     setRunOptions({
       cliId: entry.cliId,
       providerId: entry.providerId,
       model: entry.modelId,
-      thinkingLevel:
-        runOptions.thinkingLevel === 'max' &&
-        !['claude', 'agy'].includes(entry.cliId ?? '')
+      thinkingLevel: allowed.length
+        ? nextEffort === 'extra'
           ? 'xhigh'
-          : runOptions.thinkingLevel,
+          : nextEffort
+        : undefined,
     });
     const recent = [
       entry.key,
@@ -456,15 +517,12 @@ export function ComposerRunControls({
       {activePopup === 'model' ? (
         <div
           ref={modelMenuRef}
-          className="mpw-model-menu is-claude-model-card"
+          className="mpw-model-menu is-claude-model-card is-claude-popup"
           id={idPrefix + '-model-menu'}
           role="listbox"
           aria-label="Model catalog"
           onKeyDown={onModelKeyDown}
-          style={{
-            ...popupPosToStyle(popupPos),
-            overflow: 'visible',
-          }}
+          style={popupPosToStyle(popupPos)}
         >
           {thread && (
             <button
@@ -542,7 +600,10 @@ export function ComposerRunControls({
                         {entry.label}
                       </span>
                       {entry.provider ? (
-                        <span className="mpw-model-dot-sep">
+                        <span
+                          className="mpw-model-source"
+                          title={entry.provider}
+                        >
                           · {entry.provider}
                         </span>
                       ) : null}
@@ -567,17 +628,16 @@ export function ComposerRunControls({
 
           {/* Effort Row Inside Model Menu (1:1 Image 5) */}
           <button
+            ref={effortTriggerRef}
             type="button"
             disabled={!canSetEffort}
             className={`mpw-model-row mpw-effort-trigger-row ${effortSubmenuOpen ? 'is-open' : ''}`}
             aria-expanded={effortSubmenuOpen}
             onMouseEnter={() => {
-              setModelMoreOpen(false);
-              setEffortSubmenuOpen(true);
+              openSiblingPopup('effort', 280);
             }}
             onClick={() => {
-              setModelMoreOpen(false);
-              setEffortSubmenuOpen(prev => !prev);
+              openSiblingPopup('effort', 280);
             }}
           >
             <span className="mpw-model-label">
@@ -590,16 +650,15 @@ export function ComposerRunControls({
           </button>
 
           <button
+            ref={moreTriggerRef}
             type="button"
             className="mpw-model-row mpw-model-more"
             aria-expanded={modelMoreOpen}
             onMouseEnter={() => {
-              setEffortSubmenuOpen(false);
-              setModelMoreOpen(true);
+              openSiblingPopup('more', 320);
             }}
             onClick={() => {
-              setEffortSubmenuOpen(false);
-              setModelMoreOpen(true);
+              openSiblingPopup('more', 320);
             }}
           >
             <span className="mpw-model-label">
@@ -635,154 +694,129 @@ export function ComposerRunControls({
           )}
 
           {/* Docked Right-Side Effort Submenu (1:1 Image 5) */}
-          {effortSubmenuOpen ? (
-            <div
-              className="mpw-effort-submenu"
-              id={idPrefix + '-effort-menu'}
-              role="dialog"
-              aria-label="Reasoning effort"
-            >
-              <p className="mpw-effort-intro">
-                {t(
-                  language,
-                  '更高的推理深度会给出更严谨的分析，但耗时更长并更快消耗额度。',
-                  'Higher effort means more thorough responses, but takes longer and uses your limits faster.',
-                )}
-              </p>
-              <div className="mpw-effort-options">
-                {EFFORT_LEVELS.filter(
-                  lvl => lvl.value !== 'max' || canSelectMax,
-                ).map(lvl => {
-                  const selected = effort === lvl.value;
-                  return (
-                    <button
-                      key={lvl.value}
-                      type="button"
-                      className={`mpw-effort-option ${selected ? 'is-selected' : ''}`}
-                      onClick={() => {
-                        setEffort(lvl.value);
-                      }}
-                    >
-                      <span className="mpw-effort-opt-copy">
-                        <span className="mpw-effort-opt-head">
-                          <strong>{lvl.label}</strong>
-                          {lvl.isDefault ? (
-                            <span className="mpw-effort-default-pill">
-                              {t(language, '默认', 'Default')}
+          {effortSubmenuOpen
+            ? createPortal(
+                <div
+                  className="mpw-effort-submenu is-claude-popup"
+                  id={idPrefix + '-effort-menu'}
+                  role="dialog"
+                  aria-label="Reasoning effort"
+                  data-side={siblingPlacement.side}
+                  style={popupPosToStyle(siblingPlacement.pos)}
+                >
+                  <p className="mpw-effort-intro">
+                    {t(
+                      language,
+                      '更高的推理深度会给出更严谨的分析，但耗时更长并更快消耗额度。',
+                      'Higher effort means more thorough responses, but takes longer and uses your limits faster.',
+                    )}
+                  </p>
+                  <div className="mpw-effort-options">
+                    {effortLevels.map(lvl => {
+                      const selected = effort === lvl.value;
+                      return (
+                        <button
+                          key={lvl.value}
+                          type="button"
+                          className={`mpw-effort-option ${selected ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            setEffort(lvl.value);
+                          }}
+                        >
+                          <span className="mpw-effort-opt-copy">
+                            <span className="mpw-effort-opt-head">
+                              <strong>{lvl.label}</strong>
+                              {lvl.isDefault ? (
+                                <span className="mpw-effort-default-pill">
+                                  {t(language, '默认', 'Default')}
+                                </span>
+                              ) : null}
+                              {lvl.hasInfo ? (
+                                <span
+                                  className="mpw-effort-info-dot"
+                                  title={lvl.description}
+                                >
+                                  i
+                                </span>
+                              ) : null}
+                            </span>
+                            <small>
+                              {language === 'en'
+                                ? lvl.description
+                                : lvl.descriptionZh}
+                            </small>
+                          </span>
+                          {selected ? (
+                            <span className="mpw-claude-check">
+                              <CdsIcon name="Check" size="xs" />
                             </span>
                           ) : null}
-                          {lvl.hasInfo ? (
-                            <span
-                              className="mpw-effort-info-dot"
-                              title={lvl.description}
-                            >
-                              i
-                            </span>
-                          ) : null}
-                        </span>
-                        <small>
-                          {language === 'en'
-                            ? lvl.description
-                            : lvl.descriptionZh}
-                        </small>
-                      </span>
-                      {selected ? (
-                        <span className="mpw-claude-check">
-                          <CdsIcon name="Check" size="xs" />
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-              <hr className="mpw-model-divider" />
-              <label className="mpw-ultracode-row">
-                <span>Ultracode</span>
-                <input
-                  type="checkbox"
-                  checked={ultracode}
-                  onChange={e => {
-                    const next = e.target.checked;
-                    setUltracode(next);
-                    try {
-                      window.localStorage.setItem(
-                        ULTRACODE_STORAGE_KEY,
-                        next ? '1' : '0',
+                        </button>
                       );
-                    } catch {
-                      // ignore
-                    }
-                  }}
-                />
-                <span
-                  className={`mpw-ios-switch ${ultracode ? 'is-on' : ''}`}
-                  aria-hidden="true"
-                />
-              </label>
-            </div>
-          ) : null}
+                    })}
+                  </div>
+                </div>,
+                document.body,
+              )
+            : null}
 
-          {modelMoreOpen ? (
-            <div
-              className="mpw-model-menu mpw-model-more-panel"
-              role="group"
-              aria-label="More models"
-              style={{
-                left:
-                  popupPos.left + 324 + 312 <= window.innerWidth
-                    ? popupPos.left + 324
-                    : Math.max(12, popupPos.left - 320),
-                ...(popupPos.bottom !== undefined
-                  ? {bottom: popupPos.bottom, top: 'auto'}
-                  : {
-                      top: Math.max(42, (popupPos.top ?? 200) - 40),
-                    }),
-              }}
-            >
-              {modelCatalog.map(entry => {
-                const selected = activeEntry?.key === entry.key;
-                const brandId = resolveBrandForAgent({
-                  bindingKind: entry.bindingKind,
-                  providerId: entry.providerId,
-                  harnessId: entry.harnessId,
-                });
-                return (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className="mpw-model-pin-row"
-                    onClick={() => selectModel(entry)}
-                  >
-                    <span className="mpw-model-pin-box">
-                      {selected ? <CdsIcon name="Check" size="xs" /> : null}
-                    </span>
-                    <span className="mpw-model-name">
-                      <AgentBrandIcon
-                        kernelId={brandId}
-                        theme={theme}
-                        size={14}
-                      />
-                      <span className="mpw-model-label" title={entry.label}>
-                        {entry.label}
-                      </span>
-                      <span className="mpw-model-source" title={entry.provider}>
-                        {entry.provider}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+          {modelMoreOpen
+            ? createPortal(
+                <div
+                  className="mpw-model-menu mpw-model-more-panel is-claude-popup"
+                  role="group"
+                  aria-label="More models"
+                  style={popupPosToStyle(siblingPlacement.pos)}
+                >
+                  {modelCatalog.map(entry => {
+                    const selected = activeEntry?.key === entry.key;
+                    const brandId = resolveBrandForAgent({
+                      bindingKind: entry.bindingKind,
+                      providerId: entry.providerId,
+                      harnessId: entry.harnessId,
+                    });
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className="mpw-model-pin-row"
+                        onClick={() => selectModel(entry)}
+                      >
+                        <span className="mpw-model-pin-box">
+                          {selected ? <CdsIcon name="Check" size="xs" /> : null}
+                        </span>
+                        <span className="mpw-model-name">
+                          <AgentBrandIcon
+                            kernelId={brandId}
+                            theme={theme}
+                            size={14}
+                          />
+                          <span className="mpw-model-label" title={entry.label}>
+                            {entry.label}
+                          </span>
+                          <span
+                            className="mpw-model-source"
+                            title={entry.provider}
+                          >
+                            · {entry.provider}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body,
+              )
+            : null}
         </div>
       ) : null}
 
       {/* Standalone Effort Popover when clicking muted "High" directly */}
       {activePopup === 'effort' ? (
         <div
-          className="mpw-effort-submenu is-standalone"
+          className="mpw-effort-submenu is-standalone is-claude-popup"
           id={idPrefix + '-effort-menu'}
           role="dialog"
           aria-label="Reasoning effort"
@@ -796,9 +830,7 @@ export function ComposerRunControls({
             )}
           </p>
           <div className="mpw-effort-options">
-            {EFFORT_LEVELS.filter(
-              lvl => lvl.value !== 'max' || canSelectMax,
-            ).map(lvl => {
+            {effortLevels.map(lvl => {
               const selected = effort === lvl.value;
               return (
                 <button
@@ -840,30 +872,6 @@ export function ComposerRunControls({
               );
             })}
           </div>
-          <hr className="mpw-model-divider" />
-          <label className="mpw-ultracode-row">
-            <span>Ultracode</span>
-            <input
-              type="checkbox"
-              checked={ultracode}
-              onChange={e => {
-                const next = e.target.checked;
-                setUltracode(next);
-                try {
-                  window.localStorage.setItem(
-                    ULTRACODE_STORAGE_KEY,
-                    next ? '1' : '0',
-                  );
-                } catch {
-                  // ignore
-                }
-              }}
-            />
-            <span
-              className={`mpw-ios-switch ${ultracode ? 'is-on' : ''}`}
-              aria-hidden="true"
-            />
-          </label>
         </div>
       ) : null}
 
