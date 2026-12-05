@@ -8,6 +8,7 @@ import {
   useComposerSkills,
 } from './ComposerAddMenu.tsx';
 import {ComposerRunControls} from './ComposerRunControls.tsx';
+import {RunErrorAlert} from './RunErrorAlert.tsx';
 import {
   anchorAboveRect,
   popupPosToStyle,
@@ -457,6 +458,7 @@ function MasterChatContent({
   const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
     left: 24,
     bottom: 84,
+    maxHeight: window.innerHeight - 104,
   });
   const [slashFilter, setSlashFilter] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
@@ -2775,32 +2777,11 @@ function MasterChatContent({
 
       <div className="mpw-scrollbody">
         {errorText ? (
-          <div
-            style={{
-              width: 'min(748px, calc(100% - 32px))',
-              margin: '10px auto 0',
-              padding: '9px 14px',
-              borderRadius: 12,
-              border: '1px solid var(--cds-hairline-strong)',
-              background: 'var(--cds-surface-2)',
-              color: 'var(--cds-ink)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              fontSize: 12.5,
-            }}
-            role="alert"
-          >
-            <span>{errorText}</span>
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              onClick={onDismissError}
-            >
-              {t(language, '关闭', 'Dismiss')}
-            </button>
-          </div>
+          <RunErrorAlert
+            message={errorText}
+            language={language}
+            onDismiss={onDismissError}
+          />
         ) : null}
 
         {!hasContent ? (
