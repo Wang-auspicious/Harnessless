@@ -141,6 +141,8 @@ export interface BotSidebarSummaryPayload {
 
 export const BOT_GROUP_CONTEXT_MAX = 16_000;
 export const MAX_GROUP_HANDOFF_DEPTH = 6;
+export const MAX_GROUP_HANDOFFS_PER_ROOT = 8;
+export const MAX_GROUP_CONCURRENT_TURNS = 3;
 export const BOT_SIDEBAR_WORKER_CAPS = {
   runningShown: 5,
   finishedShown: 2,

@@ -5,7 +5,9 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
 import {
+  MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
+  MAX_GROUP_HANDOFFS_PER_ROOT,
   botGroupMemberSessionId,
   isBotGroupMemberSession,
 } from '../../src/shared/bot-group.ts';
@@ -458,6 +460,83 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
     } else {
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] = prevOffline;
     }
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
+test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_PER_ROOT and bounds concurrent turns', async () => {
+  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-fanout-');
+  try {
+    let activeNow = 0;
+    let maxObservedConcurrency = 0;
+    let totalInvocations = 0;
+
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw new Error('stub');
+        },
+      },
+      invokeMember: async () => {
+        totalInvocations += 1;
+        activeNow += 1;
+        maxObservedConcurrency = Math.max(maxObservedConcurrency, activeNow);
+        await new Promise(r => setTimeout(r, 15));
+        activeNow -= 1;
+        // Every bot aggressively @mentions all 3 other bots — would explode exponentially without root budget!
+        return {
+          text: 'Syncing @PM 需求 Bot @架构与规格 Bot @独立审校 Bot @QA 验收 Bot',
+          modelLabel: 'fixture',
+        };
+      },
+    });
+
+    const group = runtime.createGroup({
+      name: '4-Bot Fanout Cap Room',
+      memberBotIds: [
+        'pm-analyst',
+        'architect-lead',
+        'independent-critic',
+        'qa-visual-verifier',
+      ],
+      replyMode: 'mentions_only',
+    });
+
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@PM 需求 Bot @架构与规格 Bot kick off review',
+    });
+    await runtime.waitForIdle();
+
+    const msgs = runtime.listMessages(group.id);
+    const botHandoffMsgs = msgs.filter(
+      m => m.handoffDepth > 0 && m.author.kind === 'bot',
+    );
+    const capSystemMsgs = msgs.filter(m => m.author.kind === 'system');
+
+    assert.equal(
+      botHandoffMsgs.length,
+      MAX_GROUP_HANDOFFS_PER_ROOT,
+      `Expected handoffs capped at ${MAX_GROUP_HANDOFFS_PER_ROOT}, got ${botHandoffMsgs.length}`,
+    );
+    assert.equal(
+      totalInvocations,
+      2 + MAX_GROUP_HANDOFFS_PER_ROOT,
+      'Total invocations must equal initial 2 wakes + MAX_GROUP_HANDOFFS_PER_ROOT',
+    );
+    assert.equal(
+      capSystemMsgs.length,
+      1,
+      'Must emit at most one deduplicated cap notice per root request',
+    );
+    assert.ok(
+      maxObservedConcurrency <= MAX_GROUP_CONCURRENT_TURNS,
+      `Concurrency ${maxObservedConcurrency} exceeded cap ${MAX_GROUP_CONCURRENT_TURNS}`,
+    );
+  } finally {
     db.close();
     rmSync(root, {recursive: true, force: true});
   }
