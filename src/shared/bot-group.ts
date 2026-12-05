@@ -187,6 +187,75 @@ export const BOT_SIDEBAR_WORKER_CAPS = {
   step: 8,
 } as const;
 
+const WORKER_SIGNAL_PRIORITY: Readonly<
+  Record<'needs-attention' | 'active' | 'settled', number>
+> = {
+  'needs-attention': 0,
+  active: 1,
+  settled: 2,
+};
+
+/** The workers a bot's thread list leads with: waiting on the owner first, then running ones,
+ *  then the settled rest, each tier keeping the given order. */
+export function rankWorkersByLive<
+  T extends {readonly needsAttention: boolean; readonly active: boolean},
+>(workers: readonly T[]): T[] {
+  const rankOf = (worker: T): number =>
+    worker.needsAttention
+      ? WORKER_SIGNAL_PRIORITY['needs-attention']
+      : worker.active
+        ? WORKER_SIGNAL_PRIORITY.active
+        : WORKER_SIGNAL_PRIORITY.settled;
+  return workers
+    .map((worker, index) => ({worker, index, rank: rankOf(worker)}))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(entry => entry.worker);
+}
+
+/** The settled threads worth a sidebar row: an active or newer same-title thread supersedes an
+ *  old failure, and only the most recent few settled threads stay at all. */
+export function pruneSidebarWorkers<
+  T extends {
+    readonly title: string;
+    readonly status: string;
+    readonly active: boolean;
+    readonly updatedAt: string;
+  },
+>(
+  workers: readonly T[],
+  settledLimit = BOT_SIDEBAR_WORKER_CAPS.finishedShown,
+): T[] {
+  const strongerByTitle = new Map<string, number>();
+  for (const worker of workers) {
+    const key = worker.title.trim().toLowerCase();
+    if (
+      worker.active ||
+      (worker.status !== 'failed' && worker.status !== 'interrupted')
+    ) {
+      const seen = strongerByTitle.get(key) ?? -Infinity;
+      strongerByTitle.set(key, Math.max(seen, Date.parse(worker.updatedAt)));
+    }
+  }
+  const settled = workers
+    .filter(worker => !worker.active)
+    .filter(worker => {
+      const key = worker.title.trim().toLowerCase();
+      const strongerAt = strongerByTitle.get(key);
+      return (
+        strongerAt === undefined || strongerAt <= Date.parse(worker.updatedAt)
+      );
+    })
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const keepSettled = new Set(
+    settled
+      .slice(0, Math.max(0, settledLimit))
+      .map(worker => worker.updatedAt + worker.title),
+  );
+  return workers.filter(
+    worker => worker.active || keepSettled.has(worker.updatedAt + worker.title),
+  );
+}
+
 export function botGroupMemberSessionId(
   groupId: string,
   botId: string,
