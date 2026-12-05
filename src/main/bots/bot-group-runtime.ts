@@ -1,7 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import {
+  MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
+  MAX_GROUP_HANDOFFS_PER_ROOT,
   botGroupContext,
   type BotGroup,
   type BotGroupMessage,
@@ -71,6 +73,8 @@ export class BotGroupRuntime {
     }
   >();
   private readonly inflightTasks = new Set<Promise<void>>();
+  private runningTurnSlots = 0;
+  private readonly turnSlotWaiters: Array<() => void> = [];
 
   constructor(options: BotGroupRuntimeOptions) {
     this.store = new BotGroupStore(options.db);
@@ -379,8 +383,32 @@ export class BotGroupRuntime {
     }
   }
 
+  private async acquireTurnSlot(): Promise<void> {
+    if (this.runningTurnSlots < MAX_GROUP_CONCURRENT_TURNS) {
+      this.runningTurnSlots += 1;
+      return;
+    }
+    await new Promise<void>(resolve => {
+      this.turnSlotWaiters.push(resolve);
+    });
+    this.runningTurnSlots += 1;
+  }
+
+  private releaseTurnSlot(): void {
+    this.runningTurnSlots = Math.max(0, this.runningTurnSlots - 1);
+    const next = this.turnSlotWaiters.shift();
+    if (next) next();
+  }
+
   private scheduleDelivery(delivery: PendingGroupDelivery): void {
-    const task = this.executeDelivery(delivery).finally(() => {
+    const task = (async () => {
+      await this.acquireTurnSlot();
+      try {
+        await this.executeDelivery(delivery);
+      } finally {
+        this.releaseTurnSlot();
+      }
+    })().finally(() => {
       this.inflightTasks.delete(task);
     });
     this.inflightTasks.add(task);
@@ -432,6 +460,7 @@ export class BotGroupRuntime {
           ? `Other room members you can hand off to via @Name: ${peerNames.join(', ')}.`
           : '',
         'Read-only rule: never claim to have edited files or run destructive commands in this room; code changes must be delegated to isolated worktree workers.',
+        'Handoff restraint: only @Name a peer when you need a concrete follow-up action from them; never casually @Name peers already replying or repeat @Name in sign-offs.',
         'Tool-free room rule: all relevant context is provided inline in the prompt; respond directly in plain text without attempting file or shell tool calls.',
         `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
         soul ? `\n---\n${soul.slice(0, 3000)}` : '',
@@ -646,34 +675,54 @@ export class BotGroupRuntime {
         return {targets: [] as string[], pending: [] as PendingGroupDelivery[]};
       }
 
-      if (msg.handoffDepth >= MAX_GROUP_HANDOFF_DEPTH) {
+      const history = this.store.listMessages(groupId, msg.threadId, {
+        limit: 200,
+      });
+      const existingRootHandoffs = history.filter(
+        m =>
+          m.rootRequestId === msg.rootRequestId &&
+          m.handoffDepth > 0 &&
+          m.author.kind === 'bot',
+      ).length;
+      const capNoticeId = `handoff-cap:root:${msg.rootRequestId}`;
+      const hasCapNotice = history.some(m => m.id === capNoticeId);
+      const remainingBudget = Math.max(
+        0,
+        MAX_GROUP_HANDOFFS_PER_ROOT - existingRootHandoffs,
+      );
+
+      if (msg.handoffDepth >= MAX_GROUP_HANDOFF_DEPTH || remainingBudget <= 0) {
+        const reasonText =
+          msg.handoffDepth >= MAX_GROUP_HANDOFF_DEPTH
+            ? `已达到单轮自动接力深度上限（${MAX_GROUP_HANDOFF_DEPTH} 层），暂停自动点名；如需继续请直接在群内发消息。`
+            : `已达到单轮自动接力总数上限（${MAX_GROUP_HANDOFFS_PER_ROOT} 次），暂停自动点名；如需继续请直接在群内发消息。`;
         this.store.commitHandoffs({
           sourceMessageId: messageId,
           sourceOperationId: operationId,
           targetBotIds: [],
-          followUps: [
-            {
-              id: `handoff-cap:${operationId}`,
-              groupId,
-              threadId: msg.threadId,
-              author: {kind: 'system', name: 'System'},
-              text: `已达到单轮自动接力上限（${MAX_GROUP_HANDOFF_DEPTH} 层），暂停自动点名；如需继续请直接在群内发消息。`,
-              rootRequestId: msg.rootRequestId,
-              rootSequence: msg.rootSequence,
-              handoffDepth: msg.handoffDepth,
-              turns: [],
-              pendingContexts: new Map(),
-            },
-          ],
+          followUps: hasCapNotice
+            ? []
+            : [
+                {
+                  id: capNoticeId,
+                  groupId,
+                  threadId: msg.threadId,
+                  author: {kind: 'system', name: 'System'},
+                  text: reasonText,
+                  rootRequestId: msg.rootRequestId,
+                  rootSequence: msg.rootSequence,
+                  handoffDepth: msg.handoffDepth,
+                  turns: [],
+                  pendingContexts: new Map(),
+                },
+              ],
         });
         return {targets: [] as string[], pending: [] as PendingGroupDelivery[]};
       }
 
-      const history = this.store.listMessages(groupId, msg.threadId, {
-        limit: 200,
-      });
+      const budgetedTargets = targets.slice(0, remainingBudget);
       const followUps: AppendMessageInput[] = [];
-      for (const targetBotId of targets) {
+      for (const targetBotId of budgetedTargets) {
         const targetBot = botsById.get(targetBotId);
         const targetMember = group.members.find(m => m.botId === targetBotId);
         if (!targetBot || !targetMember) continue;
@@ -709,10 +758,10 @@ export class BotGroupRuntime {
       const pending = this.store.commitHandoffs({
         sourceMessageId: messageId,
         sourceOperationId: operationId,
-        targetBotIds: targets,
+        targetBotIds: budgetedTargets,
         followUps,
       });
-      return {targets, pending};
+      return {targets: budgetedTargets, pending};
     });
 
     for (const delivery of scheduled.pending) {
