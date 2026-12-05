@@ -122,7 +122,7 @@
   <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="./src/renderer/src/assets/agents/gemini.svg" width="16" height="16" valign="middle" alt="" /> Gemini CLI</kbd></a> &nbsp;
   <a href="https://cursor.com/cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/cursor-dark.svg" /><img src="./src/renderer/src/assets/agents/cursor-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Cursor</kbd></a> &nbsp;
   <a href="https://antigravity.google/docs/getting-started?tab=cli"><kbd><img src="./src/renderer/src/assets/agents/agy.svg" width="16" height="16" valign="middle" alt="" /> Antigravity</kbd></a> &nbsp;
-  <a href="https://www.kimi.com/code/docs/en/kimi-code-cli/getting-started.html"><kbd><img src="./docs/readme/agent-icons/kimi.png" width="16" height="16" valign="middle" alt="" /> Kimi CLI</kbd></a> &nbsp;
+  <a href="https://github.com/MoonshotAI/kimi-code"><kbd><img src="./docs/readme/agent-icons/kimi.png" width="16" height="16" valign="middle" alt="" /> Kimi Code CLI</kbd></a> &nbsp;
   <a href="https://hermes-agent.nousresearch.com/docs/"><kbd><img src="./docs/readme/agent-icons/hermes.png" width="16" height="16" valign="middle" alt="" /> Hermes Agent</kbd></a>
 </p>
 
@@ -131,31 +131,95 @@
 <p>
   <a href="https://aider.chat/"><kbd><img src="./src/renderer/src/assets/agents/aider.svg" width="16" height="16" valign="middle" alt="" /> Aider</kbd></a> &nbsp;
   <a href="https://ampcode.com/manual#install"><kbd><img src="./docs/readme/agent-icons/amp.png" width="16" height="16" valign="middle" alt="" /> Amp</kbd></a> &nbsp;
+  <a href="https://github.com/AntigmaLabs/ante"><kbd><img src="./docs/readme/agent-icons/ante.png" width="16" height="16" valign="middle" alt="" /> Ante</kbd></a> &nbsp;
   <a href="https://docs.augmentcode.com/cli/overview"><kbd><img src="./docs/readme/agent-icons/aug.png" width="16" height="16" valign="middle" alt="" /> Auggie</kbd></a> &nbsp;
   <a href="https://github.com/autohandai/code-cli"><kbd><img src="./docs/readme/agent-icons/autohand.png" width="16" height="16" valign="middle" alt="" /> Autohand Code</kbd></a> &nbsp;
-  <a href="https://github.com/charmbracelet/crush"><kbd><img src="./docs/readme/agent-icons/crush.png" width="16" height="16" valign="middle" alt="" /> Crush</kbd></a> &nbsp;
   <a href="https://docs.cline.bot/cline-cli/overview"><kbd><img src="./docs/readme/agent-icons/cline.png" width="16" height="16" valign="middle" alt="" /> Cline</kbd></a> &nbsp;
-  <a href="https://www.codebuddy.ai/cli"><kbd><img src="./docs/readme/agent-icons/codebuddy.png" width="16" height="16" valign="middle" alt="" /> CodeBuddy</kbd></a> &nbsp;
+  <a href="https://www.codebuddy.cn/cli/"><kbd><img src="./docs/readme/agent-icons/codebuddy.png" width="16" height="16" valign="middle" alt="" /> CodeBuddy</kbd></a> &nbsp;
   <a href="https://www.codebuff.com/docs/help/quick-start"><kbd><img src="./docs/readme/agent-icons/codebuff.png" width="16" height="16" valign="middle" alt="" /> Codebuff</kbd></a> &nbsp;
   <a href="https://commandcode.ai/docs/quickstart"><kbd><img src="./docs/readme/agent-icons/command-code.png" width="16" height="16" valign="middle" alt="" /> Command Code</kbd></a> &nbsp;
   <a href="https://docs.continue.dev/cli/quickstart"><kbd><img src="./docs/readme/agent-icons/continue.png" width="16" height="16" valign="middle" alt="" /> Continue</kbd></a> &nbsp;
+  <a href="https://github.com/charmbracelet/crush"><kbd><img src="./docs/readme/agent-icons/crush.png" width="16" height="16" valign="middle" alt="" /> Crush</kbd></a> &nbsp;
+  <a href="https://docs.langchain.com/oss/deepagents/code/overview"><kbd><img src="./docs/readme/agent-icons/deepagents.png" width="16" height="16" valign="middle" alt="" /> Deep Agents Code</kbd></a> &nbsp;
   <a href="https://deepseek-harness.github.io/deepseek-harness/"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/deepseek-harness-dark.svg" /><img src="./src/renderer/src/assets/agents/deepseek-harness-light.svg" width="16" height="16" valign="middle" alt="" /></picture> DeepSeek Harness</kbd></a> &nbsp;
   <a href="https://devin.ai/cli"><kbd><img src="./docs/readme/agent-icons/devin.png" width="16" height="16" valign="middle" alt="" /> Devin</kbd></a> &nbsp;
   <a href="https://docs.factory.ai/cli/getting-started/quickstart"><kbd><img src="./docs/readme/agent-icons/droid.png" width="16" height="16" valign="middle" alt="" /> Droid</kbd></a> &nbsp;
   <a href="https://freebuff.com"><kbd><img src="./docs/readme/agent-icons/freebuff.png" width="16" height="16" valign="middle" alt="" /> Freebuff</kbd></a> &nbsp;
   <a href="https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/copilot-dark.svg" /><img src="./src/renderer/src/assets/agents/copilot-light.svg" width="16" height="16" valign="middle" alt="" /></picture> GitHub Copilot</kbd></a> &nbsp;
   <a href="https://goose-docs.ai/docs/quickstart/"><kbd><img src="./docs/readme/agent-icons/goose.png" width="16" height="16" valign="middle" alt="" /> Goose</kbd></a> &nbsp;
+  <a href="https://gptme.org/"><kbd><img src="./docs/readme/agent-icons/gptme.png" width="16" height="16" valign="middle" alt="" /> gptme</kbd></a> &nbsp;
   <a href="https://x.ai/cli"><kbd><img src="./docs/readme/agent-icons/grok.png" width="16" height="16" valign="middle" alt="" /> Grok</kbd></a> &nbsp;
+  <a href="https://junie.jetbrains.com/docs/junie-cli.html"><kbd><img src="./docs/readme/agent-icons/junie.png" width="16" height="16" valign="middle" alt="" /> Junie CLI</kbd></a> &nbsp;
   <a href="https://kilo.ai/docs/cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/agent-icons/kilo-dark.svg" /><img src="./docs/readme/agent-icons/kilo-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Kilo Code</kbd></a> &nbsp;
   <a href="https://kiro.dev/docs/cli/"><kbd><img src="./docs/readme/agent-icons/kiro.png" width="16" height="16" valign="middle" alt="" /> Kiro</kbd></a> &nbsp;
+  <a href="https://github.com/letta-ai/letta-code"><kbd><img src="./docs/readme/agent-icons/letta.png" width="16" height="16" valign="middle" alt="" /> Letta Code</kbd></a> &nbsp;
   <a href="https://mimo.xiaomi.com/coder"><kbd><img src="./docs/readme/agent-icons/mimo-code.png" width="16" height="16" valign="middle" alt="" /> MiMo Code</kbd></a> &nbsp;
+  <a href="https://mini-swe-agent.com/latest/"><kbd><img src="./docs/readme/agent-icons/mini-swe.png" width="16" height="16" valign="middle" alt="" /> mini-SWE-agent</kbd></a> &nbsp;
+  <a href="https://github.com/MiniMax-AI/minimax-code"><kbd><img src="./docs/readme/agent-icons/minimax.png" width="16" height="16" valign="middle" alt="" /> MiniMax Code</kbd></a> &nbsp;
   <a href="https://github.com/mistralai/mistral-vibe"><kbd><img src="./docs/readme/agent-icons/mistral-vibe.png" width="16" height="16" valign="middle" alt="" /> Mistral Vibe</kbd></a> &nbsp;
   <a href="https://dev.meta.ai/docs/muse-code"><kbd><img src="./docs/readme/agent-icons/muse.png" width="16" height="16" valign="middle" alt="" /> Muse</kbd></a> &nbsp;
+  <a href="https://github.com/HKUDS/nanobot"><kbd><img src="./docs/readme/agent-icons/nanobot.png" width="16" height="16" valign="middle" alt="" /> nanobot</kbd></a> &nbsp;
   <a href="https://omp.sh"><kbd><img src="./docs/readme/agent-icons/oh-my-pi.svg" width="16" height="16" valign="middle" alt="" /> oh-my-pi</kbd></a> &nbsp;
+  <a href="https://github.com/openinterpreter/openinterpreter"><kbd><img src="./docs/readme/agent-icons/open-interpreter.png" width="16" height="16" valign="middle" alt="" /> Open Interpreter</kbd></a> &nbsp;
   <a href="https://openclaude.gitlawb.com/"><kbd><img src="./docs/readme/agent-icons/openclaude.png" width="16" height="16" valign="middle" alt="" /> OpenClaude</kbd></a> &nbsp;
+  <a href="https://docs.openclaw.ai/cli/tui"><kbd><img src="./docs/readme/agent-icons/openclaw.png" width="16" height="16" valign="middle" alt="" /> OpenClaw</kbd></a> &nbsp;
+  <a href="https://github.com/PrimeIntellect-ai/prime-agent"><kbd><img src="./docs/readme/agent-icons/prime-agent.png" width="16" height="16" valign="middle" alt="" /> Prime Agent</kbd></a> &nbsp;
+  <a href="https://docs.qoder.com/cli/quickstart"><kbd><img src="./docs/readme/agent-icons/qoder.png" width="16" height="16" valign="middle" alt="" /> Qoder CLI</kbd></a> &nbsp;
   <a href="https://github.com/QwenLM/qwen-code"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/qwen-dark.svg" /><img src="./src/renderer/src/assets/agents/qwen-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Qwen Code</kbd></a> &nbsp;
   <a href="https://support.atlassian.com/rovo/docs/install-and-run-rovo-dev-cli-on-your-device/"><kbd><img src="./docs/readme/agent-icons/rovo.png" width="16" height="16" valign="middle" alt="" /> Rovo Dev</kbd></a> &nbsp;
+  <a href="https://www.trae.cn/download?product_type=cli"><kbd><img src="./docs/readme/agent-icons/trae.png" width="16" height="16" valign="middle" alt="" /> TRAE CLI</kbd></a> &nbsp;
+  <a href="https://docs.warp.dev/agents/cli/quickstart/"><kbd><img src="./docs/readme/agent-icons/warp.png" width="16" height="16" valign="middle" alt="" /> Warp Agent CLI</kbd></a> &nbsp;
   <a href="https://zcode.z.ai/en/docs"><kbd><img src="./docs/readme/agent-icons/zcode.png" width="16" height="16" valign="middle" alt="" /> ZCode</kbd></a>
+</p>
+
+**ACP 编辑器 Agent** · 在支持 [Agent Client Protocol](https://agentclientprotocol.com/get-started/agents) 的编辑器中使用。
+
+<p>
+  <a href="https://bob.ibm.com"><kbd><img src="./docs/readme/agent-icons/bob.png" width="16" height="16" valign="middle" alt="" /> IBM Bob</kbd></a> &nbsp;
+  <a href="https://docs.snowflake.com/en/user-guide/cortex-code/cortex-code"><kbd><img src="./docs/readme/agent-icons/cortex-code.png" width="16" height="16" valign="middle" alt="" /> Snowflake Cortex Code</kbd></a> &nbsp;
+  <a href="https://github.com/rustingai/corust-agent-release"><kbd><img src="./docs/readme/agent-icons/corust-agent.png" width="16" height="16" valign="middle" alt="" /> Corust Agent</kbd></a> &nbsp;
+  <a href="https://crow-ai.dev"><kbd><img src="./docs/readme/agent-icons/crow-cli.png" width="16" height="16" valign="middle" alt="" /> crow-cli</kbd></a> &nbsp;
+  <a href="https://dimagent.cn/"><kbd><img src="./docs/readme/agent-icons/dimcode.png" width="16" height="16" valign="middle" alt="" /> DimCode</kbd></a> &nbsp;
+  <a href="https://dirac.run"><kbd><img src="./docs/readme/agent-icons/dirac.png" width="16" height="16" valign="middle" alt="" /> Dirac</kbd></a> &nbsp;
+  <a href="https://github.com/stefandevo/glm-acp-agent"><kbd><img src="./docs/readme/agent-icons/glm-acp-agent.png" width="16" height="16" valign="middle" alt="" /> GLM Agent（社区）</kbd></a> &nbsp;
+  <a href="https://harnlang.com"><kbd><img src="./docs/readme/agent-icons/harn.png" width="16" height="16" valign="middle" alt="" /> Harn</kbd></a> &nbsp;
+  <a href="https://kimchi.dev"><kbd><img src="./docs/readme/agent-icons/kimchi.png" width="16" height="16" valign="middle" alt="" /> Kimchi</kbd></a> &nbsp;
+  <a href="https://www.compassap.ai/portfolio/nova.html"><kbd><img src="./docs/readme/agent-icons/nova.png" width="16" height="16" valign="middle" alt="" /> Compass Nova</kbd></a> &nbsp;
+  <a href="https://poolside.ai"><kbd><img src="./docs/readme/agent-icons/poolside.png" width="16" height="16" valign="middle" alt="" /> Poolside</kbd></a> &nbsp;
+  <a href="https://github.com/getsigit/sigit"><kbd><img src="./docs/readme/agent-icons/sigit.png" width="16" height="16" valign="middle" alt="" /> siGit Code</kbd></a> &nbsp;
+  <a href="https://stakpak.dev"><kbd><img src="./docs/readme/agent-icons/stakpak.png" width="16" height="16" valign="middle" alt="" /> Stakpak</kbd></a>
+</p>
+
+
+**开发环境与云端编程 Agent** · 在编辑器或浏览器里开发项目、委派编码任务、搭建应用。
+
+<p>
+  <a href="https://lingma.aliyun.com/"><kbd><img src="./docs/readme/agent-icons/lingma.png" width="16" height="16" valign="middle" alt="" /> 通义灵码</kbd></a> &nbsp;
+  <a href="https://comate.baidu.com/docs/vscode.html"><kbd><img src="./docs/readme/agent-icons/comate.png" width="16" height="16" valign="middle" alt="" /> 文心快码 Comate</kbd></a> &nbsp;
+  <a href="https://zed.dev/docs/ai/zed-agent"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/agent-icons/zed-dark.png" /><img src="./docs/readme/agent-icons/zed-light.png" width="16" height="16" valign="middle" alt="" /></picture> Zed Agent</kbd></a> &nbsp;
+  <a href="https://www.miaoda.cn/"><kbd><img src="./docs/readme/agent-icons/miaoda.png" width="16" height="16" valign="middle" alt="" /> 百度秒哒</kbd></a> &nbsp;
+  <a href="https://bolt.new/"><kbd><img src="./docs/readme/agent-icons/bolt.png" width="16" height="16" valign="middle" alt="" /> Bolt.new</kbd></a> &nbsp;
+  <a href="https://www.figma.com/make/"><kbd><img src="./docs/readme/agent-icons/figma.png" width="16" height="16" valign="middle" alt="" /> Figma Make</kbd></a> &nbsp;
+  <a href="https://jules.google/"><kbd><img src="./docs/readme/agent-icons/jules.png" width="16" height="16" valign="middle" alt="" /> Jules</kbd></a> &nbsp;
+  <a href="https://docs.lovable.dev/introduction/welcome"><kbd><img src="./docs/readme/agent-icons/lovable.png" width="16" height="16" valign="middle" alt="" /> Lovable</kbd></a> &nbsp;
+  <a href="https://docs.openhands.dev/"><kbd><img src="./docs/readme/agent-icons/openhands.png" width="16" height="16" valign="middle" alt="" /> OpenHands Agent Canvas</kbd></a> &nbsp;
+  <a href="https://replit.com/products/agent"><kbd><img src="./docs/readme/agent-icons/replit.png" width="16" height="16" valign="middle" alt="" /> Replit Agent</kbd></a> &nbsp;
+  <a href="https://v0.app/"><kbd><img src="./docs/readme/agent-icons/v0.png" width="16" height="16" valign="middle" alt="" /> v0</kbd></a>
+</p>
+
+**办公、研究与创作助手** · 通过各自的桌面端或网页处理资料、制作内容、协作办公。
+
+<p>
+  <a href="https://www.codebuddy.cn/app/"><kbd><img src="./docs/readme/agent-icons/workbuddy.png" width="16" height="16" valign="middle" alt="" /> WorkBuddy</kbd></a> &nbsp;
+  <a href="https://www.doubao.com/"><kbd><img src="./docs/readme/agent-icons/doubao.png" width="16" height="16" valign="middle" alt="" /> 豆包 Doubao</kbd></a> &nbsp;
+  <a href="https://docs.qoder.com/qoderwork/quick-start"><kbd><img src="./docs/readme/agent-icons/qoder.png" width="16" height="16" valign="middle" alt="" /> QoderWork</kbd></a> &nbsp;
+  <a href="https://yuanbao.tencent.com/"><kbd><img src="./docs/readme/agent-icons/yuanbao.png" width="16" height="16" valign="middle" alt="" /> 腾讯元宝</kbd></a> &nbsp;
+  <a href="https://ima.qq.com/"><kbd><img src="./docs/readme/agent-icons/ima.png" width="16" height="16" valign="middle" alt="" /> 腾讯 ima</kbd></a> &nbsp;
+  <a href="https://www.coze.cn/"><kbd><img src="./docs/readme/agent-icons/coze.png" width="16" height="16" valign="middle" alt="" /> 扣子 Coze</kbd></a> &nbsp;
+  <a href="https://skywork.ai/"><kbd><img src="./docs/readme/agent-icons/skywork.png" width="16" height="16" valign="middle" alt="" /> 天工 Skywork</kbd></a> &nbsp;
+  <a href="https://flowith.io/"><kbd><img src="./docs/readme/agent-icons/flowith.png" width="16" height="16" valign="middle" alt="" /> Flowith</kbd></a> &nbsp;
+  <a href="https://manus.im/"><kbd><img src="./docs/readme/agent-icons/manus.png" width="16" height="16" valign="middle" alt="" /> Manus</kbd></a> &nbsp;
+  <a href="https://youmind.com/"><kbd><img src="./docs/readme/agent-icons/youmind.png" width="16" height="16" valign="middle" alt="" /> YouMind</kbd></a>
 </p>
 
 ---

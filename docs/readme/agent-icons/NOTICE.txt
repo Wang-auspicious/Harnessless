@@ -24,3 +24,61 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Icons from Lobe Icons (minimax, trae, qoder, openclaw, junie, workbuddy): https://github.com/lobehub/lobe-icons/tree/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light
+MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Official product icons:
+doubao: https://lf-flow-web-cdn.doubao.com/obj/flow-doubao/doubao/doubao_avatar_red_favicon.png
+lingma: https://img.alicdn.com/imgextra/i1/O1CN01BN6Jtc1lCfJNviV7H_!!6000000004783-2-tps-134-133.png
+comate: https://now.bdstatic.com/stash/v1/dc8c989/frontend/92932cd/images/favicon.ico
+warp: https://www.warp.dev/favicon-96x96.png
+zed-light: https://zed.dev/favicon_black_64.png
+zed-dark: https://zed.dev/favicon_white_64.png
+coze: https://lf-lite-trae.toscdn.com/obj/coze-web-cn/coze-space/static/favicon2.ico
+manus: https://manus.im/apple-icon.png
+
+Additional icon sources:
+ante: https://raw.githubusercontent.com/stablyai/orca/7e66bc63dc1e296e750ed588ea2ee3a815fd71bb/src/shared/agent-icons/ante.png
+prime-agent: https://raw.githubusercontent.com/stablyai/orca/7e66bc63dc1e296e750ed588ea2ee3a815fd71bb/src/shared/agent-icons/prime-agent.png
+letta: https://www.letta.com/assets/images/webclip.png
+gptme: https://gptme.org/media/icon.svg
+deepagents: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/langchain-color.png
+mini-swe: https://mini-swe-agent.com/latest/assets/mini_square.svg
+nanobot: https://raw.githubusercontent.com/HKUDS/nanobot/main/nanobot/cli/assets/dock-icon.png
+open-interpreter: https://www.openinterpreter.com/icon.svg
+yuanbao: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/yuanbao-color.png
+ima: https://fe-static.ima.myqcloud.com/ima/assets/chat/favicon.svg
+miaoda: https://resource-static.cdn.bcebos.com/img/favicon.png
+skywork: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/skywork-color.png
+flowith: https://flowith.io/_astro/favicon-32x32.png
+youmind: https://marketing-assets.youmind.com/logo-128.png
+bolt: https://bolt.new/static/favicon-96x96.png
+figma: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/figma-color.png
+jules: https://jules.google/favicon.svg
+lovable: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/lovable-color.png
+openhands: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/openhands-color.png
+replit: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/replit-color.png
+v0: https://raw.githubusercontent.com/lobehub/lobe-icons/5034719d101444e1e5931831bdc1a858c9111f8a/packages/static-png/light/v0.png
+ACP icons (bob, cortex-code, corust-agent, crow-cli, dimcode, dirac, glm-acp-agent, harn, kimchi, nova, poolside, sigit, stakpak): https://github.com/agentclientprotocol/registry/tree/4d8a6f6f1192265f4061ccba70f0ca9a5e6c6a86
+Registry license: Apache-2.0 (see ACP-LICENSE.txt).
