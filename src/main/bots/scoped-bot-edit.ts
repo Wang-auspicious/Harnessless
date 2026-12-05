@@ -44,7 +44,51 @@ export type ScopedBotEditResult =
       readonly modelLabel: string;
     };
 
-export function validFileScope(paths: readonly string[]): boolean {
+export const DEFAULT_MAX_SCOPED_FILES = 4;
+export const EMPTY_REPO_SCAFFOLD_MAX_FILES = 12;
+
+const BOOTSTRAP_REPO_FILES = new Set([
+  '.gitkeep',
+  '.gitignore',
+  'readme.md',
+  'license',
+  'license.md',
+  '.editorconfig',
+]);
+
+export function isBootstrapEmptyRepoFiles(
+  trackedFiles: readonly string[],
+): boolean {
+  return trackedFiles.every(file => {
+    const normalized = file.replace(/\\/g, '/').toLowerCase();
+    return !normalized.includes('/') && BOOTSTRAP_REPO_FILES.has(normalized);
+  });
+}
+
+function isSafeRelativeFilePath(path: string): boolean {
+  return (
+    path.length > 0 &&
+    path.length <= 200 &&
+    !path.includes('\\') &&
+    path
+      .split('/')
+      .every(
+        segment =>
+          segment &&
+          segment !== '.' &&
+          segment !== '..' &&
+          segment.toLowerCase() !== '.git' &&
+          !/^[\s.]$|[\s.]$|^[\s]|[<>:"|?*]/.test(segment) &&
+          !Array.from(segment).some(char => char.charCodeAt(0) < 32) &&
+          !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment),
+      )
+  );
+}
+
+export function validFileScope(
+  paths: readonly string[],
+  maxFiles = DEFAULT_MAX_SCOPED_FILES,
+): boolean {
   const distinct = new Set(
     paths.map(path =>
       process.platform === 'win32' ? path.toLowerCase() : path,
@@ -52,25 +96,41 @@ export function validFileScope(paths: readonly string[]): boolean {
   );
   return (
     paths.length > 0 &&
-    paths.length <= 4 &&
+    paths.length <= maxFiles &&
     distinct.size === paths.length &&
-    paths.every(
-      path =>
-        path.length <= 200 &&
-        path
-          .split('/')
-          .every(
-            segment =>
-              segment &&
-              segment !== '.' &&
-              segment !== '..' &&
-              segment.toLowerCase() !== '.git' &&
-              !/^[\s.]$|[\s.]$|^[\s]|[<>:"|?*]/.test(segment) &&
-              !Array.from(segment).some(char => char.charCodeAt(0) < 32) &&
-              !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(segment),
-          ),
-    )
+    paths.every(isSafeRelativeFilePath)
   );
+}
+
+export function diagnoseFileScopeError(
+  paths: readonly string[],
+  options?: {
+    readonly maxFiles?: number;
+    readonly isBootstrapRepo?: boolean;
+  },
+): string | null {
+  const maxFiles = options?.maxFiles ?? DEFAULT_MAX_SCOPED_FILES;
+  if (paths.length === 0) {
+    return options?.isBootstrapRepo
+      ? `写任务必须明确列出待新建或修改的相对文件路径（0→1 空仓脚手架单批支持 1–${maxFiles} 个相对路径，例如 ["package.json", "index.html", "src/app.js"]；禁止传空数组或目录通配符）。`
+      : `写任务必须有线程已授权的明确文件：请提供 1–${maxFiles} 个仓库相对文件路径（例如 ["src/index.ts"]），不能传空数组。`;
+  }
+  if (paths.length > maxFiles) {
+    return `写任务文件数超限（当前 ${paths.length} 个，单批上限 ${maxFiles} 个）：请拆分为多个不重叠批次，每个写任务最多授权 ${maxFiles} 个仓库相对文件路径。`;
+  }
+  const distinct = new Set(
+    paths.map(path =>
+      process.platform === 'win32' ? path.toLowerCase() : path,
+    ),
+  );
+  if (distinct.size !== paths.length) {
+    return '写任务文件域包含重复路径，请去重后再派发。';
+  }
+  const invalid = paths.find(path => !isSafeRelativeFilePath(path));
+  if (invalid !== undefined) {
+    return `写任务文件路径「${invalid}」不合法：仅允许安全的仓库相对文件路径（使用 / 分隔，禁止绝对路径、..、.git、通配符或非法字符）。`;
+  }
+  return null;
 }
 
 const MAX_FILE_BYTES = 128_000;
@@ -163,6 +223,7 @@ export async function executeScopedBotEdit(input: {
   readonly threadId: string;
   readonly goal: string;
   readonly paths: readonly string[];
+  readonly maxFiles?: number;
   readonly context: string;
   readonly isEn: boolean;
   readonly allowCli?: boolean;
@@ -191,6 +252,7 @@ export async function executeScopedBotEdit(input: {
     threadId,
     goal,
     paths,
+    maxFiles = DEFAULT_MAX_SCOPED_FILES,
     context,
     isEn,
     allowCli,
@@ -231,10 +293,10 @@ export async function executeScopedBotEdit(input: {
     if (stage >= 0) reportStage(stage, false);
     return {status: 'failed', modelLabel, content: isEn ? en : zh};
   }
-  if (!validFileScope(paths)) {
+  if (!validFileScope(paths, maxFiles)) {
     return failure(
-      'Authorize between one and four distinct repository files.',
-      '请授权一至四个不同的仓库相对文件。',
+      `Authorize between 1 and ${maxFiles} distinct relative repository file paths.`,
+      `请授权 1 至 ${maxFiles} 个不同的仓库相对文件路径。`,
     );
   }
   const repoRoot = await runner.run({
@@ -325,8 +387,11 @@ export async function executeScopedBotEdit(input: {
   }
   if (
     previous &&
-    (!validFileScope(previous.authorizedPaths) ||
-      !validFileScope(previous.edits.map(edit => edit.path)) ||
+    (!validFileScope(previous.authorizedPaths, maxFiles) ||
+      !validFileScope(
+        previous.edits.map(edit => edit.path),
+        maxFiles,
+      ) ||
       previous.edits.some(
         edit =>
           !paths.includes(edit.path) ||

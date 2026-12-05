@@ -42,7 +42,13 @@ import {
 import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import type {DispatchSwarmThreadInput} from '../../shared/swarm-types.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
-import {executeScopedBotEdit, validFileScope} from './scoped-bot-edit.ts';
+import {
+  DEFAULT_MAX_SCOPED_FILES,
+  EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  diagnoseFileScopeError,
+  executeScopedBotEdit,
+  isBootstrapEmptyRepoFiles,
+} from './scoped-bot-edit.ts';
 import {
   BENCHMARK_PI_MODEL,
   benchmarkModelLocked,
@@ -997,6 +1003,59 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       decisionId = auditDecision(thread, facts, decision);
     return {decision, decisionId, seal};
   }
+  async function readWorktreeHeadSnapshot(worktreePath: string) {
+    let head: string;
+    try {
+      head = (
+        await git.git(worktreePath, ['rev-parse', '--verify', 'HEAD'])
+      ).trim();
+    } catch {
+      conflict(
+        '当前工程工作树尚无可用的初始 Git HEAD 提交，请重新接入目录或先建立基线提交。',
+      );
+    }
+    const files = (
+      await git.git(worktreePath, [
+        'ls-tree',
+        '-r',
+        '--name-only',
+        '-z',
+        head,
+      ])
+    )
+      .split('\0')
+      .filter(Boolean);
+    const isBootstrapRepo = isBootstrapEmptyRepoFiles(files);
+    const maxFiles = isBootstrapRepo
+      ? EMPTY_REPO_SCAFFOLD_MAX_FILES
+      : DEFAULT_MAX_SCOPED_FILES;
+    return {head, files, isBootstrapRepo, maxFiles};
+  }
+  function assertWriteSpecsValid(
+    thread: Thread,
+    specs: readonly Subtask[],
+    isBootstrapRepo: boolean,
+    maxFiles: number,
+  ) {
+    for (const spec of specs) {
+      validatePaths(spec.fileScope);
+      if (!spec.readOnly) {
+        const scopeError = diagnoseFileScopeError(spec.fileScope, {
+          maxFiles,
+          isBootstrapRepo,
+        });
+        if (scopeError) deny(scopeError);
+        if (
+          thread.targetFiles.length > 0 &&
+          spec.fileScope.some(p => !isFileInsideScope(p, thread.targetFiles))
+        ) {
+          deny(
+            `写任务包含超出线程已授权范围的文件（线程已授权：${thread.targetFiles.join(', ')}）。`,
+          );
+        }
+      }
+    }
+  }
   async function execute(
     thread: Thread,
     specs: readonly Subtask[],
@@ -1004,23 +1063,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     persistentAsk?: PersistentAsk,
   ) {
     const repo = await checkout(thread);
-    const head = (
-      await git.git(thread.worktreePath, ['rev-parse', 'HEAD'])
-    ).trim();
+    const {head, files, isBootstrapRepo, maxFiles} =
+      await readWorktreeHeadSnapshot(thread.worktreePath);
     if ((await git.git(thread.worktreePath, ['status', '--porcelain'])).trim())
       conflict('工作树有人工修改，保留现场。');
-    for (const spec of specs) {
-      validatePaths(spec.fileScope);
-      if (
-        !spec.readOnly &&
-        (!validFileScope(spec.fileScope) ||
-          (thread.targetFiles.length > 0 &&
-            spec.fileScope.some(
-              p => !isFileInsideScope(p, thread.targetFiles),
-            )))
-      )
-        deny('写任务必须有线程已授权的明确文件。');
-    }
+    assertWriteSpecsValid(thread, specs, isBootstrapRepo, maxFiles);
     for (let i = 0; i < specs.length; i++)
       for (const other of specs.slice(i + 1)) {
         const spec = specs[i]!;
@@ -1031,17 +1078,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         )
           conflict('并行写入的文件域重叠。');
       }
-    const files = (
-      await git.git(thread.worktreePath, [
-        'ls-tree',
-        '-r',
-        '--name-only',
-        '-z',
-        head,
-      ])
-    )
-      .split('\0')
-      .filter(Boolean);
     const writeScope = [
       ...new Set(specs.filter(s => !s.readOnly).flatMap(s => s.fileScope)),
     ];
@@ -1170,6 +1206,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     threadId: workerId,
                     goal: spec.goal,
                     paths: spec.fileScope,
+                    maxFiles,
                     context:
                       capsule ??
                       'Original thread brief (background): ' + thread.goal,
@@ -1491,16 +1528,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
     for (const spec of specs) {
       validatePaths(spec.fileScope);
-      if (
-        !spec.readOnly &&
-        (!validFileScope(spec.fileScope) ||
-          (thread.targetFiles.length > 0 &&
-            spec.fileScope.some(
-              p => !isFileInsideScope(p, thread.targetFiles),
-            )))
-      )
-        deny('写任务必须有线程已授权的明确文件。');
     }
+    await checkout(thread);
+    const {isBootstrapRepo, maxFiles} = await readWorktreeHeadSnapshot(
+      thread.worktreePath,
+    );
+    assertWriteSpecsValid(thread, specs, isBootstrapRepo, maxFiles);
     if (!thread.targetFiles.length) {
       const bound = [
         ...new Set(specs.filter(s => !s.readOnly).flatMap(s => s.fileScope)),
@@ -1512,7 +1545,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         thread = get(thread.id);
       }
     }
-    await checkout(thread);
     const {decision, decisionId, seal} = await runtimeRoute(
       thread,
       specs,

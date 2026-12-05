@@ -1167,8 +1167,21 @@ export class MasterAgentEngine {
     const folderName = basename(absPath) || 'workspace';
     const gitDir = join(absPath, '.git');
     let gitAutoInitialized = false;
+    const hasExistingGit = existsSync(gitDir);
+    let hasCommittedHead = false;
+    if (hasExistingGit) {
+      const headProbe = await this.runner.run({
+        executable: 'git',
+        args: ['rev-parse', '--verify', 'HEAD'],
+        cwd: absPath,
+        timeoutMs: 5000,
+      });
+      hasCommittedHead =
+        headProbe.exitCode === 0 &&
+        /^[a-f0-9]{40,64}$/i.test(headProbe.stdout.trim());
+    }
 
-    if (!existsSync(gitDir)) {
+    if (!hasExistingGit || !hasCommittedHead) {
       const gitignorePath = join(absPath, '.gitignore');
       if (!existsSync(gitignorePath)) {
         writeFileSync(
@@ -1193,6 +1206,17 @@ export class MasterAgentEngine {
       await this.worktrees.ensureGitRepoInitialized(absPath, 'main');
     }
 
+    const branchProbe = await this.runner.run({
+      executable: 'git',
+      args: ['branch', '--show-current'],
+      cwd: absPath,
+      timeoutMs: 5000,
+    });
+    const detectedDefaultBranch =
+      branchProbe.exitCode === 0 && branchProbe.stdout.trim()
+        ? branchProbe.stdout.trim()
+        : 'main';
+
     const normalizedRoot = workspacePathKey(absPath);
     const existingRepo = this.store
       .listRepositories()
@@ -1215,7 +1239,7 @@ export class MasterAgentEngine {
         name: managedSessionId ? input.title?.trim() || folderName : folderName,
         tier: 'service',
         localPath: absPath,
-        defaultBranch: 'main',
+        defaultBranch: detectedDefaultBranch,
         verifyCommand: detectRepoVerifyCommand(absPath, ''),
         contractSummary: `Zero-form onboarded repository (${folderName})`,
         boundedContext: slugifySegment(folderName),
