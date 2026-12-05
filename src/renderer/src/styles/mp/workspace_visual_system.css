@@ -5179,8 +5179,8 @@ body.studio .cds-ws-folder-hover-actions {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--ws-sidebar-bg, #f9f8f6) 24%,
-    var(--ws-sidebar-bg, #f9f8f6) 100%
+    var(--ws-sidebar) 24%,
+    var(--ws-sidebar) 100%
   );
   opacity: 0;
   pointer-events: none;
@@ -5381,7 +5381,7 @@ body.studio .cds-tree-worker-presence {
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  box-shadow: 0 0 0 1.25px var(--ws-sidebar-bg, #f9f8f6);
+  box-shadow: 0 0 0 1.25px var(--ws-sidebar);
   background: var(--ws-ink-muted);
 }
 
@@ -5976,7 +5976,7 @@ body.studio .cds-rail-dot {
   height: 6px;
   border-radius: 999px;
   background: var(--mp-clay, #d97757);
-  box-shadow: 0 0 0 1.5px var(--ws-sidebar-bg, #f9f8f6);
+  box-shadow: 0 0 0 1.5px var(--ws-sidebar);
 }
 
 /* Interactive Breadcrumb Topbar (Image 3 + Video 2) */
