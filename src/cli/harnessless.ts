@@ -215,7 +215,9 @@ export async function runForgeOrchCli(
     );
   }
 
-  if (apiUrl && !dbPath) {
+  if (cmd === 'approval' && !apiUrl)
+    throw new Error('Worker approvals require a live runtime API.');
+  if (apiUrl && (!dbPath || cmd === 'approval')) {
     const result = await dispatchOverHttp(apiUrl, apiToken, positionals, flags);
     printOutput(result, true);
     return 0;
@@ -707,6 +709,45 @@ async function dispatchOverHttp(
       if (Date.now() >= deadline) return res;
       await delay(200);
     }
+  }
+  if (cmd === 'approval' && (sub === 'request' || sub === 'status')) {
+    const run = strFlag(flags, 'run') ?? '';
+    const url = `/api/v4/orchestration/runs/${encodeURIComponent(run)}/worker-approvals`;
+    const credentials = {
+      dispatchId: strFlag(flags, 'dispatch-id'),
+      dispatchCapability: strFlag(flags, 'dispatch-capability'),
+    };
+    const status = (id: string) =>
+      callApi(
+        apiUrl,
+        token,
+        'POST',
+        url + '/' + encodeURIComponent(id),
+        credentials,
+      ) as Promise<{
+        approval: {approvalId: string; status: string; expiresAt?: string};
+      }>;
+    if (sub === 'status') return status(strFlag(flags, 'id') ?? '');
+    const wait = boolFlag(flags, 'wait');
+    let response = (await callApi(apiUrl, token, 'POST', url, {
+      ...credentials,
+      commandId: strFlag(flags, 'command'),
+      requestId: strFlag(flags, 'request-id'),
+      args: JSON.parse(strFlag(flags, 'args') ?? '{}'),
+      timeoutMs: wait ? numFlag(flags, 'timeout-ms') : undefined,
+    })) as Awaited<ReturnType<typeof status>>;
+    const deadline = response.approval.expiresAt
+      ? Date.parse(response.approval.expiresAt)
+      : Number.POSITIVE_INFINITY;
+    while (
+      wait &&
+      response.approval.status === 'pending' &&
+      Date.now() < deadline + 2000
+    ) {
+      await delay(250);
+      response = await status(response.approval.approvalId);
+    }
+    return response;
   }
   if (cmd === 'ask') {
     const runId = strFlag(flags, 'run') ?? '';

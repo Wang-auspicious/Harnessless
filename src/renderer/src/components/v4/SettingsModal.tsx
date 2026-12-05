@@ -25,6 +25,7 @@ import {
   localizeResolvedModelLabel,
   localizeRoutingGroupName,
   t,
+  type StudioLang,
 } from './studioLocale.ts';
 
 const NAV_EN: Readonly<
@@ -1435,6 +1436,7 @@ export function SettingsModal({
                       )}
                     </h3>
                     <div className="mp-settings-list settings-group-dividers">
+                      <CoordinatorApprovalSetting language={language} />
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
                           <b>
@@ -1531,5 +1533,47 @@ export function SettingsModal({
         </div>
       </div>
     </section>
+  );
+}
+
+function CoordinatorApprovalSetting({language}: {language: StudioLang}) {
+  const [enabled, setEnabled] = useState(false);
+  const [error, setError] = useState('');
+  const setting = window.harnessless?.coordinatorApprovalSetting;
+  useEffect(() => {
+    void setting?.()
+      .then(setEnabled)
+      .catch(err => setError(String(err)));
+  }, [setting]);
+  if (!setting) return null;
+  const label = t(
+    language,
+    '允许协调器代答工作线程的许可',
+    'Let the coordinator answer worker approval requests',
+  );
+  return (
+    <div className="mp-settings-row">
+      <div className="mp-settings-copy">
+        <b>{label}</b>
+        <small>
+          {t(
+            language,
+            '协调器只能允许明确可委托的工作线程请求，并需给出理由。以先收到的有效答复为准。',
+            'The coordinator can allow eligible worker requests with a reason. The first valid answer wins.',
+          )}
+        </small>
+        {error && <small role="alert">{error}</small>}
+      </div>
+      <SettingSwitch
+        checked={enabled}
+        label={label}
+        onToggle={() => {
+          setError('');
+          void setting(!enabled)
+            .then(setEnabled)
+            .catch(err => setError(String(err)));
+        }}
+      />
+    </div>
   );
 }

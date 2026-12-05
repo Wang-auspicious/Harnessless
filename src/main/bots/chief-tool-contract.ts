@@ -195,6 +195,17 @@ export const chiefToolSchemas = {
     },
     ['threadId', 'checkpointId'],
   ),
+  worker_approval_review: dslObject({
+    threadId: dslIdentifier,
+    approvalId: dslIdentifier,
+  }),
+  worker_approval_answer: dslObject({
+    threadId: dslIdentifier,
+    approvalId: dslIdentifier,
+    revision: dslInteger(1, 2),
+    decision: dslChoice('approve', 'reject'),
+    reason: dslString(1000, 1),
+  }),
   human_escalate: dslObject({
     threadId: dslIdentifier,
     category: dslChoice(

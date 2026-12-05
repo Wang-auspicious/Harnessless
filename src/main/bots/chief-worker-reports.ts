@@ -68,6 +68,7 @@ export interface ChiefWorkerEscalation {
   readonly botId: string | null;
   readonly subject: string;
   readonly error: string;
+  readonly approvalId?: string;
   readonly createdAt: string;
 }
 
@@ -100,8 +101,19 @@ export function loadChiefWorkerEscalations(
         // Ignore malformed JSON payload.
       }
     }
+    const approval =
+      typeof payload.approvalId === 'string' &&
+      typeof payload.dispatchId === 'string'
+        ? db
+            .prepare(
+              `SELECT approval_id FROM v4_command_approvals
+          WHERE approval_id=? AND worker_dispatch_id=? AND thread_id=?`,
+            )
+            .get(payload.approvalId, payload.dispatchId, String(row.thread_id))
+        : undefined;
     return {
       messageId: String(row.id),
+      approvalId: approval ? String(approval.approval_id) : undefined,
       dispatchId:
         typeof payload.dispatchId === 'string' ? payload.dispatchId : null,
       threadId:

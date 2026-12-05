@@ -27,6 +27,10 @@ const bridge: ForgePreloadBridge = {
   storageNamespace: config?.storageNamespace,
   hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
   platform: config?.platform,
+  resolveCommandApproval: input =>
+    ipcRenderer.invoke('harnessless:resolve-command-approval', input),
+  coordinatorApprovalSetting: enabled =>
+    ipcRenderer.invoke('harnessless:coordinator-approval-setting', enabled),
   copyMessage: (text, html) =>
     ipcRenderer.invoke('harnessless:copy-message', text, html),
   pickDirectory: () => ipcRenderer.invoke('harnessless:pick-directory'),

@@ -439,11 +439,13 @@ export class ChiefSupervisor {
       .map(d => ({id: d.id, question: clip(d.question, 100)}));
     const approvals = db
       .prepare(
-        "SELECT approval_id AS id,summary,COUNT(*) OVER () AS total FROM v4_command_approvals WHERE status='pending' AND session_id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC LIMIT 3",
+        "SELECT approval_id AS id,thread_id,summary,COUNT(*) OVER () AS total FROM v4_command_approvals WHERE status='pending' AND session_id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC LIMIT 3",
       )
       .all(JSON.stringify(sessions))
       .map(item => ({
         id: item.id,
+        threadId: item.thread_id,
+        revision: 1,
         summary: clip(String(item.summary), 130),
         total: Number(item.total),
       }));
@@ -1034,7 +1036,7 @@ export class ChiefSupervisor {
           ...(turn.workerEscalations?.length
             ? {
                 nextAction:
-                  'A worker escalated a high-priority failure. Diagnose the concrete error from workerEscalations/workerReports: if recoverable (e.g., transient connection/gateway error, bad model route, or incomplete instruction), immediately retry or steer that worker (thread_steer with action="continue" or thread_spawn replacement, max 2 retries per task) so it self-heals while sibling workers continue; otherwise report the exact error honestly without faking success.',
+                  'Escalations with approvalId are permission requests, not worker failures. Read the actual recorded request with worker_approval_review. If the requested action is appropriate and the runtime says mayAllow, use worker_approval_answer with the current revision and a concrete reason. You can deny a scoped request with a reason or leave it waiting for the person. Never retry or replace a worker just because an approval is waiting. For failure escalations without approvalId, diagnose the concrete error from workerEscalations/workerReports: if recoverable (e.g., transient connection/gateway error, bad model route, or incomplete instruction), immediately retry or steer that worker (thread_steer with action="continue" or thread_spawn replacement, max 2 retries per task) so it self-heals while sibling workers continue; otherwise report the exact error honestly without faking success.',
               }
             : turn.workerReports
               ? {

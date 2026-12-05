@@ -1,3 +1,4 @@
+import {ApprovalReceipt} from './approval/ApprovalReceipt.tsx';
 import {ChatApprovalDock} from './approval/ChatApprovalDock.tsx';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import {SLASH_COMMANDS} from './composer-commands.ts';
@@ -265,6 +266,7 @@ export interface MasterChatPaneProps {
   readonly onResolveCommandApproval?: (
     approvalId: string,
     action: 'approve' | 'reject',
+    expectedApprovalRevision: number,
   ) => Promise<boolean>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
@@ -2892,6 +2894,19 @@ function MasterChatContent({
                   return phase === selectedPhaseFilter;
                 })
                 .map(({key, dateLabel, post}) => {
+                  const approval = pendingCommandApprovals.find(
+                    item => item.postId === post.id,
+                  );
+                  if (approval)
+                    return (
+                      <ApprovalReceipt
+                        key={key}
+                        approval={approval}
+                        language={language}
+                      />
+                    );
+                  if (post.modelLabel?.startsWith('Approval Gate ·'))
+                    return null;
                   const threadMeta = threadMetaByRoot.get(post.id);
                   const replyCount = threadMeta?.count ?? post.replyCount ?? 0;
                   const swarmAtt = post.attachments.find(

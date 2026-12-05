@@ -108,6 +108,7 @@ interface SoftwareDesignServices {
 
 export class ForgeHttpServer {
   readonly sessionToken: string;
+  private readonly desktopApprovalTransport: boolean;
   private server: Server | null = null;
   private port = 0;
   private readonly sseClients = new Set<ServerResponse>();
@@ -150,7 +151,9 @@ export class ForgeHttpServer {
     readonly master?: MasterAgentEngine;
     readonly worktreesRoot: string;
     readonly sessionToken?: string;
+    readonly desktopApprovalTransport?: boolean;
   }) {
+    this.desktopApprovalTransport = deps.desktopApprovalTransport === true;
     this.sessionToken = deps.sessionToken ?? randomBytes(32).toString('hex');
     this.store = deps.store;
     this.vault = deps.vault;
@@ -420,6 +423,7 @@ export class ForgeHttpServer {
       if (path.startsWith('/api/v4')) {
         const handled = await handleV4Route(req, res, url, this.master, {
           readJsonBody: r => this.readJsonBody(r),
+          desktopApprovalTransport: this.desktopApprovalTransport,
           sendJson: (r, code, payload) => this.sendJson(r, code, payload),
         });
         if (handled) {

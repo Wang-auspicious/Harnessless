@@ -116,6 +116,7 @@ export interface ForgeRuntimeOptions {
   readonly guestBackend?: ProductGuestBackend;
   readonly dataDir: string;
   readonly seedDemoOnEmpty?: boolean;
+  readonly desktopApprovalTransport?: boolean;
   readonly sessionToken?: string;
   readonly maxConcurrentSlots?: number;
   readonly collabBridge?: NativeRuntimeBridge;
@@ -384,6 +385,7 @@ export class ForgeRuntime {
       master: this.master,
       worktreesRoot: this.worktreesRoot,
       sessionToken: options.sessionToken,
+      desktopApprovalTransport: options.desktopApprovalTransport,
     });
   }
 
@@ -505,7 +507,12 @@ export class ForgeRuntime {
     }, 180_000);
     dreamTimer.unref();
 
-    this.daemonTimers.push(watchdogTimer, dreamTimer);
+    this.master.commands.registry.settleWorkerApprovals();
+    const approvalTimer = setInterval(
+      () => this.master.commands.registry.settleWorkerApprovals(),
+      1000,
+    );
+    this.daemonTimers.push(watchdogTimer, dreamTimer, approvalTimer);
     this.eventLoopWatchdog.start();
     setActiveEventLoopWatchdog(this.eventLoopWatchdog);
   }

@@ -822,7 +822,7 @@ export function ForgeStudioApp({
           isInbox
             ? v4Api.openBotInbox(preferences.language)
             : v4Api.getSession(sessionId),
-          v4Api.listCommandApprovals(sessionId, 'pending').catch(() => null),
+          v4Api.listCommandApprovals(sessionId).catch(() => null),
           v4Api.getSwarmSnapshot(sessionId).catch(() => null),
           isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
         ]);
@@ -2052,12 +2052,14 @@ export function ForgeStudioApp({
   const handleResolveCommandApproval = async (
     approvalId: string,
     action: 'approve' | 'reject',
+    expectedApprovalRevision: number,
   ): Promise<boolean> => {
     if (!detail) return false;
     return withBusy(async () => {
       try {
         await v4Api.resolveCommandApproval(detail.session.id, approvalId, {
           action,
+          expectedApprovalRevision,
         });
       } finally {
         await loadSessionDetail(detail.session.id);

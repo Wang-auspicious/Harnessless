@@ -1,3 +1,4 @@
+import {asRecord, reqEnum, reqString} from '../../shared/validation.ts';
 /**
  * Electron 44 Desktop Main Process:
  * Boots `ForgeRuntime` on loopback, enforces hardened WebPreferences
@@ -261,6 +262,51 @@ async function bootstrapDesktop(): Promise<void> {
   });
 
   ipcMain.handle(
+    'harnessless:resolve-command-approval',
+    async (ev, raw: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+      )
+        throw new Error('Untrusted approval caller.');
+      const input = asRecord(raw);
+      const revision = input.expectedApprovalRevision;
+      if (revision !== 1 && revision !== 2)
+        throw new Error('Approval revision is required.');
+      return runtime.master.commands.registry.resolveApproval({
+        sessionId: reqString(input, 'sessionId', 160),
+        approvalId: reqString(input, 'approvalId', 160),
+        action: reqEnum(input, 'action', ['approve', 'reject'] as const),
+        expectedApprovalRevision: revision,
+        note:
+          typeof input.note === 'string'
+            ? input.note.trim().slice(0, 1000)
+            : undefined,
+        actor: {id: 'human', kind: 'human', name: 'Human Lead'},
+      });
+    },
+  );
+
+  ipcMain.handle(
+    'harnessless:coordinator-approval-setting',
+    async (ev, enabled: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+      )
+        throw new Error('Untrusted approval caller.');
+      const registry = runtime.master.commands.registry;
+      if (typeof enabled === 'boolean')
+        registry.setCoordinatorApprovals(enabled);
+      return registry.coordinatorApprovalsEnabled();
+    },
+  );
+
+  ipcMain.handle(
     'harnessless:copy-message',
     async (ev, text: unknown, html: unknown) => {
       if (
@@ -489,7 +535,11 @@ async function bootstrapDesktop(): Promise<void> {
   // Start the loopback runtime while Chromium creates its renderer. The preload
   // IPC receives the authenticated URL only after the listener is ready.
   runtimeStarted = (async () => {
-    runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    runtime = new ForgeRuntime({
+      dataDir,
+      seedDemoOnEmpty: false,
+      desktopApprovalTransport: true,
+    });
     await runtime.start();
   })();
   await Promise.all([

@@ -440,6 +440,12 @@ export interface ForgePreloadBridge {
   readonly storageNamespace?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
   readonly platform?: string;
+  resolveCommandApproval?(
+    input: import('./command-types.ts').ApprovalReplyInput,
+  ): Promise<{
+    readonly approval: import('./command-types.ts').PendingApprovalRecord;
+  }>;
+  coordinatorApprovalSetting?(enabled?: boolean): Promise<boolean>;
   copyMessage?(text: string, html?: string): Promise<boolean>;
   pickDirectory(): Promise<string | null>;
   openExternal?(url: string): Promise<boolean>;

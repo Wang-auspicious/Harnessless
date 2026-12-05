@@ -19,6 +19,7 @@ export function ChatApprovalDock({
   readonly onResolve?: (
     id: string,
     action: 'approve' | 'reject',
+    expectedApprovalRevision: number,
   ) => Promise<boolean>;
 }): ReactElement | null {
   const [selected, setSelected] = useState('');
@@ -70,6 +71,7 @@ export function ChatApprovalDock({
             : ''
         }
         language={language}
+        expiresAt={approval?.expiresAt}
         busy={busy}
         memoryKey={request.id}
         options={
@@ -77,11 +79,21 @@ export function ChatApprovalDock({
             ? [
                 {
                   label: t(language, '允许', 'Allow'),
-                  choose: () => onResolve?.(approval.approvalId, 'approve'),
+                  choose: () =>
+                    onResolve?.(
+                      approval.approvalId,
+                      'approve',
+                      approval.revision,
+                    ),
                 },
                 {
                   label: t(language, '拒绝', 'Deny'),
-                  choose: () => onResolve?.(approval.approvalId, 'reject'),
+                  choose: () =>
+                    onResolve?.(
+                      approval.approvalId,
+                      'reject',
+                      approval.revision,
+                    ),
                 },
               ]
             : [

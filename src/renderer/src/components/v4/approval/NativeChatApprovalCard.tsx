@@ -1,4 +1,4 @@
-import {useId, useLayoutEffect, useRef, useState} from 'react';
+import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react';
 import {ChevronDown, ChevronUp, ShieldQuestion} from 'lucide-react';
 import {NativeChatApprovalOption} from './NativeChatApprovalOption.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
@@ -12,6 +12,7 @@ export function NativeChatApprovalCard({
   options,
   language,
   busy,
+  expiresAt,
   memoryKey,
 }: {
   title: string;
@@ -19,6 +20,7 @@ export function NativeChatApprovalCard({
   options: readonly Option[];
   language: StudioLang;
   busy: boolean;
+  expiresAt?: string;
   memoryKey: string;
 }) {
   const key = 'harnessless:folded-prompt:' + memoryKey;
@@ -33,7 +35,18 @@ export function NativeChatApprovalCard({
   const [submitting, setSubmitting] = useState<number | null>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const contentId = useId();
-  const disabled = busy || submitting !== null;
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!expiresAt) return;
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const remaining = expiresAt
+    ? Math.max(0, Math.ceil((Date.parse(expiresAt) - now) / 1000))
+    : undefined;
+  const disabled = busy || submitting !== null || remaining === 0;
   useLayoutEffect(() => {
     const node = textRef.current;
     if (!node || open) return;
@@ -121,13 +134,20 @@ export function NativeChatApprovalCard({
               </div>
               {toggle}
             </div>
-            {detail && (
+            {(detail || expiresAt) && (
               <div
                 id={contentId}
                 data-native-chat-approval-content="true"
                 tabIndex={0}
                 className="min-h-0 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-h-72 shrink overflow-auto scrollbar-sleek space-y-1.5 pl-5 text-chat-foreground-faint"
               >
+                {remaining !== undefined && (
+                  <p className="tabular-nums">
+                    {t(language, '等待答复', 'Awaiting an answer')} ·{' '}
+                    {Math.floor(remaining / 60)}:
+                    {String(remaining % 60).padStart(2, '0')}
+                  </p>
+                )}
                 <div
                   ref={textRef}
                   data-native-chat-approval-detail="true"

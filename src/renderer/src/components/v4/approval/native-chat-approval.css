@@ -235,6 +235,9 @@
 .font-mono {
   font-family: var(--font-mono);
 }
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
 .text-chat-code {
   font-size: var(--text-chat-code);
   line-height: var(--tw-leading, var(--text-chat-code--line-height));
