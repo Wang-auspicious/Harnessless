@@ -14,12 +14,21 @@ import type {
   BotGroupTurn,
   BotSidebarBotSummary,
 } from '../../../../../shared/bot-group.ts';
+import {CdsIcon} from '../CdsIcon.tsx';
+import {ComposerInput, ComposerSeat} from '../ConversationComposer.tsx';
+import {
+  ConversationTail,
+  ConversationTranscript,
+  ConversationTurn,
+} from '../ConversationTurn.tsx';
+import {MessageActions, type ActionMessage} from '../MessageActions.tsx';
 import {MpMarkdown} from '../MpMarkdown.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
   deleteBotGroup,
   listBotGroupMessages,
+  rewindBotGroup,
   sendBotGroupMessage,
   stopBotGroup,
   updateBotGroup,
@@ -34,11 +43,82 @@ export interface BotGroupRoomViewProps {
   readonly onGroupDeleted?: (groupId: string) => void;
 }
 
-function formatMinute(iso: string): string {
+const PROTOCOL_SECTION_RE =
+  /\n##\s+(?:Parallel Grounding Evidence|Critique Protocol(?:\s*\(Strict\))?)\b/i;
+const LEGACY_REVIEW_HEADER_RE =
+  /^((?:@[^\n]+\n)?)\[Zero-History Spec Review\s*·\s*Round\s*(\d+)\]\n/i;
+const COLLAPSE_LINE_LIMIT = 14;
+const COLLAPSE_CHAR_LIMIT = 900;
+
+function formatClock(iso: string, language: StudioLang): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return d.toLocaleTimeString(language === 'en' ? 'en-US' : 'zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: language === 'en',
+  });
+}
+
+function splitOwnerProtocol(raw: string): {
+  readonly visible: string;
+  readonly protocol: string | null;
+} {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  const match = PROTOCOL_SECTION_RE.exec(normalized);
+  if (!match || match.index === undefined) {
+    return {visible: normalized, protocol: null};
+  }
+  const head = normalized.slice(0, match.index).trim();
+  const tail = normalized.slice(match.index).trim();
+  const headerMatch = LEGACY_REVIEW_HEADER_RE.exec(head);
+  if (headerMatch) {
+    const mentions = headerMatch[1]?.trim() ?? '';
+    const round = headerMatch[2] ?? '1';
+    const rest = head.slice(headerMatch[0].length);
+    const project =
+      /Target Project:\s*([^\n(]+)/i.exec(rest)?.[1]?.trim() ?? '';
+    const request = /Raw Request:\s*([^\n]+)/i.exec(rest)?.[1]?.trim() ?? '';
+    const summary = [
+      mentions,
+      project
+        ? `**Spec 评审 · 第 ${round} 轮** · \`${project}\``
+        : `**Spec 评审 · 第 ${round} 轮**`,
+      request ? `\n${request}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return {visible: summary, protocol: `${rest}\n\n${tail}`.trim()};
+  }
+  return {visible: head || normalized, protocol: tail};
+}
+
+function collapsePreviewText(raw: string): {
+  readonly preview: string;
+  readonly isLong: boolean;
+} {
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  if (
+    lines.length <= COLLAPSE_LINE_LIMIT &&
+    raw.length <= COLLAPSE_CHAR_LIMIT
+  ) {
+    return {preview: raw, isLong: false};
+  }
+  const clippedLines = lines.slice(0, 10).join('\n');
+  const preview =
+    clippedLines.length > 680
+      ? `${clippedLines.slice(0, 680).trimEnd()}…`
+      : `${clippedLines}\n…`;
+  return {preview, isLong: true};
+}
+
+function isHandoffPauseNotice(msg: BotGroupMessage): boolean {
+  return (
+    msg.author.kind === 'system' &&
+    (msg.id.startsWith('handoff-cap:') ||
+      msg.text.includes('接力') ||
+      msg.text.toLowerCase().includes('hand-off'))
+  );
 }
 
 export function BotGroupRoomView({
@@ -56,9 +136,16 @@ export function BotGroupRoomView({
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [expandedTurns, setExpandedTurns] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [editingMembers, setEditingMembers] = useState(false);
   const [memberDraft, setMemberDraft] = useState<string[]>([]);
+
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
@@ -87,10 +174,6 @@ export function BotGroupRoomView({
     );
     return () => window.clearInterval(interval);
   }, [loadRoom, activeTurnCount]);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({behavior: 'smooth', block: 'end'});
-  }, [messages.length]);
 
   const memberBots = useMemo(
     () =>
@@ -126,15 +209,23 @@ export function BotGroupRoomView({
     setDraft(next);
     const match = /(?:^|\s)@([^\s@]*)$/.exec(next);
     setMentionQuery(match ? match[1]! : null);
+    setMentionIndex(0);
   };
 
   const insertMention = (name: string) => {
-    setDraft(prev => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${name} `));
+    setDraft(prev => {
+      if (/(?:^|\s)@[^\s@]*$/.test(prev)) {
+        return prev.replace(/(^|\s)@[^\s@]*$/, `$1@${name} `);
+      }
+      const prefix = prev.trim() ? `${prev.trimEnd()} ` : '';
+      return `${prefix}@${name} `;
+    });
     setMentionQuery(null);
+    inputRef.current?.focus();
   };
 
-  const handleSend = async () => {
-    const text = draft.trim();
+  const sendDirectText = async (rawText: string) => {
+    const text = rawText.trim();
     if (!text || sending) return;
     setSending(true);
     setError('');
@@ -146,8 +237,6 @@ export function BotGroupRoomView({
             ? crypto.randomUUID()
             : `gmsg-${Date.now()}`,
       });
-      setDraft('');
-      setMentionQuery(null);
       await loadRoom();
       onGroupChanged?.();
     } catch (err) {
@@ -155,6 +244,14 @@ export function BotGroupRoomView({
     } finally {
       setSending(false);
     }
+  };
+
+  const handleSend = async () => {
+    const text = draft.trim();
+    if (!text || sending) return;
+    setDraft('');
+    setMentionQuery(null);
+    await sendDirectText(text);
   };
 
   const handleStop = async () => {
@@ -168,6 +265,40 @@ export function BotGroupRoomView({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStopping(false);
+    }
+  };
+
+  const handleHistoryAction = async (
+    action: 'rewind' | 'fork' | 'edit',
+    post: ActionMessage,
+    _lastPostId?: string,
+    editText?: string,
+  ): Promise<boolean> => {
+    if (action === 'fork') {
+      const snippet = post.content.trim();
+      if (!snippet) return false;
+      setDraft(prev =>
+        prev.trim()
+          ? `${prev.trim()}\n> ${snippet.slice(0, 200)}\n`
+          : `> ${snippet.slice(0, 200)}\n`,
+      );
+      inputRef.current?.focus();
+      return true;
+    }
+    try {
+      const res = await rewindBotGroup(groupId, post.id);
+      await loadRoom();
+      onGroupChanged?.();
+      if (action === 'edit' && editText?.trim()) {
+        await sendDirectText(editText.trim());
+      } else {
+        setDraft(res.removedText);
+        inputRef.current?.focus();
+      }
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
     }
   };
 
@@ -213,14 +344,60 @@ export function BotGroupRoomView({
   };
 
   const onComposerKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (
+      mentionOptions.length > 0 &&
+      !e.nativeEvent.isComposing &&
+      e.nativeEvent.keyCode !== 229
+    ) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMentionIndex(
+          i =>
+            (i + (e.key === 'ArrowDown' ? 1 : mentionOptions.length - 1)) %
+            mentionOptions.length,
+        );
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const chosen = mentionOptions[mentionIndex] ?? mentionOptions[0];
+        if (chosen) insertMention(chosen.name);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMentionQuery(null);
+        return;
+      }
+    }
+    if (
+      e.key === 'Enter' &&
+      !e.shiftKey &&
+      !e.nativeEvent.isComposing &&
+      e.nativeEvent.keyCode !== 229
+    ) {
       e.preventDefault();
       void handleSend();
     }
   };
 
-  const renderTurn = (turn: BotGroupTurn): ReactElement | null => {
+  const toggleExpandTurn = (operationId: string) => {
+    setExpandedTurns(prev => {
+      const next = new Set(prev);
+      if (next.has(operationId)) next.delete(operationId);
+      else next.add(operationId);
+      return next;
+    });
+  };
+
+  const lastMessageId = messages.at(-1)?.id;
+
+  const renderTurn = (
+    msg: BotGroupMessage,
+    turn: BotGroupTurn,
+  ): ReactElement | null => {
     if (turn.quiet) return null;
+    const isWorking = turn.status === 'queued' || turn.status === 'running';
     const statusText =
       turn.status === 'queued'
         ? t(language, '排队中…', 'Queued…')
@@ -234,48 +411,112 @@ export function BotGroupRoomView({
                 ? turn.error || t(language, '回复失败', 'Failed')
                 : '';
 
-    return (
-      <div
-        key={turn.operationId}
-        className="bgr-turn"
-        data-testid={`bot-group-turn-${turn.botId}`}
-      >
-        <BotAvatar
-          avatar={turn.avatar}
-          avatarColor={turn.avatarColor}
-          avatarOutfit={turn.avatarOutfit}
-          name={turn.botName}
-          size={24}
-          rounded="square"
-        />
-        <div className="bgr-turn-body">
-          <div className="bgr-turn-head">
-            <span className="bgr-turn-name">{turn.botName}</span>
-            {turn.modelLabel ? (
-              <span className="bgr-turn-model">{turn.modelLabel}</span>
-            ) : null}
-            {turn.completedAt ? (
-              <span className="bgr-turn-status">
-                {formatMinute(turn.completedAt)}
-              </span>
-            ) : null}
-            {statusText ? (
-              <span
-                className={`bgr-turn-status${turn.status === 'failed' ? ' is-error' : ''}`}
-              >
-                {statusText}
-              </span>
-            ) : null}
-          </div>
-          {turn.reply ? (
-            <div className="bgr-turn-prose">
-              <MpMarkdown text={turn.reply} />
-            </div>
-          ) : null}
-        </div>
+    const rawReply = (turn.reply ?? '').trim();
+    const isExpanded = expandedTurns.has(turn.operationId);
+    const {preview, isLong} = collapsePreviewText(rawReply);
+    const displayedReply = isExpanded ? rawReply : preview;
+    const actionPost: ActionMessage = {
+      id: turn.operationId,
+      sessionId: `bot-group:${groupId}`,
+      authorKind: 'agent',
+      createdAt: turn.completedAt || turn.startedAt || msg.createdAt,
+      content: rawReply,
+    };
+
+    const heading = (
+      <div className="mp-chat-speaker-quiet bgr-turn-heading">
+        <span className="bot-speaker-mascot" aria-hidden="true">
+          <BotAvatar
+            avatar={turn.avatar}
+            avatarColor={turn.avatarColor}
+            avatarOutfit={turn.avatarOutfit}
+            name={turn.botName}
+            size={20}
+            rounded="circle"
+          />
+        </span>
+        <span className="cds-assistant-name">{turn.botName}</span>
+        {turn.modelLabel ? (
+          <span className="bgr-turn-model">{turn.modelLabel}</span>
+        ) : null}
+        {statusText ? (
+          <span
+            className={`bgr-turn-status${turn.status === 'failed' ? ' is-error' : ''}`}
+          >
+            {statusText}
+          </span>
+        ) : null}
+        <span className="bgr-turn-inline-actions">
+          <button
+            type="button"
+            className="bgr-icon-action"
+            title={t(
+              language,
+              `回复 @${turn.botName}`,
+              `Reply to @${turn.botName}`,
+            )}
+            aria-label={t(
+              language,
+              `回复 @${turn.botName}`,
+              `Reply to @${turn.botName}`,
+            )}
+            onClick={() => insertMention(turn.botName)}
+          >
+            @
+          </button>
+        </span>
       </div>
     );
+
+    const actions = rawReply ? (
+      <MessageActions
+        post={actionPost}
+        timeLabel={formatClock(actionPost.createdAt, language)}
+        language={language}
+        busy={sending || activeTurnCount > 0}
+        lastPostId={lastMessageId}
+        onHistory={handleHistoryAction}
+        focusComposer={() => inputRef.current?.focus()}
+      />
+    ) : null;
+
+    return (
+      <ConversationTurn
+        key={turn.operationId}
+        human={false}
+        heading={heading}
+        actions={actions}
+        testId={`bot-group-turn-${turn.botId}`}
+      >
+        {rawReply ? (
+          <div className="mp-chat-answer">
+            <MpMarkdown
+              text={displayedReply}
+              onMentionClick={handle => insertMention(handle.replace(/^@/, ''))}
+            />
+            {isLong ? (
+              <button
+                type="button"
+                className="bgr-expand-toggle"
+                onClick={() => toggleExpandTurn(turn.operationId)}
+              >
+                {isExpanded
+                  ? t(language, '收起长回复', 'Show less')
+                  : t(language, '展开完整回复', 'Show full reply')}
+              </button>
+            ) : null}
+          </div>
+        ) : isWorking ? (
+          <div className="bgr-working-placeholder">
+            {t(language, '正在整理观点…', 'Drafting response…')}
+          </div>
+        ) : null}
+      </ConversationTurn>
+    );
   };
+
+  const canSend = Boolean(draft.trim());
+  const showStop = !canSend && activeTurnCount > 0;
 
   return (
     <div className="bgr-page" data-testid="bot-group-room-view">
@@ -286,9 +527,12 @@ export function BotGroupRoomView({
           </h1>
           <div className="bgr-member-strip">
             {memberBots.map(bot => (
-              <span
+              <button
                 key={bot.botId}
+                type="button"
                 className={`bgr-member-chip${speakingBotIds.has(bot.botId) ? ' is-speaking' : ''}`}
+                title={t(language, `点名 @${bot.name}`, `Mention @${bot.name}`)}
+                onClick={() => insertMention(bot.name)}
               >
                 <BotAvatar
                   avatar={bot.avatar}
@@ -299,7 +543,7 @@ export function BotGroupRoomView({
                   rounded="circle"
                 />
                 <span>{bot.name}</span>
-              </span>
+              </button>
             ))}
           </div>
         </div>
@@ -346,84 +590,251 @@ export function BotGroupRoomView({
         </div>
       </header>
 
-      <div className="bgr-stream" data-testid="bot-group-messages">
-        {error ? <div className="bgr-system-note">{error}</div> : null}
-        {messages.length === 0 ? (
-          <div className="bgr-empty">
-            {t(
-              language,
-              '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立只读会话中读取上下文并可互相 @接力。',
-              'Type @Name or @everyone to start a same-room discussion. Members reply in isolated read-only sessions and hand off via @Name.',
-            )}
-          </div>
-        ) : null}
+      <div
+        ref={viewportRef}
+        className="mp-subagent-stream bgr-viewport"
+        data-testid="bot-group-messages"
+      >
+        <ConversationTranscript scope={`bot-group:${groupId}`}>
+          {error ? (
+            <div className="bgr-peer-line is-error" role="alert">
+              {error}
+            </div>
+          ) : null}
 
-        {messages.map(msg => (
-          <div key={msg.id} className="bgr-msg-block">
-            {msg.author.kind === 'owner' ? (
-              <div className="bgr-owner-row">{msg.text}</div>
-            ) : msg.author.kind === 'system' ? (
-              <div className="bgr-system-note">{msg.text}</div>
-            ) : msg.mentioned ? (
-              <div className="bgr-handoff-label">{msg.text}</div>
-            ) : null}
-            {msg.turns.map(renderTurn)}
-          </div>
-        ))}
-        <div ref={endRef} />
-      </div>
+          {messages.length === 0 ? (
+            <div className="bgr-empty">
+              {t(
+                language,
+                '输入 @成员名 或 @everyone 发起同室讨论。各 Bot 在独立会话中读取上下文并按需 @接力。',
+                'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
+              )}
+            </div>
+          ) : null}
 
-      <div className="bgr-composer-wrap">
-        {mentionOptions.length > 0 ? (
-          <div className="bgr-mention-menu" role="listbox">
-            {mentionOptions.map(opt => (
-              <button
-                key={opt.id}
-                type="button"
-                className="bgr-mention-option"
-                onClick={() => insertMention(opt.name)}
-              >
-                {opt.bot ? (
-                  <BotAvatar
-                    avatar={opt.bot.avatar}
-                    avatarColor={opt.bot.avatarColor}
-                    avatarOutfit={opt.bot.avatarOutfit}
-                    name={opt.bot.name}
-                    size={18}
-                    rounded="circle"
-                  />
+          {messages.map(msg => {
+            if (msg.author.kind === 'owner') {
+              const {visible, protocol} = splitOwnerProtocol(msg.text);
+              const ownerActionPost: ActionMessage = {
+                id: msg.id,
+                sessionId: `bot-group:${groupId}`,
+                authorKind: 'human',
+                createdAt: msg.createdAt,
+                content: visible,
+                readBy: msg.turns
+                  .filter(
+                    item =>
+                      item.status === 'completed' || item.status === 'running',
+                  )
+                  .map(item => item.botName),
+              };
+              return (
+                <div key={msg.id} className="bgr-msg-group">
+                  <ConversationTurn
+                    human
+                    testId={`bot-group-owner-${msg.id}`}
+                    actions={
+                      <MessageActions
+                        post={ownerActionPost}
+                        timeLabel={formatClock(msg.createdAt, language)}
+                        language={language}
+                        busy={sending || activeTurnCount > 0}
+                        lastPostId={lastMessageId}
+                        onHistory={handleHistoryAction}
+                        focusComposer={() => inputRef.current?.focus()}
+                      />
+                    }
+                    additions={
+                      protocol ? (
+                        <details className="bgr-protocol-fold">
+                          <summary>
+                            {t(
+                              language,
+                              '查看附带的上下文与评审协议',
+                              'View attached context & review protocol',
+                            )}
+                          </summary>
+                          <div className="bgr-protocol-body">
+                            <MpMarkdown text={protocol} />
+                          </div>
+                        </details>
+                      ) : undefined
+                    }
+                  >
+                    <MpMarkdown
+                      text={visible}
+                      onMentionClick={handle =>
+                        insertMention(handle.replace(/^@/, ''))
+                      }
+                    />
+                  </ConversationTurn>
+                  {msg.turns.map(turn => renderTurn(msg, turn))}
+                </div>
+              );
+            }
+
+            if (msg.author.kind === 'system') {
+              const pauseCap = isHandoffPauseNotice(msg);
+              return (
+                <div key={msg.id} className="bgr-peer-line" role="status">
+                  <span>
+                    {pauseCap
+                      ? t(
+                          language,
+                          '自动接力已暂停 · 回复即可继续',
+                          'Auto hand-offs paused · reply to continue',
+                        )
+                      : msg.text}
+                  </span>
+                  {pauseCap ? (
+                    <span className="bgr-peer-actions">
+                      <button
+                        type="button"
+                        className="bgr-peer-action-btn"
+                        disabled={sending || activeTurnCount > 0}
+                        onClick={() =>
+                          void sendDirectText(
+                            t(
+                              language,
+                              '@everyone 请各用 3 条以内收敛最终结论，无需再互相点名。',
+                              '@everyone Summarize final consensus in <= 3 bullets without further hand-offs.',
+                            ),
+                          )
+                        }
+                      >
+                        {t(language, '收敛结论', 'Summarize consensus')}
+                      </button>
+                    </span>
+                  ) : null}
+                </div>
+              );
+            }
+
+            return (
+              <div key={msg.id} className="bgr-msg-group">
+                {msg.mentioned && msg.requester ? (
+                  <div className="bgr-peer-line">
+                    <span>
+                      {t(
+                        language,
+                        `${msg.requester.name} 接力点名 ${msg.turns[0]?.botName ?? ''}`.trim(),
+                        `${msg.requester.name} asked ${msg.turns[0]?.botName ?? ''}`.trim(),
+                      )}
+                    </span>
+                  </div>
                 ) : null}
-                <span>@{opt.name}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        <div className="bgr-composer">
-          <textarea
-            className="bgr-textarea"
-            data-testid="bot-group-composer"
-            rows={1}
-            value={draft}
-            placeholder={t(
-              language,
-              '输入 @点名某位 Bot 或 @everyone，回车发送…',
-              'Mention @Bot or @everyone, press Enter to send…',
-            )}
-            onChange={e => handleDraftChange(e.currentTarget.value)}
-            onKeyDown={onComposerKeyDown}
-          />
-          <button
-            type="button"
-            className="bgr-btn is-primary"
-            data-testid="bot-group-send-btn"
-            disabled={!draft.trim() || sending}
-            onClick={() => void handleSend()}
-          >
-            {t(language, '发送', 'Send')}
-          </button>
-        </div>
+                {msg.turns.map(turn => renderTurn(msg, turn))}
+              </div>
+            );
+          })}
+          <div ref={endRef} className="chat-end-sentinel" />
+        </ConversationTranscript>
       </div>
+
+      <ConversationTail
+        viewport={viewportRef}
+        end={endRef}
+        streaming={activeTurnCount > 0}
+        language={language}
+        scope={`bot-group:${groupId}`}
+      />
+
+      <ComposerSeat>
+        <div className="bgr-composer-anchor">
+          {mentionOptions.length > 0 ? (
+            <div className="bgr-mention-menu" role="listbox">
+              {mentionOptions.map((opt, idx) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === mentionIndex}
+                  className={`bgr-mention-option${idx === mentionIndex ? ' is-active' : ''}`}
+                  onClick={() => insertMention(opt.name)}
+                >
+                  {opt.bot ? (
+                    <BotAvatar
+                      avatar={opt.bot.avatar}
+                      avatarColor={opt.bot.avatarColor}
+                      avatarOutfit={opt.bot.avatarOutfit}
+                      name={opt.bot.name}
+                      size={18}
+                      rounded="circle"
+                    />
+                  ) : null}
+                  <span>@{opt.name}</span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="mpw-input-form mp-compact-composer mp-claude-composer">
+            <div className="mpw-input-root">
+              <div className="mpw-card is-claude-pill">
+                <ComposerInput
+                  add={
+                    <button
+                      type="button"
+                      className="mpw-add is-claude-plus"
+                      aria-label={t(language, '点名成员', 'Mention member')}
+                      title={t(language, '点名成员 (@)', 'Mention member (@)')}
+                      onClick={() => {
+                        setMentionQuery(prev => (prev === null ? '' : null));
+                        setMentionIndex(0);
+                        inputRef.current?.focus();
+                      }}
+                    >
+                      <CdsIcon name="Add" size="small" />
+                    </button>
+                  }
+                  field={{
+                    ref: inputRef,
+                    value: draft,
+                    'data-testid': 'bot-group-composer',
+                    placeholder: t(
+                      language,
+                      '输入 @点名成员 或直接发消息，支持 Markdown…',
+                      'Mention @Bot or send a message (Markdown supported)…',
+                    ),
+                    onChange: e => handleDraftChange(e.currentTarget.value),
+                    onKeyDown: onComposerKeyDown,
+                  }}
+                  submit={
+                    <button
+                      type="button"
+                      className={
+                        'mpw-primary ' +
+                        (canSend
+                          ? 'is-ready'
+                          : showStop
+                            ? 'is-stop'
+                            : 'is-quiet')
+                      }
+                      data-testid="bot-group-send-btn"
+                      disabled={sending || (!canSend && !showStop)}
+                      aria-label={
+                        showStop
+                          ? t(language, '停止回复', 'Stop')
+                          : t(language, '发送', 'Send')
+                      }
+                      onClick={
+                        showStop
+                          ? () => void handleStop()
+                          : () => void handleSend()
+                      }
+                    >
+                      <CdsIcon
+                        name={showStop ? 'Stop' : 'ArrowReturn'}
+                        size="small"
+                      />
+                    </button>
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </ComposerSeat>
 
       {editingMembers ? (
         <div

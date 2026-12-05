@@ -1492,6 +1492,18 @@ function MasterChatContent({
     let lastDayKey = '';
     for (const post of channelTopPosts) {
       if (botWork.groupedRoots.has(post.id)) continue;
+      if (post.authorKind !== 'human') {
+        const trimmed = post.content.trim();
+        if (
+          trimmed === '已受理只读派工，正在请求统筹模型制定分工。' ||
+          trimmed ===
+            'Accepted for read-only delegation. Requesting a plan from the coordinator model.' ||
+          trimmed === '已发起实时模型调用。' ||
+          trimmed === 'Requested a live model response.'
+        ) {
+          continue;
+        }
+      }
       const dayKey = post.createdAt.slice(0, 10);
       const showDate = dayKey !== lastDayKey;
       lastDayKey = dayKey;
@@ -3304,30 +3316,98 @@ function MasterChatContent({
                       {activeTurn?.postId === post.id && (
                         <ChiefTurnActivity turn={activeTurn} events={chiefToolEvents} language={language} />
                       )}
-                      {work && (
-                        <BotWorkGroup
-                          work={work}
-                          language={language}
-                          busy={busy}
-                          onOpen={rootId =>
-                            onOpenTab('thread', {threadId: rootId})
-                          }
-                          onLaunchNativeTerminal={onLaunchThreadTerminal}
-                          onResumeThread={onResumeSwarmThread}
-                          onOpenProject={onOpenProjectReference}
-                          onContinueFailedEdit={(threadId, paths) =>
-                            prepareScopedBotCommand(
-                              scopedEditResumePrefix(threadId, paths),
-                              true,
+                      {work && (() => {
+                        const summaryPost = work.summary;
+                        const summaryVis =
+                          resolveBotVisual(summaryPost?.authorId) ??
+                          resolveBotVisual('chief-supervisor');
+                        const summaryTimeStr = summaryPost
+                          ? new Date(summaryPost.createdAt).toLocaleTimeString(
+                              language === 'en' ? 'en-US' : 'zh-CN',
+                              {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: language === 'en',
+                              },
                             )
-                          }
-                          onRevalidateFailedEdit={threadId =>
-                            prepareScopedBotCommand(
-                              scopedEditRevalidationCommand(threadId),
-                            )
-                          }
-                        />
-                      )}
+                          : '';
+                        return (
+                          <ConversationTurn
+                            human={false}
+                            testId={
+                              summaryPost
+                                ? `collab-post-${summaryPost.id}`
+                                : `bot-work-${post.id}`
+                            }
+                            heading={
+                              <div className="mp-chat-speaker-quiet">
+                                {summaryVis ? (
+                                  <span
+                                    className="bot-speaker-mascot"
+                                    aria-hidden="true"
+                                  >
+                                    <BotAvatar
+                                      avatar={summaryVis.avatar}
+                                      avatarColor={summaryVis.avatarColor}
+                                      avatarOutfit={summaryVis.avatarOutfit}
+                                      name={
+                                        language === 'zh-CN'
+                                          ? summaryVis.nameZh
+                                          : summaryVis.nameEn
+                                      }
+                                      size={20}
+                                      rounded="circle"
+                                    />
+                                  </span>
+                                ) : null}
+                                <span className="cds-assistant-name">
+                                  {summaryVis
+                                    ? language === 'zh-CN'
+                                      ? summaryVis.nameZh
+                                      : summaryVis.nameEn
+                                    : t(language, 'Harnessless Bot', 'Harnessless Bot')}
+                                </span>
+                              </div>
+                            }
+                            actions={
+                              summaryPost ? (
+                                <MessageActions
+                                  post={summaryPost}
+                                  timeLabel={summaryTimeStr}
+                                  language={language}
+                                  busy={busy}
+                                  lastPostId={channelTopPosts.at(-1)?.id}
+                                  onHistory={onPostHistory}
+                                  focusComposer={() => inputRef.current?.focus()}
+                                />
+                              ) : null
+                            }
+                          >
+                            <BotWorkGroup
+                              work={work}
+                              language={language}
+                              busy={busy}
+                              onOpen={rootId =>
+                                onOpenTab('thread', {threadId: rootId})
+                              }
+                              onLaunchNativeTerminal={onLaunchThreadTerminal}
+                              onResumeThread={onResumeSwarmThread}
+                              onOpenProject={onOpenProjectReference}
+                              onContinueFailedEdit={(threadId, paths) =>
+                                prepareScopedBotCommand(
+                                  scopedEditResumePrefix(threadId, paths),
+                                  true,
+                                )
+                              }
+                              onRevalidateFailedEdit={threadId =>
+                                prepareScopedBotCommand(
+                                  scopedEditRevalidationCommand(threadId),
+                                )
+                              }
+                            />
+                          </ConversationTurn>
+                        );
+                      })()}
                     </Fragment>
                   );
                 })}

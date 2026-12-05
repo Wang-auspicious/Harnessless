@@ -934,25 +934,11 @@ export function StudioSidebar({
                                 aria-hidden="true"
                               >
                                 <span className="cds-tree-worker-brand-inner">
-                                  {(() => {
-                                    const botVis = resolveBotVisual(th.botId);
-                                    return botVis ? (
-                                      <BotAvatar
-                                        avatar={botVis.avatar}
-                                        avatarColor={botVis.avatarColor}
-                                        avatarOutfit={botVis.avatarOutfit}
-                                        name={displayBot || botVis.nameZh}
-                                        size={15}
-                                        rounded="circle"
-                                      />
-                                    ) : (
-                                      <AgentBrandIcon
-                                        kernelId={node.brand}
-                                        theme={theme}
-                                        size={12}
-                                      />
-                                    );
-                                  })()}
+                                  <AgentBrandIcon
+                                    kernelId={node.brand}
+                                    theme={theme}
+                                    size={12}
+                                  />
                                 </span>
                                 <span
                                   className="cds-tree-worker-presence"
@@ -976,9 +962,11 @@ export function StudioSidebar({
                                   {workspaceName}
                                 </span>
                               ) : null}
-                              <span className="cds-row-meta-text">
-                                {displayBot}
-                              </span>
+                              {th.branch || th.modelLabel ? (
+                                <span className="cds-row-meta-text">
+                                  {th.branch || th.modelLabel}
+                                </span>
+                              ) : null}
                               {node.statusTag ? (
                                 <span
                                   className="cds-tree-worker-tag"

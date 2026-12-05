@@ -136,7 +136,7 @@ function frameworkCommand(plan: TestPlan, cwd: string, dir: string) {
     }
     case 'pytest':
       return {
-        executable: process.env['FORGEOPS_TESTPILOT_PYTHON'] || 'python',
+        executable: process.env['HARNESSLESS_TESTPILOT_PYTHON'] || 'python',
         args: [
           '-m',
           'pytest',
@@ -244,7 +244,7 @@ export async function executeTestSuite(input: {
   readonly target?: import('../../../shared/testing-types.ts').TestEnvironmentTarget;
 }): Promise<TestRunReport> {
   const {runner, cwd, plan, signal, blockedCommandPatterns, target} = input;
-  if (process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
+  if (process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1') {
     return unexecutedTestReport(
       plan,
       'The host operator must enable trusted local TestPilot execution.',
@@ -285,9 +285,9 @@ export async function executeTestSuite(input: {
           ...command.extraEnv,
           ...(target
             ? {
-                FORGEOPS_TEST_BASE_URL: target.baseUrl,
-                FORGEOPS_TEST_ENVIRONMENT: target.id,
-                FORGEOPS_EXPECTED_REVISION: target.revision,
+                HARNESSLESS_TEST_BASE_URL: target.baseUrl,
+                HARNESSLESS_TEST_ENVIRONMENT: target.id,
+                HARNESSLESS_EXPECTED_REVISION: target.revision,
               }
             : {}),
         },

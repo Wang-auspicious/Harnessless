@@ -28,7 +28,10 @@ import {basename,resolve as resolvePath} from 'node:path';
 import {promisify} from 'node:util';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {probeAgentModelsSync} from '../providers/agent-model-probe.ts';
-import {readNativeTranscriptIncremental} from '../providers/native-transcript-decoder.ts';
+import {
+  detectNativeTranscriptCli,
+  readNativeTranscriptIncremental,
+} from '../providers/native-transcript-decoder.ts';
 import {changeThreadMessageHistory} from '../bots/thread-message-history.ts';
 import {changeChannelHistory} from '../bots/channel-history.ts';
 import type {MasterAgentEngine} from '../bots/master-agent.ts';
@@ -331,9 +334,10 @@ export async function handleV4Route(
     if (!row) {
       throw new ForgeError('NOT_FOUND', `Thread ${threadId} not found`, 404);
     }
-    const cliId: 'pi' | 'codex' = row.model_label.startsWith('codex')
-      ? 'codex'
-      : 'pi';
+    const cliId = detectNativeTranscriptCli(
+      row.model_label,
+      row.transcript_path ?? '',
+    );
     const decoded = row.transcript_path
       ? readNativeTranscriptIncremental(row.transcript_path, cliId, fromOffset)
       : {messages: [], nextByteOffset: fromOffset, totalBytes: 0};

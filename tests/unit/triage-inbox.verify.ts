@@ -130,14 +130,14 @@ test('sanitizes markdown walls, humanizes opaque thread IDs, and separates routi
         {
           id: 'chief-2fe06faacf12',
           title: '实验室器材借还 CLI',
-          repoLabel: 'forgeops-qa-loan',
+          repoLabel: 'harnessless-qa-loan',
           workerAgent: '构建 Bot',
         },
       ],
       language: 'zh',
     },
   );
-  assert.equal(humanizedFromThread, 'forgeops-qa-loan');
+  assert.equal(humanizedFromThread, 'harnessless-qa-loan');
 
   const humanizedFallback = humanizeInboxSource(
     {

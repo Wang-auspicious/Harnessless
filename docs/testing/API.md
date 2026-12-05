@@ -32,9 +32,9 @@
 
 ## Staging 调用契约
 
-可信宿主中可给 `executeTestSuite` 或现有候选执行入口传入 `target: {id, baseUrl, revision}`。执行器给目标测试传递 `FORGEOPS_TEST_ENVIRONMENT`、`FORGEOPS_TEST_BASE_URL` 和 `FORGEOPS_EXPECTED_REVISION`，并在报告写入 `target`。Playwright 的 `use.baseURL` 从该变量读取。实际部署版本由套件通过健康或业务响应断言，报告中的 `target.revision` 表示调用者的期望版本。运行仍受套件超时和现有 Runner 资源控制。
+可信宿主中可给 `executeTestSuite` 或现有候选执行入口传入 `target: {id, baseUrl, revision}`。执行器给目标测试传递 `HARNESSLESS_TEST_ENVIRONMENT`、`HARNESSLESS_TEST_BASE_URL` 和 `HARNESSLESS_EXPECTED_REVISION`，并在报告写入 `target`。Playwright 的 `use.baseURL` 从该变量读取。实际部署版本由套件通过健康或业务响应断言，报告中的 `target.revision` 表示调用者的期望版本。运行仍受套件超时和现有 Runner 资源控制。
 
-需要结构化浏览器诊断时，通过 `testInfo.attach` 提供名为 `forgeops-browser-diagnostics`、类型为 `application/json` 的附件，正文包含 `consoleErrors` 和 `networkErrors` 字符串数组。结果写入 `browserDiagnostics`。截图和 Trace 使用既有 Artifact 接口。
+需要结构化浏览器诊断时，通过 `testInfo.attach` 提供名为 `harnessless-browser-diagnostics`、类型为 `application/json` 的附件，正文包含 `consoleErrors` 和 `networkErrors` 字符串数组。结果写入 `browserDiagnostics`。截图和 Trace 使用既有 Artifact 接口。
 ## Mission 工程文档与一致性
 
 沿用现有 Mission 服务的认证和生命周期。以下路径中的 `id` 为 Mission ID。

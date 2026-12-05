@@ -253,6 +253,7 @@ export class BotGroupRuntime {
     readonly groupId: string;
     readonly threadId?: string;
     readonly text: string;
+    readonly protocolPrompt?: string;
     readonly authorName?: string;
     readonly clientMessageId?: string;
   }): Promise<{
@@ -304,10 +305,14 @@ export class BotGroupRuntime {
         if (!bot || !member) continue;
         const turn = this.buildTurnRecord(bot, member.sessionId);
         turns.push(turn);
-        const ctx = botGroupContext(
-          [...history, syntheticOwnerMsg],
-          member.sessionId,
-        );
+        const ctx = [
+          botGroupContext([...history, syntheticOwnerMsg], member.sessionId),
+          input.protocolPrompt?.trim()
+            ? `[Out-of-band room protocol — follow strictly, do not echo verbatim]:\n${input.protocolPrompt.trim()}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n\n');
         pendingContexts.set(turn.operationId, ctx);
       }
 
@@ -356,6 +361,30 @@ export class BotGroupRuntime {
       this.emit('v4.bot_group.stopped', {
         groupId,
         stoppedThroughSequence: outcome.stoppedThroughSequence,
+      });
+      return outcome;
+    });
+  }
+
+  async rewindGroup(
+    groupId: string,
+    messageId: string,
+  ): Promise<{
+    readonly removedCount: number;
+    readonly removedText: string;
+    readonly stoppedOperationIds: readonly string[];
+  }> {
+    return this.enqueue(groupId, async () => {
+      const outcome = this.store.rewindFromMessage(groupId, messageId);
+      for (const opId of outcome.stoppedOperationIds) {
+        const active = this.activeTurns.get(opId);
+        if (active) {
+          active.controller.abort();
+          this.activeTurns.delete(opId);
+        }
+      }
+      this.emit('v4.bot_group.updated', {
+        group: this.store.getGroup(groupId),
       });
       return outcome;
     });
@@ -460,8 +489,9 @@ export class BotGroupRuntime {
           ? `Other room members you can hand off to via @Name: ${peerNames.join(', ')}.`
           : '',
         'Read-only rule: never claim to have edited files or run destructive commands in this room; code changes must be delegated to isolated worktree workers.',
-        'Handoff restraint: only @Name a peer when you need a concrete follow-up action from them; never casually @Name peers already replying or repeat @Name in sign-offs.',
-        'Tool-free room rule: all relevant context is provided inline in the prompt; respond directly in plain text without attempting file or shell tool calls.',
+        'Conciseness rule: lead with your core conclusion in 1 sentence, followed by at most 4 crisp bullet points (keep ordinary room replies under ~180 words). Do not repeat prior room history or restate points another member already covered.',
+        'Handoff restraint: only @Name a peer when you have a concrete open question or blocker for them; once your point is complete or consensus is reached, end cleanly without @mentioning anyone.',
+        'Tool-free room rule: all relevant context is provided inline in the prompt; respond directly in clean Markdown without attempting file or shell tool calls.',
         `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
         soul ? `\n---\n${soul.slice(0, 3000)}` : '',
       ]
@@ -694,8 +724,8 @@ export class BotGroupRuntime {
       if (msg.handoffDepth >= MAX_GROUP_HANDOFF_DEPTH || remainingBudget <= 0) {
         const reasonText =
           msg.handoffDepth >= MAX_GROUP_HANDOFF_DEPTH
-            ? `已达到单轮自动接力深度上限（${MAX_GROUP_HANDOFF_DEPTH} 层），暂停自动点名；如需继续请直接在群内发消息。`
-            : `已达到单轮自动接力总数上限（${MAX_GROUP_HANDOFFS_PER_ROOT} 次），暂停自动点名；如需继续请直接在群内发消息。`;
+            ? `自动接力已达 ${MAX_GROUP_HANDOFF_DEPTH} 轮上限并暂停`
+            : `自动接力已达 ${MAX_GROUP_HANDOFFS_PER_ROOT} 次上限并暂停`;
         this.store.commitHandoffs({
           sourceMessageId: messageId,
           sourceOperationId: operationId,

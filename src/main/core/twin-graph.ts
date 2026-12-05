@@ -30,7 +30,7 @@ export interface TaskBlueprint {
 }
 
 export function simulationSlicePath(code: string): string {
-  return '.forgeops/slices/' + code.replace(/[^A-Za-z0-9_-]/g, '_') + '.md';
+  return '.harnessless/slices/' + code.replace(/[^A-Za-z0-9_-]/g, '_') + '.md';
 }
 
 export interface PhaseBlueprint {

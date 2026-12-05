@@ -59,8 +59,8 @@ function latch() {
 
 test('TestPilot process blocks empty, skipped and failing suites and measures real coverage', async () => {
   const root = mkdtempSync(join(tmpdir(), 'testpilot-process-'));
-  const previous = process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-  process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = '1';
+  const previous = process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+  process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = '1';
   try {
     mkdirSync(join(root, 'tests'));
     writeFileSync(join(root, 'a.mjs'), 'export const a = n => n * 2;\n');
@@ -98,8 +98,8 @@ test('TestPilot process blocks empty, skipped and failing suites and measures re
     assert.equal((await execute()).defect?.route, 'review');
   } finally {
     if (previous === undefined)
-      delete process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-    else process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = previous;
+      delete process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+    else process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = previous;
     rmSync(root, {recursive: true, force: true});
   }
 });
@@ -109,8 +109,8 @@ test(
   {timeout: 60_000},
   async t => {
     const root = mkdtempSync(join(tmpdir(), 'testpilot-change-'));
-    const previous = process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-    process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = '1';
+    const previous = process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+    process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = '1';
     const store = new ForgeStore(':memory:');
     const runner = new SandboxProcessRunner();
     const worktrees = new GitWorktreeManager(runner);
@@ -423,8 +423,8 @@ test(
       await engine.abortAll();
       store.close();
       if (previous === undefined)
-        delete process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'];
-      else process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] = previous;
+        delete process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+      else process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = previous;
       rmSync(root, {recursive: true, force: true});
     }
   },

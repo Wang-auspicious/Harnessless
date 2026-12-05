@@ -72,7 +72,7 @@ export async function runCandidateTestSuite(
   if (
     !jsPackage ||
     lstatSync(join(cwd, 'node_modules'), {throwIfNoEntry: false}) ||
-    process.env['FORGEOPS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
+    process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] !== '1'
   )
     return execute();
   if (

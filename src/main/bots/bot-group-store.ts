@@ -854,4 +854,79 @@ export class BotGroupStore {
       };
     });
   }
+
+  rewindFromMessage(
+    groupId: string,
+    messageId: string,
+  ): {
+    readonly removedCount: number;
+    readonly removedText: string;
+    readonly stoppedOperationIds: readonly string[];
+  } {
+    return this.transaction(() => {
+      const target = this.getMessage(messageId);
+      if (!target || target.groupId !== groupId) {
+        throw new ForgeError('NOT_FOUND', 'Group message not found', 404);
+      }
+      const affectedRows = this.db
+        .prepare(
+          'SELECT id FROM bot_group_messages WHERE group_id=? AND thread_id=? AND sequence>=?',
+        )
+        .all(groupId, target.threadId, target.sequence) as {id: string}[];
+      const affectedIds = affectedRows.map(r => String(r.id));
+      const stoppedOperationIds: string[] = [];
+      for (const msgId of affectedIds) {
+        const ops = this.db
+          .prepare('SELECT operation_id FROM bot_group_operations WHERE message_id=?')
+          .all(msgId) as {operation_id: string}[];
+        for (const op of ops) {
+          stoppedOperationIds.push(String(op.operation_id));
+        }
+        this.db.prepare('DELETE FROM bot_group_pending WHERE message_id=?').run(msgId);
+        this.db.prepare('DELETE FROM bot_group_operations WHERE message_id=?').run(msgId);
+      }
+      this.db
+        .prepare(
+          'DELETE FROM bot_group_messages WHERE group_id=? AND thread_id=? AND sequence>=?',
+        )
+        .run(groupId, target.threadId, target.sequence);
+
+      const group = this.getGroup(groupId);
+      if (group) {
+        const latestRow = this.db
+          .prepare(
+            'SELECT * FROM bot_group_messages WHERE group_id=? ORDER BY sequence DESC LIMIT 1',
+          )
+          .get(groupId) as Record<string, unknown> | undefined;
+        const latestMsg = latestRow ? this.hydrateMessage(latestRow) : null;
+        const nextLatest = latestMsg
+          ? {
+              sequence: latestMsg.sequence,
+              authorName: latestMsg.author.name,
+              authorKind: latestMsg.author.kind,
+              preview: previewText(latestMsg.text),
+              createdAt: latestMsg.createdAt,
+            }
+          : null;
+        const now = nowIso();
+        const recordBody = {
+          members: group.members,
+          threads: group.threads,
+          formerSessionIds: group.formerSessionIds,
+          projectPath: group.projectPath,
+          latest: nextLatest,
+        };
+        this.db
+          .prepare(
+            'UPDATE bot_groups SET record_json=?, updated_at=? WHERE id=?',
+          )
+          .run(JSON.stringify(recordBody), now, groupId);
+      }
+      return {
+        removedCount: affectedIds.length,
+        removedText: target.text,
+        stoppedOperationIds,
+      };
+    });
+  }
 }

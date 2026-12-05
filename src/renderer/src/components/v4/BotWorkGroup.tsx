@@ -267,7 +267,7 @@ export function BotWorkGroup({
         </details>
       )}
       {work.summary && (
-        <div className="cds-editorial-body">
+        <div className="cds-editorial-body mp-chat-answer">
           <MpMarkdown text={work.summary.content} />
           <BotProjectReferences
             post={work.summary}

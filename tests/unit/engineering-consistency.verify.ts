@@ -549,15 +549,15 @@ async function verifyLivePlanning(
 test(
   'configured provider plans QA and checks consistency through the native live Mission',
   {
-    skip: process.env['FORGEOPS_VERIFY_LIVE_MODEL'] !== '1',
+    skip: process.env['HARNESSLESS_VERIFY_LIVE_MODEL'] !== '1',
     timeout: 360_000,
   },
   async t => {
     await fixture(
       async (runtime, repoPath) => {
         const adapter =
-          process.env['FORGEOPS_VERIFY_LEAD_ADAPTER'] ?? 'native-api';
-        const model = process.env['FORGEOPS_VERIFY_LEAD_MODEL'];
+          process.env['HARNESSLESS_VERIFY_LEAD_ADAPTER'] ?? 'native-api';
+        const model = process.env['HARNESSLESS_VERIFY_LEAD_MODEL'];
         const existing = runtime.store.missions
           .listMissions()
           .find(
