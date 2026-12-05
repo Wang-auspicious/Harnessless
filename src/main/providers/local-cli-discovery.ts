@@ -16,8 +16,14 @@ import {
 } from './codex-decision.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
-import {ClaudePlanStream, readProviderPlan} from '../orchestration/conversation-plan.ts';
-import type {ConversationPlanItem, ShellToolTrace} from '../../shared/v4-types.ts';
+import {
+  ClaudePlanStream,
+  readProviderPlan,
+} from '../orchestration/conversation-plan.ts';
+import type {
+  ConversationPlanItem,
+  ShellToolTrace,
+} from '../../shared/v4-types.ts';
 import {execFile, execFileSync, spawn} from 'node:child_process';
 import {
   existsSync,
@@ -105,8 +111,23 @@ export interface CliToolTraceItem {
   readonly ok: boolean;
 }
 
+let runtimeCliBridgeEnv: Readonly<Record<string, string>> | null = null;
+
+export function setRuntimeCliBridgeEnv(
+  env: {readonly apiUrl: string; readonly apiToken: string} | null,
+): void {
+  runtimeCliBridgeEnv = env
+    ? {
+        HARNESSLESS_API_URL: env.apiUrl,
+        HARNESSLESS_API_TOKEN: env.apiToken,
+      }
+    : null;
+}
+
 export interface LocalCliInvokeRequest {
-  readonly onWebFetch?: (call: import('./web-fetch-receipts.ts').WebFetchCall) => void;
+  readonly onWebFetch?: (
+    call: import('./web-fetch-receipts.ts').WebFetchCall,
+  ) => void;
   readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
   readonly signal?: AbortSignal;
@@ -120,6 +141,7 @@ export interface LocalCliInvokeRequest {
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly enableTools?: boolean;
+  readonly toolsOverride?: string;
   readonly strictToolFree?: boolean;
   readonly decisionSession?: CodexDecisionSession;
   readonly decisionDelta?: string;
@@ -1717,24 +1739,68 @@ export function parsePiJsonlOutput(stdout: string): {
           }
         }
       }
-    } else if (evtType === 'tool_execution_start' && typeof evt.toolCallId === 'string' && typeof evt.toolName === 'string') {
-      const raw = evt.args && typeof evt.args === 'object' ? evt.args as Record<string,unknown> : {};
-      const canonical:Record<string,string> = {read:'Read',write:'Write',edit:'Edit',bash:'Bash'};
+    } else if (
+      evtType === 'tool_execution_start' &&
+      typeof evt.toolCallId === 'string' &&
+      typeof evt.toolName === 'string'
+    ) {
+      const raw =
+        evt.args && typeof evt.args === 'object'
+          ? (evt.args as Record<string, unknown>)
+          : {};
+      const canonical: Record<string, string> = {
+        read: 'Read',
+        write: 'Write',
+        edit: 'Edit',
+        bash: 'Bash',
+      };
       const name = canonical[evt.toolName] ?? evt.toolName;
-      const input = ['Read','Edit','Write'].includes(name)
-        ? {...raw,file_path:raw.file_path ?? raw.path,old_string:raw.old_string ?? raw.oldText,new_string:raw.new_string ?? raw.newText}
+      const input = ['Read', 'Edit', 'Write'].includes(name)
+        ? {
+            ...raw,
+            file_path: raw.file_path ?? raw.path,
+            old_string: raw.old_string ?? raw.oldText,
+            new_string: raw.new_string ?? raw.newText,
+          }
         : raw;
-      fileReceipts.observe({type:'assistant',message:{content:[{type:'tool_use',name,id:evt.toolCallId,input}]}});
+      fileReceipts.observe({
+        type: 'assistant',
+        message: {
+          content: [{type: 'tool_use', name, id: evt.toolCallId, input}],
+        },
+      });
     } else if (evtType === 'tool_execution_end') {
       const toolName =
         typeof evt['toolName'] === 'string' ? evt['toolName'] : 'tool';
       const isError = Boolean(evt['isError']);
       let summary = '';
       const result = evt['result'] as Record<string, unknown> | undefined;
-      const content = result && Array.isArray(result.content) ? result.content : [];
-      if (content.length) summary = content.flatMap(block => block?.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('\n').slice(0,120000);
-      const callId=typeof evt.toolCallId === 'string' ? evt.toolCallId : undefined;
-      fileReceipts.observe({type:'user',message:{content:[{type:'tool_result',tool_use_id:callId,is_error:isError,content}]}});
+      const content =
+        result && Array.isArray(result.content) ? result.content : [];
+      if (content.length)
+        summary = content
+          .flatMap(block =>
+            block?.type === 'text' && typeof block.text === 'string'
+              ? [block.text]
+              : [],
+          )
+          .join('\n')
+          .slice(0, 120000);
+      const callId =
+        typeof evt.toolCallId === 'string' ? evt.toolCallId : undefined;
+      fileReceipts.observe({
+        type: 'user',
+        message: {
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: callId,
+              is_error: isError,
+              content,
+            },
+          ],
+        },
+      });
       const file = callId ? fileReceipts.traces.get(callId) : undefined;
       traces.push({
         ...file,
@@ -1994,8 +2060,14 @@ async function invokeLocalCliUnchecked(
   let tempDir: string | null = null;
   let outputFile: string | null = null;
   const streamClaudePlan =
-    req.cliId === 'claude' && Boolean(req.onPlan || req.onShellCalls || req.onWebFetch || req.enableTools) && !req.strictToolFree;
-  const streamCodexPlan = req.cliId === 'codex' && Boolean(req.onPlan || req.onShellCalls || req.enableTools);
+    req.cliId === 'claude' &&
+    Boolean(
+      req.onPlan || req.onShellCalls || req.onWebFetch || req.enableTools,
+    ) &&
+    !req.strictToolFree;
+  const streamCodexPlan =
+    req.cliId === 'codex' &&
+    Boolean(req.onPlan || req.onShellCalls || req.enableTools);
 
   const normalizedLaunch = resolveNormalizedModelLaunch(
     req.cliId,
@@ -2006,15 +2078,23 @@ async function invokeLocalCliUnchecked(
 
   if (req.cliId === 'pi') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    const usePersistentSession = Boolean(req.sessionFile && !req.strictToolFree);
+    const usePersistentSession = Boolean(
+      req.sessionFile && !req.strictToolFree,
+    );
     if (usePersistentSession && req.sessionFile) {
       mkdirSync(dirname(req.sessionFile), {recursive: true});
-      args.push('--no-extensions', '--session', req.sessionFile, '--mode', 'json');
+      args.push(
+        '--no-extensions',
+        '--session',
+        req.sessionFile,
+        '--mode',
+        'json',
+      );
     } else {
       args.push('--no-extensions', '--no-session', '--mode', 'json');
     }
     if (req.enableTools) {
-      args.push('--tools', 'read,bash,edit,write');
+      args.push('--tools', req.toolsOverride?.trim() || 'read,bash,edit,write');
       if (effectiveThinking) args.push('--thinking', effectiveThinking);
     } else {
       args.push('--no-context-files', '--no-tools');
@@ -2100,7 +2180,9 @@ async function invokeLocalCliUnchecked(
     tempDir = mkdtempSync(join(tmpdir(), 'forge-codex-'));
     outputFile = join(tempDir, 'last-msg.txt');
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    const usePersistentCodex = Boolean(req.persistSession && !req.strictToolFree);
+    const usePersistentCodex = Boolean(
+      req.persistSession && !req.strictToolFree,
+    );
     if (req.resumeSessionId && !req.strictToolFree) {
       args.push('exec', 'resume', req.resumeSessionId);
     } else {
@@ -2154,7 +2236,11 @@ async function invokeLocalCliUnchecked(
   } else if (req.cliId === 'claude') {
     args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     if (model) args.push('--model', model);
-    if (req.thinkingLevel && req.thinkingLevel !== 'off' && req.thinkingLevel !== 'minimal') {
+    if (
+      req.thinkingLevel &&
+      req.thinkingLevel !== 'off' &&
+      req.thinkingLevel !== 'minimal'
+    ) {
       args.push('--effort', req.thinkingLevel);
     }
     if (streamClaudePlan)
@@ -2177,10 +2263,17 @@ async function invokeLocalCliUnchecked(
     args = [combinedPrompt];
   }
 
+  const mergedEnv: NodeJS.ProcessEnv =
+    req.enableTools && runtimeCliBridgeEnv
+      ? {...process.env, ...runtimeCliBridgeEnv, ...(req.extraEnv ?? {})}
+      : req.extraEnv
+        ? {...process.env, ...req.extraEnv}
+        : process.env;
+
   return await new Promise<LocalCliInvokeResult>(resolvePromise => {
     const child = spawn(exe, args, {
       cwd,
-      env: req.extraEnv ? {...process.env, ...req.extraEnv} : process.env,
+      env: mergedEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
       signal: req.signal,
@@ -2223,9 +2316,13 @@ async function invokeLocalCliUnchecked(
       fileReceipts.observe(event);
       if (streamClaudePlan) {
         webFetchReceipts.observe(event);
-        if (event.type === 'assistant' && Array.isArray(event.message?.content)) {
+        if (
+          event.type === 'assistant' &&
+          Array.isArray(event.message?.content)
+        ) {
           for (const block of event.message.content) {
-            if (block?.type === 'tool_use' && typeof block.id === 'string') claudeToolOrder.add(block.id);
+            if (block?.type === 'tool_use' && typeof block.id === 'string')
+              claudeToolOrder.add(block.id);
           }
         }
       }
@@ -2237,8 +2334,13 @@ async function invokeLocalCliUnchecked(
       if (streamClaudePlan && req.onPlan) {
         const plan = claudePlan.observe(event);
         if (plan) req.onPlan(plan);
-      } else if (streamCodexPlan && event?.item?.type === 'todo_list' &&
-          event.type !== 'item.failed' && !event.error && event.item.status !== 'failed') {
+      } else if (
+        streamCodexPlan &&
+        event?.item?.type === 'todo_list' &&
+        event.type !== 'item.failed' &&
+        !event.error &&
+        event.item.status !== 'failed'
+      ) {
         const plan = readProviderPlan(event.item.items);
         if (plan) req.onPlan?.(plan);
       } else if (req.cliId === 'pi' && event?.type === 'message_update') {
@@ -2269,7 +2371,15 @@ async function invokeLocalCliUnchecked(
           : stdout.trim();
       let usage: PiTokenUsage | null = null;
       let thinking: string | undefined;
-      let toolTraces: readonly CliToolTraceItem[] | undefined = shellCalls.calls.size ? [...shellCalls.calls.values()].map(call=>({toolName:call.toolName,shell:call.shell,summary:call.shell.description || '',ok:call.state === 'done'})) : undefined;
+      let toolTraces: readonly CliToolTraceItem[] | undefined = shellCalls.calls
+        .size
+        ? [...shellCalls.calls.values()].map(call => ({
+            toolName: call.toolName,
+            shell: call.shell,
+            summary: call.shell.description || '',
+            ok: call.state === 'done',
+          }))
+        : undefined;
 
       if (req.cliId === 'pi' && stdout.includes('"type"')) {
         const parsed = parsePiJsonlOutput(stdout);
@@ -2277,7 +2387,9 @@ async function invokeLocalCliUnchecked(
         if (!req.enableTools && cleaned) {
           cleaned = cleaned.replace(/<[｜|]+DSML[｜|]+[\s\S]*$/g, '').trim();
           if (!cleaned) {
-            stderr = stderr || 'Model emitted raw DSML tool markup while tools were disabled';
+            stderr =
+              stderr ||
+              'Model emitted raw DSML tool markup while tools were disabled';
           }
         }
         finalText = cleaned;
@@ -2294,23 +2406,53 @@ async function invokeLocalCliUnchecked(
           if (!t.startsWith('{')) continue;
           try {
             const ev = JSON.parse(t) as Record<string, unknown>;
-            if (ev.event === 'step_update' && ev.step_update && typeof ev.step_update === 'object') {
+            if (
+              ev.event === 'step_update' &&
+              ev.step_update &&
+              typeof ev.step_update === 'object'
+            ) {
               const su = ev.step_update as Record<string, unknown>;
-              if (su.step_type === 'tool' && su.state === 'DONE' && su.tool_info && typeof su.tool_info === 'object') {
+              if (
+                su.step_type === 'tool' &&
+                su.state === 'DONE' &&
+                su.tool_info &&
+                typeof su.tool_info === 'object'
+              ) {
                 const ti = su.tool_info as Record<string, unknown>;
-                const params = (ti.parameters && typeof ti.parameters === 'object' ? ti.parameters : {}) as Record<string, unknown>;
+                const params = (
+                  ti.parameters && typeof ti.parameters === 'object'
+                    ? ti.parameters
+                    : {}
+                ) as Record<string, unknown>;
                 const rawName = String(su.tool_name || ti.name || 'Tool');
                 const callId = `agy-step-${String(su.step_index ?? agyTraces.length)}`;
-                const outSummary = typeof ti.output === 'string' ? ti.output : '';
+                const outSummary =
+                  typeof ti.output === 'string' ? ti.output : '';
                 if (rawName === 'read_file' || rawName === 'view_file') {
-                  const filePath = typeof params.Path === 'string' ? params.Path : typeof params.AbsolutePath === 'string' ? params.AbsolutePath : '';
-                  const startLine = typeof params.StartLine === 'number' ? params.StartLine : 1;
-                  const endLine = typeof params.EndLine === 'number' ? params.EndLine : startLine + 60;
+                  const filePath =
+                    typeof params.Path === 'string'
+                      ? params.Path
+                      : typeof params.AbsolutePath === 'string'
+                        ? params.AbsolutePath
+                        : '';
+                  const startLine =
+                    typeof params.StartLine === 'number' ? params.StartLine : 1;
+                  const endLine =
+                    typeof params.EndLine === 'number'
+                      ? params.EndLine
+                      : startLine + 60;
                   let snippet = outSummary;
                   if (filePath && existsSync(filePath)) {
                     try {
-                      const allLines = readFileSync(filePath, 'utf8').split(/\r?\n/);
-                      snippet = allLines.slice(Math.max(0, startLine - 1), Math.min(allLines.length, endLine)).join('\n');
+                      const allLines = readFileSync(filePath, 'utf8').split(
+                        /\r?\n/,
+                      );
+                      snippet = allLines
+                        .slice(
+                          Math.max(0, startLine - 1),
+                          Math.min(allLines.length, endLine),
+                        )
+                        .join('\n');
                     } catch {
                       // Keep summary output.
                     }
@@ -2318,23 +2460,39 @@ async function invokeLocalCliUnchecked(
                   agyTraces.push({
                     callId,
                     toolName: 'Read',
-                    fileRead: filePath ? {path: filePath, content: snippet, firstLine: startLine} : undefined,
+                    fileRead: filePath
+                      ? {path: filePath, content: snippet, firstLine: startLine}
+                      : undefined,
                     toolInput: params,
                     summary: outSummary || filePath,
                     ok: true,
                   });
                 } else if (rawName === 'run_command') {
-                  const cmd = typeof params.CommandLine === 'string' ? params.CommandLine : '';
-                  const desc = typeof params.toolSummary === 'string' ? params.toolSummary : '';
+                  const cmd =
+                    typeof params.CommandLine === 'string'
+                      ? params.CommandLine
+                      : '';
+                  const desc =
+                    typeof params.toolSummary === 'string'
+                      ? params.toolSummary
+                      : '';
                   agyTraces.push({
                     callId,
                     toolName: 'Bash',
-                    shell: {command: cmd, description: desc, output: outSummary, exitCode: 0},
+                    shell: {
+                      command: cmd,
+                      description: desc,
+                      output: outSummary,
+                      exitCode: 0,
+                    },
                     toolInput: params,
                     summary: outSummary || desc || cmd,
                     ok: true,
                   });
-                } else if (rawName === 'update_steps' && Array.isArray(params.steps)) {
+                } else if (
+                  rawName === 'update_steps' &&
+                  Array.isArray(params.steps)
+                ) {
                   const planItems = readProviderPlan(params.steps);
                   if (planItems) req.onPlan?.(planItems);
                 } else {
@@ -2347,9 +2505,14 @@ async function invokeLocalCliUnchecked(
                   });
                 }
               }
-            } else if (ev.event === 'result' && ev.result && typeof ev.result === 'object') {
+            } else if (
+              ev.event === 'result' &&
+              ev.result &&
+              typeof ev.result === 'object'
+            ) {
               const resObj = ev.result as Record<string, unknown>;
-              if (typeof resObj.response === 'string') agyResponse = resObj.response.trim();
+              if (typeof resObj.response === 'string')
+                agyResponse = resObj.response.trim();
               if (resObj.usage && typeof resObj.usage === 'object') {
                 const u = resObj.usage as Record<string, unknown>;
                 const total = Number(u.total_tokens ?? 0);
@@ -2402,13 +2565,28 @@ async function invokeLocalCliUnchecked(
           finalText = '';
         }
       }
-      if(fileReceipts.traces.size)toolTraces=[...(toolTraces??[]),...fileReceipts.traces.values()];
-      if (streamClaudePlan && (fileReceipts.traces.size || webFetchReceipts.traces.size)) {
-        const byId = new Map<string,CliToolTraceItem>([...fileReceipts.traces,...webFetchReceipts.traces]);
-        for (const [id,call] of shellCalls.calls) {
-          byId.set(id,{callId:id,toolName:call.toolName,shell:call.shell,summary:call.shell.description || '',ok:call.state === 'done'});
+      if (fileReceipts.traces.size)
+        toolTraces = [...(toolTraces ?? []), ...fileReceipts.traces.values()];
+      if (
+        streamClaudePlan &&
+        (fileReceipts.traces.size || webFetchReceipts.traces.size)
+      ) {
+        const byId = new Map<string, CliToolTraceItem>([
+          ...fileReceipts.traces,
+          ...webFetchReceipts.traces,
+        ]);
+        for (const [id, call] of shellCalls.calls) {
+          byId.set(id, {
+            callId: id,
+            toolName: call.toolName,
+            shell: call.shell,
+            summary: call.shell.description || '',
+            ok: call.state === 'done',
+          });
         }
-        toolTraces = Array.from(claudeToolOrder, id => byId.get(id)).filter((trace): trace is CliToolTraceItem => Boolean(trace));
+        toolTraces = Array.from(claudeToolOrder, id => byId.get(id)).filter(
+          (trace): trace is CliToolTraceItem => Boolean(trace),
+        );
       }
       captureOutput?.(stdout);
       resolvePromise({
@@ -2422,7 +2600,15 @@ async function invokeLocalCliUnchecked(
         ...(normalizedLaunch.contextWindowTokens
           ? {contextWindowTokens: normalizedLaunch.contextWindowTokens}
           : {}),
-        ok: code === 0 && !timedOut && (Boolean(finalText) || Boolean(toolTraces?.some(trace=>trace.publication || trace.artifactOpen))),
+        ok:
+          code === 0 &&
+          !timedOut &&
+          (Boolean(finalText) ||
+            Boolean(
+              toolTraces?.some(
+                trace => trace.publication || trace.artifactOpen,
+              ),
+            )),
         cliId: req.cliId,
         model,
         text: finalText,
@@ -2452,11 +2638,7 @@ async function invokeLocalCliUnchecked(
     });
     child.stdout.on('data', chunk => {
       stdout += String(chunk);
-      if (
-        streamClaudePlan ||
-        streamCodexPlan ||
-        req.cliId === 'pi'
-      ) {
+      if (streamClaudePlan || streamCodexPlan || req.cliId === 'pi') {
         const lines = (partial + chunk).split('\n');
         partial = lines.pop() ?? '';
         for (const line of lines) observeLine(line);

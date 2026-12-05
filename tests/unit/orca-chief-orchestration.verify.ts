@@ -266,11 +266,11 @@ test('multi-bot x 3 concurrent morning threads execute via ChiefSupervisor witho
     runtime.master.gateway.invokeAgentModel = async input => {
       await new Promise<void>(resolve => releases.push(resolve));
       return {
-          mode: 'live-cli',
-          modelLabel: input.cliOverride ?? 'claude',
-          providerName: 'local-cli',
-          text: `早上好！来自 [${input.agentId}] 线程的问候 (${input.userPrompt.slice(0, 36)}…)`,
-        };
+        mode: 'live-cli',
+        modelLabel: input.cliOverride ?? 'claude',
+        providerName: 'local-cli',
+        text: `早上好！来自 [${input.agentId}] 线程的问候 (${input.userPrompt.slice(0, 36)}…)`,
+      };
     };
 
     const posted = await request<{

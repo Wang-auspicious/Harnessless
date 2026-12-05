@@ -22,7 +22,7 @@ import type {
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
-import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
+import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
@@ -69,7 +69,6 @@ function ProjectBotAvatarStack({
       data-testid="sidebar-project-bot-stack"
     >
       {visible.map(bot => {
-        const botVis = resolveBotVisual(bot.botId);
         return (
           <span
             key={bot.botId || bot.brand}
@@ -79,22 +78,11 @@ function ProjectBotAvatarStack({
             }
           >
             <span className="cds-proj-bot-avatar-inner">
-              {botVis ? (
-                <BotAvatar
-                  avatar={botVis.avatar}
-                  avatarColor={botVis.avatarColor}
-                  avatarOutfit={botVis.avatarOutfit}
-                  name={bot.label}
-                  size={compact ? 15 : 14}
-                  rounded="circle"
-                />
-              ) : (
-                <AgentBrandIcon
-                  kernelId={bot.brand}
-                  theme={theme}
-                  size={compact ? 13 : 11}
-                />
-              )}
+              <AgentBrandIcon
+                kernelId={bot.brand}
+                theme={theme}
+                size={compact ? 13 : 11}
+              />
             </span>
           </span>
         );
@@ -196,6 +184,7 @@ export interface StudioSidebarProps {
   }) => Promise<void>;
   readonly sessions: readonly MasterSession[];
   readonly activeSessionId: string | null;
+  readonly onManageItem: (item: WorkspaceItem) => void;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onNewSession: () => void;
   readonly onOnboardFolder: (folderPath: string) => Promise<void>;
@@ -253,6 +242,7 @@ export function StudioSidebar({
   sessions,
   activeSessionId,
   onSelectSession,
+  onManageItem,
   onNewSession,
   onOpenFolderPrompt,
   catchupOnly,
@@ -284,21 +274,28 @@ export function StudioSidebar({
   const [viewsExpanded, setViewsExpanded] = useState(true);
   const [botsCollapsed, setBotsCollapsed] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('harnessless.sidebar.botsCollapsed') === '1';
+      return (
+        window.localStorage.getItem('harnessless.sidebar.botsCollapsed') === '1'
+      );
     } catch {
       return false;
     }
   });
   const [hideSleepingBots, setHideSleepingBots] = useState<boolean>(() => {
     try {
-      return window.localStorage.getItem('harnessless.sidebar.hideSleepingBots') === '1';
+      return (
+        window.localStorage.getItem('harnessless.sidebar.hideSleepingBots') ===
+        '1'
+      );
     } catch {
       return false;
     }
   });
   const [hideBotWorkspaces, setHideBotWorkspaces] = useState<boolean>(() => {
     try {
-      const saved = window.localStorage.getItem('harnessless.sidebar.hideBotWorkspaces');
+      const saved = window.localStorage.getItem(
+        'harnessless.sidebar.hideBotWorkspaces',
+      );
       return saved === null ? true : saved === '1';
     } catch {
       return true;
@@ -308,7 +305,10 @@ export function StudioSidebar({
     setBotsCollapsed(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.botsCollapsed', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.botsCollapsed',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
@@ -319,7 +319,10 @@ export function StudioSidebar({
     setHideSleepingBots(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.hideSleepingBots', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.hideSleepingBots',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
@@ -330,7 +333,10 @@ export function StudioSidebar({
     setHideBotWorkspaces(prev => {
       const next = !prev;
       try {
-        window.localStorage.setItem('harnessless.sidebar.hideBotWorkspaces', next ? '1' : '0');
+        window.localStorage.setItem(
+          'harnessless.sidebar.hideBotWorkspaces',
+          next ? '1' : '0',
+        );
       } catch {
         // Storage may be unavailable in restricted contexts.
       }
@@ -1103,6 +1109,26 @@ export function StudioSidebar({
                               </div>
                             </button>
 
+                            {!node.isOrchestrationInbox && (
+                              <button
+                                type="button"
+                                className="cds-ws-folder-add cds-session-manage"
+                                title={t(
+                                  language,
+                                  '管理对话',
+                                  'Manage conversation',
+                                )}
+                                onClick={() =>
+                                  onManageItem({
+                                    kind: 'conversation',
+                                    id: s.id,
+                                    name: s.title,
+                                  })
+                                }
+                              >
+                                …
+                              </button>
+                            )}
                             {hasChildren ? (
                               <button
                                 type="button"
@@ -1385,10 +1411,6 @@ export function StudioSidebar({
                             </button>
 
                             <div className="cds-ws-folder-actions">
-                              <ProjectBotAvatarStack
-                                bots={project.bots}
-                                theme={theme}
-                              />
                               {project.activeWorkerCount > 0 ? (
                                 <span
                                   className="cds-ws-folder-badge is-live"
@@ -1417,6 +1439,27 @@ export function StudioSidebar({
                                 </span>
                               )}
                               <div className="cds-ws-folder-hover-actions">
+                                {project.repoIds[0] &&
+                                  !project.isCrossRepoBucket && (
+                                    <button
+                                      type="button"
+                                      className="cds-ws-folder-add"
+                                      title={t(
+                                        language,
+                                        '管理项目',
+                                        'Manage project',
+                                      )}
+                                      onClick={() =>
+                                        onManageItem({
+                                          kind: 'project',
+                                          id: project.repoIds[0]!,
+                                          name: project.folderName,
+                                        })
+                                      }
+                                    >
+                                      …
+                                    </button>
+                                  )}
                                 {project.isActiveProject ? (
                                   <button
                                     type="button"

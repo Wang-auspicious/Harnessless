@@ -55,7 +55,8 @@ export interface GuidingDocSlot {
   readonly fileName: string;
   readonly diskPath: string;
   readonly version: string;
-  readonly status: 'approved' | 'verified' | 'locked_readonly' | 'active' | 'skipped_by_tier';
+  readonly status:
+    'approved' | 'verified' | 'locked_readonly' | 'active' | 'skipped_by_tier';
   readonly statusLabel: string;
   readonly writeOwner: string;
   readonly summary: string;
@@ -137,8 +138,10 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         vendor: 'codex',
         tokenMode: '直接调用 codex / pi CLI',
         inputContract: 'T1 写 workspace-browser.ts；T2 写虚拟滚动着色',
-        outputContract: 'T2 一次转绿；T1 实测 >16MB 资产撞上 maxBuffer 8MB 溢出',
-        returnRule: '严禁写假修复吞错，调用 escalate_spec_obstruction 上报 PM Bot',
+        outputContract:
+          'T2 一次转绿；T1 实测 >16MB 资产撞上 maxBuffer 8MB 溢出',
+        returnRule:
+          '严禁写假修复吞错，调用 escalate_spec_obstruction 上报 PM Bot',
       },
       {
         id: 'hop-a3',
@@ -147,7 +150,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         vendor: 'pi',
         tokenMode: '50ms 确定性血缘计算',
         inputContract: 'REQ-FS-02 冲突证据（workspace-browser.ts:50）',
-        outputContract: 'spec.md 升 v1.2（改 git cat-file 流式管道）；T2 保留绿灯，仅重跑 T1',
+        outputContract:
+          'spec.md 升 v1.2（改 git cat-file 流式管道）；T2 保留绿灯，仅重跑 T1',
         returnRule: '内部消化技术修订，主对话仅推 1 张变更摘要卡',
       },
       {
@@ -176,7 +180,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         probeId: 'PROBE-GND-02',
         repoName: 'Software-factory',
-        targetPath: 'src/renderer/src/components/v4/WorkspaceFileBrowser.tsx#L34-L188',
+        targetPath:
+          'src/renderer/src/components/v4/WorkspaceFileBrowser.tsx#L34-L188',
         durationMs: 740,
         tokenSavedPct: 88,
         extractedFacts: [
@@ -214,8 +219,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '消除历史线程文件胶囊 404 与大媒体预览缓冲崩溃。',
         dependsOn: ['CONSTRAINTS.md@1.3'],
         lines: [
-          {lineNo: 10, gutter: 'unchanged', text: '# 立项提案：归档线程源码流式回溯 (T2)'},
-          {lineNo: 14, gutter: 'added', text: '- 核心目标：工作树回收后仍可 100% 精确回溯当时源码与行号。'},
+          {
+            lineNo: 10,
+            gutter: 'unchanged',
+            text: '# 立项提案：归档线程源码流式回溯 (T2)',
+          },
+          {
+            lineNo: 14,
+            gutter: 'added',
+            text: '- 核心目标：工作树回收后仍可 100% 精确回溯当时源码与行号。',
+          },
         ],
       },
       {
@@ -229,8 +242,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '定义三级回溯体验与 512MB 媒体流式预览上限。',
         dependsOn: ['proposal.md@1.0'],
         lines: [
-          {lineNo: 11, gutter: 'unchanged', text: '1. 无论活跃、已回收或草稿归档，点击文件胶囊均须定位目标行。'},
-          {lineNo: 12, gutter: 'added', text: '2. 音视频与 PDF 支持流式加载（上限 512MB）。'},
+          {
+            lineNo: 11,
+            gutter: 'unchanged',
+            text: '1. 无论活跃、已回收或草稿归档，点击文件胶囊均须定位目标行。',
+          },
+          {
+            lineNo: 12,
+            gutter: 'added',
+            text: '2. 音视频与 PDF 支持流式加载（上限 512MB）。',
+          },
         ],
       },
       {
@@ -244,10 +265,27 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '记录 REQ-FS-02 因底层 8MB 缓冲溢出触发的条款级语义修订。',
         dependsOn: ['prd.md@1.1', 'DECISIONS.md@1.4'],
         lines: [
-          {lineNo: 12, gutter: 'unchanged', text: '## [ADDED] REQ-FS-01 · 三级文件作用域回退链（快照 -> 工作树 -> Git Commit）'},
-          {lineNo: 17, gutter: 'modified', text: '## [MODIFIED] REQ-FS-02 · Git 历史对象流式传输 (v1.1 -> v1.2)', provenanceTag: '来自 T1 撞墙上诉'},
-          {lineNo: 18, gutter: 'removed', text: '- [v1.1 作废] 统一通过 execFile("git", ["show", sha + ":" + path]) 缓冲读取返回。'},
-          {lineNo: 19, gutter: 'added', text: '- [v1.2 现行] 采用 spawn("git", ["cat-file", "blob", ...]) + pipeline() 流式直出 ServerResponse。'},
+          {
+            lineNo: 12,
+            gutter: 'unchanged',
+            text: '## [ADDED] REQ-FS-01 · 三级文件作用域回退链（快照 -> 工作树 -> Git Commit）',
+          },
+          {
+            lineNo: 17,
+            gutter: 'modified',
+            text: '## [MODIFIED] REQ-FS-02 · Git 历史对象流式传输 (v1.1 -> v1.2)',
+            provenanceTag: '来自 T1 撞墙上诉',
+          },
+          {
+            lineNo: 18,
+            gutter: 'removed',
+            text: '- [v1.1 作废] 统一通过 execFile("git", ["show", sha + ":" + path]) 缓冲读取返回。',
+          },
+          {
+            lineNo: 19,
+            gutter: 'added',
+            text: '- [v1.2 现行] 采用 spawn("git", ["cat-file", "blob", ...]) + pipeline() 流式直出 ServerResponse。',
+          },
         ],
       },
       {
@@ -261,9 +299,22 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: 'T2 保留绿灯零重跑；仅 T1 与 T3 随 v1.2 增量重跑。',
         dependsOn: ['spec.md@1.2'],
         lines: [
-          {lineNo: 11, gutter: 'modified', text: '- [x] T1 · 三级作用域解析与 Git Blob 流式管道 [按 v1.2 重跑通过]', provenanceTag: '局部重跑'},
-          {lineNo: 12, gutter: 'unchanged', text: '- [x] T2 · 虚拟滚动源码视图与 Markdown 预览切换 [未受波及保留]'},
-          {lineNo: 13, gutter: 'modified', text: '- [x] T3 · Worktree 物理删除后端到端验证 [补充 PROBE-03]'},
+          {
+            lineNo: 11,
+            gutter: 'modified',
+            text: '- [x] T1 · 三级作用域解析与 Git Blob 流式管道 [按 v1.2 重跑通过]',
+            provenanceTag: '局部重跑',
+          },
+          {
+            lineNo: 12,
+            gutter: 'unchanged',
+            text: '- [x] T2 · 虚拟滚动源码视图与 Markdown 预览切换 [未受波及保留]',
+          },
+          {
+            lineNo: 13,
+            gutter: 'modified',
+            text: '- [x] T3 · Worktree 物理删除后端到端验证 [补充 PROBE-03]',
+          },
         ],
       },
       {
@@ -274,12 +325,26 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         status: 'locked_readonly',
         statusLabel: '对编码只读锁定',
         writeOwner: 'Verification Engineer',
-        summary: '物理 rmSync 删除临时 Worktree 复现回收态，注入路径穿越与 >16MB 流探针。',
+        summary:
+          '物理 rmSync 删除临时 Worktree 复现回收态，注入路径穿越与 >16MB 流探针。',
         dependsOn: ['spec.md@1.2'],
         lines: [
-          {lineNo: 12, gutter: 'unchanged', text: '- PROBE-01：物理删除 Worker Worktree 后请求历史文件 -> 断言 HTTP 200'},
-          {lineNo: 13, gutter: 'unchanged', text: '- PROBE-02：注入 ../../.git/config -> 断言 100% 返回 HTTP 404'},
-          {lineNo: 14, gutter: 'added', text: '- PROBE-03 (v1.2)：流式读取 >16MB 历史对象 -> 断言内存增量 < 32MB', provenanceTag: '增量探针'},
+          {
+            lineNo: 12,
+            gutter: 'unchanged',
+            text: '- PROBE-01：物理删除 Worker Worktree 后请求历史文件 -> 断言 HTTP 200',
+          },
+          {
+            lineNo: 13,
+            gutter: 'unchanged',
+            text: '- PROBE-02：注入 ../../.git/config -> 断言 100% 返回 HTTP 404',
+          },
+          {
+            lineNo: 14,
+            gutter: 'added',
+            text: '- PROBE-03 (v1.2)：流式读取 >16MB 历史对象 -> 断言内存增量 < 32MB',
+            provenanceTag: '增量探针',
+          },
         ],
       },
       {
@@ -293,7 +358,11 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: 'tests/unit/thread-file-links.verify.ts 全绿通过。',
         dependsOn: ['test.md@1.2'],
         lines: [
-          {lineNo: 12, gutter: 'added', text: '- PROBE-01..03 全绿通过：历史回溯、目录穿越阻断与大文件流传输全部实测达标。'},
+          {
+            lineNo: 12,
+            gutter: 'added',
+            text: '- PROBE-01..03 全绿通过：历史回溯、目录穿越阻断与大文件流传输全部实测达标。',
+          },
         ],
       },
     ],
@@ -301,12 +370,20 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       fromVersion: 'v1.1',
       toVersion: 'v1.2',
       triggerType: 'bottom_up_obstruction',
-      triggerSource: 'Worker T1 调用 escalate_spec_obstruction("REQ-FS-02", "src/main/daemon/workspace-browser.ts:50")',
+      triggerSource:
+        'Worker T1 调用 escalate_spec_obstruction("REQ-FS-02", "src/main/daemon/workspace-browser.ts:50")',
       affectedClause: 'REQ-FS-02 · Git 历史对象读取方式',
-      beforeClause: 'execFile("git", ["show", `${sha}:${path}`], { maxBuffer: 8MB }) 一次性读入内存返回。',
-      afterClause: 'spawn("git", ["cat-file", "blob", `${sha}:${path}`]) + stream.pipeline() 流式直推响应，支持 512MB 零溢出。',
-      preservedTasks: ['T2 · 前端虚拟滚动与着色（绑定 REQ-FS-03，零重跑直接保留成果）'],
-      reroutedTasks: ['T1 · 后端流式管道（回退至检查点注入 v1.2 重跑）', 'T3 · 验收套件补充 PROBE-03'],
+      beforeClause:
+        'execFile("git", ["show", `${sha}:${path}`], { maxBuffer: 8MB }) 一次性读入内存返回。',
+      afterClause:
+        'spawn("git", ["cat-file", "blob", `${sha}:${path}`]) + stream.pipeline() 流式直推响应，支持 512MB 零溢出。',
+      preservedTasks: [
+        'T2 · 前端虚拟滚动与着色（绑定 REQ-FS-03，零重跑直接保留成果）',
+      ],
+      reroutedTasks: [
+        'T1 · 后端流式管道（回退至检查点注入 v1.2 重跑）',
+        'T3 · 验收套件补充 PROBE-03',
+      ],
     },
     testbedTopology: [
       '真实临时 Git 仓库 + 独立分支提交 + 物理删除子 Worktree 目录模拟回收后状态',
@@ -320,7 +397,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         reqId: 'REQ-FS-01',
         action: 'rmSync 物理删除 Worktree 后请求历史线程文件预览 API',
         sinkOrFixture: 'ephemeral-git-worktree',
-        observedAssertion: '凭事件表验证 commitSha 成功回溯源码，HTTP 200 字节级一致',
+        observedAssertion:
+          '凭事件表验证 commitSha 成功回溯源码，HTTP 200 字节级一致',
         durationMs: 420,
         passed: true,
       },
@@ -338,7 +416,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         reqId: 'REQ-FS-02',
         action: '并发拉取 >16MB 历史 Commit 媒体流（v1.2 新增）',
         sinkOrFixture: 'git-cat-file-stream-probe',
-        observedAssertion: '流式完整送达，进程 RSS 峰值增量 19MB（< 32MB 红线）',
+        observedAssertion:
+          '流式完整送达，进程 RSS 峰值增量 19MB（< 32MB 红线）',
         durationMs: 610,
         passed: true,
       },
@@ -366,7 +445,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         vendor: 'agy',
         tokenMode: '原生 agy CLI 直连',
         inputContract: '解决双栏学术 PDF 跨页批注断裂与本地分片并发写损坏',
-        outputContract: '签发 proposal / prd / spec@1.1 与 5 阶段 Task x.x.x 拆解',
+        outputContract:
+          '签发 proposal / prd / spec@1.1 与 5 阶段 Task x.x.x 拆解',
         returnRule: '关键存储原子性决策沉淀入 DECISIONS.md',
       },
       {
@@ -386,7 +466,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         vendor: 'codex',
         tokenMode: '原生 codex CLI 冷审',
         inputContract: '冷审 spec.md@1.0 同步队列重试协议',
-        outputContract: '抓出超时重传缺少 X-Idempotency-Key 导致批注卡片重复生成的漏洞',
+        outputContract:
+          '抓出超时重传缺少 X-Idempotency-Key 导致批注卡片重复生成的漏洞',
         returnRule: '自动收敛补入 REQ-PDF-02',
       },
       {
@@ -420,7 +501,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         proposerVendor: 'agy',
         criticLabel: 'Codex Critic (零历史)',
         criticVendor: 'codex',
-        codeEvidencePath: 'tests/fixtures/changes/chg-mp-pdf-slice/spec.md#L16-L19',
+        codeEvidencePath:
+          'tests/fixtures/changes/chg-mp-pdf-slice/spec.md#L16-L19',
         criticCounterexample:
           '初稿仅声明 5xx 重试 3 次，未规定请求幂等键；当接收端落库成功但响应超时，重传会产生重复批注卡片。',
         resolutionKind: 'auto_converged',
@@ -440,8 +522,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '定义跨页选区拼接与本地原子分片边界。',
         dependsOn: ['CONSTRAINTS.md@1.3'],
         lines: [
-          {lineNo: 10, gutter: 'unchanged', text: '# 立项提案：PDF跨页批注切片引擎 (Magic Pointer)'},
-          {lineNo: 16, gutter: 'added', text: '- 目标：跨页选区几何拼接、原子分片落盘与回环黑盒验证。'},
+          {
+            lineNo: 10,
+            gutter: 'unchanged',
+            text: '# 立项提案：PDF跨页批注切片引擎 (Magic Pointer)',
+          },
+          {
+            lineNo: 16,
+            gutter: 'added',
+            text: '- 目标：跨页选区几何拼接、原子分片落盘与回环黑盒验证。',
+          },
         ],
       },
       {
@@ -455,8 +545,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '跨页连续段落合并为单一卡片，并发读取错误率 = 0%。',
         dependsOn: ['proposal.md@1.0'],
         lines: [
-          {lineNo: 12, gutter: 'added', text: '1. 跨页连续段落高亮自动合并为单一语义卡片，保留双页包围盒数组。'},
-          {lineNo: 13, gutter: 'added', text: '2. 临时文件写入 + 原子 rename，并发读取错误率 = 0%。'},
+          {
+            lineNo: 12,
+            gutter: 'added',
+            text: '1. 跨页连续段落高亮自动合并为单一语义卡片，保留双页包围盒数组。',
+          },
+          {
+            lineNo: 13,
+            gutter: 'added',
+            text: '2. 临时文件写入 + 原子 rename，并发读取错误率 = 0%。',
+          },
         ],
       },
       {
@@ -470,8 +568,17 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '规定页眉页脚 6% 几何剥离与 X-Idempotency-Key 重传协议。',
         dependsOn: ['prd.md@1.0'],
         lines: [
-          {lineNo: 13, gutter: 'added', text: '## [ADDED] REQ-PDF-01 · 依据上下 6% 重复文本特征剥离页眉页脚后合并 Range'},
-          {lineNo: 16, gutter: 'modified', text: '## [ADDED] REQ-PDF-02 · 原子分片写入与 X-Idempotency-Key 5xx 退避重试', provenanceTag: '经 Codex 冷审补全'},
+          {
+            lineNo: 13,
+            gutter: 'added',
+            text: '## [ADDED] REQ-PDF-01 · 依据上下 6% 重复文本特征剥离页眉页脚后合并 Range',
+          },
+          {
+            lineNo: 16,
+            gutter: 'modified',
+            text: '## [ADDED] REQ-PDF-02 · 原子分片写入与 X-Idempotency-Key 5xx 退避重试',
+            provenanceTag: '经 Codex 冷审补全',
+          },
         ],
       },
       {
@@ -485,9 +592,21 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '按 T1.1.1 -> T3.1.1 层级切分写域。',
         dependsOn: ['spec.md@1.1'],
         lines: [
-          {lineNo: 12, gutter: 'unchanged', text: '- [x] T1.1.1 · 页眉页脚几何过滤与跨页合并'},
-          {lineNo: 13, gutter: 'unchanged', text: '- [x] T2.1.1 · Stash 临时文件原子替换落盘'},
-          {lineNo: 14, gutter: 'unchanged', text: '- [x] T3.1.1 · 本地回环接收器与 503 故障注入验收'},
+          {
+            lineNo: 12,
+            gutter: 'unchanged',
+            text: '- [x] T1.1.1 · 页眉页脚几何过滤与跨页合并',
+          },
+          {
+            lineNo: 13,
+            gutter: 'unchanged',
+            text: '- [x] T2.1.1 · Stash 临时文件原子替换落盘',
+          },
+          {
+            lineNo: 14,
+            gutter: 'unchanged',
+            text: '- [x] T3.1.1 · 本地回环接收器与 503 故障注入验收',
+          },
         ],
       },
       {
@@ -501,8 +620,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '声明 {{FREE_PORT}} 本地回环 Sink 与连续 503 故障注入探针。',
         dependsOn: ['spec.md@1.1'],
         lines: [
-          {lineNo: 12, gutter: 'added', text: '- 隔离拓扑：动态端口 {{FREE_PORT}} + 本地 http-webhook-sink + 503 故障注入'},
-          {lineNo: 14, gutter: 'added', text: '- PROBE-02：连续注入两次 HTTP 503 -> 断言 3 次重传幂等键恒定且零丢包'},
+          {
+            lineNo: 12,
+            gutter: 'added',
+            text: '- 隔离拓扑：动态端口 {{FREE_PORT}} + 本地 http-webhook-sink + 503 故障注入',
+          },
+          {
+            lineNo: 14,
+            gutter: 'added',
+            text: '- PROBE-02：连续注入两次 HTTP 503 -> 断言 3 次重传幂等键恒定且零丢包',
+          },
         ],
       },
       {
@@ -516,8 +643,16 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '跨页合并准确率 100%，503×2 故障恢复零重入。',
         dependsOn: ['test.md@1.1'],
         lines: [
-          {lineNo: 12, gutter: 'added', text: '- PROBE-01：跨双页选区合并准确，页眉干扰剔除率 100%。'},
-          {lineNo: 13, gutter: 'added', text: '- PROBE-02：本地回环实收 HMAC 报文，503×2 恢复后 SQLite 零重复记录。'},
+          {
+            lineNo: 12,
+            gutter: 'added',
+            text: '- PROBE-01：跨双页选区合并准确，页眉干扰剔除率 100%。',
+          },
+          {
+            lineNo: 13,
+            gutter: 'added',
+            text: '- PROBE-02：本地回环实收 HMAC 报文，503×2 恢复后 SQLite 零重复记录。',
+          },
         ],
       },
     ],
@@ -526,7 +661,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       '动态分配本地回环端口，自动剥离宿主机外部环境凭证',
       '内置 http-webhook-sink + Fault Injector（连续返回 HTTP 503 ×2 后恢复 200 OK）',
     ],
-    writeIsolationProof: '编码 Worker 对 test.md 与回环探针物理只读，杜绝 Mock 绕过真实协议栈。',
+    writeIsolationProof:
+      '编码 Worker 对 test.md 与回环探针物理只读，杜绝 Mock 绕过真实协议栈。',
     probes: [
       {
         probeId: 'PROBE-01',
@@ -542,12 +678,14 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         reqId: 'REQ-PDF-02',
         action: '激活 Fault Injector 返回连续 2 次 503 后恢复 200',
         sinkOrFixture: 'http-webhook-sink',
-        observedAssertion: '捕获 3 次真实重传（间隔 210ms/430ms），幂等键恒定无重入',
+        observedAssertion:
+          '捕获 3 次真实重传（间隔 210ms/430ms），幂等键恒定无重入',
         durationMs: 840,
         passed: true,
       },
     ],
-    chiefFinalReceipt: 'PDF跨页批注切片引擎已通过跨页夹具与本地协议回环容错验收。',
+    chiefFinalReceipt:
+      'PDF跨页批注切片引擎已通过跨页夹具与本地协议回环容错验收。',
   },
   {
     id: 'loop-inline-triage-t1',
@@ -568,7 +706,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         roleLabel: '判定 T1 · 跳过 PM 圆桌',
         vendor: 'codex',
         tokenMode: '0 会议开销',
-        inputContract: '主对话审批自动归入 Inbox 已处理；Tasks 对齐无边框活文档',
+        inputContract:
+          '主对话审批自动归入 Inbox 已处理；Tasks 对齐无边框活文档',
         outputContract: '2s 定位 command-hub.ts 与全局 select 样式污染源',
         returnRule: '沉淀轻量规则至 DECISIONS.md#ADR-07',
       },
@@ -587,7 +726,8 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
       {
         probeId: 'PROBE-GND-CSS',
         repoName: 'Software-factory',
-        targetPath: 'src/renderer/src/styles/mp/workspace_visual_system.css#L924',
+        targetPath:
+          'src/renderer/src/styles/mp/workspace_visual_system.css#L924',
         durationMs: 410,
         tokenSavedPct: 94,
         extractedFacts: [
@@ -608,7 +748,11 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '跳过重型 6 文件仪式，将双态同源归档规则追加至 ADR-07。',
         dependsOn: ['CONSTRAINTS.md@1.3'],
         lines: [
-          {lineNo: 11, gutter: 'added', text: '## ADR-07 · 主对话内联处理与 Inbox 异步归档同源同步'},
+          {
+            lineNo: 11,
+            gutter: 'added',
+            text: '## ADR-07 · 主对话内联处理与 Inbox 异步归档同源同步',
+          },
         ],
       },
       {
@@ -622,7 +766,11 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         summary: '验证双表归档同步与 Chromium 0px 边框断言。',
         dependsOn: ['ADR-07'],
         lines: [
-          {lineNo: 1, gutter: 'added', text: '✓ living-task.verify.ts + triage-inbox.verify.ts 全部通过'},
+          {
+            lineNo: 1,
+            gutter: 'added',
+            text: '✓ living-task.verify.ts + triage-inbox.verify.ts 全部通过',
+          },
         ],
       },
     ],
@@ -652,6 +800,7 @@ export const REAL_ENGINEERING_LOOPS: readonly EngineeringLoopShowcase[] = [
         passed: true,
       },
     ],
-    chiefFinalReceipt: 'T1 直通闭环完成：零多智能体会议开销，双端状态与像素核验通过。',
+    chiefFinalReceipt:
+      'T1 直通闭环完成：零多智能体会议开销，双端状态与像素核验通过。',
   },
 ];

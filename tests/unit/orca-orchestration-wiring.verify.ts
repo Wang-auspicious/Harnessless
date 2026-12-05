@@ -91,7 +91,9 @@ test('Orca SQLite Orchestration: Task vs Dispatch stale fencing, FIFO mailbox, O
       body: 'Found 2 admin-check defects in process list.',
     });
     const delivery = orch.claimDelivery({runId: run.id});
-    assert.ok(delivery && delivery.messages.some(m => m.type === 'worker_done'));
+    assert.ok(
+      delivery && delivery.messages.some(m => m.type === 'worker_done'),
+    );
     orch.ackDelivery({deliveryId: delivery.id});
 
     // 4. Dual-Layer AppThread + ProviderThread delta handoff (T3 Code parity)
@@ -165,9 +167,17 @@ test('Native CLI (scripts/harnessless-cli.mjs, zero MCP) drives live /api/v4/orc
     const skill = await runCli(['skills', 'get', 'orchestration', '--json']);
     assert.ok(String(skill.guide ?? '').length > 50);
 
-    const runRes = await runCli(['run-create', '--objective', 'CLI smoke run', '--json']);
+    const runRes = await runCli([
+      'run-create',
+      '--objective',
+      'CLI smoke run',
+      '--json',
+    ]);
     const runId = String((runRes.run as {id?: string})?.id ?? runRes.id ?? '');
-    assert.ok(runId.startsWith('run_'), `Expected run_ id, got: ${JSON.stringify(runRes)}`);
+    assert.ok(
+      runId.startsWith('run_'),
+      `Expected run_ id, got: ${JSON.stringify(runRes)}`,
+    );
 
     const taskRes = await runCli([
       'task-create',
@@ -179,8 +189,13 @@ test('Native CLI (scripts/harnessless-cli.mjs, zero MCP) drives live /api/v4/orc
       'Check delete permissions',
       '--json',
     ]);
-    const taskId = String((taskRes.task as {id?: string})?.id ?? taskRes.id ?? '');
-    assert.ok(taskId.startsWith('task_'), `Expected task_ id, got: ${JSON.stringify(taskRes)}`);
+    const taskId = String(
+      (taskRes.task as {id?: string})?.id ?? taskRes.id ?? '',
+    );
+    assert.ok(
+      taskId.startsWith('task_'),
+      `Expected task_ id, got: ${JSON.stringify(taskRes)}`,
+    );
   } finally {
     await rt.httpServer.stop();
     rt.store.close();

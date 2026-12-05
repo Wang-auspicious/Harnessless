@@ -4,8 +4,20 @@ import {useEffect} from 'react';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {useTranscriptView} from './transcript-view.ts';
 import {readFileOutput} from '../../../../shared/conversation-files.ts';
-import {ConversationFiles,ConversationFileReceipts,fileReceipt} from './ConversationFileReceipts.tsx';
-import {appendToolFiles, artifactToolAttachment, editFromTool, postTurnTails, receiptForTool, toolBlocks, type TurnFiles} from './turn-file-activity.ts';
+import {
+  ConversationFiles,
+  ConversationFileReceipts,
+  fileReceipt,
+} from './ConversationFileReceipts.tsx';
+import {
+  appendToolFiles,
+  artifactToolAttachment,
+  editFromTool,
+  postTurnTails,
+  receiptForTool,
+  toolBlocks,
+  type TurnFiles,
+} from './turn-file-activity.ts';
 import type {PostAttachment} from '../../api/v4-types.ts';
 import {buildComposerModels} from './composer-models.ts';
 import {
@@ -14,7 +26,10 @@ import {
   ConversationTranscript,
 } from './ConversationTurn.tsx';
 import {MessageActions, type ActionMessage} from './MessageActions.tsx';
-import {orderedThreadReplies, threadMessage} from '../../../../shared/thread-conversation.ts';
+import {
+  orderedThreadReplies,
+  threadMessage,
+} from '../../../../shared/thread-conversation.ts';
 import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
 import {useRef} from 'react';
 import {ThreadComposer} from './ThreadComposer.tsx';
@@ -27,7 +42,14 @@ import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import {readProviderPlan} from '../../../../main/orchestration/conversation-plan.ts';
 import type {ConversationPlanItem} from '../../../../shared/v4-types.ts';
-import {PlanStreamCard, planFromPost, chiefPlanPhase, threadPlanPhase, queuedPlanPhase, type PlanPhase} from './PlanStreamCard.tsx';
+import {
+  PlanStreamCard,
+  planFromPost,
+  chiefPlanPhase,
+  threadPlanPhase,
+  queuedPlanPhase,
+  type PlanPhase,
+} from './PlanStreamCard.tsx';
 import type {UnreadQueueItem} from '../../api/v4-types.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
 import {
@@ -145,7 +167,8 @@ function isGenuineToolEvent(ev: UnifiedThreadEventItem): boolean {
   const kind = (ev.kind || '').toLowerCase();
   const summary = (ev.summary || '').trim().toLowerCase();
   if (
-    ev.data.tool === 'model_invoke' || ev.data.toolName === 'model_invoke' ||
+    ev.data.tool === 'model_invoke' ||
+    ev.data.toolName === 'model_invoke' ||
     kind === 'checkpoint' ||
     kind === 'topology' ||
     kind === 'workers-admitted' ||
@@ -224,15 +247,39 @@ function formatThreadRightStatus(
   return {text: t(language, '已完成', 'Done'), isDanger: false};
 }
 
-function eventFiles(event?:UnifiedThreadEventItem):PostAttachment[] {
-  return event && Array.isArray(event.data.attachments) ? event.data.attachments.filter((att):att is PostAttachment =>
-    att && typeof att==='object' && typeof att.id==='string' && typeof att.title==='string' && Boolean(fileReceipt(att))) : [];
+function eventFiles(event?: UnifiedThreadEventItem): PostAttachment[] {
+  return event && Array.isArray(event.data.attachments)
+    ? event.data.attachments.filter(
+        (att): att is PostAttachment =>
+          att &&
+          typeof att === 'object' &&
+          typeof att.id === 'string' &&
+          typeof att.title === 'string' &&
+          Boolean(fileReceipt(att)),
+      )
+    : [];
 }
-export function ThreadDrawerTab(props:ThreadDrawerTabProps):ReactElement {
-  const attachments=useMemo(()=>[...(props.rootPost?[props.rootPost]:[]),...props.replies].filter(p=>p.authorKind!=='human').flatMap(p=>p.attachments)
-    .concat((props.focusedThreadEvents??[]).flatMap(eventFiles)),[props.rootPost,props.replies,props.focusedThreadEvents]);
-  const thread=props.focusedLiveThread;
-  return <ConversationFiles key={thread?.threadId??props.rootPost?.id} sessionId={thread?.sessionId??props.rootPost?.sessionId} threadId={thread?.threadId} attachments={attachments} language={props.language??'zh-CN'}><ThreadConversation {...props}/></ConversationFiles>;
+export function ThreadDrawerTab(props: ThreadDrawerTabProps): ReactElement {
+  const attachments = useMemo(
+    () =>
+      [...(props.rootPost ? [props.rootPost] : []), ...props.replies]
+        .filter(p => p.authorKind !== 'human')
+        .flatMap(p => p.attachments)
+        .concat((props.focusedThreadEvents ?? []).flatMap(eventFiles)),
+    [props.rootPost, props.replies, props.focusedThreadEvents],
+  );
+  const thread = props.focusedLiveThread;
+  return (
+    <ConversationFiles
+      key={thread?.threadId ?? props.rootPost?.id}
+      sessionId={thread?.sessionId ?? props.rootPost?.sessionId}
+      threadId={thread?.threadId}
+      attachments={attachments}
+      language={props.language ?? 'zh-CN'}
+    >
+      <ThreadConversation {...props} />
+    </ConversationFiles>
+  );
 }
 function ThreadConversation({
   rootPost,
@@ -257,13 +304,22 @@ function ThreadConversation({
 }: ThreadDrawerTabProps): ReactElement {
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const menuHeader = useRef<HTMLElement>(null);
-  useEffect(()=>{
+  useEffect(() => {
     if (!viewMenuOpen) return;
-    const dismiss=(event:PointerEvent)=>{if(!menuHeader.current?.contains(event.target as Node))setViewMenuOpen(false);};
-    const escape=(event:KeyboardEvent)=>{if(event.key==='Escape')setViewMenuOpen(false);};
-    document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape);
-    return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape);};
-  },[viewMenuOpen]);
+    const dismiss = (event: PointerEvent) => {
+      if (!menuHeader.current?.contains(event.target as Node))
+        setViewMenuOpen(false);
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setViewMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [viewMenuOpen]);
   const transcriptView = useTranscriptView();
   const {text} = useSyncExternalStore(draftBuffer.subscribe, draftBuffer.read);
   const setText = (value: string) =>
@@ -325,9 +381,19 @@ function ThreadConversation({
     testId?: string,
     files?: TurnFiles,
   ) => {
-    const storedFiles=[rootPost,...replies].find(p=>p?.id===post.id)?.attachments ?? [];
-    const projectedFiles=eventFiles(focusedThreadEvents.find(event=>String(event.id)===post.id));
-    const attachments=post.authorKind==='human'?[]:[...new Map([...storedFiles,...projectedFiles].map(att=>[att.id,att])).values()];
+    const storedFiles =
+      [rootPost, ...replies].find(p => p?.id === post.id)?.attachments ?? [];
+    const projectedFiles = eventFiles(
+      focusedThreadEvents.find(event => String(event.id) === post.id),
+    );
+    const attachments =
+      post.authorKind === 'human'
+        ? []
+        : [
+            ...new Map(
+              [...storedFiles, ...projectedFiles].map(att => [att.id, att]),
+            ).values(),
+          ];
     const scope = focusedLiveThread?.threadId ?? rootPost?.id;
     const actions = (
       <MessageActions
@@ -379,15 +445,23 @@ function ThreadConversation({
         testId={testId}
       >
         {body}
-        <ConversationFileReceipts attachments={attachments} {...files} settled={Boolean(files)}/>
+        <ConversationFileReceipts
+          attachments={attachments}
+          {...files}
+          settled={Boolean(files)}
+        />
       </ConversationTurn>
     );
   };
 
   /* ---- Unified Conversation View for Any Focused Live Thread ---- */
-  const replyTurn = chiefLiveState && rootPost?.sessionId === chiefLiveState.sessionId &&
-    (rootPost.id === chiefLiveState.postId || replies.some(reply => reply.id === chiefLiveState.postId))
-    ? chiefLiveState : null;
+  const replyTurn =
+    chiefLiveState &&
+    rootPost?.sessionId === chiefLiveState.sessionId &&
+    (rootPost.id === chiefLiveState.postId ||
+      replies.some(reply => reply.id === chiefLiveState.postId))
+      ? chiefLiveState
+      : null;
 
   if (focusedLiveThread) {
     const th = focusedLiveThread;
@@ -396,9 +470,9 @@ function ThreadConversation({
       th.status === 'starting' ||
       th.status === 'monitoring';
 
-    const threadEvents = orderedThreadReplies(focusedThreadEvents.filter(
-      event => event.threadId === th.threadId,
-    ));
+    const threadEvents = orderedThreadReplies(
+      focusedThreadEvents.filter(event => event.threadId === th.threadId),
+    );
     const instructionEv = threadEvents.find(
       ev => threadMessage(ev)?.authorKind === 'human',
     );
@@ -434,11 +508,14 @@ function ThreadConversation({
       : undefined;
     const promptInstruction = initialPost?.content ?? '';
     const tailId = Array.from(messagesById.keys()).at(-1) ?? '';
-    const seenTools = new Map<string, {run:StreamToolCallItem[]; index:number}>();
+    const seenTools = new Map<
+      string,
+      {run: StreamToolCallItem[]; index: number}
+    >();
     type StreamEntry =
       | {id: string; kind: 'summary'; text: string}
       | {id: string; kind: 'user' | 'assistant'; text: string}
-      | {id: string; kind: 'files'; attachments:PostAttachment[]}
+      | {id: string; kind: 'files'; attachments: PostAttachment[]}
       | {id: string; kind: 'tools'; tools: StreamToolCallItem[]}
       | {
           id: string;
@@ -455,18 +532,24 @@ function ThreadConversation({
       const seen = seenTools.get(key);
       if (seen) {
         const prior = seen.run[seen.index]!;
-        if (prior.state !== 'done' || item.state === 'done') seen.run[seen.index] = {...prior,...item};
+        if (prior.state !== 'done' || item.state === 'done')
+          seen.run[seen.index] = {...prior, ...item};
         return;
       }
       const last = conversationMessages.at(-1);
       const run = last?.kind === 'tools' ? last.tools : [];
-      if (!run.length) conversationMessages.push({id:'tools-' + item.id, kind:'tools', tools:run});
-      seenTools.set(key,{run,index:run.length});
+      if (!run.length)
+        conversationMessages.push({
+          id: 'tools-' + item.id,
+          kind: 'tools',
+          tools: run,
+        });
+      seenTools.set(key, {run, index: run.length});
       run.push(item);
     };
     let turnKey = th.threadId;
-    const currentPlans = new Map<string,string>();
-    const workerEnds = new Map<string,PlanPhase>();
+    const currentPlans = new Map<string, string>();
+    const workerEnds = new Map<string, PlanPhase>();
     const upsertPlan = (
       key: string,
       items: readonly ConversationPlanItem[],
@@ -497,7 +580,12 @@ function ThreadConversation({
       let cleaned = rawText.trim();
       const thinkMatch = cleaned.match(/<think>([\s\S]*?)<\/think>/i);
       if (thinkMatch?.[1]?.trim()) {
-        if (transcriptView !== 'normal') conversationMessages.push({id:'summary-'+id,kind:'summary',text:thinkMatch[1].trim()});
+        if (transcriptView !== 'normal')
+          conversationMessages.push({
+            id: 'summary-' + id,
+            kind: 'summary',
+            text: thinkMatch[1].trim(),
+          });
         cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       }
       if (!cleaned) return;
@@ -521,18 +609,26 @@ function ThreadConversation({
 
     for (const ev of threadEvents) {
       if (ev === instructionEv) continue;
-      const owner = typeof ev.data.workerId === 'string' ? ev.data.workerId : 'thread';
+      const owner =
+        typeof ev.data.workerId === 'string' ? ev.data.workerId : 'thread';
       const scopedOwner = turnKey + ':' + owner;
       if (ev.kind === 'worker-start') {
         finished.delete(turnKey);
         workerEnds.delete(scopedOwner);
         currentPlans.delete(scopedOwner);
       }
-      if (ev.kind === 'worker-end' || ev.kind === 'completed') workerEnds.set(scopedOwner, 'settled');
-      if (ev.kind === 'worker-end' || ev.kind === 'completed' ||
-          ((ev.kind === 'assistant-message' || ev.kind === 'bot_reply') && ev.data.partial !== true && ev.data.phase !== 'commentary'))
+      if (ev.kind === 'worker-end' || ev.kind === 'completed')
+        workerEnds.set(scopedOwner, 'settled');
+      if (
+        ev.kind === 'worker-end' ||
+        ev.kind === 'completed' ||
+        ((ev.kind === 'assistant-message' || ev.kind === 'bot_reply') &&
+          ev.data.partial !== true &&
+          ev.data.phase !== 'commentary')
+      )
         finished.add(turnKey);
-      if (ev.kind === 'worker-failed' || ev.kind === 'interrupted') workerEnds.set(scopedOwner, 'interrupted');
+      if (ev.kind === 'worker-failed' || ev.kind === 'interrupted')
+        workerEnds.set(scopedOwner, 'interrupted');
       if (ev.kind === 'instruction' && threadMessage(ev)) {
         pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content);
         continue;
@@ -542,7 +638,8 @@ function ThreadConversation({
         if (items)
           upsertPlan(
             String(ev.data.postId ?? turnKey + ':' + (ev.data.workerId ?? '')),
-            items, owner,
+            items,
+            owner,
           );
         continue;
       }
@@ -555,7 +652,12 @@ function ThreadConversation({
 
       if (isThinkingEvent(ev)) {
         const thought = richText || ev.summary;
-        if (thought.trim() && transcriptView !== 'normal') conversationMessages.push({id:'summary-'+ev.id,kind:'summary',text:thought.trim()});
+        if (thought.trim() && transcriptView !== 'normal')
+          conversationMessages.push({
+            id: 'summary-' + ev.id,
+            kind: 'summary',
+            text: thought.trim(),
+          });
       } else if (
         ev.kind === 'worker-end' ||
         ev.kind === 'assistant-message' ||
@@ -564,7 +666,12 @@ function ThreadConversation({
       ) {
         const body = threadMessage(ev)?.content ?? '';
         if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
-        else if(eventFiles(ev).length)conversationMessages.push({id:String(ev.id),kind:'files',attachments:eventFiles(ev)});
+        else if (eventFiles(ev).length)
+          conversationMessages.push({
+            id: String(ev.id),
+            kind: 'files',
+            attachments: eventFiles(ev),
+          });
       } else if (ev.kind === 'steer' || ev.kind === 'user_message') {
         const body = threadMessage(ev)?.content ?? '';
         if (body) pushUniqueMessage(String(ev.id), 'user', body);
@@ -600,26 +707,56 @@ function ThreadConversation({
             : undefined;
         const itemId = String(ev.id);
         {
-          const callId = typeof ev.data.callId === 'string' ? ev.data.callId : typeof ev.data.toolCallId === 'string' ? ev.data.toolCallId : itemId;
-          const published = artifactToolAttachment(ev.data.publication,callId);
-          const opened = artifactToolAttachment(ev.data.artifactOpen,callId);
-          const failed = ev.kind === 'failed' || ev.kind === 'stalled' || ev.data.status === 'failed' || ev.data.ok === false || ev.data.isError === true;
-          const running = ev.data.status === 'started' || ev.data.status === 'running' || ev.kind === 'tool-start' || ev.kind === 'tool_start';
-          const fileChange = failed || running ? undefined : editFromTool(toolName,ev.data);
+          const callId =
+            typeof ev.data.callId === 'string'
+              ? ev.data.callId
+              : typeof ev.data.toolCallId === 'string'
+                ? ev.data.toolCallId
+                : itemId;
+          const published = artifactToolAttachment(ev.data.publication, callId);
+          const opened = artifactToolAttachment(ev.data.artifactOpen, callId);
+          const failed =
+            ev.kind === 'failed' ||
+            ev.kind === 'stalled' ||
+            ev.data.status === 'failed' ||
+            ev.data.ok === false ||
+            ev.data.isError === true;
+          const running =
+            ev.data.status === 'started' ||
+            ev.data.status === 'running' ||
+            ev.kind === 'tool-start' ||
+            ev.kind === 'tool_start';
+          const fileChange =
+            failed || running ? undefined : editFromTool(toolName, ev.data);
           addTool({
             id: itemId,
             callId,
             name: toolName,
             fileChange,
-            artifact:failed || running ? undefined : receiptForTool(published,opened),
-            publication:failed || running ? undefined : published,
-            fileEvidence:ev.data.fileEvidence === 'archived-base' || ev.data.fileEvidence === 'archived-diff' ? ev.data.fileEvidence : undefined,
-            fileRead:readFileOutput(ev.data.fileRead),
-            input: readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
-              ((ev.data.toolInput ?? ev.data.input) && typeof (ev.data.toolInput ?? ev.data.input) === 'object' ? (ev.data.toolInput ?? ev.data.input) as Record<string,unknown> : undefined),
+            artifact:
+              failed || running ? undefined : receiptForTool(published, opened),
+            publication: failed || running ? undefined : published,
+            fileEvidence:
+              ev.data.fileEvidence === 'archived-base' ||
+              ev.data.fileEvidence === 'archived-diff'
+                ? ev.data.fileEvidence
+                : undefined,
+            fileRead: readFileOutput(ev.data.fileRead),
+            input:
+              readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
+              ((ev.data.toolInput ?? ev.data.input) &&
+              typeof (ev.data.toolInput ?? ev.data.input) === 'object'
+                ? ((ev.data.toolInput ?? ev.data.input) as Record<
+                    string,
+                    unknown
+                  >)
+                : undefined),
             target:
-              fileChange?.path || target ||
-              (ev.summary && ev.summary !== toolName && ev.summary !== ev.kind ? ev.summary : undefined),
+              fileChange?.path ||
+              target ||
+              (ev.summary && ev.summary !== toolName && ev.summary !== ev.kind
+                ? ev.summary
+                : undefined),
             output: fileChange?.patch ?? rawOutput,
             ...(ev.data.shell &&
             typeof ev.data.shell === 'object' &&
@@ -649,9 +786,20 @@ function ThreadConversation({
         if (!messagesById.has(r.id)) messagesById.set(r.id, r);
         const plan = planFromPost(r);
         if (plan && !planPositions.has(r.id)) {
-          const owner = threadEvents.filter(ev => ev !== instructionEv && ev.createdAt <= r.createdAt &&
-            threadMessage(ev)?.authorKind === 'human').at(-1);
-          upsertPlan(r.id, plan, 'thread', owner ? String(owner.id) : th.threadId);
+          const owner = threadEvents
+            .filter(
+              ev =>
+                ev !== instructionEv &&
+                ev.createdAt <= r.createdAt &&
+                threadMessage(ev)?.authorKind === 'human',
+            )
+            .at(-1);
+          upsertPlan(
+            r.id,
+            plan,
+            'thread',
+            owner ? String(owner.id) : th.threadId,
+          );
         }
         // The event projection already contains every tool in a projected post.
         if (!threadEvents.some(e => String(e.id) === r.id))
@@ -667,26 +815,32 @@ function ThreadConversation({
     }
 
     const visibleEntries = conversationMessages;
-    const tails = new Map<string,TurnFiles>();
+    const tails = new Map<string, TurnFiles>();
     let fileTurn = th.threadId;
     let fileTail = '';
-    let turnFiles:TurnFiles = {edits:[],publications:[]};
+    let turnFiles: TurnFiles = {edits: [], publications: []};
     const finishFiles = () => {
-      if (fileTail && turnFiles.edits.length && finished.has(fileTurn) && (fileTurn !== turnKey || !isRunning))
-        tails.set(fileTail,turnFiles);
+      if (
+        fileTail &&
+        turnFiles.edits.length &&
+        finished.has(fileTurn) &&
+        (fileTurn !== turnKey || !isRunning)
+      )
+        tails.set(fileTail, turnFiles);
     };
     for (const entry of visibleEntries) {
       if (entry.kind === 'user') {
         finishFiles();
         fileTurn = entry.id;
         fileTail = '';
-        turnFiles = {edits:[],publications:[]};
+        turnFiles = {edits: [], publications: []};
       } else {
         fileTail = entry.id;
         if (entry.kind === 'tools') {
           for (const block of toolBlocks(entry.tools)) {
-            if (block.kind === 'tools') appendToolFiles(turnFiles,block.items);
-            else if (block.kind === 'artifact') appendToolFiles(turnFiles,[block.item]);
+            if (block.kind === 'tools') appendToolFiles(turnFiles, block.items);
+            else if (block.kind === 'artifact')
+              appendToolFiles(turnFiles, [block.item]);
           }
         }
       }
@@ -722,9 +876,16 @@ function ThreadConversation({
       encodeURIComponent(th.threadId) +
       '/archive.jsonl?token=' +
       encodeURIComponent(bridge.sessionToken);
-    const previousPlan = conversationMessages.filter(entry => entry.kind === 'plan').at(-1);
-    const stalePlan = isRunning && !th.error && previousPlan?.kind === 'plan' &&
-      previousPlan.turnKey !== turnKey ? previousPlan.items : undefined;
+    const previousPlan = conversationMessages
+      .filter(entry => entry.kind === 'plan')
+      .at(-1);
+    const stalePlan =
+      isRunning &&
+      !th.error &&
+      previousPlan?.kind === 'plan' &&
+      previousPlan.turnKey !== turnKey
+        ? previousPlan.items
+        : undefined;
     return (
       <div ref={pane} className="mp-subagent-pane" data-testid="v4-thread-tab">
         {breadcrumbContext ? (
@@ -735,7 +896,8 @@ function ThreadConversation({
               }
               parentTitle={breadcrumbContext.parentTitle}
               currentTitle={localizeThreadTitle(th.title, language)}
-              menuOpen={viewMenuOpen} onToggleTitleMenu={()=>setViewMenuOpen(v=>!v)}
+              menuOpen={viewMenuOpen}
+              onToggleTitleMenu={() => setViewMenuOpen(v => !v)}
               statusTone={
                 isRunning
                   ? 'running'
@@ -792,8 +954,18 @@ function ThreadConversation({
             >
               JSONL ↓
             </a>
-            {viewMenuOpen && <div className="code-thread-view-menu" role="menu" aria-label={t(language,'对话显示','Transcript view')}>
-              <TranscriptViewMenu language={language} onClose={()=>setViewMenuOpen(false)}/></div>}
+            {viewMenuOpen && (
+              <div
+                className="code-thread-view-menu"
+                role="menu"
+                aria-label={t(language, '对话显示', 'Transcript view')}
+              >
+                <TranscriptViewMenu
+                  language={language}
+                  onClose={() => setViewMenuOpen(false)}
+                />
+              </div>
+            )}
           </header>
         ) : null}
         <div
@@ -801,14 +973,15 @@ function ThreadConversation({
           className="mp-subagent-stream"
           data-testid="live-thread-drawer"
         >
-          <ConversationTranscript scope={th.threadId} data-testid="live-thread-events-list">
+          <ConversationTranscript
+            scope={th.threadId}
+            data-testid="live-thread-events-list"
+          >
             {initialPost &&
               renderMessage(
                 initialPost,
                 tailId,
-                <MpMarkdown
-                  text={promptInstruction}
-                />,
+                <MpMarkdown text={promptInstruction} />,
                 'live-thread-instruction',
               )}
 
@@ -817,46 +990,77 @@ function ThreadConversation({
                 className="chat-transcript-entries"
                 data-testid="v4-thread-replay-list"
               >
-                {visibleEntries.map(msg => <Fragment key={msg.id}>{
-                  msg.kind === 'files' ? <ConversationFileReceipts attachments={msg.attachments} {...tails.get(msg.id)} settled={tails.has(msg.id)}/> : msg.kind === 'summary' ? <ClaudeThinkingCard key={msg.id} thinkingText={msg.text} isStreaming={isRunning && msg === visibleEntries.at(-1)} language={language}/> : msg.kind === 'tools' ? (
-                    <TurnActivityBlocks
-                      key={msg.id}
-                      items={msg.tools}
-                      language={language}
-                    />
-                  ) : msg.kind === 'plan' ? (
-                    <PlanStreamCard
-                      key={msg.id}
-                      planId={msg.id}
-                      items={msg.items}
-                      language={language}
-                      phase={msg.turnKey !== turnKey || currentPlans.get(msg.owner) !== msg.id
-                        ? 'settled' : workerEnds.get(msg.owner) ?? threadPlanPhase(th)}
-                    />
-                  ) : messagesById.has(msg.id) ? (
-                    renderMessage(
-                      messagesById.get(msg.id)!,
-                      tailId,
-                      <MpMarkdown
-                        text={msg.text}
-                      />,
-                      msg.kind === 'user'
-                        ? 'live-thread-event-steer'
-                        : 'live-thread-event-worker-end',
-                      tails.get(msg.id),
-                    )
-                  ) : (
-                    <div key={msg.id} className="mp-chat-assistant-body">
-                      <MpMarkdown text={msg.text} />
-                    </div>
-                  )}
-                  {tails.has(msg.id) && msg.kind !== 'files' && !messagesById.has(msg.id) &&
-                    <ConversationFileReceipts attachments={[]} {...tails.get(msg.id)} settled/>}
-                </Fragment>)}
+                {visibleEntries.map(msg => (
+                  <Fragment key={msg.id}>
+                    {msg.kind === 'files' ? (
+                      <ConversationFileReceipts
+                        attachments={msg.attachments}
+                        {...tails.get(msg.id)}
+                        settled={tails.has(msg.id)}
+                      />
+                    ) : msg.kind === 'summary' ? (
+                      <ClaudeThinkingCard
+                        key={msg.id}
+                        thinkingText={msg.text}
+                        isStreaming={isRunning && msg === visibleEntries.at(-1)}
+                        language={language}
+                      />
+                    ) : msg.kind === 'tools' ? (
+                      <TurnActivityBlocks
+                        key={msg.id}
+                        items={msg.tools}
+                        language={language}
+                      />
+                    ) : msg.kind === 'plan' ? (
+                      <PlanStreamCard
+                        key={msg.id}
+                        planId={msg.id}
+                        items={msg.items}
+                        language={language}
+                        phase={
+                          msg.turnKey !== turnKey ||
+                          currentPlans.get(msg.owner) !== msg.id
+                            ? 'settled'
+                            : (workerEnds.get(msg.owner) ?? threadPlanPhase(th))
+                        }
+                      />
+                    ) : messagesById.has(msg.id) ? (
+                      renderMessage(
+                        messagesById.get(msg.id)!,
+                        tailId,
+                        <MpMarkdown text={msg.text} />,
+                        msg.kind === 'user'
+                          ? 'live-thread-event-steer'
+                          : 'live-thread-event-worker-end',
+                        tails.get(msg.id),
+                      )
+                    ) : (
+                      <div key={msg.id} className="mp-chat-assistant-body">
+                        <MpMarkdown text={msg.text} />
+                      </div>
+                    )}
+                    {tails.has(msg.id) &&
+                      msg.kind !== 'files' &&
+                      !messagesById.has(msg.id) && (
+                        <ConversationFileReceipts
+                          attachments={[]}
+                          {...tails.get(msg.id)}
+                          settled
+                        />
+                      )}
+                  </Fragment>
+                ))}
               </div>
             ) : null}
 
-            {stalePlan && <PlanStreamCard planId={'stale-' + turnKey} items={stalePlan} language={language} phase="stale" />}
+            {stalePlan && (
+              <PlanStreamCard
+                planId={'stale-' + turnKey}
+                items={stalePlan}
+                language={language}
+                phase="stale"
+              />
+            )}
             {isRunning && !th.error ? (
               <ClaudeLiveTurnFooter
                 label={activityLabel}
@@ -899,7 +1103,12 @@ function ThreadConversation({
         {onSteerLiveThread ? (
           <ThreadComposer
             key={th.threadId}
-            theme={theme} connectors={gateway?.connectors} messageChars={focusedThreadEvents.reduce((n,event)=>n+event.summary.length,0)}
+            theme={theme}
+            connectors={gateway?.connectors}
+            messageChars={focusedThreadEvents.reduce(
+              (n, event) => n + event.summary.length,
+              0,
+            )}
             usage={focusedThreadEvents
               .map(event => contextUsage(event.data?.usage))
               .filter(Boolean)
@@ -1081,14 +1290,27 @@ function ThreadConversation({
     });
   };
 
-  const historyPosts = [rootPost,...replies].filter(post => !post.hiddenInThread);
-  const activeIds = new Set(unreadQueue.filter(q => q.status !== 'done').map(q => q.postId));
-  if (replyTurn && replyTurn.phase !== 'done' && replyTurn.phase !== 'failed') activeIds.add(replyTurn.postId);
-  const historyFiles = postTurnTails(historyPosts,postToolActivity,activeIds,transcriptView !== 'normal');
+  const historyPosts = [rootPost, ...replies].filter(
+    post => !post.hiddenInThread,
+  );
+  const activeIds = new Set(
+    unreadQueue.filter(q => q.status !== 'done').map(q => q.postId),
+  );
+  if (replyTurn && replyTurn.phase !== 'done' && replyTurn.phase !== 'failed')
+    activeIds.add(replyTurn.postId);
+  const historyFiles = postTurnTails(
+    historyPosts,
+    postToolActivity,
+    activeIds,
+    transcriptView !== 'normal',
+  );
   return (
     <div ref={pane} className="mp-subagent-pane" data-testid="v4-thread-tab">
       <div ref={viewport} className="mp-subagent-stream">
-        <ConversationTranscript scope={rootPost.id} data-testid="v4-thread-replay-list">
+        <ConversationTranscript
+          scope={rootPost.id}
+          data-testid="v4-thread-replay-list"
+        >
           {rootPost.authorKind === 'agent' &&
             swarmAtt?.swarmCandidateAvailable &&
             swarmAtt.swarmThreadId && (
@@ -1100,42 +1322,66 @@ function ThreadConversation({
               />
             )}
 
-          {historyPosts
-            .map(post => {
-              const tail =
-                [rootPost, ...replies]
-                  .filter(p => !p.hiddenInThread && p.content.trim())
-                  .at(-1)?.id ?? post.id;
-              const {items:tools, activity, summary} = postToolActivity(post);
-              const plan = planFromPost(post);
-              if (!post.content.trim() && !tools.length && !activity?.length && !summary && !post.attachments.some(fileReceipt)) {
-                return plan ? <PlanStreamCard key={post.id} planId={post.id} items={plan}
-                  language={language} phase={queuedPlanPhase(post, unreadQueue)} /> : null;
-              }
-              return renderMessage(
-                post,
-                tail,
-                <>
-                  <TurnActivityBlocks items={tools} activity={activity} summary={summary} language={language}/>
+          {historyPosts.map(post => {
+            const tail =
+              [rootPost, ...replies]
+                .filter(p => !p.hiddenInThread && p.content.trim())
+                .at(-1)?.id ?? post.id;
+            const {items: tools, activity, summary} = postToolActivity(post);
+            const plan = planFromPost(post);
+            if (
+              !post.content.trim() &&
+              !tools.length &&
+              !activity?.length &&
+              !summary &&
+              !post.attachments.some(fileReceipt)
+            ) {
+              return plan ? (
+                <PlanStreamCard
+                  key={post.id}
+                  planId={post.id}
+                  items={plan}
+                  language={language}
+                  phase={queuedPlanPhase(post, unreadQueue)}
+                />
+              ) : null;
+            }
+            return renderMessage(
+              post,
+              tail,
+              <>
+                <TurnActivityBlocks
+                  items={tools}
+                  activity={activity}
+                  summary={summary}
+                  language={language}
+                />
                 {plan && (
-                    <PlanStreamCard
-                      planId={post.id}
-                      items={plan}
-                      language={language}
-                      phase={queuedPlanPhase(post, unreadQueue)}
-                    />
-                  )}
-                  {post.content && (
-                    <MpMarkdown
-                      text={post.content}
-                    />
-                  )}
-                </>,
-                undefined, historyFiles.get(post.id),
-              );
-            })}
-          <PlanStreamCard planId={'chief-reply-' + (replyTurn?.postId ?? replies.filter(reply => reply.authorKind === 'human').at(-1)?.id ?? rootPost.id)}
-            items={replyTurn?.planItems} language={language} phase={chiefPlanPhase(replyTurn)} />
+                  <PlanStreamCard
+                    planId={post.id}
+                    items={plan}
+                    language={language}
+                    phase={queuedPlanPhase(post, unreadQueue)}
+                  />
+                )}
+                {post.content && <MpMarkdown text={post.content} />}
+              </>,
+              undefined,
+              historyFiles.get(post.id),
+            );
+          })}
+          <PlanStreamCard
+            planId={
+              'chief-reply-' +
+              (replyTurn?.postId ??
+                replies.filter(reply => reply.authorKind === 'human').at(-1)
+                  ?.id ??
+                rootPost.id)
+            }
+            items={replyTurn?.planItems}
+            language={language}
+            phase={chiefPlanPhase(replyTurn)}
+          />
           <div ref={end} className="chat-end-sentinel" />
         </ConversationTranscript>
       </div>
@@ -1149,7 +1395,12 @@ function ThreadConversation({
 
       {/* Unified Bottom Composer (1:1 identical to Main Chat Composer) */}
       <ThreadComposer
-        theme={theme} connectors={gateway?.connectors} messageChars={historyPosts.reduce((n,post)=>n+post.content.length,0)}
+        theme={theme}
+        connectors={gateway?.connectors}
+        messageChars={historyPosts.reduce(
+          (n, post) => n + post.content.length,
+          0,
+        )}
         value={text}
         setValue={setText}
         submit={sendReply}

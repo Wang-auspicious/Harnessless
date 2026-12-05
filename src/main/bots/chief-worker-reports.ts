@@ -60,3 +60,86 @@ export function readChiefWorkerReport(
     );
   return page;
 }
+
+export interface ChiefWorkerEscalation {
+  readonly messageId: string;
+  readonly dispatchId: string | null;
+  readonly threadId: string | null;
+  readonly botId: string | null;
+  readonly subject: string;
+  readonly error: string;
+  readonly createdAt: string;
+}
+
+export function loadChiefWorkerEscalations(
+  db: DatabaseSync,
+  runId: string,
+): {
+  readonly escalations: readonly ChiefWorkerEscalation[];
+  readonly inFlightWorkers: number;
+} {
+  const rows = db
+    .prepare(
+      `SELECT id, thread_id, subject, body, payload_json, created_at
+       FROM orch_messages
+       WHERE run_id=? AND type='escalation' AND priority='high' AND delivered_at IS NULL
+       ORDER BY created_at ASC, id ASC
+       LIMIT 12`,
+    )
+    .all(runId) as Record<string, unknown>[];
+
+  const escalations: ChiefWorkerEscalation[] = rows.map(row => {
+    let payload: Record<string, unknown> = {};
+    if (typeof row.payload_json === 'string' && row.payload_json.trim()) {
+      try {
+        const parsed = JSON.parse(row.payload_json);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          payload = parsed as Record<string, unknown>;
+        }
+      } catch {
+        // Ignore malformed JSON payload.
+      }
+    }
+    return {
+      messageId: String(row.id),
+      dispatchId:
+        typeof payload.dispatchId === 'string' ? payload.dispatchId : null,
+      threadId:
+        typeof row.thread_id === 'string' && row.thread_id
+          ? row.thread_id
+          : typeof payload.threadId === 'string'
+            ? payload.threadId
+            : null,
+      botId: typeof payload.botId === 'string' ? payload.botId : null,
+      subject: String(row.subject ?? ''),
+      error: String(row.body ?? '').slice(0, 800),
+      createdAt: String(row.created_at ?? ''),
+    };
+  });
+
+  const inFlightRow = db
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM orch_dispatches
+       WHERE run_id=? AND status IN ('pending','dispatched')`,
+    )
+    .get(runId) as {cnt?: number} | undefined;
+
+  return {
+    escalations,
+    inFlightWorkers: Number(inFlightRow?.cnt ?? 0),
+  };
+}
+
+export function markEscalationsDelivered(
+  db: DatabaseSync,
+  messageIds: readonly string[],
+  at = new Date().toISOString(),
+): void {
+  if (messageIds.length === 0) return;
+  const stmt = db.prepare(
+    'UPDATE orch_messages SET read=1, delivered_at=COALESCE(delivered_at, ?) WHERE id=?',
+  );
+  for (const id of messageIds) {
+    stmt.run(at, id);
+  }
+}

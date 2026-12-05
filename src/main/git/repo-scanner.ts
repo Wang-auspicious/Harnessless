@@ -15,7 +15,10 @@ import {
 import type {RepositoryEntry} from '../../shared/types.ts';
 import type {CodebaseProbeReport} from '../../shared/v3-types.ts';
 import type {ProjectVerificationConfig} from '../../shared/v4-types.ts';
-import type {IGitWorktreeManager, ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
+import type {
+  IGitWorktreeManager,
+  ISandboxProcessRunner,
+} from '../verification/sandbox/contracts.ts';
 
 const SKIP_DIRS = new Set([
   '.git',

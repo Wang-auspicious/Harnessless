@@ -67,17 +67,46 @@ const ZH_WORDS: Record<Category, WordEntry> = {
 
 // Tool identifiers are protocol fields. Match complete words so "thread" cannot become "read".
 const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
-  workspace_list_projects: 'projects', workspace_probe_repo: 'probe',
-  thread_spawn: 'task', thread_steer: 'steer', note_or_adr_write: 'note',
-  bash:'bash', bashtool:'bash', sh:'bash', shell:'bash', powershell:'bash', pwsh:'bash', cmd:'bash',
-  exec_command:'bash', command_execution:'bash', read:'read', read_file:'read', view:'view',
-  edit:'edit', multiedit:'edit', apply_patch:'edit', write:'write', notebookedit:'edit',
-  grep:'grep', glob:'glob', ls:'glob', webfetch:'fetch', websearch:'web', fetch:'fetch',
-  agent:'task', task:'task', todowrite:'todo', update_plan:'todo',
+  workspace_list_projects: 'projects',
+  workspace_probe_repo: 'probe',
+  thread_spawn: 'task',
+  thread_steer: 'steer',
+  note_or_adr_write: 'note',
+  bash: 'bash',
+  bashtool: 'bash',
+  sh: 'bash',
+  shell: 'bash',
+  powershell: 'bash',
+  pwsh: 'bash',
+  cmd: 'bash',
+  exec_command: 'bash',
+  command_execution: 'bash',
+  read: 'read',
+  read_file: 'read',
+  view: 'view',
+  edit: 'edit',
+  multiedit: 'edit',
+  apply_patch: 'edit',
+  write: 'write',
+  notebookedit: 'edit',
+  grep: 'grep',
+  glob: 'glob',
+  ls: 'glob',
+  webfetch: 'fetch',
+  websearch: 'web',
+  fetch: 'fetch',
+  agent: 'task',
+  task: 'task',
+  todowrite: 'todo',
+  update_plan: 'todo',
 };
 
 export function toolIdentifier(name: string): string {
-  const first = name.trim().split(/[\s·(]/u)[0]?.toLowerCase() ?? '';
+  const first =
+    name
+      .trim()
+      .split(/[\s·(]/u)[0]
+      ?.toLowerCase() ?? '';
   return first.split(/__|\./).at(-1) ?? first;
 }
 
@@ -85,9 +114,24 @@ export function inferToolCategory(name: string): Category {
   const id = toolIdentifier(name);
   if (Object.hasOwn(TOOL_CATEGORIES, id)) return TOOL_CATEGORIES[id]!;
   const words = id.split(/[_-]+/);
-  if (words.includes('thread') || words.includes('agent') || words.includes('spawn')) return 'task';
-  if (words.includes('read') || words.includes('view') || words.includes('open')) return 'read';
-  if (words.includes('edit') || words.includes('patch') || words.includes('diff')) return 'edit';
+  if (
+    words.includes('thread') ||
+    words.includes('agent') ||
+    words.includes('spawn')
+  )
+    return 'task';
+  if (
+    words.includes('read') ||
+    words.includes('view') ||
+    words.includes('open')
+  )
+    return 'read';
+  if (
+    words.includes('edit') ||
+    words.includes('patch') ||
+    words.includes('diff')
+  )
+    return 'edit';
   if (words.includes('write') || words.includes('create')) return 'write';
   if (words.includes('search') || words.includes('grep')) return 'grep';
   if (words.includes('list') || words.includes('find')) return 'glob';
@@ -154,23 +198,33 @@ export function summarizeToolCallsText(
   // Code's HO/BO formatter retains four categories. Five or more are
   // the first three plus the number of *calls* in the remaining categories.
   const shortened = parts.length >= 5;
-  const visible = shortened ? parts.slice(0,3) : parts;
-  const phrases = visible.map((p,i) => {
+  const visible = shortened ? parts.slice(0, 3) : parts;
+  const phrases = visible.map((p, i) => {
     const meta = parts.length === 1 ? p.meta : p.plainMeta;
     const verb = locale === 'en' && i > 0 ? p.verb.toLowerCase() : p.verb;
-    return locale === 'en' ? `${verb} ${meta ?? ''}`.trim() : `${verb}${meta ?? ''}`;
+    return locale === 'en'
+      ? `${verb} ${meta ?? ''}`.trim()
+      : `${verb}${meta ?? ''}`;
   });
   if (shortened) {
-    const remaining = parts.slice(3).reduce((count,p)=>count+p.count,0);
-    phrases.push(locale === 'en' ? `and ${remaining} more ${remaining===1?'action':'actions'}` : `另有 ${remaining} 项操作`);
+    const remaining = parts.slice(3).reduce((count, p) => count + p.count, 0);
+    phrases.push(
+      locale === 'en'
+        ? `and ${remaining} more ${remaining === 1 ? 'action' : 'actions'}`
+        : `另有 ${remaining} 项操作`,
+    );
   }
   if (parts.length > 1) {
-    const failed=parts.reduce((n,p)=>n+(p.failed??0),0);
-    const blocked=parts.reduce((n,p)=>n+(p.blocked??0),0);
-    if(failed) phrases.push(locale === 'en' ? `${failed} failed` : `${failed} 项失败`);
-    if(blocked) phrases.push(locale === 'en' ? `${blocked} blocked` : `${blocked} 项待批`);
+    const failed = parts.reduce((n, p) => n + (p.failed ?? 0), 0);
+    const blocked = parts.reduce((n, p) => n + (p.blocked ?? 0), 0);
+    if (failed)
+      phrases.push(locale === 'en' ? `${failed} failed` : `${failed} 项失败`);
+    if (blocked)
+      phrases.push(
+        locale === 'en' ? `${blocked} blocked` : `${blocked} 项待批`,
+      );
   }
-  const text=phrases.join(locale === 'en' ? ', ' : '、');
+  const text = phrases.join(locale === 'en' ? ', ' : '、');
   return {text, hasError, parts};
 }
 

@@ -1,7 +1,10 @@
 import {useState, type ReactElement} from 'react';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import type {InboxItemRecord} from '../../../../shared/workspace-suite-types.ts';
-import type {MasterSession, UnifiedThreadProjection} from '../../api/v4-types.ts';
+import type {
+  MasterSession,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
@@ -42,8 +45,10 @@ export interface BotInlineTriageCardProps {
 }
 
 function toneForInbox(item: InboxItemRecord): 'danger' | 'warn' | 'info' {
-  if (item.severity === 'critical' || item.category === 'ci_tests') return 'danger';
-  if (item.severity === 'high' || item.category === 'escalations') return 'warn';
+  if (item.severity === 'critical' || item.category === 'ci_tests')
+    return 'danger';
+  if (item.severity === 'high' || item.category === 'escalations')
+    return 'warn';
   return 'info';
 }
 
@@ -69,7 +74,9 @@ export function BotInlineTriageCard({
   onOpenLiveThread,
   onOpenInbox,
 }: BotInlineTriageCardProps): ReactElement | null {
-  const [expandedIds, setExpandedIds] = useState<Readonly<Record<string, boolean>>>({});
+  const [expandedIds, setExpandedIds] = useState<
+    Readonly<Record<string, boolean>>
+  >({});
   const [pendingId, setPendingId] = useState<string | null>(null);
 
   const totalOpen = superagentItems.length + inboxItems.length;
@@ -131,7 +138,8 @@ export function BotInlineTriageCard({
             {superagentItems.map(item => {
               const isBusy = busy || pendingId === item.id;
               const tone =
-                item.impact === 'one_way_door' || item.stage === 'person_blocked'
+                item.impact === 'one_way_door' ||
+                item.stage === 'person_blocked'
                   ? 'warn'
                   : 'info';
               return (
@@ -229,7 +237,9 @@ export function BotInlineTriageCard({
                       </div>
                       <p className="bot-triage-summary">{summary}</p>
                       {(hasMore || linkedThread) && (
-                        <div style={{display: 'flex', gap: 10, paddingLeft: 21}}>
+                        <div
+                          style={{display: 'flex', gap: 10, paddingLeft: 21}}
+                        >
                           {hasMore && (
                             <button
                               type="button"
@@ -296,7 +306,9 @@ export function BotInlineTriageCard({
                   </div>
                   {expanded && (
                     <div className="bot-triage-detail">
-                      <MpMarkdown text={formatInboxBodyForMarkdown(item.body)} />
+                      <MpMarkdown
+                        text={formatInboxBodyForMarkdown(item.body)}
+                      />
                     </div>
                   )}
                 </li>

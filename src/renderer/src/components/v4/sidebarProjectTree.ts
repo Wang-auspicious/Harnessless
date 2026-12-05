@@ -406,13 +406,14 @@ export function buildSidebarProjectTree(
     rawPath: string,
     fallbackName: string,
     isCrossRepoBucket = false,
+    projectName?: string,
   ) => {
     const info = cleanPathName(rawPath, fallbackName);
     let bucket = projectBuckets.get(info.key);
     if (!bucket) {
       bucket = {
         key: info.key,
-        folderName: info.folderName,
+        folderName: projectName || info.folderName,
         folderPath: info.folderPath,
         repoIds: new Set<string>(),
         isCrossRepoBucket,
@@ -428,6 +429,7 @@ export function buildSidebarProjectTree(
       s.workspacePath ?? '',
       t(input.language, '默认项目', 'Workspace'),
       false,
+      s.projectName,
     );
     bucket.sessions.push(s);
     if (s.repoId) {
@@ -780,7 +782,12 @@ export function buildSidebarProjectTree(
 
     const botPresenceMap = new Map<
       string,
-      {brand: SidebarWorkerBrand; botId?: string; label: string; isWorking: boolean}
+      {
+        brand: SidebarWorkerBrand;
+        botId?: string;
+        label: string;
+        isWorking: boolean;
+      }
     >();
     const collectWorkerBots = (workers: readonly SidebarWorkerNode[]): void => {
       for (const w of workers) {

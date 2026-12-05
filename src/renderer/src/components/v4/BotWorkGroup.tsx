@@ -146,14 +146,13 @@ export function BotWorkGroup({
         <details>
           <summary>
             <span className="cds-bot-work-summary-title">
-              <span className="cds-bot-work-status-dot" aria-hidden="true" />
-              {t(language, '后台执行', 'Background runs')}
-            </span>
-            <span className="cds-bot-work-summary-progress">
-              <strong>
-                {completed}/{dedupedWorkers.length}
-              </strong>{' '}
-              {t(language, '已完成', 'done')}
+              {completed === dedupedWorkers.length
+                ? language === 'en'
+                  ? `Ran ${dedupedWorkers.length} sub-thread${dedupedWorkers.length === 1 ? '' : 's'}`
+                  : `已完成 ${dedupedWorkers.length} 个子线程`
+                : language === 'en'
+                  ? `Running ${dedupedWorkers.length} sub-threads (${completed}/${dedupedWorkers.length} done)`
+                  : `子线程执行 ${completed}/${dedupedWorkers.length}`}
             </span>
             <span className="cds-bot-work-summary-trail">
               {dedupedWorkers.slice(0, 3).map(({entry}, index) => (
@@ -165,7 +164,7 @@ export function BotWorkGroup({
             </span>
             {failed > 0 && (
               <span className="is-failed">
-                {failed} {t(language, '项未完成', 'failed')}
+                {failed} {t(language, '项失败', 'failed')}
               </span>
             )}
             {waiting > 0 && (
@@ -174,96 +173,110 @@ export function BotWorkGroup({
               </span>
             )}
           </summary>
-          {dedupedWorkers.map(({entry: {thread, post, attachment}, attempts}) => (
-            <div
-              className="cds-bot-worker"
-              data-status={thread.status}
-              key={thread.threadId}
-            >
-              <div className="cds-bot-worker-heading">
-                <span className="cds-bot-worker-name">
-                  <span className="cds-bot-worker-dot" aria-hidden="true" />
-                  <strong>{thread.title}</strong>
-                  {attempts > 1 && (
-                    <small style={{color: 'var(--ac-text-tertiary)', fontSize: 11}}>
-                      {t(language, `第 ${attempts} 次尝试`, `attempt ${attempts}`)}
-                    </small>
-                  )}
-                </span>
-                <div style={{display: 'inline-flex', alignItems: 'center', gap: 8}}>
-                  <button
-                    type="button"
-                    className="cds-thread-link-btn"
-                    onClick={() => onOpen(post.id)}
-                  >
-                    {t(language, '查看线程记录', 'Open transcript')}
-                  </button>
-                  <span className="cds-bot-worker-status">
-                    {t(
-                      language,
-                      statusText[thread.status][0],
-                      statusText[thread.status][1],
+          {dedupedWorkers.map(
+            ({entry: {thread, post, attachment}, attempts}) => (
+              <div
+                className="cds-bot-worker"
+                data-status={thread.status}
+                key={thread.threadId}
+              >
+                <div className="cds-bot-worker-heading">
+                  <span className="cds-bot-worker-name">
+                    <span className="cds-bot-worker-dot" aria-hidden="true" />
+                    <strong>{thread.title}</strong>
+                    {attempts > 1 && (
+                      <small
+                        style={{color: 'var(--ac-text-tertiary)', fontSize: 11}}
+                      >
+                        {t(
+                          language,
+                          `第 ${attempts} 次尝试`,
+                          `attempt ${attempts}`,
+                        )}
+                      </small>
                     )}
                   </span>
-                </div>
-              </div>
-              <div className="cds-bot-worker-card">
-                <SwarmThreadCard
-                  attachment={attachment}
-                  liveThread={thread}
-                  replyCount={post.replyCount ?? 0}
-                  language={language}
-                  busy={busy}
-                  onOpenThread={() => onOpen(post.id)}
-                  onLaunchNativeTerminal={onLaunchNativeTerminal}
-                  onResumeThread={onResumeThread}
-                />
-              </div>
-              {thread.scopedCandidateAvailable && (
-                <BotCandidateReview
-                  sessionId={thread.sessionId}
-                  threadId={thread.threadId}
-                  language={language}
-                />
-              )}
-              {thread.status === 'failed' && !!thread.resumePaths?.length && (
-                <div className="cds-bot-worker-actions">
-                  <button
-                    type="button"
-                    className="sd-btn"
-                    data-testid="continue-failed-bot-edit"
-                    disabled={busy}
-                    onClick={() =>
-                      onContinueFailedEdit(
-                        thread.threadId,
-                        thread.resumePaths ?? [],
-                      )
-                    }
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
                   >
-                    {t(language, '续修失败提案', 'Continue failed proposal')}
-                  </button>
-                  <button
-                    type="button"
-                    className="sd-btn"
-                    data-testid="revalidate-failed-bot-edit"
-                    disabled={busy}
-                    title={t(
-                      language,
-                      '在编辑框填写重验指令。发送后只运行原验收命令。',
-                      'Fill the composer with a request to re-run the original verification command.',
-                    )}
-                    onClick={() => onRevalidateFailedEdit(thread.threadId)}
-                  >
-                    {t(
-                      language,
-                      '按原命令重新验证',
-                      'Re-run original verification',
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      className="cds-thread-link-btn"
+                      onClick={() => onOpen(post.id)}
+                    >
+                      {t(language, '查看线程记录', 'Open transcript')}
+                    </button>
+                    <span className="cds-bot-worker-status">
+                      {t(
+                        language,
+                        statusText[thread.status][0],
+                        statusText[thread.status][1],
+                      )}
+                    </span>
+                  </div>
                 </div>
-              )}
-            </div>
-          ))}
+                <div className="cds-bot-worker-card">
+                  <SwarmThreadCard
+                    attachment={attachment}
+                    liveThread={thread}
+                    replyCount={post.replyCount ?? 0}
+                    language={language}
+                    busy={busy}
+                    onOpenThread={() => onOpen(post.id)}
+                    onLaunchNativeTerminal={onLaunchNativeTerminal}
+                    onResumeThread={onResumeThread}
+                  />
+                </div>
+                {thread.scopedCandidateAvailable && (
+                  <BotCandidateReview
+                    sessionId={thread.sessionId}
+                    threadId={thread.threadId}
+                    language={language}
+                  />
+                )}
+                {thread.status === 'failed' && !!thread.resumePaths?.length && (
+                  <div className="cds-bot-worker-actions">
+                    <button
+                      type="button"
+                      className="sd-btn"
+                      data-testid="continue-failed-bot-edit"
+                      disabled={busy}
+                      onClick={() =>
+                        onContinueFailedEdit(
+                          thread.threadId,
+                          thread.resumePaths ?? [],
+                        )
+                      }
+                    >
+                      {t(language, '续修失败提案', 'Continue failed proposal')}
+                    </button>
+                    <button
+                      type="button"
+                      className="sd-btn"
+                      data-testid="revalidate-failed-bot-edit"
+                      disabled={busy}
+                      title={t(
+                        language,
+                        '在编辑框填写重验指令。发送后只运行原验收命令。',
+                        'Fill the composer with a request to re-run the original verification command.',
+                      )}
+                      onClick={() => onRevalidateFailedEdit(thread.threadId)}
+                    >
+                      {t(
+                        language,
+                        '按原命令重新验证',
+                        'Re-run original verification',
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ),
+          )}
         </details>
       )}
       {work.summary && (

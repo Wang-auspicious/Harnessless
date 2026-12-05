@@ -1,13 +1,17 @@
 import {randomUUID} from 'node:crypto';
+import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {
   MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
   MAX_GROUP_HANDOFFS_PER_ROOT,
   botGroupContext,
+  botGroupTurnBody,
   type BotGroup,
+  type BotGroupMember,
   type BotGroupMessage,
   type BotGroupReplyMode,
+  type BotGroupToolTrace,
   type BotGroupTurn,
 } from '../../shared/bot-group.ts';
 import {
@@ -32,18 +36,32 @@ import type {BotWorkspaceStore} from './bot-workspace.ts';
 
 export interface GroupMemberInvokeInput {
   readonly group: BotGroup;
+  readonly member: BotGroupMember;
   readonly bot: BotManifest;
   readonly sessionId: string;
+  readonly sessionFile: string;
   readonly operationId: string;
+  readonly messageId: string;
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly signal: AbortSignal;
+  readonly onActivity?: (activity: string) => void;
+  readonly onStream?: (patch: {
+    readonly liveText?: string;
+    readonly liveCommand?: string;
+    readonly toolCount?: number;
+  }) => void;
 }
 
 export interface GroupMemberInvokeResult {
   readonly text: string;
   readonly modelLabel: string;
   readonly error?: string;
+  readonly thinking?: string;
+  readonly toolTraces?: readonly BotGroupToolTrace[];
+  readonly durationMs?: number;
+  readonly transcriptPath?: string;
+  readonly providerSessionId?: string;
 }
 
 export interface BotGroupRuntimeOptions {
@@ -67,9 +85,12 @@ export class BotGroupRuntime {
     string,
     {
       readonly groupId: string;
+      readonly groupName: string;
       readonly botId: string;
       readonly sessionId: string;
       readonly controller: AbortController;
+      activity: string;
+      readonly startedAt: number;
     }
   >();
   private readonly inflightTasks = new Set<Promise<void>>();
@@ -102,6 +123,28 @@ export class BotGroupRuntime {
 
   private emit(type: string, payload: Record<string, unknown>): void {
     this.publish?.({type, ...payload});
+  }
+
+  getActiveBotActivity(botId: string): string | null {
+    let newest: {readonly activity: string; readonly startedAt: number} | null =
+      null;
+    for (const active of this.activeTurns.values()) {
+      if (active.botId !== botId) continue;
+      if (!newest || active.startedAt >= newest.startedAt) {
+        newest = {activity: active.activity, startedAt: active.startedAt};
+      }
+    }
+    return newest?.activity ?? null;
+  }
+
+  private memberSessionFile(botId: string, sessionId: string): string {
+    const safeSession = sessionId.replace(/[^a-zA-Z0-9._-]+/g, '-');
+    return join(
+      this.botWorkspaces.botDirectory(botId),
+      'sessions',
+      'groups',
+      `${safeSession}.jsonl`,
+    );
   }
 
   listGroups(): BotGroup[] {
@@ -285,19 +328,6 @@ export class BotGroupRuntime {
       });
       const turns: BotGroupTurn[] = [];
       const pendingContexts = new Map<string, string>();
-      const syntheticOwnerMsg: BotGroupMessage = {
-        id: input.clientMessageId || 'pending',
-        groupId: input.groupId,
-        threadId,
-        sequence: Number.MAX_SAFE_INTEGER,
-        author: {kind: 'owner', name: input.authorName?.trim() || 'You'},
-        text,
-        createdAt: new Date().toISOString(),
-        rootRequestId: input.clientMessageId || 'pending',
-        rootSequence: Number.MAX_SAFE_INTEGER,
-        handoffDepth: 0,
-        turns: [],
-      };
 
       for (const botId of targetIds) {
         const bot = botsById.get(botId);
@@ -305,14 +335,14 @@ export class BotGroupRuntime {
         if (!bot || !member) continue;
         const turn = this.buildTurnRecord(bot, member.sessionId);
         turns.push(turn);
-        const ctx = [
-          botGroupContext([...history, syntheticOwnerMsg], member.sessionId),
-          input.protocolPrompt?.trim()
-            ? `[Out-of-band room protocol — follow strictly, do not echo verbatim]:\n${input.protocolPrompt.trim()}`
-            : '',
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        const quotedHistory = botGroupContext(history, member.sessionId);
+        const ctx = botGroupTurnBody({
+          roomName: group.name,
+          botName: bot.name,
+          quotedHistory,
+          instructionText: text,
+          protocolPrompt: input.protocolPrompt,
+        });
         pendingContexts.set(turn.operationId, ctx);
       }
 
@@ -471,11 +501,28 @@ export class BotGroupRuntime {
       }
 
       activeSessionId = member.sessionId;
-      this.activeTurns.set(delivery.operationId, {
+      const startedMs = Date.now();
+      const sessionFile =
+        member.sessionFile || this.memberSessionFile(bot.id, member.sessionId);
+      const activeEntry = {
         groupId: delivery.groupId,
+        groupName: group.name,
         botId: delivery.botId,
         sessionId: activeSessionId,
         controller,
+        activity: `在 ${group.name} 思考中…`,
+        startedAt: startedMs,
+      };
+      this.activeTurns.set(delivery.operationId, activeEntry);
+      this.emit('v4.bot_group.turn_stream', {
+        groupId: delivery.groupId,
+        messageId: delivery.messageId,
+        operationId: delivery.operationId,
+        botId: bot.id,
+        botName: bot.name,
+        status: 'running',
+        activity: activeEntry.activity,
+        startedAt: startedMs,
       });
 
       const peerNames = group.members
@@ -484,14 +531,14 @@ export class BotGroupRuntime {
         .filter((name): name is string => Boolean(name));
       const soul = this.botWorkspaces.readDocument(bot.id, 'SOUL.md');
       const systemPrompt = [
-        `You are "${bot.name}" participating in a read-only multi-bot room "${group.name}".`,
+        `You are "${bot.name}" participating in the shared multi-bot room "${group.name}".`,
         peerNames.length > 0
-          ? `Other room members you can hand off to via @Name: ${peerNames.join(', ')}.`
+          ? `Other room members: ${peerNames.join(', ')}.`
           : '',
-        'Read-only rule: never claim to have edited files or run destructive commands in this room; code changes must be delegated to isolated worktree workers.',
-        'Conciseness rule: lead with your core conclusion in 1 sentence, followed by at most 4 crisp bullet points (keep ordinary room replies under ~180 words). Do not repeat prior room history or restate points another member already covered.',
-        'Handoff restraint: only @Name a peer when you have a concrete open question or blocker for them; once your point is complete or consensus is reached, end cleanly without @mentioning anyone.',
-        'Tool-free room rule: all relevant context is provided inline in the prompt; respond directly in clean Markdown without attempting file or shell tool calls.',
+        'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
+        'Inspection & read-only discipline: you may use read-only file/shell inspection (`read`, `bash` read commands) to verify real source files, tests, or git state before making claims. Never edit project source files directly inside a group room; code edits must be delegated to isolated worktree workers.',
+        'Conciseness rule: lead with your core conclusion in 1 sentence, followed by crisp evidence-backed bullets (prefer under ~180 words unless a spec requires exact items). Do not repeat points already settled.',
+        'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
         `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
         soul ? `\n---\n${soul.slice(0, 3000)}` : '',
       ]
@@ -500,16 +547,61 @@ export class BotGroupRuntime {
 
       const invokeInput: GroupMemberInvokeInput = {
         group,
+        member,
         bot,
         sessionId: member.sessionId,
+        sessionFile,
         operationId: delivery.operationId,
+        messageId: delivery.messageId,
         systemPrompt,
         userPrompt: delivery.contextText,
         signal: controller.signal,
+        onActivity: activity => {
+          const clean = activity.replace(/\s+/g, ' ').trim().slice(0, 120);
+          if (!clean) return;
+          activeEntry.activity = clean;
+          this.emit('v4.bot_group.turn_stream', {
+            groupId: delivery.groupId,
+            messageId: delivery.messageId,
+            operationId: delivery.operationId,
+            botId: bot.id,
+            botName: bot.name,
+            status: 'running',
+            activity: clean,
+            startedAt: startedMs,
+          });
+        },
+        onStream: patch => {
+          this.emit('v4.bot_group.turn_stream', {
+            groupId: delivery.groupId,
+            messageId: delivery.messageId,
+            operationId: delivery.operationId,
+            botId: bot.id,
+            botName: bot.name,
+            status: 'running',
+            activity: activeEntry.activity,
+            startedAt: startedMs,
+            ...patch,
+          });
+        },
       };
       const outcome = this.customInvoke
         ? await this.customInvoke(invokeInput)
         : await this.defaultInvokeMember(invokeInput);
+      const durationMs =
+        outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
+
+      if (outcome.providerSessionId || outcome.transcriptPath) {
+        this.store.updateMemberSession(
+          delivery.groupId,
+          bot.id,
+          activeSessionId,
+          {
+            providerSessionId: outcome.providerSessionId,
+            sessionFile: outcome.transcriptPath || sessionFile,
+          },
+        );
+      }
 
       if (
         controller.signal.aborted ||
@@ -562,6 +654,11 @@ export class BotGroupRuntime {
             reply: null,
             quiet: true,
             handedOff: [],
+            thinking: outcome.thinking,
+            toolTraces: outcome.toolTraces,
+            durationMs,
+            transcriptPath: outcome.transcriptPath,
+            providerSessionId: outcome.providerSessionId,
             modelLabel: outcome.modelLabel,
             completedAt,
           },
@@ -583,6 +680,11 @@ export class BotGroupRuntime {
           status: 'completed',
           reply: cleanedReply,
           quiet: false,
+          thinking: outcome.thinking,
+          toolTraces: outcome.toolTraces,
+          durationMs,
+          transcriptPath: outcome.transcriptPath,
+          providerSessionId: outcome.providerSessionId,
           modelLabel: outcome.modelLabel,
           completedAt,
         },
@@ -627,22 +729,66 @@ export class BotGroupRuntime {
   ): Promise<GroupMemberInvokeResult> {
     const offlineDeterministic =
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
+    const allowTools = !offlineDeterministic;
+    const startedMs = Date.now();
     const res = await this.gateway.invokeAgentModel({
       agentId: input.bot.id,
       allowCli: !offlineDeterministic,
-      toolFree: true,
-      enableTools: false,
+      toolFree: !allowTools,
+      enableTools: allowTools,
+      toolsOverride: allowTools ? 'read,bash' : undefined,
       cliOverride: input.bot.primaryCli,
       modelOverride: input.bot.model || undefined,
-      cwd: input.group.projectPath || undefined,
-      cliTimeoutMs: 120_000,
+      cwd:
+        input.group.projectPath ||
+        this.botWorkspaces.botDirectory(input.bot.id),
+      sessionFile: input.sessionFile,
+      persistSession: true,
+      resumeSessionId: input.member.providerSessionId,
+      signal: input.signal,
+      cliTimeoutMs: 180_000,
       systemPrompt: input.systemPrompt,
       userPrompt: input.userPrompt,
+      onShellCalls: calls => {
+        const latest = calls.at(-1);
+        if (!latest) return;
+        const cmd =
+          latest.shell.command?.trim() ||
+          latest.shell.description?.trim() ||
+          latest.toolName;
+        input.onActivity?.(`${latest.toolName}: ${cmd}`);
+        input.onStream?.({
+          liveCommand: cmd,
+          toolCount: calls.length,
+        });
+      },
+      onResponseText: text => {
+        input.onStream?.({liveText: text});
+      },
     });
+    const toolTraces: BotGroupToolTrace[] | undefined = res.toolTraces?.length
+      ? res.toolTraces.map(trace => ({
+          toolName: trace.toolName,
+          summary:
+            trace.summary?.trim() ||
+            trace.shell?.description?.trim() ||
+            trace.shell?.command?.trim() ||
+            trace.fileRead?.path ||
+            trace.toolName,
+          command: trace.shell?.command?.trim() || undefined,
+          exitCode: trace.shell?.exitCode ?? undefined,
+          ok: trace.ok,
+        }))
+      : undefined;
     return {
       text: res.text ?? '',
       modelLabel: res.modelLabel,
       error: res.error ?? undefined,
+      thinking: res.thinking?.trim() || undefined,
+      toolTraces,
+      durationMs: Math.max(0, Date.now() - startedMs),
+      transcriptPath: res.transcriptPath || input.sessionFile,
+      providerSessionId: res.providerSessionId,
     };
   }
 
@@ -760,12 +906,14 @@ export class BotGroupRuntime {
           targetBot,
           targetMember.sessionId,
         );
-        const contextText = [
-          botGroupContext(history, targetMember.sessionId),
-          `[${turn.botName} mentioned you directly in this room]:\n${replyText}`,
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        const quotedHistory = botGroupContext(history, targetMember.sessionId);
+        const contextText = botGroupTurnBody({
+          roomName: group.name,
+          botName: targetBot.name,
+          quotedHistory,
+          instructionText: replyText,
+          requesterName: turn.botName,
+        });
         const pendingContexts = new Map<string, string>([
           [nextTurn.operationId, contextText],
         ]);

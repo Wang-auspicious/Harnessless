@@ -104,7 +104,8 @@ test('demo records stay in their session across reads, writes, restart and pruni
     assert.deepEqual((await inbox()).items, [user]);
   } finally {
     await runtime.stop();
-    if (orig === undefined) delete process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
+    if (orig === undefined)
+      delete process.env.HARNESSLESS_OFFLINE_DETERMINISTIC;
     else process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = orig;
     rmSync(dataDir, {recursive: true, force: true});
   }

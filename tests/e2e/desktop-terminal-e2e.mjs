@@ -35,7 +35,9 @@ if (process.versions.electron && entry) {
     'win32',
     'This desktop check requires Windows ConPTY',
   );
-  const fixture = await mkdtemp(join(tmpdir(), 'harnessless-desktop-terminal-'));
+  const fixture = await mkdtemp(
+    join(tmpdir(), 'harnessless-desktop-terminal-'),
+  );
   const workspace = join(fixture, 'workspace');
   await mkdir(workspace);
   const env = {
@@ -167,7 +169,8 @@ async function checkDesktop(window) {
     );
     return waitFor(
       'PowerShell process ID',
-      async () => Number(/HARNESSLESS-PID-(\d+)/.exec(await text())?.[1]) || null,
+      async () =>
+        Number(/HARNESSLESS-PID-(\d+)/.exec(await text())?.[1]) || null,
     );
   }
 

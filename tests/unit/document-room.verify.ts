@@ -9,7 +9,10 @@ import {test} from 'node:test';
 import {WebSocket} from 'ws';
 import * as Y from 'yjs';
 import {YjsCollabHub} from '../../src/main/daemon/yjs-collab-hub.ts';
-import {locateSection, markdownNodes} from '../../src/main/daemon/doc-agent-edit.ts';
+import {
+  locateSection,
+  markdownNodes,
+} from '../../src/main/daemon/doc-agent-edit.ts';
 
 test('协作文档的 Markdown 导入保留链接、勾选状态和正文顺序', () => {
   const doc = new Y.Doc(),

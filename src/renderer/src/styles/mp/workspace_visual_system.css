@@ -5625,6 +5625,16 @@ body.studio .cds-wf-row-shell > .cds-wf-row {
 body.studio .cds-wf-item.has-fork-children > .cds-wf-row-shell > .cds-wf-row {
   padding-inline-end: 28px;
 }
+body.studio .cds-session-manage {
+  opacity: 0;
+}
+body.studio .cds-wf-row-shell:hover .cds-session-manage,
+body.studio .cds-wf-row-shell:focus-within .cds-session-manage {
+  opacity: 1;
+}
+body.studio .has-fork-children > .cds-wf-row-shell > .cds-session-manage {
+  margin-inline-end: 28px;
+}
 body.studio .cds-wf-fork-toggle {
   position: absolute;
   right: 4px;

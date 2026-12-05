@@ -1,14 +1,32 @@
 import {SLASH_COMMANDS} from './composer-commands.ts';
-import {ComposerAddMenu, composerCommands, useComposerSkills} from './ComposerAddMenu.tsx';
+import {
+  ComposerAddMenu,
+  composerCommands,
+  useComposerSkills,
+} from './ComposerAddMenu.tsx';
 import {ComposerRunControls} from './ComposerRunControls.tsx';
-import {anchorAboveRect, popupPosToStyle, type AnchoredPopupPos} from './composer-popup.ts';
+import {
+  anchorAboveRect,
+  popupPosToStyle,
+  type AnchoredPopupPos,
+} from './composer-popup.ts';
 import {postToolActivity} from './post-tool-activity.ts';
-import {ConversationFiles,ConversationFileReceipts,fileReceipt} from './ConversationFileReceipts.tsx';
+import {
+  ConversationFiles,
+  ConversationFileReceipts,
+  fileReceipt,
+} from './ConversationFileReceipts.tsx';
 import {postTurnTails} from './turn-file-activity.ts';
 import {useTranscriptView} from './transcript-view.ts';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {buildComposerModels} from './composer-models.ts';
-import {ComposerInput, ComposerContext, ComposerSeat, useComposerRun, hasCliEffort} from './ConversationComposer.tsx';
+import {
+  ComposerInput,
+  ComposerContext,
+  ComposerSeat,
+  useComposerRun,
+  hasCliEffort,
+} from './ConversationComposer.tsx';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
 import type {ChatReasoningEffort} from '../../../../shared/v4-types.ts';
 import type {ChannelHistoryMarker} from '../../../../shared/v4-types.ts';
@@ -50,9 +68,7 @@ import type {
   WorkspaceGitInfo,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
-import type {
-  DiscoveredLocalCli,
-} from '../../../../main/providers/local-cli-discovery.ts';
+import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import type {PendingApprovalRecord} from '../../../../shared/command-types.ts';
 import type {
   SuperAgentOverviewPayload,
@@ -64,12 +80,15 @@ import type {
   TaskPhaseId,
 } from '../../../../shared/swarm-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
-import {AgentAvatarStack} from './AgentAvatarStack.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
 import {CdsIcon, FileTypeIcon, StarburstMark} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
-import {ConversationTurn, ConversationTail, ConversationTranscript} from './ConversationTurn.tsx';
+import {
+  ConversationTurn,
+  ConversationTail,
+  ConversationTranscript,
+} from './ConversationTurn.tsx';
 import {MessageActions} from './MessageActions.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
@@ -180,6 +199,7 @@ export interface MasterChatPaneProps {
   readonly errorText: string | null;
   readonly onDismissError: () => void;
   readonly onDemoRun: () => Promise<void>;
+  readonly onRenameSession: (session: MasterSession) => void;
   readonly onOpenFolderPrompt: () => Promise<void>;
   readonly onSelectWorkspaceFolder?: (folderPath: string) => Promise<void>;
   readonly onClearWorkspaceFolder?: () => void;
@@ -323,109 +343,31 @@ function isBotOrchestratorPost(post: CollabPostRecord): boolean {
   );
 }
 
-function inferProviderKeyFromText(
-  raw: string | null | undefined,
-): BotDelegationSpan['providerKey'] | null {
-  const s = (raw ?? '').toLowerCase();
-  if (!s) return null;
-  if (s.includes('codex') || s.includes('openai') || s.includes('gpt-'))
-    return 'codex';
-  if (s.includes('claude') || s.includes('anthropic')) return 'claude-code';
-  if (s.includes('gemini')) return 'gemini-cli';
-  if (s.includes('opencode')) return 'opencode';
-  if (s.includes('deepseek')) return 'deepseek';
-  if (s === 'pi' || s.includes('pi-')) return 'pi';
-  return null;
-}
-
-function providerLabelForKey(key: BotDelegationSpan['providerKey']): string {
-  switch (key) {
-    case 'codex':
-      return 'Codex';
-    case 'claude-code':
-      return 'Claude Code';
-    case 'gemini-cli':
-      return 'Gemini CLI';
-    case 'opencode':
-      return 'OpenCode';
-    case 'deepseek':
-      return 'DeepSeek';
-    case 'pi':
-      return 'Pi';
-    default:
-      return 'Native API';
-  }
-}
-
-function deriveDelegationSpansForPost(
-  post: CollabPostRecord,
-  sessionDelegationSpans: readonly BotDelegationSpan[],
-  swarmThreads: readonly SwarmThreadRecord[],
-  isLatestBotPost: boolean,
-): readonly BotDelegationSpan[] {
-  if (!isBotOrchestratorPost(post)) return [];
-  if (sessionDelegationSpans.length > 0 && isLatestBotPost) {
-    return sessionDelegationSpans;
-  }
-  const linkedThreads = swarmThreads.filter(
-    th =>
-      th.rootPostId === post.id ||
-      (post.parentPostId && th.sourcePostId === post.parentPostId),
+export function MasterChatPane(props: MasterChatPaneProps): ReactElement {
+  const receipts = useMemo(
+    () =>
+      props.posts
+        .filter(post => post.authorKind !== 'human')
+        .flatMap(post => post.attachments),
+    [props.posts],
   );
-  const spans: Array<{
-    providerKey: BotDelegationSpan['providerKey'];
-    startTurn: number;
-    endTurn: number;
-    agentLabel: string;
-    dispatchIds: string[];
-  }> = [];
-  let round = 0;
-  for (const th of linkedThreads) {
-    const provider = inferProviderKeyFromText(
-      `${th.activeAgentId} ${th.subagents.join(' ')}`,
-    );
-    if (!provider) continue;
-    round += 1;
-    const prev = spans[spans.length - 1];
-    if (prev && prev.providerKey === provider) {
-      prev.endTurn = round;
-      prev.dispatchIds.push(th.threadId);
-    } else {
-      spans.push({
-        providerKey: provider,
-        startTurn: round,
-        endTurn: round,
-        agentLabel: providerLabelForKey(provider),
-        dispatchIds: [th.threadId],
-      });
-    }
-  }
-  if (spans.length > 0) return spans;
-  const fallbackProvider = inferProviderKeyFromText(post.modelLabel);
-  if (fallbackProvider) {
-    return [
-      {
-        providerKey: fallbackProvider,
-        startTurn: 1,
-        endTurn: 1,
-        agentLabel: providerLabelForKey(fallbackProvider),
-        dispatchIds: [],
-      },
-    ];
-  }
-  return [];
-}
-
-export function MasterChatPane(props:MasterChatPaneProps):ReactElement {
-  const receipts=useMemo(()=>props.posts.filter(post=>post.authorKind!=='human').flatMap(post=>post.attachments),[props.posts]);
-  return <ConversationFiles key={props.session?.id} sessionId={props.session?.id} attachments={receipts} language={props.language??'zh-CN'}><MasterChatContent {...props}/></ConversationFiles>;
+  return (
+    <ConversationFiles
+      key={props.session?.id}
+      sessionId={props.session?.id}
+      attachments={receipts}
+      language={props.language ?? 'zh-CN'}
+    >
+      <MasterChatContent {...props} />
+    </ConversationFiles>
+  );
 }
 function MasterChatContent({
   draftBuffer,
   session,
   messages,
   posts,
-  delegationSpans = [],
+  delegationSpans: _delegationSpans = [],
   channels,
   agents,
   collabDoc,
@@ -449,6 +391,7 @@ function MasterChatContent({
   onDismissError: dismissGeneralError,
   onDemoRun,
   onOpenFolderPrompt,
+  onRenameSession,
   onSelectWorkspaceFolder,
   onClearWorkspaceFolder,
   onToggleTab,
@@ -566,7 +509,9 @@ function MasterChatContent({
     [draftBuffer],
   );
   const [branchFilter, setBranchFilter] = useState('');
-  const [runOptions, setRunOptions] = useComposerRun('chat:' + (session?.id ?? 'new') + ':' + activeChannel);
+  const [runOptions, setRunOptions] = useComposerRun(
+    'chat:' + (session?.id ?? 'new') + ':' + activeChannel,
+  );
   const thinkingLevel = runOptions.thinkingLevel ?? 'high';
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [sessionSubmenu, setSessionSubmenu] = useState<
@@ -1011,11 +956,25 @@ function MasterChatContent({
     [detectedClis, gateway, kernels],
   );
 
-  const activeEntry = modelCatalog.find(entry => runOptions.cliId || runOptions.providerId
-    ? entry.cliId === runOptions.cliId && entry.providerId === runOptions.providerId && entry.modelId === runOptions.model
-    : entry.modelId === coordinator?.modelId && (entry.providerId ? entry.providerId === coordinator?.providerId : entry.harnessId === coordinator?.harnessId));
-  const activeCli = activeEntry?.cliId ?? runOptions.cliId ?? (coordinator?.bindingKind === 'cli_harness' ? coordinator.harnessId : undefined);
-  const canSetEffort = activeEntry?.providerId ? activeEntry.supportsEffort : hasCliEffort(activeCli ?? undefined);
+  const activeEntry = modelCatalog.find(entry =>
+    runOptions.cliId || runOptions.providerId
+      ? entry.cliId === runOptions.cliId &&
+        entry.providerId === runOptions.providerId &&
+        entry.modelId === runOptions.model
+      : entry.modelId === coordinator?.modelId &&
+        (entry.providerId
+          ? entry.providerId === coordinator?.providerId
+          : entry.harnessId === coordinator?.harnessId),
+  );
+  const activeCli =
+    activeEntry?.cliId ??
+    runOptions.cliId ??
+    (coordinator?.bindingKind === 'cli_harness'
+      ? coordinator.harnessId
+      : undefined);
+  const canSetEffort = activeEntry?.providerId
+    ? activeEntry.supportsEffort
+    : hasCliEffort(activeCli ?? undefined);
   const attachFiles = (fileList: FileList | null): void => {
     if (!fileList || fileList.length === 0) return;
     Array.from(fileList).forEach(file => {
@@ -1300,7 +1259,11 @@ function MasterChatContent({
 
     const combinedAttachments = [...attachmentsToSend, ...extraLinkAttachments];
     sendIntent.payload = {
-      composerRun: {...runOptions, mode: executionMode, thinkingLevel: canSetEffort ? thinkingLevel : undefined},
+      composerRun: {
+        ...runOptions,
+        mode: executionMode,
+        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      },
       thinkingLevel: canSetEffort ? thinkingLevel : undefined,
       content:
         trimmed ||
@@ -1362,7 +1325,10 @@ function MasterChatContent({
   const handleDraftChange = (val: string): void => {
     setSlashIndex(0);
     if (!val.startsWith('/') || val === '/') setSkillsOnly(false);
-    if (val.toLowerCase() === '/skills ') {selectSlash('/skills'); return;}
+    if (val.toLowerCase() === '/skills ') {
+      selectSlash('/skills');
+      return;
+    }
     // Auto-commit "/command " when user hits space after a known slash command
     const spaceCmd = /^(\/[a-zA-Z_-]+)\s+([\s\S]*)$/.exec(val);
     if (spaceCmd) {
@@ -1411,7 +1377,9 @@ function MasterChatContent({
     }
   };
 
-  const skills = useComposerSkills(activePopup === 'slash' || activePopup === 'attach');
+  const skills = useComposerSkills(
+    activePopup === 'slash' || activePopup === 'attach',
+  );
   const filteredSlash = composerCommands(skills, slashFilter, skillsOnly);
   function selectSlash(cmd: string) {
     setSlashIndex(0);
@@ -1421,14 +1389,22 @@ function MasterChatContent({
       setActivePopup('slash');
       setDraft('/');
     } else {
-      commitComposerToken({kind:'command',raw:cmd,label:cmd,icon:cmd === '/whiteboard' ? 'Edit' : 'Sparkle'});
+      commitComposerToken({
+        kind: 'command',
+        raw: cmd,
+        label: cmd,
+        icon: cmd === '/whiteboard' ? 'Edit' : 'Sparkle',
+      });
       if (/^\/[^\s]*$/.test(draft)) setDraft('');
       setActivePopup(null);
     }
     inputRef.current?.focus();
   }
   useEffect(() => {
-    if (activePopup === 'slash') composerRef.current?.querySelector('.mpw-slash-row[aria-selected=true]')?.scrollIntoView({block:'nearest'});
+    if (activePopup === 'slash')
+      composerRef.current
+        ?.querySelector('.mpw-slash-row[aria-selected=true]')
+        ?.scrollIntoView({block: 'nearest'});
   }, [activePopup, slashIndex]);
 
   const recentFolderList = useMemo(() => {
@@ -1461,12 +1437,25 @@ function MasterChatContent({
       b.toLowerCase().includes(branchFilter.trim().toLowerCase()),
   );
 
-  const contextEstimate = useMemo(() => ({
-    messages: Math.round((posts.reduce((n, post) => n + post.content.length, 0) + messages.reduce((n, message) => n + message.content.length, 0)) / 3.2),
-    documents: Math.round((collabDoc?.blocks.reduce((n, block) => n + block.markdown.length, 0) ?? 0) / 3.2),
-    attachments: posts.reduce((n, post) => n + post.attachments.length * 420, 0),
-    system: session ? 3200 : 0,
-  }), [posts, messages, collabDoc, session]);
+  const contextEstimate = useMemo(
+    () => ({
+      messages: Math.round(
+        (posts.reduce((n, post) => n + post.content.length, 0) +
+          messages.reduce((n, message) => n + message.content.length, 0)) /
+          3.2,
+      ),
+      documents: Math.round(
+        (collabDoc?.blocks.reduce((n, block) => n + block.markdown.length, 0) ??
+          0) / 3.2,
+      ),
+      attachments: posts.reduce(
+        (n, post) => n + post.attachments.length * 420,
+        0,
+      ),
+      system: session ? 3200 : 0,
+    }),
+    [posts, messages, collabDoc, session],
+  );
   const executionMode = runOptions.mode ?? session?.executionMode ?? 'auto';
 
   const botWork = useMemo(
@@ -1476,13 +1465,25 @@ function MasterChatContent({
 
   const chiefPlans = new Map(
     channelTopPosts.flatMap(post => {
-      const snapshot = post.id.startsWith('chief-reply-') ? planFromPost(post) : null;
-      return snapshot === null ? [] : [[post.id.slice('chief-reply-'.length), snapshot] as const];
+      const snapshot = post.id.startsWith('chief-reply-')
+        ? planFromPost(post)
+        : null;
+      return snapshot === null
+        ? []
+        : [[post.id.slice('chief-reply-'.length), snapshot] as const];
     }),
   );
-  const lastUserPost = channelTopPosts.filter(post => post.authorKind === 'human').at(-1)?.id;
-  const priorPlan = activeTurn && activeTurn.postId === lastUserPost && activeTurn.planItems === undefined
-    ? [...chiefPlans.entries()].filter(([id]) => id !== activeTurn.postId).at(-1)?.[1] : undefined;
+  const lastUserPost = channelTopPosts
+    .filter(post => post.authorKind === 'human')
+    .at(-1)?.id;
+  const priorPlan =
+    activeTurn &&
+    activeTurn.postId === lastUserPost &&
+    activeTurn.planItems === undefined
+      ? [...chiefPlans.entries()]
+          .filter(([id]) => id !== activeTurn.postId)
+          .at(-1)?.[1]
+      : undefined;
   const postsWithDates = useMemo(() => {
     const out: {
       readonly key: string;
@@ -1519,9 +1520,16 @@ function MasterChatContent({
   }, [channelTopPosts, language, botWork]);
   const showThinking = useTranscriptView() !== 'normal';
   const fileTails = useMemo(() => {
-    const activeIds = new Set(unreadQueue.filter(q => q.status !== 'done').map(q => q.postId));
+    const activeIds = new Set(
+      unreadQueue.filter(q => q.status !== 'done').map(q => q.postId),
+    );
     if (activeTurn) activeIds.add(activeTurn.postId);
-    return postTurnTails(postsWithDates.map(entry => entry.post), postToolActivity, activeIds, showThinking);
+    return postTurnTails(
+      postsWithDates.map(entry => entry.post),
+      postToolActivity,
+      activeIds,
+      showThinking,
+    );
   }, [postsWithDates, unreadQueue, activeTurn, showThinking]);
 
   const composerSeat = (
@@ -1534,844 +1542,900 @@ function MasterChatContent({
       }}
       onDrop={handleDrop}
     >
-        {composerDraft.recoveryLimited ? (
-          <div className="mp-pending-comments-bar" role="status">
-            {t(
-              language,
-              '刷新恢复空间不足或不可用。每个窗口最多保存 1 MiB 草稿。部分内容和附件仅保留在当前页面。',
-              'Reload recovery storage is full or unavailable. Each window can save up to 1 MiB of drafts. Some content and attachments are kept only on this page.',
-            )}
-          </div>
-        ) : null}
-        {previousDrafts.length > 0 ? (
+      {composerDraft.recoveryLimited ? (
+        <div className="mp-pending-comments-bar" role="status">
+          {t(
+            language,
+            '刷新恢复空间不足或不可用。每个窗口最多保存 1 MiB 草稿。部分内容和附件仅保留在当前页面。',
+            'Reload recovery storage is full or unavailable. Each window can save up to 1 MiB of drafts. Some content and attachments are kept only on this page.',
+          )}
+        </div>
+      ) : null}
+      {previousDrafts.length > 0 ? (
+        <div className="mp-pending-comments-bar">
+          <button
+            type="button"
+            className="sd-btn"
+            disabled={busy}
+            onClick={() => {
+              setComposerDraft(current => {
+                const [previous, ...rest] = current.previousDrafts;
+                if (!previous) return current;
+                const {text, attachments, intent} = current;
+                return {
+                  ...current,
+                  ...previous,
+                  previousDrafts:
+                    text || attachments.length > 0
+                      ? [...rest, {text, attachments, intent}]
+                      : rest,
+                };
+              });
+              inputRef.current?.focus({preventScroll: true});
+            }}
+          >
+            {t(language, '切换到之前的草稿', 'Switch to previous draft')}
+          </button>
+        </div>
+      ) : null}
+      {/* Pending Anchored Design Doc Comments Queue Capsule */}
+      {queuedComments.length > 0 ? (
+        <div
+          className="mp-pending-comments-capsule"
+          data-testid="composer-pending-comments"
+        >
           <div className="mp-pending-comments-bar">
             <button
               type="button"
               className="sd-btn"
-              disabled={busy}
-              onClick={() => {
-                setComposerDraft(current => {
-                  const [previous, ...rest] = current.previousDrafts;
-                  if (!previous) return current;
-                  const {text, attachments, intent} = current;
-                  return {
-                    ...current,
-                    ...previous,
-                    previousDrafts:
-                      text || attachments.length > 0
-                        ? [...rest, {text, attachments, intent}]
-                        : rest,
-                  };
-                });
-                inputRef.current?.focus({preventScroll: true});
-              }}
+              style={{height: 24, fontSize: 11.5}}
+              onClick={() => setPendingCommentsExpanded(prev => !prev)}
             >
-              {t(language, '切换到之前的草稿', 'Switch to previous draft')}
+              <CdsIcon name="BookText" size="xs" />
+              <span>
+                {t(
+                  language,
+                  `${queuedComments.length} 条待应用文档批注`,
+                  `${queuedComments.length} ${queuedComments.length === 1 ? 'Comment' : 'Comments'} queued`,
+                )}
+              </span>
+              <CdsIcon
+                name={pendingCommentsExpanded ? 'CaretDown' : 'CaretRight'}
+                size="xs"
+              />
             </button>
-          </div>
-        ) : null}
-        {/* Pending Anchored Design Doc Comments Queue Capsule */}
-        {queuedComments.length > 0 ? (
-          <div
-            className="mp-pending-comments-capsule"
-            data-testid="composer-pending-comments"
-          >
-            <div className="mp-pending-comments-bar">
+            {onApplyQueuedComments ? (
               <button
                 type="button"
-                className="sd-btn"
+                className="sd-btn is-primary"
                 style={{height: 24, fontSize: 11.5}}
-                onClick={() => setPendingCommentsExpanded(prev => !prev)}
+                disabled={busy}
+                data-testid="composer-apply-comments-btn"
+                onClick={() => void handleSubmit(true)}
               >
-                <CdsIcon name="BookText" size="xs" />
-                <span>
-                  {t(
-                    language,
-                    `${queuedComments.length} 条待应用文档批注`,
-                    `${queuedComments.length} ${queuedComments.length === 1 ? 'Comment' : 'Comments'} queued`,
-                  )}
-                </span>
-                <CdsIcon
-                  name={pendingCommentsExpanded ? 'CaretDown' : 'CaretRight'}
-                  size="xs"
-                />
+                {t(language, '立即批量合入文档', 'Apply to Design Doc')}
               </button>
-              {onApplyQueuedComments ? (
-                <button
-                  type="button"
-                  className="sd-btn is-primary"
-                  style={{height: 24, fontSize: 11.5}}
-                  disabled={busy}
-                  data-testid="composer-apply-comments-btn"
-                  onClick={() => void handleSubmit(true)}
-                >
-                  {t(language, '立即批量合入文档', 'Apply to Design Doc')}
-                </button>
-              ) : null}
-            </div>
-            {pendingCommentsExpanded ? (
-              <div className="mp-pending-comment-list">
-                {queuedComments.map(({blockId, blockTitle, comment}) => (
-                  <div key={comment.id} className="mp-pending-comment-row">
+            ) : null}
+          </div>
+          {pendingCommentsExpanded ? (
+            <div className="mp-pending-comment-list">
+              {queuedComments.map(({blockId, blockTitle, comment}) => (
+                <div key={comment.id} className="mp-pending-comment-row">
+                  <button
+                    type="button"
+                    className="sd-btn"
+                    style={{
+                      height: 22,
+                      fontSize: 11,
+                      flex: '1 1 auto',
+                      justifyContent: 'flex-start',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                    onClick={() => onOpenTab('doc', {blockId})}
+                  >
+                    <strong>{blockTitle}</strong>
+                    {comment.anchorQuote
+                      ? ` · “${comment.anchorQuote.slice(0, 32)}”`
+                      : ''}
+                    {`: ${comment.text}`}
+                  </button>
+                  {onToggleCommentQueue ? (
                     <button
                       type="button"
                       className="sd-btn"
-                      style={{
-                        height: 22,
-                        fontSize: 11,
-                        flex: '1 1 auto',
-                        justifyContent: 'flex-start',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                      onClick={() => onOpenTab('doc', {blockId})}
+                      style={{height: 22, fontSize: 11}}
+                      title={t(language, '移出待发送队列', 'Remove from queue')}
+                      onClick={() =>
+                        void onToggleCommentQueue(blockId, comment.id)
+                      }
                     >
-                      <strong>{blockTitle}</strong>
-                      {comment.anchorQuote
-                        ? ` · “${comment.anchorQuote.slice(0, 32)}”`
-                        : ''}
-                      {`: ${comment.text}`}
+                      <CdsIcon name="X" size="xs" />
                     </button>
-                    {onToggleCommentQueue ? (
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Optional Inline Link URL Bar */}
+      {linkInputOpen ? (
+        <div
+          className="sd-card"
+          style={{
+            marginBottom: 6,
+            padding: '8px 10px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+          }}
+        >
+          <CdsIcon name="Globe" size="small" />
+          <input
+            type="url"
+            className="sd-input"
+            style={{flex: 1}}
+            autoFocus
+            value={linkUrlDraft}
+            onChange={e => setLinkUrlDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                void handleAttachLink();
+              }
+            }}
+            placeholder="https://github.com/... or https://docs..."
+          />
+          <button
+            type="button"
+            className="sd-btn is-primary"
+            onClick={() => void handleAttachLink()}
+          >
+            {t(language, '附加链接卡片', 'Attach link')}
+          </button>
+          <button
+            type="button"
+            className="sd-btn"
+            onClick={() => setLinkInputOpen(false)}
+          >
+            {t(language, '取消', 'Cancel')}
+          </button>
+        </div>
+      ) : null}
+
+      {/* Optional Inline HTML Mockup Composer */}
+      {mockupInputOpen ? (
+        <div
+          className="sd-card"
+          style={{
+            marginBottom: 6,
+            padding: 10,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div
+            className="sd-toolbar-row"
+            style={{justifyContent: 'space-between'}}
+          >
+            <strong style={{fontSize: 12}}>
+              {t(
+                language,
+                '附加可交互 HTML 原型',
+                'Attach Interactive HTML Mockup',
+              )}
+            </strong>
+            <button
+              type="button"
+              className="sd-btn"
+              onClick={() => setMockupInputOpen(false)}
+            >
+              {t(language, '关闭', 'Close')}
+            </button>
+          </div>
+          <input
+            className="sd-input"
+            value={mockupTitleDraft}
+            onChange={e => setMockupTitleDraft(e.target.value)}
+            placeholder="mockup.html"
+          />
+          <textarea
+            className="sd-doc-editor"
+            rows={3}
+            value={mockupHtmlDraft}
+            onChange={e => setMockupHtmlDraft(e.target.value)}
+          />
+          <div className="sd-toolbar-row" style={{justifyContent: 'flex-end'}}>
+            <button
+              type="button"
+              className="sd-btn is-primary"
+              onClick={attachDraftMockup}
+            >
+              {t(language, '挂载到消息', 'Attach to message')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        accept="image/*,video/*,.md,.txt,.json,.ts,.tsx,.js,.jsx,.go,.py,.yaml,.yml,.csv,.pdf,.html,.css"
+        style={{display: 'none'}}
+        onChange={handleFileInputChange}
+      />
+
+      {/* 1:1 MP Context Row (Shown cleanly on Home, hidden in active stream via chat_styles.css) */}
+      <div className="mp-composer-context-row" aria-label="Runtime environment">
+        <button
+          type="button"
+          className="mp-composer-environment"
+          id="composer-environment"
+          onClick={() => onOpenSettings('models')}
+        >
+          <CdsIcon name="Laptop" size="small" />
+          <span>Local</span>
+        </button>
+
+        <button
+          ref={workspaceBtnRef}
+          type="button"
+          className="mp-composer-workspace"
+          id="composer-workspace"
+          aria-haspopup="menu"
+          aria-expanded={activePopup === 'workspace'}
+          title={session?.workspacePath || 'Select a folder'}
+          onClick={() => {
+            void refreshGitInfo();
+            openAnchoredPopup('workspace', workspaceBtnRef.current, 240, 230);
+          }}
+        >
+          <CdsIcon name="Folder" size="small" />
+          <span id="composer-workspace-label">
+            {activeFolderLabel ||
+              t(language, '选择项目目录…', 'Select folder…')}
+          </span>
+        </button>
+
+        {activePopup === 'workspace' ? (
+          <div
+            className="mp-workspace-menu"
+            id="composer-workspace-menu"
+            role="menu"
+            aria-label="Select working directory"
+            style={popupPosToStyle(popupPos)}
+          >
+            <button
+              type="button"
+              role="menuitemradio"
+              aria-checked={!activeFolderLabel}
+              className="mp-workspace-menu-row"
+              onClick={() => {
+                setActivePopup(null);
+                onClearWorkspaceFolder?.();
+              }}
+            >
+              <span style={{flex: 1}}>
+                {t(language, '不绑定目录', 'No folder')}
+              </span>
+              {!activeFolderLabel ? (
+                <CdsIcon
+                  name="Check"
+                  size="xs"
+                  className="mp-workspace-menu-check"
+                />
+              ) : null}
+            </button>
+
+            {recentFolderList.length > 0 ? (
+              <>
+                <div className="mp-workspace-menu-divider" />
+                <div className="mp-workspace-menu-section">
+                  {t(language, '最近项目', 'Recent')}
+                </div>
+                {recentFolderList.map(folderPath => {
+                  const isSelected = session?.workspacePath === folderPath;
+                  return (
+                    <button
+                      key={folderPath}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={isSelected}
+                      className="mp-workspace-menu-row"
+                      title={folderPath}
+                      onClick={() => {
+                        setActivePopup(null);
+                        if (onSelectWorkspaceFolder) {
+                          void onSelectWorkspaceFolder(folderPath);
+                        }
+                      }}
+                    >
+                      <span
+                        style={{
+                          flex: 1,
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {repoShortName(folderPath) || folderPath}
+                      </span>
+                      {isSelected ? (
+                        <CdsIcon
+                          name="Check"
+                          size="xs"
+                          className="mp-workspace-menu-check"
+                        />
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </>
+            ) : null}
+
+            <div className="mp-workspace-menu-divider" />
+            <button
+              type="button"
+              role="menuitem"
+              className="mp-workspace-menu-row"
+              onClick={() => {
+                setActivePopup(null);
+                void onOpenFolderPrompt();
+              }}
+            >
+              <CdsIcon name="FolderPlus" size="small" />
+              <span>{t(language, '打开本地文件夹…', 'Open folder…')}</span>
+            </button>
+          </div>
+        ) : null}
+
+        {!workspaceBot && (activeFolderLabel || session) ? (
+          <div className="mp-composer-git-context" id="composer-git-context">
+            <button
+              ref={branchBtnRef}
+              type="button"
+              className="mp-composer-branch"
+              id="composer-branch"
+              aria-haspopup="menu"
+              aria-expanded={activePopup === 'branch'}
+              onClick={() => {
+                void refreshGitInfo();
+                openAnchoredPopup('branch', branchBtnRef.current, 260, 220);
+              }}
+            >
+              <CdsIcon name="GitBranch" size="small" />
+              <span id="composer-branch-label">{currentBranch}</span>
+            </button>
+            <span className="mp-composer-git-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="mp-composer-worktree"
+              id="composer-worktree"
+              role="checkbox"
+              aria-checked={worktreeEnabled}
+              title={t(
+                language,
+                '在隔离 git worktree 中并发执行编码任务',
+                'Work in an isolated git worktree',
+              )}
+              onClick={() => setWorktreeEnabled(prev => !prev)}
+            >
+              <span className="mp-worktree-box" aria-hidden="true">
+                <CdsIcon name="Check" size="xs" />
+              </span>
+              <span>worktree</span>
+            </button>
+          </div>
+        ) : null}
+
+        {activePopup === 'branch' ? (
+          <div
+            className="mp-branch-menu"
+            id="composer-branch-menu"
+            role="menu"
+            aria-label="Select branch"
+            style={popupPosToStyle(popupPos)}
+          >
+            <div className="mp-branch-menu-search">
+              <CdsIcon name="Search" size="small" />
+              <input
+                type="search"
+                autoFocus
+                value={branchFilter}
+                onChange={e => setBranchFilter(e.target.value)}
+                placeholder={t(language, '筛选分支…', 'Filter branches…')}
+              />
+            </div>
+            <div className="mp-branch-menu-list">
+              {filteredBranches.map(b => (
+                <button
+                  key={b}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={b === currentBranch}
+                  className="mp-branch-menu-row"
+                  onClick={() => {
+                    setActivePopup(null);
+                    if (session?.workspacePath) {
+                      void v4Api
+                        .checkoutWorkspaceBranch({
+                          folderPath: session.workspacePath,
+                          branch: b,
+                        })
+                        .then(() => refreshGitInfo())
+                        .catch(() => {});
+                    }
+                  }}
+                >
+                  <span>{b}</span>
+                  {b === currentBranch ? (
+                    <CdsIcon name="Check" size="xs" />
+                  ) : null}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        <span
+          className="mp-composer-additional-folders"
+          id="composer-additional-folders"
+        >
+          {additionalFolders.map(folder => (
+            <span key={folder} className="mp-composer-additional-folder">
+              <CdsIcon name="Folder" size="small" />
+              <span>{repoShortName(folder)}</span>
+              <button
+                type="button"
+                aria-label="Remove folder"
+                onClick={() =>
+                  setAdditionalFolders(prev => prev.filter(x => x !== folder))
+                }
+              >
+                <CdsIcon name="X" size="xs" />
+              </button>
+            </span>
+          ))}
+        </span>
+
+        <button
+          type="button"
+          className="mp-composer-folder-add"
+          id="composer-context-folder-add"
+          aria-label="Add another folder"
+          title={t(language, '添加额外关联目录', 'Add another folder')}
+          onClick={() => {
+            if (window.harnessless?.pickDirectory) {
+              void window.harnessless.pickDirectory().then(picked => {
+                if (picked && !additionalFolders.includes(picked)) {
+                  setAdditionalFolders(prev => [...prev, picked]);
+                }
+              });
+            } else {
+              void onOpenFolderPrompt();
+            }
+          }}
+        >
+          <CdsIcon name="FolderPlus" size="small" />
+        </button>
+      </div>
+
+      {/* Unified Pill Composer + External Footer Row */}
+      <form
+        className="mpw-input-form mp-compact-composer mp-claude-composer"
+        id="composer-form"
+        onSubmit={e => {
+          e.preventDefault();
+          void handleSubmit();
+        }}
+      >
+        <div className="mpw-input-root">
+          <div className="mpw-card is-claude-pill">
+            {pendingAttachments.length > 0 ? (
+              <div
+                className="mp-composer-attachments"
+                id="composer-attachments"
+                aria-label="Attachments"
+              >
+                {pendingAttachments.map(att => {
+                  const isImage = att.kind === 'image' && Boolean(att.url);
+                  const fileName = att.fileName ?? att.title;
+                  const extMatch = fileName.match(/\.([a-z0-9]{1,8})$/i);
+                  const badgeLabel =
+                    extMatch?.[1]?.toUpperCase() ??
+                    (att.kind === 'video'
+                      ? 'VIDEO'
+                      : att.kind === 'link_preview'
+                        ? 'LINK'
+                        : att.kind === 'html_mockup'
+                          ? 'HTML'
+                          : 'FILE');
+                  const sizeText =
+                    typeof att.fileSizeBytes === 'number' &&
+                    att.fileSizeBytes > 0
+                      ? att.fileSizeBytes >= 1024 * 1024
+                        ? `${(att.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
+                        : att.fileSizeBytes >= 1024
+                          ? `${Math.max(1, Math.round(att.fileSizeBytes / 1024))} KB`
+                          : `${att.fileSizeBytes} B`
+                      : (att.domain ?? att.subtitle ?? '');
+
+                  return (
+                    <span
+                      key={att.id}
+                      className={`mchip ${isImage ? 'is-img' : 'is-file'}`}
+                    >
+                      {isImage ? (
+                        <img src={att.url} alt={att.title} />
+                      ) : (
+                        <span className="mchip-file-body">
+                          <span className="mchip-file-meta">
+                            <span className="mchip-file-name" title={att.title}>
+                              {att.title}
+                            </span>
+                            {sizeText ? (
+                              <span className="mchip-file-sub">{sizeText}</span>
+                            ) : null}
+                          </span>
+                          <span className="mchip-file-badge">
+                            {att.kind === 'file' ? (
+                              <FileTypeIcon filename={fileName} size={12} />
+                            ) : att.kind === 'video' ? (
+                              <CdsIcon name="Play" size="xs" />
+                            ) : att.kind === 'link_preview' ? (
+                              <CdsIcon name="Globe" size="xs" />
+                            ) : (
+                              <CdsIcon name="CodeBlock" size="xs" />
+                            )}
+                            <span>{badgeLabel}</span>
+                          </span>
+                        </span>
+                      )}
+                      <small title={att.title}>{att.title}</small>
                       <button
                         type="button"
-                        className="sd-btn"
-                        style={{height: 22, fontSize: 11}}
-                        title={t(
+                        className="mchip-x"
+                        aria-label={t(
                           language,
-                          '移出待发送队列',
-                          'Remove from queue',
+                          `移除附件 ${att.title}`,
+                          `Remove ${att.title}`,
                         )}
+                        title={t(language, '移除附件', 'Remove attachment')}
                         onClick={() =>
-                          void onToggleCommentQueue(blockId, comment.id)
+                          setPendingAttachments(prev =>
+                            prev.filter(x => x.id !== att.id),
+                          )
                         }
                       >
                         <CdsIcon name="X" size="xs" />
                       </button>
-                    ) : null}
-                  </div>
-                ))}
+                    </span>
+                  );
+                })}
               </div>
             ) : null}
-          </div>
-        ) : null}
-
-        {/* Optional Inline Link URL Bar */}
-        {linkInputOpen ? (
-          <div
-            className="sd-card"
-            style={{
-              marginBottom: 6,
-              padding: '8px 10px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
-            <CdsIcon name="Globe" size="small" />
-            <input
-              type="url"
-              className="sd-input"
-              style={{flex: 1}}
-              autoFocus
-              value={linkUrlDraft}
-              onChange={e => setLinkUrlDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  void handleAttachLink();
-                }
-              }}
-              placeholder="https://github.com/... or https://docs..."
-            />
-            <button
-              type="button"
-              className="sd-btn is-primary"
-              onClick={() => void handleAttachLink()}
-            >
-              {t(language, '附加链接卡片', 'Attach link')}
-            </button>
-            <button
-              type="button"
-              className="sd-btn"
-              onClick={() => setLinkInputOpen(false)}
-            >
-              {t(language, '取消', 'Cancel')}
-            </button>
-          </div>
-        ) : null}
-
-        {/* Optional Inline HTML Mockup Composer */}
-        {mockupInputOpen ? (
-          <div
-            className="sd-card"
-            style={{
-              marginBottom: 6,
-              padding: 10,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
-          >
-            <div
-              className="sd-toolbar-row"
-              style={{justifyContent: 'space-between'}}
-            >
-              <strong style={{fontSize: 12}}>
-                {t(
-                  language,
-                  '附加可交互 HTML 原型',
-                  'Attach Interactive HTML Mockup',
-                )}
-              </strong>
-              <button
-                type="button"
-                className="sd-btn"
-                onClick={() => setMockupInputOpen(false)}
-              >
-                {t(language, '关闭', 'Close')}
-              </button>
-            </div>
-            <input
-              className="sd-input"
-              value={mockupTitleDraft}
-              onChange={e => setMockupTitleDraft(e.target.value)}
-              placeholder="mockup.html"
-            />
-            <textarea
-              className="sd-doc-editor"
-              rows={3}
-              value={mockupHtmlDraft}
-              onChange={e => setMockupHtmlDraft(e.target.value)}
-            />
-            <div
-              className="sd-toolbar-row"
-              style={{justifyContent: 'flex-end'}}
-            >
-              <button
-                type="button"
-                className="sd-btn is-primary"
-                onClick={attachDraftMockup}
-              >
-                {t(language, '挂载到消息', 'Attach to message')}
-              </button>
-            </div>
-          </div>
-        ) : null}
-
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept="image/*,video/*,.md,.txt,.json,.ts,.tsx,.js,.jsx,.go,.py,.yaml,.yml,.csv,.pdf,.html,.css"
-          style={{display: 'none'}}
-          onChange={handleFileInputChange}
-        />
-
-        {/* 1:1 MP Context Row (Shown cleanly on Home, hidden in active stream via chat_styles.css) */}
-        <div
-          className="mp-composer-context-row"
-          aria-label="Runtime environment"
-        >
-          <button
-            type="button"
-            className="mp-composer-environment"
-            id="composer-environment"
-            onClick={() => onOpenSettings('models')}
-          >
-            <CdsIcon name="Laptop" size="small" />
-            <span>Local</span>
-          </button>
-
-          <button
-            ref={workspaceBtnRef}
-            type="button"
-            className="mp-composer-workspace"
-            id="composer-workspace"
-            aria-haspopup="menu"
-            aria-expanded={activePopup === 'workspace'}
-            title={session?.workspacePath || 'Select a folder'}
-            onClick={() => {
-              void refreshGitInfo();
-              openAnchoredPopup('workspace', workspaceBtnRef.current, 240, 230);
-            }}
-          >
-            <CdsIcon name="Folder" size="small" />
-            <span id="composer-workspace-label">
-              {activeFolderLabel ||
-                t(language, '选择项目目录…', 'Select folder…')}
-            </span>
-          </button>
-
-          {activePopup === 'workspace' ? (
-            <div
-              className="mp-workspace-menu"
-              id="composer-workspace-menu"
-              role="menu"
-              aria-label="Select working directory"
-              style={popupPosToStyle(popupPos)}
-            >
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={!activeFolderLabel}
-                className="mp-workspace-menu-row"
-                onClick={() => {
-                  setActivePopup(null);
-                  onClearWorkspaceFolder?.();
-                }}
-              >
-                <span style={{flex: 1}}>
-                  {t(language, '不绑定目录', 'No folder')}
-                </span>
-                {!activeFolderLabel ? (
-                  <CdsIcon
-                    name="Check"
-                    size="xs"
-                    className="mp-workspace-menu-check"
-                  />
-                ) : null}
-              </button>
-
-              {recentFolderList.length > 0 ? (
-                <>
-                  <div className="mp-workspace-menu-divider" />
-                  <div className="mp-workspace-menu-section">
-                    {t(language, '最近项目', 'Recent')}
-                  </div>
-                  {recentFolderList.map(folderPath => {
-                    const isSelected = session?.workspacePath === folderPath;
-                    return (
-                      <button
-                        key={folderPath}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={isSelected}
-                        className="mp-workspace-menu-row"
-                        title={folderPath}
-                        onClick={() => {
-                          setActivePopup(null);
-                          if (onSelectWorkspaceFolder) {
-                            void onSelectWorkspaceFolder(folderPath);
-                          }
-                        }}
-                      >
-                        <span
-                          style={{
-                            flex: 1,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                        >
-                          {repoShortName(folderPath) || folderPath}
-                        </span>
-                        {isSelected ? (
-                          <CdsIcon
-                            name="Check"
-                            size="xs"
-                            className="mp-workspace-menu-check"
-                          />
-                        ) : null}
-                      </button>
-                    );
-                  })}
-                </>
-              ) : null}
-
-              <div className="mp-workspace-menu-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="mp-workspace-menu-row"
-                onClick={() => {
-                  setActivePopup(null);
-                  void onOpenFolderPrompt();
-                }}
-              >
-                <CdsIcon name="FolderPlus" size="small" />
-                <span>{t(language, '打开本地文件夹…', 'Open folder…')}</span>
-              </button>
-            </div>
-          ) : null}
-
-          {!workspaceBot && (activeFolderLabel || session) ? (
-            <div className="mp-composer-git-context" id="composer-git-context">
-              <button
-                ref={branchBtnRef}
-                type="button"
-                className="mp-composer-branch"
-                id="composer-branch"
-                aria-haspopup="menu"
-                aria-expanded={activePopup === 'branch'}
-                onClick={() => {
-                  void refreshGitInfo();
-                  openAnchoredPopup('branch', branchBtnRef.current, 260, 220);
-                }}
-              >
-                <CdsIcon name="GitBranch" size="small" />
-                <span id="composer-branch-label">{currentBranch}</span>
-              </button>
-              <span className="mp-composer-git-divider" aria-hidden="true" />
-              <button
-                type="button"
-                className="mp-composer-worktree"
-                id="composer-worktree"
-                role="checkbox"
-                aria-checked={worktreeEnabled}
-                title={t(
-                  language,
-                  '在隔离 git worktree 中并发执行编码任务',
-                  'Work in an isolated git worktree',
-                )}
-                onClick={() => setWorktreeEnabled(prev => !prev)}
-              >
-                <span className="mp-worktree-box" aria-hidden="true">
-                  <CdsIcon name="Check" size="xs" />
-                </span>
-                <span>worktree</span>
-              </button>
-            </div>
-          ) : null}
-
-          {activePopup === 'branch' ? (
-            <div
-              className="mp-branch-menu"
-              id="composer-branch-menu"
-              role="menu"
-              aria-label="Select branch"
-              style={popupPosToStyle(popupPos)}
-            >
-              <div className="mp-branch-menu-search">
-                <CdsIcon name="Search" size="small" />
-                <input
-                  type="search"
-                  autoFocus
-                  value={branchFilter}
-                  onChange={e => setBranchFilter(e.target.value)}
-                  placeholder={t(language, '筛选分支…', 'Filter branches…')}
-                />
-              </div>
-              <div className="mp-branch-menu-list">
-                {filteredBranches.map(b => (
-                  <button
-                    key={b}
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={b === currentBranch}
-                    className="mp-branch-menu-row"
-                    onClick={() => {
-                      setActivePopup(null);
-                      if (session?.workspacePath) {
-                        void v4Api
-                          .checkoutWorkspaceBranch({
-                            folderPath: session.workspacePath,
-                            branch: b,
-                          })
-                          .then(() => refreshGitInfo())
-                          .catch(() => {});
-                      }
-                    }}
-                  >
-                    <span>{b}</span>
-                    {b === currentBranch ? (
-                      <CdsIcon name="Check" size="xs" />
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <span
-            className="mp-composer-additional-folders"
-            id="composer-additional-folders"
-          >
-            {additionalFolders.map(folder => (
-              <span key={folder} className="mp-composer-additional-folder">
-                <CdsIcon name="Folder" size="small" />
-                <span>{repoShortName(folder)}</span>
+            <ComposerInput
+              add={
                 <button
+                  ref={addBtnRef}
                   type="button"
-                  aria-label="Remove folder"
+                  className="mpw-add is-claude-plus"
+                  id="composer-add"
+                  aria-label="Add attachment"
+                  aria-haspopup="menu"
+                  aria-expanded={activePopup === 'attach'}
+                  title={t(
+                    language,
+                    '添加文件、图片、文件夹、斜杠命令或插件',
+                    'Add files, folder, commands, connectors, or plugins',
+                  )}
                   onClick={() =>
-                    setAdditionalFolders(prev => prev.filter(x => x !== folder))
+                    openAnchoredPopup('attach', addBtnRef.current, 236, 210)
                   }
                 >
-                  <CdsIcon name="X" size="xs" />
+                  <CdsIcon name="Add" size="small" />
                 </button>
-              </span>
-            ))}
-          </span>
-
-          <button
-            type="button"
-            className="mp-composer-folder-add"
-            id="composer-context-folder-add"
-            aria-label="Add another folder"
-            title={t(language, '添加额外关联目录', 'Add another folder')}
-            onClick={() => {
-              if (window.harnessless?.pickDirectory) {
-                void window.harnessless.pickDirectory().then(picked => {
-                  if (picked && !additionalFolders.includes(picked)) {
-                    setAdditionalFolders(prev => [...prev, picked]);
-                  }
-                });
-              } else {
-                void onOpenFolderPrompt();
               }
-            }}
-          >
-            <CdsIcon name="FolderPlus" size="small" />
-          </button>
-        </div>
-
-        {/* Unified Pill Composer + External Footer Row */}
-        <form
-          className="mpw-input-form mp-compact-composer mp-claude-composer"
-          id="composer-form"
-          onSubmit={e => {
-            e.preventDefault();
-            void handleSubmit();
-          }}
-        >
-          <div className="mpw-input-root">
-            <div className="mpw-card is-claude-pill">
-              {pendingAttachments.length > 0 ? (
-                <div
-                  className="mp-composer-attachments"
-                  id="composer-attachments"
-                  aria-label="Attachments"
-                >
-                  {pendingAttachments.map(att => {
-                    const isImage = att.kind === 'image' && Boolean(att.url);
-                    const fileName = att.fileName ?? att.title;
-                    const extMatch = fileName.match(/\.([a-z0-9]{1,8})$/i);
-                    const badgeLabel =
-                      extMatch?.[1]?.toUpperCase() ??
-                      (att.kind === 'video'
-                        ? 'VIDEO'
-                        : att.kind === 'link_preview'
-                          ? 'LINK'
-                          : att.kind === 'html_mockup'
-                            ? 'HTML'
-                            : 'FILE');
-                    const sizeText =
-                      typeof att.fileSizeBytes === 'number' &&
-                      att.fileSizeBytes > 0
-                        ? att.fileSizeBytes >= 1024 * 1024
-                          ? `${(att.fileSizeBytes / (1024 * 1024)).toFixed(1)} MB`
-                          : att.fileSizeBytes >= 1024
-                            ? `${Math.max(1, Math.round(att.fileSizeBytes / 1024))} KB`
-                            : `${att.fileSizeBytes} B`
-                        : (att.domain ?? att.subtitle ?? '');
-
-                    return (
-                      <span
-                        key={att.id}
-                        className={`mchip ${isImage ? 'is-img' : 'is-file'}`}
-                      >
-                        {isImage ? (
-                          <img src={att.url} alt={att.title} />
-                        ) : (
-                          <span className="mchip-file-body">
-                            <span className="mchip-file-meta">
-                              <span
-                                className="mchip-file-name"
-                                title={att.title}
-                              >
-                                {att.title}
-                              </span>
-                              {sizeText ? (
-                                <span className="mchip-file-sub">
-                                  {sizeText}
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="mchip-file-badge">
-                              {att.kind === 'file' ? (
-                                <FileTypeIcon filename={fileName} size={12} />
-                              ) : att.kind === 'video' ? (
-                                <CdsIcon name="Play" size="xs" />
-                              ) : att.kind === 'link_preview' ? (
-                                <CdsIcon name="Globe" size="xs" />
-                              ) : (
-                                <CdsIcon name="CodeBlock" size="xs" />
-                              )}
-                              <span>{badgeLabel}</span>
-                            </span>
-                          </span>
-                        )}
-                        <small title={att.title}>{att.title}</small>
-                        <button
-                          type="button"
-                          className="mchip-x"
-                          aria-label={t(
-                            language,
-                            `移除附件 ${att.title}`,
-                            `Remove ${att.title}`,
-                          )}
-                          title={t(language, '移除附件', 'Remove attachment')}
-                          onClick={() =>
-                            setPendingAttachments(prev =>
-                              prev.filter(x => x.id !== att.id),
-                            )
-                          }
-                        >
-                          <CdsIcon name="X" size="xs" />
-                        </button>
-                      </span>
+              tokens={composerTokens.map(tok => (
+                <button
+                  key={tok.id}
+                  type="button"
+                  className={`mp-composer-token-chip is-${tok.kind}`}
+                  data-testid={`composer-token-${tok.kind}`}
+                  title={t(language, '点击移除标签', 'Click to remove token')}
+                  onClick={() => {
+                    setComposerTokens(prev =>
+                      prev.filter(item => item.id !== tok.id),
                     );
-                  })}
-                </div>
-              ) : null}
-              <ComposerInput
-                add={
-                  <button
-                    ref={addBtnRef}
-                    type="button"
-                    className="mpw-add is-claude-plus"
-                    id="composer-add"
-                    aria-label="Add attachment"
-                    aria-haspopup="menu"
-                    aria-expanded={activePopup === 'attach'}
-                    title={t(
-                      language,
-                      '添加文件、图片、文件夹、斜杠命令或插件',
-                      'Add files, folder, commands, connectors, or plugins',
-                    )}
-                    onClick={() =>
-                      openAnchoredPopup('attach', addBtnRef.current, 236, 210)
-                    }
-                  >
-                    <CdsIcon name="Add" size="small" />
-                  </button>
-                }
-                tokens={composerTokens.map(tok => (
-                  <button
-                    key={tok.id}
-                    type="button"
-                    className={`mp-composer-token-chip is-${tok.kind}`}
-                    data-testid={`composer-token-${tok.kind}`}
-                    title={t(language, '点击移除标签', 'Click to remove token')}
-                    onClick={() => {
-                      setComposerTokens(prev =>
-                        prev.filter(item => item.id !== tok.id),
-                      );
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    <CdsIcon name={tok.icon} size="xs" />
-                    <span>{tok.label}</span>
-                  </button>
-                ))}
-                field={{
-                  ref: inputRef,
-                  'data-testid': 'v4-composer-input',
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <CdsIcon name={tok.icon} size="xs" />
+                  <span>{tok.label}</span>
+                </button>
+              ))}
+              field={{
+                ref: inputRef,
+                'data-testid': 'v4-composer-input',
 
-                  maxLength: 12000,
-                  value: draft,
-                  onChange: e => handleDraftChange(e.target.value),
-                  onPaste: handlePaste,
-                  onKeyDown: e => {
-                    const native = e.nativeEvent as KeyboardEvent;
-                    if (
-                      e.key === 'Backspace' &&
-                      draft === '' &&
-                      composerTokens.length > 0
-                    ) {
-                      e.preventDefault();
-                      setComposerTokens(prev => prev.slice(0, -1));
-                      return;
-                    }
-                    if (activePopup === 'slash' && !native.isComposing && native.keyCode !== 229 && filteredSlash.length) {
-                      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                        e.preventDefault();
-                        setSlashIndex(i => (i + (e.key === 'ArrowDown' ? 1 : filteredSlash.length-1)) % filteredSlash.length);
-                        return;
-                      }
-                      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                        e.preventDefault(); selectSlash((filteredSlash[slashIndex] ?? filteredSlash[0]!).cmd); return;
-                      }
-                    }
-                    if (e.key === 'Escape' && activePopup) {
-                      e.preventDefault();
-                      setActivePopup(null);
-                      return;
-                    }
-                    if (
-                      e.key === 'Enter' &&
-                      !e.shiftKey &&
-                      !native.isComposing &&
-                      native.keyCode !== 229
-                    ) {
-                      e.preventDefault();
-                      void handleSubmit();
-                    }
-                  },
-                  placeholder:
+                maxLength: 12000,
+                value: draft,
+                onChange: e => handleDraftChange(e.target.value),
+                onPaste: handlePaste,
+                onKeyDown: e => {
+                  const native = e.nativeEvent as KeyboardEvent;
+                  if (
+                    e.key === 'Backspace' &&
+                    draft === '' &&
                     composerTokens.length > 0
-                      ? t(language, '继续输入内容…', 'Continue typing…')
-                      : t(
-                          language,
-                          '输入 / 使用命令，或直接发消息',
-                          'Type / for commands',
-                        ),
-                  'aria-label': 'Message input',
-                }}
-                submit={
-                  <button
-                    type="submit"
-                    data-testid="v4-send-btn"
-                    className={`mpw-primary ${busy ? 'is-stop' : ''} ${draft.trim() || composerTokens.length > 0 || pendingAttachments.length > 0 ? 'is-ready' : 'is-quiet'}`}
-                    title={
-                      busy
-                        ? t(language, '处理中…', 'Running…')
-                        : t(language, '发送 (Enter)', 'Send (Enter)')
+                  ) {
+                    e.preventDefault();
+                    setComposerTokens(prev => prev.slice(0, -1));
+                    return;
+                  }
+                  if (
+                    activePopup === 'slash' &&
+                    !native.isComposing &&
+                    native.keyCode !== 229 &&
+                    filteredSlash.length
+                  ) {
+                    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashIndex(
+                        i =>
+                          (i +
+                            (e.key === 'ArrowDown'
+                              ? 1
+                              : filteredSlash.length - 1)) %
+                          filteredSlash.length,
+                      );
+                      return;
                     }
-                    aria-label={busy ? 'Running' : 'Send'}
-                    disabled={
-                      busy ||
-                      (!draft.trim() &&
-                        composerTokens.length === 0 &&
-                        pendingAttachments.length === 0 &&
-                        !(queuedComments.length > 0 && onApplyQueuedComments))
+                    if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+                      e.preventDefault();
+                      selectSlash(
+                        (filteredSlash[slashIndex] ?? filteredSlash[0]!).cmd,
+                      );
+                      return;
                     }
-                  >
-                    <CdsIcon
-                      name={busy ? 'Stop' : 'ArrowReturn'}
-                      size="small"
-                      strong={!busy}
-                    />
-                  </button>
-                }
-              />
-            </div>
+                  }
+                  if (e.key === 'Escape' && activePopup) {
+                    e.preventDefault();
+                    setActivePopup(null);
+                    return;
+                  }
+                  if (
+                    e.key === 'Enter' &&
+                    !e.shiftKey &&
+                    !native.isComposing &&
+                    native.keyCode !== 229
+                  ) {
+                    e.preventDefault();
+                    void handleSubmit();
+                  }
+                },
+                placeholder:
+                  composerTokens.length > 0
+                    ? t(language, '继续输入内容…', 'Continue typing…')
+                    : t(
+                        language,
+                        '输入 / 使用命令，或直接发消息',
+                        'Type / for commands',
+                      ),
+                'aria-label': 'Message input',
+              }}
+              submit={
+                <button
+                  type="submit"
+                  data-testid="v4-send-btn"
+                  className={`mpw-primary ${busy ? 'is-stop' : ''} ${draft.trim() || composerTokens.length > 0 || pendingAttachments.length > 0 ? 'is-ready' : 'is-quiet'}`}
+                  title={
+                    busy
+                      ? t(language, '处理中…', 'Running…')
+                      : t(language, '发送 (Enter)', 'Send (Enter)')
+                  }
+                  aria-label={busy ? 'Running' : 'Send'}
+                  disabled={
+                    busy ||
+                    (!draft.trim() &&
+                      composerTokens.length === 0 &&
+                      pendingAttachments.length === 0 &&
+                      !(queuedComments.length > 0 && onApplyQueuedComments))
+                  }
+                >
+                  <CdsIcon
+                    name={busy ? 'Stop' : 'ArrowReturn'}
+                    size="small"
+                    strong={!busy}
+                  />
+                </button>
+              }
+            />
+          </div>
 
-            {activePopup === 'attach' && <ComposerAddMenu language={language} placement={popupPos} skills={skills} connectors={gateway?.connectors}
-              onFiles={() => {setActivePopup(null); fileInputRef.current?.click();}}
+          {activePopup === 'attach' && (
+            <ComposerAddMenu
+              language={language}
+              placement={popupPos}
+              skills={skills}
+              connectors={gateway?.connectors}
+              onFiles={() => {
+                setActivePopup(null);
+                fileInputRef.current?.click();
+              }}
               onFolder={async () => {
                 setActivePopup(null);
                 const path = await window.harnessless?.pickDirectory();
-                if (path) commitComposerToken({kind:'ref', raw:path, label:repoShortName(path), icon:'Folder'});
+                if (path)
+                  commitComposerToken({
+                    kind: 'ref',
+                    raw: path,
+                    label: repoShortName(path),
+                    icon: 'Folder',
+                  });
                 inputRef.current?.focus();
               }}
-              onSlash={() => {setSkillsOnly(false);setSlashIndex(0);setSlashFilter(''); setPopupPos(anchorAboveRect(addBtnRef.current,360,260)); setActivePopup('slash'); inputRef.current?.focus();}}
-              onSelect={raw => {commitComposerToken({kind:raw.startsWith('/') ? 'command' : 'ref', raw, label:raw, icon:'Sparkle'}); setActivePopup(null); inputRef.current?.focus();}}
-              onManageConnectors={() => {setActivePopup(null); onOpenSettings('connectors');}}
-            />}
-            {activePopup === 'slash' ? (
-              <div
-                className="mpw-add-menu mpw-slash-menu"
-                id="composer-add-menu"
-                role="listbox"
-                style={popupPosToStyle(popupPos)}
-              >
-                <div className="mpw-slash-rows" id="composer-slash-rows">
-                  {filteredSlash.length === 0 ? (
-                    <div className="mpw-slash-empty">
-                      {t(language, '无匹配命令', 'No matching commands')}
-                    </div>
-                  ) : (
-                    filteredSlash.map((item, index) => (
-                      <button
-                        key={item.cmd}
-                        type="button"
-                        className="mpw-slash-row"
-                        role="option" aria-selected={index===slashIndex}
-                        onClick={() => selectSlash(item.cmd)}
-                      >
-                        <span className="mpw-slash-text">
-                          <span className="mpw-slash-name">{item.cmd}</span>
-                          <small>
-                            {language === 'en' ? item.descEn : item.descZh}
-                          </small>
-                        </span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            ) : null}
-
-            {activePopup === 'mention' ? (
-              <div
-                className="mpw-model-menu"
-                role="listbox"
-                aria-label="Mention team member"
-                style={{
-                  ...popupPosToStyle(popupPos),
-                  minWidth: 270,
-                }}
-              >
-                {agents.map(agent => (
-                  <button
-                    key={agent.id}
-                    type="button"
-                    className="mpw-model-row"
-                    onClick={() => {
-                      setActivePopup(null);
-                      commitComposerToken({
-                        kind: 'mention',
-                        raw: `@${agent.handle}`,
-                        label: `@${agent.handle}`,
-                        icon: 'Agent',
-                      });
-                      setDraft(prev =>
-                        prev.replace(/(?:^|\s)@[^\s]*$/, '').trim(),
-                      );
-                      inputRef.current?.focus();
-                    }}
-                  >
-                    <span className="mpw-model-name">
-                      <AgentBrandIcon
-                        kernelId={resolveBrandForAgent({
-                          avatarKey: agent.avatarKey,
-                          bindingKind: agent.bindingKind,
-                          providerId: agent.providerId,
-                          harnessId: agent.harnessId,
-                        })}
-                        theme={theme}
-                        size={15}
-                      />
-                      <span className="mpw-model-label">
-                        {localizeAgentName(agent, language)} (@{agent.handle})
+              onSlash={() => {
+                setSkillsOnly(false);
+                setSlashIndex(0);
+                setSlashFilter('');
+                setPopupPos(anchorAboveRect(addBtnRef.current, 360, 260));
+                setActivePopup('slash');
+                inputRef.current?.focus();
+              }}
+              onSelect={raw => {
+                commitComposerToken({
+                  kind: raw.startsWith('/') ? 'command' : 'ref',
+                  raw,
+                  label: raw,
+                  icon: 'Sparkle',
+                });
+                setActivePopup(null);
+                inputRef.current?.focus();
+              }}
+              onManageConnectors={() => {
+                setActivePopup(null);
+                onOpenSettings('connectors');
+              }}
+            />
+          )}
+          {activePopup === 'slash' ? (
+            <div
+              className="mpw-add-menu mpw-slash-menu"
+              id="composer-add-menu"
+              role="listbox"
+              style={popupPosToStyle(popupPos)}
+            >
+              <div className="mpw-slash-rows" id="composer-slash-rows">
+                {filteredSlash.length === 0 ? (
+                  <div className="mpw-slash-empty">
+                    {t(language, '无匹配命令', 'No matching commands')}
+                  </div>
+                ) : (
+                  filteredSlash.map((item, index) => (
+                    <button
+                      key={item.cmd}
+                      type="button"
+                      className="mpw-slash-row"
+                      role="option"
+                      aria-selected={index === slashIndex}
+                      onClick={() => selectSlash(item.cmd)}
+                    >
+                      <span className="mpw-slash-text">
+                        <span className="mpw-slash-name">{item.cmd}</span>
+                        <small>
+                          {language === 'en' ? item.descEn : item.descZh}
+                        </small>
                       </span>
-                    </span>
-                    <span className="mpw-model-source">
-                      {localizeResolvedModelLabel(
-                        agent.resolvedModelLabel,
-                        language,
-                      )}
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  ))
+                )}
               </div>
-            ) : null}
+            </div>
+          ) : null}
 
-            {/* Clean Right-Aligned External Footer Bar (1:1 Image 4) */}
-            <div className="mpw-claude-footer">
-              <button
-                ref={mentionBtnRef}
-                type="button"
-                className="mpw-mention-anchor-hidden"
-                id="composer-mention"
-                aria-hidden="true"
-                tabIndex={-1}
-                onClick={() =>
-                  openAnchoredPopup('mention', mentionBtnRef.current, 280, 240)
+          {activePopup === 'mention' ? (
+            <div
+              className="mpw-model-menu"
+              role="listbox"
+              aria-label="Mention team member"
+              style={{
+                ...popupPosToStyle(popupPos),
+                minWidth: 270,
+              }}
+            >
+              {agents.map(agent => (
+                <button
+                  key={agent.id}
+                  type="button"
+                  className="mpw-model-row"
+                  onClick={() => {
+                    setActivePopup(null);
+                    commitComposerToken({
+                      kind: 'mention',
+                      raw: `@${agent.handle}`,
+                      label: `@${agent.handle}`,
+                      icon: 'Agent',
+                    });
+                    setDraft(prev =>
+                      prev.replace(/(?:^|\s)@[^\s]*$/, '').trim(),
+                    );
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <span className="mpw-model-name">
+                    <AgentBrandIcon
+                      kernelId={resolveBrandForAgent({
+                        avatarKey: agent.avatarKey,
+                        bindingKind: agent.bindingKind,
+                        providerId: agent.providerId,
+                        harnessId: agent.harnessId,
+                      })}
+                      theme={theme}
+                      size={15}
+                    />
+                    <span className="mpw-model-label">
+                      {localizeAgentName(agent, language)} (@{agent.handle})
+                    </span>
+                  </span>
+                  <span className="mpw-model-source">
+                    {localizeResolvedModelLabel(
+                      agent.resolvedModelLabel,
+                      language,
+                    )}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Clean Right-Aligned External Footer Bar (1:1 Image 4) */}
+          <div className="mpw-claude-footer">
+            <button
+              ref={mentionBtnRef}
+              type="button"
+              className="mpw-mention-anchor-hidden"
+              id="composer-mention"
+              aria-hidden="true"
+              tabIndex={-1}
+              onClick={() =>
+                openAnchoredPopup('mention', mentionBtnRef.current, 280, 240)
+              }
+            />
+
+            <div
+              style={{display: 'contents'}}
+              onPointerDownCapture={() => {
+                if (activePopup) setActivePopup(null);
+              }}
+            >
+              <ComposerRunControls
+                language={language}
+                theme={theme}
+                modelCatalog={modelCatalog}
+                coordinator={coordinator}
+                runOptions={runOptions}
+                setRunOptions={setRunOptions}
+                executionMode={executionMode}
+                activeEntry={activeEntry}
+                canSetEffort={canSetEffort}
+                onOpenSettings={() => onOpenSettings('models')}
+                context={
+                  <ComposerContext
+                    language={language}
+                    estimate={contextEstimate}
+                    limit={activeEntry?.contextWindow}
+                  />
                 }
               />
-
-              <div style={{display:'contents'}} onPointerDownCapture={()=>{if (activePopup) setActivePopup(null);}}>
-              <ComposerRunControls language={language} theme={theme} modelCatalog={modelCatalog} coordinator={coordinator}
-                runOptions={runOptions} setRunOptions={setRunOptions} executionMode={executionMode} activeEntry={activeEntry}
-                canSetEffort={canSetEffort} onOpenSettings={() => onOpenSettings('models')}
-                context={<ComposerContext language={language} estimate={contextEstimate} limit={activeEntry?.contextWindow} />}
-              /></div>
             </div>
           </div>
-        </form>
+        </div>
+      </form>
     </ComposerSeat>
   );
 
@@ -2385,7 +2449,7 @@ function MasterChatContent({
     >
       <header className="mpw-header" ref={headerRef}>
         <InteractiveBreadcrumbBar
-          projectName={activeFolderLabel}
+          projectName={session?.projectName || activeFolderLabel}
           currentTitle={
             session
               ? localizeSessionTitle(session.title, language)
@@ -2471,8 +2535,11 @@ function MasterChatContent({
               onClick={() => {
                 setThreadMenuOpen(false);
                 setSessionSubmenu(null);
-                void onOpenFolderPrompt();
+                if (session) onRenameSession(session);
               }}
+              disabled={
+                !session || workspaceBot || session.sessionKind !== 'workspace'
+              }
             >
               <span>{t(language, '重命名', 'Rename')}</span>
               <kbd>R</kbd>
@@ -2598,7 +2665,13 @@ function MasterChatContent({
 
             {sessionSubmenu === 'transcript' ? (
               <div className="mp-session-submenu" role="menu">
-                <TranscriptViewMenu language={language} onClose={()=>{setThreadMenuOpen(false);setSessionSubmenu(null);}}/>
+                <TranscriptViewMenu
+                  language={language}
+                  onClose={() => {
+                    setThreadMenuOpen(false);
+                    setSessionSubmenu(null);
+                  }}
+                />
               </div>
             ) : null}
 
@@ -2890,7 +2963,14 @@ function MasterChatContent({
               </button>
             ) : null}
 
-            <ConversationTranscript scope={String(session?.id) + ':' + currentChannel?.id + ':' + hasContent}
+            <ConversationTranscript
+              scope={
+                String(session?.id) +
+                ':' +
+                currentChannel?.id +
+                ':' +
+                hasContent
+              }
               data-testid="v4-chat-stream"
             >
               {postsWithDates.length === 0 && !historyMarker ? (
@@ -2900,7 +2980,11 @@ function MasterChatContent({
                       ? localizeSessionTitle(session.title, language)
                       : t(language, '新建研发流程', 'New workflow')
                   }
-                  botName={t(language, '工程 Bot', 'Engineering Bot')}
+                  botName={
+                    session?.id === BOT_INBOX_SESSION_ID
+                      ? t(language, 'Harnessless Bot', 'Harnessless Bot')
+                      : t(language, '原生工作线程', 'Native Thread')
+                  }
                   theme={theme}
                   language={language}
                   busy={busy}
@@ -2948,7 +3032,8 @@ function MasterChatContent({
                       a.kind !== 'bot_summary' &&
                       a.kind !== 'workspace_project' &&
                       a.kind !== 'tool_trace' &&
-                      a.kind !== 'prompt_suggestions' && (post.authorKind==='human'||!fileReceipt(a)),
+                      a.kind !== 'prompt_suggestions' &&
+                      (post.authorKind === 'human' || !fileReceipt(a)),
                   );
                   const timeStr = new Date(post.createdAt).toLocaleTimeString(
                     language === 'en' ? 'en-US' : 'zh-CN',
@@ -2977,20 +3062,55 @@ function MasterChatContent({
                           att.kind === 'file',
                       )
                     : [];
-                  const {items:mappedPostTools, activity, summary:reasoningSummary} = postToolActivity(post);
+                  const {
+                    items: mappedPostTools,
+                    activity,
+                    summary: reasoningSummary,
+                  } = postToolActivity(post);
                   const work = botWork.groups.get(post.id);
                   const savedPlan = planFromPost(post);
                   const ownsChief = matchingTurn?.postId === post.id;
-                  const sourcePlan = ownsChief ? matchingTurn.planItems ?? chiefPlans.get(post.id) : chiefPlans.get(post.id);
-                  const stalePlan = ownsChief && sourcePlan === undefined ? priorPlan : undefined;
-                  const awaitsChild = post.id === lastUserPost && sessionThreads.some(thread =>
-                    thread.sourcePostId === post.id && !thread.error && !thread.isStalled &&
-                    ['starting','running','monitoring'].includes(thread.status));
-                  const sourcePhase = ownsChief && matchingTurn.phase !== 'done' && post.id === lastUserPost
-                    ? chiefPlanPhase(matchingTurn) : awaitsChild ? 'waiting' : 'settled';
+                  const sourcePlan = ownsChief
+                    ? (matchingTurn.planItems ?? chiefPlans.get(post.id))
+                    : chiefPlans.get(post.id);
+                  const stalePlan =
+                    ownsChief && sourcePlan === undefined
+                      ? priorPlan
+                      : undefined;
+                  const awaitsChild =
+                    post.id === lastUserPost &&
+                    sessionThreads.some(
+                      thread =>
+                        thread.sourcePostId === post.id &&
+                        !thread.error &&
+                        !thread.isStalled &&
+                        ['starting', 'running', 'monitoring'].includes(
+                          thread.status,
+                        ),
+                    );
+                  const sourcePhase =
+                    ownsChief &&
+                    matchingTurn.phase !== 'done' &&
+                    post.id === lastUserPost
+                      ? chiefPlanPhase(matchingTurn)
+                      : awaitsChild
+                        ? 'waiting'
+                        : 'settled';
                   const directPhase = queuedPlanPhase(post, unreadQueue);
-                  if (savedPlan !== null && !post.content.trim() && post.attachments.every(att => att.traceMode === 'plan')) {
-                    return <PlanStreamCard key={key} planId={post.id} items={savedPlan} language={language} phase={directPhase} />;
+                  if (
+                    savedPlan !== null &&
+                    !post.content.trim() &&
+                    post.attachments.every(att => att.traceMode === 'plan')
+                  ) {
+                    return (
+                      <PlanStreamCard
+                        key={key}
+                        planId={post.id}
+                        items={savedPlan}
+                        language={language}
+                        phase={directPhase}
+                      />
+                    );
                   }
 
                   return (
@@ -3002,9 +3122,13 @@ function MasterChatContent({
                       ) : null}
 
                       {isHuman ? (
-                        <ConversationTurn human actions={messageActions} testId={`collab-post-${post.id}`}
+                        <ConversationTurn
+                          human
+                          actions={messageActions}
+                          testId={`collab-post-${post.id}`}
                           tabIndex={focusPostId === post.id ? -1 : undefined}
-                          additions={humanAtts.length > 0 ? (
+                          additions={
+                            humanAtts.length > 0 ? (
                               <div className="sd-feed-attachments">
                                 {humanAtts.map(att => (
                                   <RichMediaAttachment
@@ -3020,181 +3144,174 @@ function MasterChatContent({
                                   />
                                 ))}
                               </div>
-                            ) : null}>
-                              <MpMarkdown
-                                text={post.content}
-                                onMentionClick={handle => {
-                                  const clean = handle.startsWith('@')
-                                    ? handle
-                                    : `@${handle}`;
-                                  setDraft(prev =>
-                                    prev.includes(clean)
-                                      ? prev
-                                      : prev.trim()
-                                        ? `${prev.trim()} ${clean} `
-                                        : `${clean} `,
-                                  );
-                                  inputRef.current?.focus();
-                                }}
-                                onImageClick={(src, alt) =>
-                                  setLightbox({src, alt})
-                                }
-                              />
+                            ) : null
+                          }
+                        >
+                          <MpMarkdown
+                            text={post.content}
+                            onMentionClick={handle => {
+                              const clean = handle.startsWith('@')
+                                ? handle
+                                : `@${handle}`;
+                              setDraft(prev =>
+                                prev.includes(clean)
+                                  ? prev
+                                  : prev.trim()
+                                    ? `${prev.trim()} ${clean} `
+                                    : `${clean} `,
+                              );
+                              inputRef.current?.focus();
+                            }}
+                            onImageClick={(src, alt) => setLightbox({src, alt})}
+                          />
                         </ConversationTurn>
                       ) : (
-                        <ConversationTurn human={false} actions={messageActions} testId={`collab-post-${post.id}`}
+                        <ConversationTurn
+                          human={false}
+                          actions={messageActions}
+                          testId={`collab-post-${post.id}`}
                           heading={
-                          <div className="mp-chat-speaker-quiet">
-                            {(() => {
-                              const botVis =
-                                resolveBotVisual(post.authorId) ??
-                                (isBotOrchestratorPost(post)
-                                  ? resolveBotVisual('chief-supervisor')
-                                  : null);
-                              return botVis ? (
-                                <span
-                                  className="bot-speaker-mascot"
-                                  aria-hidden="true"
-                                >
-                                  <BotAvatar
-                                    avatar={botVis.avatar}
-                                    avatarColor={botVis.avatarColor}
-                                    avatarOutfit={botVis.avatarOutfit}
-                                    name={
-                                      language === 'zh-CN'
-                                        ? botVis.nameZh
-                                        : botVis.nameEn
-                                    }
-                                    size={20}
-                                    rounded="circle"
-                                  />
-                                </span>
-                              ) : (
-                                <span
-                                  className="ws-agent-circle-avatar is-xs"
-                                  aria-hidden="true"
-                                >
-                                  {post.authorId.includes('archive') ||
-                                  post.authorName.includes('归档') ? (
-                                    <CdsIcon name="FileText" size="xs" />
+                            session?.id === BOT_INBOX_SESSION_ID ? (
+                              <div className="mp-chat-speaker-quiet">
+                                {(() => {
+                                  const botVis =
+                                    resolveBotVisual(post.authorId) ??
+                                    (isBotOrchestratorPost(post)
+                                      ? resolveBotVisual('chief-supervisor')
+                                      : null);
+                                  return botVis ? (
+                                    <span
+                                      className="bot-speaker-mascot"
+                                      aria-hidden="true"
+                                    >
+                                      <BotAvatar
+                                        avatar={botVis.avatar}
+                                        avatarColor={botVis.avatarColor}
+                                        avatarOutfit={botVis.avatarOutfit}
+                                        name={
+                                          language === 'zh-CN'
+                                            ? botVis.nameZh
+                                            : botVis.nameEn
+                                        }
+                                        size={20}
+                                        rounded="circle"
+                                      />
+                                    </span>
                                   ) : (
-                                    <AgentBrandIcon
-                                      kernelId={resolveBrandForAgent({
-                                        avatarKey:
-                                          post.authorAvatar || post.authorId,
-                                      })}
-                                      theme={theme}
-                                      size={13}
-                                    />
+                                    <span
+                                      className="ws-agent-circle-avatar is-xs"
+                                      aria-hidden="true"
+                                    >
+                                      {post.authorId.includes('archive') ||
+                                      post.authorName.includes('归档') ? (
+                                        <CdsIcon name="FileText" size="xs" />
+                                      ) : (
+                                        <AgentBrandIcon
+                                          kernelId={resolveBrandForAgent({
+                                            avatarKey:
+                                              post.authorAvatar ||
+                                              post.authorId,
+                                          })}
+                                          theme={theme}
+                                          size={13}
+                                        />
+                                      )}
+                                    </span>
+                                  );
+                                })()}
+                                <button
+                                  type="button"
+                                  className="cds-assistant-name"
+                                  onClick={() =>
+                                    onOpenTab('profile', {
+                                      memberId: post.authorId,
+                                    })
+                                  }
+                                  title={localizeResolvedModelLabel(
+                                    post.modelLabel,
+                                    language,
                                   )}
-                                </span>
-                              );
-                            })()}
-                            <button
-                              type="button"
-                              className="cds-assistant-name"
-                              onClick={() =>
-                                onOpenTab('profile', {memberId: post.authorId})
-                              }
-                              title={localizeResolvedModelLabel(
-                                post.modelLabel,
-                                language,
-                              )}
-                            >
-                              {localizeAgentName(
-                                {
-                                  id: post.authorId,
-                                  displayName: post.authorName,
-                                },
-                                language,
-                              )}
-                            </button>
-                            {(() => {
-                              const latestBotPostId = [...posts]
-                                .reverse()
-                                .find(isBotOrchestratorPost)?.id;
-                              const postSpans = deriveDelegationSpansForPost(
-                                post,
-                                delegationSpans,
-                                swarmSnapshot?.threads ?? [],
-                                post.id === latestBotPostId,
-                              );
-                              return postSpans.length > 0 ? (
-                                <AgentAvatarStack
-                                  spans={postSpans}
-                                  theme={theme}
+                                >
+                                  {localizeAgentName(
+                                    {
+                                      id: post.authorId,
+                                      displayName: post.authorName,
+                                    },
+                                    language,
+                                  )}
+                                </button>
+                                <HistoricalQueryAction
+                                  post={post}
                                   language={language}
+                                  busy={busy}
+                                  onRecover={onRecoverWorkspaceQuery}
                                 />
-                              ) : null;
-                            })()}
-                            <HistoricalQueryAction
-                              post={post}
-                              language={language}
-                              busy={busy}
-                              onRecover={onRecoverWorkspaceQuery}
-                            />
-                            {post.threadStatus === 'resolved' ? (
-                              <span className="sd-pill is-success">
-                                {t(language, '已确认', 'Resolved')}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          }>
-
-                            {(() => {
-                              const isDispatchNoise =
-                                Boolean(swarmAtt) &&
-                                /^(?:已派发(?:只读分析|线程|任务)[「「]|Dispatched\s+(?:read-only\s+)?(?:thread|analysis))/iu.test(
-                                  post.content.trim(),
-                                );
-                              const dispatchTitle =
-                                liveSwarm?.title ?? swarmAtt?.title ?? '';
-                              const mergedTools: StreamToolCallItem[] = [
-                                ...mappedPostTools,
-                                ...(swarmAtt
-                                  ? [
-                                      {
-                                        id: `dispatch-${post.id}`,
-                                        name: dispatchTitle,
-                                        kind: 'agent' as const,
-                                        target: dispatchTitle,
-                                        state:
-                                          liveSwarm?.status === 'running'
-                                            ? ('busy' as const)
-                                            : liveSwarm?.status === 'failed'
-                                              ? ('failed' as const)
-                                              : ('done' as const),
-                                        onSelect: () => {
-                                          const matchingLive =
-                                            liveSwarm &&
-                                            liveThreads.find(
-                                              lt =>
-                                                lt.threadId ===
-                                                liveSwarm.threadId,
-                                            );
-                                          if (
-                                            matchingLive &&
-                                            onOpenLiveThread
-                                          ) {
-                                            onOpenLiveThread(matchingLive);
-                                          } else {
-                                            onOpenTab('thread', {
-                                              threadId: post.id,
-                                            });
-                                          }
-                                        },
+                                {post.threadStatus === 'resolved' ? (
+                                  <span className="sd-pill is-success">
+                                    {t(language, '已确认', 'Resolved')}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : undefined
+                          }
+                        >
+                          {(() => {
+                            const isDispatchNoise =
+                              Boolean(swarmAtt) &&
+                              /^(?:已派发(?:只读分析|线程|任务)[「「]|Dispatched\s+(?:read-only\s+)?(?:thread|analysis))/iu.test(
+                                post.content.trim(),
+                              );
+                            const dispatchTitle =
+                              liveSwarm?.title ?? swarmAtt?.title ?? '';
+                            const mergedTools: StreamToolCallItem[] = [
+                              ...mappedPostTools,
+                              ...(swarmAtt
+                                ? [
+                                    {
+                                      id: `dispatch-${post.id}`,
+                                      name: dispatchTitle,
+                                      kind: 'agent' as const,
+                                      target: dispatchTitle,
+                                      state:
+                                        liveSwarm?.status === 'running'
+                                          ? ('busy' as const)
+                                          : liveSwarm?.status === 'failed'
+                                            ? ('failed' as const)
+                                            : ('done' as const),
+                                      onSelect: () => {
+                                        const matchingLive =
+                                          liveSwarm &&
+                                          liveThreads.find(
+                                            lt =>
+                                              lt.threadId ===
+                                              liveSwarm.threadId,
+                                          );
+                                        if (matchingLive && onOpenLiveThread) {
+                                          onOpenLiveThread(matchingLive);
+                                        } else {
+                                          onOpenTab('thread', {
+                                            threadId: post.id,
+                                          });
+                                        }
                                       },
-                                    ]
-                                  : []),
-                              ];
+                                    },
+                                  ]
+                                : []),
+                            ];
 
-                              return (
-                                <>
-                                  <TurnActivityBlocks activity={activity}
-                                    summary={reasoningSummary} items={mergedTools} language={language}
-                                    triggerTestId={swarmAtt ? 'sd-swarm-open-btn' : undefined}/>
-                                  {savedPlan && !post.id.startsWith('chief-reply-') && (
+                            return (
+                              <>
+                                <TurnActivityBlocks
+                                  activity={activity}
+                                  summary={reasoningSummary}
+                                  items={mergedTools}
+                                  language={language}
+                                  triggerTestId={
+                                    swarmAtt ? 'sd-swarm-open-btn' : undefined
+                                  }
+                                />
+                                {savedPlan &&
+                                  !post.id.startsWith('chief-reply-') && (
                                     <PlanStreamCard
                                       planId={post.id}
                                       items={savedPlan}
@@ -3202,212 +3319,241 @@ function MasterChatContent({
                                       phase={directPhase}
                                     />
                                   )}
-                                  {!isDispatchNoise ? (
-                                    <div className="mp-chat-answer">
-                                      <MpMarkdown
-                                        text={post.content}
-                                        onMentionClick={handle => {
-                                          const clean = handle.startsWith('@')
-                                            ? handle
-                                            : `@${handle}`;
-                                          commitComposerToken({
-                                            kind: 'mention',
-                                            raw: clean,
-                                            label: clean,
-                                            icon: 'Agent',
-                                          });
-                                          inputRef.current?.focus();
-                                        }}
-                                        onImageClick={(src, alt) =>
-                                          setLightbox({src, alt})
-                                        }
-                                      />
-                                    </div>
-                                  ) : null}
-                                </>
-                              );
-                            })()}
-
-                            <ConversationFileReceipts attachments={post.attachments} {...fileTails.get(post.id)}
-                              settled={fileTails.has(post.id)} save={(id,text)=>onSaveMockupHtml(post.id,id,text)}/>
-
-                            <BotProjectReferences
-                              post={post}
-                              language={language}
-                              onOpenProject={onOpenProjectReference}
-                            />
-                            {swarmAtt ? (
-                              <SwarmThreadCard
-                                attachment={swarmAtt}
-                                liveThread={liveSwarm}
-                                replyCount={replyCount}
-                                language={language}
-                                busy={busy}
-                                onOpenThread={() =>
-                                  onOpenTab('thread', {threadId: post.id})
-                                }
-                                onLaunchNativeTerminal={onLaunchThreadTerminal}
-                                onResumeThread={onResumeSwarmThread}
-                              />
-                            ) : legacyMeetingAtt ? (
-                              <div className="cds-thread-disclosure">
-                                <button
-                                  type="button"
-                                  className="cds-thread-link-btn"
-                                  data-testid="sd-swarm-open-btn"
-                                  onClick={() =>
-                                    onOpenTab('thread', {threadId: post.id})
-                                  }
-                                >
-                                  {legacyMeetingAtt.meetingTitle ||
-                                    legacyMeetingAtt.title}
-                                </button>
-                              </div>
-                            ) : null}
-
-                            {imageAtts.length > 0 ? (
-                              <div
-                                className={
-                                  imageAtts.length >= 2
-                                    ? 'sd-image-grid'
-                                    : 'sd-feed-attachments'
-                                }
-                              >
-                                {imageAtts.map(att => (
-                                  <RichMediaAttachment
-                                    key={att.id}
-                                    postId={post.id}
-                                    attachment={att}
-                                    busy={busy}
-                                    language={language}
-                                    onOpenTab={onOpenTab}
-                                    onZoomImage={(src, alt) =>
-                                      setLightbox({src, alt})
-                                    }
-                                  />
-                                ))}
-                              </div>
-                            ) : null}
-
-                            {otherAtts.length > 0 ? (
-                              <div className="sd-feed-attachments">
-                                {otherAtts.map(att => (
-                                  <RichMediaAttachment
-                                    key={att.id}
-                                    postId={post.id}
-                                    attachment={att}
-                                    busy={busy}
-                                    language={language}
-                                    onOpenTab={onOpenTab}
-                                    onSelectPollOption={onSelectPollOption}
-                                    onSaveMockupHtml={onSaveMockupHtml}
-                                    onZoomImage={(src, alt) =>
-                                      setLightbox({src, alt})
-                                    }
-                                  />
-                                ))}
-                              </div>
-                            ) : null}
-                        </ConversationTurn>
-                      )}
-                      {isHuman && (post.id === lastUserPost || ownsChief || sourcePlan !== undefined) && (
-                        <PlanStreamCard planId={'chief-reply-' + post.id} items={sourcePlan ?? stalePlan} language={language} phase={stalePlan ? 'stale' : sourcePhase} />
-                      )}
-                      {activeTurn?.postId === post.id && (
-                        <ChiefTurnActivity turn={activeTurn} events={chiefToolEvents} language={language} />
-                      )}
-                      {work && (() => {
-                        const summaryPost = work.summary;
-                        const summaryVis =
-                          resolveBotVisual(summaryPost?.authorId) ??
-                          resolveBotVisual('chief-supervisor');
-                        const summaryTimeStr = summaryPost
-                          ? new Date(summaryPost.createdAt).toLocaleTimeString(
-                              language === 'en' ? 'en-US' : 'zh-CN',
-                              {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: language === 'en',
-                              },
-                            )
-                          : '';
-                        return (
-                          <ConversationTurn
-                            human={false}
-                            testId={
-                              summaryPost
-                                ? `collab-post-${summaryPost.id}`
-                                : `bot-work-${post.id}`
-                            }
-                            heading={
-                              <div className="mp-chat-speaker-quiet">
-                                {summaryVis ? (
-                                  <span
-                                    className="bot-speaker-mascot"
-                                    aria-hidden="true"
-                                  >
-                                    <BotAvatar
-                                      avatar={summaryVis.avatar}
-                                      avatarColor={summaryVis.avatarColor}
-                                      avatarOutfit={summaryVis.avatarOutfit}
-                                      name={
-                                        language === 'zh-CN'
-                                          ? summaryVis.nameZh
-                                          : summaryVis.nameEn
+                                {!isDispatchNoise ? (
+                                  <div className="mp-chat-answer">
+                                    <MpMarkdown
+                                      text={post.content}
+                                      onMentionClick={handle => {
+                                        const clean = handle.startsWith('@')
+                                          ? handle
+                                          : `@${handle}`;
+                                        commitComposerToken({
+                                          kind: 'mention',
+                                          raw: clean,
+                                          label: clean,
+                                          icon: 'Agent',
+                                        });
+                                        inputRef.current?.focus();
+                                      }}
+                                      onImageClick={(src, alt) =>
+                                        setLightbox({src, alt})
                                       }
-                                      size={20}
-                                      rounded="circle"
                                     />
-                                  </span>
+                                  </div>
                                 ) : null}
-                                <span className="cds-assistant-name">
-                                  {summaryVis
-                                    ? language === 'zh-CN'
-                                      ? summaryVis.nameZh
-                                      : summaryVis.nameEn
-                                    : t(language, 'Harnessless Bot', 'Harnessless Bot')}
-                                </span>
-                              </div>
+                              </>
+                            );
+                          })()}
+
+                          <ConversationFileReceipts
+                            attachments={post.attachments}
+                            {...fileTails.get(post.id)}
+                            settled={fileTails.has(post.id)}
+                            save={(id, text) =>
+                              onSaveMockupHtml(post.id, id, text)
                             }
-                            actions={
-                              summaryPost ? (
-                                <MessageActions
-                                  post={summaryPost}
-                                  timeLabel={summaryTimeStr}
-                                  language={language}
-                                  busy={busy}
-                                  lastPostId={channelTopPosts.at(-1)?.id}
-                                  onHistory={onPostHistory}
-                                  focusComposer={() => inputRef.current?.focus()}
-                                />
-                              ) : null
-                            }
-                          >
-                            <BotWorkGroup
-                              work={work}
+                          />
+
+                          <BotProjectReferences
+                            post={post}
+                            language={language}
+                            onOpenProject={onOpenProjectReference}
+                          />
+                          {swarmAtt ? (
+                            <SwarmThreadCard
+                              attachment={swarmAtt}
+                              liveThread={liveSwarm}
+                              replyCount={replyCount}
                               language={language}
                               busy={busy}
-                              onOpen={rootId =>
-                                onOpenTab('thread', {threadId: rootId})
+                              onOpenThread={() =>
+                                onOpenTab('thread', {threadId: post.id})
                               }
                               onLaunchNativeTerminal={onLaunchThreadTerminal}
                               onResumeThread={onResumeSwarmThread}
-                              onOpenProject={onOpenProjectReference}
-                              onContinueFailedEdit={(threadId, paths) =>
-                                prepareScopedBotCommand(
-                                  scopedEditResumePrefix(threadId, paths),
-                                  true,
-                                )
-                              }
-                              onRevalidateFailedEdit={threadId =>
-                                prepareScopedBotCommand(
-                                  scopedEditRevalidationCommand(threadId),
-                                )
-                              }
                             />
-                          </ConversationTurn>
-                        );
-                      })()}
+                          ) : legacyMeetingAtt ? (
+                            <div className="cds-thread-disclosure">
+                              <button
+                                type="button"
+                                className="cds-thread-link-btn"
+                                data-testid="sd-swarm-open-btn"
+                                onClick={() =>
+                                  onOpenTab('thread', {threadId: post.id})
+                                }
+                              >
+                                {legacyMeetingAtt.meetingTitle ||
+                                  legacyMeetingAtt.title}
+                              </button>
+                            </div>
+                          ) : null}
+
+                          {imageAtts.length > 0 ? (
+                            <div
+                              className={
+                                imageAtts.length >= 2
+                                  ? 'sd-image-grid'
+                                  : 'sd-feed-attachments'
+                              }
+                            >
+                              {imageAtts.map(att => (
+                                <RichMediaAttachment
+                                  key={att.id}
+                                  postId={post.id}
+                                  attachment={att}
+                                  busy={busy}
+                                  language={language}
+                                  onOpenTab={onOpenTab}
+                                  onZoomImage={(src, alt) =>
+                                    setLightbox({src, alt})
+                                  }
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+
+                          {otherAtts.length > 0 ? (
+                            <div className="sd-feed-attachments">
+                              {otherAtts.map(att => (
+                                <RichMediaAttachment
+                                  key={att.id}
+                                  postId={post.id}
+                                  attachment={att}
+                                  busy={busy}
+                                  language={language}
+                                  onOpenTab={onOpenTab}
+                                  onSelectPollOption={onSelectPollOption}
+                                  onSaveMockupHtml={onSaveMockupHtml}
+                                  onZoomImage={(src, alt) =>
+                                    setLightbox({src, alt})
+                                  }
+                                />
+                              ))}
+                            </div>
+                          ) : null}
+                        </ConversationTurn>
+                      )}
+                      {isHuman &&
+                        (post.id === lastUserPost ||
+                          ownsChief ||
+                          sourcePlan !== undefined) && (
+                          <PlanStreamCard
+                            planId={'chief-reply-' + post.id}
+                            items={sourcePlan ?? stalePlan}
+                            language={language}
+                            phase={stalePlan ? 'stale' : sourcePhase}
+                          />
+                        )}
+                      {activeTurn?.postId === post.id && (
+                        <ChiefTurnActivity
+                          turn={activeTurn}
+                          events={chiefToolEvents}
+                          language={language}
+                        />
+                      )}
+                      {work &&
+                        (() => {
+                          const summaryPost = work.summary;
+                          const summaryVis =
+                            resolveBotVisual(summaryPost?.authorId) ??
+                            resolveBotVisual('chief-supervisor');
+                          const summaryTimeStr = summaryPost
+                            ? new Date(
+                                summaryPost.createdAt,
+                              ).toLocaleTimeString(
+                                language === 'en' ? 'en-US' : 'zh-CN',
+                                {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                  hour12: language === 'en',
+                                },
+                              )
+                            : '';
+                          return (
+                            <ConversationTurn
+                              human={false}
+                              testId={
+                                summaryPost
+                                  ? `collab-post-${summaryPost.id}`
+                                  : `bot-work-${post.id}`
+                              }
+                              heading={
+                                session?.id === BOT_INBOX_SESSION_ID ? (
+                                  <div className="mp-chat-speaker-quiet">
+                                    {summaryVis ? (
+                                      <span
+                                        className="bot-speaker-mascot"
+                                        aria-hidden="true"
+                                      >
+                                        <BotAvatar
+                                          avatar={summaryVis.avatar}
+                                          avatarColor={summaryVis.avatarColor}
+                                          avatarOutfit={summaryVis.avatarOutfit}
+                                          name={
+                                            language === 'zh-CN'
+                                              ? summaryVis.nameZh
+                                              : summaryVis.nameEn
+                                          }
+                                          size={20}
+                                          rounded="circle"
+                                        />
+                                      </span>
+                                    ) : null}
+                                    <span className="cds-assistant-name">
+                                      {summaryVis
+                                        ? language === 'zh-CN'
+                                          ? summaryVis.nameZh
+                                          : summaryVis.nameEn
+                                        : t(
+                                            language,
+                                            'Harnessless Bot',
+                                            'Harnessless Bot',
+                                          )}
+                                    </span>
+                                  </div>
+                                ) : undefined
+                              }
+                              actions={
+                                summaryPost ? (
+                                  <MessageActions
+                                    post={summaryPost}
+                                    timeLabel={summaryTimeStr}
+                                    language={language}
+                                    busy={busy}
+                                    lastPostId={channelTopPosts.at(-1)?.id}
+                                    onHistory={onPostHistory}
+                                    focusComposer={() =>
+                                      inputRef.current?.focus()
+                                    }
+                                  />
+                                ) : null
+                              }
+                            >
+                              <BotWorkGroup
+                                work={work}
+                                language={language}
+                                busy={busy}
+                                onOpen={rootId =>
+                                  onOpenTab('thread', {threadId: rootId})
+                                }
+                                onLaunchNativeTerminal={onLaunchThreadTerminal}
+                                onResumeThread={onResumeSwarmThread}
+                                onOpenProject={onOpenProjectReference}
+                                onContinueFailedEdit={(threadId, paths) =>
+                                  prepareScopedBotCommand(
+                                    scopedEditResumePrefix(threadId, paths),
+                                    true,
+                                  )
+                                }
+                                onRevalidateFailedEdit={threadId =>
+                                  prepareScopedBotCommand(
+                                    scopedEditRevalidationCommand(threadId),
+                                  )
+                                }
+                              />
+                            </ConversationTurn>
+                          );
+                        })()}
                     </Fragment>
                   );
                 })}
@@ -3444,14 +3590,30 @@ function MasterChatContent({
                     msg.traceItems ?? []
                   ).map((tr, i) => ({
                     id: `${msg.id}-tr-${i}`,
-                      name: tr.shell || tr.webFetch ? tr.verb : `${tr.verb} · ${tr.object}`,
-                      input: tr.webFetch ?? tr.toolInput,
-                      fileRead: tr.fileRead, fileEvidence: tr.fileEvidence,
-                      fileChange: tr.fileChange,
-                      target: tr.fileChange?.path ?? tr.fileRead?.path ?? (tr.kernelId ? kernelLabel(tr.kernelId) : undefined),
-                      output: tr.fileChange?.patch ?? (tr.webFetch ? tr.detail ?? tr.object : [tr.outcome, tr.detail].filter(Boolean).join('\n')),
-                      ...tr.shell,
-                      state: tr.status === 'done' || tr.status === 'ok' ? 'done' : tr.status === 'failed' ? 'failed' : 'busy',
+                    name:
+                      tr.shell || tr.webFetch
+                        ? tr.verb
+                        : `${tr.verb} · ${tr.object}`,
+                    input: tr.webFetch ?? tr.toolInput,
+                    fileRead: tr.fileRead,
+                    fileEvidence: tr.fileEvidence,
+                    fileChange: tr.fileChange,
+                    target:
+                      tr.fileChange?.path ??
+                      tr.fileRead?.path ??
+                      (tr.kernelId ? kernelLabel(tr.kernelId) : undefined),
+                    output:
+                      tr.fileChange?.patch ??
+                      (tr.webFetch
+                        ? (tr.detail ?? tr.object)
+                        : [tr.outcome, tr.detail].filter(Boolean).join('\n')),
+                    ...tr.shell,
+                    state:
+                      tr.status === 'done' || tr.status === 'ok'
+                        ? 'done'
+                        : tr.status === 'failed'
+                          ? 'failed'
+                          : 'busy',
                   }));
                   return (
                     <ClaudeToolActivityStack
@@ -3530,14 +3692,22 @@ function MasterChatContent({
                         });
                         await onResolveInboxItem(
                           item,
-                          t(language, '已交由主 Bot 处理', 'Dispatched to Chief Bot'),
+                          t(
+                            language,
+                            '已交由主 Bot 处理',
+                            'Dispatched to Chief Bot',
+                          ),
                         );
                         setSettledTriageReceipts(prev => [
                           ...prev.filter(r => r.id !== item.id),
                           {
                             id: item.id,
                             title: cleanTitle,
-                            actionLabel: t(language, '已交由 Bot 处理', 'Sent to Bot'),
+                            actionLabel: t(
+                              language,
+                              '已交由 Bot 处理',
+                              'Sent to Bot',
+                            ),
                           },
                         ]);
                       }
@@ -3588,8 +3758,15 @@ function MasterChatContent({
           </div>
         )}
 
-        <ConversationTail viewport={streamViewportRef} end={streamEndRef} streaming={Boolean(activeTurn)}
-          language={language} scope={String(session?.id) + ':' + currentChannel?.id + ':' + hasContent} />
+        <ConversationTail
+          viewport={streamViewportRef}
+          end={streamEndRef}
+          streaming={Boolean(activeTurn)}
+          language={language}
+          scope={
+            String(session?.id) + ':' + currentChannel?.id + ':' + hasContent
+          }
+        />
         {composerSeat}
         {!hasContent && !workspaceBot ? (
           <div className="sd-home-quiet-hint">

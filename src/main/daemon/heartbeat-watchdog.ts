@@ -204,7 +204,11 @@ export class HeartbeatWatchdog {
     );
     for (const t of allThreads) {
       if (this.stopped || this.status().paused) break;
-      if (t.status === 'done' || t.status === 'ready' || t.status === 'archived') {
+      if (
+        t.status === 'done' ||
+        t.status === 'ready' ||
+        t.status === 'archived'
+      ) {
         const alert = this.store.suite.getInboxItem('health-' + t.id);
         if (alert && !alert.resolved) {
           this.store.suite.updateInboxItem(alert.id, {

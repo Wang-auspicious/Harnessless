@@ -40,6 +40,23 @@ export function buildOrchestrationSkillGuide(cli = 'harnessless'): string {
 
 ## Commands
 
+### Workspaces, Bots, Workers & Item Ledger
+\`\`\`bash
+${cli} repo list --json
+${cli} worktree ps [--since 7d] [--bot <bot_id>] --json
+${cli} bot list --json
+${cli} bot chats [--bot <bot_id>] --json
+${cli} bot work list [--bot <bot_id>] --json
+${cli} bot item list [--bot <bot_id>] [--all|--status active|needs_you|working|done] --json
+${cli} bot item show <uid> [--bot <bot_id>] --json
+${cli} bot item add --title "<title>" --done-means "<criteria>" [--description "<details>"] [--bot <bot_id>] --json
+${cli} bot item comment <uid> --text "<note>" [--bot <bot_id>] --json
+${cli} bot item set <uid> --status <working|waiting|needs_you|done|canceled> [--note "<why>"] [--ask "<question>"] [--options "A,B"] [--bot <bot_id>] --json
+${cli} bot item done <uid> [--bot <bot_id>] --json
+${cli} orchestration worker-start --bot <bot_id> --title "<title>" --spec "<spec>" [--repo <repo_id>] [--item <uid>] --json
+${cli} orchestration worker-list [--bot <bot_id>] --json
+\`\`\`
+
 ### Runs
 \`\`\`bash
 ${cli} run create --objective "<goal>" [--session <session_id>] [--bot <bot_id>] [--handle <handle>] --json

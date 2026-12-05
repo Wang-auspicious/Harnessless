@@ -319,8 +319,14 @@ export function ThreadMatrixView({
                 {tile.status === 'working' ? (
                   <div className="cds-stream-shimmer-line">
                     <ClaudeWorkingMark className="claude-working-mark" />
-                    <ClaudeShimmerText active text={t(language,'正在推进工具调用与实时验证…','Running tools and live verification…')} />
-
+                    <ClaudeShimmerText
+                      active
+                      text={t(
+                        language,
+                        '正在推进工具调用与实时验证…',
+                        'Running tools and live verification…',
+                      )}
+                    />
                   </div>
                 ) : null}
                 {tile.previewLines.length > 0 ? (

@@ -232,7 +232,8 @@ test(
         );
       }
     } finally {
-      if (saved === undefined) delete process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
+      if (saved === undefined)
+        delete process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK;
       else process.env.HARNESSLESS_BENCHMARK_MODEL_LOCK = saved;
       await runtime.stop();
       await rm(root, {

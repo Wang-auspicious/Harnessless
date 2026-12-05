@@ -231,6 +231,11 @@ test('desktopDataDirectory always resolves harnessless-v2.2 and copies legacy v2
       'sqlite-sentinel-bytes',
     );
   } finally {
-    rmSync(profile, {recursive: true, force: true, maxRetries: 5, retryDelay: 50});
+    rmSync(profile, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   }
 });

@@ -13,7 +13,10 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
-import type {MasterSession, V4SessionDetail} from '../../src/shared/v4-types.ts';
+import type {
+  MasterSession,
+  V4SessionDetail,
+} from '../../src/shared/v4-types.ts';
 
 test('legacy migration classifies temporary paths and groups directory aliases without losing thread history', () => {
   const root = mkdtempSync(join(tmpdir(), 'forge-session-upgrade-'));

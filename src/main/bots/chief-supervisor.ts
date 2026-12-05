@@ -1,5 +1,5 @@
 import {CodexDecisionSession} from '../providers/codex-decision.ts';
-import {chiefToolOutput,chiefToolTarget} from './chief-tool-display.ts';
+import {chiefToolOutput, chiefToolTarget} from './chief-tool-display.ts';
 import {independentThreadCalls} from './independent-thread-calls.ts';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import type {PendingChiefCall} from './chief-turn-journal.ts';
@@ -38,8 +38,12 @@ import {
 import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
 import type {ChiefTools} from './chief-tools.ts';
+import type {ChiefWorkerEscalation} from './chief-worker-reports.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
-import {checkRequirementStageGate} from './chief-stage-routing.ts';
+import {
+  checkRequirementStageGate,
+  preferredPlanningBot,
+} from './chief-stage-routing.ts';
 import {
   invokeLocalCli,
   getDiscoveredCli,
@@ -77,6 +81,8 @@ type ChiefTurn = {
       };
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly workerReports?: readonly Record<string, unknown>[];
+  readonly workerEscalations?: readonly ChiefWorkerEscalation[];
+  readonly inFlightWorkers?: number;
   readonly readOnly?: boolean;
   readonly signal?: AbortSignal;
 };
@@ -501,9 +507,12 @@ export class ChiefSupervisor {
         const refs = note.references ?? [];
         if (
           refs.some(ref =>
-            ['pm-analyst', 'architect-lead', 'agent-pm', 'agent-architect'].includes(
-              ref.botId ?? '',
-            ),
+            [
+              'pm-analyst',
+              'architect-lead',
+              'agent-pm',
+              'agent-architect',
+            ].includes(ref.botId ?? ''),
           )
         ) {
           return true;
@@ -579,13 +588,23 @@ export class ChiefSupervisor {
       post.content,
     );
     if (state.stopped) throw new ChiefTurnStopped(state.stopped);
-    if (state.answer)
+    if (
+      state.answer &&
+      !turn.workerReports?.length &&
+      !turn.workerEscalations?.length
+    )
       return {
         ...state.answer,
         activity: state.activity,
         planItems: state.planItems,
         tools: state.observations,
       };
+    if (
+      state.answer &&
+      (turn.workerReports?.length || turn.workerEscalations?.length)
+    ) {
+      state.answer = null;
+    }
     const totalSteps = this.maxSteps * this.maxSlices;
     const totalMs = this.runRemainingMs
       ? state.elapsed + this.runRemainingMs()
@@ -619,10 +638,11 @@ export class ChiefSupervisor {
       completedTools: state.observations.filter(n => n.ok).length,
       message: language === 'en' ? 'Connecting to model' : '正在连接模型',
     };
-    const recordActivity = (entry:ConversationActivity) => {
-      const blocks = state.activity ??= [];
+    const recordActivity = (entry: ConversationActivity) => {
+      const blocks = (state.activity ??= []);
       const index = blocks.findIndex(block => block.id === entry.id);
-      if (index < 0) blocks.push(entry); else blocks[index] = entry;
+      if (index < 0) blocks.push(entry);
+      else blocks[index] = entry;
     };
     const emitStatus = (patch?: Partial<typeof liveStatus>) => {
       if (patch) liveStatus = {...liveStatus, ...patch};
@@ -632,7 +652,7 @@ export class ChiefSupervisor {
         sessionId: session.id,
         status: {
           ...liveStatus,
-          activity:state.activity?.slice(),
+          activity: state.activity?.slice(),
           elapsedMs: state.elapsed + Math.max(0, nowMs - savedAt),
           heartbeatAt: new Date(nowMs).toISOString(),
         },
@@ -641,7 +661,14 @@ export class ChiefSupervisor {
     const emitTool = (
       ev: Omit<ChiefToolLiveEvent, 'sessionId' | 'postId' | 'timestamp'>,
     ) => {
-      recordActivity({kind:'tool',id:ev.callId,tool:ev.tool,status:ev.status,target:ev.target,detail:ev.output});
+      recordActivity({
+        kind: 'tool',
+        id: ev.callId,
+        tool: ev.tool,
+        status: ev.status,
+        target: ev.target,
+        detail: ev.output,
+      });
       this.publish?.({
         type: 'v4.chief.tool',
         sessionId: session.id,
@@ -735,7 +762,8 @@ export class ChiefSupervisor {
           callId: pending.callId,
           tool: pending.tool,
           status: 'started',
-          target,summary: label,
+          target,
+          summary: label,
         });
         try {
           const result = await untilAbort(signal, () =>
@@ -759,7 +787,9 @@ export class ChiefSupervisor {
           const references = receiptReferences(result);
           const displayOutput = chiefToolOutput(result);
           notes.push({
-            tool: pending.tool, target, displayOutput,
+            tool: pending.tool,
+            target,
+            displayOutput,
             callId: pending.callId,
             ok: true,
             result:
@@ -779,7 +809,9 @@ export class ChiefSupervisor {
             callId: pending.callId,
             tool: pending.tool,
             status: 'completed',
-            target,output: displayOutput,summary: label,
+            target,
+            output: displayOutput,
+            summary: label,
             durationMs: Date.now() - startedAt,
             threadIds: threadIds.length ? threadIds : undefined,
             ok: true,
@@ -793,7 +825,9 @@ export class ChiefSupervisor {
             callId: pending.callId,
             tool: pending.tool,
             status: 'failed',
-            target, output:clip(errText,1200),summary: clip(errText, 240),
+            target,
+            output: clip(errText, 1200),
+            summary: clip(errText, 240),
             durationMs: Date.now() - startedAt,
             ok: false,
           });
@@ -986,12 +1020,23 @@ export class ChiefSupervisor {
           history,
           attachments,
           workerReports: turn.workerReports,
-          ...(turn.workerReports
+          ...(turn.workerEscalations?.length
             ? {
-                nextAction:
-                  'Use the settled reports as evidence for the original request. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
+                workerEscalations: turn.workerEscalations,
+                inFlightWorkers: turn.inFlightWorkers ?? 0,
               }
             : {}),
+          ...(turn.workerEscalations?.length
+            ? {
+                nextAction:
+                  'A worker escalated a high-priority failure. Diagnose the concrete error from workerEscalations/workerReports: if recoverable (e.g., transient connection/gateway error, bad model route, or incomplete instruction), immediately retry or steer that worker (thread_steer with action="continue" or thread_spawn replacement, max 2 retries per task) so it self-heals while sibling workers continue; otherwise report the exact error honestly without faking success.',
+              }
+            : turn.workerReports
+              ? {
+                  nextAction:
+                    'Use the settled reports as evidence for the original request. If any worker failed with a recoverable error, self-heal with thread_steer/thread_spawn; otherwise summarize verified evidence concisely. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
+                }
+              : {}),
           observations: notes.map((note, i) => ({
             tool: note.tool,
             callId: note.callId,
@@ -1025,9 +1070,12 @@ export class ChiefSupervisor {
           if (signal.aborted) return;
           if (kind === 'summary') {
             summary = (summary + delta).slice(-8000);
-            recordActivity({kind:'summary',id:'summary-'+step,text:summary});
-          }
-          else output = (output + delta).slice(0, 65536);
+            recordActivity({
+              kind: 'summary',
+              id: 'summary-' + step,
+              text: summary,
+            });
+          } else output = (output + delta).slice(0, 65536);
           const responseText = streamedFinalText(output);
           liveStatus = {
             ...liveStatus,
@@ -1075,9 +1123,13 @@ export class ChiefSupervisor {
                   thinkingLevel: turn.thinkingLevel ?? 'low',
                   signal,
                   onProgress: progress,
-                  onCommentary: (id,text) => {
+                  onCommentary: (id, text) => {
                     if (signal.aborted) return;
-                    recordActivity({kind:'commentary',id:'text-'+step+'-'+id,text:clip(text,8000)});
+                    recordActivity({
+                      kind: 'commentary',
+                      id: 'text-' + step + '-' + id,
+                      text: clip(text, 8000),
+                    });
                     emitStatus();
                   },
                   onPlan: planItems => {
@@ -1097,7 +1149,7 @@ export class ChiefSupervisor {
               receipt => this.journal.attest(receipt),
             ),
           );
-        // Orca fail-fast rule: never silently switch Chief Bot to a different CLI on error.
+        // Fail-fast rule: never silently switch Chief Bot to a different CLI on error.
         const raw = await invokeStep();
         sentObservations = notes.length;
         signal.throwIfAborted();
@@ -1133,7 +1185,12 @@ export class ChiefSupervisor {
                   ? 'Master agent turn completed.'
                   : 'Harnessless Bot已完成本轮调度与汇总。',
             });
-            return {...state.answer, activity:state.activity, planItems: state.planItems, tools: notes};
+            return {
+              ...state.answer,
+              activity: state.activity,
+              planItems: state.planItems,
+              tools: notes,
+            };
           }
           if ('parallel' in call) {
             call.parallel = call.parallel.map(item => {
@@ -1219,7 +1276,34 @@ export class ChiefSupervisor {
             ),
             language,
           });
-          if (stageGateError) throw Error(stageGateError);
+          if (stageGateError) {
+            const planner = preferredPlanningBot(
+              enabledBots.map(bot => bot.id),
+            );
+            if (
+              call.tool !== 'thread_spawn' ||
+              !planner ||
+              call.args.botId ||
+              call.args.threadKind ||
+              (call.args.targetFiles !== undefined &&
+                !(
+                  Array.isArray(call.args.targetFiles) &&
+                  call.args.targetFiles.length === 0
+                ))
+            ) {
+              throw Error(stageGateError);
+            }
+            call.args = {
+              ...call.args,
+              threadKind: 'bot_task',
+              botId: planner,
+              goal:
+                language === 'en'
+                  ? `Clarify the requirements, acceptance criteria and proposed file scope for: ${post.content}`
+                  : `梳理以下需求的范围、验收标准与预计涉及的文件：${post.content}`,
+            };
+            receipt.argumentHash = sha256Canonical(call.args);
+          }
           const callId = sha256Canonical({
             source: post.id,
             tool: call.tool,

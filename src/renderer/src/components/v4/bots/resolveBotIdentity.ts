@@ -12,24 +12,24 @@ export interface ResolvedBotVisual {
 }
 
 const ROLE_ALIASES: Record<string, string> = {
-  'chief': 'chief-supervisor',
+  chief: 'chief-supervisor',
   'chief-bot': 'chief-supervisor',
   'harnessless-bot': 'chief-supervisor',
-  'master': 'chief-supervisor',
-  'orchestrator': 'chief-supervisor',
-  'pm': 'pm-analyst',
+  master: 'chief-supervisor',
+  orchestrator: 'chief-supervisor',
+  pm: 'pm-analyst',
   'pm-bot': 'pm-analyst',
   'pm-analyst': 'pm-analyst',
   'agent-pm-lead': 'pm-analyst',
-  'architect': 'architect-lead',
-  'builder': 'core-builder',
-  'coder': 'core-builder',
-  'critic': 'independent-critic',
+  architect: 'architect-lead',
+  builder: 'core-builder',
+  coder: 'core-builder',
+  critic: 'independent-critic',
   'review-bot': 'independent-critic',
-  'reviewer': 'independent-critic',
-  'qa': 'qa-visual-verifier',
+  reviewer: 'independent-critic',
+  qa: 'qa-visual-verifier',
   'qa-bot': 'qa-visual-verifier',
-  'verifier': 'qa-visual-verifier',
+  verifier: 'qa-visual-verifier',
 };
 
 export function resolveBotVisual(
@@ -43,7 +43,10 @@ export function resolveBotVisual(
 
   if (liveBots && liveBots.length > 0) {
     const custom = liveBots.find(
-      b => b.id === trimmed || b.id === canonicalId || b.templateId === canonicalId,
+      b =>
+        b.id === trimmed ||
+        b.id === canonicalId ||
+        b.templateId === canonicalId,
     );
     if (custom) {
       return {

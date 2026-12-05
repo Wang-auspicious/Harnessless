@@ -444,6 +444,72 @@ export async function handleBotWorkspaceRoute(
     );
   if (id === 'sidebar-summary' && sub.length === 1 && req.method === 'GET')
     return send(buildBotSidebarSummary(master));
+  if (id === 'repos' && sub.length === 1 && req.method === 'GET') {
+    const repos = hostStore.listRepositories().map(repo => ({
+      id: repo.id,
+      name: repo.name,
+      localPath: repo.localPath,
+      defaultBranch: repo.defaultBranch,
+      verifyCommand: repo.verifyCommand,
+    }));
+    return send({repos});
+  }
+  if (id === 'worktree-ps' && sub.length === 1 && req.method === 'GET') {
+    const sinceDays = Number(url.searchParams.get('sinceDays') ?? '0');
+    const cutoffMs =
+      Number.isFinite(sinceDays) && sinceDays > 0
+        ? Date.now() - sinceDays * 24 * 60 * 60 * 1000
+        : 0;
+    const filterBotId = url.searchParams.get('botId')?.trim() || '';
+    const allChief = listChiefThreads(hostStore);
+    const sessionsById = new Map(
+      hostStore.v4.listConversationSessions().map(s => [s.id, s]),
+    );
+    const reposById = new Map(hostStore.listRepositories().map(r => [r.id, r]));
+    const workers = allChief
+      .filter(th => {
+        if (filterBotId && th.botId !== filterBotId) return false;
+        if (cutoffMs > 0) {
+          const ts = Date.parse(th.updatedAt);
+          if (Number.isFinite(ts) && ts < cutoffMs) return false;
+        }
+        return true;
+      })
+      .map(th => {
+        const sess = sessionsById.get(th.sessionId);
+        const repo = th.repoId ? reposById.get(th.repoId) : null;
+        return {
+          threadId: th.id,
+          sessionId: th.sessionId,
+          repoId: th.repoId || null,
+          projectName:
+            repo?.name ||
+            (sess?.workspacePath
+              ? basename(sess.workspacePath)
+              : sess?.title) ||
+            'Workspace',
+          botId: th.botId,
+          threadKind: th.threadKind,
+          title: th.title,
+          status: th.status,
+          branch: th.branch || null,
+          worktreePath: th.worktreePath || null,
+          modelLabel: th.modelLabel || null,
+          activeTool: th.activeTool,
+          lastSummary: th.lastSummary,
+          error: th.error,
+          updatedAt: th.updatedAt,
+        };
+      });
+    return send({
+      repos: hostStore.listRepositories().map(r => ({
+        id: r.id,
+        name: r.name,
+        localPath: r.localPath,
+      })),
+      workers,
+    });
+  }
   if (
     id === 'chief-supervisor' &&
     action === 'heartbeat' &&
@@ -1001,7 +1067,10 @@ export function buildBotSidebarSummary(
     const finishedWorkers = allWorkers.filter(w => !w.active);
     const workerAttention = runningWorkers.filter(w => w.needsAttention).length;
     const attentionCount = counts.needsYou + workerAttention;
-    const workingCount = Math.max(runningWorkers.length, counts.activeWork);
+    const liveGroupActivity = master.botGroups.getActiveBotActivity(bot.id);
+    const workingCount =
+      Math.max(runningWorkers.length, counts.activeWork) +
+      (liveGroupActivity ? 1 : 0);
     const isPaused = bot.status === 'paused';
     const signal: BotSidebarSignal = isPaused
       ? null
@@ -1011,6 +1080,29 @@ export function buildBotSidebarSummary(
           ? 'working'
           : null;
     const newest = allWorkers[0];
+    const newestRunningChief = allChiefThreads.find(
+      th =>
+        th.botId === bot.id &&
+        ACTIVE_WORKER_STATUSES.has(String(th.status || '')),
+    );
+    const cleanActiveTool =
+      newestRunningChief?.activeTool &&
+      !/-EncodedCommand\b/i.test(newestRunningChief.activeTool)
+        ? newestRunningChief.activeTool
+        : null;
+    const activeActivity = isPaused
+      ? '已暂停'
+      : liveGroupActivity
+        ? liveGroupActivity
+        : cleanActiveTool
+          ? `${cleanActiveTool} · ${newestRunningChief?.title ?? ''}`.trim()
+          : newestRunningChief
+            ? `执行中 · ${newestRunningChief.title}`
+            : counts.needsYou > 0
+              ? `有 ${counts.needsYou} 个事项待你确认`
+              : newest?.status === 'failed'
+                ? `失败 · ${newest.title}`
+                : undefined;
     return {
       botId: bot.id,
       name: bot.name,
@@ -1023,7 +1115,8 @@ export function buildBotSidebarSummary(
       attentionCount,
       unreadCount: 0,
       workingCount,
-      latestPreview: newest?.title || bot.model || '',
+      latestPreview: activeActivity || newest?.title || bot.model || '',
+      activeActivity,
       updatedAt: newest?.updatedAt || bot.updatedAt,
       runningWorkers,
       finishedWorkers,

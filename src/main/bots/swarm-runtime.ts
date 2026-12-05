@@ -1,7 +1,13 @@
 import {scopesOverlap} from '../core/glob-scope.ts';
 import {planAttachment} from '../orchestration/conversation-plan.ts';
-import {shellAttachment, type ShellCall} from '../providers/shell-tool-trace.ts';
-import {webFetchAttachment, type WebFetchCall} from '../providers/web-fetch-receipts.ts';
+import {
+  shellAttachment,
+  type ShellCall,
+} from '../providers/shell-tool-trace.ts';
+import {
+  webFetchAttachment,
+  type WebFetchCall,
+} from '../providers/web-fetch-receipts.ts';
 /**
  * Modified AG2 Actor-Swarm Runtime (TypeScript-native):
  * - Parallel multi-thread fan-out orchestrated by a single PM Lead
@@ -774,14 +780,22 @@ export class SwarmRuntime {
       published = true;
       const attachment = planAttachment(planId, items);
       const post = this.collab.postAgentNotice(thread.sessionId, {
-        id: postId, channelId, parentPostId: thread.rootPostId,
-        authorId: thread.activeAgentId, content: '', attachments: [attachment],
+        id: postId,
+        channelId,
+        parentPostId: thread.rootPostId,
+        authorId: thread.activeAgentId,
+        content: '',
+        attachments: [attachment],
       });
       this.publish({
-        type: 'v4.thread.event', sessionId: thread.sessionId,
+        type: 'v4.thread.event',
+        sessionId: thread.sessionId,
         event: {
-          id: postId + ':' + planId, threadId: thread.threadId,
-          kind: 'plan-updated', summary: attachment.title, data: {items, postId, planId},
+          id: postId + ':' + planId,
+          threadId: thread.threadId,
+          kind: 'plan-updated',
+          summary: attachment.title,
+          data: {items, postId, planId},
           createdAt: post.updatedAt,
         },
       });
@@ -794,33 +808,66 @@ export class SwarmRuntime {
     return (calls: readonly ShellCall[]) => {
       if (!calls.length && !previous.size) return;
       const post = this.collab.postAgentNotice(thread.sessionId, {
-        id:postId, channelId, parentPostId:thread.rootPostId, authorId:thread.activeAgentId,
-        content:'', attachments:[shellAttachment(postId,calls)],
+        id: postId,
+        channelId,
+        parentPostId: thread.rootPostId,
+        authorId: thread.activeAgentId,
+        content: '',
+        attachments: [shellAttachment(postId, calls)],
       });
       for (const call of calls) {
         if (previous.get(call.id) === call) continue;
-        this.publish({type:'v4.thread.event',sessionId:thread.sessionId,event:{
-          id:postId+':'+call.id,threadId:thread.threadId,kind:'tool-call',
-          summary:call.toolName,data:{toolName:call.toolName,shell:call.shell,status:call.state},createdAt:post.updatedAt,
-        }});
+        this.publish({
+          type: 'v4.thread.event',
+          sessionId: thread.sessionId,
+          event: {
+            id: postId + ':' + call.id,
+            threadId: thread.threadId,
+            kind: 'tool-call',
+            summary: call.toolName,
+            data: {
+              toolName: call.toolName,
+              shell: call.shell,
+              status: call.state,
+            },
+            createdAt: post.updatedAt,
+          },
+        });
       }
-      previous = new Map(calls.map(call=>[call.id,call]));
+      previous = new Map(calls.map(call => [call.id, call]));
     };
   }
 
   private threadWebFetch(thread: SwarmThreadRecord, channelId: string) {
-    const turnId=randomUUID();
-    return (call:WebFetchCall) => {
-      const postId='post-fetch-'+turnId+'-'+call.id;
-      const post=this.collab.postAgentNotice(thread.sessionId, {
-        id:postId,channelId,parentPostId:thread.rootPostId,authorId:thread.activeAgentId,
-        content:'',attachments:[webFetchAttachment(call)],
+    const turnId = randomUUID();
+    return (call: WebFetchCall) => {
+      const postId = 'post-fetch-' + turnId + '-' + call.id;
+      const post = this.collab.postAgentNotice(thread.sessionId, {
+        id: postId,
+        channelId,
+        parentPostId: thread.rootPostId,
+        authorId: thread.activeAgentId,
+        content: '',
+        attachments: [webFetchAttachment(call)],
       });
-      this.publish({type:'v4.thread.event',sessionId:thread.sessionId,event:{
-        id:postId+':'+call.id,threadId:thread.threadId,kind:'tool-call',
-        summary:'WebFetch',data:{callId:call.id,toolName:'WebFetch',webFetch:call.input,
-          output:call.output,status:call.status},createdAt:post.updatedAt,
-      }});
+      this.publish({
+        type: 'v4.thread.event',
+        sessionId: thread.sessionId,
+        event: {
+          id: postId + ':' + call.id,
+          threadId: thread.threadId,
+          kind: 'tool-call',
+          summary: 'WebFetch',
+          data: {
+            callId: call.id,
+            toolName: 'WebFetch',
+            webFetch: call.input,
+            output: call.output,
+            status: call.status,
+          },
+          createdAt: post.updatedAt,
+        },
+      });
     };
   }
 
@@ -1100,7 +1147,14 @@ export class SwarmRuntime {
     };
     let result: BotThreadResult;
     try {
-      result = await execution.run(thread, spec.goal, spec, this.threadPlanUpdates(thread, channelId), this.threadShellUpdates(thread, channelId), this.threadWebFetch(thread, channelId));
+      result = await execution.run(
+        thread,
+        spec.goal,
+        spec,
+        this.threadPlanUpdates(thread, channelId),
+        this.threadShellUpdates(thread, channelId),
+        this.threadWebFetch(thread, channelId),
+      );
     } catch {
       result = {
         status: 'failed',

@@ -17,12 +17,18 @@ test('naming budget enforces <= 15 CJK visual width (30 units) across Chinese an
   const clampedZh = clampVisualName(
     '工作者回执 · 实验室器材借还系统全流程需求分析与多阶段架构重构验收 (fork 2)',
   );
-  assert.ok(measureVisualUnits(clampedZh) <= 30, `got ${measureVisualUnits(clampedZh)} for ${clampedZh}`);
+  assert.ok(
+    measureVisualUnits(clampedZh) <= 30,
+    `got ${measureVisualUnits(clampedZh)} for ${clampedZh}`,
+  );
   assert.doesNotMatch(clampedZh, /工作者回执|fork/);
 
   // Over-budget English title -> clamped to <= 30 visual units
   const clampedEn = clampVisualName(
     'Implement customizable SQLite persistence for workspace dashboard layouts',
   );
-  assert.ok(measureVisualUnits(clampedEn) <= 30, `got ${measureVisualUnits(clampedEn)} for ${clampedEn}`);
+  assert.ok(
+    measureVisualUnits(clampedEn) <= 30,
+    `got ${measureVisualUnits(clampedEn)} for ${clampedEn}`,
+  );
 });

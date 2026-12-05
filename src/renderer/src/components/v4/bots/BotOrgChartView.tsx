@@ -46,7 +46,7 @@ function defaultParentForBot(bot: BotManifest): string {
 
 function roleSubtitle(bot: BotManifest, language: StudioLang): string {
   const modelShort = bot.model
-    ? bot.model.split('/').pop() ?? bot.model
+    ? (bot.model.split('/').pop() ?? bot.model)
     : bot.primaryCli;
   const roleLabel =
     bot.kind === 'chief'
@@ -81,7 +81,8 @@ export function BotOrgChartView({
     const byId = new Map(bots.map(b => [b.id, b]));
     const threadsByBot = new Map<string, BotThreadView[]>();
     for (const th of threads) {
-      const owner = th.botId && byId.has(th.botId) ? th.botId : 'chief-supervisor';
+      const owner =
+        th.botId && byId.has(th.botId) ? th.botId : 'chief-supervisor';
       const arr = threadsByBot.get(owner) ?? [];
       arr.push(th);
       threadsByBot.set(owner, arr);
@@ -179,7 +180,10 @@ export function BotOrgChartView({
             }
           }}
         >
-          <span className={`org-status-dot is-${dotStatus}`} aria-hidden="true" />
+          <span
+            className={`org-status-dot is-${dotStatus}`}
+            aria-hidden="true"
+          />
           <BotAvatar
             bot={bot}
             size={36}
@@ -298,7 +302,10 @@ export function BotOrgChartView({
       <div className="org-tree-viewport">
         <ul className="org-tree-root">
           <li className="org-tree-item is-root-human">
-            <div className="org-node-card is-human" data-testid="org-node-human">
+            <div
+              className="org-node-card is-human"
+              data-testid="org-node-human"
+            >
               <div className="org-human-avatar" aria-hidden="true">
                 {ownerName.slice(0, 2).toUpperCase()}
               </div>
@@ -308,7 +315,11 @@ export function BotOrgChartView({
                   <span className="org-node-pill is-human">You</span>
                 </div>
                 <span className="org-node-sub">
-                  {t(language, '工程负责人 · 顶层决策者', 'You · Engineering Lead')}
+                  {t(
+                    language,
+                    '工程负责人 · 顶层决策者',
+                    'You · Engineering Lead',
+                  )}
                 </span>
               </div>
             </div>

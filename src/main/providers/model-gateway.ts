@@ -1642,7 +1642,9 @@ export class ModelGatewayEngine {
     readonly allowCli?: boolean;
     readonly cwd?: string;
     readonly enableTools?: boolean;
+    readonly toolsOverride?: string;
     readonly toolFree?: boolean;
+    readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
     readonly boundProviderAgent?: AgentPersonaRecord;
@@ -1655,9 +1657,13 @@ export class ModelGatewayEngine {
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
     const run = input.composerRun;
-    if (run?.mode === 'local' && !locked) return {
-      mode: 'local-deterministic', modelLabel: '本地规则引擎', providerName: null, text: null,
-    };
+    if (run?.mode === 'local' && !locked)
+      return {
+        mode: 'local-deterministic',
+        modelLabel: '本地规则引擎',
+        providerName: null,
+        text: null,
+      };
     const thinkingLevel = run?.thinkingLevel ?? input.thinkingLevel;
     const allAgents = this.listAgents();
     const agent =
@@ -1735,7 +1741,7 @@ export class ModelGatewayEngine {
       if (attempted.has(key)) return null;
       attempted.add(key);
       const publishPlan = input.onPlan;
-      let responseText = "";
+      let responseText = '';
       let nextTextAt = 0;
       const result = await invokeLocalCli({
         cliId,
@@ -1748,36 +1754,56 @@ export class ModelGatewayEngine {
           : {}),
         strictToolFree: input.toolFree,
         onWebFetch: input.onWebFetch,
-        onCommentary: input.onCommentary && ((id,text) => {
-          responseText='';
-          nextTextAt=0;
-          input.onCommentary?.(id,restorePrivacyMask(text,tokenMap));
-        }),
-        onProgress: input.onResponseText && ((kind, delta) => {
-          if (kind !== 'text') return;
-          responseText = (responseText + delta).slice(0,65536);
-          if (Date.now() < nextTextAt) return;
-          input.onResponseText?.(restorePrivacyMask(responseText, tokenMap));
-          nextTextAt = Date.now() + 80;
-        }),
-        onShellCalls:input.onShellCalls && (calls => {
-          input.onShellCalls!(calls);
-        }),
-        onPlan: publishPlan && (items => {
-          publishPlan(items.map(item => ({
-            ...item, content: restorePrivacyMask(item.content, tokenMap),
-          })));
-        }),
+        onCommentary:
+          input.onCommentary &&
+          ((id, text) => {
+            responseText = '';
+            nextTextAt = 0;
+            input.onCommentary?.(id, restorePrivacyMask(text, tokenMap));
+          }),
+        onProgress:
+          input.onResponseText &&
+          ((kind, delta) => {
+            if (kind !== 'text') return;
+            responseText = (responseText + delta).slice(0, 65536);
+            if (Date.now() < nextTextAt) return;
+            input.onResponseText?.(restorePrivacyMask(responseText, tokenMap));
+            nextTextAt = Date.now() + 80;
+          }),
+        onShellCalls:
+          input.onShellCalls &&
+          (calls => {
+            input.onShellCalls!(calls);
+          }),
+        onPlan:
+          publishPlan &&
+          (items => {
+            publishPlan(
+              items.map(item => ({
+                ...item,
+                content: restorePrivacyMask(item.content, tokenMap),
+              })),
+            );
+          }),
         enableTools: input.toolFree ? false : input.enableTools,
+        toolsOverride: input.toolFree ? undefined : input.toolsOverride,
+        signal: input.signal,
         sessionFile: input.sessionFile,
         resumeSessionId: input.resumeSessionId,
         persistSession: input.persistSession,
         extraEnv: input.extraEnv,
         thinkingLevel,
-        timeoutMs: input.cliTimeoutMs ?? (input.enableTools ? 900_000 : 120_000),
+        timeoutMs:
+          input.cliTimeoutMs ?? (input.enableTools ? 900_000 : 120_000),
       });
       attempted.add(JSON.stringify([cliId, result.model]));
-      if (!result.ok || (!result.text && !result.toolTraces?.some(trace=>trace.publication || trace.artifactOpen))) {
+      if (
+        !result.ok ||
+        (!result.text &&
+          !result.toolTraces?.some(
+            trace => trace.publication || trace.artifactOpen,
+          ))
+      ) {
         lastError = cliFailure(result);
         return null;
       }
@@ -1795,17 +1821,25 @@ export class ModelGatewayEngine {
       };
     };
 
-    const chosenCli = run?.providerId ? undefined : run?.cliId ?? input.cliOverride;
+    const chosenCli = run?.providerId
+      ? undefined
+      : (run?.cliId ?? input.cliOverride);
     if (run?.cliId && !allowLiveCli) {
-      throw new ForgeError('ADAPTER_UNAVAILABLE','当前运行环境已关闭所选 CLI。',503);
+      throw new ForgeError(
+        'ADAPTER_UNAVAILABLE',
+        '当前运行环境已关闭所选 CLI。',
+        503,
+      );
     }
-    // Orca fail-fast discipline: never silently fall through to a different CLI or model
-    // when a caller or Bot explicitly selected a CLI (mirrors orca/skills/orchestration/SKILL.md:48).
+    // Fail-fast discipline: never silently fall through to a different CLI or model
+    // when a caller or Bot explicitly selected a CLI.
     if (allowLiveCli && chosenCli) {
       const requestedModel = run?.model ?? input.modelOverride;
       const response = await tryCli(chosenCli, requestedModel);
       if (response) return response;
-      const failLabel = requestedModel ? `${chosenCli} · ${requestedModel}` : chosenCli;
+      const failLabel = requestedModel
+        ? `${chosenCli} · ${requestedModel}`
+        : chosenCli;
       const failMsg = lastError || `${failLabel} 未返回有效结果。`;
       if (run?.cliId || run?.mode === 'live') {
         throw new ForgeError('ADAPTER_UNAVAILABLE', failMsg, 503);
@@ -1826,7 +1860,8 @@ export class ModelGatewayEngine {
           ? coordinator
           : null;
     if (
-      !input.boundProviderAgent && !run?.providerId &&
+      !input.boundProviderAgent &&
+      !run?.providerId &&
       allowLiveCli &&
       effectiveCliAgent?.harnessId
     ) {
@@ -1851,7 +1886,10 @@ export class ModelGatewayEngine {
     }
 
     // 2. Try HTTP API providers with Magpie-style key/group failover
-    const targets = run?.providerId && run.model ? [{providerId:run.providerId, modelId:run.model}] : this.resolveOrderedTargets(agent, maskedText.length);
+    const targets =
+      run?.providerId && run.model
+        ? [{providerId: run.providerId, modelId: run.model}]
+        : this.resolveOrderedTargets(agent, maskedText.length);
     const allProviderRows = this.db
       .prepare('SELECT * FROM v4_model_providers WHERE enabled = 1')
       .all() as SqlRow[];
@@ -1882,8 +1920,14 @@ export class ModelGatewayEngine {
             keyEntry.rawKey,
             systemPrompt,
             maskedText,
-            provider.models.some(m => m.id === target.modelId && m.supportsReasoning) &&
-              ['openai','openrouter','openai-compatible'].includes(provider.kind) ? run?.thinkingLevel : undefined,
+            provider.models.some(
+              m => m.id === target.modelId && m.supportsReasoning,
+            ) &&
+              ['openai', 'openrouter', 'openai-compatible'].includes(
+                provider.kind,
+              )
+              ? run?.thinkingLevel
+              : undefined,
           );
           if (text) {
             return {
@@ -1903,7 +1947,11 @@ export class ModelGatewayEngine {
     // from one CLI/model to another on failure; surface the exact CLI failure directly).
 
     if (run?.providerId || run?.mode === 'live') {
-      throw new ForgeError('ADAPTER_UNAVAILABLE', lastError || '所选服务商没有返回结果。', 503);
+      throw new ForgeError(
+        'ADAPTER_UNAVAILABLE',
+        lastError || '所选服务商没有返回结果。',
+        503,
+      );
     }
     return {
       mode: 'local-deterministic',
@@ -1989,7 +2037,12 @@ export class ModelGatewayEngine {
       },
       body: JSON.stringify({
         model: modelId,
-        ...(effort ? {reasoning_effort: effort === 'max' ? 'xhigh' : effort, max_completion_tokens:1200} : {temperature:0.3,max_tokens:1200}),
+        ...(effort
+          ? {
+              reasoning_effort: effort === 'max' ? 'xhigh' : effort,
+              max_completion_tokens: 1200,
+            }
+          : {temperature: 0.3, max_tokens: 1200}),
         messages: [
           {role: 'system', content: systemPrompt},
           {role: 'user', content: userPrompt},

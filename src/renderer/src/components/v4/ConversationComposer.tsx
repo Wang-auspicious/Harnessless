@@ -319,7 +319,8 @@ export function ComposerContext({
         : 'var(--cds-ring-accent, #257de0)';
   const radius = 6;
   const circumference = 2 * Math.PI * radius;
-  const dashOffset = circumference * (1 - Math.max(0, Math.min(100, pct)) / 100);
+  const dashOffset =
+    circumference * (1 - Math.max(0, Math.min(100, pct)) / 100);
   const label = t(language, '上下文窗口', 'Context window');
 
   let runningPct = 0;
@@ -406,7 +407,8 @@ export function ComposerContext({
             <div className="ctx-ring-head">
               <span>{label}</span>
               <span className="ctx-ring-total">
-                {formatRingTokens(totalUsed)} / {formatRingTokens(capacity)} ({pct}%)
+                {formatRingTokens(totalUsed)} / {formatRingTokens(capacity)} (
+                {pct}%)
               </span>
             </div>
 
@@ -549,7 +551,11 @@ export function ComposerContext({
               </span>
               <div className="ctx-ring-foot-actions">
                 <select
-                  aria-label={t(language, '自动压缩阈值', 'Auto-compact threshold')}
+                  aria-label={t(
+                    language,
+                    '自动压缩阈值',
+                    'Auto-compact threshold',
+                  )}
                   className="ctx-ring-thresh-select"
                   value={thresholdPct}
                   onChange={e => setThresholdPct(Number(e.target.value))}
@@ -571,7 +577,11 @@ export function ComposerContext({
                       );
                     } else {
                       setCompactNotice(
-                        t(language, '请在对话发送 /compact', 'Send /compact to compact'),
+                        t(
+                          language,
+                          '请在对话发送 /compact',
+                          'Send /compact to compact',
+                        ),
                       );
                     }
                     setTimeout(() => setCompactNotice(null), 2200);

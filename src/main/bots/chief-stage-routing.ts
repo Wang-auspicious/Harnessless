@@ -16,6 +16,16 @@ const PLANNER_BOT_IDS = new Set([
   'agent-architect',
 ]);
 
+export function isPlanningBot(botId: string | undefined): boolean {
+  return PLANNER_BOT_IDS.has(botId ?? '');
+}
+
+export function preferredPlanningBot(
+  ids: readonly string[],
+): string | undefined {
+  return ids.includes('pm-analyst') ? 'pm-analyst' : ids.find(isPlanningBot);
+}
+
 const EXPLICIT_BYPASS_RE =
   /(跳过\s*(需求|pm|spec|规格|分析|评审)|不用\s*(pm|需求分析|写\s*spec|拆解)|直接(写代码|编码|改代码|实现|上手改)|skip\s+(pm|spec|planning|requirements?)|no\s+spec\s+needed|just\s+(code|implement|edit))/i;
 
@@ -68,11 +78,18 @@ export function isPrematureBuilderDispatch(
       (threadKind === 'conversation' || threadKind === 'research') &&
       targetFiles.length === 0;
     if (lightweightReadOnlyKind) return false;
-    if (PLANNER_BOT_IDS.has(botId)) return false;
+    if (
+      isPlanningBot(botId) &&
+      targetFiles.length === 0 &&
+      threadKind !== 'engineering'
+    )
+      return false;
     if (BUILDER_BOT_IDS.has(botId)) return true;
-    // Implicit engineering write thread with explicit targetFiles also skips PM/Architect.
-    if (!botId && targetFiles.length > 0) return true;
-    return false;
+    return (
+      targetFiles.length > 0 ||
+      threadKind === 'engineering' ||
+      (Boolean(args.repoId) && !threadKind)
+    );
   }
 
   if (tool === 'thread_fanout_subagents') {
@@ -81,8 +98,7 @@ export function isPrematureBuilderDispatch(
       if (!item || typeof item !== 'object') return false;
       const entry = item as Record<string, unknown>;
       const readOnly = entry.readOnly === true;
-      const botId = typeof entry.botId === 'string' ? entry.botId.trim() : '';
-      return !readOnly && BUILDER_BOT_IDS.has(botId);
+      return !readOnly;
     });
   }
 
@@ -93,14 +109,11 @@ export function checkRequirementStageGate(
   input: RequirementStageGateInput,
 ): string | null {
   if (input.hasFrozenSpec || input.hasSpecAlignmentEvidence) return null;
-  const planners = input.enabledBotIds.filter(id => PLANNER_BOT_IDS.has(id));
-  if (planners.length === 0) return null;
+  const preferredPlanner = preferredPlanningBot(input.enabledBotIds);
+  if (!preferredPlanner) return null;
   if (!isNewRequirementOrGreenfieldRequest(input.instruction)) return null;
   if (!isPrematureBuilderDispatch(input.tool, input.args)) return null;
 
-  const preferredPlanner = planners.includes('pm-analyst')
-    ? 'pm-analyst'
-    : planners[0]!;
   if (input.language === 'en') {
     return (
       `Stage gate blocked direct implementation dispatch (${input.tool}): this is a new requirement / 0-to-1 build request with no frozen Spec or PM/Architect alignment yet. ` +

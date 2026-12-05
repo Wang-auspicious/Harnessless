@@ -32,6 +32,7 @@ import {
   RequirementClosureEngine,
 } from '../orchestration/engine-exports.ts';
 import {MasterAgentEngine} from '../bots/master-agent.ts';
+import {setRuntimeCliBridgeEnv} from '../providers/local-cli-discovery.ts';
 import {
   benchmarkDesktopView,
   benchmarkModelLocked,
@@ -421,6 +422,10 @@ export class ForgeRuntime {
     this.continuity.recoverInterruptedState();
     replayCheckpointRetractions(this.store, this.master);
     await Promise.all([this.mcpStation.start(), this.httpServer.start()]);
+    setRuntimeCliBridgeEnv({
+      apiUrl: this.httpServer.apiBaseUrl,
+      apiToken: this.httpServer.sessionToken,
+    });
     void resumeChiefThreadQueue({
       master: this.master,
       store: this.store,
@@ -546,6 +551,7 @@ export class ForgeRuntime {
     if (!this.rootAbortController.signal.aborted) {
       this.rootAbortController.abort('shutdown');
     }
+    setRuntimeCliBridgeEnv(null);
     await this.httpServer.stop();
     await waitForCleanup(
       Promise.allSettled([

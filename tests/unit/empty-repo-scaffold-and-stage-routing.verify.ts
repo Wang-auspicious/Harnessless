@@ -30,10 +30,11 @@ function git(cwd: string, ...args: string[]): string {
 
 test('onboardFolder bootstraps committed HEAD for both plain empty folders and unborn-HEAD git repos, and applies 0->1 scaffold fileScope without relaxing existing repos', async () => {
   const root = mkdtempSync(join(tmpdir(), 'empty-repo-scaffold-'));
-  const plainEmpty = join(root, 'plain-empty');
+  const plainEmpty = join(root, 'parent-repo', 'plain-empty');
   const unbornGit = join(root, 'unborn-git');
   const existingRepo = join(root, 'existing-repo');
-  mkdirSync(plainEmpty);
+  mkdirSync(plainEmpty, {recursive: true});
+  git(join(root, 'parent-repo'), 'init');
   mkdirSync(unbornGit);
   mkdirSync(existingRepo);
   git(unbornGit, 'init');
@@ -75,6 +76,11 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
       title: 'Existing App',
     });
 
+    assert.equal(plainDetail.session.workspacePath, plainEmpty);
+    assert.equal(
+      git(join(root, 'parent-repo'), 'status', '--porcelain'),
+      '?? plain-empty/',
+    );
     const plainHead = git(plainEmpty, 'rev-parse', '--verify', 'HEAD');
     const unbornHead = git(unbornGit, 'rev-parse', '--verify', 'HEAD');
     assert.match(plainHead, /^[0-9a-f]{40,64}$/i);
@@ -328,7 +334,7 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
       folderPath: repoDir,
       title: 'Greenfield App',
     });
-    const instruction = '帮我从 0 到 1 做一个个人任务看板网站';
+    const instruction = '我想要做一个校园点餐系统';
     const {post} = await runtime.master.collab.postToChannel(session.id, {
       content: instruction,
       channelId: runtime.master.swarm.getPrimaryChannelId(session.id),
@@ -366,9 +372,8 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
                 args: {
                   repoId: session.repoId,
                   botId: 'core-builder',
-                  title: '直接搭建看板',
-                  goal: '直接写看板前端与后端',
-                  targetFiles: ['package.json', 'index.html'],
+                  title: '校园点餐系统首版',
+                  goal: '直接写校园点餐前端与后端',
                 },
               }),
             };
@@ -386,16 +391,18 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
                 authorization: instruction,
                 args: {
                   repoId: session.repoId,
-                  botId: 'pm-analyst',
-                  threadKind: 'bot_task',
-                  title: '需求澄清与规格拆解',
-                  goal: '先梳理个人任务看板的核心需求、验收标准与文件规划',
+                  title: '校园点餐系统首版',
+                  goal: instruction,
                   autoStart: false,
                 },
               }),
             };
           }
           assert.equal(last?.ok, true);
+          const thread = JSON.parse(last!.result);
+          assert.equal(thread.threadKind, 'bot_task');
+          assert.equal(thread.botId, 'pm-analyst');
+          assert.match(thread.goal, /验收标准/);
           return {
             modelLabel: 'stub-chief',
             text: JSON.stringify({

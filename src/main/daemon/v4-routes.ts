@@ -1,4 +1,11 @@
-import {browserFilePreview, browserFileReference, searchWorkspaceFiles, streamWorkspaceAsset, workspaceEntries, workspaceFileScope} from './workspace-browser.ts';
+import {
+  browserFilePreview,
+  browserFileReference,
+  searchWorkspaceFiles,
+  streamWorkspaceAsset,
+  workspaceEntries,
+  workspaceFileScope,
+} from './workspace-browser.ts';
 import {
   handleBotGroupRoute,
   handleBotWorkspaceRoute,
@@ -24,7 +31,7 @@ import {createReadStream, existsSync} from 'node:fs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import type {IncomingMessage, ServerResponse} from 'node:http';
-import {basename,resolve as resolvePath} from 'node:path';
+import {basename, resolve as resolvePath} from 'node:path';
 import {promisify} from 'node:util';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {probeAgentModelsSync} from '../providers/agent-model-probe.ts';
@@ -45,7 +52,10 @@ import {
 } from '../bots/thread-projection.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import {isQuickChatPage, type QuickChatAnswer} from '../../shared/quick-chat.ts';
+import {
+  isQuickChatPage,
+  type QuickChatAnswer,
+} from '../../shared/quick-chat.ts';
 import type {
   ApprovalStatus,
   CommandActor,
@@ -88,27 +98,59 @@ export interface V4RouteHelpers {
 
 function parseComposerRun(raw: unknown): ConversationRunOptions | undefined {
   if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ForgeError('VALIDATION_ERROR', 'Invalid composer settings', 400);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
+    throw new ForgeError('VALIDATION_ERROR', 'Invalid composer settings', 400);
   const input = raw as Record<string, unknown>;
-  const options = {} as { -readonly [K in keyof ConversationRunOptions]: ConversationRunOptions[K] };
-  for (const key of ['model','providerId'] as const) {
+  const options = {} as {
+    -readonly [K in keyof ConversationRunOptions]: ConversationRunOptions[K];
+  };
+  for (const key of ['model', 'providerId'] as const) {
     if (input[key] !== undefined) options[key] = reqString(input, key, 240);
   }
   const {cliId, mode, thinkingLevel} = input;
   if (cliId !== undefined) {
-    if (typeof cliId !== 'string' || !['agy','codex','pi','claude','gemini','cursor','opencode','kimi','hermes'].includes(cliId))
+    if (
+      typeof cliId !== 'string' ||
+      ![
+        'agy',
+        'codex',
+        'pi',
+        'claude',
+        'gemini',
+        'cursor',
+        'opencode',
+        'kimi',
+        'hermes',
+      ].includes(cliId)
+    )
       throw new ForgeError('VALIDATION_ERROR', 'Unknown CLI selection', 400);
     options.cliId = cliId as NonNullable<ConversationRunOptions['cliId']>;
   }
   if (mode !== undefined) {
-    if (mode !== 'auto' && mode !== 'live' && mode !== 'local') throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
+    if (mode !== 'auto' && mode !== 'live' && mode !== 'local')
+      throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
     options.mode = mode;
   }
   if (thinkingLevel !== undefined) {
-    if (thinkingLevel !== 'low' && thinkingLevel !== 'medium' && thinkingLevel !== 'high' && thinkingLevel !== 'xhigh' && thinkingLevel !== 'max') throw new ForgeError('VALIDATION_ERROR', 'Invalid reasoning effort', 400);
+    if (
+      thinkingLevel !== 'low' &&
+      thinkingLevel !== 'medium' &&
+      thinkingLevel !== 'high' &&
+      thinkingLevel !== 'xhigh' &&
+      thinkingLevel !== 'max'
+    )
+      throw new ForgeError('VALIDATION_ERROR', 'Invalid reasoning effort', 400);
     options.thinkingLevel = thinkingLevel;
   }
-  if ((options.cliId && options.providerId) || (options.providerId && !options.model)) throw new ForgeError('VALIDATION_ERROR', 'Choose a single model connection', 400);
+  if (
+    (options.cliId && options.providerId) ||
+    (options.providerId && !options.model)
+  )
+    throw new ForgeError(
+      'VALIDATION_ERROR',
+      'Choose a single model connection',
+      400,
+    );
   return options;
 }
 
@@ -310,15 +352,18 @@ export async function handleV4Route(
     );
     return true;
   }
-  const transcriptMatch = /^\/api\/v4\/threads\/([^/]+)\/transcript$/.exec(path);
+  const transcriptMatch = /^\/api\/v4\/threads\/([^/]+)\/transcript$/.exec(
+    path,
+  );
   if (req.method === 'GET' && transcriptMatch) {
     const threadId = decodeURIComponent(transcriptMatch[1]!);
     const fromOffset = Math.max(
       0,
       Number(url.searchParams.get('offset') ?? '0') || 0,
     );
-    const row = master.getStore().db
-      .prepare(
+    const row = master
+      .getStore()
+      .db.prepare(
         'SELECT id, model_label, provider_session_id, transcript_path, synced_turn_cursor, context_window_tokens FROM chief_threads WHERE id = ?',
       )
       .get(threadId) as
@@ -833,10 +878,26 @@ export async function handleV4Route(
     return true;
   }
 
+  const projectMatch = /^\/api\/v4\/projects\/([^/]+)$/.exec(path);
+  if (projectMatch && (method === 'PATCH' || method === 'DELETE')) {
+    const title =
+      method === 'PATCH'
+        ? reqString(asRecord(await helpers.readJsonBody(req)), 'title', 200)
+        : undefined;
+    master.manageProject(decodeURIComponent(projectMatch[1]!), title);
+    helpers.sendJson(res, 200, {ok: true});
+    return true;
+  }
+
   // Session-scoped routes
   const sessionRootMatch = /^\/api\/v4\/sessions\/([^/]+)$/.exec(path);
   if (sessionRootMatch) {
     const sessionId = decodeURIComponent(sessionRootMatch[1]!);
+    if (method === 'DELETE') {
+      master.removeConversation(sessionId);
+      helpers.sendJson(res, 200, {ok: true});
+      return true;
+    }
     if (method === 'GET') {
       helpers.sendJson(res, 200, master.getSessionDetail(sessionId));
       return true;
@@ -1101,33 +1162,78 @@ export async function handleV4Route(
     return true;
   }
 
-  const chatFilesMatch=/^\/api\/v4\/sessions\/([^/]+)\/conversation-files$/.exec(path);
-  if(chatFilesMatch && (method==='POST'||method==='GET')){
-    const sessionId=decodeURIComponent(chatFilesMatch[1]!);
-    const session=master.getStore().v4.getSession(sessionId);
-    if(!session)throw new ForgeError('NOT_FOUND','找不到会话。',404);
-    const threadId=url.searchParams.get('thread');
-    const thread=threadId ? getUnifiedThread(master.getStore(),master,threadId) : undefined;
-    if(threadId && (!thread || (thread.sessionId!==sessionId && thread.sourceSessionId!==sessionId)))throw new ForgeError('NOT_FOUND','找不到此会话的线程。',404);
-    const sessionWorkspace = session.workspacePath && session.workspacePath!=='.' ? session.workspacePath :
-      (session.repoId && master.getStore().getRepository(session.repoId)?.localPath) || '';
-    const scope=await workspaceFileScope(master.getStore(),sessionWorkspace,thread ?? undefined);
-    if(method==='GET'){
-      const target=url.searchParams.get('path') ?? '', view=url.searchParams.get('view');
-      if (view==='root') helpers.sendJson(res,200,{name:basename(scope.root) || scope.root});
-      else if (view==='tree') helpers.sendJson(res,200,await workspaceEntries(scope,target));
-      else if (view==='search') helpers.sendJson(res,200,await searchWorkspaceFiles(scope,url.searchParams.get('q')??''));
-      else if (view==='asset') await streamWorkspaceAsset(scope,target,req.headers.range,res);
+  const chatFilesMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/conversation-files$/.exec(path);
+  if (chatFilesMatch && (method === 'POST' || method === 'GET')) {
+    const sessionId = decodeURIComponent(chatFilesMatch[1]!);
+    const session = master.getStore().v4.getSession(sessionId);
+    if (!session) throw new ForgeError('NOT_FOUND', '找不到会话。', 404);
+    const threadId = url.searchParams.get('thread');
+    const thread = threadId
+      ? getUnifiedThread(master.getStore(), master, threadId)
+      : undefined;
+    if (
+      threadId &&
+      (!thread ||
+        (thread.sessionId !== sessionId &&
+          thread.sourceSessionId !== sessionId))
+    )
+      throw new ForgeError('NOT_FOUND', '找不到此会话的线程。', 404);
+    const sessionWorkspace =
+      session.workspacePath && session.workspacePath !== '.'
+        ? session.workspacePath
+        : (session.repoId &&
+            master.getStore().getRepository(session.repoId)?.localPath) ||
+          '';
+    const scope = await workspaceFileScope(
+      master.getStore(),
+      sessionWorkspace,
+      thread ?? undefined,
+    );
+    if (method === 'GET') {
+      const target = url.searchParams.get('path') ?? '',
+        view = url.searchParams.get('view');
+      if (view === 'root')
+        helpers.sendJson(res, 200, {name: basename(scope.root) || scope.root});
+      else if (view === 'tree')
+        helpers.sendJson(res, 200, await workspaceEntries(scope, target));
+      else if (view === 'search')
+        helpers.sendJson(
+          res,
+          200,
+          await searchWorkspaceFiles(scope, url.searchParams.get('q') ?? ''),
+        );
+      else if (view === 'asset')
+        await streamWorkspaceAsset(scope, target, req.headers.range, res);
       else {
-        const preview=await browserFilePreview(scope,target);
-        if (!view && preview.kind!=='text') throw new ForgeError('VALIDATION_ERROR','此文件无法以文本方式预览。',400);
-        helpers.sendJson(res,200,preview);
+        const preview = await browserFilePreview(scope, target);
+        if (!view && preview.kind !== 'text')
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            '此文件无法以文本方式预览。',
+            400,
+          );
+        helpers.sendJson(res, 200, preview);
       }
-    }else{
-      const {references}=asRecord(await helpers.readJsonBody(req));
-      if(!Array.isArray(references)||references.length>64||!references.every(ref=>typeof ref==='string'&&ref.length<=1024))throw new ForgeError('VALIDATION_ERROR','Invalid file references',400);
-      const hits=await Promise.all(references.map(async raw=>[raw,await browserFileReference(scope,raw)]));
-      helpers.sendJson(res,200,Object.fromEntries(hits));
+    } else {
+      const {references} = asRecord(await helpers.readJsonBody(req));
+      if (
+        !Array.isArray(references) ||
+        references.length > 64 ||
+        !references.every(ref => typeof ref === 'string' && ref.length <= 1024)
+      )
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'Invalid file references',
+          400,
+        );
+      const hits = await Promise.all(
+        references.map(async raw => [
+          raw,
+          await browserFileReference(scope, raw),
+        ]),
+      );
+      helpers.sendJson(res, 200, Object.fromEntries(hits));
     }
     return true;
   }
@@ -2487,15 +2593,31 @@ export async function handleV4Route(
     return true;
   }
 
-  const threadHistory = /^\/api\/v4\/sessions\/([^/]+)\/threads\/([^/]+)\/messages\/([^/]+)\/(rewind|fork)$/.exec(path);
+  const threadHistory =
+    /^\/api\/v4\/sessions\/([^/]+)\/threads\/([^/]+)\/messages\/([^/]+)\/(rewind|fork)$/.exec(
+      path,
+    );
   if (method === 'POST' && threadHistory) {
     const body = asRecord(await helpers.readJsonBody(req));
-    const [,sid,tid,mid,action] = threadHistory;
-    const result = changeThreadMessageHistory(master,{sessionId:decodeURIComponent(sid!),threadId:decodeURIComponent(tid!),
-      anchor:decodeURIComponent(mid!),action:action as 'fork'|'rewind',
-      expectedLastPostId:action==='rewind'?reqString(body,'expectedLastPostId',240):undefined,
-      requestId:body.requestId===undefined?undefined:reqString(body,'requestId',80)});
-    helpers.sendJson(res,200,{...result,detail:master.getSessionDetail(result.sessionId)});
+    const [, sid, tid, mid, action] = threadHistory;
+    const result = changeThreadMessageHistory(master, {
+      sessionId: decodeURIComponent(sid!),
+      threadId: decodeURIComponent(tid!),
+      anchor: decodeURIComponent(mid!),
+      action: action as 'fork' | 'rewind',
+      expectedLastPostId:
+        action === 'rewind'
+          ? reqString(body, 'expectedLastPostId', 240)
+          : undefined,
+      requestId:
+        body.requestId === undefined
+          ? undefined
+          : reqString(body, 'requestId', 80),
+    });
+    helpers.sendJson(res, 200, {
+      ...result,
+      detail: master.getSessionDetail(result.sessionId),
+    });
     return true;
   }
   const threadEventsMatch = /^\/api\/v4\/threads\/([^/]+)\/events$/.exec(path);

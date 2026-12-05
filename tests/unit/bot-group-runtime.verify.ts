@@ -412,6 +412,20 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
             providerName: 'pi',
             text: '[ADVISORY] [spec.md] Verified live routing',
             modelLabel: `${input.cliOverride ?? 'pi'} · ${input.modelOverride ?? 'default'}`,
+            providerSessionId: 'prov-sess-critic-1',
+            transcriptPath: input.sessionFile,
+            toolTraces: [
+              {
+                toolName: 'bash',
+                summary: 'git status --short',
+                shell: {
+                  command: 'git status --short',
+                  exitCode: 0,
+                  output: '',
+                },
+                ok: true,
+              },
+            ],
           };
         },
       },
@@ -439,11 +453,33 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
 
     assert.equal(calls.length, 1);
     assert.equal(calls[0]!['allowCli'], true);
-    assert.equal(calls[0]!['toolFree'], true);
-    assert.equal(calls[0]!['enableTools'], false);
+    assert.equal(calls[0]!['toolFree'], false);
+    assert.equal(calls[0]!['enableTools'], true);
+    assert.equal(calls[0]!['toolsOverride'], 'read,bash');
+    assert.equal(calls[0]!['persistSession'], true);
+    assert.match(
+      String(calls[0]!['sessionFile'] ?? ''),
+      /sessions[\\/]groups[\\/]bot-group-member-/,
+    );
+    assert.ok(calls[0]!['signal']);
     assert.equal(calls[0]!['cliOverride'], 'pi');
     assert.equal(calls[0]!['modelOverride'], 'opencode-go/deepseek-v4.1-flash');
     assert.equal(calls[0]!['cwd'], root);
+
+    // Second turn in the same room reuses persistent sessionFile & providerSessionId and preserves toolTraces
+    await runtime.sendMessage({
+      groupId: group.id,
+      text: '@独立审校 Bot second check',
+    });
+    await runtime.waitForIdle();
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1]!['sessionFile'], calls[0]!['sessionFile']);
+    assert.equal(calls[1]!['resumeSessionId'], 'prov-sess-critic-1');
+    const persistedMsgs = runtime.listMessages(group.id);
+    assert.equal(
+      persistedMsgs[0]?.turns[0]?.toolTraces?.[0]?.command,
+      'git status --short',
+    );
 
     process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] = '1';
     await runtime.sendMessage({
@@ -452,8 +488,9 @@ test('BotGroupRuntime defaultInvokeMember routes live CLI/model/cwd and respects
     });
     await runtime.waitForIdle();
 
-    assert.equal(calls.length, 2);
-    assert.equal(calls[1]!['allowCli'], false);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[2]!['allowCli'], false);
+    assert.equal(calls[2]!['enableTools'], false);
   } finally {
     if (prevOffline === undefined) {
       delete process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'];
@@ -543,7 +580,9 @@ test('BotGroup caps multi-bot exponential handoff fan-out at MAX_GROUP_HANDOFFS_
 });
 
 test('BotGroup keeps out-of-band protocolPrompt out of visible message text and rewinds atomically', async () => {
-  const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-oob-rewind-');
+  const {root, db, botWorkspaces} = makeEnv(
+    'harnessless-bot-group-oob-rewind-',
+  );
   try {
     const observedPrompts: string[] = [];
     const runtime = new BotGroupRuntime({

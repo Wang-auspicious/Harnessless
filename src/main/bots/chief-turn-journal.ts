@@ -1,7 +1,10 @@
 import {createHash} from 'node:crypto';
 import type {BenchmarkModelEvidence} from '../providers/benchmark-model-lock.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import type {ConversationPlanItem,ConversationActivity} from '../../shared/v4-types.ts';
+import type {
+  ConversationPlanItem,
+  ConversationActivity,
+} from '../../shared/v4-types.ts';
 
 export const chiefTextHash = (text: string) =>
   createHash('sha256').update(text).digest('hex');

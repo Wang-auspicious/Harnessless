@@ -3,7 +3,10 @@ import {mkdtempSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
-import {SwarmRuntime, fileScopesOverlap} from '../../src/main/bots/swarm-runtime.ts';
+import {
+  SwarmRuntime,
+  fileScopesOverlap,
+} from '../../src/main/bots/swarm-runtime.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import type {
   SwarmSnapshot,

@@ -1,10 +1,20 @@
-import {loadChiefWorkerReports} from '../bots/chief-worker-reports.ts';
+import {
+  loadChiefWorkerEscalations,
+  loadChiefWorkerReports,
+  markEscalationsDelivered,
+} from '../bots/chief-worker-reports.ts';
 import type {ConversationActivity} from '../../shared/v4-types.ts';
 import {chiefToolOutput} from '../bots/chief-tool-display.ts';
-import type {ChatReasoningEffort, ConversationRunOptions} from '../../shared/v4-types.ts';
+import type {
+  ChatReasoningEffort,
+  ConversationRunOptions,
+} from '../../shared/v4-types.ts';
 import {planAttachment} from '../orchestration/conversation-plan.ts';
 import {shellAttachment} from '../providers/shell-tool-trace.ts';
-import {webFetchAttachment, type WebFetchCall} from '../providers/web-fetch-receipts.ts';
+import {
+  webFetchAttachment,
+  type WebFetchCall,
+} from '../providers/web-fetch-receipts.ts';
 /**
  * Multi-Human & Multi-Agent Requirements Collaboration Engine:
  * - Durable Channels, X/Slack-Style Posts, Focused Threads, Reactions & Rich Media
@@ -72,7 +82,10 @@ import {
   historicalCoordinatorFailure,
   locateHistoricalQueries,
 } from '../bots/historical-workspace-query.ts';
-import {kernelIdToCliId, type ModelGatewayEngine} from '../providers/model-gateway.ts';
+import {
+  kernelIdToCliId,
+  type ModelGatewayEngine,
+} from '../providers/model-gateway.ts';
 import {quickChatAttachment} from '../bots/quick-chat-context.ts';
 import {
   ChiefTransportUnavailable,
@@ -1142,15 +1155,30 @@ export class RequirementsCollabEngine {
           .all(sessionId) as SqlRow[]);
 
     const readers = new Map<string, string[]>();
-    for (const entry of this.db.prepare(`SELECT DISTINCT post_id, target_agent_name FROM v4_collab_unread_queue
-      WHERE session_id=? AND status IN ('processing','done')`).all(sessionId)) {
+    for (const entry of this.db
+      .prepare(
+        `SELECT DISTINCT post_id, target_agent_name FROM v4_collab_unread_queue
+      WHERE session_id=? AND status IN ('processing','done')`,
+      )
+      .all(sessionId)) {
       const id = String(entry.post_id);
       const names = readers.get(id) ?? [];
       names.push(String(entry.target_agent_name));
       readers.set(id, names);
     }
-    const hidden = new Set(this.db.prepare('SELECT DISTINCT h.event_id FROM v4_thread_hidden_events h JOIN v4_collab_posts p ON p.id=h.event_id WHERE p.session_id=?').all(sessionId).map(r => String(r.event_id)));
-    const mapped = rows.map(r => ({...this.mapPostRow(r), hiddenInThread:hidden.has(String(r.id)), readBy: readers.get(String(r.id))}));
+    const hidden = new Set(
+      this.db
+        .prepare(
+          'SELECT DISTINCT h.event_id FROM v4_thread_hidden_events h JOIN v4_collab_posts p ON p.id=h.event_id WHERE p.session_id=?',
+        )
+        .all(sessionId)
+        .map(r => String(r.event_id)),
+    );
+    const mapped = rows.map(r => ({
+      ...this.mapPostRow(r),
+      hiddenInThread: hidden.has(String(r.id)),
+      readBy: readers.get(String(r.id)),
+    }));
     const historicalQueries = locateHistoricalQueries(mapped);
     const existing = historicalQueries.size
       ? new Set(mapped.map(post => post.id))
@@ -1210,17 +1238,58 @@ export class RequirementsCollabEngine {
       str(r, 'model_label'),
       content,
     );
-    let attachments = parseJson<PostAttachment[]>(str(r,'attachments_json'),[]);
-    if (attachments.some(att=>att.id.startsWith('chief-receipts-') && att.traceSteps?.some(step=>/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(step.detail ?? '')))) {
-      const row = this.db.prepare('SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=? AND session_id=? AND channel_id=?')
-        .get(str(r,'id').replace(/^chief-reply-/,''),str(r,'session_id'),str(r,'channel_id'));
-      const journal = parseJson<{observations?: {callId?:string; result?:string}[]}>(String(row?.progress_json ?? ''),{});
-      const notes = new Map(journal.observations?.map(note=>[note.callId,note]));
-      attachments = attachments.map(att=>att.id.startsWith('chief-receipts-') ? {...att, traceSteps:att.traceSteps?.map(step=>{
-        if (!/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(step.detail ?? '')) return step;
-        const saved = notes.get(step.id)?.result;
-        return {...step,detail:saved ? chiefToolOutput(parseJson<unknown>(saved,null)) : undefined};
-      })} : att);
+    let attachments = parseJson<PostAttachment[]>(
+      str(r, 'attachments_json'),
+      [],
+    );
+    if (
+      attachments.some(
+        att =>
+          att.id.startsWith('chief-receipts-') &&
+          att.traceSteps?.some(step =>
+            /^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(
+              step.detail ?? '',
+            ),
+          ),
+      )
+    ) {
+      const row = this.db
+        .prepare(
+          'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=? AND session_id=? AND channel_id=?',
+        )
+        .get(
+          str(r, 'id').replace(/^chief-reply-/, ''),
+          str(r, 'session_id'),
+          str(r, 'channel_id'),
+        );
+      const journal = parseJson<{
+        observations?: {callId?: string; result?: string}[];
+      }>(String(row?.progress_json ?? ''), {});
+      const notes = new Map(
+        journal.observations?.map(note => [note.callId, note]),
+      );
+      attachments = attachments.map(att =>
+        att.id.startsWith('chief-receipts-')
+          ? {
+              ...att,
+              traceSteps: att.traceSteps?.map(step => {
+                if (
+                  !/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(
+                    step.detail ?? '',
+                  )
+                )
+                  return step;
+                const saved = notes.get(step.id)?.result;
+                return {
+                  ...step,
+                  detail: saved
+                    ? chiefToolOutput(parseJson<unknown>(saved, null))
+                    : undefined,
+                };
+              }),
+            }
+          : att,
+      );
     }
     return {
       id: str(r, 'id'),
@@ -2680,57 +2749,63 @@ export class RequirementsCollabEngine {
         : undefined;
     const canDelegate = !quickChatScope && !input.parentPostId;
     const delegation = canDelegate ? parseBotDelegation(trimmed) : null;
-    const createPost = () => this.store.atomic(() => {
-      if (
-        !quickChatScope &&
-        benchmarkLocked &&
-        trimmed.startsWith('/') &&
-        !delegation
-      ) {
-        blockBenchmarkModelRoute('rest');
-      }
-      if (!trimmed && !input.attachments?.length) {
-        throw new ForgeError(
-          'VALIDATION_ERROR',
-          'Post content or attachment is required',
-          400,
-        );
-      }
-      const created = this.insertPost({
-        sessionId,
-        channelId,
-        parentPostId: input.parentPostId ?? null,
-        authorId: 'human',
-        authorName:
-          input.authorName?.trim() ||
-          (isEn ? 'You (Eng Lead)' : '你 (研发负责人)'),
-        authorKind: 'human',
-        authorAvatar: 'human',
-        authorColor: '#141413',
-        modelLabel: 'Human Lead',
-        content:
-          trimmed ||
-          (isEn ? 'Uploaded collaborative attachment' : '上传了协同附件'),
-        attachments: quickChatScope
-          ? [
-              {
-                ...quickChatAttachment(
-                  input.quickChatStore ?? this.store,
-                  quickChatScope,
-                  isEn,
-                ),
-                id: randomUUID(),
-              },
-            ]
-          : (input.attachments ?? []).filter(
-              attachment =>
-                attachment?.kind !== 'quick_chat_source' &&
-                attachment?.kind !== 'workspace_project',
-            ),
+    const createPost = () =>
+      this.store.atomic(() => {
+        if (
+          !quickChatScope &&
+          benchmarkLocked &&
+          trimmed.startsWith('/') &&
+          !delegation
+        ) {
+          blockBenchmarkModelRoute('rest');
+        }
+        if (!trimmed && !input.attachments?.length) {
+          throw new ForgeError(
+            'VALIDATION_ERROR',
+            'Post content or attachment is required',
+            400,
+          );
+        }
+        const created = this.insertPost({
+          sessionId,
+          channelId,
+          parentPostId: input.parentPostId ?? null,
+          authorId: 'human',
+          authorName:
+            input.authorName?.trim() ||
+            (isEn ? 'You (Eng Lead)' : '你 (研发负责人)'),
+          authorKind: 'human',
+          authorAvatar: 'human',
+          authorColor: '#141413',
+          modelLabel: 'Human Lead',
+          content:
+            trimmed ||
+            (isEn ? 'Uploaded collaborative attachment' : '上传了协同附件'),
+          attachments: quickChatScope
+            ? [
+                {
+                  ...quickChatAttachment(
+                    input.quickChatStore ?? this.store,
+                    quickChatScope,
+                    isEn,
+                  ),
+                  id: randomUUID(),
+                },
+              ]
+            : (input.attachments ?? []).filter(
+                attachment =>
+                  attachment?.kind !== 'quick_chat_source' &&
+                  attachment?.kind !== 'workspace_project',
+              ),
+        });
+        if (input.composerRun)
+          this.db
+            .prepare(
+              'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
+            )
+            .run(created.id, JSON.stringify(input.composerRun));
+        return created;
       });
-      if (input.composerRun) this.db.prepare('INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)').run(created.id, JSON.stringify(input.composerRun));
-      return created;
-    });
     const finish = (post: CollabPostRecord) =>
       this.finishChannelPost(input, {
         session,
@@ -2767,7 +2842,7 @@ export class RequirementsCollabEngine {
       attachments: input.attachments ?? [],
       author: input.authorName ?? null,
       ...(input.thinkingLevel ? {thinkingLevel: input.thinkingLevel} : {}),
-      ...(input.composerRun ? {composerRun:input.composerRun} : {}),
+      ...(input.composerRun ? {composerRun: input.composerRun} : {}),
       allowCli: input.allowCli ?? null,
       quickChatSource: quickChatScope ?? null,
     });
@@ -3480,8 +3555,13 @@ export class RequirementsCollabEngine {
       JOIN v4_visible_channel_posts p ON p.id=b.post_id
       JOIN v4_collab_unread_queue q ON q.post_id=p.id AND q.target_agent_id='chief-supervisor'
       WHERE (? IS NULL OR b.run_id=?) AND (
-        (b.phase='waiting' AND NOT EXISTS (
-          SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
+        (b.phase='waiting' AND (
+          NOT EXISTS (
+            SELECT 1 FROM orch_dispatches d WHERE d.run_id=b.run_id AND d.status IN ('pending','dispatched')
+          ) OR EXISTS (
+            SELECT 1 FROM orch_messages m
+            WHERE m.run_id=b.run_id AND m.type='escalation' AND m.priority='high' AND m.delivered_at IS NULL
+          )
         )) OR (? AND b.phase IN ('collecting','resuming') AND q.status='queued')
       )`,
       )
@@ -3538,16 +3618,34 @@ export class RequirementsCollabEngine {
       parentPostId: post.parentPostId,
       authorName: isEn ? 'Harnessless Bot' : 'Harnessless Bot',
     };
-    const storedRun = this.db.prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?').get(post.id);
-    const run = storedRun ? parseJson<ConversationRunOptions>(String(storedRun.options_json), {}) : undefined;
+    const storedRun = this.db
+      .prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?')
+      .get(post.id);
+    const run = storedRun
+      ? parseJson<ConversationRunOptions>(String(storedRun.options_json), {})
+      : undefined;
     const mode = run?.mode ?? session.executionMode;
     if (mode === 'local' && !benchmarkModelLocked()) {
-      const summary = workspaceProjectSummary(this.store, this.dataDir, language);
+      const summary = workspaceProjectSummary(
+        this.store,
+        this.dataDir,
+        language,
+      );
       this.store.atomic(() => {
-        this.postAgentNotice(session.id, {...origin, modelLabel: 'Local · workspace snapshot',
-          content: (isEn ? 'Offline workspace snapshot' : '本地离线工作区快照') + '\n\n' + summary.text,
-          attachments: workspaceProjectAttachments(summary, post.id)});
-        this.db.prepare("UPDATE v4_collab_unread_queue SET status='done', processed_at=? WHERE id=?").run(nowIso(), queueId);
+        this.postAgentNotice(session.id, {
+          ...origin,
+          modelLabel: 'Local · workspace snapshot',
+          content:
+            (isEn ? 'Offline workspace snapshot' : '本地离线工作区快照') +
+            '\n\n' +
+            summary.text,
+          attachments: workspaceProjectAttachments(summary, post.id),
+        });
+        this.db
+          .prepare(
+            "UPDATE v4_collab_unread_queue SET status='done', processed_at=? WHERE id=?",
+          )
+          .run(nowIso(), queueId);
       });
       return 1;
     }
@@ -3555,8 +3653,20 @@ export class RequirementsCollabEngine {
       if (allowCli === false)
         throw new ChiefTransportUnavailable('当前请求已关闭本地模型调用。');
       const defaultAgent = this.resolveAgent('coordinator');
-      const agent = run?.providerId && defaultAgent ? {...defaultAgent, bindingKind: 'provider_model' as const, providerId: run.providerId, modelId: run.model ?? null} : defaultAgent;
-      const cliId = run?.cliId ?? (agent?.bindingKind === 'cli_harness' ? kernelIdToCliId(agent.harnessId) : null);
+      const agent =
+        run?.providerId && defaultAgent
+          ? {
+              ...defaultAgent,
+              bindingKind: 'provider_model' as const,
+              providerId: run.providerId,
+              modelId: run.model ?? null,
+            }
+          : defaultAgent;
+      const cliId =
+        run?.cliId ??
+        (agent?.bindingKind === 'cli_harness'
+          ? kernelIdToCliId(agent.harnessId)
+          : null);
       if (
         !benchmarkModelLocked() &&
         agent?.bindingKind === 'cli_harness' &&
@@ -3568,8 +3678,13 @@ export class RequirementsCollabEngine {
       const reports = resuming
         ? loadChiefWorkerReports(this.db, post.id)
         : undefined;
+      const escalationBatch = resuming
+        ? loadChiefWorkerEscalations(this.db, String(resuming.run_id))
+        : undefined;
       const reply = await this.chief.respond({
         workerReports: reports,
+        workerEscalations: escalationBatch?.escalations,
+        inFlightWorkers: escalationBatch?.inFlightWorkers,
         session,
         post,
         language,
@@ -3598,17 +3713,33 @@ export class RequirementsCollabEngine {
                 },
               }
             : cliId
-              ? {kind: 'cli', cliId, model: run?.model ?? (run?.cliId ? null : agent?.modelId ?? null)}
+              ? {
+                  kind: 'cli',
+                  cliId,
+                  model:
+                    run?.model ??
+                    (run?.cliId ? null : (agent?.modelId ?? null)),
+                }
               : undefined,
       });
       this.store.atomic(() => {
         if (!this.chief.journal.replyId(post.id)) {
           const waitingRun =
             'waitingRunId' in reply ? reply.waitingRunId : undefined;
+          const existingDispatchNotice = waitingRun
+            ? this.db
+                .prepare('SELECT id FROM v4_collab_posts WHERE id=?')
+                .get('chief-dispatch-' + post.id)
+            : undefined;
           const answer = this.postAgentNotice(session.id, {
             ...origin,
             ...(waitingRun
-              ? {replyToSourceId: undefined, id: 'chief-dispatch-' + post.id}
+              ? {
+                  replyToSourceId: undefined,
+                  id: existingDispatchNotice
+                    ? `chief-dispatch-${post.id}-${Date.now()}`
+                    : 'chief-dispatch-' + post.id,
+                }
               : {}),
             modelLabel: reply.modelLabel,
             content: reply.content,
@@ -3616,14 +3747,14 @@ export class RequirementsCollabEngine {
               ...(reply.planItems !== undefined
                 ? [planAttachment('chief-plan-' + post.id, reply.planItems)]
                 : []),
-              ...((reply.tools.filter(n => n.tool !== 'protocol').length ||
-                reply.summary ||
-                reply.activity?.length)
+              ...(reply.tools.filter(n => n.tool !== 'protocol').length ||
+              reply.summary ||
+              reply.activity?.length
                 ? [
                     {
                       id: 'chief-receipts-' + post.id,
                       reasoningSummary: reply.summary,
-                      activity:reply.activity,
+                      activity: reply.activity,
                       kind: 'tool_trace',
                       title: isEn ? 'Chief tool receipts' : '总管工具回执',
                       traceMode: 'compact',
@@ -3643,6 +3774,12 @@ export class RequirementsCollabEngine {
                 : []),
             ],
           });
+          if (escalationBatch?.escalations.length) {
+            markEscalationsDelivered(
+              this.db,
+              escalationBatch.escalations.map(e => e.messageId),
+            );
+          }
           if (waitingRun) {
             this.db
               .prepare(
@@ -3650,18 +3787,38 @@ export class RequirementsCollabEngine {
               )
               .run(waitingRun);
           } else {
-            this.chief.journal.bindReply(post.id, answer.id);
-            if (resuming) {
+            const stillRunning = resuming
+              ? Number(
+                  (
+                    this.db
+                      .prepare(
+                        "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+                      )
+                      .get(String(resuming.run_id)) as
+                      {cnt?: number} | undefined
+                  )?.cnt ?? 0,
+                )
+              : 0;
+            if (resuming && stillRunning > 0) {
               this.db
                 .prepare(
-                  "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                  "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
                 )
                 .run(String(resuming.run_id));
-              this.db
-                .prepare(
-                  "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
-                )
-                .run(nowIso(), String(resuming.run_id));
+            } else {
+              this.chief.journal.bindReply(post.id, answer.id);
+              if (resuming) {
+                this.db
+                  .prepare(
+                    "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                  )
+                  .run(String(resuming.run_id));
+                this.db
+                  .prepare(
+                    "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
+                  )
+                  .run(nowIso(), String(resuming.run_id));
+              }
             }
           }
         }
@@ -3675,7 +3832,10 @@ export class RequirementsCollabEngine {
     } catch (error) {
       this.store.atomic(() => {
         if (
-          error instanceof ChiefTransportUnavailable && mode !== 'live' && !run?.cliId && !run?.providerId &&
+          error instanceof ChiefTransportUnavailable &&
+          mode !== 'live' &&
+          !run?.cliId &&
+          !run?.providerId &&
           !benchmarkModelLocked() &&
           !post.attachments.length &&
           isWorkspaceProjectQuery(post.content)
@@ -3718,7 +3878,9 @@ export class RequirementsCollabEngine {
                 activity?: PostAttachment['activity'];
                 planItems?: Parameters<typeof planAttachment>[1];
               };
-              const obs = Array.isArray(prog.observations) ? prog.observations : [];
+              const obs = Array.isArray(prog.observations)
+                ? prog.observations
+                : [];
               const act = Array.isArray(prog.activity) ? prog.activity : [];
               if (prog.planItems && prog.planItems.length > 0) {
                 partialAttachments.push(
@@ -3731,7 +3893,9 @@ export class RequirementsCollabEngine {
                   id: 'chief-receipts-' + post.id,
                   activity: act,
                   kind: 'tool_trace',
-                  title: isEn ? 'Chief tool receipts (partial)' : '总管工具回执（中断前记录）',
+                  title: isEn
+                    ? 'Chief tool receipts (partial)'
+                    : '总管工具回执（中断前记录）',
                   traceMode: 'compact',
                   traceStatus: 'done',
                   traceSteps: visibleObs.map((note, index) => ({
@@ -3752,7 +3916,9 @@ export class RequirementsCollabEngine {
             ...origin,
             modelLabel: isEn ? 'Model request failed' : '模型调用失败',
             content: reason,
-            ...(partialAttachments.length > 0 ? {attachments: partialAttachments} : {}),
+            ...(partialAttachments.length > 0
+              ? {attachments: partialAttachments}
+              : {}),
           });
           this.db
             .prepare(
@@ -3803,7 +3969,12 @@ export class RequirementsCollabEngine {
           id: str(row, 'id'),
           channelId: str(row, 'channel_id'),
           postId,
-          composerRun:row.composer_options ? parseJson<ConversationRunOptions>(String(row.composer_options), {}) : undefined,
+          composerRun: row.composer_options
+            ? parseJson<ConversationRunOptions>(
+                String(row.composer_options),
+                {},
+              )
+            : undefined,
           targetAgentId: str(row, 'target_agent_id'),
           parentPostId: nullableStr(row, 'parent_post_id'),
           content: str(row, 'content') || str(row, 'summary'),
@@ -3972,14 +4143,25 @@ export class RequirementsCollabEngine {
       const planPostId = 'plan-reply-' + item.id;
       let livePlan: PostAttachment | undefined;
       const fetchCalls = new Map<string, WebFetchCall>();
-      const fetchAttachments = () => Array.from(fetchCalls.values(), webFetchAttachment);
-      const activity:ConversationActivity[]=[];
-      const setBlock=(next:ConversationActivity)=>{
-        const index=activity.findIndex(b=>b.id===next.id);
-        if(index<0)activity.push(next);else activity[index]=next;
+      const fetchAttachments = () =>
+        Array.from(fetchCalls.values(), webFetchAttachment);
+      const activity: ConversationActivity[] = [];
+      const setBlock = (next: ConversationActivity) => {
+        const index = activity.findIndex(b => b.id === next.id);
+        if (index < 0) activity.push(next);
+        else activity[index] = next;
       };
-      const commentaryAttachment=():PostAttachment[]=>fetchCalls.size || activity.some(b=>b.kind==='commentary')
-        ? [{id:'activity-'+item.id,kind:'tool_trace',title:'Activity',activity:activity.slice()}]:[];
+      const commentaryAttachment = (): PostAttachment[] =>
+        fetchCalls.size || activity.some(b => b.kind === 'commentary')
+          ? [
+              {
+                id: 'activity-' + item.id,
+                kind: 'tool_trace',
+                title: 'Activity',
+                activity: activity.slice(),
+              },
+            ]
+          : [];
       let liveTools: PostAttachment | undefined;
       let published = false;
       const planReply = {
@@ -3996,30 +4178,69 @@ export class RequirementsCollabEngine {
       };
       const emitProgress = () => {
         published = true;
-        this.insertPost({...planReply, modelLabel:agent.resolvedModelLabel, content:'',
-          attachments:[...commentaryAttachment(),...(livePlan ? [livePlan] : []), ...(liveTools ? [liveTools] : []),...fetchAttachments()]});
+        this.insertPost({
+          ...planReply,
+          modelLabel: agent.resolvedModelLabel,
+          content: '',
+          attachments: [
+            ...commentaryAttachment(),
+            ...(livePlan ? [livePlan] : []),
+            ...(liveTools ? [liveTools] : []),
+            ...fetchAttachments(),
+          ],
+        });
       };
       const inv = await this.gateway
         .invokeAgentModel({
           agentId: agent.id,
           onWebFetch: call => {
-            fetchCalls.set(call.id,call);
-            setBlock({kind:'tool',id:call.id,tool:'WebFetch',status:call.status==='running'?'started':call.status==='failed'?'failed':'completed'});
+            fetchCalls.set(call.id, call);
+            setBlock({
+              kind: 'tool',
+              id: call.id,
+              tool: 'WebFetch',
+              status:
+                call.status === 'running'
+                  ? 'started'
+                  : call.status === 'failed'
+                    ? 'failed'
+                    : 'completed',
+            });
             emitProgress();
           },
-          onCommentary: (id,text) => {
-            setBlock({kind:'commentary',id:'text-'+id,text:text.slice(0,65536)});
+          onCommentary: (id, text) => {
+            setBlock({
+              kind: 'commentary',
+              id: 'text-' + id,
+              text: text.slice(0, 65536),
+            });
             emitProgress();
           },
           onShellCalls: calls => {
-            for(const call of calls)setBlock({kind:'tool',id:call.id,tool:call.toolName,status:call.state==='running'?'started':call.state==='done'?'completed':'failed'});
+            for (const call of calls)
+              setBlock({
+                kind: 'tool',
+                id: call.id,
+                tool: call.toolName,
+                status:
+                  call.state === 'running'
+                    ? 'started'
+                    : call.state === 'done'
+                      ? 'completed'
+                      : 'failed',
+              });
             if (!calls.length && liveTools?.traceSteps) {
-              const cleared = new Set(liveTools.traceSteps.map(step => step.id));
-              for (let i=activity.length-1;i>=0;i--) if (cleared.has(activity[i]!.id)) activity.splice(i,1);
+              const cleared = new Set(
+                liveTools.traceSteps.map(step => step.id),
+              );
+              for (let i = activity.length - 1; i >= 0; i--)
+                if (cleared.has(activity[i]!.id)) activity.splice(i, 1);
             }
 
             if (!published && !calls.length) return;
-            liveTools = calls.length ? shellAttachment('tools-'+item.id,calls) : undefined;
+            liveTools = calls.length
+              ? shellAttachment('tools-' + item.id, calls)
+              : undefined;
             emitProgress();
           },
           composerRun: item.composerRun,
@@ -4045,29 +4266,42 @@ export class RequirementsCollabEngine {
           cwd: readOnlyContext || deferredEdit ? undefined : workspaceCwd,
           enableTools: !readOnlyContext && !deferredEdit,
           toolFree: readOnlyContext || deferredEdit,
-          thinkingLevel: item.composerRun?.thinkingLevel ?? thinkingLevel ?? 'low',
+          thinkingLevel:
+            item.composerRun?.thinkingLevel ?? thinkingLevel ?? 'low',
           allowCli,
         })
         .catch((error: unknown) => ({
           mode: 'local-deterministic' as const,
           modelLabel: agent.resolvedModelLabel,
           text: null,
-          error: error instanceof Error ? error.message : isEn ? 'Model request failed' : '模型调用失败',
+          error:
+            error instanceof Error
+              ? error.message
+              : isEn
+                ? 'Model request failed'
+                : '模型调用失败',
           toolTraces: undefined,
         }));
 
       const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';
-      const liveRequested = item.composerRun?.mode !== 'local' && (item.composerRun?.mode === 'live' || Boolean(item.composerRun?.cliId || item.composerRun?.providerId) ||
-        benchmarkModelLocked() ||
-        (allowCli ??
-          !(
-            process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
-            process.env['NODE_TEST_CONTEXT'] ||
-            process.argv.includes('--test')
-          )));
+      const liveRequested =
+        item.composerRun?.mode !== 'local' &&
+        (item.composerRun?.mode === 'live' ||
+          Boolean(item.composerRun?.cliId || item.composerRun?.providerId) ||
+          benchmarkModelLocked() ||
+          (allowCli ??
+            !(
+              process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
+              process.env['NODE_TEST_CONTEXT'] ||
+              process.argv.includes('--test')
+            )));
       if (
         (liveRequested || item.quickChatSource) &&
-        (!isLiveResponse || (!inv.text?.trim() && !inv.toolTraces?.some(trace=>trace.publication || trace.artifactOpen)))
+        (!isLiveResponse ||
+          (!inv.text?.trim() &&
+            !inv.toolTraces?.some(
+              trace => trace.publication || trace.artifactOpen,
+            )))
       ) {
         this.store.atomic(() => {
           this.insertPost({
@@ -4082,7 +4316,8 @@ export class RequirementsCollabEngine {
             authorColor: agent.accentColor,
             modelLabel: isEn ? 'Model request failed' : '模型调用失败',
             attachments: [
-              ...commentaryAttachment(), ...fetchAttachments(),
+              ...commentaryAttachment(),
+              ...fetchAttachments(),
               ...(livePlan ? [livePlan] : []),
               ...(item.quickChatSource ? [item.quickChatSource] : []),
             ],
@@ -4112,11 +4347,19 @@ export class RequirementsCollabEngine {
         attachments.push(...fetchAttachments());
         attachments.push(...commentaryAttachment());
 
-        for (const trace of inv.toolTraces??[]) if(trace.publication) attachments.push({
-          id:'artifact-'+trace.publication.id+'-'+trace.callId,kind:'file',title:trace.publication.title,publication:trace.publication,
-        });
-        const traces = inv.toolTraces?.filter(trace=>(!liveTools||!trace.shell) &&
-          !(trace.webFetch && trace.callId && fetchCalls.has(trace.callId)));
+        for (const trace of inv.toolTraces ?? [])
+          if (trace.publication)
+            attachments.push({
+              id: 'artifact-' + trace.publication.id + '-' + trace.callId,
+              kind: 'file',
+              title: trace.publication.title,
+              publication: trace.publication,
+            });
+        const traces = inv.toolTraces?.filter(
+          trace =>
+            (!liveTools || !trace.shell) &&
+            !(trace.webFetch && trace.callId && fetchCalls.has(trace.callId)),
+        );
         if (traces && traces.length > 0) {
           attachments.push({
             id: `att-trace-${randomUUID().slice(0, 6)}`,
@@ -4129,9 +4372,11 @@ export class RequirementsCollabEngine {
             traceSteps: traces.map((tr, idx) => ({
               shell: tr.shell,
               webFetch: tr.webFetch,
-              fileChange:tr.fileChange, fileRead:tr.fileRead, toolInput:tr.toolInput,
-              publication:tr.publication,
-              artifactOpen:tr.artifactOpen,
+              fileChange: tr.fileChange,
+              fileRead: tr.fileRead,
+              toolInput: tr.toolInput,
+              publication: tr.publication,
+              artifactOpen: tr.artifactOpen,
               status: tr.ok ? 'done' : 'failed',
               id: tr.callId ?? `st-live-${idx}-${randomUUID().slice(0, 4)}`,
               label: tr.toolName,
@@ -4141,8 +4386,11 @@ export class RequirementsCollabEngine {
           });
         }
 
-        if (!replyContent && inv.toolTraces?.some(trace=>trace.publication || trace.artifactOpen)) {
-          replyContent='';
+        if (
+          !replyContent &&
+          inv.toolTraces?.some(trace => trace.publication || trace.artifactOpen)
+        ) {
+          replyContent = '';
         } else if (inBotInbox && !isLiveResponse) {
           replyContent = workspaceFacts;
         } else if (isCoordinatorLive) {

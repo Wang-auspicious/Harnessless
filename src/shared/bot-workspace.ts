@@ -31,7 +31,8 @@ export const BOT_DOCUMENTS = [
   'TOOLS.md',
 ] as const;
 export type BotDocument = (typeof BOT_DOCUMENTS)[number];
-export type BotKind = 'chief' | 'pm' | 'architect' | 'builder' | 'critic' | 'qa';
+export type BotKind =
+  'chief' | 'pm' | 'architect' | 'builder' | 'critic' | 'qa';
 export type BotWhoCanAsk = 'only_you' | 'team_and_bots';
 
 export interface BotNotificationSettings {

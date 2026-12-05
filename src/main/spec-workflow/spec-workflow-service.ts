@@ -368,13 +368,29 @@ export class SpecWorkflowService {
     }
 
     if (!groupId) {
-      const created = this.botGroups.createGroup({
-        name: `Spec 评审 · ${existing.changeId}`,
-        memberBotIds: memberIds,
-        replyMode: 'mentions_only',
-        projectPath: existing.workspacePath,
-      });
-      groupId = created.id;
+      const reusable = this.botGroups
+        .listGroups()
+        .find(
+          g =>
+            g.projectPath === existing.workspacePath &&
+            /^Spec\s*评审/i.test(g.name),
+        );
+      if (reusable) {
+        const existingIds = new Set(reusable.members.map(m => m.botId));
+        const merged = [...new Set([...existingIds, ...memberIds])];
+        if (merged.length !== existingIds.size) {
+          this.botGroups.updateGroup(reusable.id, {memberBotIds: merged});
+        }
+        groupId = reusable.id;
+      } else {
+        const created = this.botGroups.createGroup({
+          name: `Spec 评审 · ${existing.projectName || existing.changeId}`,
+          memberBotIds: memberIds,
+          replyMode: 'mentions_only',
+          projectPath: existing.workspacePath,
+        });
+        groupId = created.id;
+      }
     }
 
     const nextRound = existing.reviewRounds.length + 1;

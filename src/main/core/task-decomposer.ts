@@ -507,14 +507,20 @@ export function decomposeSpecToTasks(
   const taskByModule = new Map<string, string>();
   if (confirmedDesign) {
     modules.forEach((m, i) => {
-      if (m.allowedPaths.length) taskByModule.set(m.moduleId, 'task-design-' + (i + 1) + '-' + slugify(m.moduleId));
+      if (m.allowedPaths.length)
+        taskByModule.set(
+          m.moduleId,
+          'task-design-' + (i + 1) + '-' + slugify(m.moduleId),
+        );
     });
   }
   for (let i = 0; i < modules.length; i++) {
     const mod = modules[i]!;
     if (confirmedDesign && !mod.allowedPaths.length) continue;
     const modSlug = slugify(mod.title || mod.moduleId);
-    const taskId = taskByModule.get(mod.moduleId) ?? `task-impl-${i + 1}-${modSlug.slice(0, 14)}`;
+    const taskId =
+      taskByModule.get(mod.moduleId) ??
+      `task-impl-${i + 1}-${modSlug.slice(0, 14)}`;
     const isUiOrDocs =
       UI_OR_DOCS_RE.test(mod.title) ||
       mod.allowedPaths.some(p => UI_OR_DOCS_RE.test(p));
@@ -539,8 +545,12 @@ export function decomposeSpecToTasks(
             ? `src/${modSlug.replace(/-/g, '_')}.py`
             : `src/${modSlug}.ts`;
 
-    const scope = confirmedDesign ? [...mod.allowedPaths] : claimNonOverlappingScope(mod.allowedPaths, stackFallbackPath);
-    const dependencies = (confirmedDesign?.moduleDependencies.get(mod.moduleId) ?? []).flatMap(id => {
+    const scope = confirmedDesign
+      ? [...mod.allowedPaths]
+      : claimNonOverlappingScope(mod.allowedPaths, stackFallbackPath);
+    const dependencies = (
+      confirmedDesign?.moduleDependencies.get(mod.moduleId) ?? []
+    ).flatMap(id => {
       const task = taskByModule.get(id);
       return task ? [task] : [];
     });
@@ -624,7 +634,12 @@ export function decomposeSpecToTasks(
     dependsOn: confirmedDesign ? [archTaskId, ...implTaskIds] : implTaskIds,
     fileScope: testScope,
     acceptanceChecks: confirmedDesign
-      ? [...new Set([...verifyCommands, ...modules.flatMap(m => m.verificationChecks)])]
+      ? [
+          ...new Set([
+            ...verifyCommands,
+            ...modules.flatMap(m => m.verificationChecks),
+          ]),
+        ]
       : verifyCommands,
     status: 'pending',
     waveIndex: 2,

@@ -73,7 +73,9 @@ describe('Model Gateway, Multi-Actor Channels & Live PRD->Spec Sync', () => {
 
   it('exercises Gateway providers, routing strategies, channels, threads, polls, mockups, queues, schedules, and Google-Docs Design Doc->Spec compilation', async t => {
     const dataDir = mkdtempSync(join(tmpdir(), 'harnessless-req-collab-data-'));
-    const projectDir = mkdtempSync(join(tmpdir(), 'harnessless-req-collab-repo-'));
+    const projectDir = mkdtempSync(
+      join(tmpdir(), 'harnessless-req-collab-repo-'),
+    );
     const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
 
     try {

@@ -23,6 +23,9 @@ export function initV4Schema(db: DatabaseSync): void {
     );
   }
   db.exec(`
+    CREATE TABLE IF NOT EXISTS v4_removed_conversations (
+      session_id TEXT PRIMARY KEY REFERENCES v4_master_sessions(id) ON DELETE CASCADE
+    );
     CREATE TABLE IF NOT EXISTS v4_new_project_requests (
       request_id TEXT PRIMARY KEY,
       title TEXT NOT NULL,

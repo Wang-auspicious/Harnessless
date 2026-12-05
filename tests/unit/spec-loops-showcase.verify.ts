@@ -17,12 +17,15 @@ test('REAL_ENGINEERING_LOOPS uses standalone project cases within 15-CJK visual 
       `loop title exceeds 15-CJK width: ${loop.title}`,
     );
     assert.ok(
-      loop.projectLabel === 'Software-factory' || loop.projectLabel === 'Magic Pointer',
+      loop.projectLabel === 'Software-factory' ||
+        loop.projectLabel === 'Magic Pointer',
       `expected standalone project label, got: ${loop.projectLabel}`,
     );
   }
 
-  const driftLoop = REAL_ENGINEERING_LOOPS.find(l => l.id === 'loop-archive-wal-t2');
+  const driftLoop = REAL_ENGINEERING_LOOPS.find(
+    l => l.id === 'loop-archive-wal-t2',
+  );
   assert.ok(driftLoop?.specDrift);
   assert.equal(driftLoop.specDrift.fromVersion, 'v1.1');
   assert.equal(driftLoop.specDrift.toVersion, 'v1.2');
@@ -35,10 +38,17 @@ test('all disk guiding files referenced in REAL_ENGINEERING_LOOPS exist and carr
     assert.ok(loop.probes.every(p => p.passed));
     for (const slot of loop.guidingSpine) {
       const abs = resolve(repoRoot, slot.diskPath);
-      assert.ok(existsSync(abs), `missing guiding file on disk: ${slot.diskPath}`);
+      assert.ok(
+        existsSync(abs),
+        `missing guiding file on disk: ${slot.diskPath}`,
+      );
       if (slot.diskPath.endsWith('.md')) {
         const raw = readFileSync(abs, 'utf8');
-        assert.match(raw, /^---\r?\n[\s\S]+?\r?\n---/, `missing YAML frontmatter in ${slot.diskPath}`);
+        assert.match(
+          raw,
+          /^---\r?\n[\s\S]+?\r?\n---/,
+          `missing YAML frontmatter in ${slot.diskPath}`,
+        );
       }
     }
   }

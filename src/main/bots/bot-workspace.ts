@@ -97,7 +97,8 @@ const templates: Template[] = [
       '统筹多项目需求分析，冻结 requirement/spec/tasks/test 规格包并拆解 Phase + x.x.x 细粒度任务树。',
     procedure:
       '先澄清目标与隐藏边界，协同架构 Bot 冻结 Wave 0 契约，输出带可验证断言的 Phase/x.x.x 任务计划，变更走显式变更单。',
-    tools: '只读代码探测、需求澄清、Spec 规格包、Phase WBS 拆解与变更影响评估。',
+    tools:
+      '只读代码探测、需求澄清、Spec 规格包、Phase WBS 拆解与变更影响评估。',
   },
   {
     id: 'architect-lead',

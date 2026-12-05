@@ -82,7 +82,11 @@ export function composerCommands(
   );
 }
 
-function flyout(anchor: HTMLElement, width: number, compact = false): CSSProperties {
+function flyout(
+  anchor: HTMLElement,
+  width: number,
+  compact = false,
+): CSSProperties {
   const box = anchor.getBoundingClientRect();
   const parent = anchor.parentElement?.getBoundingClientRect() ?? box;
   const right = parent.right + width + 8 <= window.innerWidth;
