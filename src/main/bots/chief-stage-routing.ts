@@ -1,0 +1,116 @@
+export interface RequirementStageGateInput {
+  readonly instruction: string;
+  readonly tool: string;
+  readonly args: Record<string, unknown>;
+  readonly enabledBotIds: readonly string[];
+  readonly hasFrozenSpec: boolean;
+  readonly hasSpecAlignmentEvidence: boolean;
+  readonly language?: 'zh-CN' | 'en';
+}
+
+const BUILDER_BOT_IDS = new Set(['core-builder', 'agent-engineer']);
+const PLANNER_BOT_IDS = new Set([
+  'pm-analyst',
+  'architect-lead',
+  'agent-pm',
+  'agent-architect',
+]);
+
+const EXPLICIT_BYPASS_RE =
+  /(跳过\s*(需求|pm|spec|规格|分析|评审)|不用\s*(pm|需求分析|写\s*spec|拆解)|直接(写代码|编码|改代码|实现|上手改)|skip\s+(pm|spec|planning|requirements?)|no\s+spec\s+needed|just\s+(code|implement|edit))/i;
+
+const EXPLICIT_FILE_TARGET_RE =
+  /(?:^|[\s`"'(（【])(?:[a-zA-Z0-9_.-]+\/)+[a-zA-Z0-9_.-]+\.[a-zA-Z0-9]{1,8}(?:$|[\s`"')）】.,，。:：])|(?:^|[\s`"'(（【])[a-zA-Z0-9_-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|css|html|json|md|yml|yaml|sql|txt)(?:$|[\s`"')）】.,，。:：])/i;
+
+const NEW_REQUIREMENT_OR_GREENFIELD_RE =
+  /(0\s*(?:->|→|到|-to-)\s*1|从\s*0\s*到\s*1|从零(?:开始|搭建|构建|做|开发|建站)?|全新(?:项目|应用|网站|系统|产品)|新建(?:一个)?(?:项目|网站|应用|软件|系统|工具|页面|看板|平台)|建站|做(?:一?个|一款).{0,24}(?:网站|网页|应用|软件|系统|工具|页面|小程序|看板|平台|app|web|cli|服务|博客|商城|后台|游戏)|开发(?:一?个|一款).{0,24}(?:新功能|网站|应用|软件|系统|工具|模块|平台|页面)|新增(?:一?个)?.{0,24}(?:需求|功能|模块|页面|能力)|新需求|from\s+scratch|0-to-1|greenfield|build\s+(?:a|an)\s+(?:new\s+)?(?:app|application|website|web\s+app|tool|system|platform|dashboard|service|cli)|create\s+(?:a|an)\s+new\s+(?:app|application|website|feature|project|tool|service)|new\s+(?:feature|requirement))/i;
+
+const PURE_BUGFIX_RE =
+  /^(?!.*(0\s*(?:->|→|到|-to-)\s*1|从零|新建|建站|做一?个|from\s+scratch)).*(修复|修一下|排查|bug|报错|崩溃|异常|回归|fix\s+(?:the\s+)?bug|hotfix)/i;
+
+export function isNewRequirementOrGreenfieldRequest(
+  instruction: string,
+): boolean {
+  const text = instruction.trim();
+  if (!text) return false;
+  if (EXPLICIT_BYPASS_RE.test(text)) return false;
+  if (PURE_BUGFIX_RE.test(text) && EXPLICIT_FILE_TARGET_RE.test(text)) {
+    return false;
+  }
+  const hasNewBuildIntent = NEW_REQUIREMENT_OR_GREENFIELD_RE.test(text);
+  if (!hasNewBuildIntent) return false;
+  // Explicit targeted file edit without greenfield 0->1 phrasing stays allowed.
+  const isGreenfield =
+    /(0\s*(?:->|→|到|-to-)\s*1|从\s*0\s*到\s*1|从零|建站|全新|from\s+scratch|0-to-1|greenfield)/i.test(
+      text,
+    );
+  if (!isGreenfield && EXPLICIT_FILE_TARGET_RE.test(text)) {
+    return false;
+  }
+  return true;
+}
+
+export function isPrematureBuilderDispatch(
+  tool: string,
+  args: Record<string, unknown>,
+): boolean {
+  if (tool === 'thread_spawn') {
+    const botId = typeof args.botId === 'string' ? args.botId.trim() : '';
+    const threadKind =
+      typeof args.threadKind === 'string' ? args.threadKind.trim() : '';
+    const targetFiles = Array.isArray(args.targetFiles)
+      ? args.targetFiles.filter(
+          (item): item is string =>
+            typeof item === 'string' && item.trim() !== '',
+        )
+      : [];
+    const lightweightReadOnlyKind =
+      (threadKind === 'conversation' || threadKind === 'research') &&
+      targetFiles.length === 0;
+    if (lightweightReadOnlyKind) return false;
+    if (PLANNER_BOT_IDS.has(botId)) return false;
+    if (BUILDER_BOT_IDS.has(botId)) return true;
+    // Implicit engineering write thread with explicit targetFiles also skips PM/Architect.
+    if (!botId && targetFiles.length > 0) return true;
+    return false;
+  }
+
+  if (tool === 'thread_fanout_subagents') {
+    const subtasks = Array.isArray(args.subtasks) ? args.subtasks : [];
+    return subtasks.some(item => {
+      if (!item || typeof item !== 'object') return false;
+      const entry = item as Record<string, unknown>;
+      const readOnly = entry.readOnly === true;
+      const botId = typeof entry.botId === 'string' ? entry.botId.trim() : '';
+      return !readOnly && BUILDER_BOT_IDS.has(botId);
+    });
+  }
+
+  return false;
+}
+
+export function checkRequirementStageGate(
+  input: RequirementStageGateInput,
+): string | null {
+  if (input.hasFrozenSpec || input.hasSpecAlignmentEvidence) return null;
+  const planners = input.enabledBotIds.filter(id => PLANNER_BOT_IDS.has(id));
+  if (planners.length === 0) return null;
+  if (!isNewRequirementOrGreenfieldRequest(input.instruction)) return null;
+  if (!isPrematureBuilderDispatch(input.tool, input.args)) return null;
+
+  const preferredPlanner = planners.includes('pm-analyst')
+    ? 'pm-analyst'
+    : planners[0]!;
+  if (input.language === 'en') {
+    return (
+      `Stage gate blocked direct implementation dispatch (${input.tool}): this is a new requirement / 0-to-1 build request with no frozen Spec or PM/Architect alignment yet. ` +
+      `Dispatch ${preferredPlanner} (and/or architect-lead) first via thread_spawn(botId="${preferredPlanner}", threadKind="bot_task", autoStart=true), ` +
+      'meeting_convene(kind="req_clarification"), or note_or_adr_write(kind="ai_spec") before dispatching core-builder.'
+    );
+  }
+  return (
+    `阶段门禁拦截：当前是新需求 / 0→1 构建请求，且尚无已冻结的 Spec 或需求/架构规格对齐产物，禁止跳过 PM/架构分析直接派发给实现工程师（${input.tool}）。` +
+    `请先调度 ${preferredPlanner}（以及按需协同 architect-lead）完成需求澄清、验收标准与文件规划——可调用 ` +
+    `thread_spawn(botId="${preferredPlanner}", threadKind="bot_task", autoStart=true)、meeting_convene(kind="req_clarification") 或 note_or_adr_write(kind="ai_spec")（或引导在 Specs 面板完成冻结），再进入 core-builder 编码阶段。`
+  );
+}

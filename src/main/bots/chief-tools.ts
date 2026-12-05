@@ -32,6 +32,10 @@ import {createWorkspaceTask} from '../orchestration/task-context.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
+import {
+  EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  isBootstrapEmptyRepoFiles,
+} from './scoped-bot-edit.ts';
 import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
 
 const description: Record<ChiefToolName, string> = {
@@ -258,10 +262,29 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           [repo],
           focusQuery,
         );
+        const trackedProbe = await runner.run({
+          executable: 'git',
+          args: ['ls-tree', '-r', '--name-only', '-z', 'HEAD'],
+          cwd: repo.localPath,
+          timeoutMs: 3000,
+        });
+        const trackedFiles =
+          trackedProbe.exitCode === 0
+            ? trackedProbe.stdout.split('\0').filter(Boolean)
+            : p.matchedFiles.map(m => m.filePath);
+        const isBootstrapEmptyRepo = isBootstrapEmptyRepoFiles(trackedFiles);
         return {
           repoId,
           verifyCommand: repo.verifyCommand,
           totalFiles: p.scannedFilesCount,
+          isBootstrapEmptyRepo,
+          ...(isBootstrapEmptyRepo
+            ? {
+                scaffoldWriteMaxFiles: EMPTY_REPO_SCAFFOLD_MAX_FILES,
+                scaffoldHint:
+                  '0→1 空仓脚手架：完成需求与架构规格对齐后，派发写任务时请在 targetFiles / fileScope 明确列出待新建的 1–12 个相对文件路径。',
+              }
+            : {}),
           matches: p.matchedFiles.slice(0, 32),
           imports: p.importEdges.slice(0, 32),
           commands: p.detectedVerifyCommands,

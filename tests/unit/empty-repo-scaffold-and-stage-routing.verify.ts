@@ -1,0 +1,416 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs';
+import {rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {test} from 'node:test';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {
+  DEFAULT_MAX_SCOPED_FILES,
+  EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  diagnoseFileScopeError,
+  isBootstrapEmptyRepoFiles,
+  validFileScope,
+} from '../../src/main/bots/scoped-bot-edit.ts';
+import {
+  checkRequirementStageGate,
+  isNewRequirementOrGreenfieldRequest,
+} from '../../src/main/bots/chief-stage-routing.ts';
+import {createChiefThreadHandlers} from '../../src/main/bots/chief-thread-tools.ts';
+import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  }).trim();
+}
+
+test('onboardFolder bootstraps committed HEAD for both plain empty folders and unborn-HEAD git repos, and applies 0->1 scaffold fileScope without relaxing existing repos', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'empty-repo-scaffold-'));
+  const plainEmpty = join(root, 'plain-empty');
+  const unbornGit = join(root, 'unborn-git');
+  const existingRepo = join(root, 'existing-repo');
+  mkdirSync(plainEmpty);
+  mkdirSync(unbornGit);
+  mkdirSync(existingRepo);
+  git(unbornGit, 'init');
+  git(existingRepo, 'init', '-b', 'main');
+  mkdirSync(join(existingRepo, 'src'));
+  writeFileSync(join(existingRepo, 'src', 'index.ts'), 'export const v = 1;\n');
+  git(existingRepo, 'add', '.');
+  git(
+    existingRepo,
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@local',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '--no-verify',
+    '-m',
+    'init',
+  );
+
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+
+  try {
+    await runtime.start();
+    const plainDetail = await runtime.master.onboardFolder({
+      folderPath: plainEmpty,
+      title: 'Plain Empty App',
+    });
+    const unbornDetail = await runtime.master.onboardFolder({
+      folderPath: unbornGit,
+      title: 'Unborn Git App',
+    });
+    const existingDetail = await runtime.master.onboardFolder({
+      folderPath: existingRepo,
+      title: 'Existing App',
+    });
+
+    const plainHead = git(plainEmpty, 'rev-parse', '--verify', 'HEAD');
+    const unbornHead = git(unbornGit, 'rev-parse', '--verify', 'HEAD');
+    assert.match(plainHead, /^[0-9a-f]{40,64}$/i);
+    assert.match(unbornHead, /^[0-9a-f]{40,64}$/i);
+    assert.equal(git(plainEmpty, 'status', '--porcelain'), '');
+    assert.equal(git(unbornGit, 'status', '--porcelain'), '');
+
+    const userPost = await runtime.master.collab.postToChannel(
+      unbornDetail.session.id,
+      {
+        content: '检查空仓库与脚手架范围。',
+        channelId: runtime.master.swarm.getPrimaryChannelId(
+          unbornDetail.session.id,
+        ),
+        allowCli: false,
+      },
+    );
+    const tools = createChiefTools({
+      master: runtime.master,
+      store: runtime.store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+    });
+    const unbornProbe = (await tools.execute(
+      'workspace_probe_repo',
+      {repoId: unbornDetail.session.repoId, focusQuery: 'README'},
+      {
+        sourceSessionId: unbornDetail.session.id,
+        sourcePostId: userPost.post.id,
+        channelId: userPost.post.channelId,
+        language: 'zh-CN',
+        readOnly: true,
+        authorizedRepoIds: [unbornDetail.session.repoId],
+      },
+    )) as {isBootstrapEmptyRepo: boolean; scaffoldWriteMaxFiles?: number};
+    assert.equal(unbornProbe.isBootstrapEmptyRepo, true);
+    assert.equal(
+      unbornProbe.scaffoldWriteMaxFiles,
+      EMPTY_REPO_SCAFFOLD_MAX_FILES,
+    );
+
+    const existingPost = await runtime.master.collab.postToChannel(
+      existingDetail.session.id,
+      {
+        content: '检查既有仓库范围限制。',
+        channelId: runtime.master.swarm.getPrimaryChannelId(
+          existingDetail.session.id,
+        ),
+        allowCli: false,
+      },
+    );
+    const existingProbe = (await tools.execute(
+      'workspace_probe_repo',
+      {repoId: existingDetail.session.repoId, focusQuery: 'src'},
+      {
+        sourceSessionId: existingDetail.session.id,
+        sourcePostId: existingPost.post.id,
+        channelId: existingPost.post.channelId,
+        language: 'zh-CN',
+        readOnly: true,
+        authorizedRepoIds: [existingDetail.session.repoId],
+      },
+    )) as {isBootstrapEmptyRepo: boolean};
+    assert.equal(existingProbe.isBootstrapEmptyRepo, false);
+
+    // Bootstrap empty repo allows up to 12 explicit new files; existing repo stays capped at 4.
+    const sixScaffoldFiles = [
+      'package.json',
+      'index.html',
+      'src/server.mjs',
+      'src/app.js',
+      'src/style.css',
+      'tests/smoke.test.mjs',
+    ];
+    assert.equal(isBootstrapEmptyRepoFiles(['.gitignore', 'README.md']), true);
+    assert.equal(
+      isBootstrapEmptyRepoFiles(['.gitignore', 'README.md', 'src/index.ts']),
+      false,
+    );
+    assert.equal(
+      validFileScope(sixScaffoldFiles, EMPTY_REPO_SCAFFOLD_MAX_FILES),
+      true,
+    );
+    assert.equal(
+      validFileScope(sixScaffoldFiles, DEFAULT_MAX_SCOPED_FILES),
+      false,
+    );
+    assert.equal(
+      diagnoseFileScopeError(sixScaffoldFiles, {
+        maxFiles: EMPTY_REPO_SCAFFOLD_MAX_FILES,
+        isBootstrapRepo: true,
+      }),
+      null,
+    );
+    assert.match(
+      diagnoseFileScopeError([], {
+        maxFiles: EMPTY_REPO_SCAFFOLD_MAX_FILES,
+        isBootstrapRepo: true,
+      }) ?? '',
+      /1–12/,
+    );
+    assert.match(
+      diagnoseFileScopeError(sixScaffoldFiles, {
+        maxFiles: DEFAULT_MAX_SCOPED_FILES,
+        isBootstrapRepo: false,
+      }) ?? '',
+      /上限 4 个/,
+    );
+
+    // On an existing repo, thread_fanout_subagents still blocks >4 files and empty write scopes.
+    const existingHandlers = createChiefThreadHandlers({
+      master: runtime.master,
+      store: runtime.store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+      invocationSource: {
+        sourceSessionId: existingDetail.session.id,
+        sourcePostId: existingPost.post.id,
+        channelId: existingPost.post.channelId,
+        language: 'zh-CN',
+        readOnly: false,
+        authorizedRepoIds: [existingDetail.session.repoId],
+      },
+    });
+    const existingThread = await existingHandlers.thread_spawn({
+      repoId: existingDetail.session.repoId,
+      title: 'Existing repo scope guard',
+      goal: 'Verify 4-file cap remains strict on existing repos',
+      mode: 'multi_agent',
+    });
+    await assert.rejects(
+      existingHandlers.thread_fanout_subagents({
+        threadId: existingThread.id,
+        subtasks: [
+          {
+            role: 'builder',
+            botId: 'core-builder',
+            title: 'Too many files on existing repo',
+            goal: 'Write 6 files',
+            fileScope: sixScaffoldFiles,
+            readOnly: false,
+          },
+        ],
+      }),
+      /上限 4 个/,
+    );
+    // On an empty unborn-HEAD repo, thread_spawn works cleanly with committed HEAD and empty fileScope returns actionable guidance.
+    const unbornHandlers = createChiefThreadHandlers({
+      master: runtime.master,
+      store: runtime.store,
+      runner: runtime.runner,
+      worktrees: runtime.worktrees,
+      dataDir: runtime.dataDir,
+      invocationSource: {
+        sourceSessionId: unbornDetail.session.id,
+        sourcePostId: userPost.post.id,
+        channelId: userPost.post.channelId,
+        language: 'zh-CN',
+        readOnly: false,
+        authorizedRepoIds: [unbornDetail.session.repoId],
+      },
+    });
+    const unbornThread = await unbornHandlers.thread_spawn({
+      repoId: unbornDetail.session.repoId,
+      title: '0->1 scaffold thread',
+      goal: 'Scaffold initial project',
+      mode: 'multi_agent',
+    });
+    assert.equal(unbornThread.baseCommit, unbornHead);
+    await assert.rejects(
+      unbornHandlers.thread_fanout_subagents({
+        threadId: unbornThread.id,
+        subtasks: [
+          {
+            role: 'builder',
+            botId: 'core-builder',
+            title: 'Missing fileScope',
+            goal: 'Scaffold without paths',
+            fileScope: [],
+            readOnly: false,
+          },
+        ],
+      }),
+      /0→1 空仓脚手架单批支持 1–12 个相对路径/,
+    );
+    assert.ok(plainDetail.session.repoId);
+  } finally {
+    await runtime.stop();
+    await rm(root, {recursive: true, force: true});
+  }
+});
+
+test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 0->1 requests and redirects to pm-analyst first', async () => {
+  // Unit invariants on routing classifier & stage gate
+  assert.equal(
+    isNewRequirementOrGreenfieldRequest('帮我从 0 到 1 做一个个人任务看板网站'),
+    true,
+  );
+  assert.equal(
+    isNewRequirementOrGreenfieldRequest('请新增一个 PDF 书签导出功能'),
+    true,
+  );
+  assert.equal(
+    isNewRequirementOrGreenfieldRequest(
+      '跳过需求分析，直接写代码改 index.html',
+    ),
+    false,
+  );
+  assert.equal(
+    isNewRequirementOrGreenfieldRequest('修复 src/balance.ts 的金额精度 bug'),
+    false,
+  );
+  assert.equal(
+    checkRequirementStageGate({
+      instruction: '帮我从 0 到 1 做一个番茄钟网站',
+      tool: 'thread_spawn',
+      args: {botId: 'core-builder', title: '直接写代码', goal: '写页面'},
+      enabledBotIds: ['chief-supervisor', 'pm-analyst', 'core-builder'],
+      hasFrozenSpec: false,
+      hasSpecAlignmentEvidence: false,
+      language: 'zh-CN',
+    }) !== null,
+    true,
+  );
+  assert.equal(
+    checkRequirementStageGate({
+      instruction: '帮我从 0 到 1 做一个番茄钟网站',
+      tool: 'thread_spawn',
+      args: {botId: 'core-builder', title: '按冻结规格实现', goal: '写页面'},
+      enabledBotIds: ['chief-supervisor', 'pm-analyst', 'core-builder'],
+      hasFrozenSpec: true,
+      hasSpecAlignmentEvidence: false,
+      language: 'zh-CN',
+    }),
+    null,
+  );
+
+  // End-to-end ChiefSupervisor turn: premature core-builder is intercepted, then pm-analyst succeeds
+  const root = mkdtempSync(join(tmpdir(), 'chief-stage-routing-'));
+  const repoDir = join(root, 'greenfield-app');
+  mkdirSync(repoDir);
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    await runtime.start();
+    const {session} = await runtime.master.onboardFolder({
+      folderPath: repoDir,
+      title: 'Greenfield App',
+    });
+    const instruction = '帮我从 0 到 1 做一个个人任务看板网站';
+    const {post} = await runtime.master.collab.postToChannel(session.id, {
+      content: instruction,
+      channelId: runtime.master.swarm.getPrimaryChannelId(session.id),
+      allowCli: false,
+    });
+
+    let stepCount = 0;
+    let sawStageGateRejection = false;
+    let sawSpecsInSnapshot = false;
+    const reply = await runtime.master.chiefSupervisor.respond({
+      session,
+      post,
+      language: 'zh-CN',
+      binding: {
+        kind: 'provider',
+        invoke: async (system, userPrompt) => {
+          stepCount += 1;
+          assert.match(system, /需求→规格→实现分阶段路由/);
+          const state = JSON.parse(userPrompt) as {
+            liveWorldSnapshot: string;
+            observations: Array<{tool: string; ok: boolean; result: string}>;
+          };
+          const snap = JSON.parse(state.liveWorldSnapshot) as {
+            specs?: unknown[];
+          };
+          if (Array.isArray(snap.specs)) sawSpecsInSnapshot = true;
+
+          if (stepCount === 1) {
+            // Simulate model trying to skip PM and jump directly to core-builder
+            return {
+              modelLabel: 'stub-chief',
+              text: JSON.stringify({
+                tool: 'thread_spawn',
+                authorization: instruction,
+                args: {
+                  repoId: session.repoId,
+                  botId: 'core-builder',
+                  title: '直接搭建看板',
+                  goal: '直接写看板前端与后端',
+                  targetFiles: ['package.json', 'index.html'],
+                },
+              }),
+            };
+          }
+          const last = state.observations.at(-1);
+          if (stepCount === 2) {
+            assert.equal(last?.ok, false);
+            assert.match(last?.result ?? '', /阶段门禁拦截/);
+            assert.match(last?.result ?? '', /pm-analyst/);
+            sawStageGateRejection = true;
+            return {
+              modelLabel: 'stub-chief',
+              text: JSON.stringify({
+                tool: 'thread_spawn',
+                authorization: instruction,
+                args: {
+                  repoId: session.repoId,
+                  botId: 'pm-analyst',
+                  threadKind: 'bot_task',
+                  title: '需求澄清与规格拆解',
+                  goal: '先梳理个人任务看板的核心需求、验收标准与文件规划',
+                  autoStart: false,
+                },
+              }),
+            };
+          }
+          assert.equal(last?.ok, true);
+          return {
+            modelLabel: 'stub-chief',
+            text: JSON.stringify({
+              final: '已先安排 PM 需求 Bot 进行需求澄清与规格拆解。',
+            }),
+          };
+        },
+      },
+    });
+
+    assert.equal(sawSpecsInSnapshot, true);
+    assert.equal(sawStageGateRejection, true);
+    assert.match(reply.content, /PM 需求 Bot/);
+  } finally {
+    await runtime.stop();
+    await rm(root, {recursive: true, force: true});
+  }
+});

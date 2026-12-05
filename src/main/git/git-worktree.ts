@@ -442,7 +442,10 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         'user.name=harnessless',
         '-c',
         'user.email=harnessless@local',
+        '-c',
+        'commit.gpgsign=false',
         'commit',
+        '--no-verify',
         '--allow-empty',
         '-m',
         'chore: initialize repository',
@@ -456,8 +459,20 @@ export class GitWorktreeManager implements IGitWorktreeManager {
         );
       }
 
-      const shaRes = await this.runGit(repoPath, ['rev-parse', 'HEAD']);
-      return shaRes.stdout.trim();
+      const shaRes = await this.runGit(repoPath, [
+        'rev-parse',
+        '--verify',
+        'HEAD',
+      ]);
+      const sha = shaRes.stdout.trim();
+      if (shaRes.exitCode !== 0 || !/^[a-f0-9]{40,64}$/i.test(sha)) {
+        throw new ForgeError(
+          'INTERNAL_ERROR',
+          `Failed to resolve initial HEAD in ${repoPath}: ${shaRes.stderr}`,
+          500,
+        );
+      }
+      return sha;
     });
   }
 

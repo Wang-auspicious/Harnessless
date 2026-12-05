@@ -11,7 +11,10 @@ import type {
 import type {RepositoryEntry} from '../../shared/types.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
-import {validFileScope} from './scoped-bot-edit.ts';
+import {
+  EMPTY_REPO_SCAFFOLD_MAX_FILES,
+  validFileScope,
+} from './scoped-bot-edit.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
 
 const PAGE_SIZE = 24_000;
@@ -76,7 +79,7 @@ export async function readScopedBotCandidate(input: {
     !isAbsolute(receipt.repositoryRoot) ||
     !isAbsolute(receipt.gitCommonDirectory) ||
     !GIT_SHA.test(receipt.baseCommit) ||
-    !validFileScope(receipt.authorizedPaths) ||
+    !validFileScope(receipt.authorizedPaths, EMPTY_REPO_SCAFFOLD_MAX_FILES) ||
     !samePaths(thread.fileScope, receipt.authorizedPaths) ||
     !store.db
       .prepare(
@@ -90,7 +93,7 @@ export async function readScopedBotCandidate(input: {
 
   const files = receipt.edits.map(edit => edit.path);
   if (
-    !validFileScope(files) ||
+    !validFileScope(files, EMPTY_REPO_SCAFFOLD_MAX_FILES) ||
     receipt.edits.some(
       edit =>
         !receipt.authorizedPaths.includes(edit.path) ||
