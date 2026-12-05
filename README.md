@@ -112,20 +112,50 @@
 
 ## Supported Agents
 
-直接接入本机已安装的**任意原生 CLI Agent** —— 只要能在终端跑，就能接入 Harnessless。
+**自动识别的 CLI** · 安装后，Harnessless 会在本机发现这些工具，可在 Bot 配置中选择。
 
 <p>
-  <a href="https://docs.anthropic.com/claude/docs/claude-code"><kbd><img src="https://www.google.com/s2/favicons?domain=anthropic.com&sz=64" alt="Claude Code logo" width="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
-  <a href="https://github.com/openai/codex"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&sz=64" alt="Codex logo" width="16" valign="middle" /> Codex</kbd></a> &nbsp;
-  <a href="https://pi.dev"><kbd><img src="https://pi.dev/favicon.svg" alt="Pi logo" width="16" valign="middle" /> Pi</kbd></a> &nbsp;
-  <a href="https://opencode.ai/docs/cli/"><kbd><img src="https://www.google.com/s2/favicons?domain=opencode.ai&sz=64" alt="OpenCode logo" width="16" valign="middle" /> OpenCode</kbd></a> &nbsp;
-  <a href="https://cursor.com/cli"><kbd><img src="https://www.google.com/s2/favicons?domain=cursor.com&sz=64" alt="Cursor logo" width="16" valign="middle" /> Cursor</kbd></a> &nbsp;
-  <a href="https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli"><kbd><img src="https://www.google.com/s2/favicons?domain=github.com&sz=64" alt="GitHub Copilot logo" width="16" valign="middle" /> GitHub Copilot</kbd></a> &nbsp;
-  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="https://www.google.com/s2/favicons?domain=gemini.google.com&sz=64" alt="Gemini CLI logo" width="16" valign="middle" /> Gemini CLI</kbd></a> &nbsp;
-  <a href="https://ampcode.com/manual#install"><kbd><img src="https://www.google.com/s2/favicons?domain=ampcode.com&sz=64" alt="Amp logo" width="16" valign="middle" /> Amp</kbd></a> &nbsp;
-  <a href="https://aider.chat"><kbd><img src="https://www.google.com/s2/favicons?domain=aider.chat&sz=64" alt="Aider logo" width="16" valign="middle" /> Aider</kbd></a> &nbsp;
-  <a href="https://github.com/QwenLM/qwen-code"><kbd><img src="https://www.google.com/s2/favicons?domain=qwenlm.github.io&sz=64" alt="Qwen Code logo" width="16" valign="middle" /> Qwen Code</kbd></a> &nbsp;
-  <kbd>+ any CLI agent</kbd>
+  <a href="https://code.claude.com/docs/en/overview"><kbd><img src="./src/renderer/src/assets/agents/claude-code.svg" width="16" height="16" valign="middle" alt="" /> Claude Code</kbd></a> &nbsp;
+  <a href="https://github.com/openai/codex"><kbd><img src="./src/renderer/src/assets/agents/codex.svg" width="16" height="16" valign="middle" alt="" /> Codex</kbd></a> &nbsp;
+  <a href="https://pi.dev"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/pi-dark.svg" /><img src="./src/renderer/src/assets/agents/pi-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Pi</kbd></a> &nbsp;
+  <a href="https://opencode.ai/docs/cli/"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/opencode-dark.svg" /><img src="./src/renderer/src/assets/agents/opencode-light.svg" width="16" height="16" valign="middle" alt="" /></picture> OpenCode</kbd></a> &nbsp;
+  <a href="https://github.com/google-gemini/gemini-cli"><kbd><img src="./src/renderer/src/assets/agents/gemini.svg" width="16" height="16" valign="middle" alt="" /> Gemini CLI</kbd></a> &nbsp;
+  <a href="https://cursor.com/cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/cursor-dark.svg" /><img src="./src/renderer/src/assets/agents/cursor-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Cursor</kbd></a> &nbsp;
+  <a href="https://antigravity.google/docs/getting-started?tab=cli"><kbd><img src="./src/renderer/src/assets/agents/agy.svg" width="16" height="16" valign="middle" alt="" /> Antigravity</kbd></a> &nbsp;
+  <a href="https://www.kimi.com/code/docs/en/kimi-code-cli/getting-started.html"><kbd><img src="./docs/readme/agent-icons/kimi.png" width="16" height="16" valign="middle" alt="" /> Kimi CLI</kbd></a> &nbsp;
+  <a href="https://hermes-agent.nousresearch.com/docs/"><kbd><img src="./docs/readme/agent-icons/hermes.png" width="16" height="16" valign="middle" alt="" /> Hermes Agent</kbd></a>
+</p>
+
+**更多终端 CLI** · 在项目目录打开终端，用各工具自己的启动命令运行。点击徽章查看安装和使用说明。
+
+<p>
+  <a href="https://aider.chat/"><kbd><img src="./src/renderer/src/assets/agents/aider.svg" width="16" height="16" valign="middle" alt="" /> Aider</kbd></a> &nbsp;
+  <a href="https://ampcode.com/manual#install"><kbd><img src="./docs/readme/agent-icons/amp.png" width="16" height="16" valign="middle" alt="" /> Amp</kbd></a> &nbsp;
+  <a href="https://docs.augmentcode.com/cli/overview"><kbd><img src="./docs/readme/agent-icons/aug.png" width="16" height="16" valign="middle" alt="" /> Auggie</kbd></a> &nbsp;
+  <a href="https://github.com/autohandai/code-cli"><kbd><img src="./docs/readme/agent-icons/autohand.png" width="16" height="16" valign="middle" alt="" /> Autohand Code</kbd></a> &nbsp;
+  <a href="https://github.com/charmbracelet/crush"><kbd><img src="./docs/readme/agent-icons/crush.png" width="16" height="16" valign="middle" alt="" /> Crush</kbd></a> &nbsp;
+  <a href="https://docs.cline.bot/cline-cli/overview"><kbd><img src="./docs/readme/agent-icons/cline.png" width="16" height="16" valign="middle" alt="" /> Cline</kbd></a> &nbsp;
+  <a href="https://www.codebuddy.ai/cli"><kbd><img src="./docs/readme/agent-icons/codebuddy.png" width="16" height="16" valign="middle" alt="" /> CodeBuddy</kbd></a> &nbsp;
+  <a href="https://www.codebuff.com/docs/help/quick-start"><kbd><img src="./docs/readme/agent-icons/codebuff.png" width="16" height="16" valign="middle" alt="" /> Codebuff</kbd></a> &nbsp;
+  <a href="https://commandcode.ai/docs/quickstart"><kbd><img src="./docs/readme/agent-icons/command-code.png" width="16" height="16" valign="middle" alt="" /> Command Code</kbd></a> &nbsp;
+  <a href="https://docs.continue.dev/cli/quickstart"><kbd><img src="./docs/readme/agent-icons/continue.png" width="16" height="16" valign="middle" alt="" /> Continue</kbd></a> &nbsp;
+  <a href="https://deepseek-harness.github.io/deepseek-harness/"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/deepseek-harness-dark.svg" /><img src="./src/renderer/src/assets/agents/deepseek-harness-light.svg" width="16" height="16" valign="middle" alt="" /></picture> DeepSeek Harness</kbd></a> &nbsp;
+  <a href="https://devin.ai/cli"><kbd><img src="./docs/readme/agent-icons/devin.png" width="16" height="16" valign="middle" alt="" /> Devin</kbd></a> &nbsp;
+  <a href="https://docs.factory.ai/cli/getting-started/quickstart"><kbd><img src="./docs/readme/agent-icons/droid.png" width="16" height="16" valign="middle" alt="" /> Droid</kbd></a> &nbsp;
+  <a href="https://freebuff.com"><kbd><img src="./docs/readme/agent-icons/freebuff.png" width="16" height="16" valign="middle" alt="" /> Freebuff</kbd></a> &nbsp;
+  <a href="https://docs.github.com/en/copilot/how-tos/set-up/install-copilot-cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/copilot-dark.svg" /><img src="./src/renderer/src/assets/agents/copilot-light.svg" width="16" height="16" valign="middle" alt="" /></picture> GitHub Copilot</kbd></a> &nbsp;
+  <a href="https://goose-docs.ai/docs/quickstart/"><kbd><img src="./docs/readme/agent-icons/goose.png" width="16" height="16" valign="middle" alt="" /> Goose</kbd></a> &nbsp;
+  <a href="https://x.ai/cli"><kbd><img src="./docs/readme/agent-icons/grok.png" width="16" height="16" valign="middle" alt="" /> Grok</kbd></a> &nbsp;
+  <a href="https://kilo.ai/docs/cli"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./docs/readme/agent-icons/kilo-dark.svg" /><img src="./docs/readme/agent-icons/kilo-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Kilo Code</kbd></a> &nbsp;
+  <a href="https://kiro.dev/docs/cli/"><kbd><img src="./docs/readme/agent-icons/kiro.png" width="16" height="16" valign="middle" alt="" /> Kiro</kbd></a> &nbsp;
+  <a href="https://mimo.xiaomi.com/coder"><kbd><img src="./docs/readme/agent-icons/mimo-code.png" width="16" height="16" valign="middle" alt="" /> MiMo Code</kbd></a> &nbsp;
+  <a href="https://github.com/mistralai/mistral-vibe"><kbd><img src="./docs/readme/agent-icons/mistral-vibe.png" width="16" height="16" valign="middle" alt="" /> Mistral Vibe</kbd></a> &nbsp;
+  <a href="https://dev.meta.ai/docs/muse-code"><kbd><img src="./docs/readme/agent-icons/muse.png" width="16" height="16" valign="middle" alt="" /> Muse</kbd></a> &nbsp;
+  <a href="https://omp.sh"><kbd><img src="./docs/readme/agent-icons/oh-my-pi.svg" width="16" height="16" valign="middle" alt="" /> oh-my-pi</kbd></a> &nbsp;
+  <a href="https://openclaude.gitlawb.com/"><kbd><img src="./docs/readme/agent-icons/openclaude.png" width="16" height="16" valign="middle" alt="" /> OpenClaude</kbd></a> &nbsp;
+  <a href="https://github.com/QwenLM/qwen-code"><kbd><picture><source media="(prefers-color-scheme: dark)" srcset="./src/renderer/src/assets/agents/qwen-dark.svg" /><img src="./src/renderer/src/assets/agents/qwen-light.svg" width="16" height="16" valign="middle" alt="" /></picture> Qwen Code</kbd></a> &nbsp;
+  <a href="https://support.atlassian.com/rovo/docs/install-and-run-rovo-dev-cli-on-your-device/"><kbd><img src="./docs/readme/agent-icons/rovo.png" width="16" height="16" valign="middle" alt="" /> Rovo Dev</kbd></a> &nbsp;
+  <a href="https://zcode.z.ai/en/docs"><kbd><img src="./docs/readme/agent-icons/zcode.png" width="16" height="16" valign="middle" alt="" /> ZCode</kbd></a>
 </p>
 
 ---
