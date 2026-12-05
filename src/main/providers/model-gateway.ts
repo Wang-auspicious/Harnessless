@@ -1,3 +1,4 @@
+import {isModelDeprecatedError} from '../../shared/retired-cli-models.ts';
 /**
  * Unified Model Gateway, Provider/Account Pooling, Routing Groups, Named Profiles,
  * Agent Persona Bindings, External Connectors, and Local Privacy Secret Masking.
@@ -552,6 +553,8 @@ export function restorePrivacyMask(
 // Return a reason the operator can act on without persisting the raw transcript.
 function cliFailure(result: LocalCliInvokeResult): string {
   const target = [result.cliId, result.model].filter(Boolean).join(' · ');
+  if (isModelDeprecatedError(result.stderr))
+    return `${target} 已下线，请在输入框下方切换模型。`;
   if (result.timedOut) return `${target}: request timed out`;
   if (
     /model_not_found|model_not_in_accessible_catalog|unknown model/i.test(

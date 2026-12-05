@@ -1,3 +1,4 @@
+import {isRetiredPiModel} from '../../../../shared/retired-cli-models.ts';
 import type {
   DiscoveredLocalCli,
   LocalCliId,
@@ -49,14 +50,15 @@ export function buildComposerModels(
   ];
   for (const cliId of cliOrder) {
     const cli = (detectedClis ?? []).find(
-      c => c.id === cliId && c.available && c.supportsHeadlessPrint,
+      c =>
+        c.id === cliId && c.available && c.authReady && c.supportsHeadlessPrint,
     );
     if (!cli) continue;
     const harnessId = mapLocalCliToKernelId(cli.id);
     const liveModels = cli.models.filter(
       m => m.reachable !== false && m.authReady !== false,
     );
-    for (const m of liveModels.slice(0, 20)) {
+    for (const m of liveModels) {
       const key = `cli::${cli.id}::${m.id}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
@@ -136,4 +138,22 @@ export function buildComposerModels(
     }
   }
   return list;
+}
+
+export function isUnavailableCliModel(
+  clis: readonly DiscoveredLocalCli[] | undefined,
+  cliId?: string,
+  model?: string,
+): boolean {
+  return Boolean(
+    model &&
+    ((cliId === 'pi' && isRetiredPiModel(model)) ||
+      clis
+        ?.find(cli => cli.id === cliId)
+        ?.models.some(
+          entry =>
+            entry.id === model &&
+            (entry.reachable === false || entry.authReady === false),
+        )),
+  );
 }

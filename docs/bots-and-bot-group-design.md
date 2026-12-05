@@ -236,3 +236,11 @@ Bot 配置页的右栏参照 Orca Electron 的 `BotActivityPanel` 和 `BotChatsP
    - 核验打开历史 `DiskSentry W0-4` 线程时「，小队正在独立工作区内推进。」残缺气泡彻底消失。
    - 核验新建 3 成员 `BotGroup` 群聊并发送 `@PM Bot @架构 Bot` 触发同室对话与人工 Stop。
    - 核验 `Tasks` 中 `DiskSentry 产品审查会` 渲染为单份按分钟时间轴连续展示的活文档，且全流程 0 console error、0 未捕获异常、0 白屏。
+
+### 主聊天、模型与等待确认
+
+侧栏一次展开一个 Bot。打开主聊天时，历史工作线程折叠，用户可以逐批展开。输入框下选择的原生 CLI、模型和推理强度随本轮消息保存；同一 Bot 在不同 CLI 的原生会话分别续接。
+
+命令审批停靠在来源会话的输入框上方，一次显示一个请求。关闭窗口或离开对话后，未回答的审批仍保存在 SQLite，返回时可继续处理。命令审批和不可逆规格决定由本人确认。可逆规格决定沿用现有推荐项授权。跨项目通知由收件箱集中管理。
+
+命令审批的普通文本视图移植自 Orca 的 `NativeChatApprovalCard`、`native-chat-approval-card-frame`、`NativeChatApprovalOption` 和 `NativeChatPromptStrip`。使用相同版本的 Lucide 图标。收起仅折叠请求，详细参数超出三行才显示详情开关。项目与聊天标题栏不再重复显示同一审批计数。

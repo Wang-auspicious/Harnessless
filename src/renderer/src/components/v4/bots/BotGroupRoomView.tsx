@@ -17,7 +17,18 @@ import type {
 import {isBotHomeRoom} from '../../../../../shared/bot-group.ts';
 import {v4Api} from '../../../api/v4-client.ts';
 import {CdsIcon} from '../CdsIcon.tsx';
-import {ComposerInput, ComposerSeat} from '../ConversationComposer.tsx';
+import {ComposerRunControls} from '../ComposerRunControls.tsx';
+import {
+  buildComposerModels,
+  isUnavailableCliModel,
+} from '../composer-models.ts';
+import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
+import {
+  ComposerInput,
+  ComposerSeat,
+  hasCliEffort,
+  useComposerRun,
+} from '../ConversationComposer.tsx';
 import {
   ConversationTail,
   ConversationTranscript,
@@ -39,6 +50,9 @@ import {
 import './bot-group-room.css';
 
 export interface BotGroupRoomViewProps {
+  readonly onRefreshModels?: () => void;
+  readonly detectedClis: readonly DiscoveredLocalCli[];
+  readonly theme: 'light' | 'dark';
   readonly groupId: string;
   readonly bots: readonly BotSidebarBotSummary[];
   readonly language: StudioLang;
@@ -155,6 +169,9 @@ function isHandoffPauseNotice(msg: BotGroupMessage): boolean {
 
 export function BotGroupRoomView({
   groupId,
+  onRefreshModels,
+  detectedClis,
+  theme,
   bots,
   language,
   onGroupChanged,
@@ -163,7 +180,19 @@ export function BotGroupRoomView({
   const homeBotId = isBotHomeRoom(groupId)
     ? groupId.slice('home-'.length)
     : null;
-  const homeName = bots.find(bot => bot.botId === homeBotId)?.name;
+  const homeBot = bots.find(bot => bot.botId === homeBotId);
+  const homeName = homeBot?.name;
+  const [run, setRun] = useComposerRun('bot:' + groupId);
+  const modelCatalog = useMemo(
+    () => buildComposerModels(detectedClis),
+    [detectedClis],
+  );
+  const cliId = run.cliId ?? homeBot?.primaryCli;
+  const model = run.model ?? homeBot?.model;
+  const unavailableModel = isUnavailableCliModel(detectedClis, cliId, model);
+  const activeModel = modelCatalog.find(
+    entry => entry.cliId === cliId && entry.modelId === model,
+  );
   const initialized = useRef<string | null>(null);
   const [group, setGroup] = useState<BotGroup | null>(null);
   const [messages, setMessages] = useState<readonly BotGroupMessage[]>([]);
@@ -315,12 +344,22 @@ export function BotGroupRoomView({
 
   const sendDirectText = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || sending) return;
+    if (!text || sending || (homeBotId && unavailableModel)) return;
     setSending(true);
     setError('');
     try {
       await sendBotGroupMessage(groupId, {
         text,
+        composerRun: homeBotId
+          ? {
+              ...run,
+              cliId,
+              model: model || undefined,
+              thinkingLevel: hasCliEffort(cliId)
+                ? (run.thinkingLevel ?? 'high')
+                : undefined,
+            }
+          : undefined,
         clientMessageId:
           typeof crypto !== 'undefined' && 'randomUUID' in crypto
             ? crypto.randomUUID()
@@ -337,7 +376,7 @@ export function BotGroupRoomView({
 
   const handleSend = async () => {
     const text = draft.trim();
-    if (!text || sending) return;
+    if (!text || sending || (homeBotId && unavailableModel)) return;
     setDraft('');
     setMentionQuery(null);
     await sendDirectText(text);
@@ -995,7 +1034,11 @@ export function BotGroupRoomView({
                             : 'is-quiet')
                       }
                       data-testid="bot-group-send-btn"
-                      disabled={sending || (!canSend && !showStop)}
+                      disabled={
+                        sending ||
+                        (!showStop &&
+                          (!canSend || Boolean(homeBotId && unavailableModel)))
+                      }
                       aria-label={
                         showStop
                           ? t(language, '停止回复', 'Stop')
@@ -1018,6 +1061,33 @@ export function BotGroupRoomView({
             </div>
           </div>
         </div>
+        {homeBotId && unavailableModel && (
+          <small role="status">
+            {t(
+              language,
+              '这个模型已不可用，请在下方选择其他模型。',
+              'This model is unavailable. Choose another below.',
+            )}
+          </small>
+        )}
+        {homeBotId && (
+          <div className="mpw-claude-footer">
+            <ComposerRunControls
+              onRefreshModels={onRefreshModels}
+              modelCatalog={modelCatalog}
+              activeEntry={activeModel}
+              language={language}
+              theme={theme}
+              modelLabel={[cliId, model].filter(Boolean).join(' · ')}
+              runOptions={run}
+              setRunOptions={setRun}
+              canSetEffort={hasCliEffort(cliId)}
+              executionMode="live"
+              fixedLive
+              context={null}
+            />
+          </div>
+        )}
       </ComposerSeat>
 
       {editingMembers ? (

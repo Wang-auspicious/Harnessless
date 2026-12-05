@@ -1,3 +1,4 @@
+import {isModelDeprecatedError} from '../../shared/retired-cli-models.ts';
 import {CodexDecisionSession} from '../providers/codex-decision.ts';
 import {chiefToolOutput, chiefToolTarget} from './chief-tool-display.ts';
 import {independentThreadCalls} from './independent-thread-calls.ts';
@@ -316,6 +317,10 @@ export class ChiefSupervisor {
       !reply.text.trim()
     ) {
       const target = [input.cliId, input.model].filter(Boolean).join(' · ');
+      if (isModelDeprecatedError(reply.stderr))
+        throw new ChiefTransportUnavailable(
+          `${target} 已下线，请在输入框下方切换模型。`,
+        );
       const reason = modelFailureReason(reply);
       throw new ChiefTransportUnavailable(
         `${target} 未返回答复（${reason}）。`,

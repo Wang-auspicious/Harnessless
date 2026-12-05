@@ -1,3 +1,4 @@
+import {parseComposerRun} from './composer-run-options.ts';
 import {
   browserFilePreview,
   browserFileReference,
@@ -64,7 +65,6 @@ import type {
   CommandDomain,
 } from '../../shared/command-types.ts';
 import type {
-  ConversationRunOptions,
   AgentBindingKind,
   AgentRoleKey,
   ArtifactPinStatus,
@@ -94,64 +94,6 @@ export interface V4RouteHelpers {
     statusCode: number,
     payload: unknown,
   ) => void;
-}
-
-function parseComposerRun(raw: unknown): ConversationRunOptions | undefined {
-  if (raw === undefined) return undefined;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw))
-    throw new ForgeError('VALIDATION_ERROR', 'Invalid composer settings', 400);
-  const input = raw as Record<string, unknown>;
-  const options = {} as {
-    -readonly [K in keyof ConversationRunOptions]: ConversationRunOptions[K];
-  };
-  for (const key of ['model', 'providerId'] as const) {
-    if (input[key] !== undefined) options[key] = reqString(input, key, 240);
-  }
-  const {cliId, mode, thinkingLevel} = input;
-  if (cliId !== undefined) {
-    if (
-      typeof cliId !== 'string' ||
-      ![
-        'agy',
-        'codex',
-        'pi',
-        'claude',
-        'gemini',
-        'cursor',
-        'opencode',
-        'kimi',
-        'hermes',
-      ].includes(cliId)
-    )
-      throw new ForgeError('VALIDATION_ERROR', 'Unknown CLI selection', 400);
-    options.cliId = cliId as NonNullable<ConversationRunOptions['cliId']>;
-  }
-  if (mode !== undefined) {
-    if (mode !== 'auto' && mode !== 'live' && mode !== 'local')
-      throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
-    options.mode = mode;
-  }
-  if (thinkingLevel !== undefined) {
-    if (
-      thinkingLevel !== 'low' &&
-      thinkingLevel !== 'medium' &&
-      thinkingLevel !== 'high' &&
-      thinkingLevel !== 'xhigh' &&
-      thinkingLevel !== 'max'
-    )
-      throw new ForgeError('VALIDATION_ERROR', 'Invalid reasoning effort', 400);
-    options.thinkingLevel = thinkingLevel;
-  }
-  if (
-    (options.cliId && options.providerId) ||
-    (options.providerId && !options.model)
-  )
-    throw new ForgeError(
-      'VALIDATION_ERROR',
-      'Choose a single model connection',
-      400,
-    );
-  return options;
 }
 
 const VALID_MODES: readonly MasterSessionMode[] = ['solo', 'team'];

@@ -3,41 +3,9 @@ import type {
   ChangePacketRecord,
   DecisionLedgerItem,
 } from '../../../../shared/command-types.ts';
-import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import type {CollabPostRecord} from '../../api/v4-types.ts';
 import {v4Api, V4ApiError} from '../../api/v4-client.ts';
 import {t, type StudioLang} from './studioLocale.ts';
-
-export function FormalDecisionList({
-  items,
-  language,
-  onOpen,
-}: {
-  items: readonly SuperAgentAttentionItem[];
-  language: StudioLang;
-  onOpen: (item: SuperAgentAttentionItem) => void;
-}): ReactElement | null {
-  if (!items.length) return null;
-  return (
-    <section className="suite-card" data-testid="formal-decision-list">
-      <strong>
-        {t(language, '规格冻结待决定', 'Spec freeze decisions')} ({items.length}
-        )
-      </strong>
-      {items.map(item => (
-        <button
-          key={item.id}
-          type="button"
-          className="cds-btn is-sm"
-          data-testid={`formal-decision-open-${item.decision?.id}`}
-          onClick={() => onOpen(item)}
-        >
-          {item.workflowTitle} · {item.question}
-        </button>
-      ))}
-    </section>
-  );
-}
 
 export function FormalDecisionAnswer({
   initial,

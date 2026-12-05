@@ -450,7 +450,8 @@
   background: var(--ws-sidebar);
 }
 .sbs-row:hover .sbs-fold-btn,
-.sbs-row:focus-within .sbs-fold-btn {
+.sbs-row:focus-within .sbs-fold-btn,
+.sbs-row .sbs-fold-btn[aria-expanded="true"] {
   opacity: 1;
 }
 .sbs-row-age,

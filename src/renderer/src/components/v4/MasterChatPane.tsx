@@ -1,3 +1,5 @@
+import {ChatApprovalDock} from './approval/ChatApprovalDock.tsx';
+import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import {SLASH_COMMANDS} from './composer-commands.ts';
 import {
   ComposerAddMenu,
@@ -19,7 +21,7 @@ import {
 import {postTurnTails} from './turn-file-activity.ts';
 import {useTranscriptView} from './transcript-view.ts';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
-import {buildComposerModels} from './composer-models.ts';
+import {buildComposerModels, isUnavailableCliModel} from './composer-models.ts';
 import {
   ComposerInput,
   ComposerContext,
@@ -93,10 +95,7 @@ import {MessageActions} from './MessageActions.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
-import {
-  SlackChannelWelcome,
-  SlackInlineApprovalRow,
-} from './SlackAgentParts.tsx';
+import {SlackChannelWelcome} from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
 import {
   ChiefTurnActivity,
@@ -120,17 +119,6 @@ import {
   chiefPlanPhase,
   queuedPlanPhase,
 } from './PlanStreamCard.tsx';
-import {
-  BotInlineTriageCard,
-  type BotSettledTriageReceipt,
-} from './BotInlineTriageCard.tsx';
-import {
-  cleanInboxTitle,
-  isRoutineWorkerReceipt,
-  stripMarkdownToSummary,
-} from './triageInboxModel.ts';
-import type {InboxItemRecord} from '../../../../shared/workspace-suite-types.ts';
-import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
 import {
   BotProjectReferences,
   type OpenProjectReference,
@@ -171,6 +159,12 @@ export interface MasterChatPaneProps {
   readonly gateway?: GatewaySnapshot | null;
   readonly recentSessions?: readonly MasterSession[];
   readonly unreadQueue: readonly UnreadQueueItem[];
+  readonly onRefreshModels?: () => void;
+  readonly onOpenDecision?: (item: SuperAgentAttentionItem) => void;
+  readonly chiefDefault?: Pick<
+    import('../../../../shared/bot-group.ts').BotSidebarBotSummary,
+    'primaryCli' | 'model'
+  >;
   readonly pendingCommandApprovals?: readonly PendingApprovalRecord[];
   readonly swarmSnapshot?: SwarmSnapshot | null;
   readonly onLaunchThreadTerminal?: (thread: SwarmThreadRecord) => void;
@@ -271,21 +265,10 @@ export interface MasterChatPaneProps {
   readonly onResolveCommandApproval?: (
     approvalId: string,
     action: 'approve' | 'reject',
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
-  readonly inlineInboxItems?: readonly InboxItemRecord[];
-  readonly onResolveSuperagent?: (
-    item: SuperAgentAttentionItem,
-    optionId: string,
-  ) => Promise<void>;
-  readonly onOpenFormalDecision?: (item: SuperAgentAttentionItem) => void;
-  readonly onResolveInboxItem?: (
-    item: InboxItemRecord,
-    note?: string,
-  ) => Promise<void>;
   readonly onOpenTwinPage?: () => void;
-  readonly onOpenAttentionPage?: () => void;
   readonly onAdvanceTwin?: () => Promise<void>;
   readonly onSelectSessionId?: (sessionId: string) => void;
   readonly onOpenProjectReference?: OpenProjectReference;
@@ -377,6 +360,9 @@ function MasterChatContent({
   recentSessions = [],
   unreadQueue,
   pendingCommandApprovals = [],
+  chiefDefault,
+  onRefreshModels,
+  onOpenDecision,
   swarmSnapshot = null,
   onLaunchThreadTerminal,
   onResumeSwarmThread,
@@ -409,12 +395,7 @@ function MasterChatContent({
   onResolveCommandApproval,
   twinGraph,
   superagentOverview,
-  inlineInboxItems = [],
-  onResolveSuperagent,
-  onOpenFormalDecision,
-  onResolveInboxItem,
   onOpenTwinPage,
-  onOpenAttentionPage,
   onOpenProjectReference,
   focusPostId,
   chiefLiveState = null,
@@ -512,6 +493,17 @@ function MasterChatContent({
   const [runOptions, setRunOptions] = useComposerRun(
     'chat:' + (session?.id ?? 'new') + ':' + activeChannel,
   );
+  const chiefHome =
+    session?.id === BOT_INBOX_SESSION_ID ? chiefDefault : undefined;
+  const displayRun =
+    chiefHome && !runOptions.cliId && !runOptions.providerId
+      ? {...runOptions, cliId: chiefHome.primaryCli, model: chiefHome.model}
+      : runOptions;
+  const unavailableModel = isUnavailableCliModel(
+    detectedClis,
+    displayRun.cliId,
+    displayRun.model,
+  );
   const thinkingLevel = runOptions.thinkingLevel ?? 'high';
   const [threadMenuOpen, setThreadMenuOpen] = useState(false);
   const [sessionSubmenu, setSessionSubmenu] = useState<
@@ -534,47 +526,6 @@ function MasterChatContent({
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [additionalFolders, setAdditionalFolders] = useState<string[]>([]);
   const [gitInfo, setGitInfo] = useState<WorkspaceGitInfo | null>(null);
-  const [settledTriageReceipts, setSettledTriageReceipts] = useState<
-    readonly BotSettledTriageReceipt[]
-  >([]);
-  const settledSessionRef = useRef<string | null>(session?.id ?? null);
-  useEffect(() => {
-    const nextId = session?.id ?? null;
-    if (settledSessionRef.current !== nextId) {
-      settledSessionRef.current = nextId;
-      setSettledTriageReceipts([]);
-    }
-  }, [session?.id]);
-
-  const inlineSuperagentItems = useMemo(() => {
-    const items = superagentOverview?.needsYou ?? [];
-    if (!session?.id) return [];
-    const isBotHub = session.id === BOT_INBOX_SESSION_ID;
-    return items.filter(item => isBotHub || item.sessionId === session.id);
-  }, [superagentOverview?.needsYou, session?.id]);
-
-  const inlineActionableInboxItems = useMemo(() => {
-    if (!session?.id || inlineInboxItems.length === 0) return [];
-    const isBotHub = session.id === BOT_INBOX_SESSION_ID;
-    const decisionIdsInAttention = new Set(
-      inlineSuperagentItems
-        .map(item => item.decision?.id)
-        .filter((id): id is string => Boolean(id)),
-    );
-    return inlineInboxItems.filter(item => {
-      if (item.resolved || isRoutineWorkerReceipt(item)) return false;
-      if (
-        item.entityType === 'decision' &&
-        item.entityId &&
-        decisionIdsInAttention.has(item.entityId)
-      ) {
-        return false;
-      }
-      if (isBotHub) return true;
-      return item.sessionId === session.id;
-    });
-  }, [inlineInboxItems, inlineSuperagentItems, session?.id]);
-
   const [pendingCommentsExpanded, setPendingCommentsExpanded] = useState(false);
   const [linkInputOpen, setLinkInputOpen] = useState(false);
   const [linkUrlDraft, setLinkUrlDraft] = useState('');
@@ -593,10 +544,6 @@ function MasterChatContent({
     readonly src: string;
     readonly alt: string;
   } | null>(null);
-  const [offscreenApprovalIds, setOffscreenApprovalIds] = useState<
-    readonly string[]
-  >([]);
-
   const [selectionBar, setSelectionBar] = useState<{
     readonly text: string;
     readonly left: number;
@@ -859,46 +806,6 @@ function MasterChatContent({
   }, [focusPostId, channelTopPosts]);
 
   useEffect(() => {
-    const root = streamViewportRef.current;
-    if (!root || pendingCommandApprovals.length === 0) {
-      setOffscreenApprovalIds([]);
-      return;
-    }
-    const targets = Array.from(
-      root.querySelectorAll<HTMLElement>('[data-pending-approval-id]'),
-    );
-    if (targets.length === 0 || typeof IntersectionObserver === 'undefined') {
-      setOffscreenApprovalIds([]);
-      return;
-    }
-    const visibleSet = new Set<string>(
-      targets.map(el => el.dataset['pendingApprovalId'] ?? '').filter(Boolean),
-    );
-    const observer = new IntersectionObserver(
-      entries => {
-        for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset['pendingApprovalId'];
-          if (!id) continue;
-          if (entry.isIntersecting) {
-            visibleSet.add(id);
-          } else {
-            visibleSet.delete(id);
-          }
-        }
-        const nextOffscreen = pendingCommandApprovals
-          .map(a => a.approvalId)
-          .filter(id => !visibleSet.has(id));
-        setOffscreenApprovalIds(nextOffscreen);
-      },
-      {root, threshold: 0.15},
-    );
-    for (const el of targets) {
-      observer.observe(el);
-    }
-    return () => observer.disconnect();
-  }, [pendingCommandApprovals]);
-
-  useEffect(() => {
     const onDocDown = (e: MouseEvent): void => {
       if (
         composerRef.current &&
@@ -957,10 +864,10 @@ function MasterChatContent({
   );
 
   const activeEntry = modelCatalog.find(entry =>
-    runOptions.cliId || runOptions.providerId
-      ? entry.cliId === runOptions.cliId &&
-        entry.providerId === runOptions.providerId &&
-        entry.modelId === runOptions.model
+    displayRun.cliId || displayRun.providerId
+      ? entry.cliId === displayRun.cliId &&
+        entry.providerId === displayRun.providerId &&
+        entry.modelId === displayRun.model
       : entry.modelId === coordinator?.modelId &&
         (entry.providerId
           ? entry.providerId === coordinator?.providerId
@@ -968,7 +875,7 @@ function MasterChatContent({
   );
   const activeCli =
     activeEntry?.cliId ??
-    runOptions.cliId ??
+    displayRun.cliId ??
     (coordinator?.bindingKind === 'cli_harness'
       ? coordinator.harnessId
       : undefined);
@@ -1118,6 +1025,10 @@ function MasterChatContent({
   };
 
   const handleSubmit = async (applyCommentsOnly = false): Promise<void> => {
+    if (unavailableModel && !applyCommentsOnly) {
+      document.getElementById('composer-model')?.click();
+      return;
+    }
     const tokenPrefix = composerTokens
       .map(tok => tok.raw)
       .join(' ')
@@ -1532,8 +1443,35 @@ function MasterChatContent({
     );
   }, [postsWithDates, unreadQueue, activeTurn, showThinking]);
 
+  const chatApprovals = pendingCommandApprovals.filter(
+    a =>
+      a.status === 'pending' &&
+      a.sessionId === session?.id &&
+      (a.postId
+        ? posts.some(
+            p => p.id === a.postId && p.channelId === currentChannel?.id,
+          )
+        : currentChannel?.id === displayChannels[0]?.id),
+  );
+  const chatDecisions = (superagentOverview?.needsYou ?? []).filter(
+    item =>
+      item.sessionId === session?.id &&
+      item.decision?.status === 'open' &&
+      item.decision.source?.channelId === currentChannel?.id,
+  );
+  const waitingCount = chatApprovals.length + chatDecisions.length;
   const composerSeat = (
     <ComposerSeat
+      prompt={
+        <ChatApprovalDock
+          approvals={chatApprovals}
+          decisions={chatDecisions}
+          onOpenDecision={onOpenDecision}
+          language={language}
+          busy={busy}
+          onResolve={onResolveCommandApproval}
+        />
+      }
       ref={composerRef}
       onDragOver={e => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -1542,6 +1480,16 @@ function MasterChatContent({
       }}
       onDrop={handleDrop}
     >
+      {unavailableModel && (
+        <small role="status">
+          {t(
+            language,
+            '这个模型已不可用，请在下方选择其他模型。',
+            'This model is unavailable. Choose another below.',
+          )}
+        </small>
+      )}
+
       {composerDraft.recoveryLimited ? (
         <div className="mp-pending-comments-bar" role="status">
           {t(
@@ -2418,7 +2366,8 @@ function MasterChatContent({
                 theme={theme}
                 modelCatalog={modelCatalog}
                 coordinator={coordinator}
-                runOptions={runOptions}
+                onRefreshModels={onRefreshModels}
+                runOptions={displayRun}
                 setRunOptions={setRunOptions}
                 executionMode={executionMode}
                 activeEntry={activeEntry}
@@ -2458,7 +2407,7 @@ function MasterChatContent({
           statusTone={
             busy || Boolean(activeTurn)
               ? 'running'
-              : (superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0
+              : waitingCount > 0
                 ? 'attention'
                 : hasContent
                   ? 'done'
@@ -2467,7 +2416,7 @@ function MasterChatContent({
           statusLabel={
             busy || Boolean(activeTurn)
               ? t(language, '运行中', 'Running')
-              : (superagentOverview?.stats24h.totalNeedsYou ?? 0) > 0
+              : waitingCount > 0
                 ? t(language, '等待拍板', 'Needs input')
                 : t(language, '就绪', 'Ready')
           }
@@ -2480,14 +2429,12 @@ function MasterChatContent({
                 )
               : undefined
           }
-          needsYouCount={superagentOverview?.stats24h.totalNeedsYou ?? 0}
           inspectorOpen={inspectorOpen}
           activeTab={activeTab}
           menuOpen={threadMenuOpen}
           language={language}
           onClickProject={() => onToggleTab('doc')}
           onToggleTitleMenu={() => setThreadMenuOpen(prev => !prev)}
-          onOpenNeedsYou={onOpenAttentionPage}
           onOpenFullTwinGraph={
             twinGraph && !workspaceBot && onOpenTwinPage
               ? onOpenTwinPage
@@ -2876,46 +2823,7 @@ function MasterChatContent({
                       'What software shall we build today?',
                     )}
               </h1>
-              <p className="ac-home-subtitle">
-                {t(
-                  language,
-                  '你只需与主 Agent 对话，需求拆解、架构讨论、代码改动与独立验收交由后台团队自动流转。',
-                  'Talk only to the Master Agent. Specs, architecture meetings, code changes, and independent verification flow automatically behind the scenes.',
-                )}
-              </p>
             </header>
-            {workspaceBot && (
-              <div className="cds-bot-starters">
-                {[
-                  t(
-                    language,
-                    '我正在推进哪些项目？',
-                    'Which projects am I working on?',
-                  ),
-                  t(
-                    language,
-                    '哪些事项需要我确认？',
-                    'Which decisions need my input?',
-                  ),
-                ].map(content => (
-                  <button
-                    key={content}
-                    type="button"
-                    className="cds-btn"
-                    disabled={busy}
-                    onClick={() =>
-                      void onPostMessage({
-                        channelId: currentChannel?.id ?? activeChannel,
-                        content,
-                        intent: {id: crypto.randomUUID()},
-                      })
-                    }
-                  >
-                    {content}
-                  </button>
-                ))}
-              </div>
-            )}
           </section>
         ) : (
           /* Editorial Conversation Stream (reading rhythm + 7-stop scroll fade) */
@@ -2939,30 +2847,6 @@ function MasterChatContent({
               setSelectionBar(null);
             }}
           >
-            {offscreenApprovalIds.length > 0 ? (
-              <button
-                type="button"
-                className="sd-offscreen-approval-pill"
-                data-testid="sd-offscreen-approval-pill"
-                onClick={() => {
-                  const firstId = offscreenApprovalIds[0];
-                  if (!firstId || !streamViewportRef.current) return;
-                  const target = streamViewportRef.current.querySelector(
-                    `[data-pending-approval-id="${firstId}"]`,
-                  );
-                  target?.scrollIntoView({behavior: 'smooth', block: 'center'});
-                }}
-              >
-                <span>
-                  {t(
-                    language,
-                    `视口外有 ${offscreenApprovalIds.length} 条待拍板，点击定位`,
-                    `${offscreenApprovalIds.length} pending decision(s) — jump`,
-                  )}
-                </span>
-              </button>
-            ) : null}
-
             <ConversationTranscript
               scope={
                 String(session?.id) +
@@ -3623,99 +3507,6 @@ function MasterChatContent({
                     />
                   );
                 })}
-
-              {pendingCommandApprovals.map(approval => (
-                <SlackInlineApprovalRow
-                  key={approval.approvalId}
-                  approval={approval}
-                  theme={theme}
-                  language={language}
-                  busy={busy}
-                  onResolve={onResolveCommandApproval}
-                />
-              ))}
-
-              <BotInlineTriageCard
-                superagentItems={inlineSuperagentItems}
-                inboxItems={inlineActionableInboxItems}
-                settledReceipts={settledTriageReceipts}
-                liveThreads={liveThreads}
-                sessions={recentSessions}
-                language={language}
-                busy={busy}
-                onResolveSuperagent={
-                  onResolveSuperagent
-                    ? async (item, optionId) => {
-                        await onResolveSuperagent(item, optionId);
-                        const label =
-                          item.options.find(o => o.id === optionId)?.label ??
-                          t(language, '已处理', 'Handled');
-                        setSettledTriageReceipts(prev => [
-                          ...prev.filter(r => r.id !== item.id),
-                          {id: item.id, title: item.title, actionLabel: label},
-                        ]);
-                      }
-                    : undefined
-                }
-                onOpenFormalDecision={onOpenFormalDecision}
-                onResolveInboxItem={
-                  onResolveInboxItem
-                    ? async (item, note) => {
-                        await onResolveInboxItem(item, note);
-                        setSettledTriageReceipts(prev => [
-                          ...prev.filter(r => r.id !== item.id),
-                          {
-                            id: item.id,
-                            title: cleanInboxTitle(item.title),
-                            actionLabel: t(language, '已处理', 'Resolved'),
-                          },
-                        ]);
-                      }
-                    : undefined
-                }
-                onHandleInboxWithBot={
-                  onResolveInboxItem
-                    ? async item => {
-                        const cleanTitle = cleanInboxTitle(item.title);
-                        const summary = stripMarkdownToSummary(item.body, 140);
-                        const prompt = t(
-                          language,
-                          `检查并处理「${cleanTitle}」：${summary}`,
-                          `Inspect and handle "${cleanTitle}": ${summary}`,
-                        );
-                        // Dispatch directly to Chief Bot and resolve the triage card so one click finishes the action.
-                        await onPostMessage({
-                          channelId: currentChannel?.id ?? activeChannel,
-                          content: prompt,
-                          intent: {id: crypto.randomUUID()},
-                          attachments: [],
-                        });
-                        await onResolveInboxItem(
-                          item,
-                          t(
-                            language,
-                            '已交由主 Bot 处理',
-                            'Dispatched to Chief Bot',
-                          ),
-                        );
-                        setSettledTriageReceipts(prev => [
-                          ...prev.filter(r => r.id !== item.id),
-                          {
-                            id: item.id,
-                            title: cleanTitle,
-                            actionLabel: t(
-                              language,
-                              '已交由 Bot 处理',
-                              'Sent to Bot',
-                            ),
-                          },
-                        ]);
-                      }
-                    : undefined
-                }
-                onOpenLiveThread={onOpenLiveThread}
-                onOpenInbox={onOpenAttentionPage}
-              />
 
               <div ref={streamEndRef} />
             </ConversationTranscript>

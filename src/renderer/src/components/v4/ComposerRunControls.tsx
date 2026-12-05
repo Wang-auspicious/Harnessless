@@ -85,7 +85,9 @@ export function ComposerRunControls({
   canSetEffort,
   executionMode,
   onOpenSettings,
+  onRefreshModels,
   allowLocal = true,
+  fixedLive = false,
   thread = false,
   context,
 }: {
@@ -100,7 +102,9 @@ export function ComposerRunControls({
   executionMode: NonNullable<ConversationRunOptions['mode']>;
   canSetEffort?: boolean;
   onOpenSettings?: () => void;
+  onRefreshModels?: () => void;
   allowLocal?: boolean;
+  fixedLive?: boolean;
   thread?: boolean;
   context: ReactNode;
 }) {
@@ -198,6 +202,7 @@ export function ComposerRunControls({
 
   useEffect(() => {
     if (activePopup !== 'model') return;
+    onRefreshModels?.();
     const options = modelOptions();
     const target =
       modelOpeningFocus.current === 'last'
@@ -211,7 +216,7 @@ export function ComposerRunControls({
       target ?? modelMenuRef.current?.querySelector<HTMLButtonElement>('button')
     )?.focus();
     modelOpeningFocus.current = 'current';
-  }, [activePopup]);
+  }, [activePopup, onRefreshModels]);
 
   function closeModelMenu(): void {
     setActivePopup(null);
@@ -277,24 +282,34 @@ export function ComposerRunControls({
       .slice(0, MODEL_PIN_LIMIT);
   }, [modelCatalog, pinnedModelKeys]);
 
-  const togglePinModel = (key: string): void => {
-    setPinnedModelKeys(prev => {
-      const base = prev ?? effectivePinnedEntries.map(e => e.key);
-      const exists = base.includes(key);
-      const next = exists
-        ? base.filter(k => k !== key)
-        : [...base.slice(0, MODEL_PIN_LIMIT - 1), key];
-      try {
-        window.localStorage.setItem(
-          PINNED_MODELS_STORAGE_KEY,
-          JSON.stringify(next),
-        );
-      } catch {
-        // Ignore quota errors.
-      }
-      return next;
+  function selectModel(entry: ModelCatalogEntry) {
+    closeModelMenu();
+    setRunOptions({
+      cliId: entry.cliId,
+      providerId: entry.providerId,
+      model: entry.modelId,
+      thinkingLevel:
+        runOptions.thinkingLevel === 'max' &&
+        !['claude', 'agy'].includes(entry.cliId ?? '')
+          ? 'xhigh'
+          : runOptions.thinkingLevel,
     });
-  };
+    const recent = [
+      entry.key,
+      ...effectivePinnedEntries
+        .map(e => e.key)
+        .filter(key => key !== entry.key),
+    ].slice(0, MODEL_PIN_LIMIT);
+    setPinnedModelKeys(recent);
+    try {
+      window.localStorage.setItem(
+        PINNED_MODELS_STORAGE_KEY,
+        JSON.stringify(recent),
+      );
+    } catch {
+      /* Keep the selection for this window. */
+    }
+  }
 
   const effortMeta =
     EFFORT_LEVELS.find(e => e.value === effort) ?? EFFORT_LEVELS[2]!;
@@ -356,7 +371,9 @@ export function ComposerRunControls({
             ) : null}
             <span className="mpw-perm-label" id={idPrefix + '-model-label'}>
               {(runOptions.model && activeEntry?.provider
-                ? activeEntry.provider + ' · ' + runOptions.model
+                ? activeEntry.provider +
+                  ' · ' +
+                  runOptions.model.split('/').at(-1)
                 : runOptions.model) ||
                 (coordinator?.resolvedModelLabel
                   ? localizeResolvedModelLabel(
@@ -409,27 +426,29 @@ export function ComposerRunControls({
           </button>
         }
         mode={
-          <button
-            ref={permBtnRef}
-            type="button"
-            className="mpw-claude-foot-btn is-perm"
-            id={idPrefix + '-permission'}
-            data-testid={thread ? 'thread-composer-mode' : undefined}
-            aria-haspopup="listbox"
-            aria-expanded={activePopup === 'permission'}
-            title={t(language, '切换执行策略模式', 'Agent execution mode')}
-            onClick={() =>
-              openAnchoredPopup(
-                'permission',
-                permBtnRef.current,
-                224,
-                150,
-                true,
-              )
-            }
-          >
-            <span className="mpw-perm-label">{executionLabel}</span>
-          </button>
+          fixedLive ? null : (
+            <button
+              ref={permBtnRef}
+              type="button"
+              className="mpw-claude-foot-btn is-perm"
+              id={idPrefix + '-permission'}
+              data-testid={thread ? 'thread-composer-mode' : undefined}
+              aria-haspopup="listbox"
+              aria-expanded={activePopup === 'permission'}
+              title={t(language, '切换执行策略模式', 'Agent execution mode')}
+              onClick={() =>
+                openAnchoredPopup(
+                  'permission',
+                  permBtnRef.current,
+                  224,
+                  150,
+                  true,
+                )
+              }
+            >
+              <span className="mpw-perm-label">{executionLabel}</span>
+            </button>
+          )
         }
       />
 
@@ -510,19 +529,7 @@ export function ComposerRunControls({
                     setEffortSubmenuOpen(false);
                     setModelMoreOpen(false);
                   }}
-                  onClick={() => {
-                    closeModelMenu();
-                    setRunOptions({
-                      cliId: entry.cliId,
-                      providerId: entry.providerId,
-                      model: entry.modelId,
-                      thinkingLevel:
-                        runOptions.thinkingLevel === 'max' &&
-                        !['claude', 'agy'].includes(entry.cliId ?? '')
-                          ? 'xhigh'
-                          : runOptions.thinkingLevel,
-                    });
-                  }}
+                  onClick={() => selectModel(entry)}
                 >
                   <span className="mpw-model-row-stack">
                     <span className="mpw-model-row-title">
@@ -592,11 +599,11 @@ export function ComposerRunControls({
             }}
             onClick={() => {
               setEffortSubmenuOpen(false);
-              setModelMoreOpen(prev => !prev);
+              setModelMoreOpen(true);
             }}
           >
             <span className="mpw-model-label">
-              {t(language, '更多模型 (Pin)', 'More models')}
+              {t(language, '全部模型', 'More models')}
             </span>
             <span className="mpw-model-chevron">
               <CdsIcon name="CaretRight" size="xs" />
@@ -733,9 +740,7 @@ export function ComposerRunControls({
               }}
             >
               {modelCatalog.map(entry => {
-                const pinned = effectivePinnedEntries.some(
-                  p => p.key === entry.key,
-                );
+                const selected = activeEntry?.key === entry.key;
                 const brandId = resolveBrandForAgent({
                   bindingKind: entry.bindingKind,
                   providerId: entry.providerId,
@@ -745,13 +750,13 @@ export function ComposerRunControls({
                   <button
                     key={entry.key}
                     type="button"
-                    role="menuitemcheckbox"
-                    aria-checked={pinned}
+                    role="option"
+                    aria-selected={selected}
                     className="mpw-model-pin-row"
-                    onClick={() => togglePinModel(entry.key)}
+                    onClick={() => selectModel(entry)}
                   >
                     <span className="mpw-model-pin-box">
-                      {pinned ? <CdsIcon name="Check" size="xs" /> : null}
+                      {selected ? <CdsIcon name="Check" size="xs" /> : null}
                     </span>
                     <span className="mpw-model-name">
                       <AgentBrandIcon

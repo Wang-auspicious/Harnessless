@@ -1,11 +1,9 @@
 import {useState, type ReactElement} from 'react';
-import type {PendingApprovalRecord} from '../../../../shared/command-types.ts';
 import type {
   SlackTraceSourceRef,
   SlackTraceStep,
   WorkspaceTabId,
 } from '../../api/v4-types.ts';
-import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
@@ -439,75 +437,6 @@ export function SlackChannelWelcome({
             `工作区「${channelTitle}」已就绪。直接说明目标，我会按原生 CLI 派发异步独立线程，并在左侧和右侧 Flow 实时呈现执行流。`,
             `Workspace "${channelTitle}" is ready. Describe your goal and I will dispatch asynchronous native CLI threads visible in the sidebar and right Flow.`,
           )}
-        </div>
-      </div>
-    </article>
-  );
-}
-
-export interface SlackInlineApprovalRowProps {
-  readonly approval: PendingApprovalRecord;
-  readonly theme: 'light' | 'dark';
-  readonly language: StudioLang;
-  readonly busy: boolean;
-  readonly onResolve?: (
-    approvalId: string,
-    decision: 'approve' | 'reject',
-  ) => Promise<void>;
-}
-
-/**
- * 1:1 Slack Agent inline Yes / No approval message row (Image 2).
- * Preserves data-pending-approval-id and data-testid="sd-inline-approval-row"
- * so offscreen jump pill and E2E probes keep working seamlessly.
- */
-export function SlackInlineApprovalRow({
-  approval,
-  theme,
-  language,
-  busy,
-  onResolve,
-}: SlackInlineApprovalRowProps): ReactElement {
-  return (
-    <article
-      className="sd-feed-row sl-approval-feed-row"
-      data-pending-approval-id={approval.approvalId}
-      data-testid="sd-inline-approval-row"
-    >
-      <div className="sd-feed-avatar-col">
-        <span className="sl-avatar-frame">
-          <AgentBrandIcon kernelId="master" theme={theme} size={36} framed />
-        </span>
-      </div>
-      <div className="sd-feed-content-col">
-        <div className="sd-msg-head">
-          <strong className="sd-msg-author">
-            {t(language, '总控协调官', 'Studio Scout')}
-          </strong>
-          <span className="sd-slack-agent-badge">AGENT</span>
-          <span className="sd-msg-time">
-            {approval.commandId} · rev {approval.expectedRevision} ·{' '}
-            {approval.riskTier}
-          </span>
-        </div>
-        <p className="sl-approval-copy">{approval.summary}</p>
-        <div className="sl-action-btn-row">
-          <button
-            type="button"
-            className="sl-outline-btn"
-            disabled={busy || !onResolve}
-            onClick={() => void onResolve?.(approval.approvalId, 'approve')}
-          >
-            {t(language, '同意执行', 'Yes')}
-          </button>
-          <button
-            type="button"
-            className="sl-outline-btn"
-            disabled={busy || !onResolve}
-            onClick={() => void onResolve?.(approval.approvalId, 'reject')}
-          >
-            {t(language, '拒绝', 'No')}
-          </button>
         </div>
       </div>
     </article>

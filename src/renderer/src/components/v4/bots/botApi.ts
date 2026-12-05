@@ -1,3 +1,4 @@
+import type {BotGroupTurn} from '../../../../../shared/bot-group.ts';
 import {v4Fetch} from '../../../api/v4-client.ts';
 import type {
   BotGroup,
@@ -778,6 +779,7 @@ export async function listBotGroupMessages(
 export async function sendBotGroupMessage(
   groupId: string,
   payload: {
+    readonly composerRun?: BotGroupTurn['composerRun'];
     readonly text: string;
     readonly threadId?: string;
     readonly authorName?: string;

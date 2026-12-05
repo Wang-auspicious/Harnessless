@@ -1391,29 +1391,6 @@ export function StudioSidebar({
                             </button>
 
                             <div className="cds-ws-folder-actions">
-                              {project.activeWorkerCount > 0 ? (
-                                <span
-                                  className="cds-ws-folder-badge is-live"
-                                  title={t(
-                                    language,
-                                    `${project.activeWorkerCount} 条线程运行中`,
-                                    `${project.activeWorkerCount} active`,
-                                  )}
-                                >
-                                  {project.activeWorkerCount}
-                                </span>
-                              ) : project.attentionCount > 0 ? (
-                                <span
-                                  className="cds-ws-folder-badge is-attention"
-                                  title={t(
-                                    language,
-                                    `${project.attentionCount} 项待处理`,
-                                    `${project.attentionCount} need attention`,
-                                  )}
-                                >
-                                  {project.attentionCount}
-                                </span>
-                              ) : null}
                               <div className="cds-ws-folder-hover-actions">
                                 {project.repoIds[0] &&
                                   !project.isCrossRepoBucket && (

@@ -1,3 +1,7 @@
+import {
+  isRetiredPiModel,
+  isModelDeprecatedError,
+} from '../../shared/retired-cli-models.ts';
 import {ProviderCommentary} from './provider-commentary.ts';
 import {FileToolReceipts} from './file-tool-receipts.ts';
 /**
@@ -1276,6 +1280,7 @@ function pickRecommendedFromClis(clis: readonly DiscoveredLocalCli[]): {
   return {cliId: null, model: null};
 }
 
+const retiredPiModels = new Set<string>();
 let cachedSnapshot: LocalCliRegistrySnapshot | null = null;
 let cachedAtMs = 0;
 let cachedHasAsyncProbes = false;
@@ -1329,16 +1334,17 @@ function buildSnapshotFromProbes(
             piMeta.defaultRef,
           )
         : [];
-      models = mergeAndSortPiModels(cliModels, piMeta);
+      models = mergeAndSortPiModels(cliModels, piMeta).map(model =>
+        isRetiredPiModel(model.id) || retiredPiModels.has(model.id)
+          ? {...model, reachable: false}
+          : model,
+      );
       const liveModels = models.filter(
         m => m.reachable !== false && m.authReady !== false,
       );
       authReady = liveModels.length > 0 || piMeta.authProviders.size > 0;
       defaultModel =
-        liveModels.find(m => m.isUserDefault)?.id ??
-        liveModels[0]?.id ??
-        piMeta.defaultRef ??
-        '';
+        liveModels.find(m => m.isUserDefault)?.id ?? liveModels[0]?.id ?? '';
       fastModel =
         liveModels.find(m => m.isUserDefault)?.id ??
         liveModels.find(m => /flash|mini|fast|haiku/i.test(m.id))?.id ??
@@ -2393,7 +2399,13 @@ async function invokeLocalCliUnchecked(
           }
         }
         finalText = cleaned;
-        if (parsed.failure) stderr = parsed.failure;
+        if (parsed.failure) {
+          stderr = parsed.failure;
+          if (isModelDeprecatedError(stderr)) {
+            retiredPiModels.add(model);
+            cachedSnapshot = null;
+          }
+        }
         usage = parsed.usage;
         thinking = parsed.thinking || undefined;
         toolTraces =

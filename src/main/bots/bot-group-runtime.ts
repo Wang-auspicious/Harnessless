@@ -43,6 +43,9 @@ export interface GroupMemberInvokeInput {
   readonly sessionFile: string;
   readonly operationId: string;
   readonly messageId: string;
+  readonly thinkingLevel?: NonNullable<
+    BotGroupTurn['composerRun']
+  >['thinkingLevel'];
   readonly systemPrompt: string;
   readonly userPrompt: string;
   readonly signal: AbortSignal;
@@ -312,6 +315,7 @@ export class BotGroupRuntime {
     readonly groupId: string;
     readonly threadId?: string;
     readonly text: string;
+    readonly composerRun?: BotGroupTurn['composerRun'];
     readonly protocolPrompt?: string;
     readonly authorName?: string;
     readonly clientMessageId?: string;
@@ -320,6 +324,17 @@ export class BotGroupRuntime {
     readonly deduplicated: boolean;
     readonly wokenBotIds: readonly string[];
   }> {
+    if (
+      input.composerRun &&
+      (!isBotHomeRoom(input.groupId) ||
+        input.composerRun.providerId ||
+        input.composerRun.mode === 'local')
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Bot home requires a native CLI selection.',
+        400,
+      );
     const text = input.text.trim();
     if (!text) {
       throw new ForgeError('VALIDATION_ERROR', 'Message text is required', 400);
@@ -356,7 +371,15 @@ export class BotGroupRuntime {
         const member = group.members.find(m => m.botId === botId);
         if (!bot || !member) continue;
         const turn = this.buildTurnRecord(bot, member.sessionId);
-        turns.push(turn);
+        turns.push(
+          input.composerRun
+            ? {
+                ...turn,
+                composerRun: input.composerRun,
+                modelLabel: input.composerRun.model || turn.modelLabel,
+              }
+            : turn,
+        );
         const quotedHistory = botGroupContext(history, member.sessionId);
         const ctx = isBotHomeRoom(group.id)
           ? text
@@ -526,8 +549,24 @@ export class BotGroupRuntime {
 
       activeSessionId = member.sessionId;
       const startedMs = Date.now();
+      const home = isBotHomeRoom(group.id);
+      const run = home
+        ? this.store
+            .getMessage(delivery.messageId)
+            ?.turns.find(t => t.operationId === delivery.operationId)
+            ?.composerRun
+        : undefined;
+      const cli = run?.cliId ?? bot.primaryCli;
+      const previousCli = member.nativeCli ?? bot.primaryCli;
+      const native =
+        cli === previousCli ? member : member.nativeSessions?.[cli];
       const sessionFile =
-        member.sessionFile || this.memberSessionFile(bot.id, member.sessionId);
+        native?.sessionFile ||
+        this.memberSessionFile(
+          bot.id,
+          cli === previousCli ? member.sessionId : member.sessionId + '-' + cli,
+        );
+
       const activeEntry = {
         groupId: delivery.groupId,
         groupName: group.name,
@@ -576,14 +615,36 @@ export class BotGroupRuntime {
 
       const invokeInput: GroupMemberInvokeInput = {
         group,
-        member,
-        bot,
+        member: {
+          ...member,
+          providerSessionId: native?.providerSessionId,
+          sessionFile,
+        },
+        bot: {
+          ...bot,
+          primaryCli: cli,
+          model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
+        },
+        thinkingLevel: run?.thinkingLevel,
         sessionId: member.sessionId,
         sessionFile,
         operationId: delivery.operationId,
         messageId: delivery.messageId,
         systemPrompt,
-        userPrompt: delivery.contextText,
+        userPrompt:
+          home && cli !== previousCli
+            ? [
+                botGroupContext(
+                  this.store.listMessages(group.id, '', {
+                    beforeSequence: delivery.rootSequence,
+                  }),
+                  '',
+                ),
+                delivery.contextText,
+              ]
+                .filter(Boolean)
+                .join('\n\n')
+            : delivery.contextText,
         signal: controller.signal,
         onActivity: activity => {
           const clean = activity.replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -626,6 +687,7 @@ export class BotGroupRuntime {
           bot.id,
           activeSessionId,
           {
+            ...(home ? {cli, previousCli} : {}),
             providerSessionId: outcome.providerSessionId,
             sessionFile: outcome.transcriptPath || sessionFile,
           },
@@ -769,6 +831,7 @@ export class BotGroupRuntime {
       toolsOverride: allowTools ? 'read,bash' : undefined,
       cliOverride: input.bot.primaryCli,
       modelOverride: input.bot.model || undefined,
+      thinkingLevel: input.thinkingLevel,
       cwd:
         input.group.projectPath ||
         this.botWorkspaces.botDirectory(input.bot.id),

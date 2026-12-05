@@ -1,3 +1,4 @@
+import {parseComposerRun} from './composer-run-options.ts';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import {basename} from 'node:path';
 import type {MasterAgentEngine} from '../bots/master-agent.ts';
@@ -1143,6 +1144,8 @@ export function buildBotSidebarSummary(
         : newest?.updatedAt || bot.updatedAt,
       runningWorkers,
       finishedWorkers,
+      primaryCli: bot.primaryCli,
+      model: bot.model,
       homeUpdatedAt: home?.latest?.createdAt,
       runningTotal: runningWorkers.length,
       finishedTotal: finishedWorkers.length,
@@ -1263,6 +1266,7 @@ export async function handleBotGroupRoute(
     const b = await body();
     const result = await master.botGroups.sendMessage({
       groupId,
+      composerRun: parseComposerRun(b.composerRun),
       threadId: typeof b.threadId === 'string' ? b.threadId : '',
       text: reqString(b, 'text', 20_000),
       authorName: typeof b.authorName === 'string' ? b.authorName : undefined,

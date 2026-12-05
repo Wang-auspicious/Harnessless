@@ -406,6 +406,8 @@ export class BotGroupStore {
     botId: string,
     sessionId: string,
     patch: {
+      readonly cli?: BotGroupMember['nativeCli'];
+      readonly previousCli?: BotGroupMember['nativeCli'];
       readonly providerSessionId?: string;
       readonly sessionFile?: string;
     },
@@ -418,10 +420,14 @@ export class BotGroupStore {
         if (member.botId !== botId || member.sessionId !== sessionId) {
           return member;
         }
+        const previousCli = member.nativeCli ?? patch.previousCli;
+        const sameCli = !patch.cli || patch.cli === previousCli;
         const nextProvider =
-          patch.providerSessionId ?? member.providerSessionId;
+          patch.providerSessionId ??
+          (sameCli ? member.providerSessionId : undefined);
         const nextFile = patch.sessionFile ?? member.sessionFile;
         if (
+          (!patch.cli || patch.cli === member.nativeCli) &&
           nextProvider === member.providerSessionId &&
           nextFile === member.sessionFile
         ) {
@@ -430,7 +436,27 @@ export class BotGroupStore {
         changed = true;
         return {
           ...member,
-          ...(nextProvider ? {providerSessionId: nextProvider} : {}),
+          ...(patch.cli
+            ? {
+                nativeCli: patch.cli,
+                nativeSessions: {
+                  ...member.nativeSessions,
+                  ...(previousCli
+                    ? {
+                        [previousCli]: {
+                          providerSessionId: member.providerSessionId,
+                          sessionFile: member.sessionFile,
+                        },
+                      }
+                    : {}),
+                  [patch.cli]: {
+                    providerSessionId: nextProvider,
+                    sessionFile: nextFile,
+                  },
+                },
+              }
+            : {}),
+          providerSessionId: nextProvider,
           ...(nextFile ? {sessionFile: nextFile} : {}),
         };
       });

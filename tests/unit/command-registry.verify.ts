@@ -398,12 +398,22 @@ describe('ChangePacket State Machine & Unified Typed Command Registry', () => {
       });
       assert.equal(freezePending2.status, 'pending_approval');
       if (freezePending2.status === 'pending_approval') {
-        const resolved = await registry.resolveApproval({
+        const firstAnswer = registry.resolveApproval({
           sessionId: session.id,
           approvalId: freezePending2.approval.approvalId,
           action: 'approve',
           actor: {id: 'human', kind: 'human'},
         });
+        await assert.rejects(
+          registry.resolveApproval({
+            sessionId: session.id,
+            approvalId: freezePending2.approval.approvalId,
+            action: 'reject',
+            actor: {id: 'other-window', kind: 'human'},
+          }),
+          /already/,
+        );
+        const resolved = await firstAnswer;
         assert.equal(resolved.approval.status, 'approved');
         assert.equal(
           runtime.master.commands.getPacket(session.id, 'pkt-test-1')?.stage,

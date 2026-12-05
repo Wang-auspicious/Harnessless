@@ -102,6 +102,8 @@ export class UpstreamCommandHub {
     this.registry = new CommandRegistry({
       db: this.db,
       onPendingApprovalCreated: approval => this.postInlineApproval(approval),
+      onApprovalChanged: (sessionId, commandId) =>
+        this.publish({type: 'v4.command.updated', sessionId, commandId}),
       onCommandExecuted: audit => {
         this.publish({
           type: 'v4.command.updated',

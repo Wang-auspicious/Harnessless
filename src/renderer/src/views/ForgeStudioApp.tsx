@@ -61,10 +61,7 @@ import {
   CenterEdgeTaskDrawer,
   type DrawerTaskItem,
 } from '../components/v4/CenterEdgeTaskDrawer.tsx';
-import {
-  FormalDecisionAnswer,
-  FormalDecisionList,
-} from '../components/v4/FormalDecision.tsx';
+import {FormalDecisionAnswer} from '../components/v4/FormalDecision.tsx';
 import type {SwarmSnapshot, TaskPhaseId} from '../../../shared/swarm-types.ts';
 import type {
   SuperAgentAttentionItem,
@@ -113,10 +110,7 @@ import {
   saveThemePrefs,
   updateInboxItem,
 } from '../api/workspace-suite-client.ts';
-import type {
-  InboxItemRecord,
-  WorkspaceThemePrefs,
-} from '../../../shared/workspace-suite-types.ts';
+import type {WorkspaceThemePrefs} from '../../../shared/workspace-suite-types.ts';
 import {
   PaneLoadingFallback,
   RecoverableErrorBoundary,
@@ -614,9 +608,6 @@ export function ForgeStudioApp({
   );
   const [superagentOverview, setSuperagentOverview] =
     useState<SuperAgentOverviewPayload | null>(null);
-  const [inlineInboxItems, setInlineInboxItems] = useState<
-    readonly InboxItemRecord[]
-  >([]);
   const [focusedDecision, setFocusedDecision] =
     useState<DecisionLedgerItem | null>(null);
   const lastDecisionReplyFocus = useRef<string | null>(null);
@@ -831,15 +822,13 @@ export function ForgeStudioApp({
           isInbox
             ? v4Api.openBotInbox(preferences.language)
             : v4Api.getSession(sessionId),
-          v4Api
-            .listCommandApprovals(sessionId, 'pending')
-            .catch(() => ({approvals: [] as readonly PendingApprovalRecord[]})),
+          v4Api.listCommandApprovals(sessionId, 'pending').catch(() => null),
           v4Api.getSwarmSnapshot(sessionId).catch(() => null),
           isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
         ]);
         if (request !== detailRequest.current) return;
         setDetail(next);
-        setPendingCommandApprovals(appr.approvals);
+        if (appr) setPendingCommandApprovals(appr.approvals);
         setSwarmSnapshot(swarm);
         setTwinGraph(twinRes?.graph ?? null);
         setPreferredMode(next.session.mode);
@@ -901,11 +890,10 @@ export function ForgeStudioApp({
   const loadBootstrap = useCallback(async () => {
     const request = ++bootstrapRequest.current;
     try {
-      const [boot, ov, threadList, inboxData] = await Promise.all([
+      const [boot, ov, threadList] = await Promise.all([
         v4Api.getBootstrap(),
         v4Api.getSuperAgentOverview().catch(() => null),
         v4Api.listThreads().catch(() => null),
-        fetchInbox().catch(() => null),
       ]);
       if (request !== bootstrapRequest.current) return;
       setSessions(boot.sessions);
@@ -917,7 +905,6 @@ export function ForgeStudioApp({
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       if (ov) setSuperagentOverview(ov);
       if (threadList) setLiveThreads(threadList.threads);
-      if (inboxData) setInlineInboxItems(inboxData.items);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
         const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(
           window.location.hash,
@@ -1064,10 +1051,6 @@ export function ForgeStudioApp({
                 }).catch(() => null),
               ),
             );
-            const refreshed = await fetchInbox().catch(() => null);
-            if (refreshed) setInlineInboxItems(refreshed.items);
-          } else {
-            setInlineInboxItems(inboxRes.items);
           }
         }
         if (activeSessionId === item.sessionId) {
@@ -1080,25 +1063,6 @@ export function ForgeStudioApp({
       }
     },
     [activeSessionId, preferences.language, loadSessionDetail],
-  );
-
-  const handleResolveInboxItemInChat = useCallback(
-    async (item: InboxItemRecord, note?: string): Promise<void> => {
-      const resolutionNote =
-        note ??
-        t(preferences.language, '已在 Bot 主对话处理', 'Handled in Bot chat');
-      const res = await updateInboxItem(item.id, {
-        read: true,
-        resolved: true,
-        resolutionNote,
-      });
-      setInlineInboxItems(prev =>
-        prev.map(cur => (cur.id === res.item.id ? res.item : cur)),
-      );
-      const ov = await v4Api.getSuperAgentOverview().catch(() => null);
-      if (ov) setSuperagentOverview(ov);
-    },
-    [preferences.language],
   );
 
   useEffect(() => {
@@ -2088,15 +2052,16 @@ export function ForgeStudioApp({
   const handleResolveCommandApproval = async (
     approvalId: string,
     action: 'approve' | 'reject',
-  ): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      await v4Api.resolveCommandApproval(detail.session.id, approvalId, {
-        action,
-      });
-      await loadSessionDetail(detail.session.id);
+  ): Promise<boolean> => {
+    if (!detail) return false;
+    return withBusy(async () => {
+      try {
+        await v4Api.resolveCommandApproval(detail.session.id, approvalId, {
+          action,
+        });
+      } finally {
+        await loadSessionDetail(detail.session.id);
+      }
     });
   };
 
@@ -2985,22 +2950,16 @@ export function ForgeStudioApp({
 
   const allSwarmThreads = swarmSnapshot?.threads ?? [];
 
-  // Auto-detect all locally installed official CLIs on mount (zero config, zero proxy)
-  useEffect(() => {
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void v4Api
-        .getDetectedClis()
-        .then(snap => {
-          if (!cancelled) setDetectedClis(snap.clis);
-        })
-        .catch(() => undefined);
-    }, 900);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
+  const refreshComposerModels = useCallback(() => {
+    void v4Api
+      .getDetectedClis()
+      .then(snap => setDetectedClis(snap.clis))
+      .catch(() => undefined);
   }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(refreshComposerModels, 900);
+    return () => window.clearTimeout(timer);
+  }, [refreshComposerModels]);
 
   // Keep active session represented as an open tab without overwriting other open tabs
   useEffect(() => {
@@ -3316,32 +3275,21 @@ export function ForgeStudioApp({
         }
         setQuickChatHost={setPageQuickHost}
       >
-        {activeNav === 'chat' && activeSessionId ? (
-          focusedDecision?.sessionId === activeSessionId ? (
-            <FormalDecisionAnswer
-              key={focusedDecision.id}
-              initial={focusedDecision}
-              language={language}
-              onClose={() => setFocusedDecision(null)}
-              onChange={async updated => {
-                setFocusedDecision(current =>
-                  current?.id === updated.id ? updated : current,
-                );
-                await loadBootstrap();
-              }}
-            />
-          ) : (
-            <FormalDecisionList
-              language={language}
-              onOpen={handleOpenFormalDecision}
-              items={(superagentOverview?.needsYou ?? []).filter(
-                item =>
-                  item.decision &&
-                  (activeSessionId === BOT_INBOX_SESSION_ID ||
-                    item.sessionId === activeSessionId),
-              )}
-            />
-          )
+        {activeNav === 'chat' &&
+        activeSessionId &&
+        focusedDecision?.sessionId === activeSessionId ? (
+          <FormalDecisionAnswer
+            key={focusedDecision.id}
+            initial={focusedDecision}
+            language={language}
+            onClose={() => setFocusedDecision(null)}
+            onChange={async updated => {
+              setFocusedDecision(current =>
+                current?.id === updated.id ? updated : current,
+              );
+              await loadBootstrap();
+            }}
+          />
         ) : null}
         <RecoverableErrorBoundary
           boundaryId="workspace-main"
@@ -3451,6 +3399,11 @@ export function ForgeStudioApp({
                 gateway={gateway}
                 recentSessions={sessions}
                 unreadQueue={detail?.unreadQueue ?? []}
+                onRefreshModels={refreshComposerModels}
+                onOpenDecision={handleOpenFormalDecision}
+                chiefDefault={botSidebarSummary?.bots.find(
+                  bot => bot.botId === 'chief-supervisor',
+                )}
                 pendingCommandApprovals={pendingCommandApprovals}
                 onResolveCommandApproval={handleResolveCommandApproval}
                 swarmSnapshot={swarmSnapshot}
@@ -3499,17 +3452,7 @@ export function ForgeStudioApp({
                 }
                 twinGraph={twinGraph}
                 superagentOverview={superagentOverview}
-                inlineInboxItems={inlineInboxItems}
-                onResolveSuperagent={(item, optId) =>
-                  handleResolveAttention(
-                    item,
-                    optId === 'reject' ? 'reject' : 'approve',
-                  )
-                }
-                onOpenFormalDecision={handleOpenFormalDecision}
-                onResolveInboxItem={handleResolveInboxItemInChat}
                 onOpenTwinPage={() => handleSelectNav('twin')}
-                onOpenAttentionPage={() => handleSelectNav('attention')}
                 onAdvanceTwin={handleAdvanceTwin}
                 onSelectSessionId={sid => {
                   setActiveCenterTabId(`sess-${sid}`);
@@ -3548,6 +3491,9 @@ export function ForgeStudioApp({
               <BotGroupRoomView
                 key={activeBotGroupId}
                 groupId={activeBotGroupId}
+                onRefreshModels={refreshComposerModels}
+                detectedClis={detectedClis}
+                theme={theme}
                 bots={botSidebarSummary?.bots ?? []}
                 language={language}
                 onGroupChanged={() => void refreshBotSidebarSummary()}
@@ -3602,7 +3548,6 @@ export function ForgeStudioApp({
                 superagentItems={superagentOverview?.needsYou ?? []}
                 liveThreads={liveThreads}
                 sessions={sessions}
-                onInboxItemsChange={setInlineInboxItems}
                 language={language}
                 theme={theme}
                 busy={busy}

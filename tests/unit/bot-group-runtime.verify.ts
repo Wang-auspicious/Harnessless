@@ -86,6 +86,58 @@ test('each bot home reopens its own native session without joining group members
   }
 });
 
+test('switching CLI in a bot home restores the native session belonging to each CLI', async () => {
+  const {root, db, botWorkspaces} = makeEnv('bot-home-model-');
+  try {
+    const calls: string[][] = [];
+    const runtime = new BotGroupRuntime({
+      db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => {
+          throw Error('unexpected gateway call');
+        },
+      },
+      invokeMember: async input => {
+        calls.push([
+          input.bot.primaryCli,
+          input.bot.model,
+          input.member.providerSessionId ?? '',
+          input.thinkingLevel ?? '',
+        ]);
+        return {
+          text: 'ok',
+          modelLabel: input.bot.model,
+          providerSessionId: 'native-' + input.bot.primaryCli,
+        };
+      },
+    });
+    const {id} = runtime.openHome('pm-analyst');
+    for (const [cliId, model] of [
+      ['pi', 'model-a'],
+      ['codex', 'model-b'],
+      ['pi', 'model-c'],
+    ] as const) {
+      await runtime.sendMessage({
+        groupId: id,
+        text: model,
+        composerRun: {cliId, model, thinkingLevel: 'low'},
+      });
+      await runtime.waitForIdle();
+    }
+    assert.deepEqual(calls, [
+      ['pi', 'model-a', '', 'low'],
+      ['codex', 'model-b', '', 'low'],
+      ['pi', 'model-c', 'native-pi', 'low'],
+    ]);
+    const sessions = runtime.openHome('pm-analyst').members[0]!.nativeSessions!;
+    assert.notEqual(sessions.pi?.sessionFile, sessions.codex?.sessionFile);
+  } finally {
+    db.close();
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('BotGroup persists isolated member sessions, idempotent send, NO_REPLY quiet turns, and @mention handoff', async () => {
   const {root, db, botWorkspaces} = makeEnv('harnessless-bot-group-');
   try {

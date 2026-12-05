@@ -1,3 +1,4 @@
+import type {ConversationRunOptions} from './v4-types.ts';
 export type BotGroupReplyMode = 'mentions_only' | 'all';
 
 export type BotGroupOperationStatus =
@@ -14,6 +15,10 @@ export interface BotGroupToolTrace {
 export interface BotGroupMember {
   readonly botId: string;
   readonly sessionId: string;
+  readonly nativeSessions?: Readonly<
+    Record<string, {providerSessionId?: string; sessionFile?: string}>
+  >;
+  readonly nativeCli?: ConversationRunOptions['cliId'];
   readonly joinedAt: string;
   readonly stoppedThroughSequence: number;
   readonly providerSessionId?: string;
@@ -52,6 +57,7 @@ export interface BotGroup {
 }
 
 export interface BotGroupTurn {
+  readonly composerRun?: ConversationRunOptions;
   readonly operationId: string;
   readonly botId: string;
   readonly botName: string;
@@ -125,6 +131,8 @@ export function isBotHomeRoom(roomId: string): boolean {
 }
 
 export interface BotSidebarBotSummary {
+  readonly primaryCli?: ConversationRunOptions['cliId'];
+  readonly model?: string;
   readonly botId: string;
   readonly name: string;
   readonly kind: string;

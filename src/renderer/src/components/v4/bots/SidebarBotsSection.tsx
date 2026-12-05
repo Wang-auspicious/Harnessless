@@ -72,12 +72,10 @@ export function SidebarBotsSection({
   onOpenCreateGroup,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
-  const [expandedBots, setExpandedBots] = useState<
-    Readonly<Record<string, boolean>>
-  >({});
-  const [foldedHomes, setFoldedHomes] = useState<
-    Readonly<Record<string, boolean>>
-  >({});
+  const [openTree, setOpenTree] = useState<{
+    botId: string;
+    workers: boolean;
+  } | null>(null);
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
   const [workerPageLimits, setWorkerPageLimits] = useState<
     Readonly<Record<string, number>>
@@ -228,17 +226,23 @@ export function SidebarBotsSection({
     const ownsSelection = [...bot.runningWorkers, ...bot.finishedWorkers].some(
       w => w.threadId === activeLiveThreadId,
     );
-    const isExpanded =
-      Boolean(needle) || (expandedBots[bot.botId] ?? (isHome || ownsSelection));
-    const isActive = (!isExpanded && isHome) || activeBotId === bot.botId;
-    const showWorkers = !foldedHomes[bot.botId];
+    const searchHit = Boolean(
+      needle &&
+      [...bot.runningWorkers, ...bot.finishedWorkers].some(worker =>
+        worker.title.toLowerCase().includes(needle),
+      ),
+    );
+    const isExpanded = searchHit || openTree?.botId === bot.botId;
+    const isActive =
+      (!isExpanded && (isHome || ownsSelection)) || activeBotId === bot.botId;
+    const showWorkers = searchHit || (isExpanded && Boolean(openTree?.workers));
     const extraLimit = workerPageLimits[bot.botId] ?? 0;
     const runningCap = BOT_SIDEBAR_WORKER_CAPS.runningShown + extraLimit;
     const finishedCap = BOT_SIDEBAR_WORKER_CAPS.finishedShown + extraLimit;
     const shown = (workers: readonly BotSidebarWorkerSummary[], cap: number) =>
       workers.filter(
         (worker, index) =>
-          index < cap ||
+          (!needle && index < cap) ||
           worker.threadId === activeLiveThreadId ||
           (needle && worker.title.toLowerCase().includes(needle)),
       );
@@ -261,7 +265,12 @@ export function SidebarBotsSection({
             type="button"
             className="sbs-row-main"
             onClick={() => {
-              setExpandedBots(prev => ({...prev, [bot.botId]: true}));
+              setOpenTree(current =>
+                current?.botId === bot.botId
+                  ? null
+                  : {botId: bot.botId, workers: false},
+              );
+              setWorkerPageLimits({});
               onOpenBot(bot.botId);
             }}
             title={bot.name}
@@ -331,10 +340,10 @@ export function SidebarBotsSection({
             }
             onClick={e => {
               e.stopPropagation();
-              setExpandedBots(prev => ({
-                ...prev,
-                [bot.botId]: !isExpanded,
-              }));
+              setOpenTree(
+                isExpanded ? null : {botId: bot.botId, workers: false},
+              );
+              setWorkerPageLimits({});
             }}
           >
             <CdsIcon name={isExpanded ? 'CaretDown' : 'CaretRight'} size="xs" />
@@ -368,10 +377,7 @@ export function SidebarBotsSection({
                   )}
                   aria-expanded={showWorkers}
                   onClick={() =>
-                    setFoldedHomes(prev => ({
-                      ...prev,
-                      [bot.botId]: showWorkers,
-                    }))
+                    setOpenTree({botId: bot.botId, workers: !showWorkers})
                   }
                 >
                   <CdsIcon
