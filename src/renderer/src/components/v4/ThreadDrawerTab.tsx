@@ -39,7 +39,15 @@ import {
   hasCliEffort,
   contextUsage,
 } from './ConversationComposer.tsx';
-import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
+import type {
+  ConversationRunOptions,
+  TurnNoticeRecord,
+} from '../../../../shared/v4-types.ts';
+import {
+  classifyTurnFailureText,
+  isTruncatedOrProtocolFailureText,
+  readStoredTurnNotice,
+} from '../../../../shared/turn-notice-classifier.ts';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import {readProviderPlan} from '../../../../main/orchestration/conversation-plan.ts';
 import type {ConversationPlanItem} from '../../../../shared/v4-types.ts';
@@ -74,6 +82,7 @@ import {
   ClaudeLiveTurnFooter,
   ClaudeThinkingCard,
   TurnActivityBlocks,
+  TurnInlineNoticeRow,
   type StreamToolCallItem,
 } from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
@@ -527,6 +536,7 @@ function ThreadConversation({
     type StreamEntry =
       | {id: string; kind: 'native-image'; url: string; alt?: string}
       | {id: string; kind: 'native-prompt'; prompt: NativeProviderPrompt}
+      | {id: string; kind: 'notice'; notice: TurnNoticeRecord}
       | {id: string; kind: 'summary'; text: string}
       | {id: string; kind: 'user' | 'assistant'; text: string}
       | {id: string; kind: 'files'; attachments: PostAttachment[]}
@@ -584,6 +594,13 @@ function ThreadConversation({
         turnKey: sourceTurn,
         owner: scopedOwner,
       };
+    };
+    const seenNoticeKeys = new Set<string>();
+    const pushNotice = (id: string, notice: TurnNoticeRecord): void => {
+      const key = `${turnKey}:${notice.kind}:${notice.label}:${notice.details ?? ''}`;
+      if (seenNoticeKeys.has(key)) return;
+      seenNoticeKeys.add(key);
+      conversationMessages.push({id, kind: 'notice', notice});
     };
     const seenMessageKeys = new Set<string>();
 
@@ -644,6 +661,35 @@ function ThreadConversation({
         finished.add(turnKey);
       if (ev.kind === 'worker-failed' || ev.kind === 'interrupted')
         workerEnds.set(scopedOwner, 'interrupted');
+      if (
+        ev.kind === 'turn-notice' ||
+        ev.kind === 'worker-failed' ||
+        ev.kind === 'interrupted' ||
+        ev.kind === 'stalled'
+      ) {
+        const storedNotice = readStoredTurnNotice(ev.data.notice);
+        const rawErr =
+          typeof ev.data.error === 'string' && ev.data.error.trim()
+            ? ev.data.error.trim()
+            : typeof ev.data.message === 'string' && ev.data.message.trim()
+              ? ev.data.message.trim()
+              : ev.summary || ev.kind;
+        const notice: TurnNoticeRecord =
+          storedNotice ??
+          classifyTurnFailureText({
+            rawText:
+              ev.kind === 'interrupted' && rawErr === 'interrupted'
+                ? language === 'en'
+                  ? 'Session was interrupted'
+                  : '会话已中断'
+                : rawErr,
+            isEn: language === 'en',
+            modelLabel: th.modelLabel || undefined,
+            settled: ev.kind !== 'worker-failed' && !isRunning,
+          });
+        pushNotice('notice-' + String(ev.id), notice);
+        continue;
+      }
       if (ev.kind === 'instruction' && threadMessage(ev)) {
         pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content);
         continue;
@@ -708,8 +754,23 @@ function ThreadConversation({
         ev.kind === 'bot_reply' ||
         ev.kind === 'completed'
       ) {
+        const storedNotice = readStoredTurnNotice(ev.data.notice);
         const body = threadMessage(ev)?.content ?? '';
-        if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
+        if (storedNotice) {
+          pushNotice('notice-' + String(ev.id), storedNotice);
+        } else if (
+          body &&
+          (ev.data.isError === true || isTruncatedOrProtocolFailureText(body))
+        ) {
+          pushNotice(
+            'notice-' + String(ev.id),
+            classifyTurnFailureText({
+              rawText: body,
+              isEn: language === 'en',
+              modelLabel: th.modelLabel || undefined,
+            }),
+          );
+        } else if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
         else if (eventFiles(ev).length)
           conversationMessages.push({
             id: String(ev.id),
@@ -740,7 +801,10 @@ function ThreadConversation({
             ? String(ev.data['output'])
             : typeof ev.data?.['detail'] === 'string'
               ? String(ev.data['detail'])
-              : richText || undefined;
+              : typeof ev.data?.['summary'] === 'string' &&
+                  ev.data['summary'].trim()
+                ? String(ev.data['summary'])
+                : richText || undefined;
         const diffAdd =
           typeof ev.data?.['diffAdd'] === 'number'
             ? Number(ev.data['diffAdd'])
@@ -763,6 +827,7 @@ function ThreadConversation({
             ev.kind === 'failed' ||
             ev.kind === 'stalled' ||
             ev.data.status === 'failed' ||
+            ev.data.passed === false ||
             ev.data.ok === false ||
             ev.data.isError === true;
           const running =
@@ -1050,6 +1115,19 @@ function ThreadConversation({
                         prompt={msg.prompt}
                         language={language}
                       />
+                    ) : msg.kind === 'notice' ? (
+                      <TurnInlineNoticeRow
+                        notice={msg.notice}
+                        language={language}
+                        canRetry={Boolean(onSteerLiveThread) && !isRunning}
+                        busy={steering || busy}
+                        activeModelLabel={th.modelLabel || undefined}
+                        onRetryTurn={
+                          onSteerLiveThread
+                            ? () => void sendSteer('retry')
+                            : undefined
+                        }
+                      />
                     ) : msg.kind === 'files' ? (
                       <ConversationFileReceipts
                         attachments={msg.attachments}
@@ -1128,10 +1206,27 @@ function ThreadConversation({
               />
             ) : null}
 
-            {th.error ? (
-              <div className="mp-subagent-stopped-note" role="alert">
-                {th.error}
-              </div>
+            {th.error &&
+            !visibleEntries.some(
+              entry =>
+                entry.kind === 'notice' &&
+                (entry.notice.details === th.error ||
+                  entry.notice.label === th.error),
+            ) ? (
+              <TurnInlineNoticeRow
+                notice={classifyTurnFailureText({
+                  rawText: th.error,
+                  isEn: language === 'en',
+                  modelLabel: th.modelLabel || undefined,
+                })}
+                language={language}
+                canRetry={Boolean(onSteerLiveThread) && !isRunning}
+                busy={steering || busy}
+                activeModelLabel={th.modelLabel || undefined}
+                onRetryTurn={
+                  onSteerLiveThread ? () => void sendSteer('retry') : undefined
+                }
+              />
             ) : visibleEntries.length === 0 && !isRunning ? (
               <div className="mp-subagent-stopped-note">
                 {t(
@@ -1154,9 +1249,20 @@ function ThreadConversation({
 
         {/* Unified Bottom Composer (1:1 identical to Main Chat Composer) */}
         {steerError && (
-          <div className="mp-subagent-stopped-note" role="alert">
-            {steerError}
-          </div>
+          <TurnInlineNoticeRow
+            notice={classifyTurnFailureText({
+              rawText: steerError,
+              isEn: language === 'en',
+              modelLabel: th.modelLabel || undefined,
+            })}
+            language={language}
+            canRetry={Boolean(onSteerLiveThread) && !isRunning}
+            busy={steering || busy}
+            activeModelLabel={th.modelLabel || undefined}
+            onRetryTurn={
+              onSteerLiveThread ? () => void sendSteer('retry') : undefined
+            }
+          />
         )}
         {th.terminalId && (
           <NativeClaudeTerminal
@@ -1207,27 +1313,6 @@ function ThreadConversation({
             }
           />
         ) : null}
-        {onSteerLiveThread &&
-          !th.terminalId &&
-          th.source === 'chief' &&
-          th.threadKind !== 'engineering' && (
-            <button
-              type="button"
-              className="eno-quiet-link"
-              disabled={steering || isRunning}
-              onClick={() =>
-                void sendSteer('continue', text, {
-                  mode: 'live',
-                  cliId: 'claude',
-                  model:
-                    nextRun?.cliId === 'claude' ? nextRun.model : undefined,
-                  claudeTerminal: true,
-                })
-              }
-            >
-              {t(language, '打开 Claude 终端', 'Open Claude terminal')}
-            </button>
-          )}
       </div>
     );
   }

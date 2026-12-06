@@ -1,6 +1,7 @@
 import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
+import {classifyTurnFailureText} from '../../shared/turn-notice-classifier.ts';
 import {
   labelToolBatches,
   toolBatchCall,
@@ -2227,8 +2228,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 : undefined,
             cwd,
             enableTools: !benchmarkModelLocked(),
-            readOnly: true,
-            toolsOverride: targetCli === 'pi' ? 'read,ls,find,grep' : undefined,
+            readOnly: thread.threadKind !== 'engineering',
+            toolsOverride:
+              targetCli === 'pi'
+                ? thread.threadKind === 'engineering'
+                  ? 'read,bash,edit,write'
+                  : 'read,ls,find,grep'
+                : undefined,
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,
@@ -2535,11 +2541,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         error: message,
         summary: message.slice(0, 240),
       });
+      const notice = classifyTurnFailureText({
+        rawText: message,
+        isEn: false,
+        modelLabel: thread.modelLabel || undefined,
+      });
+      event(thread.id, 'turn-notice', {
+        workerId,
+        notice,
+        error: message,
+      });
       event(thread.id, 'worker-failed', {
         ...info,
         cwd,
         stage: 'model_invoke',
         error: message,
+        notice,
       });
       if (orchMeta) {
         try {

@@ -1,6 +1,7 @@
 import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
 import {readFileChange} from '../../shared/conversation-files.ts';
+import {classifyTurnFailureText} from '../../shared/turn-notice-classifier.ts';
 import {orderedThreadReplies} from '../../shared/thread-conversation.ts';
 import {providerRecord} from '../../shared/native-provider-prompt.ts';
 import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.ts';
@@ -612,6 +613,25 @@ function projectNativeTranscriptEvents(
       msg.timestamp !== null
         ? new Date(msg.timestamp).toISOString()
         : thread.createdAt;
+    if (msg.errorMessage?.trim() || msg.stopReason === 'error') {
+      seq += 1;
+      const errText =
+        msg.errorMessage?.trim() ||
+        'Model invocation terminated with error status.';
+      const notice = classifyTurnFailureText({
+        rawText: errText,
+        isEn: false,
+        modelLabel: thread.modelLabel || undefined,
+      });
+      events.push({
+        id: `native:${msg.id}:err:${seq}`,
+        threadId: thread.threadId,
+        kind: 'turn-notice',
+        summary: notice.label,
+        data: {notice, error: errText},
+        createdAt,
+      });
+    }
     for (const block of msg.blocks) {
       seq += 1;
       const eventId = `native:${msg.id}:${seq}`;
@@ -765,14 +785,22 @@ export function readThreadEventLog(
     if (nativeFile) {
       const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
       if (nativeEvents.length > 0) {
-        const providerEvents = events.filter(
-          event =>
-            event.kind === 'native-prompt' || event.kind === 'native-image',
+        const preservedKinds = new Set([
+          'native-prompt',
+          'native-image',
+          'turn-notice',
+          'worker-failed',
+          'interrupted',
+          'stalled',
+          'bot-decision',
+        ]);
+        const overlayEvents = events.filter(event =>
+          preservedKinds.has(event.kind),
         );
         return {
           thread,
           events: orderedThreadReplies(
-            [...nativeEvents, ...providerEvents].sort((a, b) =>
+            [...nativeEvents, ...overlayEvents].sort((a, b) =>
               a.createdAt.localeCompare(b.createdAt),
             ),
           ),

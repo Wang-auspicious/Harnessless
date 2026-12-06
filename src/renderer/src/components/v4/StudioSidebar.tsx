@@ -342,9 +342,9 @@ export function StudioSidebar({
       const saved = window.localStorage.getItem(
         'harnessless.sidebar.hideBotWorkspaces',
       );
-      return saved === null ? true : saved === '1';
+      return saved === '1';
     } catch {
-      return true;
+      return false;
     }
   });
   const toggleBotsCollapsed = () => {
@@ -783,6 +783,7 @@ export function StudioSidebar({
           activeBotId={activeNav === 'bots' ? activeBotId : null}
           activeBotGroupId={activeNav === 'bot-group' ? activeBotGroupId : null}
           activeLiveThreadId={activeNav === 'chat' ? activeLiveThreadId : null}
+          activeSessionId={activeNav === 'chat' ? activeSessionId : null}
           chiefHomeActive={
             activeNav === 'chat' &&
             activeSessionId === BOT_INBOX_SESSION_ID &&
@@ -1135,6 +1136,7 @@ export function StudioSidebar({
                       );
                       const defaultExpanded =
                         Boolean(searchQuery.trim()) ||
+                        s.id === activeSessionId ||
                         (node.totalWorkerCount === 1 && !hasForks);
                       const isExpanded =
                         expandedWorkflows[foldKey] ?? defaultExpanded;

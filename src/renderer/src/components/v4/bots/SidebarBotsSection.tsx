@@ -1,4 +1,5 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
+import {BOT_INBOX_SESSION_ID} from '../../../../../shared/bot-chat.ts';
 import {
   botHomeRoomId,
   rankBotsBySignal,
@@ -28,6 +29,7 @@ export interface SidebarBotsSectionProps {
   readonly activeBotId: string | null;
   readonly activeBotGroupId: string | null;
   readonly activeLiveThreadId: string | null;
+  readonly activeSessionId?: string | null;
   readonly chiefHomeActive: boolean;
   readonly collapsed: boolean;
   readonly hideSleeping: boolean;
@@ -76,6 +78,7 @@ export function SidebarBotsSection({
   activeBotId,
   activeBotGroupId,
   activeLiveThreadId,
+  activeSessionId = null,
   collapsed,
   chiefHomeActive,
   hideSleeping,
@@ -174,17 +177,31 @@ export function SidebarBotsSection({
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
-  // A bot's threads in one merged order: waiting on the owner leads, then running, then the rest.
+  const workspaceScopeSessionId =
+    !needle &&
+    activeSessionId &&
+    activeSessionId !== BOT_INBOX_SESSION_ID &&
+    !activeBotId &&
+    !activeBotGroupId
+      ? activeSessionId
+      : null;
+
+  // A bot's threads in one merged order, workspace-scoped when inside a project session.
   const mergedWorkersByBot = useMemo(() => {
     const map = new Map<string, readonly BotSidebarWorkerSummary[]>();
     for (const bot of bots) {
-      map.set(
-        bot.botId,
-        rankWorkersByLive([...bot.runningWorkers, ...bot.finishedWorkers]),
-      );
+      const combined = [...bot.runningWorkers, ...bot.finishedWorkers];
+      const scoped = workspaceScopeSessionId
+        ? combined.filter(
+            w =>
+              w.sessionId === workspaceScopeSessionId ||
+              w.threadId === activeLiveThreadId,
+          )
+        : combined;
+      map.set(bot.botId, rankWorkersByLive(scoped));
     }
     return map;
-  }, [bots]);
+  }, [bots, workspaceScopeSessionId, activeLiveThreadId]);
 
   const rankedCollapsedBots = useMemo(
     () => rankBotsBySignal(bots).slice(0, 4),
@@ -199,6 +216,7 @@ export function SidebarBotsSection({
         b.botId === activeBotId ||
         activeBotGroupId === botHomeRoomId(b.botId) ||
         (chiefHomeActive && b.botId === 'chief-supervisor') ||
+        (mergedWorkersByBot.get(b.botId)?.length ?? 0) > 0 ||
         b.runningWorkers.some(w => w.threadId === activeLiveThreadId) ||
         b.finishedWorkers.some(w => w.threadId === activeLiveThreadId),
     );
@@ -209,6 +227,7 @@ export function SidebarBotsSection({
     activeLiveThreadId,
     activeBotGroupId,
     chiefHomeActive,
+    mergedWorkersByBot,
   ]);
 
   const hiddenSleepingCount = Math.max(0, bots.length - visibleBots.length);
