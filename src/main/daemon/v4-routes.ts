@@ -2726,6 +2726,142 @@ export async function handleV4Route(
     return true;
   }
 
+  const threadDecisionResolveMatch =
+    /^\/api\/v4\/threads\/([^/]+)\/decisions\/([^/]+)\/resolve$/.exec(path);
+  if (method === 'POST' && threadDecisionResolveMatch) {
+    const threadId = decodeURIComponent(threadDecisionResolveMatch[1]!);
+    const decisionId = decodeURIComponent(threadDecisionResolveMatch[2]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const chosenOptionId = optString(body, 'chosenOptionId', '', 120).trim();
+    if (!chosenOptionId) {
+      throw new ForgeError('VALIDATION_ERROR', 'Missing chosenOptionId', 400);
+    }
+    const rationale =
+      optString(body, 'rationale', '', 1000).trim() || undefined;
+    const senderKindRaw = optString(body, 'senderKind', 'human', 16);
+    const senderKind: 'human' | 'bot' =
+      senderKindRaw === 'bot' ? 'bot' : 'human';
+    const senderName =
+      optString(body, 'senderName', '', 120).trim() ||
+      (senderKind === 'bot' ? 'Harnessless Bot' : '你');
+    const composerRun = parseComposerRun(body.composerRun);
+    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
+    const store = master.getStore();
+    const chiefThread = getChiefThread(store, threadId);
+    if (!chiefThread) {
+      throw new ForgeError('NOT_FOUND', 'Thread not found', 404);
+    }
+    const eventRow = store.db
+      .prepare(
+        `SELECT id, data_json FROM chief_thread_events
+         WHERE thread_id=? AND kind='decision-card'
+           AND json_extract(data_json, '$.decisionId')=?
+         ORDER BY id DESC LIMIT 1`,
+      )
+      .get(threadId, decisionId) as
+      {id?: number; data_json?: string} | undefined;
+    if (!eventRow?.id || !eventRow.data_json) {
+      throw new ForgeError(
+        'NOT_FOUND',
+        '找不到该线程对应的待拍板问题卡片。',
+        404,
+      );
+    }
+    const cardData = JSON.parse(String(eventRow.data_json)) as Record<
+      string,
+      unknown
+    >;
+    if (cardData.status === 'decided') {
+      throw new ForgeError('CONFLICT', '该问题卡片已完成拍板。', 409);
+    }
+    const options = Array.isArray(cardData.options)
+      ? (cardData.options as Array<{id?: string; label?: string}>)
+      : [];
+    const chosenOption = options.find(opt => opt?.id === chosenOptionId);
+    if (!chosenOption) {
+      throw new ForgeError('VALIDATION_ERROR', '无效的决策选项。', 400);
+    }
+    const chosenOptionLabel = String(chosenOption.label || chosenOptionId);
+    const decidedBy = senderKind === 'bot' ? `Bot · ${senderName}` : senderName;
+    const ts = new Date().toISOString();
+    const updatedCard = {
+      ...cardData,
+      status: 'decided',
+      chosenOptionId,
+      chosenOptionLabel,
+      ...(rationale ? {rationale} : {}),
+      decidedBy,
+      senderKind,
+      senderName,
+      decidedAt: ts,
+    };
+    store.db
+      .prepare('UPDATE chief_thread_events SET data_json=? WHERE id=?')
+      .run(JSON.stringify(updatedCard), Number(eventRow.id));
+    try {
+      store.db
+        .prepare(
+          `UPDATE v4_decision_items
+           SET status='decided', chosen_option_id=?, rationale=?, decided_by=?,
+               revision=revision+1, updated_at=?
+           WHERE id=?`,
+        )
+        .run(chosenOptionId, rationale ?? null, decidedBy, ts, decisionId);
+    } catch {
+      // Optional mirror row may not exist for legacy threads.
+    }
+
+    const sourceSessionId =
+      chiefThread.sourceSessionId || chiefThread.sessionId;
+    const sourcePostId =
+      chiefThread.sourcePostId ||
+      (
+        store.db
+          .prepare(
+            "SELECT id FROM v4_collab_posts WHERE session_id=? AND author_kind='human' ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(sourceSessionId) as {id?: string} | undefined
+      )?.id ||
+      `decision-${decisionId}`;
+
+    const continuationInstruction = [
+      `针对你刚才提出的问题「${String(cardData.question || '')}」，已由 ${decidedBy} 拍板：`,
+      `- 选定方案：${chosenOptionLabel}（${chosenOptionId}）`,
+      ...(rationale ? [`- 决策理由：${rationale}`] : []),
+      '请立即按照已选定方案继续执行：调用真实工具完成必要的代码修改/检查，运行项目真实测试命令验证通过后给出简洁交付总结。',
+    ].join('\n');
+
+    const result = await master.chiefTools.execute(
+      'thread_steer',
+      {
+        threadId,
+        action: 'continue',
+        instruction: continuationInstruction,
+        senderKind,
+        senderName,
+      },
+      {
+        composerRun,
+        sourceSessionId,
+        sourcePostId,
+        channelId:
+          chiefThread.channelId ||
+          master.swarm.getPrimaryChannelId(sourceSessionId),
+        language: lang,
+        readOnly: false,
+        authorizedRepoIds: chiefThread.repoId ? [chiefThread.repoId] : [],
+        botId: chiefThread.botId,
+        callId: `decision-resolve-${decisionId}-${Date.now()}`,
+      },
+    );
+    helpers.sendJson(res, 200, {
+      decision: updatedCard,
+      thread: getUnifiedThread(store, master, threadId),
+      result,
+    });
+    return true;
+  }
+
   const threadSteerMatch = /^\/api\/v4\/threads\/([^/]+)\/steer$/.exec(path);
   if (method === 'POST' && threadSteerMatch) {
     const threadId = decodeURIComponent(threadSteerMatch[1]!);
@@ -2750,6 +2886,12 @@ export async function handleV4Route(
       action === 'pause' ? '暂停当前线程' : '继续执行并汇报最新状态',
       6000,
     );
+    const senderKindRaw = optString(body, 'senderKind', '', 16);
+    const senderKind =
+      senderKindRaw === 'bot' || senderKindRaw === 'human'
+        ? senderKindRaw
+        : undefined;
+    const senderName = optString(body, 'senderName', '', 120) || undefined;
     const store = master.getStore();
     const chiefThread = getChiefThread(store, threadId);
     if (chiefThread) {
@@ -2773,7 +2915,13 @@ export async function handleV4Route(
       }
       const result = await master.chiefTools.execute(
         'thread_steer',
-        {threadId, action, instruction},
+        {
+          threadId,
+          action,
+          instruction,
+          ...(senderKind ? {senderKind} : {}),
+          ...(senderName ? {senderName} : {}),
+        },
         {
           composerRun,
           sourceSessionId,

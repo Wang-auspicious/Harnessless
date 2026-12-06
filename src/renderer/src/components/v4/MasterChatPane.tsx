@@ -21,7 +21,6 @@ import {
   fileReceipt,
 } from './ConversationFileReceipts.tsx';
 import {postTurnTails} from './turn-file-activity.ts';
-import {useTranscriptView} from './transcript-view.ts';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {buildComposerModels, isUnavailableCliModel} from './composer-models.ts';
 import {
@@ -1632,7 +1631,7 @@ function MasterChatContent({
     }
     return out;
   }, [channelTopPosts, language, botWork]);
-  const showThinking = useTranscriptView() !== 'normal';
+  const showThinking = true;
   const fileTails = useMemo(() => {
     const activeIds = new Set(
       unreadQueue.filter(q => q.status !== 'done').map(q => q.postId),
@@ -1693,15 +1692,6 @@ function MasterChatContent({
         </small>
       )}
 
-      {composerDraft.recoveryLimited ? (
-        <div className="mp-pending-comments-bar" role="status">
-          {t(
-            language,
-            '刷新恢复空间不足或不可用。每个窗口最多保存 1 MiB 草稿。部分内容和附件仅保留在当前页面。',
-            'Reload recovery storage is full or unavailable. Each window can save up to 1 MiB of drafts. Some content and attachments are kept only on this page.',
-          )}
-        </div>
-      ) : null}
       {previousDrafts.length > 0 ? (
         <div className="mp-pending-comments-bar">
           <button

@@ -391,7 +391,9 @@ export function CenterEdgeTaskDrawer({
                     </span>
                   </div>
                   <span className="ced-phase-count">
-                    {gDone}/{grp.tasks.length}
+                    {gDone}/{grp.tasks.length} (
+                    {Math.round((gDone / Math.max(1, grp.tasks.length)) * 100)}
+                    %)
                   </span>
                 </button>
 
@@ -414,8 +416,10 @@ export function CenterEdgeTaskDrawer({
                           }}
                         >
                           <span className={`ced-task-dot is-${task.status}`} />
-                          <span className="ced-task-code">{task.code}</span>
-                          <span className="ced-task-name">{task.title}</span>
+                          <span className="ced-task-name">
+                            {`Task ${task.code}: ${task.title}`}
+                          </span>
+                          <span className="ced-task-code">{`T${task.code}`}</span>
                         </button>
                       </div>
                     ))}

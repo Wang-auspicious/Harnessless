@@ -1,5 +1,4 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
-import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
 import type {
@@ -18,13 +17,17 @@ export type SidebarWorkerBrand =
   | 'pi'
   | 'master';
 
+export type SidebarDotTone = 'running' | 'attention' | 'error' | 'idle';
+
 export interface SidebarWorkerNode {
   readonly thread: UnifiedThreadProjection;
   readonly brand: SidebarWorkerBrand;
+  readonly dotTone: SidebarDotTone;
   readonly isActive: boolean;
   readonly isSpinning: boolean;
   readonly isNeedsAttention: boolean;
   readonly durationLabel: string;
+  readonly relativeTimeLabel: string;
   readonly statusTag: string;
   readonly branchLabel: string | null;
   readonly children: readonly SidebarWorkerNode[];
@@ -60,6 +63,7 @@ export interface SidebarProjectGroup {
   readonly repoIds: readonly string[];
   readonly isActiveProject: boolean;
   readonly isCrossRepoBucket: boolean;
+  readonly directWorkers: readonly SidebarWorkerNode[];
   readonly sessions: readonly SidebarSessionNode[];
   readonly totalSessionCount: number;
   readonly totalWorkerCount: number;
@@ -86,8 +90,6 @@ export interface BuildSidebarProjectTreeInput {
   readonly searchQuery: string;
   readonly language: StudioLang;
   readonly nowMs?: number;
-  readonly hideBotWorkspaces?: boolean;
-  readonly registeredBotIds?: ReadonlySet<string>;
 }
 
 const PROJECT_DOT_PALETTE = [
@@ -108,6 +110,49 @@ export function resolveProjectDotColor(projectName: string): string {
     hash = Math.imul(hash, 16777619) >>> 0;
   }
   return PROJECT_DOT_PALETTE[hash % PROJECT_DOT_PALETTE.length]!;
+}
+
+export function resolveSidebarDotTone(
+  status: UnifiedThreadStatus,
+  isStalled = false,
+): SidebarDotTone {
+  if (status === 'failed' || status === 'interrupted') {
+    return 'error';
+  }
+  if (
+    isStalled ||
+    status === 'awaiting_human' ||
+    status === 'waiting' ||
+    status === 'stalled' ||
+    status === 'paused'
+  ) {
+    return 'attention';
+  }
+  if (
+    status === 'running' ||
+    status === 'starting' ||
+    status === 'queued' ||
+    status === 'monitoring'
+  ) {
+    return 'running';
+  }
+  return 'idle';
+}
+
+export function cleanSidebarDisplayTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(
+      /^(?:\[(?:worker|auto|bot|task|thread|agent|swarm)\]\s*|已派发(?:只读分析|线程)?[「"']|Dispatched\s+(?:thread|task)\s+["'])/i,
+      '',
+    )
+    .replace(
+      /[」"']\s*(?:[，,]\s*小队正在独立工作区内推进。?|\.\s*Working inside isolated scope\.?)?$/i,
+      '',
+    )
+    .trim();
+  return stripped || trimmed;
 }
 
 export function isWorkerThreadActive(status: UnifiedThreadStatus): boolean {
@@ -438,18 +483,33 @@ export function buildSidebarProjectTree(
       folderNameToProjectKey.set(name, null);
   }
 
-  const hideBotOwned =
-    Boolean(input.hideBotWorkspaces) &&
-    Boolean(input.registeredBotIds && input.registeredBotIds.size > 0);
-  const isHiddenBotWorker = (th: UnifiedThreadProjection): boolean => {
-    if (!hideBotOwned || !input.registeredBotIds) return false;
-    if (th.threadId === input.activeLiveThreadId) return false;
-    return resolveCanonicalBotId(th.botId, input.registeredBotIds) !== null;
-  };
-  const visibleThreads = filteredThreads.filter(th => !isHiddenBotWorker(th));
+  const visibleThreads = filteredThreads;
+  const sessionIdToProjectKey = new Map<string, string>();
+  for (const [key, bucket] of projectBuckets.entries()) {
+    for (const s of bucket.sessions) {
+      sessionIdToProjectKey.set(s.id, key);
+    }
+  }
   const workersBySessionId = new Map<string, UnifiedThreadProjection[]>();
+  const directWorkersByProject = new Map<string, UnifiedThreadProjection[]>();
   const inboxByProject = new Map<string, UnifiedThreadProjection[]>();
   for (const th of visibleThreads) {
+    const dispatchedFromMainBot =
+      th.sourceSessionId === BOT_INBOX_SESSION_ID ||
+      (Boolean(th.sourceSessionId) && th.sourceSessionId !== th.sessionId);
+    if (dispatchedFromMainBot) {
+      const projectKey =
+        (th.repoId ? repoIdToProjectKey.get(th.repoId) : undefined) ??
+        sessionIdToProjectKey.get(th.sessionId) ??
+        folderNameToProjectKey.get(th.repoLabel.toLowerCase()) ??
+        undefined;
+      if (projectKey && projectBuckets.has(projectKey)) {
+        const list = directWorkersByProject.get(projectKey) ?? [];
+        list.push(th);
+        directWorkersByProject.set(projectKey, list);
+        continue;
+      }
+    }
     const sessionId = workspaceSessionIdSet.has(th.sessionId)
       ? th.sessionId
       : workspaceSessionIdSet.has(th.sourceSessionId)
@@ -540,6 +600,7 @@ export function buildSidebarProjectTree(
       return {
         thread: th,
         brand: resolveWorkerBrand(th.vendorBrand, th.botId),
+        dotTone: resolveSidebarDotTone(th.status, th.isStalled),
         isActive,
         isSpinning,
         isNeedsAttention,
@@ -547,6 +608,11 @@ export function buildSidebarProjectTree(
           th.createdAt,
           th.updatedAt,
           isActive,
+          nowMs,
+        ),
+        relativeTimeLabel: formatRelativeCompact(
+          th.updatedAt ?? th.createdAt,
+          input.language,
           nowMs,
         ),
         statusTag: formatWorkerStatusTag(
@@ -614,13 +680,6 @@ export function buildSidebarProjectTree(
         (s.id === BOT_INBOX_SESSION_ID
           ? inboxByProject.get(bucket.key)
           : workersBySessionId.get(s.id)) ?? [];
-      const latest = workers
-        .filter(th => !th.archived)
-        .sort(
-          (a, b) =>
-            b.createdAt.localeCompare(a.createdAt) ||
-            b.threadId.localeCompare(a.threadId),
-        )[0];
       const latestSucceededByTitle = new Map<string, string>();
       for (const th of workers) {
         if (
@@ -645,12 +704,7 @@ export function buildSidebarProjectTree(
         return Boolean(newerSuccess && newerSuccess > th.createdAt);
       };
       const isCurrent = (th: UnifiedThreadProjection) =>
-        Boolean(normalizedQuery) ||
-        (!th.archived &&
-          !isSupersededFailure(th) &&
-          (isWorkerThreadActive(th.status) ||
-            (th.sourcePostId || th.threadId) ===
-              (latest?.sourcePostId || latest?.threadId)));
+        Boolean(normalizedQuery) || (!th.archived && !isSupersededFailure(th));
       const workerNodes = buildWorkerTree(workers.filter(isCurrent));
       const historyNodes = buildWorkerTree(
         workers.filter(th => !isCurrent(th)),
@@ -730,34 +784,48 @@ export function buildSidebarProjectTree(
         );
       });
 
-    if (rootSessions.length === 0) continue;
+    const rawDirectWorkers = (
+      directWorkersByProject.get(bucket.key) ?? []
+    ).filter(th => Boolean(normalizedQuery) || !th.archived);
+    const directWorkers = buildWorkerTree(rawDirectWorkers);
+    const directCounts = countWorkerSubtree(directWorkers);
+
+    if (rootSessions.length === 0 && directWorkers.length === 0) continue;
 
     const countSessions = (nodes: readonly SidebarSessionNode[]): number =>
       nodes.reduce((acc, n) => acc + 1 + countSessions(n.forkChildren), 0);
 
+    const hasActiveWorkerInSubtree = (
+      nodes: readonly SidebarWorkerNode[],
+    ): boolean =>
+      nodes.some(
+        w =>
+          w.thread.threadId === input.activeLiveThreadId ||
+          hasActiveWorkerInSubtree(w.children),
+      );
+
     const hasActiveSession = (nodes: readonly SidebarSessionNode[]): boolean =>
+      hasActiveWorkerInSubtree(directWorkers) ||
       nodes.some(
         n =>
           (n.session.id !== BOT_INBOX_SESSION_ID &&
             n.session.id === input.activeSessionId) ||
           hasActiveSession(n.forkChildren) ||
-          n.workerNodes.some(
-            w => w.thread.threadId === input.activeLiveThreadId,
-          ),
+          hasActiveWorkerInSubtree(n.workerNodes),
       );
 
-    const totalWorkerCount = rootSessions.reduce(
-      (acc, n) => acc + n.totalWorkerCount,
-      0,
-    );
-    const activeWorkerCount = rootSessions.reduce(
-      (acc, n) => acc + n.activeWorkerCount,
-      0,
-    );
-    const attentionCount = rootSessions.reduce(
-      (acc, n) => acc + n.needsYouCount + n.attentionWorkerCount,
-      0,
-    );
+    const totalWorkerCount =
+      directCounts.total +
+      rootSessions.reduce((acc, n) => acc + n.totalWorkerCount, 0);
+    const activeWorkerCount =
+      directCounts.active +
+      rootSessions.reduce((acc, n) => acc + n.activeWorkerCount, 0);
+    const attentionCount =
+      directCounts.attention +
+      rootSessions.reduce(
+        (acc, n) => acc + n.needsYouCount + n.attentionWorkerCount,
+        0,
+      );
 
     const botPresenceMap = new Map<
       string,
@@ -793,6 +861,7 @@ export function buildSidebarProjectTree(
         if (n.forkChildren.length > 0) collectSessionBots(n.forkChildren);
       }
     };
+    collectWorkerBots(directWorkers);
     collectSessionBots(rootSessions);
     if (botPresenceMap.size === 0) {
       botPresenceMap.set('chief-supervisor', {
@@ -818,6 +887,7 @@ export function buildSidebarProjectTree(
       repoIds: [...bucket.repoIds],
       isActiveProject: hasActiveSession(rootSessions),
       isCrossRepoBucket: bucket.isCrossRepoBucket,
+      directWorkers,
       sessions: rootSessions,
       totalSessionCount: countSessions(rootSessions),
       totalWorkerCount,
@@ -829,6 +899,22 @@ export function buildSidebarProjectTree(
 
   // Sort Projects: active worker projects first, then most worker/session richness,
   // keeping cross-repo fallback last unless it is the only active one.
+  const latestProjectUpdatedMs = (p: SidebarProjectGroup): number => {
+    let best = 0;
+    for (const w of p.directWorkers) {
+      const wMs = Date.parse(w.thread.updatedAt);
+      if (Number.isFinite(wMs) && wMs > best) best = wMs;
+    }
+    for (const s of p.sessions) {
+      const sMs = Date.parse(s.session.updatedAt);
+      if (Number.isFinite(sMs) && sMs > best) best = sMs;
+      for (const w of s.workerNodes) {
+        const wMs = Date.parse(w.thread.updatedAt);
+        if (Number.isFinite(wMs) && wMs > best) best = wMs;
+      }
+    }
+    return best;
+  };
   projects.sort((a, b) => {
     if (a.activeWorkerCount !== b.activeWorkerCount) {
       return b.activeWorkerCount - a.activeWorkerCount;
@@ -836,8 +922,10 @@ export function buildSidebarProjectTree(
     if (a.isCrossRepoBucket !== b.isCrossRepoBucket) {
       return a.isCrossRepoBucket ? 1 : -1;
     }
-    if (a.totalWorkerCount !== b.totalWorkerCount) {
-      return b.totalWorkerCount - a.totalWorkerCount;
+    const aMs = latestProjectUpdatedMs(a);
+    const bMs = latestProjectUpdatedMs(b);
+    if (aMs !== bMs) {
+      return bMs - aMs;
     }
     return a.folderName.localeCompare(b.folderName);
   });

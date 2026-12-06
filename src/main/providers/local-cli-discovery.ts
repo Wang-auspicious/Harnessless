@@ -800,16 +800,27 @@ function mergeAndSortPiModels(
     }
   }
   const merged = Array.from(byId.values());
+  const isUserConfiguredPiModel = (m: DiscoveredCliModel): boolean =>
+    m.source === 'pi-models-json' ||
+    m.source === 'pi-settings' ||
+    m.id.startsWith('magpie/');
+
   merged.sort((a, b) => {
     const aDef = a.isUserDefault && a.reachable !== false ? 1 : 0;
     const bDef = b.isUserDefault && b.reachable !== false ? 1 : 0;
     if (aDef !== bDef) return bDef - aDef;
 
+    // Always preserve user-configured models (~/.pi/agent/models.json, e.g. magpie/*)
+    // ahead of huge openrouter/* catalogs so async `pi --list-models` never evicts them.
+    const aUserCfg = isUserConfiguredPiModel(a) ? 1 : 0;
+    const bUserCfg = isUserConfiguredPiModel(b) ? 1 : 0;
+    if (aUserCfg !== bUserCfg) return bUserCfg - aUserCfg;
+
     const aLive = a.reachable !== false && a.authReady !== false ? 1 : 0;
     const bLive = b.reachable !== false && b.authReady !== false ? 1 : 0;
     if (aLive !== bLive) return bLive - aLive;
 
-    // Prefer direct authenticated providers (opencode-go, openrouter, etc.) over local proxies
+    // Prefer direct authenticated providers (opencode-go, openrouter, etc.) over dead proxies
     const aDirect =
       a.provider && !meta.providerBaseUrls.has(a.provider) ? 1 : 0;
     const bDirect =
@@ -818,7 +829,7 @@ function mergeAndSortPiModels(
 
     return a.id.localeCompare(b.id);
   });
-  return merged.slice(0, 120);
+  return merged.slice(0, 240);
 }
 
 function runPiListModelsAsync(

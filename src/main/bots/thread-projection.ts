@@ -1,6 +1,11 @@
 import {existsSync} from 'node:fs';
 import {basename} from 'node:path';
-import {readFileChange} from '../../shared/conversation-files.ts';
+import {
+  fileReadOutput,
+  readFileChange,
+  type ConversationFileRead,
+} from '../../shared/conversation-files.ts';
+import {classifyTurnFailureText} from '../../shared/turn-notice-classifier.ts';
 import {orderedThreadReplies} from '../../shared/thread-conversation.ts';
 import {providerRecord} from '../../shared/native-provider-prompt.ts';
 import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.ts';
@@ -597,21 +602,146 @@ function isSyntheticThreadChatter(text: string): boolean {
   return SYNTHETIC_THREAD_CHATTER.has(text.trim());
 }
 
+function unwrapNativeUserPrompt(rawText: string): {
+  readonly text: string;
+  readonly senderKind?: 'human' | 'bot';
+  readonly senderName?: string;
+} {
+  let text = rawText.trim();
+  if (text.startsWith('{') && text.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (
+        typeof parsed.instruction === 'string' &&
+        parsed.instruction.trim() &&
+        ('priorConversation' in parsed || 'threadTitle' in parsed)
+      ) {
+        text = parsed.instruction.trim();
+      }
+    } catch {
+      // Keep original text if not JSON.
+    }
+  }
+  const botMatch = /^\[主管 Bot 决策 · ([^\]]+)\]\s*\n?([\s\S]*)$/.exec(text);
+  if (botMatch) {
+    return {
+      text: (botMatch[2] || '').trim() || text,
+      senderKind: 'bot',
+      senderName: botMatch[1]!.trim(),
+    };
+  }
+  return {text};
+}
+
+function buildNativeFileRead(
+  path: string,
+  inputObj: Record<string, unknown> | undefined,
+  output: string,
+): ConversationFileRead {
+  const parsed = fileReadOutput(path, output);
+  const rawOffset =
+    typeof inputObj?.offset === 'number'
+      ? inputObj.offset
+      : typeof inputObj?.start_line === 'number'
+        ? inputObj.start_line
+        : undefined;
+  const firstLine =
+    rawOffset && Number.isSafeInteger(rawOffset) && rawOffset > 0
+      ? rawOffset
+      : parsed.firstLine;
+  const lineCount = parsed.content ? parsed.content.split('\n').length : 0;
+  const endLine =
+    parsed.endLine ?? (lineCount > 0 ? firstLine + lineCount - 1 : undefined);
+  return {
+    path,
+    content: parsed.content,
+    firstLine,
+    ...(endLine && endLine >= firstLine ? {endLine} : {}),
+  };
+}
+
+function extractBatchLabelMap(
+  events: readonly UnifiedThreadEventItem[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const ev of events) {
+    if (ev.kind !== 'activity') continue;
+    const list = ev.data.activity;
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (
+        rec.kind === 'tool' &&
+        typeof rec.id === 'string' &&
+        typeof rec.batchLabel === 'string' &&
+        rec.batchLabel.trim()
+      ) {
+        labels.set(rec.id, rec.batchLabel.trim());
+      }
+    }
+  }
+  return labels;
+}
+
 function projectNativeTranscriptEvents(
   thread: UnifiedThreadProjection,
   filePath: string,
+  batchLabels?: ReadonlyMap<string, string>,
 ): UnifiedThreadEventItem[] {
   const cliId = detectNativeTranscriptCli(thread.modelLabel, filePath);
   const {messages} = readNativeTranscriptIncremental(filePath, cliId, 0);
   if (messages.length === 0) return [];
   const events: UnifiedThreadEventItem[] = [];
-  const toolCallsById = new Map<string, UnifiedThreadEventItem>();
+  const toolCallsById = new Map<
+    string,
+    {
+      readonly item: UnifiedThreadEventItem;
+      readonly toolName: string;
+      readonly pathCandidate?: string;
+      readonly inputObj?: Record<string, unknown>;
+    }
+  >();
+  let pendingThinking: string[] = [];
+  const flushStandaloneThinking = (baseId: string, createdAt: string): void => {
+    if (pendingThinking.length === 0) return;
+    const text = pendingThinking.join('\n\n').trim();
+    pendingThinking = [];
+    if (!text) return;
+    events.push({
+      id: `${baseId}:think`,
+      threadId: thread.threadId,
+      kind: 'thinking',
+      summary: text.slice(0, 140),
+      data: {text},
+      createdAt,
+    });
+  };
   let seq = 0;
   for (const msg of messages) {
     const createdAt =
       msg.timestamp !== null
         ? new Date(msg.timestamp).toISOString()
         : thread.createdAt;
+    if (msg.errorMessage?.trim() || msg.stopReason === 'error') {
+      seq += 1;
+      const errText =
+        msg.errorMessage?.trim() ||
+        'Model invocation terminated with error status.';
+      const notice = classifyTurnFailureText({
+        rawText: errText,
+        isEn: false,
+        modelLabel: thread.modelLabel || undefined,
+      });
+      events.push({
+        id: `native:${msg.id}:err:${seq}`,
+        threadId: thread.threadId,
+        kind: 'turn-notice',
+        summary: notice.label,
+        data: {notice, error: errText},
+        createdAt,
+      });
+    }
     for (const block of msg.blocks) {
       seq += 1;
       const eventId = `native:${msg.id}:${seq}`;
@@ -619,7 +749,7 @@ function projectNativeTranscriptEvents(
         const text = block.text.trim();
         if (!text) continue;
         events.push({
-          id: eventId,
+          id: `${eventId}:think`,
           threadId: thread.threadId,
           kind: 'thinking',
           summary: text.slice(0, 140),
@@ -627,6 +757,7 @@ function projectNativeTranscriptEvents(
           createdAt,
         });
       } else if (block.type === 'tool-call') {
+        flushStandaloneThinking(eventId, createdAt);
         const callId = block.toolCallId ?? eventId;
         const inputObj =
           block.input &&
@@ -646,6 +777,7 @@ function projectNativeTranscriptEvents(
             : typeof block.input === 'string'
               ? block.input
               : undefined;
+        const batchLabel = batchLabels?.get(callId);
         const item: UnifiedThreadEventItem = {
           id: eventId,
           threadId: thread.threadId,
@@ -657,20 +789,39 @@ function projectNativeTranscriptEvents(
             toolInput: block.input,
             ...(pathCandidate ? {path: pathCandidate} : {}),
             ...(commandCandidate ? {command: commandCandidate} : {}),
+            ...(batchLabel ? {batchLabel} : {}),
             status: 'done',
           },
           createdAt,
         };
-        toolCallsById.set(callId, item);
+        toolCallsById.set(callId, {
+          item,
+          toolName: block.name,
+          pathCandidate,
+          inputObj,
+        });
         events.push(item);
       } else if (block.type === 'tool-result') {
         const callId = block.toolCallId;
         const existing = callId ? toolCallsById.get(callId) : undefined;
         if (existing) {
-          Object.assign(existing.data, {
+          const isReadTool =
+            /^(?:read|read_file)$/i.test(existing.toolName) &&
+            Boolean(existing.pathCandidate) &&
+            block.isError !== true;
+          Object.assign(existing.item.data, {
             output: block.output,
             isError: block.isError === true,
             status: block.isError === true ? 'failed' : 'done',
+            ...(isReadTool && existing.pathCandidate
+              ? {
+                  fileRead: buildNativeFileRead(
+                    existing.pathCandidate,
+                    existing.inputObj,
+                    block.output,
+                  ),
+                }
+              : {}),
           });
         } else {
           events.push({
@@ -688,24 +839,55 @@ function projectNativeTranscriptEvents(
           });
         }
       } else if (block.type === 'text') {
-        const text = block.text.trim();
-        if (!text || isSyntheticThreadChatter(text)) continue;
-        const kind =
-          msg.role === 'user'
-            ? 'user_message'
-            : msg.role === 'reasoning'
-              ? 'thinking'
-              : 'assistant-message';
+        const rawText = block.text.trim();
+        if (!rawText || isSyntheticThreadChatter(rawText)) continue;
+        if (msg.role === 'reasoning') {
+          pendingThinking.push(rawText);
+          continue;
+        }
+        if (msg.role === 'user') {
+          flushStandaloneThinking(eventId, createdAt);
+          const unwrapped = unwrapNativeUserPrompt(rawText);
+          if (!unwrapped.text) continue;
+          events.push({
+            id: eventId,
+            threadId: thread.threadId,
+            kind: 'user_message',
+            summary: unwrapped.text.slice(0, 240),
+            data: {
+              text: unwrapped.text,
+              ...(unwrapped.senderKind
+                ? {senderKind: unwrapped.senderKind}
+                : {}),
+              ...(unwrapped.senderName
+                ? {senderName: unwrapped.senderName}
+                : {}),
+            },
+            createdAt,
+          });
+          continue;
+        }
+        flushStandaloneThinking(eventId, createdAt);
+        const cleanedAssistantText = rawText
+          .replace(
+            /<harnessless_decision>\s*[\s\S]*?\s*<\/harnessless_decision>/gi,
+            '',
+          )
+          .trim();
+        if (!cleanedAssistantText) continue;
         events.push({
           id: eventId,
           threadId: thread.threadId,
-          kind,
-          summary: text.slice(0, 240),
-          data: {text},
+          kind: 'assistant-message',
+          summary: cleanedAssistantText.slice(0, 240),
+          data: {text: cleanedAssistantText},
           createdAt,
         });
       }
     }
+  }
+  if (pendingThinking.length > 0) {
+    flushStandaloneThinking(`native:tail:${seq}`, thread.updatedAt);
   }
   return events;
 }
@@ -763,16 +945,30 @@ export function readThreadEventLog(
       };
     });
     if (nativeFile) {
-      const nativeEvents = projectNativeTranscriptEvents(thread, nativeFile);
+      const batchLabels = extractBatchLabelMap(events);
+      const nativeEvents = projectNativeTranscriptEvents(
+        thread,
+        nativeFile,
+        batchLabels,
+      );
       if (nativeEvents.length > 0) {
-        const providerEvents = events.filter(
-          event =>
-            event.kind === 'native-prompt' || event.kind === 'native-image',
+        const preservedKinds = new Set([
+          'native-prompt',
+          'native-image',
+          'turn-notice',
+          'worker-failed',
+          'interrupted',
+          'stalled',
+          'bot-decision',
+          'decision-card',
+        ]);
+        const overlayEvents = events.filter(event =>
+          preservedKinds.has(event.kind),
         );
         return {
           thread,
           events: orderedThreadReplies(
-            [...nativeEvents, ...providerEvents].sort((a, b) =>
+            [...nativeEvents, ...overlayEvents].sort((a, b) =>
               a.createdAt.localeCompare(b.createdAt),
             ),
           ),

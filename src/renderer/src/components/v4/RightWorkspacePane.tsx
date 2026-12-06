@@ -1,3 +1,4 @@
+import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
 import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
@@ -290,13 +291,27 @@ export function RightWorkspacePane({
     detail?.activePlan?.tasks.find(t => t.role === 'coder')?.assignedKernel ??
     roleRouting.coder;
 
+  const activeWorkspaceSessionId =
+    detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
+      ? detail.session.id
+      : null;
+  const activeWorkspaceRepoId = detail?.session.repoId || null;
+  const scopedLiveThreads = activeWorkspaceSessionId
+    ? liveThreads.filter(
+        th =>
+          th.sessionId === activeWorkspaceSessionId ||
+          th.sourceSessionId === activeWorkspaceSessionId ||
+          (activeWorkspaceRepoId ? th.repoId === activeWorkspaceRepoId : false),
+      )
+    : liveThreads;
+
   // Locate explicitly selected thread root; when Background Tasks exist and no
-  // discussion post is explicitly targeted, keep rootPost null so the Claude
-  // Background tasks list (View A) displays cleanly.
+  // discussion post is explicitly targeted, keep rootPost null so the
+  // Background tasks list (View A) displays cleanly scoped to the active project.
   const topPosts = posts.filter(p => !p.parentPostId);
   const rootPost: CollabPostRecord | null = activeThreadRootId
     ? (topPosts.find(p => p.id === activeThreadRootId) ?? null)
-    : liveThreads.length > 0
+    : scopedLiveThreads.length > 0
       ? null
       : (topPosts.find(p => (p.replyCount ?? 0) > 0) ?? null);
   const threadReplies = rootPost
@@ -590,7 +605,7 @@ export function RightWorkspacePane({
                 replies={threadReplies}
                 liveThreads={
                   hideFinishedTasks
-                    ? liveThreads.filter(
+                    ? scopedLiveThreads.filter(
                         th =>
                           th.status === 'running' ||
                           th.status === 'starting' ||
@@ -600,7 +615,7 @@ export function RightWorkspacePane({
                           th.status === 'awaiting_human' ||
                           th.status === 'stalled',
                       )
-                    : liveThreads
+                    : scopedLiveThreads
                 }
                 onSelectLiveThread={onSelectLiveThread}
                 focusedLiveThread={focusedLiveThread}

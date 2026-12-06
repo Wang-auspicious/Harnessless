@@ -2,7 +2,6 @@ import {getBridgeConfig} from '../../api/v4-client.ts';
 import {postToolActivity} from './post-tool-activity.ts';
 import {useEffect} from 'react';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
-import {useTranscriptView} from './transcript-view.ts';
 import {readFileOutput} from '../../../../shared/conversation-files.ts';
 import {
   ConversationFiles,
@@ -39,7 +38,15 @@ import {
   hasCliEffort,
   contextUsage,
 } from './ConversationComposer.tsx';
-import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
+import type {
+  ConversationRunOptions,
+  TurnNoticeRecord,
+} from '../../../../shared/v4-types.ts';
+import {
+  classifyTurnFailureText,
+  isTruncatedOrProtocolFailureText,
+  readStoredTurnNotice,
+} from '../../../../shared/turn-notice-classifier.ts';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import {readProviderPlan} from '../../../../main/orchestration/conversation-plan.ts';
 import type {ConversationPlanItem} from '../../../../shared/v4-types.ts';
@@ -74,6 +81,7 @@ import {
   ClaudeLiveTurnFooter,
   ClaudeThinkingCard,
   TurnActivityBlocks,
+  TurnInlineNoticeRow,
   type StreamToolCallItem,
 } from './ClaudeStreamCards.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
@@ -156,6 +164,270 @@ function isRunningThreadStatus(status: string): boolean {
     status === 'waiting' ||
     status === 'awaiting_human' ||
     status === 'stalled'
+  );
+}
+
+interface ThreadDecisionOption {
+  readonly id: string;
+  readonly label: string;
+  readonly summary?: string;
+}
+
+interface ThreadDecisionCardData {
+  readonly decisionId: string;
+  readonly question: string;
+  readonly context?: string;
+  readonly options: readonly ThreadDecisionOption[];
+  readonly recommendedOptionId?: string;
+  readonly status: 'open' | 'decided';
+  readonly chosenOptionId?: string;
+  readonly chosenOptionLabel?: string;
+  readonly rationale?: string;
+  readonly decidedBy?: string;
+  readonly senderKind?: 'human' | 'bot';
+  readonly senderName?: string;
+}
+
+function parseThreadDecisionCard(
+  data: Record<string, unknown>,
+): ThreadDecisionCardData | null {
+  const decisionId =
+    typeof data.decisionId === 'string' && data.decisionId.trim()
+      ? data.decisionId.trim()
+      : '';
+  const question =
+    typeof data.question === 'string' && data.question.trim()
+      ? data.question.trim()
+      : '';
+  if (!decisionId || !question) return null;
+  const rawOptions = Array.isArray(data.options) ? data.options : [];
+  const options: ThreadDecisionOption[] = [];
+  for (const item of rawOptions) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id =
+      typeof rec.id === 'string' && rec.id.trim()
+        ? rec.id.trim()
+        : `opt-${options.length + 1}`;
+    const label =
+      typeof rec.label === 'string' && rec.label.trim() ? rec.label.trim() : '';
+    if (!label) continue;
+    options.push({
+      id,
+      label,
+      summary:
+        typeof rec.summary === 'string' && rec.summary.trim()
+          ? rec.summary.trim()
+          : undefined,
+    });
+  }
+  if (options.length === 0) return null;
+  return {
+    decisionId,
+    question,
+    context:
+      typeof data.context === 'string' && data.context.trim()
+        ? data.context.trim()
+        : undefined,
+    options,
+    recommendedOptionId:
+      typeof data.recommendedOptionId === 'string'
+        ? data.recommendedOptionId
+        : undefined,
+    status: data.status === 'decided' ? 'decided' : 'open',
+    chosenOptionId:
+      typeof data.chosenOptionId === 'string' ? data.chosenOptionId : undefined,
+    chosenOptionLabel:
+      typeof data.chosenOptionLabel === 'string'
+        ? data.chosenOptionLabel
+        : undefined,
+    rationale:
+      typeof data.rationale === 'string' && data.rationale.trim()
+        ? data.rationale.trim()
+        : undefined,
+    decidedBy:
+      typeof data.decidedBy === 'string' && data.decidedBy.trim()
+        ? data.decidedBy.trim()
+        : undefined,
+    senderKind:
+      data.senderKind === 'bot' || data.senderKind === 'human'
+        ? data.senderKind
+        : undefined,
+    senderName:
+      typeof data.senderName === 'string' && data.senderName.trim()
+        ? data.senderName.trim()
+        : undefined,
+  };
+}
+
+function ThreadDecisionCard({
+  threadId,
+  card,
+  language,
+  busy,
+}: {
+  readonly threadId: string;
+  readonly card: ThreadDecisionCardData;
+  readonly language: StudioLang;
+  readonly busy: boolean;
+}): ReactElement {
+  const [selectedId, setSelectedId] = useState(
+    card.chosenOptionId ||
+      card.recommendedOptionId ||
+      card.options[0]?.id ||
+      '',
+  );
+  const [rationale, setRationale] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [localResolved, setLocalResolved] = useState<{
+    chosenOptionId: string;
+    chosenOptionLabel: string;
+    rationale?: string;
+    decidedBy: string;
+  } | null>(null);
+
+  const isDecided = card.status === 'decided' || localResolved !== null;
+  const effectiveChosenId =
+    localResolved?.chosenOptionId ?? card.chosenOptionId;
+  const effectiveChosenLabel =
+    localResolved?.chosenOptionLabel ??
+    card.chosenOptionLabel ??
+    card.options.find(o => o.id === effectiveChosenId)?.label ??
+    effectiveChosenId ??
+    '';
+  const effectiveRationale = localResolved?.rationale ?? card.rationale;
+  const effectiveDecider =
+    localResolved?.decidedBy ??
+    (card.senderKind === 'bot'
+      ? t(
+          language,
+          `Bot 代决策 · ${card.senderName || card.decidedBy || 'Harnessless Bot'}`,
+          `Bot decision · ${card.senderName || card.decidedBy || 'Harnessless Bot'}`,
+        )
+      : card.decidedBy || t(language, '人工已拍板', 'Decided by you'));
+
+  const handleConfirm = async (): Promise<void> => {
+    if (!selectedId || submitting || isDecided) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const bridge = getBridgeConfig();
+      const res = await fetch(
+        `${bridge.apiBaseUrl}/api/v4/threads/${encodeURIComponent(threadId)}/decisions/${encodeURIComponent(card.decisionId)}/resolve`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${bridge.sessionToken}`,
+          },
+          body: JSON.stringify({
+            chosenOptionId: selectedId,
+            rationale: rationale.trim() || undefined,
+            senderKind: 'human',
+          }),
+        },
+      );
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      const picked = card.options.find(o => o.id === selectedId);
+      setLocalResolved({
+        chosenOptionId: selectedId,
+        chosenOptionLabel: picked?.label ?? selectedId,
+        rationale: rationale.trim() || undefined,
+        decidedBy: t(language, '人工已拍板', 'Decided by you'),
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <section
+      className="cds-thread-decision-card"
+      data-testid={`thread-decision-card-${card.decisionId}`}
+      data-status={isDecided ? 'decided' : 'open'}
+    >
+      <div className="cds-thread-decision-head">
+        <span className="cds-thread-decision-badge">
+          {isDecided
+            ? effectiveDecider
+            : t(language, '等待拍板 · 问题卡片', 'Needs decision')}
+        </span>
+      </div>
+      <p className="cds-thread-decision-question">{card.question}</p>
+      {card.context ? (
+        <p className="cds-thread-decision-context">{card.context}</p>
+      ) : null}
+      <div className="cds-thread-decision-options" role="radiogroup">
+        {card.options.map(opt => {
+          const isChosen = isDecided && effectiveChosenId === opt.id;
+          const isSelected = !isDecided && selectedId === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              disabled={isDecided || submitting || busy}
+              className={`cds-thread-decision-option${isSelected ? ' is-selected' : ''}${isChosen ? ' is-chosen' : ''}`}
+              onClick={() => setSelectedId(opt.id)}
+            >
+              <span aria-hidden="true">
+                {isChosen ? '✓' : isSelected ? '●' : '○'}
+              </span>
+              <span className="cds-thread-decision-option-body">
+                <span className="cds-thread-decision-option-label">
+                  {opt.label}
+                  {!isDecided && opt.id === card.recommendedOptionId
+                    ? t(language, '（推荐）', ' (Recommended)')
+                    : ''}
+                </span>
+                {opt.summary ? (
+                  <span className="cds-thread-decision-option-summary">
+                    {opt.summary}
+                  </span>
+                ) : null}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {isDecided ? (
+        <div
+          className="cds-thread-decision-resolution"
+          data-testid="thread-decision-resolution"
+        >
+          <strong>{t(language, '已选方案：', 'Chosen: ')}</strong>
+          {effectiveChosenLabel}
+          {effectiveRationale ? ` · ${effectiveRationale}` : ''}
+        </div>
+      ) : (
+        <div className="cds-thread-decision-foot">
+          <input
+            type="text"
+            className="cds-thread-decision-rationale"
+            value={rationale}
+            disabled={submitting || busy}
+            placeholder={t(language, '补充理由（可选）', 'Optional rationale…')}
+            onChange={e => setRationale(e.target.value)}
+          />
+          <button
+            type="button"
+            className="sd-btn is-primary"
+            disabled={!selectedId || submitting || busy}
+            onClick={() => void handleConfirm()}
+          >
+            {submitting
+              ? t(language, '提交并继续…', 'Resuming…')
+              : t(language, '确认并继续执行', 'Confirm & Continue')}
+          </button>
+        </div>
+      )}
+      {error ? <div className="history-error">{error}</div> : null}
+    </section>
   );
 }
 
@@ -326,7 +598,6 @@ function ThreadConversation({
       document.removeEventListener('keydown', escape);
     };
   }, [viewMenuOpen]);
-  const transcriptView = useTranscriptView();
   const {text} = useSyncExternalStore(draftBuffer.subscribe, draftBuffer.read);
   const setText = (value: string) =>
     draftBuffer.update(draft => ({...draft, text: value}));
@@ -527,8 +798,16 @@ function ThreadConversation({
     type StreamEntry =
       | {id: string; kind: 'native-image'; url: string; alt?: string}
       | {id: string; kind: 'native-prompt'; prompt: NativeProviderPrompt}
+      | {id: string; kind: 'decision-card'; card: ThreadDecisionCardData}
+      | {id: string; kind: 'notice'; notice: TurnNoticeRecord}
       | {id: string; kind: 'summary'; text: string}
-      | {id: string; kind: 'user' | 'assistant'; text: string}
+      | {
+          id: string;
+          kind: 'user' | 'assistant';
+          text: string;
+          senderKind?: 'human' | 'bot';
+          senderName?: string;
+        }
       | {id: string; kind: 'files'; attachments: PostAttachment[]}
       | {id: string; kind: 'tools'; tools: StreamToolCallItem[]}
       | {
@@ -539,6 +818,7 @@ function ThreadConversation({
           owner: string;
         };
     const conversationMessages: StreamEntry[] = [];
+    const decisionCardIndex = new Map<string, number>();
     let pendingNativePrompt: NativeProviderPrompt | undefined;
     const planPositions = new Map<string, number>();
     const finished = new Set<string>();
@@ -585,22 +865,32 @@ function ThreadConversation({
         owner: scopedOwner,
       };
     };
+    const seenNoticeKeys = new Set<string>();
+    const pushNotice = (id: string, notice: TurnNoticeRecord): void => {
+      const key = `${turnKey}:${notice.kind}:${notice.label}:${notice.details ?? ''}`;
+      if (seenNoticeKeys.has(key)) return;
+      seenNoticeKeys.add(key);
+      conversationMessages.push({id, kind: 'notice', notice});
+    };
     const seenMessageKeys = new Set<string>();
 
     const pushUniqueMessage = (
       id: string,
       kind: 'user' | 'assistant',
       rawText: string,
+      meta?: {
+        readonly senderKind?: 'human' | 'bot';
+        readonly senderName?: string;
+      },
     ): void => {
       let cleaned = rawText.trim();
       const thinkMatch = cleaned.match(/<think>([\s\S]*?)<\/think>/i);
       if (thinkMatch?.[1]?.trim()) {
-        if (transcriptView !== 'normal')
-          conversationMessages.push({
-            id: 'summary-' + id,
-            kind: 'summary',
-            text: thinkMatch[1].trim(),
-          });
+        conversationMessages.push({
+          id: 'summary-' + id,
+          kind: 'summary',
+          text: thinkMatch[1].trim(),
+        });
         cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
       }
       if (!cleaned) return;
@@ -617,8 +907,22 @@ function ThreadConversation({
       }
       const normKey = id;
       if (seenMessageKeys.has(normKey)) return;
+      const lastEntry = conversationMessages.at(-1);
+      if (
+        lastEntry &&
+        lastEntry.kind === kind &&
+        lastEntry.text.trim() === cleaned
+      ) {
+        return;
+      }
       seenMessageKeys.add(normKey);
-      conversationMessages.push({id, kind, text: cleaned});
+      conversationMessages.push({
+        id,
+        kind,
+        text: cleaned,
+        ...(meta?.senderKind ? {senderKind: meta.senderKind} : {}),
+        ...(meta?.senderName ? {senderName: meta.senderName} : {}),
+      });
       if (kind === 'user') turnKey = id;
     };
 
@@ -644,8 +948,46 @@ function ThreadConversation({
         finished.add(turnKey);
       if (ev.kind === 'worker-failed' || ev.kind === 'interrupted')
         workerEnds.set(scopedOwner, 'interrupted');
+      if (
+        ev.kind === 'turn-notice' ||
+        ev.kind === 'worker-failed' ||
+        ev.kind === 'interrupted' ||
+        ev.kind === 'stalled'
+      ) {
+        const storedNotice = readStoredTurnNotice(ev.data.notice);
+        const rawErr =
+          typeof ev.data.error === 'string' && ev.data.error.trim()
+            ? ev.data.error.trim()
+            : typeof ev.data.message === 'string' && ev.data.message.trim()
+              ? ev.data.message.trim()
+              : ev.summary || ev.kind;
+        const notice: TurnNoticeRecord =
+          storedNotice ??
+          classifyTurnFailureText({
+            rawText:
+              ev.kind === 'interrupted' && rawErr === 'interrupted'
+                ? language === 'en'
+                  ? 'Session was interrupted'
+                  : '会话已中断'
+                : rawErr,
+            isEn: language === 'en',
+            modelLabel: th.modelLabel || undefined,
+            settled: ev.kind !== 'worker-failed' && !isRunning,
+          });
+        pushNotice('notice-' + String(ev.id), notice);
+        continue;
+      }
       if (ev.kind === 'instruction' && threadMessage(ev)) {
-        pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content);
+        pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content, {
+          senderKind:
+            ev.data.senderKind === 'bot' || ev.data.senderKind === 'human'
+              ? ev.data.senderKind
+              : undefined,
+          senderName:
+            typeof ev.data.senderName === 'string'
+              ? ev.data.senderName
+              : undefined,
+        });
         continue;
       }
       if (ev.kind === 'plan-updated') {
@@ -668,6 +1010,24 @@ function ThreadConversation({
               kind: 'native-prompt',
               prompt,
             });
+        }
+        continue;
+      }
+      if (ev.kind === 'decision-card') {
+        const card = parseThreadDecisionCard(ev.data);
+        if (card) {
+          const existingIdx = decisionCardIndex.get(card.decisionId);
+          const entry: StreamEntry = {
+            id: 'decision-' + card.decisionId,
+            kind: 'decision-card',
+            card,
+          };
+          if (existingIdx !== undefined) {
+            conversationMessages[existingIdx] = entry;
+          } else {
+            decisionCardIndex.set(card.decisionId, conversationMessages.length);
+            conversationMessages.push(entry);
+          }
         }
         continue;
       }
@@ -696,7 +1056,7 @@ function ThreadConversation({
 
       if (isThinkingEvent(ev)) {
         const thought = richText || ev.summary;
-        if (thought.trim() && transcriptView !== 'normal')
+        if (thought.trim())
           conversationMessages.push({
             id: 'summary-' + ev.id,
             kind: 'summary',
@@ -708,8 +1068,23 @@ function ThreadConversation({
         ev.kind === 'bot_reply' ||
         ev.kind === 'completed'
       ) {
+        const storedNotice = readStoredTurnNotice(ev.data.notice);
         const body = threadMessage(ev)?.content ?? '';
-        if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
+        if (storedNotice) {
+          pushNotice('notice-' + String(ev.id), storedNotice);
+        } else if (
+          body &&
+          (ev.data.isError === true || isTruncatedOrProtocolFailureText(body))
+        ) {
+          pushNotice(
+            'notice-' + String(ev.id),
+            classifyTurnFailureText({
+              rawText: body,
+              isEn: language === 'en',
+              modelLabel: th.modelLabel || undefined,
+            }),
+          );
+        } else if (body) pushUniqueMessage(String(ev.id), 'assistant', body);
         else if (eventFiles(ev).length)
           conversationMessages.push({
             id: String(ev.id),
@@ -718,7 +1093,17 @@ function ThreadConversation({
           });
       } else if (ev.kind === 'steer' || ev.kind === 'user_message') {
         const body = threadMessage(ev)?.content ?? '';
-        if (body) pushUniqueMessage(String(ev.id), 'user', body);
+        if (body)
+          pushUniqueMessage(String(ev.id), 'user', body, {
+            senderKind:
+              ev.data.senderKind === 'bot' || ev.data.senderKind === 'human'
+                ? ev.data.senderKind
+                : undefined,
+            senderName:
+              typeof ev.data.senderName === 'string'
+                ? ev.data.senderName
+                : undefined,
+          });
       } else if (isGenuineToolEvent(ev)) {
         finished.delete(turnKey);
         const cmd =
@@ -740,7 +1125,10 @@ function ThreadConversation({
             ? String(ev.data['output'])
             : typeof ev.data?.['detail'] === 'string'
               ? String(ev.data['detail'])
-              : richText || undefined;
+              : typeof ev.data?.['summary'] === 'string' &&
+                  ev.data['summary'].trim()
+                ? String(ev.data['summary'])
+                : richText || undefined;
         const diffAdd =
           typeof ev.data?.['diffAdd'] === 'number'
             ? Number(ev.data['diffAdd'])
@@ -763,6 +1151,7 @@ function ThreadConversation({
             ev.kind === 'failed' ||
             ev.kind === 'stalled' ||
             ev.data.status === 'failed' ||
+            ev.data.passed === false ||
             ev.data.ok === false ||
             ev.data.isError === true;
           const running =
@@ -786,6 +1175,17 @@ function ThreadConversation({
                 ? ev.data.fileEvidence
                 : undefined,
             fileRead: readFileOutput(ev.data.fileRead),
+            precedingThinking: Array.isArray(ev.data.precedingThinking)
+              ? ev.data.precedingThinking.filter(
+                  (line): line is string =>
+                    typeof line === 'string' && line.trim().length > 0,
+                )
+              : undefined,
+            batchLabel:
+              typeof ev.data.batchLabel === 'string' &&
+              ev.data.batchLabel.trim()
+                ? ev.data.batchLabel.trim()
+                : undefined,
             input:
               readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
               ((ev.data.toolInput ?? ev.data.input) &&
@@ -913,13 +1313,6 @@ function ThreadConversation({
         ? t(language, '正在思考…', 'Thinking…')
         : t(language, '正在执行…', 'Working…'));
 
-    const bridge = getBridgeConfig();
-    const archiveUrl =
-      bridge.apiBaseUrl +
-      '/api/v4/threads/' +
-      encodeURIComponent(th.threadId) +
-      '/archive.jsonl?token=' +
-      encodeURIComponent(bridge.sessionToken);
     const previousPlan = conversationMessages
       .filter(entry => entry.kind === 'plan')
       .at(-1);
@@ -985,19 +1378,6 @@ function ThreadConversation({
                 onSteerLiveThread ? action => void sendSteer(action) : undefined
               }
             />
-            <a
-              className="eno-quiet-link"
-              href={archiveUrl}
-              download
-              referrerPolicy="no-referrer"
-              title={t(
-                language,
-                '下载完整线程记录',
-                'Download full thread log',
-              )}
-            >
-              JSONL ↓
-            </a>
             {viewMenuOpen && (
               <div
                 className="code-thread-view-menu"
@@ -1034,80 +1414,143 @@ function ThreadConversation({
                 className="chat-transcript-entries"
                 data-testid="v4-thread-replay-list"
               >
-                {visibleEntries.map(msg => (
-                  <Fragment key={msg.id}>
-                    {msg.kind === 'native-image' ? (
-                      <img
-                        className="mp-chat-image native-provider-image"
-                        src={msg.url}
-                        alt={
-                          msg.alt ??
-                          t(language, '原生输出图片', 'Native output image')
-                        }
-                      />
-                    ) : msg.kind === 'native-prompt' ? (
-                      <NativeProviderPromptReceipt
-                        prompt={msg.prompt}
-                        language={language}
-                      />
-                    ) : msg.kind === 'files' ? (
-                      <ConversationFileReceipts
-                        attachments={msg.attachments}
-                        {...tails.get(msg.id)}
-                        settled={tails.has(msg.id)}
-                      />
-                    ) : msg.kind === 'summary' ? (
-                      <ClaudeThinkingCard
-                        key={msg.id}
-                        thinkingText={msg.text}
-                        isStreaming={isRunning && msg === visibleEntries.at(-1)}
-                        language={language}
-                      />
-                    ) : msg.kind === 'tools' ? (
-                      <TurnActivityBlocks
-                        key={msg.id}
-                        items={msg.tools}
-                        language={language}
-                      />
-                    ) : msg.kind === 'plan' ? (
-                      <PlanStreamCard
-                        key={msg.id}
-                        planId={msg.id}
-                        items={msg.items}
-                        language={language}
-                        phase={
-                          msg.turnKey !== turnKey ||
-                          currentPlans.get(msg.owner) !== msg.id
-                            ? 'settled'
-                            : (workerEnds.get(msg.owner) ?? threadPlanPhase(th))
-                        }
-                      />
-                    ) : messagesById.has(msg.id) ? (
-                      renderMessage(
-                        messagesById.get(msg.id)!,
-                        tailId,
-                        <MpMarkdown text={msg.text} />,
-                        msg.kind === 'user'
-                          ? 'live-thread-event-steer'
-                          : 'live-thread-event-worker-end',
-                        tails.get(msg.id),
-                      )
-                    ) : (
-                      <div key={msg.id} className="mp-chat-assistant-body">
-                        <MpMarkdown text={msg.text} />
-                      </div>
-                    )}
-                    {tails.has(msg.id) &&
-                      msg.kind !== 'files' &&
-                      !messagesById.has(msg.id) && (
-                        <ConversationFileReceipts
-                          attachments={[]}
-                          {...tails.get(msg.id)}
-                          settled
+                {visibleEntries.map((msg, entryIdx) => {
+                  const nextEntry = visibleEntries[entryIdx + 1];
+                  const isIntermediateAssistant =
+                    msg.kind === 'assistant' &&
+                    nextEntry !== undefined &&
+                    nextEntry.kind !== 'user';
+                  return (
+                    <Fragment key={msg.id}>
+                      {msg.kind === 'native-image' ? (
+                        <img
+                          className="mp-chat-image native-provider-image"
+                          src={msg.url}
+                          alt={
+                            msg.alt ??
+                            t(language, '原生输出图片', 'Native output image')
+                          }
                         />
+                      ) : msg.kind === 'native-prompt' ? (
+                        <NativeProviderPromptReceipt
+                          prompt={msg.prompt}
+                          language={language}
+                        />
+                      ) : msg.kind === 'decision-card' ? (
+                        <ThreadDecisionCard
+                          threadId={th.threadId}
+                          card={msg.card}
+                          language={language}
+                          busy={steering || busy || isRunning}
+                        />
+                      ) : msg.kind === 'notice' ? (
+                        <TurnInlineNoticeRow
+                          notice={msg.notice}
+                          language={language}
+                          canRetry={Boolean(onSteerLiveThread) && !isRunning}
+                          busy={steering || busy}
+                          activeModelLabel={th.modelLabel || undefined}
+                          onRetryTurn={
+                            onSteerLiveThread
+                              ? () => void sendSteer('retry')
+                              : undefined
+                          }
+                        />
+                      ) : msg.kind === 'files' ? (
+                        <ConversationFileReceipts
+                          attachments={msg.attachments}
+                          {...tails.get(msg.id)}
+                          settled={tails.has(msg.id)}
+                        />
+                      ) : msg.kind === 'summary' ? (
+                        <ClaudeThinkingCard
+                          key={msg.id}
+                          thinkingText={msg.text}
+                          isStreaming={
+                            isRunning && msg === visibleEntries.at(-1)
+                          }
+                          language={language}
+                        />
+                      ) : msg.kind === 'tools' ? (
+                        <TurnActivityBlocks
+                          key={msg.id}
+                          items={msg.tools}
+                          language={language}
+                        />
+                      ) : msg.kind === 'plan' ? (
+                        <PlanStreamCard
+                          key={msg.id}
+                          planId={msg.id}
+                          items={msg.items}
+                          language={language}
+                          phase={
+                            msg.turnKey !== turnKey ||
+                            currentPlans.get(msg.owner) !== msg.id
+                              ? 'settled'
+                              : (workerEnds.get(msg.owner) ??
+                                threadPlanPhase(th))
+                          }
+                        />
+                      ) : isIntermediateAssistant ? (
+                        <div
+                          key={msg.id}
+                          className="mp-chat-assistant-body mp-chat-commentary"
+                        >
+                          <MpMarkdown text={msg.text} />
+                        </div>
+                      ) : messagesById.has(msg.id) ? (
+                        renderMessage(
+                          messagesById.get(msg.id)!,
+                          tailId,
+                          <>
+                            {msg.kind === 'user' && msg.senderKind === 'bot' ? (
+                              <div
+                                className="mp-thread-bot-steer-badge"
+                                data-testid="thread-bot-decision-badge"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 6,
+                                  marginBottom: 6,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  fontSize: 11,
+                                  fontWeight: 600,
+                                  background: 'var(--ws-surface-active)',
+                                  color: 'var(--ws-ink-secondary)',
+                                }}
+                              >
+                                {t(
+                                  language,
+                                  `来自 ${msg.senderName || 'Harnessless Bot'}`,
+                                  `From ${msg.senderName || 'Harnessless Bot'}`,
+                                )}
+                              </div>
+                            ) : null}
+                            <MpMarkdown text={msg.text} />
+                          </>,
+                          msg.kind === 'user'
+                            ? 'live-thread-event-steer'
+                            : 'live-thread-event-worker-end',
+                          tails.get(msg.id),
+                        )
+                      ) : (
+                        <div key={msg.id} className="mp-chat-assistant-body">
+                          <MpMarkdown text={msg.text} />
+                        </div>
                       )}
-                  </Fragment>
-                ))}
+                      {tails.has(msg.id) &&
+                        msg.kind !== 'files' &&
+                        !messagesById.has(msg.id) && (
+                          <ConversationFileReceipts
+                            attachments={[]}
+                            {...tails.get(msg.id)}
+                            settled
+                          />
+                        )}
+                    </Fragment>
+                  );
+                })}
               </div>
             ) : null}
 
@@ -1128,10 +1571,27 @@ function ThreadConversation({
               />
             ) : null}
 
-            {th.error ? (
-              <div className="mp-subagent-stopped-note" role="alert">
-                {th.error}
-              </div>
+            {th.error &&
+            !visibleEntries.some(
+              entry =>
+                entry.kind === 'notice' &&
+                (entry.notice.details === th.error ||
+                  entry.notice.label === th.error),
+            ) ? (
+              <TurnInlineNoticeRow
+                notice={classifyTurnFailureText({
+                  rawText: th.error,
+                  isEn: language === 'en',
+                  modelLabel: th.modelLabel || undefined,
+                })}
+                language={language}
+                canRetry={Boolean(onSteerLiveThread) && !isRunning}
+                busy={steering || busy}
+                activeModelLabel={th.modelLabel || undefined}
+                onRetryTurn={
+                  onSteerLiveThread ? () => void sendSteer('retry') : undefined
+                }
+              />
             ) : visibleEntries.length === 0 && !isRunning ? (
               <div className="mp-subagent-stopped-note">
                 {t(
@@ -1154,9 +1614,20 @@ function ThreadConversation({
 
         {/* Unified Bottom Composer (1:1 identical to Main Chat Composer) */}
         {steerError && (
-          <div className="mp-subagent-stopped-note" role="alert">
-            {steerError}
-          </div>
+          <TurnInlineNoticeRow
+            notice={classifyTurnFailureText({
+              rawText: steerError,
+              isEn: language === 'en',
+              modelLabel: th.modelLabel || undefined,
+            })}
+            language={language}
+            canRetry={Boolean(onSteerLiveThread) && !isRunning}
+            busy={steering || busy}
+            activeModelLabel={th.modelLabel || undefined}
+            onRetryTurn={
+              onSteerLiveThread ? () => void sendSteer('retry') : undefined
+            }
+          />
         )}
         {th.terminalId && (
           <NativeClaudeTerminal
@@ -1207,27 +1678,6 @@ function ThreadConversation({
             }
           />
         ) : null}
-        {onSteerLiveThread &&
-          !th.terminalId &&
-          th.source === 'chief' &&
-          th.threadKind !== 'engineering' && (
-            <button
-              type="button"
-              className="eno-quiet-link"
-              disabled={steering || isRunning}
-              onClick={() =>
-                void sendSteer('continue', text, {
-                  mode: 'live',
-                  cliId: 'claude',
-                  model:
-                    nextRun?.cliId === 'claude' ? nextRun.model : undefined,
-                  claudeTerminal: true,
-                })
-              }
-            >
-              {t(language, '打开 Claude 终端', 'Open Claude terminal')}
-            </button>
-          )}
       </div>
     );
   }
@@ -1397,7 +1847,7 @@ function ThreadConversation({
     historyPosts,
     postToolActivity,
     activeIds,
-    transcriptView !== 'normal',
+    true,
   );
   return (
     <div ref={pane} className="mp-subagent-pane" data-testid="v4-thread-tab">

@@ -1,0 +1,685 @@
+/* ============================================================================
+ * Claude Desktop 1:1 Left Thread Sidebar Styles (REA-verified from ion-dist.asar)
+ * Tokens derived directly from shared-styles-CNVwaWaA.css & c6a992d55-x6jr7I9j.css
+ * ============================================================================ */
+
+:root,
+:root[data-theme='light'],
+:root[data-mode='light'] {
+  --csb-row-h: 32px;
+  --csb-row-ctl: 24px;
+  --csb-radius-pill: 8px;
+  --csb-row-stack-gap: 2px;
+  --csb-ink-primary: rgba(0, 0, 0, 0.9);
+  --csb-ink-secondary: rgba(0, 0, 0, 0.6);
+  --csb-ink-muted: rgba(0, 0, 0, 0.47);
+  --csb-hover: rgba(0, 0, 0, 0.05);
+  --csb-selected: rgba(0, 0, 0, 0.095);
+  --csb-tree-line: rgba(0, 0, 0, 0.2);
+  --csb-menu-bg: var(--cds-surface-popover, #ffffff);
+  --csb-menu-border: rgba(0, 0, 0, 0.1);
+  --csb-dot-running: #257de0;
+  --csb-dot-attention: #d28e05;
+  --csb-dot-error: #c83839;
+  --csb-dot-idle: #878787;
+}
+
+:root[data-theme='dark'],
+:root[data-mode='dark'],
+body[data-ds-dark-theme] {
+  --csb-ink-primary: rgba(255, 255, 255, 0.93);
+  --csb-ink-secondary: rgba(255, 255, 255, 0.57);
+  --csb-ink-muted: rgba(255, 255, 255, 0.44);
+  --csb-hover: rgba(255, 255, 255, 0.075);
+  --csb-selected: rgba(255, 255, 255, 0.15);
+  --csb-tree-line: rgba(255, 255, 255, 0.2);
+  --csb-menu-bg: var(--cds-surface-popover, #1f1f1f);
+  --csb-menu-border: rgba(255, 255, 255, 0.12);
+  --csb-dot-running: #6aabf1;
+  --csb-dot-attention: #fbb315;
+  --csb-dot-error: #f17778;
+  --csb-dot-idle: #878787;
+}
+
+/* Primary vertical seat for Projects & Threads */
+.csb-session-seat {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding: 2px 8px 10px;
+}
+
+.csb-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* Section header ("Projects") */
+.csb-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 28px;
+  padding: 2px 4px 4px;
+}
+
+.csb-section-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.csb-section-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--csb-ink-secondary);
+  letter-spacing: 0.01em;
+}
+
+.csb-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--csb-dot-running);
+  background: color-mix(in srgb, var(--csb-dot-running) 12%, transparent);
+}
+
+.csb-section-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.csb-hdr-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--csb-ink-muted);
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.csb-hdr-btn:hover {
+  background: var(--csb-hover);
+  color: var(--csb-ink-primary);
+}
+
+.csb-hdr-btn.is-active {
+  background: var(--csb-selected);
+  color: var(--csb-ink-primary);
+}
+
+/* Project groups */
+.csb-project-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.csb-project-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.csb-project-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 4px;
+  border-radius: var(--csb-radius-pill);
+  transition: background-color 110ms ease;
+}
+
+.csb-project-head:hover {
+  background: var(--csb-hover);
+}
+
+.csb-project-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--csb-ink-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.csb-project-group.is-active-project .csb-project-toggle {
+  color: var(--csb-ink-primary);
+}
+
+.csb-project-toggle:hover {
+  color: var(--csb-ink-primary);
+}
+
+.csb-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--csb-ink-muted);
+  transition: transform 120ms ease;
+}
+
+.csb-fold-chevron[data-open='true'] {
+  transform: rotate(0deg);
+}
+
+.csb-fold-chevron:not([data-open='true']) {
+  transform: rotate(-90deg);
+}
+
+.csb-project-badge {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 5px;
+  background: var(--csb-hover);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.csb-project-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.csb-project-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+
+.csb-project-head:hover .csb-project-actions,
+.csb-project-head:focus-within .csb-project-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.csb-project-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--csb-row-stack-gap);
+}
+
+/* ============================================================================
+ * 1:1 Claude Desktop Thread & Session Cards
+ * ============================================================================ */
+
+.csb-card-shell {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--csb-radius-pill);
+  transition: background-color 110ms ease;
+}
+
+.csb-card-shell:hover,
+.csb-card-shell:focus-within,
+.csb-card-shell[data-menu-open='true'] {
+  background: var(--csb-hover);
+}
+
+.csb-card-shell.is-active {
+  background: var(--csb-selected);
+}
+
+.csb-card-shell.is-completed .csb-card-title {
+  color: var(--csb-ink-secondary);
+}
+
+.csb-card-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--csb-radius-pill);
+  background: transparent;
+  color: var(--csb-ink-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.csb-card-btn.is-single-line {
+  align-items: center;
+  min-height: 36px;
+}
+
+.csb-card-btn:focus-visible {
+  outline: 1.5px solid var(--csb-dot-running);
+  outline-offset: -1.5px;
+}
+
+/* Leading 6px 4-color breathing status dot inside 12px centered slot (center x = 14px) */
+.csb-dot-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 19px;
+  flex: none;
+}
+
+.csb-card-btn.is-single-line .csb-dot-slot {
+  height: 16px;
+}
+
+.csb-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  display: block;
+  flex: none;
+  position: relative;
+}
+
+.csb-status-dot[data-tone='running'] {
+  background: var(--csb-dot-running);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-running) 22%, transparent);
+  animation: csb-dot-breathe 1.2s ease-in-out infinite;
+}
+
+.csb-status-dot[data-tone='attention'] {
+  background: var(--csb-dot-attention);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--csb-dot-attention) 22%, transparent);
+  animation: csb-dot-breathe 1.5s ease-in-out infinite;
+}
+
+.csb-status-dot[data-tone='error'] {
+  background: var(--csb-dot-error);
+}
+
+.csb-status-dot[data-tone='idle'] {
+  background: var(--csb-dot-idle);
+  opacity: 0.65;
+}
+
+@keyframes csb-dot-breathe {
+  0%,
+  100% {
+    opacity: 0.3;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .csb-status-dot {
+    animation: none !important;
+  }
+}
+
+/* Card content body: title + optional secondary metadata line */
+.csb-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.csb-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.csb-card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 19px;
+  font-weight: 450;
+  color: var(--csb-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%);
+  transition: padding-inline-end 110ms ease;
+}
+
+.csb-card-shell.is-active .csb-card-title {
+  font-weight: 560;
+}
+
+/* Collision-free fade mask when right-side 3-dot button reveals on hover/open */
+.csb-card-shell:hover .csb-card-title,
+.csb-card-shell:focus-within .csb-card-title,
+.csb-card-shell[data-menu-open='true'] .csb-card-title {
+  padding-inline-end: 24px;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    #000 calc(100% - 34px),
+    transparent calc(100% - 18px)
+  );
+  mask-image: linear-gradient(
+    90deg,
+    #000 calc(100% - 34px),
+    transparent calc(100% - 18px)
+  );
+}
+
+.csb-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--csb-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 12px), transparent 100%);
+}
+
+.csb-card-meta-sep {
+  opacity: 0.55;
+  flex: none;
+}
+
+.csb-card-meta-branch {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Resting right-edge timestamp (yields cleanly to 3-dot button on hover) */
+.csb-card-tail {
+  flex: none;
+  font-size: 11px;
+  line-height: 19px;
+  color: var(--csb-ink-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity 110ms ease;
+}
+
+.csb-card-shell:hover .csb-card-tail,
+.csb-card-shell:focus-within .csb-card-tail,
+.csb-card-shell[data-menu-open='true'] .csb-card-tail {
+  opacity: 0;
+}
+
+/* Right-side 24x24 3-dot (...) hover action button */
+.csb-more-btn {
+  position: absolute;
+  right: 4px;
+  top: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--csb-row-ctl);
+  height: var(--csb-row-ctl);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--csb-ink-secondary);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 110ms ease,
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.csb-card-shell.is-single-line .csb-more-btn {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.csb-card-shell:hover .csb-more-btn,
+.csb-card-shell:focus-within .csb-more-btn,
+.csb-card-shell[data-menu-open='true'] .csb-more-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.csb-more-btn:hover,
+.csb-card-shell[data-menu-open='true'] .csb-more-btn {
+  background: var(--csb-hover);
+  color: var(--csb-ink-primary);
+}
+
+/* Subtle inline child-fold trigger beneath session card */
+.csb-child-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: 1px 0 2px 24px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--csb-ink-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    background-color 110ms ease,
+    color 110ms ease;
+}
+
+.csb-child-fold-btn:hover {
+  background: var(--csb-hover);
+  color: var(--csb-ink-primary);
+}
+
+/* ============================================================================
+ * Curved L-Connector Hierarchy Tree (.csb-family / .csb-family-item)
+ * Exact Claude Desktop geometry: 1px border, 6px bottom-left curve, 10px arm,
+ * dropping cleanly from center of parent dot (x = 14px) and staggering right +24px
+ * ============================================================================ */
+
+.csb-family {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--csb-row-stack-gap);
+  padding-inline-start: 24px;
+  margin-top: 2px;
+  margin-bottom: 2px;
+}
+
+.csb-family .csb-family {
+  padding-inline-start: 20px;
+}
+
+.csb-family-item {
+  position: relative;
+}
+
+/* Curved L-connector elbow joining vertical rail to each child row's title midline */
+.csb-family-item::before {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: -2px;
+  width: 10px;
+  height: 19px;
+  border-left: 1px solid var(--csb-tree-line);
+  border-bottom: 1px solid var(--csb-tree-line);
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+
+.csb-family-item:first-child::before {
+  top: -5px;
+  height: 22px;
+}
+
+/* Vertical rail continuation to next sibling; absent on :last-child so curve terminates cleanly */
+.csb-family-item:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: -10px;
+  top: 12px;
+  bottom: -4px;
+  width: 1px;
+  background: var(--csb-tree-line);
+  pointer-events: none;
+}
+
+/* Nested sub-family cards slightly trimmer so deep hierarchies stay crisp */
+.csb-family .csb-card-btn {
+  min-height: 42px;
+  padding: 5px 8px;
+}
+
+.csb-family .csb-card-btn.is-single-line {
+  min-height: 34px;
+}
+
+/* "Show more" / "Thread history" quiet disclosure links */
+.csb-quiet-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 2px 0 2px 6px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--csb-ink-muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.csb-quiet-link::-webkit-details-marker {
+  display: none;
+}
+
+.csb-quiet-link:hover {
+  background: var(--csb-hover);
+  color: var(--csb-ink-primary);
+}
+
+/* Flat view group headings */
+.csb-flat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.csb-flat-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--csb-row-stack-gap);
+}
+
+.csb-flat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--csb-ink-muted);
+}
+
+.csb-flat-head small {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Claude Desktop-styled Session 3-dot Dropdown Popover */
+.csb-session-menu {
+  position: fixed;
+  z-index: 1200;
+  min-width: 196px;
+  max-width: 240px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--csb-menu-border);
+  background: var(--csb-menu-bg);
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.12),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.csb-session-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--csb-ink-primary);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.csb-session-menu-item:hover {
+  background: var(--csb-hover);
+}
+
+.csb-session-menu-sep {
+  height: 1px;
+  margin: 3px 6px;
+  background: var(--csb-menu-border);
+}

@@ -19,6 +19,10 @@ import {
   RUBRIC_VERSION,
   scanDeterministicHygieneRules,
 } from '../../src/main/verification/verification-rubric.ts';
+import {
+  classifyTurnFailureText,
+  isTruncatedOrProtocolFailureText,
+} from '../../src/shared/turn-notice-classifier.ts';
 
 function initTempGitRepo(): string {
   const dir = mkdtempSync(join(tmpdir(), 'harnessless-sup-'));
@@ -377,4 +381,28 @@ test('Deterministic Verification Rubric enforces exact arithmetic, hard gates, a
   assert.equal(failedRubric.verdict, 'FAIL');
   assert.equal(failedRubric.grade, 'F');
   assert.ok(failedRubric.totalScore <= 49);
+});
+
+test('Turn notice classifier maps 429, usage limit, auth, and truncated output into structured TurnNoticeRecord', () => {
+  const usage = classifyTurnFailureText({
+    rawText: 'FreeUsageLimitError: usage limit reached, reset after 2h',
+    isEn: false,
+  });
+  assert.equal(usage.kind, 'usage_limit');
+  assert.equal(usage.retryable, false);
+
+  const rate = classifyTurnFailureText({
+    rawText: 'HTTP 429 Too Many Requests: rate limit exceeded',
+    isEn: false,
+  });
+  assert.equal(rate.kind, 'rate_limit');
+  assert.equal(rate.statusCode, 429);
+  assert.equal(rate.retryable, true);
+
+  const truncRaw =
+    '[Mailbox Reply · wake=1ms]\nGET /health\n处理器截断，请求体和实际响应待核。';
+  assert.equal(isTruncatedOrProtocolFailureText(truncRaw), true);
+  const trunc = classifyTurnFailureText({rawText: truncRaw, isEn: false});
+  assert.equal(trunc.kind, 'error');
+  assert.equal(trunc.errorType, 'truncated_output');
 });
