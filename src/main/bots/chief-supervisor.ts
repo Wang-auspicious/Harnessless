@@ -439,7 +439,7 @@ export class ChiefSupervisor {
       '端到端完整闭环（禁止半途甩手）：面对用户的真实开发或改造需求，按 3 个清晰阶段连续推进直到真实验证通过并交付：Phase 1 梳理范围并拆解 `Task x.x.x: 简短白话短句`（标题简短口语化、不超过 20 字、严禁堆砌专业术语）；Phase 2 派发实现线程直接读写代码并跑通真实测试；Phase 3 独立审查/门禁核验后给出变更清单、实测命令与退出码。除非遇到真正不可逆的产品/接口分叉（弹出明确选项的问题卡片等待拍板），否则禁止在阶段之间停下来要求用户手工点按钮才继续。',
       '0→1 空仓写任务文件授权：当 workspace_probe_repo 显示 isBootstrapEmptyRepo: true（新初始化的空仓库）进入实现时，派发写任务必须在 targetFiles / fileScope 中明确列出待新建的仓库相对文件路径（如 ["package.json","index.html","src/app.js"]；0→1 空仓脚手架单批支持 1–12 个路径，已有项目保持单批 1–4 个路径），禁止传空数组。',
       '线程收敛预算（严禁碎片化刷屏）：正常中小型需求 1–2 条线程即可完成，大型多模块改造也控制在 3–4 条收束的工作线程内（如核心实现 + 独立审校/测试），禁止为了小任务一次炸出七八条零散线程污染侧边栏。线程内部需要多步检索或局部并行时，交由底层原生 CLI 自主使用工具或内部子代理完成，绝不把细碎步骤拆成顶层线程。仅当确有 2–4 个相互独立、文件域不重叠的并行工作流时，才用 {"parallel":[...]} 并发派发。',
-      '模型与 Harness 完全灵活解耦：thread_spawn 与 thread_steer 均直接接受可选参数 cliId（如 "pi"、"codex"、"claude"）与 model（可传 availableCliModels 中的完整 ID 如 "magpie/codex/gpt-6.2-sol"、"magpie/workbuddy/hy4flash"、"magpie/workbuddy/hy4flash-free"、"gpt-6.2-astra"，或直接传用户说的简写如 "6.2sol"、"hy4free"，运行时会自动匹配最合适且可用的本机模型）。绝不要因为“没有绑定该模型的 Bot”而拒绝启动线程，也绝不要编造不存在的 sessionId（只传 repoId 即可）。若某模型触发限流/配额错误，可直接在原线程调用 thread_steer 传入新的 cliId/model 热切换重跑。',
+      '模型与 Harness 完全灵活解耦 + 一轮并发秒开（参考 Orca 极速派发）：上下文中的 projects 与 availableCliModels 已包含全部真实工程与本机可用模型，目标工程和模型已在列表中时，禁止白白多跑一轮 workspace_list_projects 或 thread_search_history！用户要求“在某工程开 N 个线程并发送某消息/做某事”时，首轮直接返回 {"parallel":[{"tool":"thread_spawn","args":{"repoId":"...","title":"...","goal":"要发送的具体内容或任务","threadKind":"conversation 或 bot_task","cliId":"pi 或 codex 或 claude","model":"availableCliModels 中的精确模型 ID","autoStart":true},"authorization":"当前指令原文"}, ...]} 并发创建并立即启动（纯对话/问候用 threadKind="conversation"，读写代码或审查用 threadKind="bot_task"）。除非用户明确说“继续之前那个线程”，否则一律新建线程，绝不沿用旧的或失败的历史线程。thread_spawn(autoStart:true) 会立即在左侧栏呈现并异步并发执行，拿到 asyncDispatched 回执后即可直接简洁汇报，无需空等。',
       '跨工程并发：当用户明确要求多个独立工程同时进行源码修改，请先为各工程建立 thread_spawn（提供 repoId 与 targetFiles），随后一次返回 {"parallel":[{"tool":"thread_steer","args":{"threadId":"已返回的线程ID","action":"continue","instruction":"线程目标"},"authorization":"当前指令原文"}, ...]}。等待每个实际工作者结束后再报告。单纯创建工作树无法证明并行工作。',
       '已完成的施工会在对应线程的 observations.references 中留下工人、候选 commitSha 和 verifiedCommand。收到用户所需各工程的通过回执后，直接汇报这些候选和验证范围。线程 ready 允许接收下一条指令，不代表原任务还要再派工。只有用户明确授权新的修改或回滚，才对已通过的候选再次执行这些操作。',
       'REGISTERED_TOOLS\n' + JSON.stringify(this.tools.definitions),
@@ -448,16 +448,55 @@ export class ChiefSupervisor {
     ].join('\n\n');
   }
 
+  private listActiveProjectsSummary(repoIds: readonly string[]) {
+    const workspaceSessions = this.store.v4
+      .listSessions()
+      .filter(s => s.sessionKind !== 'demo' && Boolean(s.repoId));
+    const seen = new Set<string>();
+    const out: Array<{
+      readonly repoId: string;
+      readonly name: string;
+      readonly branch: string;
+      readonly sessionId: string;
+    }> = [];
+    for (const s of workspaceSessions) {
+      if (!repoIds.includes(s.repoId) || seen.has(s.repoId)) continue;
+      const repo = this.store.getRepository(s.repoId);
+      if (!repo) continue;
+      seen.add(s.repoId);
+      out.push({
+        repoId: repo.id,
+        name: repo.name,
+        branch: repo.defaultBranch || 'main',
+        sessionId: s.id,
+      });
+    }
+    return out;
+  }
+
   private snapshot(repoIds: readonly string[]) {
+    const db = this.store.db;
+    let archivedIds = new Set<string>();
+    try {
+      const archivedRows = db
+        .prepare('SELECT thread_id FROM v4_thread_user_meta WHERE archived=1')
+        .all() as Array<{thread_id?: string}>;
+      archivedIds = new Set(
+        archivedRows
+          .map(r => (typeof r.thread_id === 'string' ? r.thread_id : ''))
+          .filter(Boolean),
+      );
+    } catch {
+      // Ignore if table not created yet.
+    }
     const sessions = this.store.v4
       .listSessions()
       .filter(s => s.sessionKind !== 'demo' && repoIds.includes(s.repoId))
       .map(s => s.id);
     const threads = listChiefThreads(this.store)
-      .filter(t => repoIds.includes(t.repoId))
+      .filter(t => repoIds.includes(t.repoId) && !archivedIds.has(t.id))
       .slice(0, 4)
       .map(t => ({id: t.id, repo: t.repoId, status: t.status, mode: t.mode}));
-    const db = this.store.db;
     const leases = db
       .prepare(
         'SELECT thread_id, patterns_json FROM v4_file_leases WHERE released_at IS NULL AND session_id IN (SELECT value FROM json_each(?)) ORDER BY acquired_at DESC LIMIT 4',
@@ -1058,6 +1097,7 @@ export class ChiefSupervisor {
             successfulTools: completed.size,
           },
           sourceSessionId: session.id,
+          projects: this.listActiveProjectsSummary(repoIds),
           availableBotIds: enabledBots.map(b => b.id),
           availableCliModels: summarizeAvailableCliModels(),
           availableBots: enabledBots.map(b => ({

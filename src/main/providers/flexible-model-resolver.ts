@@ -1,3 +1,4 @@
+import {ForgeError} from '../../shared/errors.ts';
 import {
   discoverLocalClis,
   type DiscoveredLocalCli,
@@ -122,6 +123,41 @@ function scoreModelMatch(
   return base + bonus - lengthPenalty;
 }
 
+/** Mirrors Orca's `isPiModelOptionId`: Pi requires an explicit `provider/id` selector. */
+function isPiModelOptionId(value: string): boolean {
+  const slash = value.indexOf('/');
+  return slash > 0 && slash < value.length - 1;
+}
+
+function findBestMatchInClis(
+  requestedModel: string,
+  candidateClis: readonly DiscoveredLocalCli[],
+): {cliId: LocalCliId; model: string; score: number} | null {
+  let best: {cliId: LocalCliId; model: string; score: number} | null = null;
+  for (const cli of candidateClis) {
+    const cliId = normalizeCliId(cli.id);
+    if (!cliId) continue;
+    for (const m of cli.models ?? []) {
+      const s = scoreModelMatch(requestedModel, cli, m.id, m.label || m.id);
+      if (s > 0 && (!best || s > best.score)) {
+        best = {cliId, model: m.id, score: s};
+      }
+    }
+    if (cli.defaultModel) {
+      const s = scoreModelMatch(
+        requestedModel,
+        cli,
+        cli.defaultModel,
+        cli.defaultModel,
+      );
+      if (s > 0 && (!best || s > best.score)) {
+        best = {cliId, model: cli.defaultModel, score: s};
+      }
+    }
+  }
+  return best;
+}
+
 export function resolveFlexibleCliModel(input: {
   readonly cliId?: string | null;
   readonly model?: string | null;
@@ -142,31 +178,14 @@ export function resolveFlexibleCliModel(input: {
   }
 
   if (requestedModel) {
-    const candidateClis = requestedCli
+    // Search requested CLI first; if no match exists there (e.g. model only lives on pi/magpie),
+    // automatically cross-search all available local CLIs instead of launching a broken CLI call.
+    const primaryCandidates = requestedCli
       ? clis.filter(c => c.id === requestedCli)
       : clis;
-    let best: {cliId: LocalCliId; model: string; score: number} | null = null;
-    for (const cli of candidateClis) {
-      const cliId = normalizeCliId(cli.id);
-      if (!cliId) continue;
-      for (const m of cli.models ?? []) {
-        const s = scoreModelMatch(requestedModel, cli, m.id, m.label || m.id);
-        if (s > 0 && (!best || s > best.score)) {
-          best = {cliId, model: m.id, score: s};
-        }
-      }
-      if (cli.defaultModel) {
-        const s = scoreModelMatch(
-          requestedModel,
-          cli,
-          cli.defaultModel,
-          cli.defaultModel,
-        );
-        if (s > 0 && (!best || s > best.score)) {
-          best = {cliId, model: cli.defaultModel, score: s};
-        }
-      }
-    }
+    const best =
+      findBestMatchInClis(requestedModel, primaryCandidates) ??
+      (requestedCli ? findBestMatchInClis(requestedModel, clis) : null);
     if (best) {
       return {
         cliId: best.cliId,
@@ -174,7 +193,28 @@ export function resolveFlexibleCliModel(input: {
         modelLabel: `${best.cliId} · ${best.model}`,
       };
     }
+
     const effectiveCli = requestedCli ?? input.fallbackCliId ?? 'pi';
+    // Orca pre-launch guard: never send a bare shorthand (e.g. "hy4free" or "6.2sol") straight to CLI.
+    const looksLikeExplicitModelId =
+      effectiveCli === 'pi'
+        ? isPiModelOptionId(requestedModel)
+        : /^(?:gpt-|o[134]-|claude-|gemini-|deepseek-)/i.test(requestedModel);
+    if (!looksLikeExplicitModelId) {
+      const sample = clis
+        .flatMap(c =>
+          (c.models ?? [])
+            .filter(m => !m.id.startsWith('cliproxy/'))
+            .slice(0, 6)
+            .map(m => `${c.id} · ${m.id}`),
+        )
+        .slice(0, 8);
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        `找不到匹配 "${requestedModel}" 的可用本机模型。请从 availableCliModels 中选择精确模型 ID（如 ${sample.join(', ') || 'pi · magpie/workbuddy/hy4flash'}）。`,
+        400,
+      );
+    }
     return {
       cliId: effectiveCli,
       model: requestedModel,
@@ -206,6 +246,19 @@ export function resolveFlexibleCliModel(input: {
   };
 }
 
+function modelDisplayPriority(cliId: string, modelId: string): number {
+  const lower = modelId.toLowerCase();
+  if (cliId === 'pi' && lower.startsWith('magpie/workbuddy/')) return 0;
+  if (cliId === 'pi' && lower.startsWith('magpie/codex/')) return 1;
+  if (cliId === 'pi' && lower.startsWith('magpie/opencode-zen-free/')) return 2;
+  if (cliId === 'pi' && lower.startsWith('magpie/')) return 3;
+  if (cliId === 'codex') return 1;
+  if (cliId === 'claude') return 2;
+  if (lower.startsWith('opencode-go/')) return 8;
+  if (lower.startsWith('cliproxy/')) return 9;
+  return 5;
+}
+
 export function summarizeAvailableCliModels(): readonly {
   readonly cliId: string;
   readonly defaultModel?: string;
@@ -223,6 +276,12 @@ export function summarizeAvailableCliModels(): readonly {
     .map(cli => {
       const models = (cli.models ?? [])
         .filter(m => !m.id.startsWith('cliproxy/'))
+        .slice()
+        .sort(
+          (a, b) =>
+            modelDisplayPriority(cli.id, a.id) -
+              modelDisplayPriority(cli.id, b.id) || a.id.localeCompare(b.id),
+        )
         .map(m => m.id)
         .slice(0, 32);
       return {

@@ -384,6 +384,7 @@ export function StudioSidebar({
   const [expandedWorkflows, setExpandedWorkflows] = useState<
     Record<string, boolean>
   >({});
+  const prevDirectCountByProjectRef = useRef<Record<string, number>>({});
   const [expandedWorkerLists, setExpandedWorkerLists] = useState<
     Record<string, boolean>
   >({});
@@ -486,6 +487,36 @@ export function StudioSidebar({
     searchQuery,
     language,
   });
+  const projectDirectSig = projectTree.projects
+    .map(p => `${p.key}:${p.directWorkers.length}:${p.activeWorkerCount}`)
+    .join('|');
+  useEffect(() => {
+    const prevCounts = prevDirectCountByProjectRef.current;
+    const nextCounts: Record<string, number> = {};
+    const toReveal: string[] = [];
+    for (const proj of projectTree.projects) {
+      const count = proj.directWorkers.length + proj.activeWorkerCount;
+      nextCounts[proj.key] = count;
+      const prev = prevCounts[proj.key];
+      if (prev !== undefined && count > prev) {
+        toReveal.push(`ws:${proj.key}`);
+      }
+    }
+    prevDirectCountByProjectRef.current = nextCounts;
+    if (toReveal.length > 0) {
+      setExpandedWorkflows(prev => {
+        let changed = false;
+        const next = {...prev};
+        for (const key of toReveal) {
+          if (next[key] === false) {
+            next[key] = true;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }, [projectDirectSig]);
   const needsYouCount = superagentOverview?.stats24h.totalNeedsYou ?? 0;
 
   const profileBadge = activeProfileName

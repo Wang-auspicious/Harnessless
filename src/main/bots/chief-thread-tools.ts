@@ -2100,6 +2100,53 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     readonly senderName?: string;
   }
 
+  function archivedThreadIds(): Set<string> {
+    try {
+      const rows = sql
+        .prepare('SELECT thread_id FROM v4_thread_user_meta WHERE archived=1')
+        .all() as Array<{thread_id?: string}>;
+      return new Set(
+        rows
+          .map(r => (typeof r.thread_id === 'string' ? r.thread_id : ''))
+          .filter(Boolean),
+      );
+    } catch {
+      return new Set();
+    }
+  }
+
+  function unarchiveThread(threadId: string): void {
+    try {
+      sql
+        .prepare(
+          'UPDATE v4_thread_user_meta SET archived=0, updated_at=? WHERE thread_id=? AND archived=1',
+        )
+        .run(now(), threadId);
+    } catch {
+      // Table may not exist yet on fresh DBs.
+    }
+  }
+
+  function isDirectConversationalPrompt(
+    thread: Thread,
+    instruction: string,
+  ): boolean {
+    if (thread.threadKind !== 'conversation' || thread.targetFiles.length > 0) {
+      return false;
+    }
+    const text = instruction.trim();
+    if (!text) return true;
+    // If the instruction explicitly asks for repo/file/code/test/review work, use the full structured brief.
+    if (
+      /(?:修改|重构|修复|实现|编写|新建|审查|审计|排查|扫描|读取|检查|测试|验证|构建|提交|分支|diff|git\b|npm\b|pnpm\b|pytest|src\/|docs\/|\.(?:ts|tsx|js|jsx|mjs|py|md|json|css)\b)/i.test(
+        text,
+      )
+    ) {
+      return false;
+    }
+    return text.length <= 240;
+  }
+
   function buildStructuredWorkerPrompt(input: {
     readonly thread: Thread;
     readonly botName: string;
@@ -2115,6 +2162,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         const label = input.sender.senderName?.trim() || 'Harnessless Bot';
         return `[主管 Bot 决策 · ${label}]\n${cleanInstruction}`;
       }
+      return cleanInstruction;
+    }
+    if (isDirectConversationalPrompt(input.thread, cleanInstruction)) {
       return cleanInstruction;
     }
 
@@ -2371,15 +2421,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         resumeProviderId,
       );
 
-      const systemPrompt = [
-        bot.identity ? `# IDENTITY\n${bot.identity}` : '',
-        bot.soul ? `# SOUL\n${bot.soul}` : '',
-        bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
-        `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请使用原生工具基于真实代码与命令输出完成任务；若用户使用中文，请用自然简洁的简体中文回复。`,
-        turnCommunicationContract(false),
-      ]
-        .filter(Boolean)
-        .join('\n\n');
+      const directConversation = isDirectConversationalPrompt(
+        thread,
+        instruction,
+      );
+      const systemPrompt = directConversation
+        ? [
+            `你在工作区「${cwd || thread.sessionId}」中作为独立对话线程「${thread.title}」直接响应用户。`,
+            '请直接、自然、简洁地用用户使用的语言回复消息；除非用户明确要求查看仓库代码、文档或运行命令，否则无需预先读取仓库文档或执行额外命令。',
+          ].join('\n')
+        : [
+            bot.identity ? `# IDENTITY\n${bot.identity}` : '',
+            bot.soul ? `# SOUL\n${bot.soul}` : '',
+            bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
+            `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请使用原生工具基于真实代码与命令输出完成任务；若用户使用中文，请用自然简洁的简体中文回复。`,
+            turnCommunicationContract(false),
+          ]
+            .filter(Boolean)
+            .join('\n\n');
 
       const userPrompt = buildStructuredWorkerPrompt({
         thread,
@@ -3078,26 +3137,34 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread: Thread,
     sess: {readonly id: string; readonly title: string},
     instruction: string,
+    sender?: TurnSenderMeta,
   ) {
     const {id} = thread;
+    unarchiveThread(id);
     const bot = resolveBotIdentity(thread.botId);
+    const parsedRoute = parseThreadModelLabel(thread.modelLabel);
     const taskId = sql
       .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
       .get(id)?.orca_task_id;
     const existingTask =
       typeof taskId === 'string' ? master.orchestration.getTask(taskId) : null;
-    const runId = existingTask?.runId ?? ensureSessionOrchRun(sess).id;
+    const reusableTask =
+      existingTask && existingTask.status !== 'completed' ? existingTask : null;
+    const runId = reusableTask?.runId ?? ensureSessionOrchRun(sess).id;
+    const effectiveCli = benchmarkModelLocked()
+      ? 'pi'
+      : (parsedRoute?.cliId ?? bot.primaryCli);
     const providerKey =
-      bot.providerRoute && !benchmarkModelLocked()
+      bot.providerRoute && !parsedRoute?.cliId && !benchmarkModelLocked()
         ? 'deepseek'
-        : cliToProviderKey(benchmarkModelLocked() ? 'pi' : bot.primaryCli);
+        : cliToProviderKey(effectiveCli);
     const workerHandle = `bot:${bot.botId}:${id.slice(-6)}`;
     const orchTask =
-      existingTask ??
+      reusableTask ??
       master.orchestration.createTask({
         runId,
         title: thread.title,
-        spec: thread.goal,
+        spec: instruction || thread.goal,
         assignedProvider: providerKey,
       });
     const dispatched = master.orchestration.dispatchTask({
@@ -3108,7 +3175,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       appThreadId: id,
       immediateStart: true,
       enqueueOutbox: false,
-      retryFailed: existingTask?.status === 'failed',
+      retryFailed: reusableTask?.status === 'failed',
     });
     sql
       .prepare(
@@ -3134,13 +3201,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         get(id),
         instruction,
         orchMeta,
+        sender,
       );
       return {...turnOut, reply: turnOut.reply};
     }
 
     // Non-blocking dispatch: fire worker asynchronously and return dispatch handle
     // immediately (<50ms) so Coordinator never blocks or hits turn timeouts.
-    void runLightweightBotTurn(get(id), instruction, orchMeta)
+    void runLightweightBotTurn(get(id), instruction, orchMeta, sender)
       .catch(() => undefined)
       .finally(() => master.collab.onChiefBatchReady?.(runId));
     return {
@@ -3149,7 +3217,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       orchTaskId: orchTask.id,
       dispatchId: dispatched.dispatch.id,
       asyncDispatched: true,
-      note: `已异步派发 Bot 线程（Dispatch ${dispatched.dispatch.id}），无需阻塞等待；结果完成后将自动回写到邮箱与左侧线程列表。`,
+      note: `已异步派发线程（${get(id).modelLabel || effectiveCli}，Dispatch ${dispatched.dispatch.id}），无需阻塞等待；回复正在实时流式输出并已显示在左侧线程栏。`,
     };
   }
 
@@ -3226,6 +3294,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .slice(0, 20);
         const existing = getChiefThread(store, id);
         if (existing) {
+          unarchiveThread(id);
           if (
             resolvedRuntime &&
             existing.modelLabel !== resolvedRuntime.modelLabel
@@ -3238,9 +3307,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             publishThreadSnapshot(store, master, id);
           }
           if (existing.status === 'done' || existing.status === 'ready') {
+            publishThreadSnapshot(store, master, id);
             return get(id);
           }
           if (existing.status === 'running' || existing.status === 'starting') {
+            publishThreadSnapshot(store, master, id);
             return get(id);
           }
         } else {
@@ -3475,8 +3546,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       return get(id);
     },
     thread_list_status(input: ChiefToolInput<'thread_list_status'>) {
+      const archivedIds = archivedThreadIds();
       return listChiefThreads(store)
         .filter(t => {
+          if (archivedIds.has(t.id)) return false;
           if (input.sessionId && t.sessionId !== input.sessionId) return false;
           if (t.repoId) return source.authorizedRepoIds.includes(t.repoId);
           return (
@@ -3539,6 +3612,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : undefined;
       if (nextModelLabel && input.action !== 'pause') {
         const ts = now();
+        unarchiveThread(thread.id);
         sql
           .prepare(
             'UPDATE chief_threads SET model_label=?, error=NULL, updated_at=? WHERE id=?',
@@ -3546,6 +3620,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .run(nextModelLabel, ts, thread.id);
         publishThreadSnapshot(store, master, thread.id);
         thread = get(thread.id);
+      } else if (input.action !== 'pause') {
+        unarchiveThread(thread.id);
+        publishThreadSnapshot(store, master, thread.id);
       }
       if (input.action === 'pause') {
         stopPersistentPi(store, thread.id);
@@ -3600,17 +3677,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (input.action === 'rollback') {
           conflict('轻量 Bot 对话线程不支持 Git 检查点回退。');
         }
+        if (nativeBotTurns.get(store)?.has(thread.id)) {
+          conflict('旧线程仍在退出。');
+        }
+        const invokedFromChief =
+          isBotInboxConversation(source.sourceSessionId) &&
+          !source.callId?.startsWith('manual-steer-');
         if (
-          (thread.status === 'failed' || thread.status === 'ready') &&
-          thread.threadKind === 'bot_task'
+          invokedFromChief ||
+          ((thread.status === 'failed' || thread.status === 'ready') &&
+            thread.threadKind === 'bot_task')
         ) {
-          if (nativeBotTurns.get(store)?.has(thread.id))
-            conflict('旧线程仍在退出。');
-          return launchLightweight(
-            thread,
-            store.v4.getSessionOrThrow(thread.sessionId),
-            input.instruction,
-          );
+          const sess =
+            store.v4.getSession(thread.sessionId) ??
+            master.openBotInbox(source.language).session;
+          return launchLightweight(thread, sess, input.instruction, {
+            senderKind: input.senderKind,
+            senderName: input.senderName,
+          });
         }
         return await runLightweightBotTurn(
           thread,
@@ -3850,8 +3934,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread_search_history(input: ChiefToolInput<'thread_search_history'>) {
       const q = input.query.trim().toLowerCase();
       const limit = input.limit ?? 20;
+      const archivedIds = archivedThreadIds();
       const threads = listChiefThreads(store)
         .filter(t => {
+          if (archivedIds.has(t.id)) return false;
           if (t.repoId && !source.authorizedRepoIds.includes(t.repoId)) {
             return false;
           }
@@ -3918,6 +4004,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             );
         }
       }
+      unarchiveThread(thread.id);
       if (thread.status !== 'running' && thread.status !== 'starting') {
         status(thread.id, 'ready', null);
       }
