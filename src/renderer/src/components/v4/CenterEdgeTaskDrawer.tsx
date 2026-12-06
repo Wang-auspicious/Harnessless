@@ -6,7 +6,6 @@ import type {
 } from '../../../../shared/twin-checkpoint-types.ts';
 import type {TaskDecompositionPlan} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
-import {MpMarkdown} from './MpMarkdown.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './center-edge-task-drawer.css';
 
@@ -31,43 +30,56 @@ export interface CenterEdgeTaskDrawerProps {
   readonly onOpenTaskInFlow: (task: DrawerTaskItem) => void;
 }
 
+function cleanPhaseLabel(code: string, title: string): string {
+  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const num = code.replace(/^P/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const stripped = title
+    .replace(
+      new RegExp(
+        `^(?:阶段\\s*(?:${escaped}|${num})|Phase\\s*(?:${escaped}|${num})|${escaped})\\s*[·:\\-]?\\s*`,
+        'i',
+      ),
+      '',
+    )
+    .trim();
+  return stripped || title;
+}
+
 function buildTaskMarkdown(
   node: TwinCheckpointNode,
   phaseTitle: string,
   language: StudioLang,
 ): string {
-  const scope = node.fileScope?.length
-    ? node.fileScope.map(f => `\`${f}\``).join(', ')
-    : t(language, '工作区作用域', 'Workspace scope');
-  const checks = node.acceptanceChecks?.length
-    ? node.acceptanceChecks.map(c => `- [ ] ${c}`).join('\n')
-    : t(
-        language,
-        '- 门禁与单测校验通过后自动记录检查点提交',
-        '- Verified by gate suite & committed as checkpoint',
-      );
   const sha = node.checkpointHash
     ? `\`${node.checkpointHash.slice(0, 10)}\``
     : '—';
-  return [
+  const lines = [
     `### ${node.code.replace(/^T/i, '')} · ${node.title}`,
     '',
-    `- **${t(language, '所属阶段', 'Phase')}**: ${phaseTitle}`,
+    `- **${t(language, '阶段', 'Phase')}**: ${phaseTitle}`,
     `- **${t(language, '状态', 'Status')}**: \`${node.status}\` · **Commit**: ${sha}`,
-    `- **${t(language, '文件域', 'File Scope')}**: ${scope}`,
-    '',
-    `#### ${t(language, '任务规格摘要', 'Spec Summary')}`,
-    node.description ||
-      node.outputContract ||
-      t(
-        language,
-        '按契约边界执行并产出可回滚检查点。',
-        'Execute within contract boundaries with rollbackable checkpoint.',
-      ),
-    '',
-    `#### ${t(language, '验收断言', 'Verification')}`,
-    checks,
-  ].join('\n');
+  ];
+  if (node.fileScope?.length) {
+    lines.push(
+      `- **${t(language, '文件域', 'File Scope')}**: ${node.fileScope.map(f => `\`${f}\``).join(', ')}`,
+    );
+  }
+  const summaryBody = (node.description || node.outputContract || '').trim();
+  if (summaryBody) {
+    lines.push(
+      '',
+      `#### ${t(language, '规格摘要', 'Spec Summary')}`,
+      summaryBody,
+    );
+  }
+  if (node.acceptanceChecks?.length) {
+    lines.push(
+      '',
+      `#### ${t(language, '验收断言', 'Verification')}`,
+      ...node.acceptanceChecks.map(c => `- [ ] ${c}`),
+    );
+  }
+  return lines.join('\n');
 }
 
 export function CenterEdgeTaskDrawer({
@@ -83,7 +95,6 @@ export function CenterEdgeTaskDrawer({
   const [collapsedPhases, setCollapsedPhases] = useState<Set<string>>(
     () => new Set(),
   );
-  const [previewTaskId, setPreviewTaskId] = useState<string | null>(null);
   const leaveTimer = useRef<number | null>(null);
 
   const groups = useMemo(() => {
@@ -191,9 +202,6 @@ export function CenterEdgeTaskDrawer({
   const doneCount = allTasks.filter(tk => tk.status === 'passed').length;
   const pct = Math.round((doneCount / Math.max(1, allTasks.length)) * 100);
   const isOpen = hovered || pinned;
-  const previewTask = previewTaskId
-    ? (allTasks.find(tk => tk.id === previewTaskId) ?? null)
-    : null;
 
   const handleEnter = (): void => {
     if (leaveTimer.current !== null) {
@@ -285,116 +293,73 @@ export function CenterEdgeTaskDrawer({
         </header>
 
         <div className="ced-body">
-          {previewTask ? (
-            <div className="ced-md-pane" data-testid="center-edge-task-md">
-              <div className="ced-md-pane-head">
+          {groups.map(grp => {
+            const folded = collapsedPhases.has(grp.code);
+            const gDone = grp.tasks.filter(tk => tk.status === 'passed').length;
+            return (
+              <section key={grp.code} className="ced-phase-group">
                 <button
                   type="button"
-                  className="ced-md-back"
-                  onClick={() => setPreviewTaskId(null)}
+                  className="ced-phase-head"
+                  onClick={() =>
+                    setCollapsedPhases(prev => {
+                      const next = new Set(prev);
+                      if (next.has(grp.code)) next.delete(grp.code);
+                      else next.add(grp.code);
+                      return next;
+                    })
+                  }
                 >
-                  ← {t(language, '返回任务列表', 'Back to tasks')}
-                </button>
-                <button
-                  type="button"
-                  className="ced-md-open-flow"
-                  onClick={() => {
-                    setPinned(false);
-                    setHovered(false);
-                    setPreviewTaskId(null);
-                    onOpenTaskInFlow(previewTask);
-                  }}
-                >
-                  {t(language, '在 Flow 打开 ›', 'Open in Flow ›')}
-                </button>
-              </div>
-              <div className="ced-md-render">
-                <MpMarkdown text={previewTask.markdown} />
-              </div>
-            </div>
-          ) : (
-            groups.map(grp => {
-              const folded = collapsedPhases.has(grp.code);
-              const gDone = grp.tasks.filter(
-                tk => tk.status === 'passed',
-              ).length;
-              return (
-                <section key={grp.code} className="ced-phase-group">
-                  <button
-                    type="button"
-                    className="ced-phase-head"
-                    onClick={() =>
-                      setCollapsedPhases(prev => {
-                        const next = new Set(prev);
-                        if (next.has(grp.code)) next.delete(grp.code);
-                        else next.add(grp.code);
-                        return next;
-                      })
-                    }
-                  >
-                    <div className="ced-phase-left">
-                      <CdsIcon
-                        name={folded ? 'CaretRight' : 'CaretDown'}
-                        size="xs"
-                      />
-                      <span className="ced-phase-code">{grp.code}</span>
-                      <span className="ced-phase-title">
-                        {clampVisualName(grp.title, 22)}
-                      </span>
-                    </div>
-                    <span className="ced-phase-count">
-                      {gDone}/{grp.tasks.length}
+                  <div className="ced-phase-left">
+                    <CdsIcon
+                      name={folded ? 'CaretRight' : 'CaretDown'}
+                      size="xs"
+                    />
+                    <span className="ced-phase-code">{grp.code}</span>
+                    <span
+                      className="ced-phase-title"
+                      title={cleanPhaseLabel(grp.code, grp.title)}
+                    >
+                      {clampVisualName(
+                        cleanPhaseLabel(grp.code, grp.title),
+                        26,
+                      )}
                     </span>
-                  </button>
+                  </div>
+                  <span className="ced-phase-count">
+                    {gDone}/{grp.tasks.length}
+                  </span>
+                </button>
 
-                  {!folded ? (
-                    <div className="ced-task-list">
-                      {grp.tasks.map(task => (
-                        <div
-                          key={task.id}
-                          className={`ced-task-row ${activeTaskId === task.id ? 'is-active' : ''}`}
+                {!folded ? (
+                  <div className="ced-task-list">
+                    {grp.tasks.map(task => (
+                      <div
+                        key={task.id}
+                        className={`ced-task-row ${activeTaskId === task.id ? 'is-active' : ''}`}
+                      >
+                        <button
+                          type="button"
+                          className="ced-task-main"
+                          data-testid={`ced-task-${task.code}`}
+                          title={`${task.code} · ${task.title}`}
+                          onClick={() => {
+                            setPinned(false);
+                            setHovered(false);
+                            onOpenTaskInFlow(task);
+                          }}
                         >
-                          <button
-                            type="button"
-                            className="ced-task-main"
-                            data-testid={`ced-task-${task.code}`}
-                            title={`${task.code} · ${task.title}`}
-                            onClick={() => {
-                              setPinned(false);
-                              setHovered(false);
-                              onOpenTaskInFlow(task);
-                            }}
-                          >
-                            <span
-                              className={`ced-task-dot is-${task.status}`}
-                            />
-                            <span className="ced-task-code">{task.code}</span>
-                            <span className="ced-task-name">{task.title}</span>
-                          </button>
-                          <button
-                            type="button"
-                            className="ced-md-btn"
-                            data-testid={`ced-task-md-${task.code}`}
-                            title={t(
-                              language,
-                              '预览渲染后的 Markdown 规格',
-                              'Preview rendered Markdown spec',
-                            )}
-                            onClick={e => {
-                              e.stopPropagation();
-                              setPreviewTaskId(task.id);
-                            }}
-                          >
-                            MD
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </section>
-              );
-            })
-          )}
+                          <span className={`ced-task-dot is-${task.status}`} />
+                          <span className="ced-task-code">{task.code}</span>
+                          <span className="ced-task-name">{task.title}</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            );
+          })}
         </div>
       </aside>
     </div>

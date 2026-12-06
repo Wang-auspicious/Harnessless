@@ -24,8 +24,12 @@ type Tab = Pick<
   WorkspaceFileRequest,
   'path' | 'line' | 'endLine' | 'attachment'
 > & {reveal?: number; draft?: string; saved?: string};
+const normalizeTabPath = (path: string) =>
+  path.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
 const tabKey = (tab: Tab) =>
-  tab.attachment ? 'attachment:' + tab.attachment.id : tab.path;
+  tab.attachment
+    ? 'attachment:' + tab.attachment.id
+    : normalizeTabPath(tab.path);
 const leaf = (path: string) =>
   path.replaceAll('\\', '/').split('/').at(-1) || path;
 type Tabs = {tabs: Tab[]; selected: string; tree: boolean};
@@ -40,15 +44,27 @@ function restoreTabs(scope: string): Tabs {
       sessionStorage.getItem('workspace.file-tabs.' + scope) ?? 'null',
     );
     if (!stored || !Array.isArray(stored.paths)) return initial();
-    const paths: string[] = stored.paths.filter(
+    const rawPaths: string[] = stored.paths.filter(
       (path: unknown): path is string =>
         typeof path === 'string' && path.length > 0 && path.length <= 1024,
     );
+    const deduped = new Map<string, Tab>();
+    for (const path of rawPaths) {
+      const k = normalizeTabPath(path);
+      if (!deduped.has(k)) deduped.set(k, {path});
+    }
+    const tabs = [...deduped.values()];
+    const storedSelKey =
+      typeof stored.selected === 'string'
+        ? normalizeTabPath(stored.selected)
+        : '';
     return {
-      tabs: [...new Set(paths)].map(path => ({path})),
-      selected: paths.includes(stored.selected)
-        ? stored.selected
-        : (paths.at(-1) ?? ''),
+      tabs,
+      selected: deduped.has(storedSelKey)
+        ? storedSelKey
+        : tabs.length > 0
+          ? tabKey(tabs[tabs.length - 1]!)
+          : '',
       tree: stored.tree !== false,
     };
   } catch {
@@ -607,13 +623,18 @@ export function WorkspaceFileBrowser({
     if (!files.length) return;
     setState(old => {
       const have = new Set(old.tabs.map(tabKey));
+      const added: Tab[] = [];
+      for (const path of files) {
+        const k = normalizeTabPath(path);
+        if (!have.has(k)) {
+          have.add(k);
+          added.push({path});
+        }
+      }
       return {
         ...old,
-        tabs: [
-          ...old.tabs,
-          ...files.filter(path => !have.has(path)).map(path => ({path})),
-        ],
-        selected: files[files.length - 1]!,
+        tabs: [...old.tabs, ...added],
+        selected: normalizeTabPath(files[files.length - 1]!),
       };
     });
     openPath(files[files.length - 1]!);
