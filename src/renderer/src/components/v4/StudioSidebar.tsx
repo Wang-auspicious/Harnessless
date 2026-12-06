@@ -1197,7 +1197,8 @@ export function StudioSidebar({
                               <button
                                 type="button"
                                 className="cds-ws-folder-add cds-session-manage"
-                                title={t(
+                                data-testid="sidebar-manage-conversation"
+                                aria-label={t(
                                   language,
                                   '管理对话',
                                   'Manage conversation',
@@ -1210,7 +1211,7 @@ export function StudioSidebar({
                                   })
                                 }
                               >
-                                …
+                                <CdsIcon name="DotsHorizontal" size="xs" />
                               </button>
                             )}
                           </div>
@@ -1525,65 +1526,64 @@ export function StudioSidebar({
                             </button>
 
                             <div className="cds-ws-folder-actions">
-                              <div className="cds-ws-folder-hover-actions">
-                                {project.repoIds[0] &&
-                                  !project.isCrossRepoBucket && (
-                                    <button
-                                      type="button"
-                                      className="cds-ws-folder-add"
-                                      title={t(
-                                        language,
-                                        '管理项目',
-                                        'Manage project',
-                                      )}
-                                      onClick={() =>
-                                        onManageItem({
-                                          kind: 'project',
-                                          id: project.repoIds[0]!,
-                                          name: project.folderName,
-                                        })
-                                      }
-                                    >
-                                      …
-                                    </button>
-                                  )}
-                                {project.isActiveProject ? (
+                              {project.repoIds[0] &&
+                                !project.isCrossRepoBucket && (
                                   <button
                                     type="button"
                                     className="cds-ws-folder-add"
-                                    data-testid="sidebar-active-project-docs"
-                                    title={t(
+                                    data-testid="sidebar-manage-project"
+                                    aria-label={t(
                                       language,
-                                      `${project.folderName} 项目文档`,
-                                      `${project.folderName} project docs`,
+                                      '管理项目',
+                                      'Manage project',
                                     )}
-                                    onClick={() => {
-                                      if (onOpenProjectDocs) {
-                                        onOpenProjectDocs();
-                                      } else {
-                                        onSelectNav('notes');
-                                      }
-                                    }}
+                                    onClick={() =>
+                                      onManageItem({
+                                        kind: 'project',
+                                        id: project.repoIds[0]!,
+                                        name: project.folderName,
+                                      })
+                                    }
                                   >
-                                    <CdsIcon name="BookText" size="xs" />
+                                    <CdsIcon name="DotsHorizontal" size="xs" />
                                   </button>
-                                ) : null}
+                                )}
+                              {project.isActiveProject ? (
                                 <button
                                   type="button"
                                   className="cds-ws-folder-add"
+                                  data-testid="sidebar-active-project-docs"
                                   title={t(
                                     language,
-                                    `在 ${project.folderName} 新建对话`,
-                                    `New thread in ${project.folderName}`,
+                                    `${project.folderName} 项目文档`,
+                                    `${project.folderName} project docs`,
                                   )}
                                   onClick={() => {
-                                    onSelectNav('chat');
-                                    onNewSession();
+                                    if (onOpenProjectDocs) {
+                                      onOpenProjectDocs();
+                                    } else {
+                                      onSelectNav('notes');
+                                    }
                                   }}
                                 >
-                                  <CdsIcon name="Add" size="xs" />
+                                  <CdsIcon name="BookText" size="xs" />
                                 </button>
-                              </div>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="cds-ws-folder-add"
+                                title={t(
+                                  language,
+                                  `在 ${project.folderName} 新建对话`,
+                                  `New thread in ${project.folderName}`,
+                                )}
+                                onClick={() => {
+                                  onSelectNav('chat');
+                                  onNewSession();
+                                }}
+                              >
+                                <CdsIcon name="Add" size="xs" />
+                              </button>
                             </div>
                           </div>
 

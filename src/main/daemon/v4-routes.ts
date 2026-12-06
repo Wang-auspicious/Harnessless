@@ -831,8 +831,11 @@ export async function handleV4Route(
       method === 'PATCH'
         ? reqString(asRecord(await helpers.readJsonBody(req)), 'title', 200)
         : undefined;
-    master.manageProject(decodeURIComponent(projectMatch[1]!), title);
-    helpers.sendJson(res, 200, {ok: true});
+    const removedSessionIds = master.manageProject(
+      decodeURIComponent(projectMatch[1]!),
+      title,
+    );
+    helpers.sendJson(res, 200, {ok: true, removedSessionIds});
     return true;
   }
 
@@ -844,6 +847,12 @@ export async function handleV4Route(
       master.removeConversation(sessionId);
       helpers.sendJson(res, 200, {ok: true});
       return true;
+    }
+    if (
+      (method === 'GET' || method === 'PATCH') &&
+      master.isConversationRemoved(sessionId)
+    ) {
+      throw new ForgeError('NOT_FOUND', 'Conversation was removed.', 404);
     }
     if (method === 'GET') {
       helpers.sendJson(res, 200, master.getSessionDetail(sessionId));

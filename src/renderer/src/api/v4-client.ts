@@ -279,7 +279,7 @@ export const v4Api = {
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(id)}`, {method: 'DELETE'}),
 
   manageProject: (id: string, title?: string) =>
-    v4Fetch(
+    v4Fetch<{readonly removedSessionIds: readonly string[]}>(
       `/api/v4/projects/${encodeURIComponent(id)}`,
       title === undefined
         ? {method: 'DELETE'}
