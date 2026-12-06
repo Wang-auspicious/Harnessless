@@ -33,10 +33,7 @@ import {
   getCachedWorktreePullRequest,
 } from '../git/thread-pr-tracker.ts';
 import {readThreadUserMetaMap} from '../daemon/runtime-media-and-thread-routes.ts';
-import type {
-  SwarmThreadRecord,
-  ThreadPullRequestMeta,
-} from '../../shared/swarm-types.ts';
+import type {ThreadPullRequestMeta} from '../../shared/swarm-types.ts';
 
 const TINTS: readonly UnifiedThreadProjection['colorToken'][] = [
   'sage',
@@ -407,112 +404,6 @@ function projectChiefRow(
   };
 }
 
-function projectSwarmRow(
-  store: ForgeStore,
-  master: MasterAgentEngine,
-  th: SwarmThreadRecord,
-  parentChiefId: string | null,
-  metaMap?: ReturnType<typeof readThreadUserMetaMap>,
-): UnifiedThreadProjection {
-  const sess = store.v4.getSession(th.sessionId);
-  const repo = sess?.repoId ? store.getRepository(sess.repoId) : null;
-  const botId = th.activeAgentId || th.subagents[0] || 'agent-coordinator';
-  const identity = resolveBotIdentity(master, botId, th.modelLabel ?? '');
-  const userMeta = (metaMap ?? readThreadUserMetaMap(store.db)).get(
-    th.threadId,
-  );
-  const pullRequest =
-    th.pullRequest ??
-    resolvePullRequestNonBlocking(
-      sess?.workspacePath ?? null,
-      null,
-      userMeta?.prJson,
-    );
-  const status: UnifiedThreadStatus =
-    th.status === 'awaiting_human'
-      ? 'awaiting_human'
-      : th.status === 'failed'
-        ? 'failed'
-        : th.status === 'done'
-          ? 'done'
-          : th.status === 'queued'
-            ? 'queued'
-            : 'running';
-  let goalText = '';
-  if (th.rootPostId) {
-    const rootRow = store.db
-      .prepare('SELECT content FROM v4_collab_posts WHERE id=? LIMIT 1')
-      .get(th.rootPostId) as {content?: string} | undefined;
-    if (rootRow?.content) {
-      goalText = String(rootRow.content)
-        .replace(
-          /^已派发(?:只读分析|线程|任务)[「「][^」」]+[」」][。.:：\s]*/u,
-          '',
-        )
-        .replace(
-          /^Dispatched\s+(?:read-only\s+)?(?:thread|analysis)\s+["“][^"”]+["”][.:\s]*/i,
-          '',
-        )
-        .replace(/^在你的工作树中执行[:：]\s*/u, '')
-        .trim();
-    }
-  }
-  return {
-    threadId: th.threadId,
-    source: 'swarm',
-    archived: userMeta?.archived ?? threadIsArchived(store, th.threadId),
-    pinned: userMeta?.pinned ?? false,
-    completed: userMeta?.completed ?? false,
-    section: userMeta?.section,
-    keepAwake: userMeta?.keepAwake ?? false,
-    forkedFromThreadId: userMeta?.forkedFromThreadId ?? null,
-    pullRequest,
-    threadKind: th.fileScope.length > 0 ? 'engineering' : 'bot_task',
-    sessionId: th.sessionId,
-    sourceSessionId: th.sessionId,
-    sourcePostId: th.sourcePostId ?? th.rootPostId,
-    rootPostId: th.rootPostId,
-    repoId: sess?.repoId ?? '',
-    repoLabel:
-      repo?.name ||
-      (th.sessionId === BOT_INBOX_SESSION_ID
-        ? 'Harnessless Bot'
-        : sess?.title || ''),
-    botId,
-    botName: identity.botName,
-    vendorBrand: identity.vendorBrand,
-    modelLabel: th.modelLabel || identity.modelLabel,
-    title: userMeta?.customTitle || th.title,
-    goal: goalText,
-    mode: th.phaseId,
-    priority: 'medium',
-    status,
-    activeTool: status === 'running' ? th.phaseId : null,
-    activeOperation: status === 'running' ? th.phaseId : null,
-    lastSummary: th.summary,
-    error: status === 'failed' ? th.summary : null,
-    branch: pullRequest?.branch ?? null,
-    worktreePath: sess?.workspacePath ?? null,
-    terminalId: null,
-    parentThreadId:
-      userMeta?.parentThreadId !== undefined
-        ? userMeta.parentThreadId
-        : parentChiefId,
-    colorToken: th.colorToken,
-    eventCount: 1,
-    unread:
-      userMeta?.unread !== undefined
-        ? userMeta.unread
-        : status === 'done' ||
-          status === 'failed' ||
-          status === 'awaiting_human',
-    isStalled: false,
-    heartbeatAt: th.updatedAt,
-    updatedAt: th.updatedAt,
-    createdAt: th.createdAt,
-  };
-}
-
 export function getUnifiedThread(
   store: ForgeStore,
   master: MasterAgentEngine,
@@ -524,8 +415,6 @@ export function getUnifiedThread(
       .get(threadId) as Record<string, unknown> | undefined;
     if (row) return projectChiefRow(store, master, row);
   }
-  const swarm = master.swarm.getThread(threadId);
-  if (swarm) return projectSwarmRow(store, master, swarm, null);
   return null;
 }
 
@@ -535,7 +424,6 @@ export function listUnifiedThreads(
   sessionId?: string,
 ): UnifiedThreadProjection[] {
   const results: UnifiedThreadProjection[] = [];
-  const childWorkerToChief = new Map<string, string>();
   const nowMs = Date.now();
 
   if (ensureChiefTablesReadable(store)) {
@@ -557,29 +445,6 @@ export function listUnifiedThreads(
 
     for (const row of rows) {
       results.push(projectChiefRow(store, master, row, nowMs));
-    }
-
-    const links = store.db
-      .prepare(
-        "SELECT thread_id, json_extract(data_json, '$.workerId') AS wid FROM chief_thread_events WHERE kind='worker-start'",
-      )
-      .all() as {thread_id?: string; wid?: string}[];
-    for (const link of links) {
-      if (link.thread_id && link.wid) {
-        childWorkerToChief.set(String(link.wid), String(link.thread_id));
-      }
-    }
-  }
-
-  const sessions = sessionId ? [{id: sessionId}] : store.v4.listSessions();
-  const seen = new Set(results.map(r => r.threadId));
-  for (const s of sessions) {
-    for (const sw of master.swarm.listThreads(s.id)) {
-      if (seen.has(sw.threadId)) continue;
-      const parentChiefId = childWorkerToChief.get(sw.threadId) ?? null;
-      // Avoid cluttering standalone list when a chief worker has identical title and no distinct sub-info
-      results.push(projectSwarmRow(store, master, sw, parentChiefId));
-      seen.add(sw.threadId);
     }
   }
 

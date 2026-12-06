@@ -108,6 +108,7 @@ import type {
   HostedAppCard,
   KanoAhpInputItem,
   KernelId,
+  MasterChatMessage,
   MasterExecutionMode,
   MasterSession,
   MasterSessionMode,
@@ -142,7 +143,7 @@ import {
 } from '../providers/local-cli-discovery.ts';
 import {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import {RequirementsCollabEngine} from '../spec-workflow/requirements-collab.ts';
-import {SwarmRuntime} from './swarm-runtime.ts';
+import {buildJournalItemKey} from '../../shared/session-journal-types.ts';
 import {UpstreamCommandHub} from '../orchestration/command-hub.ts';
 import {isFileInsideScope} from '../core/glob-scope.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
@@ -500,7 +501,6 @@ export class MasterAgentEngine {
   readonly collab: RequirementsCollabEngine;
   private readonly bot: CoordinatorBot;
   readonly commands: UpstreamCommandHub;
-  readonly swarm: SwarmRuntime;
   readonly superagent: SuperAgentHub;
   readonly botWorkspaces: BotWorkspaceStore;
   readonly botGroups: BotGroupRuntime;
@@ -686,19 +686,11 @@ export class MasterAgentEngine {
       gateway: this.gateway,
       publish: this.publish,
     });
-    this.swarm = new SwarmRuntime({
-      store: this.store,
-      gateway: this.gateway,
-      collab: this.collab,
-      publish: this.publish,
-      collabBridge: this.collabBridge,
-    });
     this.bot = new CoordinatorBot({
       dataDir: this.dataDir,
       store: this.store,
       gateway: this.gateway,
       collab: this.collab,
-      swarm: this.swarm,
       runner: this.runner,
       worktrees: this.worktrees,
       worktreesRoot: this.worktreesRoot,
@@ -843,13 +835,124 @@ export class MasterAgentEngine {
     return this.getSessionDetail(BOT_INBOX_SESSION_ID);
   }
 
+  private recordJournalMessage(input: {
+    readonly sessionId: string;
+    readonly role: MasterChatMessage['role'];
+    readonly agentKernel: MasterChatMessage['agentKernel'];
+    readonly kind: MasterChatMessage['kind'];
+    readonly content: string;
+    readonly decisionCard?: MasterChatMessage['decisionCard'];
+    readonly grilling?: MasterChatMessage['grilling'];
+    readonly collabMeta?: MasterChatMessage['collabMeta'];
+    readonly traceItems?: MasterChatMessage['traceItems'];
+  }): MasterChatMessage {
+    const channelId = this.collab.getPrimaryChannelId(input.sessionId);
+    const id = `jm-${randomUUID().slice(0, 12)}`;
+    const entryKind =
+      input.role === 'human'
+        ? 'user_message'
+        : input.kind === 'grilling' || input.kind === 'decision_card'
+          ? 'decision_prompt'
+          : 'assistant_text';
+    const entry = this.sessionRunner.journalStore.appendEntry({
+      entryId: id,
+      sessionId: input.sessionId,
+      channelId,
+      turnId: id,
+      attemptId: 1,
+      kind: entryKind,
+      itemKey: buildJournalItemKey(entryKind, id),
+      status: 'completed',
+      payload: {
+        role: input.role,
+        agentKernel: input.agentKernel,
+        messageKind: input.kind,
+        content: input.content,
+        ...(input.decisionCard ? {decisionCard: input.decisionCard} : {}),
+        ...(input.grilling ? {grilling: input.grilling} : {}),
+        ...(input.collabMeta ? {collabMeta: input.collabMeta} : {}),
+        ...(input.traceItems ? {traceItems: input.traceItems} : {}),
+      },
+    });
+    this.store.db
+      .prepare('UPDATE v4_master_sessions SET updated_at = ? WHERE id = ?')
+      .run(entry.createdAt, input.sessionId);
+    return {
+      id: entry.entryId,
+      sessionId: input.sessionId,
+      role: input.role,
+      agentKernel: input.agentKernel,
+      kind: input.kind,
+      content: input.content,
+      decisionCard: input.decisionCard,
+      grilling: input.grilling,
+      collabMeta: input.collabMeta,
+      traceItems: input.traceItems,
+      createdAt: entry.createdAt,
+    };
+  }
+
+  private updateJournalGrilling(
+    sessionId: string,
+    messageId: string,
+    grilling: NonNullable<MasterChatMessage['grilling']>,
+  ): void {
+    const row = this.store.db
+      .prepare(
+        'SELECT seq, payload_json FROM session_journal_entries WHERE session_id = ? AND entry_id = ?',
+      )
+      .get(sessionId, messageId) as
+      {seq?: number; payload_json?: string} | undefined;
+    if (!row?.seq) return;
+    let payload: Record<string, unknown> = {};
+    try {
+      payload = JSON.parse(String(row.payload_json ?? '{}')) as Record<
+        string,
+        unknown
+      >;
+    } catch {
+      payload = {};
+    }
+    payload.grilling = grilling;
+    this.store.db
+      .prepare(
+        'UPDATE session_journal_entries SET payload_json = ?, updated_at = ? WHERE seq = ?',
+      )
+      .run(JSON.stringify(payload), nowIso(), Number(row.seq));
+  }
+
+  private listJournalProjectedMessages(sessionId: string): MasterChatMessage[] {
+    return this.sessionRunner.journalStore
+      .listTimeline(sessionId)
+      .flatMap(entry => {
+        const p = entry.payload;
+        if (typeof p.messageKind !== 'string') return [];
+        return [
+          {
+            id: entry.entryId,
+            sessionId: entry.sessionId,
+            role: (p.role as MasterChatMessage['role']) ?? 'master',
+            agentKernel:
+              (p.agentKernel as MasterChatMessage['agentKernel']) ?? 'master',
+            kind: p.messageKind as MasterChatMessage['kind'],
+            content: String(p.content ?? ''),
+            decisionCard: p.decisionCard as MasterChatMessage['decisionCard'],
+            grilling: p.grilling as MasterChatMessage['grilling'],
+            collabMeta: p.collabMeta as MasterChatMessage['collabMeta'],
+            traceItems: p.traceItems as MasterChatMessage['traceItems'],
+            createdAt: entry.createdAt,
+          },
+        ];
+      });
+  }
+
   getCatchup(): CatchupSummaryItem[] {
     const sessions = this.listSessions();
     return sessions.map(session => {
       const pins = this.store.v4.listPins(session.id);
       const pendingPins = pins.filter(p => p.status !== 'resolved').length;
       const ship = this.store.v4.getLatestShipReview(session.id);
-      const messages = this.store.v4.listMessages(session.id);
+      const messages = this.listJournalProjectedMessages(session.id);
       const latestMsg = messages[messages.length - 1];
       return {
         sessionId: session.id,
@@ -867,7 +970,7 @@ export class MasterAgentEngine {
 
   getSessionDetail(sessionId: string): V4SessionDetail {
     const session = this.store.v4.getSessionOrThrow(sessionId);
-    const messages = this.store.v4.listMessages(sessionId);
+    const messages = this.listJournalProjectedMessages(sessionId);
     const consensusLog = this.store.v4.listConsensusLog(sessionId);
     const quantization = this.store.v4.getQuantization(sessionId);
     const pins = this.store.v4.listPins(sessionId);
@@ -1337,7 +1440,7 @@ export class MasterAgentEngine {
     });
 
     const isEn = input.language === 'en';
-    const welcomeMsg = this.store.v4.appendMessage({
+    const welcomeMsg = this.recordJournalMessage({
       sessionId: session.id,
       role: 'master',
       agentKernel: 'master',
@@ -1560,7 +1663,6 @@ export class MasterAgentEngine {
       allowCli: false,
     });
     this.collab.seedDemoMultiChannel(detail.session.id, isEn);
-    await this.swarm.seedParallelDemoSwarms(detail.session.id, isEn);
 
     return this.handleTurn(
       detail.session.id,
@@ -1654,7 +1756,7 @@ export class MasterAgentEngine {
       },
       commitState: 'committed',
     });
-    const msg = this.store.v4.appendMessage({
+    const msg = this.recordJournalMessage({
       sessionId,
       role: 'system',
       agentKernel: 'master',
@@ -1719,7 +1821,7 @@ export class MasterAgentEngine {
       options?.targetKernel ?? detectMentionedKernel(trimmed);
 
     if (trimmed) {
-      const humanMsg = this.store.v4.appendMessage({
+      const humanMsg = this.recordJournalMessage({
         sessionId,
         role: 'human',
         agentKernel: 'master',
@@ -1734,7 +1836,7 @@ export class MasterAgentEngine {
     }
 
     if (isWorkspaceQuery) {
-      const message = this.store.v4.appendMessage({
+      const message = this.recordJournalMessage({
         sessionId,
         role: 'master',
         agentKernel: 'master',
@@ -1799,7 +1901,7 @@ export class MasterAgentEngine {
         audienceScope: session.mode === 'team' ? 'team' : 'world',
         content: `Master Agent delegated user request to ${mentionedKernel}: "${trimmed.slice(0, 160)}"`,
       });
-      const collabMsg = this.store.v4.appendMessage({
+      const collabMsg = this.recordJournalMessage({
         sessionId,
         role: 'agent',
         agentKernel: mentionedKernel,
@@ -1857,7 +1959,7 @@ export class MasterAgentEngine {
                 detail: tr.summary,
               }))
             : undefined;
-        const replyMsg = this.store.v4.appendMessage({
+        const replyMsg = this.recordJournalMessage({
           sessionId,
           role: 'master',
           agentKernel: mentionedKernel ?? 'master',
@@ -2113,7 +2215,7 @@ export class MasterAgentEngine {
       resolved: false,
     };
 
-    const grillMsg = this.store.v4.appendMessage({
+    const grillMsg = this.recordJournalMessage({
       sessionId,
       role: 'master',
       agentKernel: 'master',
@@ -2200,7 +2302,7 @@ export class MasterAgentEngine {
           customAnswer: opt ? undefined : answer,
         };
       });
-      this.store.v4.updateMessageGrilling(targetMsg.id, {
+      this.updateJournalGrilling(sessionId, targetMsg.id, {
         ...targetMsg.grilling,
         questions: updatedQuestions,
         settled: [...targetMsg.grilling.settled, ...settledLines],
@@ -2279,7 +2381,7 @@ export class MasterAgentEngine {
       return decomposedDetail;
     }
 
-    const replyMsg = this.store.v4.appendMessage({
+    const replyMsg = this.recordJournalMessage({
       sessionId,
       role: 'master',
       agentKernel: 'master',
@@ -2671,7 +2773,7 @@ export class MasterAgentEngine {
     }
 
     if (patch.askAgent) {
-      const msg = this.store.v4.appendMessage({
+      const msg = this.recordJournalMessage({
         sessionId,
         role: 'master',
         agentKernel: 'master',
@@ -2749,7 +2851,7 @@ export class MasterAgentEngine {
       taskId: t.id,
     }));
 
-    const msg = this.store.v4.appendMessage({
+    const msg = this.recordJournalMessage({
       sessionId,
       role: 'master',
       agentKernel: 'master',
@@ -3472,7 +3574,7 @@ export class MasterAgentEngine {
           content: `Wave ${wave} handoff -> ${task.assignedKernel} (${task.role}): "${task.title}" [scope: ${task.fileScope.join(', ')}]`,
         });
 
-        const collabMsg = this.store.v4.appendMessage({
+        const collabMsg = this.recordJournalMessage({
           sessionId,
           role: 'agent',
           agentKernel: task.assignedKernel,
@@ -3834,7 +3936,7 @@ export class MasterAgentEngine {
     const totalRemoved = tasks.reduce((s, t) => s + t.diffStats.removed, 0);
     const totalFiles = tasks.reduce((s, t) => s + t.diffStats.filesChanged, 0);
 
-    const summaryMsg = this.store.v4.appendMessage({
+    const summaryMsg = this.recordJournalMessage({
       sessionId,
       role: 'master',
       agentKernel: 'master',
@@ -4262,7 +4364,7 @@ export class MasterAgentEngine {
       content: `Claude Ship (${reviewDepth}/${policyMode}) completed by independent reviewer ${reviewerKernel} against coders [${coderKernels.join(', ')}]. Would approve: ${wouldApprove}.`,
     });
 
-    const shipMsg = this.store.v4.appendMessage({
+    const shipMsg = this.recordJournalMessage({
       sessionId,
       role: 'agent',
       agentKernel: reviewerKernel,
@@ -4331,7 +4433,7 @@ export class MasterAgentEngine {
           input.comment?.trim() ||
           `Ship review ${reviewId} rejected by human reviewer — fix findings and re-run`,
       });
-      const msg = this.store.v4.appendMessage({
+      const msg = this.recordJournalMessage({
         sessionId,
         role: 'human',
         agentKernel: 'master',
@@ -4354,7 +4456,7 @@ export class MasterAgentEngine {
         },
         commitState: 'committed',
       });
-      const msg = this.store.v4.appendMessage({
+      const msg = this.recordJournalMessage({
         sessionId,
         role: 'human',
         agentKernel: 'master',
@@ -4459,7 +4561,7 @@ export class MasterAgentEngine {
       stage: 'delivered',
     });
 
-    const msg = this.store.v4.appendMessage({
+    const msg = this.recordJournalMessage({
       sessionId,
       role: 'master',
       agentKernel: 'master',
@@ -4551,7 +4653,7 @@ export class MasterAgentEngine {
         );
       }
       if (await this.taskGit.merge(candidate)) {
-        const message = this.store.v4.appendMessage({
+        const message = this.recordJournalMessage({
           sessionId,
           role: 'master',
           agentKernel: 'master',

@@ -49,7 +49,6 @@ import {
   getUnifiedThread,
   getUnifiedThreadEvents,
   readThreadEventLog,
-  publishThreadEvent,
   listUnifiedThreads,
 } from '../bots/thread-projection.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
@@ -195,7 +194,7 @@ export async function handleV4Route(
     helpers.sendJson(res, 200, {skills: await composerSkills()});
     return true;
   }
-  if (!path.startsWith('/api/v4')) {
+  if (!path.startsWith('/api/v4') && !path.startsWith('/api/sessions/')) {
     return false;
   }
   if (!master) {
@@ -1357,6 +1356,37 @@ export async function handleV4Route(
     return true;
   }
 
+  const sessionJournalMatch = /^\/api\/sessions\/([^/]+)\/journal$/.exec(path);
+  if (method === 'GET' && sessionJournalMatch) {
+    const sessionId = decodeURIComponent(sessionJournalMatch[1]!);
+    const channelId = url.searchParams.get('channelId') ?? undefined;
+    const includeSuperseded =
+      url.searchParams.get('includeSuperseded') === 'true';
+    const rawAfterSeq = url.searchParams.get('afterSeq');
+    const afterSeq =
+      rawAfterSeq !== null && /^\d+$/.test(rawAfterSeq)
+        ? Number(rawAfterSeq)
+        : undefined;
+    const entries = master.collab.listJournal(sessionId, channelId, {
+      includeSuperseded,
+      afterSeq,
+    });
+    const activeTurn = master.collab.getActiveTurn(sessionId, channelId);
+    const latestTurn = master.sessionRunner.journalStore.getLatestTurn(
+      sessionId,
+      channelId,
+    );
+    helpers.sendJson(res, 200, {
+      sessionId,
+      channelId: channelId ?? null,
+      entries,
+      activeTurn,
+      latestTurn,
+      turns: master.sessionRunner.journalStore.listTurns(sessionId, channelId),
+    });
+    return true;
+  }
+
   const interruptMatch = /^\/api\/v4\/sessions\/([^/]+)\/interrupt$/.exec(path);
   if (method === 'POST' && interruptMatch) {
     const sessionId = decodeURIComponent(interruptMatch[1]!);
@@ -1368,7 +1398,9 @@ export async function handleV4Route(
   if (method === 'POST' && retryTurnMatch) {
     const sessionId = decodeURIComponent(retryTurnMatch[1]!);
     const body = asRecord(await helpers.readJsonBody(req));
-    const noticePostId = reqString(body, 'noticePostId', 200);
+    const noticePostId =
+      optString(body, 'noticePostId', '', 200) ||
+      reqString(body, 'turnId', 200);
     const thinkingLevel = optEnum(body, 'thinkingLevel', [
       'low',
       'medium',
@@ -1376,47 +1408,13 @@ export async function handleV4Route(
       'xhigh',
       'max',
     ] as const);
-    const rawComposerRun =
-      body.composerRun &&
-      typeof body.composerRun === 'object' &&
-      !Array.isArray(body.composerRun)
-        ? (body.composerRun as Record<string, unknown>)
-        : undefined;
-    const composerRun = rawComposerRun
-      ? {
-          cliId: optEnum(rawComposerRun, 'cliId', [
-            'claude',
-            'codex',
-            'gemini',
-            'opencode',
-            'pi',
-          ] as const),
-          providerId:
-            optString(rawComposerRun, 'providerId', '', 120) || undefined,
-          model: optString(rawComposerRun, 'model', '', 200) || undefined,
-          thinkingLevel: optEnum(rawComposerRun, 'thinkingLevel', [
-            'low',
-            'medium',
-            'high',
-            'xhigh',
-            'max',
-          ] as const),
-          mode: optEnum(rawComposerRun, 'mode', [
-            'live',
-            'auto',
-            'local',
-          ] as const),
-        }
-      : undefined;
-    const retryResult = await master.collab.retrySessionTurn(sessionId, {
+    const composerRun = parseComposerRun(body.composerRun);
+    const retryResult = master.collab.retrySessionTurn(sessionId, {
       noticePostId,
       composerRun,
       thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
     });
-    helpers.sendJson(res, 200, {
-      ...retryResult,
-      session: master.getSessionDetail(sessionId),
-    });
+    helpers.sendJson(res, 200, retryResult);
     return true;
   }
 
@@ -1782,6 +1780,8 @@ export async function handleV4Route(
       helpers.sendJson(res, 200, {
         channels: master.collab.listChannels(sessionId),
         posts: master.collab.listPosts(sessionId, channelId),
+        journalEntries: master.collab.listJournal(sessionId, channelId),
+        activeTurn: master.collab.getActiveTurn(sessionId, channelId),
       });
       return true;
     }
@@ -2465,50 +2465,14 @@ export async function handleV4Route(
   const swarmMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm$/.exec(path);
   if (method === 'GET' && swarmMatch) {
     const sessionId = decodeURIComponent(swarmMatch[1]!);
-    helpers.sendJson(res, 200, master.swarm.getSnapshot(sessionId));
-    return true;
-  }
-
-  const swarmDispatchMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/dispatch$/.exec(path);
-  if (method === 'POST' && swarmDispatchMatch) {
-    const sessionId = decodeURIComponent(swarmDispatchMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const rawThreads = Array.isArray(body['threads'])
-      ? (body['threads'] as Record<string, unknown>[])
-      : [];
-    const specs = rawThreads.map(item => ({
-      title: optString(item, 'title', 'Module Thread', 120),
-      goal: optString(item, 'goal', 'Execute module task', 2000),
-      phaseId: optString(item, 'phaseId', 'implementation', 32) as
-        'intake' | 'architecture' | 'implementation' | 'review',
-      fileScope: Array.isArray(item['fileScope'])
-        ? (item['fileScope'] as unknown[])
-            .filter((x): x is string => typeof x === 'string')
-            .slice(0, 16)
-        : [],
-      colorToken: (['sage', 'mist', 'sand', 'lavender'].includes(
-        optString(item, 'colorToken', '', 16),
-      )
-        ? optString(item, 'colorToken', '', 16)
-        : undefined) as 'sage' | 'mist' | 'sand' | 'lavender' | undefined,
-      requiresHumanGate: Boolean(item['requiresHumanGate']),
-      humanGatePrompt: optString(item, 'humanGatePrompt', '', 600) || undefined,
-    }));
-    const isEn =
-      optString(body, 'language', '', 16) === 'en' ||
-      req.headers['x-forge-language'] === 'en';
-    const threads = await master.swarm.dispatchParallelThreads(
-      sessionId,
-      specs,
-      {
-        isEn,
-        channelId: optString(body, 'channelId', '', 120) || undefined,
-      },
-    );
     helpers.sendJson(res, 200, {
-      threads,
-      snapshot: master.swarm.getSnapshot(sessionId),
+      sessionId,
+      activePhase: 'implementation',
+      phases: [],
+      threads: [],
+      leases: [],
+      blackboard: [],
+      handoffs: [],
     });
     return true;
   }
@@ -2600,85 +2564,8 @@ export async function handleV4Route(
     return true;
   }
 
-  const swarmResumeMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/swarm\/threads\/([^/]+)\/resume$/.exec(
-      path,
-    );
-  if (method === 'POST' && swarmResumeMatch) {
-    const sessionId = decodeURIComponent(swarmResumeMatch[1]!);
-    const threadId = decodeURIComponent(swarmResumeMatch[2]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const decision =
-      optString(body, 'decision', 'approve', 16) === 'reject'
-        ? 'reject'
-        : 'approve';
-    const isEn =
-      optString(body, 'language', '', 16) === 'en' ||
-      req.headers['x-forge-language'] === 'en';
-    const thread = await master.swarm.resumeThread({
-      threadId,
-      decision,
-      note: optString(body, 'note', '', 1000) || undefined,
-      isEn,
-    });
-    helpers.sendJson(res, 200, {
-      thread,
-      snapshot: master.swarm.getSnapshot(sessionId),
-    });
-    return true;
-  }
-
-  const swarmPhaseMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm\/phase$/.exec(
-    path,
-  );
-  if (method === 'POST' && swarmPhaseMatch) {
-    const sessionId = decodeURIComponent(swarmPhaseMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const rawPhase = optString(body, 'phaseId', 'architecture', 32);
-    const phaseId = (
-      ['intake', 'architecture', 'implementation', 'review'].includes(rawPhase)
-        ? rawPhase
-        : 'architecture'
-    ) as 'intake' | 'architecture' | 'implementation' | 'review';
-    master.swarm.setActivePhase(sessionId, phaseId);
-    helpers.sendJson(res, 200, master.swarm.getSnapshot(sessionId));
-    return true;
-  }
-
-  const swarmBbMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm\/blackboard$/.exec(
-    path,
-  );
-  if (method === 'POST' && swarmBbMatch) {
-    const sessionId = decodeURIComponent(swarmBbMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const rawScope = optString(body, 'scope', 'decision_ledger', 32);
-    const scope = (
-      ['decision_ledger', 'module_contract', 'thread_local'].includes(rawScope)
-        ? rawScope
-        : 'decision_ledger'
-    ) as 'decision_ledger' | 'module_contract' | 'thread_local';
-    const expectedVersion =
-      typeof body['expectedVersion'] === 'number'
-        ? body['expectedVersion']
-        : undefined;
-    const entry = master.swarm.writeBlackboard({
-      sessionId,
-      scope,
-      threadId: optString(body, 'threadId', '', 120) || null,
-      key: reqString(body, 'key', 120),
-      value: reqString(body, 'value', 4000),
-      updatedBy: optString(body, 'updatedBy', 'human', 120),
-      expectedVersion,
-    });
-    helpers.sendJson(res, 200, {
-      entry,
-      snapshot: master.swarm.getSnapshot(sessionId),
-    });
-    return true;
-  }
-
   /* ------------------------------------------------------------------------ */
-  /* Unified Live Threads (Chief + Swarm) & Real-Time Thread Streams          */
+  /* Unified Live Threads & Real-Time Thread Streams                          */
   /* ------------------------------------------------------------------------ */
   if (method === 'GET' && path === '/api/v4/threads') {
     const sessionId = url.searchParams.get('sessionId') ?? undefined;
@@ -2846,7 +2733,7 @@ export async function handleV4Route(
         sourcePostId,
         channelId:
           chiefThread.channelId ||
-          master.swarm.getPrimaryChannelId(sourceSessionId),
+          master.collab.getPrimaryChannelId(sourceSessionId),
         language: lang,
         readOnly: false,
         authorizedRepoIds: chiefThread.repoId ? [chiefThread.repoId] : [],
@@ -2928,7 +2815,7 @@ export async function handleV4Route(
           sourcePostId,
           channelId:
             chiefThread.channelId ||
-            master.swarm.getPrimaryChannelId(sourceSessionId),
+            master.collab.getPrimaryChannelId(sourceSessionId),
           language: lang,
           readOnly: false,
           authorizedRepoIds: chiefThread.repoId ? [chiefThread.repoId] : [],
@@ -2939,64 +2826,6 @@ export async function handleV4Route(
       helpers.sendJson(res, 200, {
         thread: getUnifiedThread(store, master, threadId),
         result,
-      });
-      return true;
-    }
-    const swarmThread = master.swarm.getThread(threadId);
-    if (swarmThread) {
-      if (
-        actionRaw === 'continue' &&
-        typeof body.instruction === 'string' &&
-        body.instruction.trim()
-      ) {
-        const rootPost = store.db
-          .prepare(
-            'SELECT channel_id FROM v4_collab_posts WHERE id=? AND session_id=?',
-          )
-          .get(swarmThread.rootPostId, swarmThread.sessionId);
-        if (!rootPost)
-          throw new ForgeError(
-            'NOT_FOUND',
-            '找不到派发线程的对话根消息。',
-            404,
-          );
-        const before = new Set(
-          getUnifiedThreadEvents(store, master, threadId)?.events.map(event =>
-            String(event.id),
-          ),
-        );
-        await master.collab.postToChannel(swarmThread.sessionId, {
-          channelId: String(rootPost.channel_id),
-          parentPostId: swarmThread.rootPostId,
-          content: instruction,
-          language: lang,
-          composerRun,
-        });
-        const latest = getUnifiedThreadEvents(store, master, threadId);
-        for (const event of latest?.events ?? []) {
-          if (!before.has(String(event.id)))
-            publishThreadEvent(master, swarmThread.sessionId, event);
-        }
-        helpers.sendJson(res, 200, {thread: latest?.thread ?? swarmThread});
-        return true;
-      }
-      if (action === 'pause')
-        throw new ForgeError(
-          'CONFLICT',
-          '此类线程需要通过执行门禁暂停或继续。',
-          409,
-        );
-
-      await master.swarm.resumeThread({
-        threadId,
-        decision: 'approve',
-        composerRun,
-        note: instruction,
-        isEn: lang === 'en',
-      });
-      helpers.sendJson(res, 200, {
-        thread: getUnifiedThread(store, master, threadId),
-        snapshot: master.swarm.getSnapshot(swarmThread.sessionId),
       });
       return true;
     }

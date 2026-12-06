@@ -54,23 +54,6 @@ export function initV4Schema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_v4_sessions_updated
       ON v4_master_sessions(updated_at DESC);
 
-    CREATE TABLE IF NOT EXISTS v4_chat_messages (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
-      role TEXT NOT NULL CHECK(role IN ('human','master','agent','system')),
-      agent_kernel TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK(kind IN ('text','decision_card','grilling','collab_event','trace_summary','ship_card')),
-      content TEXT NOT NULL,
-      decision_card_json TEXT,
-      grilling_json TEXT,
-      collab_meta_json TEXT,
-      trace_items_json TEXT,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_v4_chat_session
-      ON v4_chat_messages(session_id, created_at ASC);
-
     CREATE TABLE IF NOT EXISTS v4_consensus_log_entries (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
@@ -516,28 +499,6 @@ export function initV4Schema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_v4_cmd_approval_deadline
       ON v4_command_approvals(expires_at) WHERE status='pending' AND expires_at IS NOT NULL;
 
-    CREATE TABLE IF NOT EXISTS v4_swarm_threads (
-      thread_id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
-      root_post_id TEXT NOT NULL,
-      title TEXT NOT NULL,
-      phase_id TEXT NOT NULL CHECK(phase_id IN ('intake','architecture','implementation','review')),
-      color_token TEXT NOT NULL CHECK(color_token IN ('sage','mist','sand','lavender')),
-      status TEXT NOT NULL CHECK(status IN ('queued','running','awaiting_human','done','failed')),
-      active_agent_id TEXT NOT NULL,
-      subagents_json TEXT NOT NULL DEFAULT '[]',
-      file_scope_json TEXT NOT NULL DEFAULT '[]',
-      blackboard_rev INTEGER NOT NULL DEFAULT 0,
-      pending_approval_id TEXT,
-      human_gate_prompt TEXT,
-      summary TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_v4_swarm_threads_session
-      ON v4_swarm_threads(session_id, created_at ASC);
-
     CREATE TABLE IF NOT EXISTS v4_blackboard_entries (
       id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
@@ -555,43 +516,8 @@ export function initV4Schema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_v4_blackboard_session
       ON v4_blackboard_entries(session_id, scope, updated_at DESC);
 
-    CREATE TABLE IF NOT EXISTS v4_file_leases (
-      lease_id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
-      thread_id TEXT NOT NULL REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
-      owner_agent_id TEXT NOT NULL,
-      patterns_json TEXT NOT NULL DEFAULT '[]',
-      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','released')),
-      acquired_at TEXT NOT NULL,
-      released_at TEXT
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_v4_file_leases_session
-      ON v4_file_leases(session_id, status);
-
-    CREATE TABLE IF NOT EXISTS v4_swarm_handoffs (
-      id TEXT PRIMARY KEY,
-      session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
-      thread_id TEXT NOT NULL REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
-      from_agent_id TEXT NOT NULL,
-      to_agent_id TEXT NOT NULL,
-      reason TEXT NOT NULL,
-      gate_status TEXT NOT NULL CHECK(gate_status IN ('passed','blocked','skipped')),
-      gate_detail TEXT NOT NULL DEFAULT '',
-      blackboard_rev INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_v4_swarm_handoffs_thread
-      ON v4_swarm_handoffs(thread_id, created_at ASC);
-
-    CREATE TABLE IF NOT EXISTS v4_swarm_dispatch_sources (
-      thread_id TEXT PRIMARY KEY REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
-      source_post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE
-    );
-
     CREATE TABLE IF NOT EXISTS v4_scoped_edit_receipts (
-      thread_id TEXT PRIMARY KEY REFERENCES v4_swarm_threads(thread_id) ON DELETE CASCADE,
+      thread_id TEXT PRIMARY KEY,
       session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
       recipe_version INTEGER NOT NULL,
       receipt_json TEXT NOT NULL,
@@ -667,11 +593,12 @@ export function initV4Schema(db: DatabaseSync): void {
   initWorkspaceSuiteSchema(db);
   initOrchestrationSchema(db);
   initChiefThreadSchema(db);
-  db.exec(`CREATE VIEW IF NOT EXISTS v4_rewound_threads AS
-    SELECT id AS thread_id FROM chief_threads JOIN v4_rewound_posts ON post_id=source_post_id
-    UNION SELECT s.thread_id FROM v4_swarm_dispatch_sources s JOIN v4_rewound_posts r ON r.post_id=s.source_post_id
-    UNION SELECT s.thread_id FROM v4_swarm_threads s JOIN v4_rewound_posts r ON r.post_id=s.root_post_id;
-    CREATE VIEW IF NOT EXISTS v4_visible_inbox_items AS
+  migrateScopedEditReceiptsFk(db);
+  db.exec(`DROP VIEW IF EXISTS v4_visible_inbox_items;
+    DROP VIEW IF EXISTS v4_rewound_threads;
+    CREATE VIEW v4_rewound_threads AS
+    SELECT id AS thread_id FROM chief_threads JOIN v4_rewound_posts ON post_id=source_post_id;
+    CREATE VIEW v4_visible_inbox_items AS
     SELECT i.* FROM v4_inbox_items i WHERE NOT EXISTS (
       SELECT 1 FROM v4_rewound_threads r WHERE r.thread_id=CASE i.entity_type
         WHEN 'thread' THEN i.entity_id
@@ -681,6 +608,37 @@ export function initV4Schema(db: DatabaseSync): void {
       SELECT 1 FROM v4_decision_items d JOIN v4_rewound_posts r ON r.post_id=d.source_post_id
       WHERE i.entity_type='decision' AND d.id=i.entity_id
     );`);
+}
+
+function migrateScopedEditReceiptsFk(db: DatabaseSync): void {
+  const fks = db
+    .prepare('PRAGMA foreign_key_list(v4_scoped_edit_receipts)')
+    .all() as Array<{table?: string}>;
+  if (!fks.some(fk => fk.table === 'v4_swarm_threads')) return;
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    db.exec(`
+      CREATE TABLE v4_scoped_edit_receipts_new (
+        thread_id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES v4_master_sessions(id) ON DELETE CASCADE,
+        recipe_version INTEGER NOT NULL,
+        receipt_json TEXT NOT NULL,
+        artifact_json TEXT,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO v4_scoped_edit_receipts_new (thread_id, session_id, recipe_version, receipt_json, artifact_json, created_at)
+      SELECT thread_id, session_id, recipe_version, receipt_json, artifact_json, created_at FROM v4_scoped_edit_receipts;
+      DROP TABLE v4_scoped_edit_receipts;
+      ALTER TABLE v4_scoped_edit_receipts_new RENAME TO v4_scoped_edit_receipts;
+    `);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
 }
 
 function migrateCommandApprovals(db: DatabaseSync): void {

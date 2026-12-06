@@ -32,7 +32,7 @@ test('总管只在需要人处理时发通知，工具归属与重投绑定到�
       title: '结算',
     });
 
-    const channel = master.swarm.getPrimaryChannelId(session.id);
+    const channel = master.collab.getPrimaryChannelId(session.id);
     const user = await master.collab.postToChannel(session.id, {
       content: '/projects',
       channelId: channel,

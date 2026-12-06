@@ -52,11 +52,9 @@ function isQueryOnlySession(
   if (!isQuestionTitle && session.title.length !== 44) return false;
   const humanInputs = store.db
     .prepare(
-      `SELECT content, attachments_json FROM v4_collab_posts WHERE session_id = ? AND author_kind = 'human'
-       UNION ALL
-       SELECT content, '[]' AS attachments_json FROM v4_chat_messages WHERE session_id = ? AND role = 'human'`,
+      "SELECT content, attachments_json FROM v4_collab_posts WHERE session_id = ? AND author_kind = 'human'",
     )
-    .all(session.id, session.id);
+    .all(session.id);
   return (
     humanInputs.every(
       input =>
@@ -298,10 +296,6 @@ export function workspaceProjectSummary(
       items AS (
         SELECT session_id, summary, created_at AS updated FROM v4_command_approvals
         WHERE status = 'pending' AND session_id IN active
-        UNION ALL
-        SELECT session_id, COALESCE(NULLIF(human_gate_prompt,''), title), updated_at FROM v4_swarm_threads t
-        WHERE status = 'awaiting_human' AND session_id IN active AND NOT EXISTS (
-          SELECT 1 FROM v4_command_approvals a WHERE a.approval_id = t.pending_approval_id AND a.status = 'pending')
       )
       SELECT s.title AS project, i.summary, i.updated, COUNT(*) OVER() AS total FROM items i
       JOIN v4_master_sessions s ON s.id = i.session_id ORDER BY i.updated DESC LIMIT 12

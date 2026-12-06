@@ -4,14 +4,20 @@ import {
   markEscalationsDelivered,
 } from '../bots/chief-worker-reports.ts';
 import type {ConversationActivity} from '../../shared/v4-types.ts';
-import {chiefToolOutput} from '../bots/chief-tool-display.ts';
 import type {
   ChatReasoningEffort,
   ConversationRunOptions,
   TurnNoticeRecord,
 } from '../../shared/v4-types.ts';
 import {
+  buildJournalItemKey,
+  type SessionJournalEntry,
+  type SessionTurnSnapshot,
+  type TurnFailureReasonKind,
+} from '../../shared/session-journal-types.ts';
+import {
   classifyModelFailure,
+  isTimeoutLikeError,
   ModelGatewayCallError,
 } from '../providers/gateway-resilience.ts';
 import {planAttachment} from '../orchestration/conversation-plan.ts';
@@ -108,8 +114,11 @@ import {quickChatAttachment} from '../bots/quick-chat-context.ts';
 import {
   SessionTransportUnavailable,
   SessionTurnStopped,
+  SessionTurnSuperseded,
   type NativeSessionRunner,
 } from '../session/native-session-runner.ts';
+import type {ListJournalTimelineOptions} from '../session/session-journal-store.ts';
+import {extractTurnAbortReason} from '../session/turn-state-machine.ts';
 import {
   describeWorkspaceProjects,
   workspaceProjectAttachments,
@@ -930,10 +939,7 @@ export class RequirementsCollabEngine {
   private readonly chief: NativeSessionRunner;
   private readonly publish: (event: V4SseEvent) => void;
   private readonly activePosts = new Map<string, Promise<ChannelPostResult>>();
-  private readonly turnAbortControllers = new Map<
-    string,
-    Set<AbortController>
-  >();
+  private readonly pendingRetryRuns = new Set<Promise<void>>();
 
   constructor(options: {
     readonly store: ForgeStore;
@@ -999,122 +1005,143 @@ export class RequirementsCollabEngine {
     return this.store.db;
   }
 
-  private registerTurnController(sessionId: string): AbortController {
-    const controller = new AbortController();
-    let set = this.turnAbortControllers.get(sessionId);
-    if (!set) {
-      set = new Set<AbortController>();
-      this.turnAbortControllers.set(sessionId, set);
-    }
-    set.add(controller);
-    return controller;
+  getPrimaryChannelId(sessionId: string): string {
+    const channels = this.listChannels(sessionId);
+    return channels[0]?.id ?? `ch-${sessionId}-requirements`;
   }
 
-  private unregisterTurnController(
+  listJournal(
     sessionId: string,
-    controller: AbortController,
-  ): void {
-    const set = this.turnAbortControllers.get(sessionId);
-    if (!set) return;
-    set.delete(controller);
-    if (set.size === 0) {
-      this.turnAbortControllers.delete(sessionId);
-    }
+    channelId?: string,
+    options?: ListJournalTimelineOptions,
+  ): SessionJournalEntry[] {
+    return this.chief.journalStore.listTimeline(sessionId, channelId, options);
   }
 
-  interruptSessionTurn(sessionId: string): {readonly interrupted: boolean} {
+  getActiveTurn(
+    sessionId: string,
+    channelId?: string,
+  ): SessionTurnSnapshot | null {
+    return this.chief.turnMachine.getActiveTurn(sessionId, channelId);
+  }
+
+  interruptSessionTurn(sessionId: string): {
+    readonly interrupted: boolean;
+    readonly turnIds: readonly string[];
+  } {
     const isEn = this.isSessionEnglish(sessionId);
-    const set = this.turnAbortControllers.get(sessionId);
-    if (!set || set.size === 0) {
-      return {interrupted: false};
-    }
-    const reason = new SessionTurnStopped(
-      isEn ? 'Session was interrupted' : '会话已中断',
+    return this.chief.turnMachine.interruptSession(
+      sessionId,
+      isEn ? 'Session was interrupted by user' : '用户主动中断会话',
     );
-    for (const controller of Array.from(set)) {
-      if (!controller.signal.aborted) {
-        controller.abort(reason);
-      }
-    }
-    return {interrupted: true};
   }
 
-  async retrySessionTurn(
+  async waitForPendingRetries(): Promise<void> {
+    if (this.pendingRetryRuns.size === 0) return;
+    await Promise.allSettled(Array.from(this.pendingRetryRuns));
+  }
+
+  retrySessionTurn(
     sessionId: string,
     input: {
       readonly noticePostId: string;
       readonly composerRun?: ConversationRunOptions;
       readonly thinkingLevel?: ChannelPostRequest['thinkingLevel'];
     },
-  ): Promise<{readonly retried: boolean; readonly sourcePostId: string}> {
+  ): {
+    readonly retried: boolean;
+    readonly turnId: string;
+    readonly sourcePostId: string;
+    readonly attemptId: number;
+    readonly turn: SessionTurnSnapshot;
+  } {
     const isEn = this.isSessionEnglish(sessionId);
-    const prepared = this.store.atomic(() => {
+    const session = this.store.v4.getSessionOrThrow(sessionId);
+
+    const resolved = this.store.atomic(() => {
       const noticeRow = this.db
         .prepare(
           'SELECT * FROM v4_collab_posts WHERE id = ? AND session_id = ?',
         )
         .get(input.noticePostId, sessionId) as SqlRow | undefined;
-      if (!noticeRow) {
-        throw new ForgeError('NOT_FOUND', 'Retry notice post not found', 404);
-      }
-      const noticePost = this.mapPostRow(noticeRow);
-      const rawPrefixId = noticePost.id.startsWith('chief-reply-')
-        ? noticePost.id.slice('chief-reply-'.length).replace(/-r\d+$/, '')
-        : undefined;
-      const matchedHuman =
-        (rawPrefixId
-          ? (this.db
-              .prepare(
-                "SELECT * FROM v4_collab_posts WHERE id = ? AND session_id = ? AND author_kind = 'human'",
-              )
-              .get(rawPrefixId, sessionId) as SqlRow | undefined)
-          : undefined) ??
-        (this.db
-          .prepare(
-            "SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? AND author_kind = 'human' AND rowid <= (SELECT rowid FROM v4_collab_posts WHERE id = ?) ORDER BY rowid DESC LIMIT 1",
-          )
-          .get(sessionId, noticePost.channelId, noticePost.id) as
-          SqlRow | undefined);
-      if (!matchedHuman) {
-        throw new ForgeError(
-          'VALIDATION_ERROR',
-          'No originating user message found for retry',
-          400,
-        );
-      }
-      const sourcePost = this.mapPostRow(matchedHuman);
-      const sourcePostId = sourcePost.id;
-      const settledAttachments = noticePost.attachments
-        .filter(att => att.traceMode !== 'plan')
-        .map(att =>
-          att.kind === 'turn_notice' && att.notice
-            ? {
-                ...att,
-                notice: {
-                  ...att.notice,
-                  settled: true,
-                  retryable: false,
-                },
-              }
-            : att,
-        );
-      const updatedAt = nowIso();
-      this.db
-        .prepare(
-          'UPDATE v4_collab_posts SET attachments_json = ?, updated_at = ? WHERE id = ?',
-        )
-        .run(JSON.stringify(settledAttachments), updatedAt, noticePost.id);
-      const refreshedRow = this.db
-        .prepare('SELECT * FROM v4_collab_posts WHERE id = ?')
-        .get(noticePost.id) as SqlRow;
-      const refreshedPost = this.mapPostRow(refreshedRow);
-      this.store.afterCommit(() =>
-        this.publish({
-          type: 'v4.collab.post',
-          sessionId,
-          post: refreshedPost,
-        }),
+
+      const journalTurnId = this.chief.journalStore.findTurnIdByPostOrEntryId(
+        sessionId,
+        input.noticePostId,
       );
+      const existingTurn = journalTurnId
+        ? this.chief.journalStore.getTurn(journalTurnId)
+        : null;
+
+      let sourceRow: SqlRow | undefined;
+      if (existingTurn) {
+        sourceRow = this.db
+          .prepare(
+            "SELECT * FROM v4_collab_posts WHERE id = ? AND session_id = ? AND author_kind = 'human'",
+          )
+          .get(existingTurn.sourcePostId, sessionId) as SqlRow | undefined;
+      }
+      if (!sourceRow && noticeRow) {
+        const noticePost = this.mapPostRow(noticeRow);
+        sourceRow =
+          noticePost.authorKind === 'human'
+            ? noticeRow
+            : (this.db
+                .prepare(
+                  "SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? AND author_kind = 'human' AND rowid <= (SELECT rowid FROM v4_collab_posts WHERE id = ?) ORDER BY rowid DESC LIMIT 1",
+                )
+                .get(sessionId, noticePost.channelId, noticePost.id) as
+                SqlRow | undefined);
+      }
+      if (!sourceRow) {
+        throw new ForgeError(
+          noticeRow ? 'VALIDATION_ERROR' : 'NOT_FOUND',
+          noticeRow
+            ? 'No originating user message found for retry'
+            : 'Retry target turn or post not found',
+          noticeRow ? 400 : 404,
+        );
+      }
+
+      const sourcePost = this.mapPostRow(sourceRow);
+      const sourcePostId = sourcePost.id;
+      const turnId = existingTurn?.turnId ?? sourcePostId;
+      const updatedAt = nowIso();
+
+      if (noticeRow) {
+        const noticePost = this.mapPostRow(noticeRow);
+        const settledAttachments = noticePost.attachments
+          .filter(att => att.traceMode !== 'plan')
+          .map(att =>
+            att.kind === 'turn_notice' && att.notice
+              ? {
+                  ...att,
+                  notice: {
+                    ...att.notice,
+                    settled: true,
+                    retryable: false,
+                  },
+                }
+              : att,
+          );
+        this.db
+          .prepare(
+            'UPDATE v4_collab_posts SET attachments_json = ?, updated_at = ? WHERE id = ?',
+          )
+          .run(JSON.stringify(settledAttachments), updatedAt, noticePost.id);
+        const refreshedRow = this.db
+          .prepare('SELECT * FROM v4_collab_posts WHERE id = ?')
+          .get(noticePost.id) as SqlRow;
+        const refreshedPost = this.mapPostRow(refreshedRow);
+        this.store.afterCommit(() =>
+          this.publish({
+            type: 'v4.collab.post',
+            sessionId,
+            post: refreshedPost,
+          }),
+        );
+      }
+
       if (input.composerRun) {
         this.db
           .prepare(
@@ -1122,27 +1149,30 @@ export class RequirementsCollabEngine {
           )
           .run(sourcePostId, JSON.stringify(input.composerRun));
       }
-      this.chief.journal.reopenForRetry(sourcePostId);
+
       const existingQueue = this.db
         .prepare(
           "SELECT id FROM v4_collab_unread_queue WHERE session_id = ? AND post_id = ? AND target_agent_id = 'chief-supervisor' ORDER BY rowid DESC LIMIT 1",
         )
         .get(sessionId, sourcePostId) as {id?: string} | undefined;
+      const queueId =
+        existingQueue?.id ??
+        `queue-retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       if (existingQueue?.id) {
         this.db
           .prepare(
-            "UPDATE v4_collab_unread_queue SET status = 'queued', processed_at = NULL WHERE id = ?",
+            "UPDATE v4_collab_unread_queue SET status = 'processing', processed_at = NULL WHERE id = ?",
           )
-          .run(existingQueue.id);
+          .run(queueId);
       } else {
         this.db
           .prepare(
             `INSERT INTO v4_collab_unread_queue
              (id, session_id, channel_id, post_id, target_agent_id, target_agent_name, from_author, summary, status, created_at, processed_at)
-             VALUES (?, ?, ?, ?, 'chief-supervisor', 'Coordinator', ?, ?, 'queued', ?, NULL)`,
+             VALUES (?, ?, ?, ?, 'chief-supervisor', 'Coordinator', ?, ?, 'processing', ?, NULL)`,
           )
           .run(
-            `queue-retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            queueId,
             sessionId,
             sourcePost.channelId,
             sourcePostId,
@@ -1151,16 +1181,78 @@ export class RequirementsCollabEngine {
             updatedAt,
           );
       }
-      return {sourcePostId};
+
+      return {sourcePost, sourcePostId, turnId, queueId};
     });
-    const delivered = await this.drainUnreadQueue(
+
+    const retried = this.chief.turnMachine.retryTurn({
       sessionId,
-      prepared.sourcePostId,
-      isEn,
-      true,
-      input.composerRun?.thinkingLevel ?? input.thinkingLevel,
-    );
-    return {retried: delivered >= 0, sourcePostId: prepared.sourcePostId};
+      channelId: resolved.sourcePost.channelId,
+      turnId: resolved.turnId,
+      sourcePostId: resolved.sourcePostId,
+      modelLabel: input.composerRun?.model ?? null,
+      provider:
+        input.composerRun?.cliId ?? input.composerRun?.providerId ?? null,
+    });
+
+    this.publish({
+      type: 'v4.chief.status',
+      sessionId,
+      status: {
+        sessionId,
+        postId: resolved.sourcePostId,
+        channelId: resolved.sourcePost.channelId,
+        phase: 'planning',
+        step: 1,
+        maxSteps: 1,
+        activeTool: null,
+        toolSummary: null,
+        activeWorkers: 0,
+        completedTools: 0,
+        elapsedMs: 0,
+        heartbeatAt: nowIso(),
+        message: isEn ? 'Retrying turn…' : '正在重新发起回合…',
+      },
+    });
+
+    // Defer attempt startup onto a macrotask so the HTTP /retry response flushes immediately (<50ms).
+    const runPromise = new Promise<void>(resolve => {
+      const timer = setTimeout(() => {
+        void this.deliverChiefReply(
+          session,
+          resolved.sourcePost,
+          resolved.queueId,
+          isEn,
+          true,
+          input.composerRun?.thinkingLevel ?? input.thinkingLevel,
+          {
+            turnId: resolved.turnId,
+            attemptId: retried.nextAttemptId,
+            controller: retried.controller,
+          },
+        )
+          .then(() => {
+            this.onChiefBatchReady?.();
+          })
+          .catch(() => {
+            // Error state is persisted and broadcast inside deliverChiefReply.
+          })
+          .finally(resolve);
+      }, 0);
+      timer.unref();
+    });
+    this.pendingRetryRuns.add(runPromise);
+    void runPromise.finally(() => {
+      this.pendingRetryRuns.delete(runPromise);
+    });
+
+    return {
+      retried: true,
+      turnId: resolved.turnId,
+      sourcePostId: resolved.sourcePostId,
+      attemptId: retried.nextAttemptId,
+      turn: retried.turn,
+    };
   }
 
   private resolveAgent(handleOrId: string): AgentPersonaRecord | undefined {
@@ -1469,59 +1561,10 @@ export class RequirementsCollabEngine {
       str(r, 'model_label'),
       content,
     );
-    let attachments = parseJson<PostAttachment[]>(
+    const attachments = parseJson<PostAttachment[]>(
       str(r, 'attachments_json'),
       [],
     );
-    if (
-      attachments.some(
-        att =>
-          att.id.startsWith('chief-receipts-') &&
-          att.traceSteps?.some(step =>
-            /^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(
-              step.detail ?? '',
-            ),
-          ),
-      )
-    ) {
-      const row = this.db
-        .prepare(
-          'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=? AND session_id=? AND channel_id=?',
-        )
-        .get(
-          str(r, 'id').replace(/^chief-reply-/, ''),
-          str(r, 'session_id'),
-          str(r, 'channel_id'),
-        );
-      const journal = parseJson<{
-        observations?: {callId?: string; result?: string}[];
-      }>(String(row?.progress_json ?? ''), {});
-      const notes = new Map(
-        journal.observations?.map(note => [note.callId, note]),
-      );
-      attachments = attachments.map(att =>
-        att.id.startsWith('chief-receipts-')
-          ? {
-              ...att,
-              traceSteps: att.traceSteps?.map(step => {
-                if (
-                  !/^(?:已执行|Completed)\s*·\s*[a-f0-9-]{6,}$/i.test(
-                    step.detail ?? '',
-                  )
-                )
-                  return step;
-                const saved = notes.get(step.id)?.result;
-                return {
-                  ...step,
-                  detail: saved
-                    ? chiefToolOutput(parseJson<unknown>(saved, null))
-                    : undefined,
-                };
-              }),
-            }
-          : att,
-      );
-    }
     return {
       id: str(r, 'id'),
       sessionId: str(r, 'session_id'),
@@ -1704,7 +1747,6 @@ export class RequirementsCollabEngine {
     sessionId: string,
     input: {
       readonly id?: string;
-      readonly replyToSourceId?: string;
       readonly content: string;
       readonly channelId?: string;
       readonly parentPostId?: string | null;
@@ -1731,9 +1773,6 @@ export class RequirementsCollabEngine {
       sessionId,
       channelId: resolvedChannel,
       ...(input.id ? {id: input.id, updateOnRetry: true} : {}),
-      ...(input.replyToSourceId
-        ? {id: 'chief-reply-' + input.replyToSourceId, updateOnRetry: true}
-        : {}),
       parentPostId: input.parentPostId ?? null,
       authorId: input.authorId ?? 'agent-coordinator',
       authorName: input.authorName ?? 'Coordinator',
@@ -2644,7 +2683,7 @@ export class RequirementsCollabEngine {
 
   /**
    * Seed concise kickoff post inside the Task Room.
-   * Parallel module threads are dispatched by SwarmRuntime.seedParallelDemoSwarms
+   * Seed demo channels for collaborative preview workspaces.
    * so each thread gets real subagent replies, Morandi tints, and Blackboard backing.
    */
   seedDemoMultiChannel(sessionId: string, isEn: boolean): void {
@@ -3037,6 +3076,28 @@ export class RequirementsCollabEngine {
               'INSERT INTO v4_post_run_options(post_id,options_json) VALUES (?,?)',
             )
             .run(created.id, JSON.stringify(input.composerRun));
+        const userEntry = this.chief.journalStore.upsertStreamItem({
+          sessionId,
+          channelId,
+          turnId: created.id,
+          attemptId: 0,
+          kind: 'user_message',
+          itemKey: buildJournalItemKey('user_message', created.id),
+          status: 'completed',
+          payload: {
+            postId: created.id,
+            authorName: created.authorName,
+            content: created.content,
+            attachments: created.attachments,
+          },
+        });
+        this.store.afterCommit(() =>
+          this.publish({
+            type: 'session.journal.entry',
+            sessionId,
+            entry: userEntry,
+          }),
+        );
         return created;
       });
     const finish = (post: CollabPostRecord) =>
@@ -3838,6 +3899,11 @@ export class RequirementsCollabEngine {
     isEn: boolean,
     allowCli?: boolean,
     thinkingLevel?: ChannelPostRequest['thinkingLevel'],
+    prestarted?: {
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly controller: AbortController;
+    },
   ) {
     const language = isEn ? 'en' : 'zh-CN';
     const resuming = this.db
@@ -3846,10 +3912,9 @@ export class RequirementsCollabEngine {
       )
       .get(post.id);
     const origin = {
-      replyToSourceId: post.id,
       channelId: post.channelId,
       parentPostId: post.parentPostId,
-      authorName: isEn ? 'Harnessless Bot' : 'Harnessless Bot',
+      authorName: 'Harnessless Bot',
     };
     const storedRun = this.db
       .prepare('SELECT options_json FROM v4_post_run_options WHERE post_id=?')
@@ -3882,7 +3947,40 @@ export class RequirementsCollabEngine {
       });
       return 1;
     }
-    const turnController = this.registerTurnController(session.id);
+
+    const turnId = prestarted?.turnId ?? post.id;
+    let attemptId = prestarted?.attemptId ?? 0;
+    let turnController = prestarted?.controller;
+    if (!turnController || !attemptId) {
+      const existingTurn = this.chief.turnMachine.getTurn(turnId);
+      const started =
+        resuming && existingTurn
+          ? this.chief.turnMachine.resumeTurnForChildren({
+              turnId,
+              modelLabel: run?.model ?? null,
+              provider: run?.cliId ?? run?.providerId ?? null,
+            })
+          : existingTurn?.state === 'running'
+            ? this.chief.turnMachine.retryTurn({
+                sessionId: session.id,
+                channelId: post.channelId,
+                turnId,
+                sourcePostId: post.id,
+                modelLabel: run?.model ?? null,
+                provider: run?.cliId ?? run?.providerId ?? null,
+              })
+            : this.chief.turnMachine.startTurn({
+                sessionId: session.id,
+                channelId: post.channelId,
+                sourcePostId: post.id,
+                turnId,
+                modelLabel: run?.model ?? null,
+                provider: run?.cliId ?? run?.providerId ?? null,
+              });
+      attemptId = started.turn.attemptId;
+      turnController = started.controller;
+    }
+
     try {
       if (allowCli === false)
         throw new SessionTransportUnavailable('当前请求已关闭本地模型调用。');
@@ -3921,6 +4019,8 @@ export class RequirementsCollabEngine {
         : undefined;
       const chiefInputImages = this.resolveImageAttachments(post.attachments);
       const reply = await this.chief.respond({
+        turnId,
+        attemptId,
         workerReports: reports,
         workerEscalations: escalationBatch?.escalations,
         inFlightWorkers: escalationBatch?.inFlightWorkers,
@@ -3976,126 +4076,95 @@ export class RequirementsCollabEngine {
                 }
               : undefined,
       });
-      const hasSettledNoticePrior = (() => {
-        const prevRow = this.db
-          .prepare('SELECT attachments_json FROM v4_collab_posts WHERE id = ?')
-          .get('chief-reply-' + post.id) as
-          {attachments_json?: string} | undefined;
-        if (!prevRow?.attachments_json) return false;
-        const prevAtts = parseJson<PostAttachment[]>(
-          String(prevRow.attachments_json),
-          [],
-        );
-        return prevAtts.some(
-          att => att?.kind === 'turn_notice' && att.notice?.settled === true,
-        );
-      })();
-      const continuationReplyId = hasSettledNoticePrior
-        ? `chief-reply-${post.id}-r${Date.now()}`
-        : undefined;
+
+      if (!this.chief.turnMachine.isCurrentAttempt(turnId, attemptId)) {
+        return 0;
+      }
+
+      const waitingRun = reply.waitingRunId;
+      let answerPostId = '';
+      let stillRunningAfterResume = 0;
+
       this.store.atomic(() => {
-        if (!this.chief.journal.replyId(post.id)) {
-          const waitingRun =
-            'waitingRunId' in reply ? reply.waitingRunId : undefined;
-          const existingDispatchNotice = waitingRun
-            ? this.db
-                .prepare('SELECT id FROM v4_collab_posts WHERE id=?')
-                .get('chief-dispatch-' + post.id)
-            : undefined;
-          const answer = this.postAgentNotice(session.id, {
-            ...origin,
-            ...(waitingRun
-              ? {
-                  replyToSourceId: undefined,
-                  id: existingDispatchNotice
-                    ? `chief-dispatch-${post.id}-${Date.now()}`
-                    : 'chief-dispatch-' + post.id,
-                }
-              : continuationReplyId
-                ? {
-                    replyToSourceId: undefined,
-                    id: continuationReplyId,
-                  }
-                : {}),
-            modelLabel: reply.modelLabel,
-            content: reply.content,
-            attachments: [
-              ...(reply.planItems !== undefined
-                ? [planAttachment('chief-plan-' + post.id, reply.planItems)]
-                : []),
-              ...(reply.tools.filter(n => n.tool !== 'protocol').length ||
-              reply.summary ||
-              reply.activity?.length
-                ? [
-                    {
-                      id: 'chief-receipts-' + post.id,
-                      reasoningSummary: reply.summary,
-                      activity: reply.activity,
-                      kind: 'tool_trace',
-                      title: isEn ? 'Chief tool receipts' : '总管工具回执',
-                      traceMode: 'compact',
-                      traceStatus: 'done',
-                      traceSteps: reply.tools
-                        .filter(note => note.tool !== 'protocol')
-                        .map((note, index) => ({
-                          id: note.callId ?? 'chief-rejected-' + index,
-                          kind: 'tool',
-                          label: note.tool,
-                          status: note.ok ? 'done' : 'failed',
-                          target: note.target,
-                          detail: note.ok ? note.displayOutput : note.result,
-                        })),
-                    } satisfies PostAttachment,
-                  ]
-                : []),
-            ],
-          });
-          if (escalationBatch?.escalations.length) {
-            markEscalationsDelivered(
-              this.db,
-              escalationBatch.escalations.map(e => e.messageId),
-            );
-          }
-          if (waitingRun) {
+        const answer = this.postAgentNotice(session.id, {
+          ...origin,
+          modelLabel: reply.modelLabel,
+          content: reply.content,
+          attachments: [
+            ...(reply.planItems !== undefined
+              ? [
+                  planAttachment(
+                    `plan-${turnId}-a${attemptId}`,
+                    reply.planItems,
+                  ),
+                ]
+              : []),
+            ...(reply.tools.length || reply.summary || reply.activity?.length
+              ? [
+                  {
+                    id: `receipts-${turnId}-a${attemptId}`,
+                    reasoningSummary: reply.summary,
+                    activity: reply.activity,
+                    kind: 'tool_trace',
+                    title: isEn ? 'Tool receipts' : '工具执行回执',
+                    traceMode: 'compact',
+                    traceStatus: 'done',
+                    traceSteps: reply.tools.map((note, index) => ({
+                      id: note.callId ?? `step-${attemptId}-${index}`,
+                      kind: 'tool',
+                      label: note.tool,
+                      status: note.ok ? 'done' : 'failed',
+                      target: note.target,
+                      detail: note.ok ? note.displayOutput : note.result,
+                    })),
+                  } satisfies PostAttachment,
+                ]
+              : []),
+          ],
+        });
+        answerPostId = answer.id;
+
+        if (escalationBatch?.escalations.length) {
+          markEscalationsDelivered(
+            this.db,
+            escalationBatch.escalations.map(e => e.messageId),
+          );
+        }
+        if (waitingRun) {
+          this.db
+            .prepare(
+              "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
+            )
+            .run(waitingRun);
+        } else {
+          stillRunningAfterResume = resuming
+            ? Number(
+                (
+                  this.db
+                    .prepare(
+                      "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+                    )
+                    .get(String(resuming.run_id)) as {cnt?: number} | undefined
+                )?.cnt ?? 0,
+              )
+            : 0;
+          if (resuming && stillRunningAfterResume > 0) {
             this.db
               .prepare(
                 "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
               )
-              .run(waitingRun);
-          } else {
-            const stillRunning = resuming
-              ? Number(
-                  (
-                    this.db
-                      .prepare(
-                        "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
-                      )
-                      .get(String(resuming.run_id)) as
-                      {cnt?: number} | undefined
-                  )?.cnt ?? 0,
-                )
-              : 0;
-            if (resuming && stillRunning > 0) {
-              this.db
-                .prepare(
-                  "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
-                )
-                .run(String(resuming.run_id));
-            } else {
-              this.chief.journal.bindReply(post.id, answer.id);
-              if (resuming) {
-                this.db
-                  .prepare(
-                    "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
-                  )
-                  .run(String(resuming.run_id));
-                this.db
-                  .prepare(
-                    "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
-                  )
-                  .run(nowIso(), String(resuming.run_id));
-              }
-            }
+              .run(String(resuming.run_id));
+          } else if (resuming) {
+            this.db
+              .prepare(
+                "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+              )
+              .run(String(resuming.run_id));
+            this.db
+              .prepare(
+                "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
+              )
+              .run(nowIso(), String(resuming.run_id));
           }
         }
         this.db
@@ -4104,167 +4173,217 @@ export class RequirementsCollabEngine {
           )
           .run(nowIso(), queueId);
       });
+
+      if (waitingRun) {
+        const waitingWorkers = Number(
+          (
+            this.db
+              .prepare(
+                "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+              )
+              .get(waitingRun) as {cnt?: number} | undefined
+          )?.cnt ?? 1,
+        );
+        this.chief.turnMachine.markWaitingChildren(
+          turnId,
+          attemptId,
+          waitingRun,
+          Math.max(1, waitingWorkers),
+        );
+      } else if (resuming && stillRunningAfterResume > 0) {
+        this.chief.turnMachine.markWaitingChildren(
+          turnId,
+          attemptId,
+          String(resuming.run_id),
+          stillRunningAfterResume,
+        );
+      } else {
+        this.chief.turnMachine.completeTurn(turnId, attemptId, {
+          modelLabel: reply.modelLabel,
+          postId: answerPostId,
+          summary: reply.summary,
+        });
+      }
       return 1;
     } catch (error) {
-      this.store.atomic(() => {
-        if (
-          error instanceof SessionTransportUnavailable &&
-          mode !== 'live' &&
-          !run?.cliId &&
-          !run?.providerId &&
-          !benchmarkModelLocked() &&
-          !post.attachments.length &&
-          isWorkspaceProjectQuery(post.content)
-        ) {
-          const summary = workspaceProjectSummary(
-            this.store,
-            this.dataDir,
-            language,
-          );
-          this.postAgentNotice(session.id, {
+      const abortReason = extractTurnAbortReason(turnController.signal, error);
+      if (
+        error instanceof SessionTurnSuperseded ||
+        abortReason?.kind === 'superseded_by_retry' ||
+        !this.chief.turnMachine.isCurrentAttempt(turnId, attemptId)
+      ) {
+        return 0;
+      }
+
+      const reason = error instanceof Error ? error.message : String(error);
+      if (
+        error instanceof SessionTransportUnavailable &&
+        mode !== 'live' &&
+        !run?.cliId &&
+        !run?.providerId &&
+        !benchmarkModelLocked() &&
+        !post.attachments.length &&
+        isWorkspaceProjectQuery(post.content)
+      ) {
+        const summary = workspaceProjectSummary(
+          this.store,
+          this.dataDir,
+          language,
+        );
+        let fallbackPostId = '';
+        this.store.atomic(() => {
+          const fallbackPost = this.postAgentNotice(session.id, {
             ...origin,
             modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
             content: summary.text,
             attachments: workspaceProjectAttachments(summary, post.id),
           });
+          fallbackPostId = fallbackPost.id;
           this.db
             .prepare('DELETE FROM v4_collab_unread_queue WHERE id=?')
             .run(queueId);
-        } else {
-          const reason = error instanceof Error ? error.message : String(error);
-          const stoppedByUser =
-            error instanceof SessionTurnStopped ||
-            turnController.signal.aborted;
-          const notice: TurnNoticeRecord = stoppedByUser
-            ? {
-                kind: 'interrupted',
-                label: isEn ? 'Session was interrupted' : '会话已中断',
-                retryable: false,
-              }
-            : error instanceof ModelGatewayCallError
-              ? error.notice
-              : classifyModelFailure({
-                  error,
-                  isEn,
-                  modelId: run?.model ?? undefined,
-                });
-          // Preserve intermediate tool calls & activity persisted in v4_chief_turn_progress
-          // so timeout/abort never erases the operator's audit trail.
-          const partialAttachments: PostAttachment[] = [];
-          try {
-            const progressRow = this.db
-              .prepare(
-                'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id = ?',
-              )
-              .get(post.id) as {progress_json?: string} | undefined;
-            if (progressRow?.progress_json) {
-              const prog = JSON.parse(String(progressRow.progress_json)) as {
-                observations?: Array<{
-                  tool: string;
-                  callId?: string;
-                  ok: boolean;
-                  target?: string;
-                  displayOutput?: string;
-                  result: string;
-                }>;
-                activity?: PostAttachment['activity'];
-                planItems?: Parameters<typeof planAttachment>[1];
-              };
-              const obs = Array.isArray(prog.observations)
-                ? prog.observations
-                : [];
-              const act = Array.isArray(prog.activity) ? prog.activity : [];
-              if (prog.planItems && prog.planItems.length > 0) {
-                partialAttachments.push(
-                  planAttachment('chief-plan-' + post.id, prog.planItems),
-                );
-              }
-              const visibleObs = obs.filter(note => note.tool !== 'protocol');
-              if (visibleObs.length > 0 || act.length > 0) {
-                partialAttachments.push({
-                  id: 'chief-receipts-' + post.id,
-                  activity: act,
-                  kind: 'tool_trace',
-                  title: isEn
-                    ? 'Chief tool receipts (partial)'
-                    : '总管工具回执（中断前记录）',
-                  traceMode: 'compact',
-                  traceStatus: 'done',
-                  traceSteps: visibleObs.map((note, index) => ({
-                    id: note.callId ?? 'chief-step-' + index,
-                    kind: 'tool',
-                    label: note.tool,
-                    status: note.ok ? 'done' : 'failed',
-                    target: note.target,
-                    detail: note.ok ? note.displayOutput : note.result,
-                  })),
-                } satisfies PostAttachment);
-              }
-            }
-          } catch {
-            // Keep error reporting resilient even if progress JSON is absent.
+        });
+        this.chief.turnMachine.completeTurn(turnId, attemptId, {
+          modelLabel: WORKSPACE_PROJECT_SUMMARY_SOURCE,
+          postId: fallbackPostId,
+        });
+        return 0;
+      }
+
+      const stoppedByUser =
+        abortReason?.kind === 'user_stopped' ||
+        error instanceof SessionTurnStopped;
+      const idleTimedOut =
+        abortReason?.kind === 'idle_timeout' || isTimeoutLikeError(error);
+      const notice: TurnNoticeRecord = stoppedByUser
+        ? {
+            kind: 'interrupted',
+            label: isEn ? 'Session was interrupted' : '会话已中断',
+            details: reason,
+            retryable: true,
           }
-          partialAttachments.push({
-            id: 'notice-' + post.id,
-            kind: 'turn_notice',
-            title: notice.label,
-            subtitle: notice.hint,
-            notice,
-          });
-          const hasSettledPrior = (() => {
-            const prevRow = this.db
-              .prepare(
-                'SELECT attachments_json FROM v4_collab_posts WHERE id = ?',
-              )
-              .get('chief-reply-' + post.id) as
-              {attachments_json?: string} | undefined;
-            if (!prevRow?.attachments_json) return false;
-            const prevAtts = parseJson<PostAttachment[]>(
-              String(prevRow.attachments_json),
-              [],
-            );
-            return prevAtts.some(
-              att =>
-                att?.kind === 'turn_notice' && att.notice?.settled === true,
-            );
-          })();
-          this.postAgentNotice(session.id, {
-            ...origin,
-            ...(hasSettledPrior
-              ? {
-                  replyToSourceId: undefined,
-                  id: `chief-reply-${post.id}-r${Date.now()}`,
-                }
-              : {}),
-            modelLabel: stoppedByUser
-              ? isEn
-                ? 'Session interrupted'
-                : '会话已中断'
-              : isEn
-                ? 'Model request failed'
-                : '模型调用失败',
-            content: stoppedByUser ? '' : notice.details || reason,
-            attachments: partialAttachments,
-          });
-          const markDone =
-            stoppedByUser ||
-            notice.kind === 'usage_limit' ||
-            notice.kind === 'model_unavailable' ||
-            notice.kind === 'auth';
-          this.db
-            .prepare(
-              'UPDATE v4_collab_unread_queue SET status=?,processed_at=? WHERE id=?',
-            )
-            .run(
-              markDone ? 'done' : 'queued',
-              markDone ? nowIso() : null,
-              queueId,
-            );
-        }
+        : error instanceof ModelGatewayCallError
+          ? error.notice
+          : classifyModelFailure({
+              error,
+              isEn,
+              modelId: run?.model ?? undefined,
+            });
+
+      const errorKind: TurnFailureReasonKind = stoppedByUser
+        ? 'user_stopped'
+        : idleTimedOut
+          ? 'idle_timeout'
+          : notice.kind === 'usage_limit'
+            ? 'usage_limit'
+            : notice.kind === 'auth'
+              ? 'auth_error'
+              : notice.kind === 'model_unavailable'
+                ? 'model_unavailable'
+                : error instanceof SessionTransportUnavailable
+                  ? 'transport_unavailable'
+                  : notice.retryable
+                    ? 'transient_error'
+                    : 'unknown_error';
+
+      // Preserve ONLY the current attempt's tool calls from the single journal.
+      const attemptEntries = this.chief.journalStore.listTurnEntries(
+        turnId,
+        attemptId,
+      );
+      const partialAttachments: PostAttachment[] = [];
+      const latestAttemptPlan = attemptEntries
+        .filter(e => e.kind === 'plan_snapshot')
+        .at(-1);
+      if (
+        latestAttemptPlan &&
+        Array.isArray(latestAttemptPlan.payload.items) &&
+        latestAttemptPlan.payload.items.length > 0
+      ) {
+        partialAttachments.push(
+          planAttachment(
+            `plan-${turnId}-a${attemptId}`,
+            latestAttemptPlan.payload.items as Parameters<
+              typeof planAttachment
+            >[1],
+          ),
+        );
+      }
+      const attemptTools = attemptEntries.filter(e => e.kind === 'tool_call');
+      if (attemptTools.length > 0) {
+        partialAttachments.push({
+          id: `receipts-${turnId}-a${attemptId}`,
+          kind: 'tool_trace',
+          title: isEn
+            ? 'Tool receipts (before interruption)'
+            : '工具回执（中断前记录）',
+          traceMode: 'compact',
+          traceStatus: 'done',
+          traceSteps: attemptTools.map(entry => ({
+            id: String(entry.payload.callId ?? entry.entryId),
+            kind: 'tool',
+            label: String(entry.payload.tool ?? 'tool'),
+            status: entry.status === 'completed' ? 'done' : 'failed',
+            target:
+              typeof entry.payload.target === 'string'
+                ? entry.payload.target
+                : undefined,
+            detail:
+              typeof entry.payload.output === 'string'
+                ? entry.payload.output
+                : undefined,
+          })),
+        } satisfies PostAttachment);
+      }
+      partialAttachments.push({
+        id: `notice-${turnId}-a${attemptId}`,
+        kind: 'turn_notice',
+        title: notice.label,
+        subtitle: notice.hint,
+        notice,
+      });
+
+      let noticePostId = '';
+      this.store.atomic(() => {
+        const noticePost = this.postAgentNotice(session.id, {
+          ...origin,
+          modelLabel: stoppedByUser
+            ? isEn
+              ? 'Session interrupted'
+              : '会话已中断'
+            : isEn
+              ? 'Model request failed'
+              : '模型调用失败',
+          content: notice.details || reason,
+          attachments: partialAttachments,
+        });
+        noticePostId = noticePost.id;
+        const markDone =
+          stoppedByUser ||
+          notice.kind === 'usage_limit' ||
+          notice.kind === 'model_unavailable' ||
+          notice.kind === 'auth';
+        this.db
+          .prepare(
+            'UPDATE v4_collab_unread_queue SET status=?,processed_at=? WHERE id=?',
+          )
+          .run(
+            markDone ? 'done' : 'queued',
+            markDone ? nowIso() : null,
+            queueId,
+          );
+      });
+
+      this.chief.turnMachine.failTurn(turnId, attemptId, {
+        reason: notice.details || reason,
+        kind: errorKind,
+        retryable: Boolean(notice.retryable),
+        hint: notice.hint,
+        postId: noticePostId,
       });
       return 0;
     } finally {
-      this.unregisterTurnController(session.id, turnController);
+      this.chief.turnMachine.releaseAttempt(turnId, attemptId);
     }
   }
 
@@ -4527,7 +4646,8 @@ export class RequirementsCollabEngine {
           ],
         });
       };
-      const workerController = this.registerTurnController(sessionId);
+      const workerController =
+        this.chief.turnMachine.registerExternalController(sessionId);
       const startedAt = Date.now();
       let statusEmitted = false;
       let latestThinkingSummary = '';
@@ -4693,7 +4813,10 @@ export class RequirementsCollabEngine {
             };
           });
       } finally {
-        this.unregisterTurnController(sessionId, workerController);
+        this.chief.turnMachine.unregisterExternalController(
+          sessionId,
+          workerController,
+        );
       }
 
       const isLiveResponse = inv.mode === 'live-cli' || inv.mode === 'live-api';

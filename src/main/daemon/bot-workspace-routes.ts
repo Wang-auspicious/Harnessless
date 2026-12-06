@@ -335,20 +335,9 @@ function control(
   const rows: (BotThreadView & {owners: string[]})[] = [];
   for (const s of sessions) {
     const managed = owned.filter(th => th.sessionId === s.id);
-    const swarm = master.swarm
-      .listThreads(s.id)
-      .filter(th =>
-        ['queued', 'running', 'awaiting_human'].includes(th.status),
-      );
     const plan = s.activePlanId ? store.v4.getTaskPlan(s.activePlanId) : null;
     const running = plan?.tasks.filter(t => t.status === 'running') ?? [];
-    if (
-      !managed.length &&
-      !swarm.length &&
-      !running.length &&
-      s.stage !== 'executing'
-    )
-      continue;
+    if (!managed.length && !running.length && s.stage !== 'executing') continue;
     const graph = master.superagent.getTwinGraph(s.id, 'zh-CN');
     const checkpoint =
       graph.nodes.find(n => n.id === graph.activeNodeId)?.code ?? null;
@@ -375,23 +364,7 @@ function control(
         owners: [th.botId],
         activeWorkers: null,
       });
-    for (const th of swarm.filter(
-      th => !managed.some(m => m.id === th.threadId),
-    ))
-      rows.push({
-        ...metrics,
-        id: th.threadId,
-        botId: th.activeAgentId || 'chief-supervisor',
-        title: th.title,
-        branch: null,
-        worktreePath: s.workspacePath,
-        terminalId: null,
-        stage: th.status,
-        mode: null,
-        owners: [th.activeAgentId, ...th.subagents],
-        activeWorkers: th.status === 'running' && th.activeAgentId ? 1 : null,
-      });
-    if (!managed.length && !swarm.length)
+    if (!managed.length)
       rows.push({
         ...metrics,
         id: s.id,

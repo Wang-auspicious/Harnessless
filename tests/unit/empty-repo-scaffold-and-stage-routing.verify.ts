@@ -92,7 +92,7 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
       unbornDetail.session.id,
       {
         content: '检查空仓库与脚手架范围。',
-        channelId: runtime.master.swarm.getPrimaryChannelId(
+        channelId: runtime.master.collab.getPrimaryChannelId(
           unbornDetail.session.id,
         ),
         allowCli: false,
@@ -127,7 +127,7 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
       existingDetail.session.id,
       {
         content: '检查既有仓库范围限制。',
-        channelId: runtime.master.swarm.getPrimaryChannelId(
+        channelId: runtime.master.collab.getPrimaryChannelId(
           existingDetail.session.id,
         ),
         allowCli: false,
@@ -337,7 +337,7 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
     const instruction = '我想要做一个校园点餐系统';
     const {post} = await runtime.master.collab.postToChannel(session.id, {
       content: instruction,
-      channelId: runtime.master.swarm.getPrimaryChannelId(session.id),
+      channelId: runtime.master.collab.getPrimaryChannelId(session.id),
       allowCli: false,
     });
 

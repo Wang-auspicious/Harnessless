@@ -20,7 +20,6 @@ import {
   desktopDataDirectory,
   runtimeNamespace,
 } from '../../src/main/daemon/runtime-ownership.ts';
-import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {V4SessionDetail} from '../../src/shared/v4-types.ts';
 
 test('runtime startup recovers closed scoped requests and preserves live owners, approvals, and worktree files', async t => {
@@ -61,27 +60,28 @@ test('runtime startup recovers closed scoped requests and preserves live owners,
       'Preserve the unfinished change.',
     );
     const now = new Date().toISOString();
-    const put = runtime.store.db.prepare(
-      `INSERT INTO v4_swarm_threads
-        (thread_id, session_id, root_post_id, title, phase_id, color_token, status, active_agent_id, created_at, updated_at)
-        VALUES (?, ?, ?, ?, 'implementation', 'sage', ?, 'agent-engineer', ?, ?)`,
-    );
-    const source = runtime.store.db.prepare(
-      'INSERT INTO v4_swarm_dispatch_sources (thread_id, source_post_id) VALUES (?, ?)',
-    );
-    for (const [id, state, path] of [
-      ['orphan-fixture', 'running', 'src/claimed.txt'],
-      ['approval-fixture', 'awaiting_human', 'docs/held.txt'],
-    ] as const) {
-      put.run(id, sessionId, root.id, id, state, now, now);
-      source.run(id, root.id);
-      runtime.master.swarm.acquireFileLease({
-        sessionId,
-        threadId: id,
-        ownerAgentId: 'agent-engineer',
-        patterns: [path],
-      });
-    }
+    runtime.master.sessionRunner.journalStore.upsertTurn({
+      sessionId,
+      channelId,
+      turnId: 'orphan-turn',
+      sourcePostId: root.id,
+      attemptId: 1,
+      state: 'running',
+      modelLabel: 'pi',
+      provider: 'pi',
+      startedAt: now,
+      updatedAt: now,
+      completedAt: null,
+      elapsedMs: 0,
+      errorReason: null,
+      errorKind: null,
+      activeToolCount: 0,
+      activeToolName: null,
+      waitingRunId: null,
+      waitingChildrenCount: 0,
+      stepCount: 0,
+      errorCount: 0,
+    });
     let noteEntered!: () => void;
     const entered = new Promise<void>(resolve => {
       noteEntered = resolve;
@@ -105,10 +105,9 @@ test('runtime startup recovers closed scoped requests and preserves live owners,
     try {
       await assert.rejects(other.start(), {code: 'CONFLICT'});
       assert.equal(
-        runtime.master.swarm.getThread('orphan-fixture')?.status,
+        runtime.master.sessionRunner.journalStore.getTurn('orphan-turn')?.state,
         'running',
       );
-      assert.equal(runtime.master.swarm.listLeases(sessionId, true).length, 2);
     } finally {
       releaseRequest();
       await other.stop();
@@ -118,44 +117,14 @@ test('runtime startup recovers closed scoped requests and preserves live owners,
 
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
-    const response = await http(`/api/v4/sessions/${sessionId}/swarm`);
-    assert.equal(response.status, 200);
-    const snapshot = (await response.json()) as SwarmSnapshot;
-    const orphan = snapshot.threads.find(
-      thread => thread.threadId === 'orphan-fixture',
-    );
-    assert.equal(orphan?.status, 'failed');
-    assert.equal(orphan?.sourcePostId, root.id);
-    assert.match(orphan?.summary ?? '', /运行中断/);
-    assert.equal(
-      snapshot.threads.find(thread => thread.threadId === 'approval-fixture')
-        ?.status,
-      'awaiting_human',
-    );
-    assert.deepEqual(
-      runtime.master.swarm
-        .listLeases(sessionId, true)
-        .map(lease => lease.threadId),
-      ['approval-fixture'],
-    );
+    const recovered =
+      runtime.master.sessionRunner.journalStore.getTurn('orphan-turn');
+    assert.equal(recovered?.state, 'interrupted');
+    assert.match(recovered?.errorReason ?? '', /restarted/i);
     assert.equal(
       readFileSync(join(residual, 'uncommitted.txt'), 'utf8'),
       'Preserve the unfinished change.',
     );
-    runtime.store.db
-      .prepare(
-        `INSERT INTO v4_swarm_threads
-          (thread_id, session_id, root_post_id, title, phase_id, color_token, status, active_agent_id, created_at, updated_at)
-          VALUES ('retry-fixture', ?, ?, 'retry', 'implementation', 'sage', 'queued', 'agent-engineer', ?, ?)`,
-      )
-      .run(sessionId, root.id, now, now);
-    const retry = runtime.master.swarm.acquireFileLease({
-      sessionId,
-      threadId: 'retry-fixture',
-      ownerAgentId: 'agent-engineer',
-      patterns: ['src/claimed.txt'],
-    });
-    assert.equal(retry.status, 'active');
   } finally {
     await runtime.stop();
     rmSync(dir, {recursive: true, force: true, maxRetries: 5, retryDelay: 50});

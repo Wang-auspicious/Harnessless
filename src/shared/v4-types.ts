@@ -4,6 +4,12 @@
  * Claude Ship review types, and structural bridge for Native Kernels & CollabBus.
  */
 
+import type {
+  SessionJournalEntry,
+  SessionJournalSupersededEvent,
+  SessionTurnSnapshot,
+} from './session-journal-types.ts';
+
 export type KernelId =
   | 'master'
   | 'claude-code'
@@ -716,6 +722,19 @@ export type V4SseEvent =
       readonly sessionId: string;
       readonly status: ChiefTurnLiveState;
     }
+  | {
+      readonly type: 'session.journal.entry';
+      readonly sessionId: string;
+      readonly entry: SessionJournalEntry;
+    }
+  | {
+      readonly type: 'session.turn.state';
+      readonly sessionId: string;
+      readonly turn: SessionTurnSnapshot;
+    }
+  | ({
+      readonly type: 'session.journal.superseded';
+    } & SessionJournalSupersededEvent)
   | {
       readonly type: 'v4.chief.tool';
       readonly sessionId: string;

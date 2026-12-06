@@ -4,10 +4,16 @@ import {sha256Text} from '../core/canonical-json.ts';
 import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
 import {worktreeBranchName} from '../git/git-worktree.ts';
 import {ForgeError} from '../../shared/errors.ts';
-import type {
-  BotCandidateReviewPage,
-  SwarmThreadRecord,
-} from '../../shared/swarm-types.ts';
+import type {BotCandidateReviewPage} from '../../shared/swarm-types.ts';
+
+export interface ScopedCandidateThreadMeta {
+  readonly threadId: string;
+  readonly sessionId: string;
+  readonly sourcePostId?: string;
+  readonly rootPostId: string;
+  readonly status: 'done' | 'failed' | 'running' | 'queued';
+  readonly fileScope: readonly string[];
+}
 import type {RepositoryEntry} from '../../shared/types.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
@@ -40,7 +46,7 @@ export async function readScopedBotCandidate(input: {
   readonly store: ForgeStore;
   readonly runner: ISandboxProcessRunner;
   readonly sessionId: string;
-  readonly thread: SwarmThreadRecord | null;
+  readonly thread: ScopedCandidateThreadMeta | null;
   readonly requestedCommit?: string;
   readonly requestedFile?: string;
   readonly offset: number;
@@ -64,7 +70,7 @@ export async function readScopedBotCandidate(input: {
     thread.sessionId !== sessionId ||
     !thread.sourcePostId ||
     thread.status !== 'done' ||
-    !/^sw-[a-f0-9]{8}$/.test(thread.threadId)
+    !/^(?:sw|wk|th)-[a-f0-9-]{6,}$/i.test(thread.threadId)
   )
     throw unavailable();
   const session = store.v4.getSessionOrThrow(sessionId);

@@ -7,7 +7,6 @@ import {
   topologyScopesOverlap,
   type TopologyFacts,
 } from '../../src/main/orchestration/execution-topology-router.ts';
-import {fileScopesOverlap} from '../../src/main/bots/swarm-runtime.ts';
 const base: TopologyFacts = {
   stage: 'implementation',
   taskKind: 'feature',
@@ -118,14 +117,13 @@ test('measured conflicts and failed compaction cause targeted fallback', () => {
       'freeze_and_consult_critic',
     );
 });
-test('actual intersecting wildcard leases are recognized in router and swarm', () => {
+test('actual intersecting wildcard leases are recognized in router', () => {
   for (const [left, right] of [
     ['src/*.ts', 'src/entry.ts'],
     ['src/a*.ts', 'src/ab*.?s'],
     ['backend/**/dto?.go', 'backend/v1/dto1.go'],
   ]) {
     assert.ok(topologyScopesOverlap([left!], [right!]));
-    assert.ok(fileScopesOverlap([left!], [right!]));
   }
   assert.equal(topologyScopesOverlap(['web/**'], ['server/**']), false);
 });

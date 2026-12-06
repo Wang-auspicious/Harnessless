@@ -390,16 +390,12 @@ export class SuperAgentHub {
     );
     const allUnifiedThreads = listUnifiedThreads(this.store, this.master);
 
-    const archivedIds = new Set(
-      allUnifiedThreads.filter(t => t.archived).map(t => t.threadId),
-    );
     for (const session of sessions) {
       const twin = this.getTwinGraph(session.id, language);
       const workflowTitle =
         twin.source === 'demo'
           ? `${isEn ? 'Demo' : '演示'} · ${session.title}`
           : session.title;
-      const swarm = this.master.swarm.getSnapshot(session.id);
       const approvals = this.master.commands.registry.listApprovals(
         session.id,
         'pending',
@@ -433,41 +429,6 @@ export class SuperAgentHub {
           sourceLabel: isEn ? 'Spec freeze decision' : '规格冻结待决定',
           createdAt: decision.updatedAt,
         });
-      }
-
-      for (const th of swarm.threads) {
-        if (th.status === 'awaiting_human' && !archivedIds.has(th.threadId)) {
-          sessionNeeds += 1;
-          needsYou.push({
-            id: `att:thread:${th.threadId}`,
-            sessionId: session.id,
-            workflowTitle,
-            threadId: th.threadId,
-            stage: 'person_answer',
-            impact: 'one_way_door',
-            title: th.title,
-            question:
-              th.humanGatePrompt ||
-              (isEn
-                ? `Sub-thread "${th.title}" paused for confirmation before proceeding.`
-                : `子线程「${th.title}」正在等待你的决策确认后继续执行。`),
-            options: [
-              {
-                id: 'approve',
-                label: isEn ? 'Approve & Continue' : '同意放行',
-                tone: 'primary',
-              },
-              {
-                id: 'reject',
-                label: isEn ? 'Hold / Revise' : '暂缓并修订',
-                tone: 'danger',
-              },
-            ],
-            recommendedOptionId: 'approve',
-            sourceLabel: isEn ? 'Sub-thread Gate' : '并行子线程门禁',
-            createdAt: th.updatedAt,
-          });
-        }
       }
 
       for (const appr of approvals) {
@@ -568,17 +529,6 @@ export class SuperAgentHub {
           eventCount: th.eventCount,
           parentThreadId: th.parentThreadId,
         })),
-        ...swarm.threads
-          .filter(sw => !sessionThreads.some(t => t.threadId === sw.threadId))
-          .map(th => ({
-            threadId: th.threadId,
-            rootPostId: th.rootPostId,
-            title: th.title,
-            status: th.status,
-            colorToken: th.colorToken,
-            activeAgentId: th.activeAgentId,
-            summary: th.summary,
-          })),
       ];
 
       if (twin.source === 'project') {
