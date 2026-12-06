@@ -752,7 +752,9 @@ export const v4Api = {
   ): Promise<{
     readonly retried: boolean;
     readonly sourcePostId: string;
-    readonly session: V4SessionDetail;
+    readonly turnId?: string;
+    readonly attemptId?: number;
+    readonly session?: V4SessionDetail;
   }> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/retry`, {
       method: 'POST',

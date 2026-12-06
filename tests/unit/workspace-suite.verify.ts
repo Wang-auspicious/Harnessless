@@ -124,16 +124,8 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     const escMtg = engine1.escalateInboxToMeeting(inbox[0]!.id);
     assert.ok(escMtg.meeting.id);
 
-    // 7. Messages AI draft & reply
-    const threads = store1.suite.listMessageThreads();
-    const draft = engine1.draftAiReplyForThread(threads[0]!.id);
-    assert.ok(draft.length > 20);
-    store1.suite.appendMessageToThread(threads[0]!.id, {
-      authorName: 'Engineer',
-      authorKind: 'human',
-      vendorBrand: 'human',
-      content: draft,
-    });
+    // 7. Legacy message threads retired
+    assert.equal(store1.suite.listMessageThreads().length, 0);
 
     // 8. Theme preferences persistence
     store1.suite.saveThemePrefs({

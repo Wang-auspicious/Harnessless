@@ -31,7 +31,6 @@ import type {
   MeetingStatus,
   MeetingTurnRecord,
   MemoryKind,
-  MessageItemRecord,
   MessageThreadDetail,
   MessageThreadRecord,
   NoteKind,
@@ -46,8 +45,6 @@ import type {
   WorkflowStep,
   WorkflowTriggerType,
 } from '../../shared/workspace-suite-types.ts';
-import {ForgeStore} from './database.ts';
-import {markLegacyDemoRecords} from './legacy-suite-samples.ts';
 import type {StoreContext} from './repo-helpers.ts';
 
 type Row = Record<string, unknown>;
@@ -404,28 +401,6 @@ export class WorkspaceSuiteRepository {
             THEN 'true' ELSE 'false' END, ?`,
         )
         .run(now);
-      const scan = this.ctx.db
-        .prepare(
-          `INSERT OR IGNORE INTO v4_settings_kv(key, value_json, updated_at)
-        VALUES ('workspace_suite_samples_isolated_v1', 'true', ?)`,
-        )
-        .run(now);
-      if (
-        scan.changes &&
-        this.ctx.db
-          .prepare(
-            "SELECT 1 FROM v4_settings_kv WHERE key='workspace_suite_demo_loaded' AND value_json='true'",
-          )
-          .get()
-      ) {
-        const reference = new ForgeStore(':memory:');
-        try {
-          reference.suite.loadDemoWorkspace();
-          markLegacyDemoRecords(this.ctx.db, reference.db);
-        } finally {
-          reference.close();
-        }
-      }
       this.seedAppCatalog(now);
     });
     this.seeded = true;
@@ -457,7 +432,6 @@ export class WorkspaceSuiteRepository {
       'v4_notes',
       'v4_engineering_tasks',
       'v4_inbox_items',
-      'v4_message_threads',
       'v4_workspace_memories',
     ]) {
       this.ctx.db
@@ -1116,49 +1090,6 @@ export class WorkspaceSuiteRepository {
       vendorBrand: 'claude-code',
       entityType: 'task',
       entityId: 'task-eng-03',
-    });
-
-    // 7. Seed Threaded Engineering Messages
-    const th1 = this.createMessageThread({
-      id: 'msg-thread-01',
-      title: 'Spec IR Contract Alignment · Workspace Suite API',
-      channelTag: 'architecture',
-      workflowLabel: 'Harnessless v4.3',
-      specLabel: 'ADR-014',
-      participants: ['anthropic', 'codex', 'deepseek'],
-      initialMessage: {
-        authorName: 'Claude Architect',
-        authorKind: 'agent',
-        vendorBrand: 'anthropic',
-        modelLabel: 'claude-sonnet-4.5',
-        content:
-          'Locked the 11 SQLite table definitions for Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, and Apps. Ready for Codex to wire the REST endpoints.',
-      },
-    });
-    this.appendMessageToThread(th1.id, {
-      authorName: 'OpenAI Codex',
-      authorKind: 'agent',
-      vendorBrand: 'codex',
-      modelLabel: 'gpt-5.3-codex',
-      content:
-        'Endpoints mounted under `/api/v4/*` with full persistence and deterministic fallback when local CLIs are offline. Want me to convert the remaining verification items into Tasks?',
-    });
-
-    this.createMessageThread({
-      id: 'msg-thread-02',
-      title: 'UI Design Review · Zero Purple Gradient & Vendor Icons',
-      channelTag: 'design-review',
-      workflowLabel: 'Accordee Craft',
-      specLabel: 'Design System',
-      participants: ['pi', 'gemini'],
-      initialMessage: {
-        authorName: 'Gemini QA',
-        authorKind: 'agent',
-        vendorBrand: 'gemini',
-        modelLabel: 'gemini-2.5-pro',
-        content:
-          'Verified zero `#d97757` terracotta and zero synthetic purple gradients across CSS tokens. All avatars now resolve cleanly through `AgentBrandIcon` vendor SVGs.',
-      },
     });
 
     // 8. Seed Vendor-Agent Memories
@@ -2549,144 +2480,12 @@ export class WorkspaceSuiteRepository {
 
   /* ------------------------------- Messages ------------------------------- */
 
-  private mapThread(r: Row): MessageThreadRecord {
-    return {
-      id: str(r, 'id'),
-      sessionId: optStr(r, 'session_id'),
-      title: str(r, 'title'),
-      channelTag: str(r, 'channel_tag'),
-      workflowLabel: str(r, 'workflow_label'),
-      specLabel: str(r, 'spec_label'),
-      participants: parseJson<VendorBrandId[]>(str(r, 'participants_json'), []),
-      unreadCount: num(r, 'unread_count'),
-      status: str(r, 'status') as 'open' | 'resolved',
-      lastPreview: str(r, 'last_preview'),
-      updatedAt: str(r, 'updated_at'),
-      createdAt: str(r, 'created_at'),
-    };
-  }
-
   listMessageThreads(): MessageThreadRecord[] {
-    this.ensureSeeded();
-    const rows = this.ctx.db
-      .prepare(
-        "SELECT * FROM v4_message_threads WHERE id NOT IN (SELECT record_id FROM v4_suite_legacy_samples WHERE table_name='v4_message_threads') ORDER BY updated_at DESC",
-      )
-      .all() as Row[];
-    return rows.map(r => this.mapThread(r));
+    return [];
   }
 
-  getMessageThreadDetail(id: string): MessageThreadDetail | null {
-    this.ensureSeeded();
-    const row = this.ctx.db
-      .prepare('SELECT * FROM v4_message_threads WHERE id = ?')
-      .get(id) as Row | undefined;
-    if (!row) return null;
-    const msgs = (
-      this.ctx.db
-        .prepare(
-          'SELECT * FROM v4_message_items WHERE thread_id = ? ORDER BY created_at ASC',
-        )
-        .all(id) as Row[]
-    ).map(m => ({
-      id: str(m, 'id'),
-      threadId: str(m, 'thread_id'),
-      authorName: str(m, 'author_name'),
-      authorKind: str(m, 'author_kind') as 'human' | 'agent',
-      vendorBrand: str(m, 'vendor_brand') as VendorBrandId,
-      modelLabel: str(m, 'model_label'),
-      content: str(m, 'content'),
-      createdAt: str(m, 'created_at'),
-    }));
-    return {thread: this.mapThread(row), messages: msgs};
-  }
-
-  createMessageThread(input: {
-    id?: string;
-    sessionId?: string | null;
-    title: string;
-    channelTag?: string;
-    workflowLabel?: string;
-    specLabel?: string;
-    participants?: readonly VendorBrandId[];
-    initialMessage?: {
-      authorName: string;
-      authorKind: 'human' | 'agent';
-      vendorBrand: VendorBrandId;
-      modelLabel?: string;
-      content: string;
-    };
-  }): MessageThreadRecord {
-    const now = this.nowIso();
-    const id = input.id ?? `mth-${randomUUID().slice(0, 8)}`;
-    this.ctx.db
-      .prepare(
-        `INSERT INTO v4_message_threads
-         (id, session_id, title, channel_tag, workflow_label, spec_label, participants_json,
-          unread_count, status, last_preview, updated_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'open', ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.sessionId ?? null,
-        input.title,
-        input.channelTag ?? 'engineering',
-        input.workflowLabel ?? 'Harnessless',
-        input.specLabel ?? 'Spec IR',
-        JSON.stringify(input.participants ?? ['anthropic', 'codex']),
-        input.initialMessage?.content.slice(0, 120) ?? '',
-        now,
-        now,
-      );
-    if (input.initialMessage) {
-      this.appendMessageToThread(id, input.initialMessage);
-    }
-    return this.getMessageThreadDetail(id)!.thread;
-  }
-
-  appendMessageToThread(
-    threadId: string,
-    input: {
-      authorName: string;
-      authorKind: 'human' | 'agent';
-      vendorBrand: VendorBrandId;
-      modelLabel?: string;
-      content: string;
-    },
-  ): MessageItemRecord {
-    const now = this.nowIso();
-    const id = `mitem-${randomUUID().slice(0, 8)}`;
-    this.ctx.db
-      .prepare(
-        `INSERT INTO v4_message_items
-         (id, thread_id, author_name, author_kind, vendor_brand, model_label, content, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        threadId,
-        input.authorName,
-        input.authorKind,
-        input.vendorBrand,
-        input.modelLabel ?? '',
-        input.content,
-        now,
-      );
-    this.ctx.db
-      .prepare(
-        'UPDATE v4_message_threads SET last_preview = ?, updated_at = ? WHERE id = ?',
-      )
-      .run(input.content.slice(0, 120), now, threadId);
-    return {
-      id,
-      threadId,
-      authorName: input.authorName,
-      authorKind: input.authorKind,
-      vendorBrand: input.vendorBrand,
-      modelLabel: input.modelLabel ?? '',
-      content: input.content,
-      createdAt: now,
-    };
+  getMessageThreadDetail(_id: string): MessageThreadDetail | null {
+    return null;
   }
 
   /* ------------------------------- Memories ------------------------------- */

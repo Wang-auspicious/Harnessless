@@ -23,7 +23,6 @@ import {
   benchmarkModelLocked,
   benchmarkTimeoutMs,
   withChiefModelSource,
-  type BenchmarkModelEvidence,
 } from '../providers/benchmark-model-lock.ts';
 import {summarizeAvailableCliModels} from '../providers/flexible-model-resolver.ts';
 import {
@@ -34,6 +33,10 @@ import {
 } from '../providers/local-cli-discovery.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import type {BotDocument} from '../../shared/bot-workspace.ts';
+import {
+  buildJournalItemKey,
+  type SessionJournalEntry,
+} from '../../shared/session-journal-types.ts';
 import type {
   ChiefToolLiveEvent,
   ChiefTurnLiveState,
@@ -49,6 +52,11 @@ import {
   normalizePlanUpdateItems,
   startHostToolBridgeServer,
 } from './host-tool-bridge-server.ts';
+import {SessionJournalStore} from './session-journal-store.ts';
+import {
+  extractTurnAbortReason,
+  TurnStateMachine,
+} from './turn-state-machine.ts';
 
 const COORDINATOR_BOT_ID = 'chief-supervisor';
 const DOCUMENT_ORDER: readonly BotDocument[] = [
@@ -74,6 +82,13 @@ export class SessionTurnStopped extends Error {
   }
 }
 
+export class SessionTurnSuperseded extends Error {
+  constructor(message = 'Turn attempt was superseded by a retry') {
+    super(message);
+    this.name = 'SessionTurnSuperseded';
+  }
+}
+
 export interface TurnToolObservation {
   readonly target?: string;
   readonly displayOutput?: string;
@@ -82,198 +97,6 @@ export interface TurnToolObservation {
   readonly callId?: string;
   readonly ok: boolean;
   readonly result: string;
-}
-
-export interface TurnProgressState {
-  activity?: ConversationActivity[];
-  planItems?: readonly ConversationPlanItem[];
-  observations: TurnToolObservation[];
-  answer: {modelLabel: string; content: string; summary?: string} | null;
-  stopped: string | null;
-}
-
-export class TurnProgressStore {
-  private readonly store: ForgeStore;
-
-  constructor(store: ForgeStore) {
-    this.store = store;
-    store.db.exec(`CREATE TABLE IF NOT EXISTS v4_chief_turn_progress (
-      post_id TEXT PRIMARY KEY REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
-      session_id TEXT NOT NULL,
-      channel_id TEXT NOT NULL,
-      progress_json TEXT NOT NULL,
-      reply_id TEXT,
-      updated_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS v4_chief_model_receipts (
-        id TEXT PRIMARY KEY,
-        post_id TEXT NOT NULL REFERENCES v4_collab_posts(id) ON DELETE CASCADE,
-        receipt_json TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_chief_model_source ON v4_chief_model_receipts(post_id)`);
-  }
-
-  attest(receipt: BenchmarkModelEvidence): void {
-    if (!receipt.chiefSource || !receipt.receiptId) {
-      throw new Error('模型回执缺少源帖。');
-    }
-    this.store.db
-      .prepare(
-        'INSERT INTO v4_chief_model_receipts(id,post_id,receipt_json) VALUES (?,?,?)',
-      )
-      .run(
-        receipt.receiptId,
-        receipt.chiefSource.postId,
-        JSON.stringify(receipt),
-      );
-  }
-
-  open(
-    postId: string,
-    sessionId: string,
-    channelId: string,
-    sourceText: string,
-  ): TurnProgressState {
-    const source = this.store.db
-      .prepare(
-        "SELECT content FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
-      )
-      .get(postId, sessionId, channelId);
-    if (source?.content !== sourceText) {
-      throw new Error('源帖内容与实际保存的人类消息不匹配。');
-    }
-    const row = this.store.db
-      .prepare(
-        'SELECT progress_json,session_id,channel_id FROM v4_chief_turn_progress WHERE post_id=?',
-      )
-      .get(postId);
-    if (row) {
-      if (row.session_id !== sessionId || row.channel_id !== channelId) {
-        throw new Error('会话续跑源帖与当前会话不匹配。');
-      }
-      const parsed = JSON.parse(
-        String(row.progress_json),
-      ) as Partial<TurnProgressState>;
-      return {
-        activity: Array.isArray(parsed.activity) ? parsed.activity : undefined,
-        planItems: Array.isArray(parsed.planItems)
-          ? parsed.planItems
-          : undefined,
-        observations: Array.isArray(parsed.observations)
-          ? parsed.observations
-          : [],
-        answer: parsed.answer ?? null,
-        stopped: parsed.stopped ?? null,
-      };
-    }
-    const initial: TurnProgressState = {
-      observations: [],
-      answer: null,
-      stopped: null,
-    };
-    this.store.db
-      .prepare(
-        'INSERT INTO v4_chief_turn_progress (post_id,session_id,channel_id,progress_json,updated_at) VALUES (?,?,?,?,?)',
-      )
-      .run(
-        postId,
-        sessionId,
-        channelId,
-        JSON.stringify(initial),
-        new Date().toISOString(),
-      );
-    return initial;
-  }
-
-  save(postId: string, state: TurnProgressState): void {
-    this.store.db
-      .prepare(
-        'UPDATE v4_chief_turn_progress SET progress_json=?,updated_at=? WHERE post_id=?',
-      )
-      .run(JSON.stringify(state), new Date().toISOString(), postId);
-  }
-
-  bindReply(postId: string, replyId: string): void {
-    const row = this.store.db
-      .prepare(
-        'UPDATE v4_chief_turn_progress SET reply_id=? WHERE post_id=? AND (reply_id IS NULL OR reply_id=?)',
-      )
-      .run(replyId, postId, replyId);
-    if (!row.changes) {
-      throw new Error('已保存的回复与本次投递不一致。');
-    }
-  }
-
-  replyId(postId: string): string | null | undefined {
-    const row = this.store.db
-      .prepare('SELECT reply_id FROM v4_chief_turn_progress WHERE post_id=?')
-      .get(postId) as {reply_id?: string | null} | undefined;
-    return row?.reply_id;
-  }
-
-  reopenForRetry(postId: string): void {
-    const row = this.store.db
-      .prepare(
-        'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=?',
-      )
-      .get(postId) as {progress_json?: string} | undefined;
-    if (!row?.progress_json) return;
-    try {
-      const parsed = JSON.parse(String(row.progress_json)) as Record<
-        string,
-        unknown
-      >;
-      parsed.stopped = null;
-      parsed.answer = null;
-      this.store.db
-        .prepare(
-          'UPDATE v4_chief_turn_progress SET reply_id=NULL, progress_json=?, updated_at=? WHERE post_id=?',
-        )
-        .run(JSON.stringify(parsed), new Date().toISOString(), postId);
-    } catch {
-      this.store.db
-        .prepare(
-          'UPDATE v4_chief_turn_progress SET reply_id=NULL, updated_at=? WHERE post_id=?',
-        )
-        .run(new Date().toISOString(), postId);
-    }
-  }
-
-  latestIncompletePlan(
-    sessionId: string,
-    channelId: string,
-    excludePostId?: string,
-  ): readonly ConversationPlanItem[] | undefined {
-    const rows = this.store.db
-      .prepare(
-        `SELECT post_id, progress_json
-         FROM v4_chief_turn_progress
-         WHERE session_id = ? AND channel_id = ?
-         ORDER BY updated_at DESC, rowid DESC
-         LIMIT 6`,
-      )
-      .all(sessionId, channelId) as Array<{
-      post_id?: string;
-      progress_json?: string;
-    }>;
-    for (const row of rows) {
-      if (excludePostId && row.post_id === excludePostId) continue;
-      if (!row.progress_json) continue;
-      try {
-        const prog = JSON.parse(
-          String(row.progress_json),
-        ) as Partial<TurnProgressState>;
-        if (!Array.isArray(prog.planItems) || prog.planItems.length === 0) {
-          continue;
-        }
-        return prog.planItems.some(item => item.status !== 'completed')
-          ? prog.planItems
-          : undefined;
-      } catch {
-        // Ignore malformed progress row.
-      }
-    }
-    return undefined;
-  }
 }
 
 export interface NativeSessionProviderHook {
@@ -307,6 +130,8 @@ export interface NativeSessionTurnInput {
   readonly session: MasterSession;
   readonly post: CollabPostRecord;
   readonly language: 'en' | 'zh-CN';
+  readonly turnId?: string;
+  readonly attemptId?: number;
   readonly binding?:
     | {
         readonly kind: 'cli';
@@ -324,6 +149,8 @@ export interface NativeSessionTurnInput {
 }
 
 export interface NativeSessionTurnReply {
+  readonly turnId: string;
+  readonly attemptId: number;
   readonly waitingRunId?: string;
   readonly modelLabel: string;
   readonly content: string;
@@ -341,6 +168,8 @@ export interface NativeSessionRunnerOptions {
   readonly timeoutMs?: number;
   readonly benchmarkRepos?: ReadonlySet<string>;
   readonly publish?: (event: V4SseEvent) => void;
+  readonly journalStore?: SessionJournalStore;
+  readonly turnMachine?: TurnStateMachine;
 }
 
 function clipText(text: string, maxChars: number): string {
@@ -420,7 +249,8 @@ export class NativeSessionRunner {
   private readonly timeoutMs: number;
   private readonly benchmarkRepos: ReadonlySet<string>;
   private readonly publish?: (event: V4SseEvent) => void;
-  readonly journal: TurnProgressStore;
+  readonly journalStore: SessionJournalStore;
+  readonly turnMachine: TurnStateMachine;
 
   constructor(
     store: ForgeStore,
@@ -438,7 +268,14 @@ export class NativeSessionRunner {
       (benchmarkModelLocked() ? benchmarkTimeoutMs('model') : 180_000);
     this.benchmarkRepos = options.benchmarkRepos ?? new Set();
     this.publish = options.publish;
-    this.journal = new TurnProgressStore(store);
+    this.journalStore = options.journalStore ?? new SessionJournalStore(store);
+    this.turnMachine =
+      options.turnMachine ??
+      new TurnStateMachine({
+        store,
+        journal: this.journalStore,
+        publish: options.publish,
+      });
 
     this.store.db.exec(`
       CREATE TABLE IF NOT EXISTS session_native_bindings (
@@ -939,73 +776,122 @@ export class NativeSessionRunner {
       ? BENCHMARK_PI_MODEL
       : (selectedCli ? selectedCli.model : manifest.model.trim()) || '';
 
-    const state = this.journal.open(
-      post.id,
-      session.id,
-      post.channelId,
-      post.content,
-    );
-    if (state.stopped) throw new SessionTurnStopped(state.stopped);
+    const turnId = turn.turnId ?? post.id;
+    let managedLocally = false;
+    let attemptId = turn.attemptId ?? 0;
+    let signal = turn.signal;
 
-    if (!state.planItems?.length) {
-      const inheritedPlan = this.journal.latestIncompletePlan(
-        session.id,
-        post.channelId,
-        post.id,
-      );
-      if (inheritedPlan?.length) {
-        state.planItems = inheritedPlan;
-        this.journal.save(post.id, state);
+    if (!attemptId) {
+      const startedTurn = this.turnMachine.startTurn({
+        sessionId: session.id,
+        channelId: post.channelId,
+        sourcePostId: post.id,
+        turnId,
+        modelLabel: [cliId, model].filter(Boolean).join(' · ') || null,
+        provider: binding?.kind === 'provider' ? 'provider' : cliId,
+      });
+      attemptId = startedTurn.turn.attemptId;
+      signal = signal ?? startedTurn.controller.signal;
+      managedLocally = true;
+    }
+
+    const isCurrent = () =>
+      this.turnMachine.isCurrentAttempt(turnId, attemptId);
+
+    const emitEntry = (entry: SessionJournalEntry) => {
+      if (!isCurrent()) return;
+      this.publish?.({
+        type: 'session.journal.entry',
+        sessionId: session.id,
+        entry,
+      });
+    };
+
+    let planItems: readonly ConversationPlanItem[] | undefined =
+      this.journalStore.getLatestPlan(session.id, post.channelId, {
+        onlyIncomplete: true,
+        excludeTurnId: turnId,
+      });
+
+    // Append returning child results strictly at the tail of the journal timeline.
+    if (turn.workerReports?.length) {
+      for (let i = 0; i < turn.workerReports.length; i += 1) {
+        const report = turn.workerReports[i]!;
+        const reportId =
+          typeof report.dispatchId === 'string'
+            ? report.dispatchId
+            : typeof report.threadId === 'string'
+              ? report.threadId
+              : `${turnId}-report-${attemptId}-${i}`;
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: session.id,
+          channelId: post.channelId,
+          turnId,
+          attemptId,
+          kind: 'child_result',
+          itemKey: buildJournalItemKey('child_result', reportId, attemptId),
+          status: 'completed',
+          payload: {
+            kind: 'worker_report',
+            report,
+          },
+        });
+        emitEntry(entry);
+      }
+    }
+    if (turn.workerEscalations?.length) {
+      for (const esc of turn.workerEscalations) {
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: session.id,
+          channelId: post.channelId,
+          turnId,
+          attemptId,
+          kind: 'child_result',
+          itemKey: buildJournalItemKey(
+            'child_result',
+            'esc',
+            esc.messageId,
+            attemptId,
+          ),
+          status: 'completed',
+          payload: {
+            kind: 'worker_escalation',
+            escalation: esc,
+          },
+        });
+        emitEntry(entry);
       }
     }
 
-    if (
-      state.answer &&
-      !turn.workerReports?.length &&
-      !turn.workerEscalations?.length
-    ) {
-      return {
-        ...state.answer,
-        activity: state.activity,
-        planItems: state.planItems,
-        tools: state.observations,
-      };
-    }
-    if (
-      state.answer &&
-      (turn.workerReports?.length || turn.workerEscalations?.length)
-    ) {
-      state.answer = null;
-    }
-
     const startedAt = Date.now();
-    const signal = turn.signal;
-    const notes = state.observations;
+    // Per-attempt local audit buffers: never reprint prior attempt tool cards.
+    const notes: TurnToolObservation[] = [];
+    const activity: ConversationActivity[] = [];
 
     let liveStatus: Omit<ChiefTurnLiveState, 'elapsedMs' | 'heartbeatAt'> = {
       sessionId: session.id,
       postId: post.id,
       channelId: post.channelId,
       phase: 'planning',
-      planItems: state.planItems,
+      planItems,
       step: 1,
       maxSteps: 1,
       activeTool: null,
       toolSummary: null,
       activeWorkers: 0,
-      completedTools: notes.filter(n => n.ok).length,
+      completedTools: 0,
       message:
         language === 'en' ? 'Starting native session' : '正在启动原生会话',
     };
 
     const recordActivity = (entry: ConversationActivity) => {
-      const blocks = (state.activity ??= []);
-      const idx = blocks.findIndex(block => block.id === entry.id);
-      if (idx < 0) blocks.push(entry);
-      else blocks[idx] = entry;
+      const idx = activity.findIndex(block => block.id === entry.id);
+      if (idx < 0) activity.push(entry);
+      else activity[idx] = entry;
     };
 
     const emitStatus = (patch?: Partial<typeof liveStatus>) => {
+      if (!isCurrent()) return;
       if (patch) liveStatus = {...liveStatus, ...patch};
       const nowMs = Date.now();
       this.publish?.({
@@ -1013,16 +899,65 @@ export class NativeSessionRunner {
         sessionId: session.id,
         status: {
           ...liveStatus,
-          activity: state.activity?.slice(),
+          activity: activity.slice(),
           elapsedMs: Math.max(0, nowMs - startedAt),
           heartbeatAt: new Date(nowMs).toISOString(),
         },
       });
     };
 
+    let lastThinkingFlushMs = 0;
+    const upsertThinking = (
+      text: string,
+      status: 'streaming' | 'completed',
+    ) => {
+      if (!isCurrent() || !text.trim()) return;
+      const nowMs = Date.now();
+      if (status === 'streaming' && nowMs - lastThinkingFlushMs < 200) return;
+      lastThinkingFlushMs = nowMs;
+      const entry = this.journalStore.upsertStreamItem({
+        sessionId: session.id,
+        channelId: post.channelId,
+        turnId,
+        attemptId,
+        kind: 'thinking',
+        itemKey: buildJournalItemKey('thinking', turnId, attemptId),
+        status,
+        payload: {text},
+      });
+      emitEntry(entry);
+    };
+
+    let lastTextFlushMs = 0;
+    const upsertAssistantText = (
+      text: string,
+      status: 'streaming' | 'completed',
+      extra?: {readonly modelLabel?: string},
+    ) => {
+      if (!isCurrent() || !text.trim()) return;
+      const nowMs = Date.now();
+      if (status === 'streaming' && nowMs - lastTextFlushMs < 200) return;
+      lastTextFlushMs = nowMs;
+      const entry = this.journalStore.upsertStreamItem({
+        sessionId: session.id,
+        channelId: post.channelId,
+        turnId,
+        attemptId,
+        kind: 'assistant_text',
+        itemKey: buildJournalItemKey('assistant_text', turnId, attemptId),
+        status,
+        payload: {
+          text,
+          ...(extra?.modelLabel ? {modelLabel: extra.modelLabel} : {}),
+        },
+      });
+      emitEntry(entry);
+    };
+
     const emitTool = (
       ev: Omit<ChiefToolLiveEvent, 'sessionId' | 'postId' | 'timestamp'>,
     ) => {
+      if (!isCurrent()) return;
       recordActivity({
         kind: 'tool',
         id: ev.callId,
@@ -1031,6 +966,36 @@ export class NativeSessionRunner {
         target: ev.target,
         detail: ev.output,
       });
+      const journalStatus =
+        ev.status === 'started'
+          ? 'running'
+          : ev.status === 'completed'
+            ? 'completed'
+            : 'failed';
+      const entry = this.journalStore.upsertStreamItem({
+        sessionId: session.id,
+        channelId: post.channelId,
+        turnId,
+        attemptId,
+        kind: 'tool_call',
+        itemKey: buildJournalItemKey('tool_call', ev.callId),
+        status: journalStatus,
+        payload: {
+          callId: ev.callId,
+          tool: ev.tool,
+          target: ev.target ?? null,
+          summary: ev.summary ?? ev.tool,
+          output: ev.output ?? null,
+          durationMs: ev.durationMs ?? null,
+          ok: ev.ok ?? ev.status === 'completed',
+        },
+      });
+      emitEntry(entry);
+      if (ev.status === 'started') {
+        this.turnMachine.recordToolStart(turnId, attemptId, ev.tool);
+      } else {
+        this.turnMachine.recordToolEnd(turnId, attemptId, ev.ok !== false);
+      }
       this.publish?.({
         type: 'v4.chief.tool',
         sessionId: session.id,
@@ -1099,7 +1064,6 @@ export class NativeSessionRunner {
           displayOutput: output,
           result: output ?? (ok ? 'completed' : 'tool error'),
         });
-        this.journal.save(post.id, state);
         emitTool({
           callId: ev.callId,
           tool: toolName,
@@ -1172,8 +1136,24 @@ export class NativeSessionRunner {
                 'plan_update requires a non-empty items array with content and pending|in_progress|completed status.',
               );
             }
-            state.planItems = items;
-            this.journal.save(post.id, state);
+            planItems = items;
+            if (isCurrent()) {
+              const planEntry = this.journalStore.upsertStreamItem({
+                sessionId: session.id,
+                channelId: post.channelId,
+                turnId,
+                attemptId,
+                kind: 'plan_snapshot',
+                itemKey: buildJournalItemKey(
+                  'plan_snapshot',
+                  turnId,
+                  attemptId,
+                ),
+                status: 'completed',
+                payload: {items},
+              });
+              emitEntry(planEntry);
+            }
             emitStatus({planItems: items});
             result = {ok: true, count: items.length, items};
           } else if (toolName === 'decision_ask') {
@@ -1183,12 +1163,29 @@ export class NativeSessionRunner {
               throw new Error('decision_ask requires a non-empty question.');
             }
             const options = Array.isArray(args.options) ? args.options : [];
+            const summary =
+              typeof args.summary === 'string' ? args.summary : undefined;
+            if (isCurrent()) {
+              const decEntry = this.journalStore.upsertStreamItem({
+                sessionId: session.id,
+                channelId: post.channelId,
+                turnId,
+                attemptId,
+                kind: 'decision_prompt',
+                itemKey: buildJournalItemKey(
+                  'decision_prompt',
+                  effectiveCallId,
+                ),
+                status: 'pending',
+                payload: {question, summary, options},
+              });
+              emitEntry(decEntry);
+            }
             result = {
               ok: true,
               recorded: true,
               question,
-              summary:
-                typeof args.summary === 'string' ? args.summary : undefined,
+              summary,
               options,
             };
           } else if (toolName === 'repo_inspect') {
@@ -1258,7 +1255,6 @@ export class NativeSessionRunner {
             references: extractReferences(result),
             result: clipText(resultStr, 8000),
           });
-          this.journal.save(post.id, state);
           emitTool({
             callId: effectiveCallId,
             tool: toolName,
@@ -1286,7 +1282,6 @@ export class NativeSessionRunner {
             target,
             result: clipText(errMessage, 1200),
           });
-          this.journal.save(post.id, state);
           emitTool({
             callId: effectiveCallId,
             tool: toolName,
@@ -1321,7 +1316,7 @@ export class NativeSessionRunner {
       let providerSessionId: string | null = null;
 
       if (binding?.kind === 'provider') {
-        const userPrompt = this.buildTurnPrompt(turn, false, state.planItems);
+        const userPrompt = this.buildTurnPrompt(turn, false, planItems);
         emitStatus({
           phase: 'thinking',
           message: language === 'en' ? 'Waiting for model' : '等待模型响应',
@@ -1345,10 +1340,12 @@ export class NativeSessionRunner {
           },
           onThinkingText: thinking => {
             finalThinking = thinking;
+            upsertThinking(thinking, 'streaming');
             emitStatus({phase: 'thinking', summary: thinking});
           },
           onResponseText: text => {
             finalText = text;
+            upsertAssistantText(text, 'streaming');
             emitStatus({responseText: text});
           },
           onToolEvent: handleLiveToolEvent,
@@ -1391,7 +1388,7 @@ export class NativeSessionRunner {
         const userPrompt = this.buildTurnPrompt(
           turn,
           continuingNativeSession,
-          state.planItems,
+          planItems,
         );
 
         const bridge = await startHostToolBridgeServer({
@@ -1435,16 +1432,34 @@ export class NativeSessionRunner {
             onProgress: (kind, delta) => {
               if (kind === 'summary') {
                 streamedThinking += delta;
+                upsertThinking(streamedThinking, 'streaming');
                 emitStatus({phase: 'thinking', summary: streamedThinking});
               } else {
                 streamedText += delta;
+                upsertAssistantText(streamedText, 'streaming');
                 emitStatus({responseText: streamedText});
               }
             },
             onToolEvent: handleLiveToolEvent,
             onPlan: items => {
-              state.planItems = items;
-              this.journal.save(post.id, state);
+              planItems = items;
+              if (isCurrent()) {
+                const planEntry = this.journalStore.upsertStreamItem({
+                  sessionId: session.id,
+                  channelId: post.channelId,
+                  turnId,
+                  attemptId,
+                  kind: 'plan_snapshot',
+                  itemKey: buildJournalItemKey(
+                    'plan_snapshot',
+                    turnId,
+                    attemptId,
+                  ),
+                  status: 'completed',
+                  payload: {items},
+                });
+                emitEntry(planEntry);
+              }
               emitStatus({planItems: items});
             },
             onRetry: retry => {
@@ -1468,11 +1483,23 @@ export class NativeSessionRunner {
               phase: 'decision',
             },
             () => this.runCli(invokeRequest),
-            receipt => this.journal.attest(receipt),
+            receipt => this.journalStore.attestModelReceipt(receipt),
           );
 
+          if (!isCurrent()) {
+            throw new SessionTurnSuperseded();
+          }
           if (reply.aborted) {
-            throw new SessionTurnStopped('Turn stopped by user');
+            const abortReason = extractTurnAbortReason(signal);
+            if (abortReason?.kind === 'superseded_by_retry') {
+              throw new SessionTurnSuperseded(abortReason.message);
+            }
+            throw new SessionTurnStopped(
+              abortReason?.message ||
+                (language === 'en'
+                  ? 'Turn stopped by user'
+                  : '用户主动停止会话'),
+            );
           }
           if (!reply.ok || (!reply.text.trim() && notes.length === 0)) {
             const target = [cliId, model].filter(Boolean).join(' · ');
@@ -1503,6 +1530,14 @@ export class NativeSessionRunner {
         }
       }
 
+      if (!isCurrent()) {
+        throw new SessionTurnSuperseded();
+      }
+
+      if (finalThinking) {
+        upsertThinking(finalThinking, 'completed');
+      }
+
       const activeBatch = !locked ? this.queryActiveBatch(post.id) : null;
       if (activeBatch) {
         const dispatchContent =
@@ -1510,6 +1545,34 @@ export class NativeSessionRunner {
           (language === 'en'
             ? `Dispatched ${activeBatch.workers} child thread(s). I will continue here once results arrive.`
             : `已派发 ${activeBatch.workers} 条子线程。可在侧栏查看进展，全部返回后我会在这里汇总并继续。`);
+        const dispatchEntry = this.journalStore.upsertStreamItem({
+          sessionId: session.id,
+          channelId: post.channelId,
+          turnId,
+          attemptId,
+          kind: 'dispatch_notice',
+          itemKey: buildJournalItemKey(
+            'dispatch_notice',
+            activeBatch.runId,
+            attemptId,
+          ),
+          status: 'completed',
+          payload: {
+            runId: activeBatch.runId,
+            workers: activeBatch.workers,
+            content: dispatchContent,
+            modelLabel: modelLabel || 'Harnessless',
+          },
+        });
+        emitEntry(dispatchEntry);
+        if (managedLocally) {
+          this.turnMachine.markWaitingChildren(
+            turnId,
+            attemptId,
+            activeBatch.runId,
+            activeBatch.workers,
+          );
+        }
         emitStatus({
           phase: 'done',
           activeTool: null,
@@ -1519,13 +1582,15 @@ export class NativeSessionRunner {
           message: dispatchContent,
         });
         return {
+          turnId,
+          attemptId,
           waitingRunId: activeBatch.runId,
           content: dispatchContent,
           summary: finalThinking || undefined,
           modelLabel: modelLabel || 'Harnessless',
           tools: notes,
-          activity: state.activity,
-          planItems: state.planItems,
+          activity,
+          planItems,
           transcriptPath,
           providerSessionId,
         };
@@ -1536,12 +1601,16 @@ export class NativeSessionRunner {
         (language === 'en'
           ? 'Completed requested actions.'
           : '已完成请求的操作。');
-      state.answer = {
-        modelLabel: modelLabel || cliId,
-        content: resolvedContent,
-        summary: finalThinking || undefined,
-      };
-      this.journal.save(post.id, state);
+      const resolvedModelLabel = modelLabel || cliId;
+      upsertAssistantText(resolvedContent, 'completed', {
+        modelLabel: resolvedModelLabel,
+      });
+      if (managedLocally) {
+        this.turnMachine.completeTurn(turnId, attemptId, {
+          modelLabel: resolvedModelLabel,
+          summary: finalThinking || undefined,
+        });
+      }
       emitStatus({
         phase: 'done',
         activeTool: null,
@@ -1551,20 +1620,43 @@ export class NativeSessionRunner {
         message: language === 'en' ? 'Completed' : '已完成',
       });
       return {
-        ...state.answer,
+        turnId,
+        attemptId,
+        modelLabel: resolvedModelLabel,
+        content: resolvedContent,
+        summary: finalThinking || undefined,
         tools: notes,
-        activity: state.activity,
-        planItems: state.planItems,
+        activity,
+        planItems,
         transcriptPath,
         providerSessionId,
       };
     } catch (error) {
+      const abortReason = extractTurnAbortReason(signal, error);
+      if (
+        error instanceof SessionTurnSuperseded ||
+        abortReason?.kind === 'superseded_by_retry' ||
+        !isCurrent()
+      ) {
+        throw new SessionTurnSuperseded(abortReason?.message);
+      }
       const reason = error instanceof Error ? error.message : String(error);
-      const stopped =
-        error instanceof SessionTurnStopped || Boolean(signal?.aborted);
-      if (stopped) {
-        state.stopped = reason;
-        this.journal.save(post.id, state);
+      const userStopped =
+        abortReason?.kind === 'user_stopped' ||
+        error instanceof SessionTurnStopped ||
+        (Boolean(signal?.aborted) && abortReason?.kind !== 'idle_timeout');
+      if (managedLocally) {
+        this.turnMachine.failTurn(turnId, attemptId, {
+          reason,
+          kind: userStopped
+            ? 'user_stopped'
+            : abortReason?.kind === 'idle_timeout'
+              ? 'idle_timeout'
+              : error instanceof SessionTransportUnavailable
+                ? 'transport_unavailable'
+                : 'unknown_error',
+          retryable: !userStopped,
+        });
       }
       emitStatus({
         phase: 'failed',
@@ -1573,12 +1665,15 @@ export class NativeSessionRunner {
         message: reason,
         error: reason,
       });
-      if (stopped && !(error instanceof SessionTurnStopped)) {
+      if (userStopped && !(error instanceof SessionTurnStopped)) {
         throw new SessionTurnStopped(reason);
       }
       throw error;
     } finally {
       clearInterval(heartbeatTimer);
+      if (managedLocally) {
+        this.turnMachine.releaseAttempt(turnId, attemptId);
+      }
     }
   }
 }

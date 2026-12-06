@@ -49,7 +49,7 @@ test('chief threads use real worktrees and PTYs, restrict writes, and advance on
     const detail = await runtime.master.onboardFolder({folderPath: root});
     const user = await runtime.master.collab.postToChannel(detail.session.id, {
       content: 'Run the isolated thread verification.',
-      channelId: runtime.master.swarm.getPrimaryChannelId(detail.session.id),
+      channelId: runtime.master.collab.getPrimaryChannelId(detail.session.id),
       allowCli: false,
     });
     const context = {

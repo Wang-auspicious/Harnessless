@@ -46,7 +46,7 @@ export function changeThreadMessageHistory(
         .map(p => [p.id, p]),
     );
     const channelId =
-      root?.channelId ?? master.swarm.getPrimaryChannelId(sessionId);
+      root?.channelId ?? master.collab.getPrimaryChannelId(sessionId);
     const events: UnifiedThreadEventItem[] =
       stream?.events ??
       Array.from(byId.values())

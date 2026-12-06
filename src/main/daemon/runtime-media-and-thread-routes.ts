@@ -376,15 +376,6 @@ export async function handleRuntimeMediaAndThreadRoutes(
     if (patch.customTitle) {
       try {
         store.db
-          .prepare(
-            'UPDATE v4_swarm_threads SET title=?, updated_at=? WHERE thread_id=?',
-          )
-          .run(patch.customTitle, new Date().toISOString(), threadId);
-      } catch {
-        // Ignore if not a swarm thread.
-      }
-      try {
-        store.db
           .prepare('UPDATE chief_threads SET title=?, updated_at=? WHERE id=?')
           .run(patch.customTitle, new Date().toISOString(), threadId);
       } catch {
@@ -410,74 +401,7 @@ export async function handleRuntimeMediaAndThreadRoutes(
     const newThreadId = `fork-${randomUUID().slice(0, 10)}`;
     const now = new Date().toISOString();
     const forkedTitle = `${source.title} (Fork)`;
-    if (source.source === 'swarm') {
-      const rootPostId = `post-fork-${randomUUID().slice(0, 8)}`;
-      const channelId = master.swarm.getPrimaryChannelId(source.sessionId);
-      store.db
-        .prepare(
-          `INSERT INTO v4_collab_posts(
-            id, session_id, channel_id, parent_post_id, author_id, author_name,
-            author_kind, author_avatar, author_color, model_label, content,
-            mentions_json, attachments_json, reactions_json, thread_status, created_at, updated_at
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        )
-        .run(
-          rootPostId,
-          source.sessionId,
-          channelId,
-          null,
-          source.botId,
-          source.botName,
-          'agent',
-          source.botId,
-          '#5b6270',
-          source.modelLabel,
-          `Forked from "${source.title}".`,
-          '[]',
-          JSON.stringify([
-            {
-              id: `att-sw-${newThreadId}`,
-              kind: 'swarm_thread',
-              title: forkedTitle,
-              subtitle: source.lastSummary,
-              swarmThreadId: newThreadId,
-              swarmColor: source.colorToken,
-              swarmPhase: 'implementation',
-              swarmStatus: 'done',
-            },
-          ]),
-          '[]',
-          'open',
-          now,
-          now,
-        );
-      store.db
-        .prepare(
-          `INSERT INTO v4_swarm_threads(
-            thread_id, session_id, root_post_id, title, phase_id, color_token,
-            status, active_agent_id, subagents_json, file_scope_json,
-            blackboard_rev, pending_approval_id, human_gate_prompt, summary, created_at, updated_at
-          ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        )
-        .run(
-          newThreadId,
-          source.sessionId,
-          rootPostId,
-          forkedTitle,
-          'implementation',
-          source.colorToken,
-          'done',
-          source.botId,
-          JSON.stringify([source.botId]),
-          '[]',
-          0,
-          null,
-          null,
-          source.lastSummary,
-          now,
-          now,
-        );
-    } else {
+    {
       store.db
         .prepare(
           `INSERT INTO chief_threads(
@@ -692,7 +616,7 @@ export async function handleRuntimeMediaAndThreadRoutes(
           options,
         };
         if (sid) {
-          const channelId = master.swarm.getPrimaryChannelId(sid);
+          const channelId = master.collab.getPrimaryChannelId(sid);
           const now = new Date().toISOString();
           const postId = `post-wrap-${randomUUID().slice(0, 8)}`;
           master
@@ -752,22 +676,46 @@ export async function handleRuntimeMediaAndThreadRoutes(
         if (!sid) {
           return {ok: false, error: 'Missing sessionId for start_session.'};
         }
-        const dispatched = await master.swarm.dispatchParallelThreads(sid, [
+        const session = master.getStore().v4.getSession(sid);
+        if (!session?.repoId) {
+          return {
+            ok: false,
+            error: 'Target session has no bound repository for thread_spawn.',
+          };
+        }
+        const channelId = master.collab.getPrimaryChannelId(sid);
+        const latestHuman = master
+          .getStore()
+          .db.prepare(
+            "SELECT id FROM v4_collab_posts WHERE session_id=? AND author_kind='human' ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(sid) as {id?: string} | undefined;
+        const spawned = (await master.chiefTools.execute(
+          'thread_spawn',
           {
+            repoId: session.repoId,
+            botId: 'core-builder',
             title:
               typeof args.title === 'string' ? args.title : 'Child Session',
             goal: typeof args.prompt === 'string' ? args.prompt : '',
-            fileScope: Array.isArray(args.fileScope)
+            targetFiles: Array.isArray(args.fileScope)
               ? args.fileScope.filter((x): x is string => typeof x === 'string')
               : [],
-            requiresHumanGate: Boolean(args.requiresApproval),
           },
-        ]);
-        const first = dispatched[0];
+          {
+            sourceSessionId: sid,
+            sourcePostId:
+              latestHuman?.id ?? `start-${randomUUID().slice(0, 8)}`,
+            channelId,
+            language: 'zh-CN',
+            readOnly: false,
+            authorizedRepoIds: [session.repoId],
+          },
+        )) as {id?: string; status?: string} | undefined;
         return {
           ok: true,
-          threadId: first?.threadId ?? null,
-          status: first?.status ?? 'queued',
+          threadId: spawned?.id ?? null,
+          status: spawned?.status ?? 'starting',
         };
       },
     });

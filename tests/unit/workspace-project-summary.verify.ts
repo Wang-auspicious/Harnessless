@@ -127,12 +127,9 @@ test('Home answers the first workspace-wide project query from local records', a
       mode: 'solo',
       executionMode: 'local',
     });
-    runtime.store.v4.appendMessage({
-      sessionId: querySession.id,
-      role: 'human',
-      agentKernel: 'master',
-      kind: 'text',
+    await runtime.master.collab.postToChannel(querySession.id, {
       content: earlierQuestion,
+      allowCli: false,
     });
     for (const [repo, stage] of [
       [atlas, 'spec'],

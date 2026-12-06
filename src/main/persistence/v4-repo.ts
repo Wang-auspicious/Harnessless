@@ -14,20 +14,14 @@ import type {
   ArtifactPinStatus,
   ArtifactSurfaceType,
   BoardSceneDoc,
-  CollabEventMeta,
   CollabFeedItem,
   ConsensusAuthorKind,
   ConsensusCommitState,
   ConsensusEntryType,
   ConsensusLogEntry,
-  DecisionCardPayload,
   DecomposedTaskNode,
-  GrillingPayload,
   HostedAppCard,
   KernelId,
-  MasterChatKind,
-  MasterChatMessage,
-  MasterChatRole,
   MasterExecutionMode,
   MasterSession,
   MasterSessionMode,
@@ -40,7 +34,6 @@ import type {
   SpecIRContract,
   TaskDecompositionPlan,
   TaskNodeRole,
-  TraceSummaryItem,
   TurnDiffFile,
   TurnDiffSnapshot,
 } from '../../shared/v4-types.ts';
@@ -81,34 +74,6 @@ function mapSession(row: SqlRow): MasterSession {
     activePlanId: nullableStr(row, 'active_plan_id'),
     createdAt: str(row, 'created_at'),
     updatedAt: str(row, 'updated_at'),
-  };
-}
-
-function mapChatMessage(row: SqlRow): MasterChatMessage {
-  const decisionRaw = nullableStr(row, 'decision_card_json');
-  const grillingRaw = nullableStr(row, 'grilling_json');
-  const collabRaw = nullableStr(row, 'collab_meta_json');
-  const traceRaw = nullableStr(row, 'trace_items_json');
-  return {
-    id: str(row, 'id'),
-    sessionId: str(row, 'session_id'),
-    role: str(row, 'role') as MasterChatRole,
-    agentKernel: str(row, 'agent_kernel') as KernelId,
-    kind: str(row, 'kind') as MasterChatKind,
-    content: str(row, 'content'),
-    decisionCard: decisionRaw
-      ? parseJson<DecisionCardPayload | undefined>(decisionRaw, undefined)
-      : undefined,
-    grilling: grillingRaw
-      ? parseJson<GrillingPayload | undefined>(grillingRaw, undefined)
-      : undefined,
-    collabMeta: collabRaw
-      ? parseJson<CollabEventMeta | undefined>(collabRaw, undefined)
-      : undefined,
-    traceItems: traceRaw
-      ? parseJson<readonly TraceSummaryItem[] | undefined>(traceRaw, undefined)
-      : undefined,
-    createdAt: str(row, 'created_at'),
   };
 }
 
@@ -473,70 +438,6 @@ export class V4Repository {
         id,
       );
     return this.getSessionOrThrow(id);
-  }
-
-  appendMessage(input: {
-    readonly sessionId: string;
-    readonly role: MasterChatRole;
-    readonly agentKernel: KernelId;
-    readonly kind: MasterChatKind;
-    readonly content: string;
-    readonly decisionCard?: DecisionCardPayload;
-    readonly grilling?: GrillingPayload;
-    readonly collabMeta?: CollabEventMeta;
-    readonly traceItems?: readonly TraceSummaryItem[];
-  }): MasterChatMessage {
-    const id = `v4m-${randomUUID().slice(0, 12)}`;
-    const now = nowIso();
-    this.ctx.db
-      .prepare(
-        `INSERT INTO v4_chat_messages (
-          id, session_id, role, agent_kernel, kind, content,
-          decision_card_json, grilling_json, collab_meta_json, trace_items_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        input.sessionId,
-        input.role,
-        input.agentKernel,
-        input.kind,
-        input.content,
-        input.decisionCard ? JSON.stringify(input.decisionCard) : null,
-        input.grilling ? JSON.stringify(input.grilling) : null,
-        input.collabMeta ? JSON.stringify(input.collabMeta) : null,
-        input.traceItems ? JSON.stringify(input.traceItems) : null,
-        now,
-      );
-    this.ctx.db
-      .prepare('UPDATE v4_master_sessions SET updated_at = ? WHERE id = ?')
-      .run(now, input.sessionId);
-    const row = this.ctx.db
-      .prepare('SELECT * FROM v4_chat_messages WHERE id = ?')
-      .get(id) as SqlRow;
-    return mapChatMessage(row);
-  }
-
-  updateMessageGrilling(
-    messageId: string,
-    grilling: GrillingPayload,
-  ): MasterChatMessage | null {
-    this.ctx.db
-      .prepare('UPDATE v4_chat_messages SET grilling_json = ? WHERE id = ?')
-      .run(JSON.stringify(grilling), messageId);
-    const row = this.ctx.db
-      .prepare('SELECT * FROM v4_chat_messages WHERE id = ?')
-      .get(messageId) as SqlRow | undefined;
-    return row ? mapChatMessage(row) : null;
-  }
-
-  listMessages(sessionId: string): MasterChatMessage[] {
-    const rows = this.ctx.db
-      .prepare(
-        'SELECT * FROM v4_chat_messages WHERE session_id = ? ORDER BY created_at ASC, rowid ASC',
-      )
-      .all(sessionId) as SqlRow[];
-    return rows.map(mapChatMessage);
   }
 
   appendConsensusEntry(input: {

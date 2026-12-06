@@ -710,7 +710,7 @@ test('real gate, failed checkpoint and rewind update existing projections while 
     );
     const {session} = await runtime.master.onboardFolder({folderPath: path});
     const user = await runtime.master.collab.postToChannel(session.id, {
-      channelId: runtime.master.swarm.getPrimaryChannelId(session.id),
+      channelId: runtime.master.collab.getPrimaryChannelId(session.id),
       content: '请创建本仓验证线程。',
       allowCli: false,
     });

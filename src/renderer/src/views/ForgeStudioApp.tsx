@@ -3022,7 +3022,7 @@ export function ForgeStudioApp({
     await withChatBusy(async claim => {
       claim(sid);
       const res = await v4Api.retrySessionTurn(sid, input);
-      applySessionDetail(res.session);
+      if (res.session) applySessionDetail(res.session);
       await loadSessionDetail(sid);
       retried = res.retried;
     });

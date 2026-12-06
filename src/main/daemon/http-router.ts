@@ -420,7 +420,7 @@ export class ForgeHttpServer {
         return;
       }
 
-      if (path.startsWith('/api/v4')) {
+      if (path.startsWith('/api/v4') || path.startsWith('/api/sessions/')) {
         const handled = await handleV4Route(req, res, url, this.master, {
           readJsonBody: r => this.readJsonBody(r),
           desktopApprovalTransport: this.desktopApprovalTransport,

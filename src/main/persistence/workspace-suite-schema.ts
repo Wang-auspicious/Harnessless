@@ -182,35 +182,6 @@ CREATE TABLE IF NOT EXISTS v4_suite_projection_state(
     CREATE INDEX IF NOT EXISTS idx_v4_inbox_created
       ON v4_inbox_items(resolved ASC, read ASC, created_at DESC);
 
-    CREATE TABLE IF NOT EXISTS v4_message_threads (
-      id TEXT PRIMARY KEY,
-      session_id TEXT,
-      title TEXT NOT NULL,
-      channel_tag TEXT NOT NULL DEFAULT 'architecture',
-      workflow_label TEXT NOT NULL DEFAULT '',
-      spec_label TEXT NOT NULL DEFAULT '',
-      participants_json TEXT NOT NULL DEFAULT '[]',
-      unread_count INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'open',
-      last_preview TEXT NOT NULL DEFAULT '',
-      updated_at TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS v4_message_items (
-      id TEXT PRIMARY KEY,
-      thread_id TEXT NOT NULL REFERENCES v4_message_threads(id) ON DELETE CASCADE,
-      author_name TEXT NOT NULL,
-      author_kind TEXT NOT NULL,
-      vendor_brand TEXT NOT NULL,
-      model_label TEXT NOT NULL DEFAULT '',
-      content TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_v4_msg_items_thread
-      ON v4_message_items(thread_id, created_at ASC);
-
     CREATE TABLE IF NOT EXISTS v4_workspace_memories (
       id TEXT PRIMARY KEY,
       session_id TEXT,

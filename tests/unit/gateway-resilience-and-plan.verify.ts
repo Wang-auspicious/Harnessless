@@ -183,24 +183,27 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       language: 'en',
       allowCli: true,
     });
-    const state1 = runtime.master.sessionRunner.journal.open(
-      p1.post.id,
-      session.id,
-      channelId,
-      '@coordinator Start multi-step task',
-    );
-    state1.planItems = [
-      {content: 'Inspect gateway logs', status: 'completed'},
-      {content: 'Verify build gates', status: 'pending'},
+    const planItems = [
+      {content: 'Inspect gateway logs', status: 'completed' as const},
+      {content: 'Verify build gates', status: 'pending' as const},
     ];
-    runtime.master.sessionRunner.journal.save(p1.post.id, state1);
+    runtime.master.sessionRunner.journalStore.upsertStreamItem({
+      sessionId: session.id,
+      channelId,
+      turnId: p1.post.id,
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: `plan_snapshot:${p1.post.id}:1`,
+      status: 'completed',
+      payload: {items: planItems},
+    });
 
-    const inherited = runtime.master.sessionRunner.journal.latestIncompletePlan(
+    const inherited = runtime.master.sessionRunner.journalStore.getLatestPlan(
       session.id,
       channelId,
-      'next-post-id',
+      {onlyIncomplete: true, excludeTurnId: 'next-post-id'},
     );
-    assert.deepEqual(inherited, state1.planItems);
+    assert.deepEqual(inherited, planItems);
 
     const p2 = await collab.postToChannel(session.id, {
       channelId,
@@ -212,10 +215,10 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
     assert.match(seenPrompts.at(-1) ?? '', /Inspect gateway logs/);
     assert.match(seenPrompts.at(-1) ?? '', /Verify build gates/);
     const doneInherited =
-      runtime.master.sessionRunner.journal.latestIncompletePlan(
+      runtime.master.sessionRunner.journalStore.getLatestPlan(
         session.id,
         channelId,
-        'third-post-id',
+        {onlyIncomplete: true, excludeTurnId: 'third-post-id'},
       );
     assert.equal(doneInherited, undefined);
   } finally {

@@ -733,31 +733,10 @@ export async function handleWorkspaceSuiteRoute(
   }
 
   if (method === 'POST' && path === '/api/v4/messages') {
-    const body = asObj(await helpers.readJsonBody(req));
-    const title = strOpt(body, 'title')?.trim();
-    if (!title) {
-      helpers.sendJson(res, 400, {error: 'Thread title is required.'});
-      return true;
-    }
-    const content = strOpt(body, 'content')?.trim();
-    const thread = store.suite.createMessageThread({
-      title,
-      channelTag: strOpt(body, 'channelTag') ?? 'engineering',
-      workflowLabel: strOpt(body, 'workflowLabel') ?? 'Harnessless',
-      specLabel: strOpt(body, 'specLabel') ?? 'Spec IR',
-      participants: Array.isArray(body.participants)
-        ? (body.participants as VendorBrandId[])
-        : ['anthropic', 'codex'],
-      initialMessage: content
-        ? {
-            authorName: 'Engineer',
-            authorKind: 'human',
-            vendorBrand: 'human',
-            content,
-          }
-        : undefined,
+    helpers.sendJson(res, 410, {
+      error:
+        'Legacy message threads have been retired in favor of session journal timelines.',
     });
-    helpers.sendJson(res, 201, {thread});
     return true;
   }
 
@@ -770,23 +749,9 @@ export async function handleWorkspaceSuiteRoute(
 
   const msgReplyMatch = /^\/api\/v4\/messages\/([^/]+)\/reply$/.exec(path);
   if (msgReplyMatch && method === 'POST') {
-    const id = decodeURIComponent(msgReplyMatch[1]!);
-    const body = asObj(await helpers.readJsonBody(req));
-    const content = strOpt(body, 'content')?.trim();
-    if (!content) {
-      helpers.sendJson(res, 400, {error: 'Reply content is required.'});
-      return true;
-    }
-    const message = store.suite.appendMessageToThread(id, {
-      authorName: strOpt(body, 'authorName') ?? 'Engineer',
-      authorKind: (strOpt(body, 'authorKind') ?? 'human') as 'human' | 'agent',
-      vendorBrand: (strOpt(body, 'vendorBrand') ?? 'human') as VendorBrandId,
-      modelLabel: strOpt(body, 'modelLabel') ?? 'Human',
-      content,
-    });
-    helpers.sendJson(res, 201, {
-      message,
-      detail: store.suite.getMessageThreadDetail(id),
+    helpers.sendJson(res, 410, {
+      error:
+        'Legacy message threads have been retired in favor of session journal timelines.',
     });
     return true;
   }
