@@ -742,6 +742,23 @@ export const v4Api = {
       body: {},
     }),
 
+  retrySessionTurn: (
+    sessionId: string,
+    body: {
+      readonly noticePostId: string;
+      readonly composerRun?: ConversationRunOptions;
+      readonly thinkingLevel?: ChatReasoningEffort;
+    },
+  ): Promise<{
+    readonly retried: boolean;
+    readonly sourcePostId: string;
+    readonly session: V4SessionDetail;
+  }> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/retry`, {
+      method: 'POST',
+      body,
+    }),
+
   getDashboard: (): Promise<DashboardSummaryPayload> =>
     v4Fetch<DashboardSummaryPayload>('/api/v4/dashboard'),
 

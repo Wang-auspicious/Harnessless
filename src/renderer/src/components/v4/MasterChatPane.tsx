@@ -8,6 +8,7 @@ import {
   useComposerSkills,
 } from './ComposerAddMenu.tsx';
 import {ComposerRunControls} from './ComposerRunControls.tsx';
+import {RunErrorAlert} from './RunErrorAlert.tsx';
 import {
   anchorAboveRect,
   popupPosToStyle,
@@ -222,6 +223,11 @@ export interface MasterChatPaneProps {
   ) => void;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
   readonly onInterruptTurn?: () => Promise<void>;
+  readonly onRetryTurn?: (input: {
+    readonly noticePostId: string;
+    readonly composerRun?: ConversationRunOptions;
+    readonly thinkingLevel?: ChatReasoningEffort;
+  }) => Promise<boolean>;
   readonly onSendTurn: (
     text: string,
     opts?: {
@@ -405,6 +411,7 @@ function MasterChatContent({
   onOpenTab,
   onOpenSettings,
   onInterruptTurn,
+  onRetryTurn,
   onSendTurn,
   onPostMessage,
   onPostHistory,
@@ -479,6 +486,7 @@ function MasterChatContent({
   const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
     left: 24,
     bottom: 84,
+    maxHeight: window.innerHeight - 104,
   });
   const [slashFilter, setSlashFilter] = useState('');
   const [slashIndex, setSlashIndex] = useState(0);
@@ -800,11 +808,13 @@ function MasterChatContent({
     for (let i = 0; i < channelTopPosts.length; i++) {
       const p = channelTopPosts[i];
       if (!p) continue;
-      const hasNotice = p.attachments.some(
+      const noticeAtt = p.attachments.find(
         a => a.kind === 'turn_notice' && Boolean(a.notice),
       );
-      if (hasNotice) {
-        lastNoticeIdx = i;
+      if (noticeAtt?.notice) {
+        if (!noticeAtt.notice.settled) {
+          lastNoticeIdx = i;
+        }
       } else if (p.authorKind !== 'human' && p.content.trim()) {
         lastCompletedAssistantIdx = i;
       }
@@ -813,6 +823,50 @@ function MasterChatContent({
       return channelTopPosts[lastNoticeIdx]?.id ?? null;
     }
     return null;
+  }, [channelTopPosts]);
+
+  const {settledNoticeTargetByPostId, deferredHumanPostIds} = useMemo(() => {
+    const targetMap = new Map<string, string>();
+    const deferredSet = new Set<string>();
+    for (let i = 0; i < channelTopPosts.length; i++) {
+      const p = channelTopPosts[i];
+      if (!p) continue;
+      const settledNotice = p.attachments.find(
+        a => a.kind === 'turn_notice' && a.notice?.settled === true,
+      );
+      if (!settledNotice) continue;
+      const rawPrefix = p.id.startsWith('chief-reply-')
+        ? p.id.slice('chief-reply-'.length).replace(/-r\d+$/, '')
+        : undefined;
+      const human =
+        (rawPrefix
+          ? channelTopPosts.find(
+              c => c.id === rawPrefix && c.authorKind === 'human',
+            )
+          : undefined) ??
+        channelTopPosts
+          .slice(0, i)
+          .reverse()
+          .find(c => c.authorKind === 'human');
+      if (human) {
+        const hasLaterCompleted = channelTopPosts
+          .slice(i + 1)
+          .some(
+            later =>
+              later.authorKind !== 'human' &&
+              later.content.trim().length > 0 &&
+              !later.attachments.some(a => a.kind === 'turn_notice'),
+          );
+        if (!hasLaterCompleted) {
+          targetMap.set(p.id, human.id);
+          deferredSet.add(human.id);
+        }
+      }
+    }
+    return {
+      settledNoticeTargetByPostId: targetMap,
+      deferredHumanPostIds: deferredSet,
+    };
   }, [channelTopPosts]);
 
   const hasContent =
@@ -945,6 +999,18 @@ function MasterChatContent({
   const handleRetryNoticeTurn = async (
     noticePost: CollabPostRecord,
   ): Promise<boolean> => {
+    const nextRun: ConversationRunOptions = {
+      ...displayRun,
+      mode: displayRun.mode ?? session?.executionMode ?? 'auto',
+      thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+    };
+    if (onRetryTurn) {
+      return onRetryTurn({
+        noticePostId: noticePost.id,
+        composerRun: nextRun,
+        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      });
+    }
     const channelId = currentChannel?.id ?? activeChannel;
     const matchedPromptId = noticePost.id.startsWith('chief-reply-')
       ? noticePost.id.slice('chief-reply-'.length)
@@ -970,11 +1036,7 @@ function MasterChatContent({
     return onPostMessage({
       channelId,
       intent: {id: crypto.randomUUID()},
-      composerRun: {
-        ...displayRun,
-        mode: displayRun.mode ?? session?.executionMode ?? 'auto',
-        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
-      },
+      composerRun: nextRun,
       thinkingLevel: canSetEffort ? thinkingLevel : undefined,
       content: retryContent,
       attachments: fallbackHuman?.attachments.length
@@ -2941,6 +3003,14 @@ function MasterChatContent({
       </header>
 
       <div className="mpw-scrollbody">
+        {errorText ? (
+          <RunErrorAlert
+            message={errorText}
+            language={language}
+            onDismiss={onDismissError}
+          />
+        ) : null}
+
         {!hasContent ? (
           <section
             className="mp-studio-home"
@@ -3145,33 +3215,6 @@ function MasterChatContent({
                     replyForHuman &&
                     planFromPost(replyForHuman),
                   );
-                  const ownsChief = matchingTurn?.postId === post.id;
-                  const sourcePlan = ownsChief
-                    ? (matchingTurn.planItems ?? chiefPlans.get(post.id))
-                    : chiefPlans.get(post.id);
-                  const stalePlan =
-                    ownsChief && sourcePlan === undefined
-                      ? priorPlan
-                      : undefined;
-                  const awaitsChild =
-                    post.id === lastUserPost &&
-                    sessionThreads.some(
-                      thread =>
-                        thread.sourcePostId === post.id &&
-                        !thread.error &&
-                        !thread.isStalled &&
-                        ['starting', 'running', 'monitoring'].includes(
-                          thread.status,
-                        ),
-                    );
-                  const sourcePhase =
-                    ownsChief &&
-                    matchingTurn.phase !== 'done' &&
-                    post.id === lastUserPost
-                      ? chiefPlanPhase(matchingTurn)
-                      : awaitsChild
-                        ? 'waiting'
-                        : 'settled';
                   const hasNewerActivePlan = Boolean(
                     activeTurn?.planItems?.length ||
                     (savedPlan &&
@@ -3475,6 +3518,7 @@ function MasterChatContent({
                                     language={language}
                                     canRetry={
                                       post.id === retryNoticePostId &&
+                                      !turnNotice.settled &&
                                       !activeTurn
                                     }
                                     busy={busy}
@@ -3623,25 +3667,67 @@ function MasterChatContent({
                           ) : null}
                         </ConversationTurn>
                       )}
-                      {isHuman &&
-                        !replyHasNoticePlan &&
-                        (post.id === lastUserPost ||
-                          ownsChief ||
-                          sourcePlan !== undefined) && (
-                          <PlanStreamCard
-                            planId={'chief-reply-' + post.id}
-                            items={sourcePlan ?? stalePlan}
-                            language={language}
-                            phase={stalePlan ? 'stale' : sourcePhase}
-                          />
-                        )}
-                      {activeTurn?.postId === post.id && (
-                        <ChiefTurnActivity
-                          turn={activeTurn}
-                          events={chiefToolEvents}
-                          language={language}
-                        />
-                      )}
+                      {(() => {
+                        const liveTargetHumanId = isHuman
+                          ? deferredHumanPostIds.has(post.id)
+                            ? undefined
+                            : post.id
+                          : settledNoticeTargetByPostId.get(post.id);
+                        if (!liveTargetHumanId) return null;
+                        const ownsTarget =
+                          matchingTurn?.postId === liveTargetHumanId;
+                        const targetPlan = ownsTarget
+                          ? (matchingTurn.planItems ??
+                            chiefPlans.get(liveTargetHumanId))
+                          : chiefPlans.get(liveTargetHumanId);
+                        const targetStalePlan =
+                          ownsTarget && targetPlan === undefined
+                            ? priorPlan
+                            : undefined;
+                        const awaitsTargetChild =
+                          liveTargetHumanId === lastUserPost &&
+                          sessionThreads.some(
+                            thread =>
+                              thread.sourcePostId === liveTargetHumanId &&
+                              !thread.error &&
+                              !thread.isStalled &&
+                              ['starting', 'running', 'monitoring'].includes(
+                                thread.status,
+                              ),
+                          );
+                        const targetPhase =
+                          ownsTarget &&
+                          matchingTurn.phase !== 'done' &&
+                          liveTargetHumanId === lastUserPost
+                            ? chiefPlanPhase(matchingTurn)
+                            : awaitsTargetChild
+                              ? 'waiting'
+                              : 'settled';
+                        return (
+                          <>
+                            {(isHuman
+                              ? !replyHasNoticePlan &&
+                                (post.id === lastUserPost ||
+                                  ownsTarget ||
+                                  targetPlan !== undefined)
+                              : ownsTarget || targetPlan !== undefined) && (
+                              <PlanStreamCard
+                                planId={'chief-reply-' + liveTargetHumanId}
+                                items={targetPlan ?? targetStalePlan}
+                                language={language}
+                                phase={targetStalePlan ? 'stale' : targetPhase}
+                              />
+                            )}
+                            {activeTurn?.postId === liveTargetHumanId && (
+                              <ChiefTurnActivity
+                                turn={activeTurn}
+                                events={chiefToolEvents}
+                                language={language}
+                              />
+                            )}
+                          </>
+                        );
+                      })()}
                       {work &&
                         (() => {
                           const summaryPost = work.summary;

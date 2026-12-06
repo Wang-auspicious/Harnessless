@@ -3907,10 +3907,9 @@ body.studio .mpw-effort-row-val {
 }
 
 body.studio .mpw-effort-submenu {
-  position: absolute;
-  left: calc(100% + 6px);
-  bottom: 0;
+  position: fixed;
   width: 280px;
+  max-width: calc(100vw - 20px);
   padding: 10px;
   border-radius: 14px;
   border: 1px solid var(--ws-border-strong);
@@ -3922,11 +3921,6 @@ body.studio .mpw-effort-submenu {
   gap: 4px;
 }
 
-body.studio .mpw-effort-submenu.is-standalone {
-  position: fixed;
-  left: auto;
-  bottom: auto;
-}
 
 body.studio .mpw-effort-intro {
   margin: 0 0 6px;
@@ -6866,4 +6860,110 @@ body.studio #studio-sidebar .nav-thread-line.is-active {
 .sbs-worker-dot[data-status='running'],
 .sbs-worker-dot[data-status='starting'] {
   background: var(--ac-series-3);
+}
+
+body.studio .mpw-run-error {
+  width: min(748px, calc(100% - 32px));
+  margin: 10px auto 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ws-border-strong);
+  border-left: 3px solid var(--ws-coral);
+  border-radius: 12px;
+  background: var(--ws-coral-soft);
+  color: var(--ws-ink);
+  font-size: 12.5px;
+}
+
+body.studio .mpw-run-error.is-config {
+  border-left-color: var(--ws-amber);
+  background: var(--ws-amber-soft);
+}
+
+body.studio .mpw-run-error-head,
+body.studio .mpw-run-error-details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+body.studio .mpw-run-error-kind {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ws-surface-raised);
+  border: 1px solid var(--ws-border-strong);
+  color: var(--ws-coral);
+  font-weight: 600;
+}
+
+body.studio .mpw-run-error.is-config .mpw-run-error-kind {
+  color: var(--ws-amber);
+}
+
+body.studio .mpw-run-error-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.studio .mpw-run-error-action {
+  flex: none;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--ws-border-strong);
+  border-radius: 6px;
+  background: var(--ws-surface-raised);
+  color: var(--ws-ink-secondary);
+  cursor: pointer;
+}
+
+body.studio .mpw-run-error-action.is-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+body.studio .mpw-run-error-details {
+  margin-top: 6px;
+  color: var(--ws-ink-secondary);
+}
+
+body.studio .mpw-run-error-details summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+body.studio .mpw-run-error-details summary::-webkit-details-marker {
+  display: none;
+}
+
+body.studio .mpw-run-error-details pre {
+  max-height: 180px;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--ws-surface-raised);
+  color: var(--ws-ink);
+  font: 11.5px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.studio .is-claude-popup {
+  position: fixed !important;
+  z-index: 1000;
+  right: auto !important;
+  max-height: min(560px, calc(100vh - 20px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+body.studio .mpw-model-menu.is-claude-model-card {
+  width: min(326px, calc(100vw - 20px));
 }

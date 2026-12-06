@@ -4520,8 +4520,6 @@ span.mp-chat-diff-path {
   width: 214px;
   min-width: 128px;
   max-width: calc(100vw - 16px);
-  max-height: none;
-  overflow: visible;
 }
 
 .mpw-model-menu,

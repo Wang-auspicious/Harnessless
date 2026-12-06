@@ -1039,6 +1039,130 @@ export class RequirementsCollabEngine {
     return {interrupted: true};
   }
 
+  async retrySessionTurn(
+    sessionId: string,
+    input: {
+      readonly noticePostId: string;
+      readonly composerRun?: ConversationRunOptions;
+      readonly thinkingLevel?: ChannelPostRequest['thinkingLevel'];
+    },
+  ): Promise<{readonly retried: boolean; readonly sourcePostId: string}> {
+    const isEn = this.isSessionEnglish(sessionId);
+    const prepared = this.store.atomic(() => {
+      const noticeRow = this.db
+        .prepare(
+          'SELECT * FROM v4_collab_posts WHERE id = ? AND session_id = ?',
+        )
+        .get(input.noticePostId, sessionId) as SqlRow | undefined;
+      if (!noticeRow) {
+        throw new ForgeError('NOT_FOUND', 'Retry notice post not found', 404);
+      }
+      const noticePost = this.mapPostRow(noticeRow);
+      const rawPrefixId = noticePost.id.startsWith('chief-reply-')
+        ? noticePost.id.slice('chief-reply-'.length).replace(/-r\d+$/, '')
+        : undefined;
+      const matchedHuman =
+        (rawPrefixId
+          ? (this.db
+              .prepare(
+                "SELECT * FROM v4_collab_posts WHERE id = ? AND session_id = ? AND author_kind = 'human'",
+              )
+              .get(rawPrefixId, sessionId) as SqlRow | undefined)
+          : undefined) ??
+        (this.db
+          .prepare(
+            "SELECT * FROM v4_collab_posts WHERE session_id = ? AND channel_id = ? AND author_kind = 'human' AND rowid <= (SELECT rowid FROM v4_collab_posts WHERE id = ?) ORDER BY rowid DESC LIMIT 1",
+          )
+          .get(sessionId, noticePost.channelId, noticePost.id) as
+          SqlRow | undefined);
+      if (!matchedHuman) {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'No originating user message found for retry',
+          400,
+        );
+      }
+      const sourcePost = this.mapPostRow(matchedHuman);
+      const sourcePostId = sourcePost.id;
+      const settledAttachments = noticePost.attachments
+        .filter(att => att.traceMode !== 'plan')
+        .map(att =>
+          att.kind === 'turn_notice' && att.notice
+            ? {
+                ...att,
+                notice: {
+                  ...att.notice,
+                  settled: true,
+                  retryable: false,
+                },
+              }
+            : att,
+        );
+      const updatedAt = nowIso();
+      this.db
+        .prepare(
+          'UPDATE v4_collab_posts SET attachments_json = ?, updated_at = ? WHERE id = ?',
+        )
+        .run(JSON.stringify(settledAttachments), updatedAt, noticePost.id);
+      const refreshedRow = this.db
+        .prepare('SELECT * FROM v4_collab_posts WHERE id = ?')
+        .get(noticePost.id) as SqlRow;
+      const refreshedPost = this.mapPostRow(refreshedRow);
+      this.store.afterCommit(() =>
+        this.publish({
+          type: 'v4.collab.post',
+          sessionId,
+          post: refreshedPost,
+        }),
+      );
+      if (input.composerRun) {
+        this.db
+          .prepare(
+            'INSERT INTO v4_post_run_options(post_id, options_json) VALUES (?, ?) ON CONFLICT(post_id) DO UPDATE SET options_json = excluded.options_json',
+          )
+          .run(sourcePostId, JSON.stringify(input.composerRun));
+      }
+      this.chief.journal.reopenForRetry(sourcePostId);
+      const existingQueue = this.db
+        .prepare(
+          "SELECT id FROM v4_collab_unread_queue WHERE session_id = ? AND post_id = ? AND target_agent_id = 'chief-supervisor' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get(sessionId, sourcePostId) as {id?: string} | undefined;
+      if (existingQueue?.id) {
+        this.db
+          .prepare(
+            "UPDATE v4_collab_unread_queue SET status = 'queued', processed_at = NULL WHERE id = ?",
+          )
+          .run(existingQueue.id);
+      } else {
+        this.db
+          .prepare(
+            `INSERT INTO v4_collab_unread_queue
+             (id, session_id, channel_id, post_id, target_agent_id, target_agent_name, from_author, summary, status, created_at, processed_at)
+             VALUES (?, ?, ?, ?, 'chief-supervisor', 'Coordinator', ?, ?, 'queued', ?, NULL)`,
+          )
+          .run(
+            `queue-retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            sessionId,
+            sourcePost.channelId,
+            sourcePostId,
+            sourcePost.authorName,
+            sourcePost.content.slice(0, 200),
+            updatedAt,
+          );
+      }
+      return {sourcePostId};
+    });
+    const delivered = await this.drainUnreadQueue(
+      sessionId,
+      prepared.sourcePostId,
+      isEn,
+      true,
+      input.composerRun?.thinkingLevel ?? input.thinkingLevel,
+    );
+    return {retried: delivered >= 0, sourcePostId: prepared.sourcePostId};
+  }
+
   private resolveAgent(handleOrId: string): AgentPersonaRecord | undefined {
     const clean = handleOrId.replace(/^@/, '').toLowerCase();
     return this.gateway
@@ -3843,6 +3967,23 @@ export class RequirementsCollabEngine {
                 }
               : undefined,
       });
+      const hasSettledNoticePrior = (() => {
+        const prevRow = this.db
+          .prepare('SELECT attachments_json FROM v4_collab_posts WHERE id = ?')
+          .get('chief-reply-' + post.id) as
+          {attachments_json?: string} | undefined;
+        if (!prevRow?.attachments_json) return false;
+        const prevAtts = parseJson<PostAttachment[]>(
+          String(prevRow.attachments_json),
+          [],
+        );
+        return prevAtts.some(
+          att => att?.kind === 'turn_notice' && att.notice?.settled === true,
+        );
+      })();
+      const continuationReplyId = hasSettledNoticePrior
+        ? `chief-reply-${post.id}-r${Date.now()}`
+        : undefined;
       this.store.atomic(() => {
         if (!this.chief.journal.replyId(post.id)) {
           const waitingRun =
@@ -3861,7 +4002,12 @@ export class RequirementsCollabEngine {
                     ? `chief-dispatch-${post.id}-${Date.now()}`
                     : 'chief-dispatch-' + post.id,
                 }
-              : {}),
+              : continuationReplyId
+                ? {
+                    replyToSourceId: undefined,
+                    id: continuationReplyId,
+                  }
+                : {}),
             modelLabel: reply.modelLabel,
             content: reply.content,
             attachments: [
@@ -4055,8 +4201,31 @@ export class RequirementsCollabEngine {
             subtitle: notice.hint,
             notice,
           });
+          const hasSettledPrior = (() => {
+            const prevRow = this.db
+              .prepare(
+                'SELECT attachments_json FROM v4_collab_posts WHERE id = ?',
+              )
+              .get('chief-reply-' + post.id) as
+              {attachments_json?: string} | undefined;
+            if (!prevRow?.attachments_json) return false;
+            const prevAtts = parseJson<PostAttachment[]>(
+              String(prevRow.attachments_json),
+              [],
+            );
+            return prevAtts.some(
+              att =>
+                att?.kind === 'turn_notice' && att.notice?.settled === true,
+            );
+          })();
           this.postAgentNotice(session.id, {
             ...origin,
+            ...(hasSettledPrior
+              ? {
+                  replyToSourceId: undefined,
+                  id: `chief-reply-${post.id}-r${Date.now()}`,
+                }
+              : {}),
             modelLabel: stoppedByUser
               ? isEn
                 ? 'Session interrupted'

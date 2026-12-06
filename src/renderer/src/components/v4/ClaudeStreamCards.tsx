@@ -1853,17 +1853,26 @@ export function TurnInlineNoticeRow({
   readonly hasIncompletePlan?: boolean;
   readonly onRetryTurn?: () => Promise<boolean> | boolean | void;
 }): ReactElement {
+  const isSettled = Boolean(notice.settled);
+  const showWrappedCard = Boolean(canRetry && !isSettled && onRetryTurn);
   const [expanded, setExpanded] = useState(
-    defaultExpanded ??
-      (notice.kind === 'usage_limit' ||
-        notice.kind === 'model_unavailable' ||
-        notice.kind === 'auth'),
+    isSettled
+      ? false
+      : (defaultExpanded ??
+          (notice.kind === 'usage_limit' ||
+            notice.kind === 'model_unavailable' ||
+            notice.kind === 'auth')),
   );
   const [copied, setCopied] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const hasDetails = Boolean(notice.details?.trim());
   const isLimit = notice.kind === 'usage_limit' || notice.kind === 'rate_limit';
-  const showRetryCard = Boolean(canRetry && onRetryTurn);
+
+  useEffect(() => {
+    if (isSettled) {
+      setExpanded(false);
+    }
+  }, [isSettled]);
 
   const handleRetry = useCallback(() => {
     if (!onRetryTurn || busy || retrying) return;
@@ -1872,7 +1881,7 @@ export function TurnInlineNoticeRow({
   }, [onRetryTurn, busy, retrying]);
 
   useEffect(() => {
-    if (!showRetryCard || busy) return;
+    if (!showWrappedCard || busy) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;
       const active = document.activeElement;
@@ -1882,118 +1891,126 @@ export function TurnInlineNoticeRow({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showRetryCard, busy, handleRetry]);
+  }, [showWrappedCard, busy, handleRetry]);
 
-  const retrySummaryText = activeModelLabel
-    ? hasIncompletePlan
-      ? t(
-          language,
-          `上一轮在完成全部计划前停止，保留未完成进度。当前已选择 ${activeModelLabel}，可直接从断点接续。`,
-          `This turn paused with plan progress preserved. Ready to resume with ${activeModelLabel}.`,
-        )
-      : t(
-          language,
-          `当前请求未完成（${notice.label}）。切换至可用模型后，可直接使用 ${activeModelLabel} 重试上一条请求。`,
-          `This request could not complete (${notice.label}). Ready to retry with ${activeModelLabel}.`,
-        )
-    : hasIncompletePlan
-      ? t(
-          language,
-          '上一轮未完成且已保留计划步骤，更换模型或等待恢复后可直接点击重试继续。',
-          'This turn stopped before finishing and preserved the active plan. Retry to continue.',
-        )
-      : t(
-          language,
-          '切换底部模型或等待配额恢复后，可直接点击下方按钮重试上一条请求。',
-          'Switch models below or retry this request once available.',
-        );
+  const noticeHeader = (
+    <div className="cds-inline-notice-head">
+      <span
+        className={`cds-inline-notice-icon ${isLimit ? 'is-limit' : 'is-warning'}`}
+        aria-hidden="true"
+      >
+        <CdsIcon
+          name={isLimit ? 'UsageGaugeHigh' : 'Warning'}
+          size="sm"
+          className="cds-inline-notice-glyph"
+        />
+      </span>
+      <span className="cds-inline-notice-label">{notice.label}</span>
+    </div>
+  );
 
-  const retryQuestion = activeModelLabel
-    ? t(
-        language,
-        `使用 ${activeModelLabel} 重试并继续？`,
-        `Retry with ${activeModelLabel}?`,
-      )
-    : t(language, '重试上一步任务？', 'Retry failed turn?');
-
-  return (
-    <div
-      className="cds-inline-notice-row"
-      data-notice-kind={notice.kind}
-      data-testid="turn-inline-notice"
-      role="status"
-    >
-      <div className="cds-inline-notice-head">
+  const detailsSection = hasDetails ? (
+    <>
+      <button
+        type="button"
+        className="cds-inline-notice-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(prev => !prev)}
+      >
+        <span>{t(language, '查看详情', 'View details')}</span>
         <span
-          className={`cds-inline-notice-icon ${isLimit ? 'is-limit' : 'is-warning'}`}
+          className={`cds-inline-notice-chevron ${expanded ? 'is-open' : ''}`}
           aria-hidden="true"
         >
-          <CdsIcon
-            name={isLimit ? 'UsageGaugeHigh' : 'Warning'}
-            size="sm"
-            className="cds-inline-notice-glyph"
-          />
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path
+              d="M3 4.5L6 7.5L9 4.5"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
         </span>
-        <span className="cds-inline-notice-label">{notice.label}</span>
-      </div>
-      {hasDetails ? (
-        <>
+      </button>
+      {expanded ? (
+        <div
+          className="cds-inline-notice-card"
+          data-testid="turn-notice-details"
+        >
           <button
             type="button"
-            className="cds-inline-notice-toggle"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(prev => !prev)}
+            className="cds-inline-notice-copy"
+            aria-label={t(language, '复制详情', 'Copy details')}
+            title={t(language, '复制详情', 'Copy details')}
+            onClick={() => {
+              const payload = notice.details ?? '';
+              if (!payload) return;
+              void navigator.clipboard?.writeText(payload).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1600);
+              });
+            }}
           >
-            <span>{t(language, '查看详情', 'View details')}</span>
-            <span
-              className={`cds-inline-notice-chevron ${expanded ? 'is-open' : ''}`}
-              aria-hidden="true"
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-                <path
-                  d="M3 4.5L6 7.5L9 4.5"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </span>
+            <CdsIcon name={copied ? 'Check' : 'Copy'} size="xs" />
           </button>
-          {expanded ? (
-            <div
-              className="cds-inline-notice-card"
-              data-testid="turn-notice-details"
-            >
-              <button
-                type="button"
-                className="cds-inline-notice-copy"
-                aria-label={t(language, '复制详情', 'Copy details')}
-                title={t(language, '复制详情', 'Copy details')}
-                onClick={() => {
-                  const payload = notice.details ?? '';
-                  if (!payload) return;
-                  void navigator.clipboard?.writeText(payload).then(() => {
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1600);
-                  });
-                }}
-              >
-                <CdsIcon name={copied ? 'Check' : 'Copy'} size="xs" />
-              </button>
-              <pre className="cds-inline-notice-details">{notice.details}</pre>
-            </div>
-          ) : null}
-        </>
+          <pre className="cds-inline-notice-details">{notice.details}</pre>
+        </div>
       ) : null}
-      {showRetryCard ? (
-        <div className="cds-inline-retry-card" data-testid="turn-retry-card">
-          <p className="cds-inline-retry-summary">{retrySummaryText}</p>
-          <div className="cds-inline-retry-question">{retryQuestion}</div>
-          <div className="cds-inline-retry-actions">
+    </>
+  ) : null;
+
+  if (showWrappedCard) {
+    const retrySummaryText = activeModelLabel
+      ? hasIncompletePlan
+        ? t(
+            language,
+            `当前请求未完成，未完成计划进度已保留。底部已选中「${activeModelLabel}」，点击右下角即可原地重试并继续推进。`,
+            `This turn paused with plan progress preserved. Ready to continue with ${activeModelLabel}.`,
+          )
+        : t(
+            language,
+            `当前请求未能完成。可先在底部切换模型，当前已选「${activeModelLabel}」，点击右下角即可原地重试。`,
+            `This turn could not complete. Ready to retry in place with ${activeModelLabel}.`,
+          )
+      : hasIncompletePlan
+        ? t(
+            language,
+            '当前请求未完成且计划进度已保留，切换可用模型后点击右下角重试即可继续。',
+            'This turn paused with plan progress preserved. Switch models or retry to continue.',
+          )
+        : t(
+            language,
+            '切换底部模型或等待配额恢复后，点击右下角重试即可原地继续。',
+            'Switch models below or retry in place once ready.',
+          );
+
+    return (
+      <div
+        className="claude-session-approval-wrap cds-recovery-wrap"
+        data-testid="turn-retry-card"
+      >
+        <div className="claude-needs-input-row">
+          <span className="claude-needs-input-ring" aria-hidden="true" />
+          <span className="claude-needs-input-pill">
+            {t(language, '等待操作', 'Needs your input')}
+          </span>
+        </div>
+        <div
+          className="claude-session-approval-card cds-recovery-card"
+          data-notice-kind={notice.kind}
+          data-testid="turn-inline-notice"
+          role="group"
+        >
+          <div className="cds-recovery-card-body">
+            {noticeHeader}
+            {detailsSection}
+            <p className="cds-inline-retry-summary">{retrySummaryText}</p>
+          </div>
+          <div className="claude-session-approval-foot">
             <button
               type="button"
-              className="claude-approval-btn is-primary"
+              className="claude-approval-btn is-retry-white"
               data-testid="turn-retry-btn"
               disabled={busy || retrying}
               onClick={handleRetry}
@@ -2007,7 +2024,7 @@ export function TurnInlineNoticeRow({
                         `重试 · ${activeModelLabel}`,
                         `Retry · ${activeModelLabel}`,
                       )
-                    : t(language, '重试并继续', 'Retry turn')}
+                    : t(language, '重试', 'Retry')}
               </span>
               <kbd className="claude-approval-kbd" aria-hidden="true">
                 Ctrl ↵
@@ -2015,7 +2032,20 @@ export function TurnInlineNoticeRow({
             </button>
           </div>
         </div>
-      ) : null}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="cds-inline-notice-row"
+      data-notice-kind={notice.kind}
+      data-settled={isSettled ? 'true' : undefined}
+      data-testid="turn-inline-notice"
+      role="status"
+    >
+      {noticeHeader}
+      {detailsSection}
     </div>
   );
 }

@@ -891,6 +891,7 @@ export interface TurnNoticeRecord {
   readonly providerName?: string;
   readonly modelId?: string;
   readonly retryable?: boolean;
+  readonly settled?: boolean;
 }
 
 export interface TurnRetryState {

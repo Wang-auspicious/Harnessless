@@ -2970,6 +2970,24 @@ export function ForgeStudioApp({
     await v4Api.interruptSession(sid).catch(() => undefined);
   };
 
+  const handleRetrySessionTurn = async (input: {
+    readonly noticePostId: string;
+    readonly composerRun?: ConversationRunOptions;
+    readonly thinkingLevel?: ChatReasoningEffort;
+  }): Promise<boolean> => {
+    const sid = selectedSession.current ?? activeSessionId;
+    if (!sid) return false;
+    let retried = false;
+    await withChatBusy(async claim => {
+      claim(sid);
+      const res = await v4Api.retrySessionTurn(sid, input);
+      applySessionDetail(res.session);
+      await loadSessionDetail(sid);
+      retried = res.retried;
+    });
+    return retried;
+  };
+
   const handleActivateProfile = async (profileId: string): Promise<void> => {
     await withBusy(async () => {
       const res = await v4Api.activateProfile(profileId);
@@ -3720,6 +3738,7 @@ export function ForgeStudioApp({
                     onOpenTab={openInspectorTab}
                     onOpenSettings={openSettings}
                     onInterruptTurn={handleInterruptSession}
+                    onRetryTurn={handleRetrySessionTurn}
                     onSendTurn={handleSendTurn}
                     onPostMessage={handlePostMessage}
                     onPostHistory={handlePostHistory}

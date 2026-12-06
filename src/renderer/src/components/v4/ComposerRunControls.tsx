@@ -1,3 +1,4 @@
+import {createPortal} from 'react-dom';
 import {
   useEffect,
   useId,
@@ -11,12 +12,14 @@ import type {
   ConversationRunOptions,
   AgentPersonaRecord,
 } from '../../../../shared/v4-types.ts';
-import {ComposerToolbar} from './ConversationComposer.tsx';
+import {ComposerToolbar, hasCliEffort} from './ConversationComposer.tsx';
 import type {ModelCatalogEntry} from './composer-models.ts';
 import {
   anchorAboveRect,
+  anchorSiblingPopup,
   popupPosToStyle,
   type AnchoredPopupPos,
+  type AnchoredPopupPlacement,
 } from './composer-popup.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
@@ -117,8 +120,18 @@ export function ComposerRunControls({
   const uid = useId();
   const idPrefix = thread ? 'thread-composer-' + uid : 'composer';
   const [activePopup, setActivePopup] = useState<Menu | null>(null);
-  const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({left: 0});
+  const [popupPos, setPopupPos] = useState<AnchoredPopupPos>({
+    left: 10,
+    maxHeight: window.innerHeight - 20,
+  });
+  const [siblingPlacement, setSiblingPlacement] =
+    useState<AnchoredPopupPlacement>({
+      pos: {left: 10, maxHeight: window.innerHeight - 20},
+      side: 'right',
+    });
   const root = useRef<HTMLDivElement>(null);
+  const activeCli =
+    activeEntry?.cliId ?? runOptions.cliId ?? coordinator?.harnessId;
   const executionLabel =
     executionMode === 'live'
       ? t(language, '实时', 'Live')
@@ -135,6 +148,16 @@ export function ComposerRunControls({
     setPopupPos(anchorAboveRect(anchor, width, height, align));
     setActivePopup(current => (current === id ? null : id));
     setModelMoreOpen(false);
+    setEffortSubmenuOpen(false);
+  }
+  function openSiblingPopup(id: 'effort' | 'more', _width: number): void {
+    if (id === 'effort') {
+      setModelMoreOpen(false);
+      setEffortSubmenuOpen(true);
+    } else {
+      setEffortSubmenuOpen(false);
+      setModelMoreOpen(true);
+    }
   }
   useEffect(() => {
     if (!activePopup) return;
@@ -159,9 +182,28 @@ export function ComposerRunControls({
   const modelBtnRef = useRef<HTMLButtonElement | null>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
   const modelOpeningFocus = useRef<'current' | 'first' | 'last'>('current');
+  const effortTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [modelMoreOpen, setModelMoreOpen] = useState(false);
   const [effortSubmenuOpen, setEffortSubmenuOpen] = useState(false);
+  useEffect(() => {
+    if (activePopup !== 'model' || (!effortSubmenuOpen && !modelMoreOpen))
+      return;
+    const anchor = effortSubmenuOpen
+      ? effortTriggerRef.current
+      : moreTriggerRef.current;
+    if (!anchor) return;
+    const update = () => {
+      setSiblingPlacement(
+        anchorSiblingPopup(anchor, effortSubmenuOpen ? 280 : 320, 320),
+      );
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [activePopup, effortSubmenuOpen, modelMoreOpen]);
+
   const availableEffortLevels = useMemo(() => {
     const modelEfforts = activeEntry?.supportedEfforts;
     if (Array.isArray(modelEfforts)) {
@@ -170,14 +212,18 @@ export function ComposerRunControls({
       );
     }
     if (canSetEffort) {
-      return EFFORT_LEVELS.filter(lvl =>
-        (['low', 'medium', 'high'] as const).includes(
-          lvl.backendValue as 'low' | 'medium' | 'high',
-        ),
-      );
+      const allowMax =
+        activeEntry?.supportsEffort === true &&
+        ['claude', 'claude-code', 'agy'].includes(activeCli ?? '');
+      return EFFORT_LEVELS.filter(lvl => lvl.value !== 'max' || allowMax);
     }
     return [];
-  }, [activeEntry?.supportedEfforts, canSetEffort]);
+  }, [
+    activeCli,
+    activeEntry?.supportedEfforts,
+    activeEntry?.supportsEffort,
+    canSetEffort,
+  ]);
   const hasEffortChoices = availableEffortLevels.length > 0;
   const rawEffort: EffortLevelValue =
     runOptions.thinkingLevel === 'xhigh'
@@ -319,18 +365,44 @@ export function ComposerRunControls({
   function selectModel(entry: ModelCatalogEntry) {
     closeModelMenu();
     const supported = entry.supportedEfforts;
-    const currentEffort = runOptions.thinkingLevel ?? 'high';
-    const nextEffort =
-      supported && supported.length > 0
-        ? supported.includes(currentEffort)
-          ? currentEffort
-          : (entry.defaultEffort ?? supported[0])
+    let nextThinkingLevel: ConversationRunOptions['thinkingLevel'];
+    if (Array.isArray(supported)) {
+      const currentEffort = runOptions.thinkingLevel ?? 'high';
+      nextThinkingLevel =
+        supported.length > 0
+          ? supported.includes(currentEffort)
+            ? currentEffort
+            : (entry.defaultEffort ?? supported[0])
+          : undefined;
+    } else {
+      const nextCli = entry.cliId ?? undefined;
+      const supportsEffort = entry.providerId
+        ? entry.supportsEffort === true
+        : hasCliEffort(nextCli);
+      const nextMax =
+        supportsEffort &&
+        ['claude', 'claude-code', 'agy'].includes(nextCli ?? '');
+      const requested =
+        runOptions.thinkingLevel === 'xhigh'
+          ? 'extra'
+          : (runOptions.thinkingLevel ?? 'high');
+      const allowed: readonly EffortLevelValue[] = nextMax
+        ? ['low', 'medium', 'high', 'extra', 'max']
+        : supportsEffort
+          ? ['low', 'medium', 'high', 'extra']
+          : [];
+      const nextEffort = allowed.includes(requested) ? requested : 'high';
+      nextThinkingLevel = allowed.length
+        ? nextEffort === 'extra'
+          ? 'xhigh'
+          : nextEffort
         : undefined;
+    }
     setRunOptions({
       cliId: entry.cliId,
       providerId: entry.providerId,
       model: entry.modelId,
-      thinkingLevel: nextEffort,
+      thinkingLevel: nextThinkingLevel,
     });
     const recent = [
       entry.key,
@@ -459,15 +531,12 @@ export function ComposerRunControls({
       {activePopup === 'model' ? (
         <div
           ref={modelMenuRef}
-          className="mpw-model-menu is-claude-model-card"
+          className="mpw-model-menu is-claude-model-card is-claude-popup"
           id={idPrefix + '-model-menu'}
           role="listbox"
           aria-label="Model catalog"
           onKeyDown={onModelKeyDown}
-          style={{
-            ...popupPosToStyle(popupPos),
-            overflow: 'visible',
-          }}
+          style={popupPosToStyle(popupPos)}
         >
           {thread && (
             <button
@@ -553,7 +622,10 @@ export function ComposerRunControls({
                           {entry.label}
                         </span>
                         {entry.provider ? (
-                          <span className="mpw-model-dot-sep">
+                          <span
+                            className="mpw-model-source"
+                            title={entry.provider}
+                          >
                             · {entry.provider}
                           </span>
                         ) : null}
@@ -580,17 +652,20 @@ export function ComposerRunControls({
           {/* Dynamic Model-Driven Effort Row */}
           {hasEffortChoices ? (
             <button
+              ref={effortTriggerRef}
               type="button"
               data-testid="effort-menu-trigger"
               className={`mpw-model-row mpw-effort-trigger-row ${effortSubmenuOpen ? 'is-open' : ''}`}
               aria-expanded={effortSubmenuOpen}
               onMouseEnter={() => {
-                setModelMoreOpen(false);
-                setEffortSubmenuOpen(true);
+                openSiblingPopup('effort', 280);
               }}
               onClick={() => {
-                setModelMoreOpen(false);
-                setEffortSubmenuOpen(prev => !prev);
+                if (effortSubmenuOpen) {
+                  setEffortSubmenuOpen(false);
+                } else {
+                  openSiblingPopup('effort', 280);
+                }
               }}
             >
               <span className="mpw-model-label">
@@ -605,16 +680,15 @@ export function ComposerRunControls({
 
           {modelCatalog.length > effectivePinnedEntries.length ? (
             <button
+              ref={moreTriggerRef}
               type="button"
               className="mpw-model-row mpw-model-more"
               aria-expanded={modelMoreOpen}
               onMouseEnter={() => {
-                setEffortSubmenuOpen(false);
-                setModelMoreOpen(true);
+                openSiblingPopup('more', 320);
               }}
               onClick={() => {
-                setEffortSubmenuOpen(false);
-                setModelMoreOpen(true);
+                openSiblingPopup('more', 320);
               }}
             >
               <span className="mpw-model-label">
@@ -650,124 +724,125 @@ export function ComposerRunControls({
             </button>
           )}
 
-          {/* Docked Right-Side Dynamic Effort Submenu */}
-          {effortSubmenuOpen && hasEffortChoices ? (
-            <div
-              className="mpw-effort-submenu"
-              id={idPrefix + '-effort-menu'}
-              data-testid="effort-submenu-popup"
-              role="dialog"
-              aria-label="Reasoning effort"
-            >
-              <p className="mpw-effort-intro">
-                {t(
-                  language,
-                  '更高的推理深度会给出更严谨的分析，但耗时更长并更快消耗额度。',
-                  'Higher effort means more thorough responses, but takes longer and uses your limits faster.',
-                )}
-              </p>
-              <div className="mpw-effort-options">
-                {availableEffortLevels.map(lvl => {
-                  const selected = effort === lvl.value;
-                  return (
-                    <button
-                      key={lvl.value}
-                      type="button"
-                      data-testid={`effort-option-${lvl.value}`}
-                      className={`mpw-effort-option ${selected ? 'is-selected' : ''}`}
-                      onClick={() => {
-                        setEffort(lvl.value);
-                      }}
-                    >
-                      <span className="mpw-effort-opt-copy">
-                        <span className="mpw-effort-opt-head">
-                          <strong>{lvl.label}</strong>
-                          {lvl.isDefault ? (
-                            <span className="mpw-effort-default-pill">
-                              {t(language, '默认', 'Default')}
+          {/* Viewport-clamped Dynamic Effort Submenu */}
+          {effortSubmenuOpen && hasEffortChoices
+            ? createPortal(
+                <div
+                  className="mpw-effort-submenu is-claude-popup"
+                  id={idPrefix + '-effort-menu'}
+                  data-testid="effort-submenu-popup"
+                  role="dialog"
+                  aria-label="Reasoning effort"
+                  data-side={siblingPlacement.side}
+                  style={popupPosToStyle(siblingPlacement.pos)}
+                >
+                  <p className="mpw-effort-intro">
+                    {t(
+                      language,
+                      '更高的推理深度会给出更严谨的分析，但耗时更长并更快消耗额度。',
+                      'Higher effort means more thorough responses, but takes longer and uses your limits faster.',
+                    )}
+                  </p>
+                  <div className="mpw-effort-options">
+                    {availableEffortLevels.map(lvl => {
+                      const selected = effort === lvl.value;
+                      return (
+                        <button
+                          key={lvl.value}
+                          type="button"
+                          data-testid={`effort-option-${lvl.value}`}
+                          className={`mpw-effort-option ${selected ? 'is-selected' : ''}`}
+                          onClick={() => {
+                            setEffort(lvl.value);
+                          }}
+                        >
+                          <span className="mpw-effort-opt-copy">
+                            <span className="mpw-effort-opt-head">
+                              <strong>{lvl.label}</strong>
+                              {lvl.isDefault ? (
+                                <span className="mpw-effort-default-pill">
+                                  {t(language, '默认', 'Default')}
+                                </span>
+                              ) : null}
+                              {lvl.hasInfo ? (
+                                <span
+                                  className="mpw-effort-info-dot"
+                                  title={lvl.description}
+                                >
+                                  i
+                                </span>
+                              ) : null}
+                            </span>
+                            <small>
+                              {language === 'en'
+                                ? lvl.description
+                                : lvl.descriptionZh}
+                            </small>
+                          </span>
+                          {selected ? (
+                            <span className="mpw-claude-check">
+                              <CdsIcon name="Check" size="xs" />
                             </span>
                           ) : null}
-                          {lvl.hasInfo ? (
-                            <span
-                              className="mpw-effort-info-dot"
-                              title={lvl.description}
-                            >
-                              i
-                            </span>
-                          ) : null}
-                        </span>
-                        <small>
-                          {language === 'en'
-                            ? lvl.description
-                            : lvl.descriptionZh}
-                        </small>
-                      </span>
-                      {selected ? (
-                        <span className="mpw-claude-check">
-                          <CdsIcon name="Check" size="xs" />
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>,
+                document.body,
+              )
+            : null}
 
-          {modelMoreOpen ? (
-            <div
-              className="mpw-model-menu mpw-model-more-panel"
-              role="group"
-              aria-label="More models"
-              style={{
-                left:
-                  popupPos.left + 324 + 312 <= window.innerWidth
-                    ? popupPos.left + 324
-                    : Math.max(12, popupPos.left - 320),
-                ...(popupPos.bottom !== undefined
-                  ? {bottom: popupPos.bottom, top: 'auto'}
-                  : {
-                      top: Math.max(42, (popupPos.top ?? 200) - 40),
-                    }),
-              }}
-            >
-              {modelCatalog.map(entry => {
-                const selected = activeEntry?.key === entry.key;
-                const brandId = resolveBrandForAgent({
-                  bindingKind: entry.bindingKind,
-                  providerId: entry.providerId,
-                  harnessId: entry.harnessId,
-                });
-                return (
-                  <button
-                    key={entry.key}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className="mpw-model-pin-row"
-                    onClick={() => selectModel(entry)}
-                  >
-                    <span className="mpw-model-pin-box">
-                      {selected ? <CdsIcon name="Check" size="xs" /> : null}
-                    </span>
-                    <span className="mpw-model-name">
-                      <AgentBrandIcon
-                        kernelId={brandId}
-                        theme={theme}
-                        size={14}
-                      />
-                      <span className="mpw-model-label" title={entry.label}>
-                        {entry.label}
-                      </span>
-                      <span className="mpw-model-source" title={entry.provider}>
-                        {entry.provider}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+          {modelMoreOpen
+            ? createPortal(
+                <div
+                  className="mpw-model-menu mpw-model-more-panel is-claude-popup"
+                  role="group"
+                  aria-label="More models"
+                  style={popupPosToStyle(siblingPlacement.pos)}
+                >
+                  {modelCatalog.map(entry => {
+                    const selected = activeEntry?.key === entry.key;
+                    const brandId = resolveBrandForAgent({
+                      bindingKind: entry.bindingKind,
+                      providerId: entry.providerId,
+                      harnessId: entry.harnessId,
+                    });
+                    return (
+                      <button
+                        key={entry.key}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        className="mpw-model-pin-row"
+                        onClick={() => selectModel(entry)}
+                      >
+                        <span className="mpw-model-pin-box">
+                          {selected ? <CdsIcon name="Check" size="xs" /> : null}
+                        </span>
+                        <span className="mpw-model-name">
+                          <AgentBrandIcon
+                            kernelId={brandId}
+                            theme={theme}
+                            size={14}
+                          />
+                          <span className="mpw-model-label" title={entry.label}>
+                            {entry.label}
+                          </span>
+                          <span
+                            className="mpw-model-source"
+                            title={entry.provider}
+                          >
+                            · {entry.provider}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>,
+                document.body,
+              )
+            : null}
         </div>
       ) : null}
 

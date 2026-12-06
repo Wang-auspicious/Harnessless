@@ -1355,6 +1355,62 @@ export async function handleV4Route(
     return true;
   }
 
+  const retryTurnMatch = /^\/api\/v4\/sessions\/([^/]+)\/retry$/.exec(path);
+  if (method === 'POST' && retryTurnMatch) {
+    const sessionId = decodeURIComponent(retryTurnMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const noticePostId = reqString(body, 'noticePostId', 200);
+    const thinkingLevel = optEnum(body, 'thinkingLevel', [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ] as const);
+    const rawComposerRun =
+      body.composerRun &&
+      typeof body.composerRun === 'object' &&
+      !Array.isArray(body.composerRun)
+        ? (body.composerRun as Record<string, unknown>)
+        : undefined;
+    const composerRun = rawComposerRun
+      ? {
+          cliId: optEnum(rawComposerRun, 'cliId', [
+            'claude',
+            'codex',
+            'gemini',
+            'opencode',
+            'pi',
+          ] as const),
+          providerId:
+            optString(rawComposerRun, 'providerId', '', 120) || undefined,
+          model: optString(rawComposerRun, 'model', '', 200) || undefined,
+          thinkingLevel: optEnum(rawComposerRun, 'thinkingLevel', [
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+          ] as const),
+          mode: optEnum(rawComposerRun, 'mode', [
+            'live',
+            'auto',
+            'local',
+          ] as const),
+        }
+      : undefined;
+    const retryResult = await master.collab.retrySessionTurn(sessionId, {
+      noticePostId,
+      composerRun,
+      thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
+    });
+    helpers.sendJson(res, 200, {
+      ...retryResult,
+      session: master.getSessionDetail(sessionId),
+    });
+    return true;
+  }
+
   if (method === 'GET' && path === '/api/v4/dashboard') {
     helpers.sendJson(res, 200, master.collab.getDashboardSummary());
     return true;
