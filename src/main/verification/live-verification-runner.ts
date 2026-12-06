@@ -20,6 +20,13 @@ import {
   type DeployedVerificationReport,
   type RuntimeProbeResult,
 } from './e2e-runtime-verifier.ts';
+import {
+  evaluateVerificationRubric,
+  scanDeterministicHygieneRules,
+  type BlindChecklistEvaluationItem,
+  type VerificationRubricReport,
+} from './verification-rubric.ts';
+import {scopesOverlap} from '../core/glob-scope.ts';
 
 export interface WriteIsolationResult {
   readonly ok: boolean;
@@ -48,6 +55,7 @@ export interface LiveVerificationBundle {
   readonly writeIsolation: WriteIsolationResult;
   readonly runtime: DeployedVerificationReport | null;
   readonly riskAudit: RiskAuditReport;
+  readonly rubric: VerificationRubricReport;
   readonly completionGate: VerificationGateDecision;
   readonly htmlReportPath: string | null;
   readonly jsonReportPath: string | null;
@@ -240,6 +248,40 @@ export function renderVerificationHtmlReport(
           .join('\n')
       : '<tr><td colspan="4" style="color:#15803d">0 P0/P1 findings detected.</td></tr>';
 
+  const rubricHardGateRows = bundle.rubric.hardGates
+    .map(
+      g =>
+        `<tr><td><code>${escapeHtml(g.gateId)}</code></td><td>${escapeHtml(g.title)}</td><td style="color:${g.passed ? '#15803d' : '#b91c1c'};font-weight:700">${g.passed ? 'PASS' : 'FAIL'}</td><td>${escapeHtml(g.evidence)}</td></tr>`,
+    )
+    .join('\n');
+
+  const rubricDimRows = bundle.rubric.dimensions
+    .map(
+      d =>
+        `<tr><td><strong>${escapeHtml(d.dimensionId)}</strong></td><td>${escapeHtml(d.title)}</td><td><strong>${d.earnedPoints} / ${d.maxPoints}</strong></td><td><code>${escapeHtml(d.formula)}</code></td><td>${escapeHtml(d.details)}</td></tr>`,
+    )
+    .join('\n');
+
+  const deductionRows =
+    bundle.rubric.deductions.length > 0
+      ? bundle.rubric.deductions
+          .map(
+            d =>
+              `<tr><td><code>${escapeHtml(d.ruleId)}</code></td><td>${escapeHtml(d.dimensionId)}</td><td><strong>${d.severity}</strong></td><td style="color:#b91c1c;font-weight:600">-${d.penalty}</td><td><code>${escapeHtml(d.file ? `${d.file}${d.line ? `:${d.line}` : ''}` : '—')}</code></td><td>${escapeHtml(d.evidence)}</td></tr>`,
+          )
+          .join('\n')
+      : '<tr><td colspan="6" style="color:#15803d">0 deductions recorded.</td></tr>';
+
+  const blindChecklistRows =
+    bundle.rubric.blindChecklistEvaluated.length > 0
+      ? bundle.rubric.blindChecklistEvaluated
+          .map(
+            c =>
+              `<tr><td><code>${escapeHtml(c.id)}</code></td><td style="color:${(c.awardedPoints ?? 0) > 0 ? '#15803d' : '#b91c1c'};font-weight:600">${(c.awardedPoints ?? 0) > 0 ? `PASS (+${c.awardedPoints})` : `FAIL (0${c.rejectionReason ? ` · ${escapeHtml(c.rejectionReason)}` : ''})`}</td><td>${escapeHtml(c.evidence || '—')}</td></tr>`,
+          )
+          .join('\n')
+      : '<tr><td colspan="3" style="color:#6b7280">Zero-history blind checklist not supplied (0/10 awarded; never guessed).</td></tr>';
+
   const shotBlocks = (screenshots ?? [])
     .map(
       s =>
@@ -256,10 +298,11 @@ export function renderVerificationHtmlReport(
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; margin: 24px auto; max-width: 1120px; color: #111827; background: #f9fafb; padding: 0 16px; }
   .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 2px rgba(0,0,0,0.03); }
   .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; color: #fff; font-weight: 700; font-size: 13px; background: ${statusColor}; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-top: 14px; }
   .metric { background: #f3f4f6; border-radius: 8px; padding: 12px; }
   .metric small { display: block; color: #6b7280; font-size: 12px; }
   .metric strong { font-size: 18px; }
+  .formula { margin-top: 12px; padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; color: #0f172a; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
   th { background: #f9fafb; color: #374151; font-weight: 600; }
@@ -272,32 +315,57 @@ export function renderVerificationHtmlReport(
     <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
       <div>
         <h1 style="margin:0;font-size:22px">Live Verification Evidence · <code>${escapeHtml(bundle.changeId)}</code></h1>
-        <p style="margin:6px 0 0;color:#6b7280;font-size:13px">Verified at ${escapeHtml(bundle.verifiedAt)}</p>
+        <p style="margin:6px 0 0;color:#6b7280;font-size:13px">Rubric <code>${escapeHtml(bundle.rubric.rubricVersion)}</code> · Verified at ${escapeHtml(bundle.verifiedAt)}</p>
       </div>
-      <span class="badge">${statusLabel}</span>
+      <span class="badge">${statusLabel} · Grade ${bundle.rubric.grade} (${bundle.rubric.totalScore}/100)</span>
     </div>
     <div class="grid">
+      <div class="metric"><small>Rubric Quality Score</small><strong>${bundle.rubric.totalScore} / 100 (Grade ${bundle.rubric.grade})</strong></div>
+      <div class="metric"><small>Derived Risk Score</small><strong>${bundle.rubric.riskScore} / 100 (${bundle.riskAudit.riskTier})</strong></div>
       <div class="metric"><small>Write Isolation</small><strong>${escapeHtml(bundle.writeIsolation.code)}</strong></div>
-      <div class="metric"><small>Risk Score</small><strong>${bundle.riskAudit.riskScore} / 100 (${bundle.riskAudit.riskTier})</strong></div>
       <div class="metric"><small>Probes Passed</small><strong>${(bundle.runtime?.results ?? []).filter(r => r.passed).length} / ${(bundle.runtime?.results ?? []).length}</strong></div>
       <div class="metric"><small>Completion Gate</small><strong>${bundle.completionGate.allowed ? 'ALLOWED' : 'BLOCKED'}</strong></div>
     </div>
+    <div class="formula">${escapeHtml(bundle.rubric.arithmeticFormula)}</div>
   </div>
   <div class="card">
-    <h2 style="margin-top:0;font-size:16px">1. Runtime Execution Probes</h2>
+    <h2 style="margin-top:0;font-size:16px">1. Deterministic Scoring Rubric Breakdown</h2>
+    <h3 style="margin:12px 0 6px;font-size:14px">Hard Binary Gates</h3>
+    <table>
+      <thead><tr><th>Gate</th><th>Requirement</th><th>Status</th><th>Evidence</th></tr></thead>
+      <tbody>${rubricHardGateRows}</tbody>
+    </table>
+    <h3 style="margin:16px 0 6px;font-size:14px">Weighted Dimensions (Sum = 100 pts)</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Dimension</th><th>Points</th><th>Deterministic Formula</th><th>Details</th></tr></thead>
+      <tbody>${rubricDimRows}</tbody>
+    </table>
+    <h3 style="margin:16px 0 6px;font-size:14px">Evidenced Deductions</h3>
+    <table>
+      <thead><tr><th>Rule</th><th>Dim</th><th>Severity</th><th>Penalty</th><th>Location</th><th>Evidence</th></tr></thead>
+      <tbody>${deductionRows}</tbody>
+    </table>
+    <h3 style="margin:16px 0 6px;font-size:14px">Structured Blind Audit Checklist (D5 · No Free-Form LLM Score)</h3>
+    <table>
+      <thead><tr><th>Item</th><th>Award</th><th>Cited Evidence</th></tr></thead>
+      <tbody>${blindChecklistRows}</tbody>
+    </table>
+  </div>
+  <div class="card">
+    <h2 style="margin-top:0;font-size:16px">2. Runtime Execution Probes</h2>
     <table>
       <thead><tr><th>Phase</th><th>Command</th><th>Result</th><th>Latency</th><th>Output Tail</th></tr></thead>
       <tbody>${probeRows || '<tr><td colspan="5">No runtime probes executed.</td></tr>'}</tbody>
     </table>
   </div>
   <div class="card">
-    <h2 style="margin-top:0;font-size:16px">2. Targeted P0/P1 Audit (Security / Data / Cost)</h2>
+    <h2 style="margin-top:0;font-size:16px">3. Targeted P0/P1 Audit (Security / Data / Cost)</h2>
     <table>
       <thead><tr><th>Severity</th><th>Category</th><th>File</th><th>Finding</th></tr></thead>
       <tbody>${auditRows}</tbody>
     </table>
   </div>
-  ${shotBlocks ? `<div class="card"><h2 style="margin-top:0;font-size:16px">3. Visual Proof</h2><div class="shots">${shotBlocks}</div></div>` : ''}
+  ${shotBlocks ? `<div class="card"><h2 style="margin-top:0;font-size:16px">4. Visual Proof</h2><div class="shots">${shotBlocks}</div></div>` : ''}
 </body>
 </html>`;
 }
@@ -425,6 +493,8 @@ export async function runWriteIsolatedLiveVerification(input: {
   readonly baseRef?: string;
   readonly frozenPaths?: readonly string[];
   readonly allowSpecAmendment?: boolean;
+  readonly allowedFileScope?: readonly string[];
+  readonly blindChecklist?: readonly BlindChecklistEvaluationItem[] | null;
   readonly timeoutMs?: number;
   readonly reportDir?: string;
   readonly screenshots?: readonly {
@@ -527,11 +597,77 @@ export async function runWriteIsolatedLiveVerification(input: {
   }
 
   const results = runtime?.results ?? [];
+  const passedProbes = results.filter(r => r.passed && r.exitCode === 0).length;
   const allProbesExitedZero =
-    results.length > 0 && results.every(r => r.passed && r.exitCode === 0);
-  const hasP0 = riskAudit.findings.some(f => f.severity === 'P0');
+    results.length > 0 && passedProbes === results.length;
+
+  const specMdPath = join(input.changeDir, 'spec.md');
+  const tasksMdPath = join(input.changeDir, 'tasks.md');
+  const specText = existsSync(specMdPath)
+    ? readFileSync(specMdPath, 'utf8')
+    : '';
+  const tasksText = existsSync(tasksMdPath)
+    ? readFileSync(tasksMdPath, 'utf8')
+    : '';
+  const reqIds = [...new Set(specText.match(/\bREQ-[A-Z0-9-]+\b/g) ?? [])];
+  const coveredReqCount = reqIds.filter(
+    id => tasksText.includes(id) && allProbesExitedZero,
+  ).length;
+
+  const staticFindings = scanDeterministicHygieneRules({
+    changedFiles: writeIsolation.changedFiles,
+    diffText,
+  });
+  const allowedScope = (input.allowedFileScope ?? [])
+    .map(normalizeRel)
+    .filter(Boolean);
+  const outOfScopeFiles =
+    allowedScope.length > 0
+      ? writeIsolation.changedFiles.filter(
+          f => !scopesOverlap([f], allowedScope) && !allowedScope.includes(f),
+        )
+      : [];
+
+  const consistencyIssues = runtime?.preflight.issues ?? [];
+  const consistencyErrorCount = consistencyIssues.filter(
+    i => i.severity === 'error',
+  ).length;
+  const rubric = evaluateVerificationRubric({
+    writeIsolationPassed: writeIsolation.ok,
+    writeIsolationSummary: writeIsolation.summary,
+    totalProbes: results.length,
+    passedProbes,
+    failedProbeCommands: results.filter(r => !r.passed).map(r => r.command),
+    consistencyPassed: runtime ? runtime.preflight.ok : false,
+    consistencyErrorCount,
+    totalReqCount: reqIds.length,
+    coveredReqCount,
+    staticFindings,
+    outOfScopeFiles,
+    regressionPassed: allProbesExitedZero,
+    blindChecklist: input.blindChecklist ?? null,
+  });
+
+  const calibratedRiskAudit: RiskAuditReport = {
+    riskScore: rubric.riskScore,
+    riskTier:
+      rubric.riskScore >= 40
+        ? 'high'
+        : rubric.riskScore >= 15
+          ? 'medium'
+          : 'low',
+    findings: riskAudit.findings,
+  };
+
+  const hasP0 =
+    calibratedRiskAudit.findings.some(f => f.severity === 'P0') ||
+    rubric.hardGateFailed;
   const completionGate = evaluateVerificationEvidenceForCompletion({
-    ok: writeIsolation.ok && runtime?.ok === true && !hasP0,
+    ok:
+      writeIsolation.ok &&
+      runtime?.ok === true &&
+      !hasP0 &&
+      rubric.verdict !== 'FAIL',
     probeCount: results.length,
     allProbesExitedZero,
     writeIsolationPassed: writeIsolation.ok,
@@ -545,7 +681,8 @@ export async function runWriteIsolatedLiveVerification(input: {
     ok: completionGate.allowed,
     writeIsolation,
     runtime,
-    riskAudit,
+    riskAudit: calibratedRiskAudit,
+    rubric,
     completionGate,
     verifiedAt,
   };

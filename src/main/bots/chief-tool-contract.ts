@@ -124,6 +124,50 @@ export const chiefToolSchemas = {
     },
     ['ackDeliveryId'],
   ),
+  thread_inspect_trace: dslObject(
+    {
+      threadId: dslIdentifier,
+      kinds: dslOptional(dslArray(dslString(48, 1), 1, 12)),
+      limit: dslOptional(dslInteger(1, 120)),
+      includeNativeTailLines: dslOptional(dslInteger(0, 50)),
+    },
+    ['kinds', 'limit', 'includeNativeTailLines'],
+  ),
+  thread_inspect_diff: dslObject(
+    {
+      threadId: dslIdentifier,
+      maxDiffChars: dslOptional(dslInteger(500, 32000)),
+    },
+    ['maxDiffChars'],
+  ),
+  thread_audit_turn: dslObject({
+    threadId: dslIdentifier,
+  }),
+  thread_verify_claim: dslObject(
+    {
+      threadId: dslIdentifier,
+      command: dslString(500, 1),
+      timeoutMs: dslOptional(dslInteger(1000, 120000)),
+    },
+    ['timeoutMs'],
+  ),
+  thread_reassign: dslObject(
+    {
+      threadId: dslIdentifier,
+      targetBotId: dslIdentifier,
+      reason: goal,
+      instruction: dslOptional(goal),
+    },
+    ['instruction'],
+  ),
+  project_supervision_pulse: dslObject(
+    {
+      repoId: dslOptional(dslIdentifier),
+      sessionId: dslOptional(dslIdentifier),
+      stallThresholdSec: dslOptional(dslInteger(30, 86400)),
+    },
+    ['repoId', 'sessionId', 'stallThresholdSec'],
+  ),
   thread_steer: dslObject(
     {
       threadId: dslIdentifier,

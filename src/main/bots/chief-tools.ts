@@ -54,6 +54,18 @@ const description: Record<ChiefToolName, string> = {
     '检查当前运行或会话的未读邮箱消息与自包含待拍板决策包，可选原子认领投递批次并标记 taken_by。',
   thread_reply:
     '回复子线程的挂起问题（answerQuestion），立即向提问方投递答复并唤醒其继续执行。',
+  thread_inspect_trace:
+    '零阻碍按需下钻查看子线程的中间工具调用、命令输出、报错记录与原生会话 JSONL 尾部，不污染常规对话上下文。',
+  thread_inspect_diff:
+    '直接检查子线程隔离工作树的真实 git status、diff --stat、变更片段及越界/冻结文件告警，核实汇报与真实改动的差异。',
+  thread_audit_turn:
+    '对子线程最近一轮交付运行确定性防偷懒/半成品/未验证/越界审计，返回具体缺陷证据与可直接下发的追问指令。',
+  thread_verify_claim:
+    '在子线程隔离工作树内直接运行非破坏性核查命令（如测试、类型检查、git log）独立验证其声称的结果。',
+  thread_reassign:
+    '保留工作树与分支血缘，将卡死、打转或多次失败的线程交接给另一位 Bot 或更强模型继续推进。',
+  project_supervision_pulse:
+    '一键巡检当前项目全局健康度：WIP 并发负载、沉默卡死线程、偷懒/未验证标记、未读邮箱与超时待拍板决策包。',
   thread_steer: '向已有线程提交继续、暂停、回退或切换模式的指令。',
   thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
   task_upsert: '在任务所属的真实工程创建或更新任务。',
@@ -169,6 +181,10 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       'thread_read_report',
       'thread_search_history',
       'thread_mailbox_check',
+      'thread_inspect_trace',
+      'thread_inspect_diff',
+      'thread_audit_turn',
+      'project_supervision_pulse',
       'worker_approval_review',
     ]);
     if (ctx.readOnly && !readonlyTools.has(tool))
