@@ -1,0 +1,806 @@
+import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
+import {join} from 'node:path';
+import type {ForgeStore} from '../persistence/database.ts';
+import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
+import {
+  normalizePlanTaskStatus,
+  normalizePlanTaskTitle,
+  summarizeSessionPlan,
+  type PlanUpdatePhaseInput,
+  type SessionPlanPhase,
+  type SessionPlanSource,
+  type SessionPlanTaskItem,
+  type SessionPlanTaskStatus,
+  type SessionPlanView,
+} from '../../shared/session-plan-types.ts';
+import type {ConversationPlanItem, V4SseEvent} from '../../shared/v4-types.ts';
+import {SessionJournalStore} from './session-journal-store.ts';
+
+const DEFAULT_CHANNEL_ID = 'ch-req-room';
+const DEFAULT_PHASE_TITLE = 'Phase 1: 执行计划';
+const DEFAULT_THREADS_PHASE_TITLE = 'Phase 1: 执行线程';
+
+interface ThreadFact {
+  readonly id: string;
+  readonly title: string;
+  readonly goal: string;
+  readonly status: SessionPlanTaskStatus;
+  readonly ownerLabel?: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+interface RawPhaseSeed {
+  readonly id: string;
+  readonly title: string;
+  readonly order: number;
+  readonly tasks: SessionPlanTaskItem[];
+}
+
+export interface ProjectSessionPlanOptions {
+  readonly channelId?: string;
+  readonly journalStore?: SessionJournalStore;
+  readonly workspacePath?: string;
+}
+
+export interface NormalizedPlanUpdatePayload {
+  readonly phases: readonly PlanUpdatePhaseInput[];
+  readonly items: readonly ConversationPlanItem[];
+}
+
+const trimStr = (val: unknown): string =>
+  typeof val === 'string' ? val.trim() : '';
+
+export function mapThreadStatusToPlanStatus(
+  rawStatus: string | null | undefined,
+): SessionPlanTaskStatus {
+  switch ((rawStatus ?? '').trim().toLowerCase()) {
+    case 'done':
+    case 'completed':
+    case 'passed':
+      return 'completed';
+    case 'running':
+    case 'starting':
+    case 'monitoring':
+    case 'waiting':
+    case 'dispatched':
+    case 'in_progress':
+    case 'active':
+      return 'in_progress';
+    case 'failed':
+    case 'circuit_broken':
+    case 'interrupted':
+      return 'failed';
+    case 'paused':
+    case 'awaiting_human':
+    case 'stalled':
+    case 'blocked':
+      return 'blocked';
+    default:
+      return 'pending';
+  }
+}
+
+function tableExists(store: ForgeStore, name: string): boolean {
+  try {
+    const row = store.db
+      .prepare(
+        "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?",
+      )
+      .get(name) as {ok?: number} | undefined;
+    return row?.ok === 1;
+  } catch {
+    return false;
+  }
+}
+
+function formatPhaseTitle(order: number, rawTitle: string): string {
+  const cleaned = normalizePlanTaskTitle(rawTitle, 96);
+  if (!cleaned) return `Phase ${order}`;
+  return /^(?:Phase\s*\d+|P\d+|阶段\s*\d+)/i.test(cleaned)
+    ? cleaned
+    : `Phase ${order}: ${cleaned}`;
+}
+
+function stripLeadingTaskCode(rawTitle: string): {
+  readonly explicitCode: string | null;
+  readonly title: string;
+} {
+  const cleaned = normalizePlanTaskTitle(rawTitle);
+  const m = cleaned.match(
+    /^(?:Task\s+(\d+(?:\.\d+)*)|T(\d+(?:\.\d+)*))\s*[:：·-]?\s+(.+)$/i,
+  );
+  return m
+    ? {
+        explicitCode: `Task ${m[1] ?? m[2]!}`,
+        title: normalizePlanTaskTitle(m[3]!),
+      }
+    : {explicitCode: null, title: cleaned};
+}
+
+function normalizeTaskCode(
+  rawCode: unknown,
+  phaseOrder: number,
+  taskOrder: number,
+): string {
+  const s = trimStr(rawCode);
+  if (!s) return `Task ${phaseOrder}.${taskOrder}`;
+  if (/^Task\s+/i.test(s)) return `Task ${s.replace(/^Task\s+/i, '').trim()}`;
+  if (/^T\d/i.test(s)) return `Task ${s.slice(1)}`;
+  return /^\d+(?:\.\d+)*$/.test(s) ? `Task ${s}` : s;
+}
+
+function buildTaskSeed(
+  rec: Record<string, unknown>,
+  body: string,
+  phase: {readonly id: string; readonly title: string; readonly order: number},
+  taskIdx: number,
+  fallbackTs: string,
+): SessionPlanTaskItem | null {
+  const {explicitCode, title} = stripLeadingTaskCode(body);
+  if (!title) return null;
+  const linkedThreadId = trimStr(rec.linkedThreadId);
+  const ownerLabel = trimStr(rec.ownerLabel);
+  return {
+    id: trimStr(rec.id) || `${phase.id}-task-${taskIdx}`,
+    code: normalizeTaskCode(rec.code ?? explicitCode, phase.order, taskIdx),
+    title,
+    phaseId: phase.id,
+    phaseTitle: phase.title,
+    status: normalizePlanTaskStatus(rec.status) ?? 'pending',
+    ...(linkedThreadId ? {linkedThreadId} : {}),
+    ...(ownerLabel ? {ownerLabel} : {}),
+    updatedAt: trimStr(rec.updatedAt) || fallbackTs,
+  };
+}
+
+function parseSnapshotPhases(
+  payload: Record<string, unknown>,
+  fallbackTs: string,
+): RawPhaseSeed[] {
+  if (Array.isArray(payload.phases) && payload.phases.length > 0) {
+    const phases: RawPhaseSeed[] = [];
+    for (const rawPhase of payload.phases) {
+      if (!rawPhase || typeof rawPhase !== 'object') continue;
+      const pRec = rawPhase as Record<string, unknown>;
+      const rawTasks = Array.isArray(pRec.tasks) ? pRec.tasks : [];
+      if (rawTasks.length === 0) continue;
+      const order =
+        typeof pRec.order === 'number' &&
+        Number.isFinite(pRec.order) &&
+        pRec.order > 0
+          ? Math.floor(pRec.order)
+          : phases.length + 1;
+      const phase: RawPhaseSeed = {
+        id: trimStr(pRec.id) || `phase-${order}`,
+        title: formatPhaseTitle(order, trimStr(pRec.title) || `Phase ${order}`),
+        order,
+        tasks: [],
+      };
+      for (const rawTask of rawTasks) {
+        if (!rawTask || typeof rawTask !== 'object') continue;
+        const tRec = rawTask as Record<string, unknown>;
+        const body = trimStr(tRec.title ?? tRec.content);
+        const task = body
+          ? buildTaskSeed(tRec, body, phase, phase.tasks.length + 1, fallbackTs)
+          : null;
+        if (task) phase.tasks.push(task);
+      }
+      if (phase.tasks.length > 0) phases.push(phase);
+    }
+    if (phases.length > 0) return phases.sort((a, b) => a.order - b.order);
+  }
+
+  if (Array.isArray(payload.items) && payload.items.length > 0) {
+    const phaseMap = new Map<string, RawPhaseSeed>();
+    for (const rawItem of payload.items) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const item = rawItem as Record<string, unknown>;
+      const rawText = trimStr(item.title ?? item.content);
+      if (!rawText) continue;
+      const bracket = rawText.match(/^\[([^\]]+)\]\s*(.+)$/);
+      const phaseLabel =
+        trimStr(item.phaseTitle ?? item.phase) ||
+        bracket?.[1]?.trim() ||
+        DEFAULT_PHASE_TITLE;
+      const phaseKey = trimStr(item.phaseId) || phaseLabel.toLowerCase();
+      let phase = phaseMap.get(phaseKey);
+      if (!phase) {
+        const order = phaseMap.size + 1;
+        phase = {
+          id: trimStr(item.phaseId) || `phase-${order}`,
+          title: formatPhaseTitle(order, phaseLabel),
+          order,
+          tasks: [],
+        };
+        phaseMap.set(phaseKey, phase);
+      }
+      const task = buildTaskSeed(
+        item,
+        bracket?.[2]?.trim() ?? rawText,
+        phase,
+        phase.tasks.length + 1,
+        fallbackTs,
+      );
+      if (task) phase.tasks.push(task);
+    }
+    return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
+  }
+
+  return [];
+}
+
+export function normalizePlanUpdatePayload(
+  rawArgs: unknown,
+): NormalizedPlanUpdatePayload | null {
+  if (!rawArgs || typeof rawArgs !== 'object') return null;
+  const record = rawArgs as Record<string, unknown>;
+  const rawPhases = Array.isArray(record.phases) ? record.phases : null;
+  const rawItems = Array.isArray(record.items) ? record.items : null;
+  if (!rawPhases?.length && !rawItems?.length) return null;
+
+  if (rawPhases?.length) {
+    for (const p of rawPhases.slice(0, 12)) {
+      if (!p || typeof p !== 'object') return null;
+      const pRec = p as Record<string, unknown>;
+      if (
+        !trimStr(pRec.title) ||
+        !Array.isArray(pRec.tasks) ||
+        pRec.tasks.length === 0
+      ) {
+        return null;
+      }
+      for (const tk of pRec.tasks.slice(0, 24)) {
+        if (!tk || typeof tk !== 'object') return null;
+        const tRec = tk as Record<string, unknown>;
+        if (
+          !trimStr(tRec.title ?? tRec.content) ||
+          !normalizePlanTaskStatus(tRec.status)
+        ) {
+          return null;
+        }
+      }
+    }
+  } else if (rawItems?.length) {
+    for (const entry of rawItems.slice(0, 48)) {
+      if (!entry || typeof entry !== 'object') return null;
+      const item = entry as Record<string, unknown>;
+      if (
+        !trimStr(item.title ?? item.content) ||
+        !normalizePlanTaskStatus(item.status)
+      ) {
+        return null;
+      }
+    }
+  }
+
+  const parsed = parseSnapshotPhases(record, new Date().toISOString());
+  if (parsed.length === 0) return null;
+
+  const phases: PlanUpdatePhaseInput[] = parsed.map(phase => ({
+    id: phase.id,
+    title: phase.title,
+    order: phase.order,
+    tasks: phase.tasks.map(task => ({
+      id: task.id,
+      code: task.code,
+      title: task.title,
+      content: task.title,
+      status: task.status,
+      ...(task.ownerLabel ? {ownerLabel: task.ownerLabel} : {}),
+      ...(task.linkedThreadId ? {linkedThreadId: task.linkedThreadId} : {}),
+    })),
+  }));
+
+  const items: ConversationPlanItem[] = parsed.flatMap(phase =>
+    phase.tasks.map(task => ({
+      content: `[${phase.title}] ${task.title}`.slice(0, 240),
+      status:
+        task.status === 'completed'
+          ? 'completed'
+          : task.status === 'in_progress'
+            ? 'in_progress'
+            : 'pending',
+    })),
+  );
+
+  return items.length > 0 ? {phases, items} : null;
+}
+
+function resolveSessionWorkspacePath(
+  store: ForgeStore,
+  sessionId: string,
+  explicitPath?: string,
+): string | null {
+  if (explicitPath && existsSync(explicitPath)) return explicitPath;
+  try {
+    const session = store.v4.getSession(sessionId);
+    if (session?.workspacePath && existsSync(session.workspacePath)) {
+      return session.workspacePath;
+    }
+    const repo = session?.repoId ? store.getRepository(session.repoId) : null;
+    if (repo?.localPath && existsSync(repo.localPath)) return repo.localPath;
+  } catch {
+    // Ignore missing session rows in isolated test stores.
+  }
+  return null;
+}
+
+function findActiveTasksMarkdownFile(
+  workspacePath: string,
+): {readonly path: string; readonly mtimeMs: number} | null {
+  const candidates: Array<{readonly path: string; readonly mtimeMs: number}> =
+    [];
+  for (const rel of [join('docs', 'changes'), join('openspec', 'changes')]) {
+    const baseDir = join(workspacePath, rel);
+    if (!existsSync(baseDir)) continue;
+    let names: string[];
+    try {
+      names = readdirSync(baseDir);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (name === 'archive' || name === '_archive' || name.startsWith('.')) {
+        continue;
+      }
+      const p = join(baseDir, name, 'tasks.md');
+      if (!existsSync(p)) continue;
+      try {
+        const st = statSync(p);
+        if (st.isFile()) candidates.push({path: p, mtimeMs: st.mtimeMs});
+      } catch {
+        // Ignore unreadable files.
+      }
+    }
+  }
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+    return candidates[0]!;
+  }
+  const rootTasks = join(workspacePath, 'tasks.md');
+  if (existsSync(rootTasks)) {
+    try {
+      const st = statSync(rootTasks);
+      if (st.isFile()) return {path: rootTasks, mtimeMs: st.mtimeMs};
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function parseSpecTasksMarkdown(
+  markdown: string,
+  updatedAt: string,
+): RawPhaseSeed[] {
+  if (/<!--\s*(?:stage|phase)\s*:/i.test(markdown)) {
+    const parsed = parseTasksMarkdown(markdown);
+    if (parsed.tasks.length === 0) return [];
+    const phaseMap = new Map<string, RawPhaseSeed>();
+    for (const stage of parsed.stages) {
+      const order = phaseMap.size + 1;
+      phaseMap.set(stage.stageId, {
+        id: `phase-${stage.stageId.toLowerCase()}`,
+        title: formatPhaseTitle(order, stage.name),
+        order,
+        tasks: [],
+      });
+    }
+    for (const item of parsed.tasks) {
+      let phase = phaseMap.get(item.stageId);
+      if (!phase) {
+        const order = phaseMap.size + 1;
+        phase = {
+          id: `phase-${item.stageId.toLowerCase()}`,
+          title: formatPhaseTitle(order, item.stageName || `Phase ${order}`),
+          order,
+          tasks: [],
+        };
+        phaseMap.set(item.stageId, phase);
+      }
+      const {explicitCode, title} = stripLeadingTaskCode(item.title);
+      phase.tasks.push({
+        id: item.id,
+        code: normalizeTaskCode(
+          explicitCode ?? item.id,
+          phase.order,
+          phase.tasks.length + 1,
+        ),
+        title: title || normalizePlanTaskTitle(item.title),
+        phaseId: phase.id,
+        phaseTitle: phase.title,
+        status: item.checked ? 'completed' : 'pending',
+        ...(item.owner ? {ownerLabel: item.owner} : {}),
+        updatedAt,
+      });
+    }
+    return Array.from(phaseMap.values()).filter(p => p.tasks.length > 0);
+  }
+
+  const phases: RawPhaseSeed[] = [];
+  let current: RawPhaseSeed | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const heading = line.match(/^#{2,3}\s+(.+)$/);
+    if (heading) {
+      const text = normalizePlanTaskTitle(heading[1]!, 96);
+      if (text) {
+        const order = phases.length + 1;
+        current = {
+          id: `phase-${order}`,
+          title: formatPhaseTitle(order, text),
+          order,
+          tasks: [],
+        };
+        phases.push(current);
+      }
+      continue;
+    }
+    const itemMatch = line.match(/^\s*-\s*\[([ xX])\]\s*(.+)$/);
+    if (!itemMatch) continue;
+    if (!current) {
+      current = {
+        id: 'phase-1',
+        title: DEFAULT_PHASE_TITLE,
+        order: 1,
+        tasks: [],
+      };
+      phases.push(current);
+    }
+    const body = itemMatch[2]!.replace(/<!--[\s\S]*?-->/g, '').trim();
+    const task = buildTaskSeed(
+      {status: itemMatch[1]!.toLowerCase() === 'x' ? 'completed' : 'pending'},
+      body,
+      current,
+      current.tasks.length + 1,
+      updatedAt,
+    );
+    if (task) current.tasks.push(task);
+  }
+  return phases.filter(p => p.tasks.length > 0);
+}
+
+function collectSessionThreadFacts(
+  store: ForgeStore,
+  sessionId: string,
+): {readonly threads: ThreadFact[]; readonly latestThreadEventId: number} {
+  const threads: ThreadFact[] = [];
+  const seen = new Set<string>();
+  let latestThreadEventId = 0;
+
+  if (tableExists(store, 'chief_threads')) {
+    const rows = store.db
+      .prepare(
+        `SELECT id, title, goal, status, bot_id, model_label, created_at, updated_at
+         FROM chief_threads WHERE session_id = ? ORDER BY created_at ASC, id ASC`,
+      )
+      .all(sessionId) as Array<Record<string, unknown>>;
+    for (const r of rows) {
+      const id = trimStr(r.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const ownerLabel =
+        trimStr(r.bot_id) || trimStr(r.model_label) || undefined;
+      threads.push({
+        id,
+        title: normalizePlanTaskTitle(String(r.title ?? id)),
+        goal: String(r.goal ?? ''),
+        status: mapThreadStatusToPlanStatus(String(r.status ?? 'ready')),
+        ownerLabel,
+        createdAt: String(r.created_at ?? r.updated_at ?? ''),
+        updatedAt: String(r.updated_at ?? r.created_at ?? ''),
+      });
+    }
+  }
+
+  if (tableExists(store, 'chief_thread_events') && threads.length > 0) {
+    const row = store.db
+      .prepare(
+        `SELECT MAX(e.id) AS max_id FROM chief_thread_events e
+         JOIN chief_threads t ON e.thread_id = t.id WHERE t.session_id = ?`,
+      )
+      .get(sessionId) as {max_id?: number | null} | undefined;
+    latestThreadEventId = Number(row?.max_id ?? 0) || 0;
+  }
+
+  if (
+    tableExists(store, 'orch_runs') &&
+    tableExists(store, 'orch_tasks') &&
+    tableExists(store, 'orch_dispatches')
+  ) {
+    const orchRows = store.db
+      .prepare(
+        `SELECT t.id, t.title, t.spec, t.status AS task_status, t.assigned_provider,
+                t.created_at, t.completed_at, d.status AS dispatch_status,
+                d.assignee_handle, d.completed_at AS dispatch_completed_at
+         FROM orch_tasks t
+         JOIN orch_runs r ON t.run_id = r.id
+         LEFT JOIN orch_dispatches d ON d.id = (
+           SELECT d2.id FROM orch_dispatches d2
+           WHERE d2.task_id = t.id ORDER BY d2.attempt_number DESC, d2.rowid DESC LIMIT 1
+         )
+         WHERE r.session_id = ? ORDER BY t.created_at ASC, t.id ASC`,
+      )
+      .all(sessionId) as Array<Record<string, unknown>>;
+    for (const r of orchRows) {
+      const id = trimStr(r.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      const tSt = String(r.task_status ?? 'pending');
+      const dSt = String(r.dispatch_status ?? '');
+      const effective =
+        tSt === 'completed' || dSt === 'completed'
+          ? 'completed'
+          : tSt === 'failed' || dSt === 'failed' || dSt === 'circuit_broken'
+            ? 'failed'
+            : tSt === 'blocked'
+              ? 'blocked'
+              : tSt === 'dispatched' || dSt === 'dispatched'
+                ? 'running'
+                : tSt;
+      threads.push({
+        id,
+        title: normalizePlanTaskTitle(String(r.title ?? id)),
+        goal: String(r.spec ?? ''),
+        status: mapThreadStatusToPlanStatus(effective),
+        ownerLabel:
+          trimStr(r.assignee_handle) ||
+          trimStr(r.assigned_provider) ||
+          undefined,
+        createdAt: String(r.created_at ?? ''),
+        updatedAt: String(
+          r.dispatch_completed_at ?? r.completed_at ?? r.created_at ?? '',
+        ),
+      });
+    }
+  }
+
+  return {threads, latestThreadEventId};
+}
+
+const normalizeMatchText = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[`*_#[\]()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function scoreThreadMatch(
+  task: SessionPlanTaskItem,
+  thread: ThreadFact,
+): number {
+  if (task.linkedThreadId === thread.id) return 1000;
+  if (task.id === thread.id) return 950;
+
+  const haystack = `${thread.title} ${thread.goal}`;
+  const numCode = task.code.replace(/^Task\s+/i, '').trim();
+  if (
+    numCode &&
+    new RegExp(
+      `(?:^|[^a-z0-9])(?:task\\s*${escapeRegExp(numCode)}|t${escapeRegExp(numCode)})(?:$|[^a-z0-9.])`,
+      'i',
+    ).test(haystack)
+  ) {
+    return 500;
+  }
+
+  if (
+    !/^phase-\d+-task-\d+$/i.test(task.id) &&
+    task.id.length >= 2 &&
+    new RegExp(
+      `(?:^|[^a-z0-9])${escapeRegExp(task.id)}(?:$|[^a-z0-9])`,
+      'i',
+    ).test(haystack)
+  ) {
+    return 450;
+  }
+
+  const taskNorm = normalizeMatchText(task.title);
+  const threadNorm = normalizeMatchText(thread.title);
+  if (!taskNorm || !threadNorm) return 0;
+  if (taskNorm === threadNorm) return 400;
+  if (taskNorm.length >= 6 && threadNorm.includes(taskNorm)) return 300;
+  if (threadNorm.length >= 6 && taskNorm.includes(threadNorm)) return 260;
+  return taskNorm.length >= 8 && normalizeMatchText(haystack).includes(taskNorm)
+    ? 220
+    : 0;
+}
+
+function mergeTaskStatusWithThread(
+  planStatus: SessionPlanTaskStatus,
+  thread: ThreadFact,
+  planUpdatedAt: string,
+): SessionPlanTaskStatus {
+  if (thread.status === 'completed') {
+    return planStatus === 'pending' || planStatus === 'in_progress'
+      ? 'completed'
+      : planStatus;
+  }
+  if (thread.status === 'in_progress') {
+    return planStatus === 'pending' ||
+      (planStatus === 'completed' && thread.updatedAt > planUpdatedAt)
+      ? 'in_progress'
+      : planStatus;
+  }
+  if (thread.status === 'failed' || thread.status === 'blocked') {
+    return planStatus !== 'completed' || thread.updatedAt > planUpdatedAt
+      ? thread.status
+      : planStatus;
+  }
+  return planStatus;
+}
+
+function overlayThreadsOnPhases(
+  phases: readonly RawPhaseSeed[],
+  threads: readonly ThreadFact[],
+  planUpdatedAt: string,
+): Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] {
+  if (threads.length === 0) return [...phases];
+
+  const pairs: Array<{taskId: string; thread: ThreadFact; score: number}> = [];
+  for (const phase of phases) {
+    for (const task of phase.tasks) {
+      for (const thread of threads) {
+        const score = scoreThreadMatch(task, thread);
+        if (score > 0) pairs.push({taskId: task.id, thread, score});
+      }
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+
+  const matched = new Map<string, ThreadFact>();
+  const usedThreads = new Set<string>();
+  for (const pair of pairs) {
+    if (matched.has(pair.taskId) || usedThreads.has(pair.thread.id)) continue;
+    matched.set(pair.taskId, pair.thread);
+    usedThreads.add(pair.thread.id);
+  }
+
+  return phases.map(phase => ({
+    ...phase,
+    tasks: phase.tasks.map(task => {
+      const thread = matched.get(task.id);
+      if (!thread) return task;
+      return {
+        ...task,
+        status: mergeTaskStatusWithThread(task.status, thread, planUpdatedAt),
+        linkedThreadId: thread.id,
+        ownerLabel: task.ownerLabel ?? thread.ownerLabel,
+        updatedAt:
+          thread.updatedAt > task.updatedAt ? thread.updatedAt : task.updatedAt,
+      };
+    }),
+  }));
+}
+
+export function projectSessionPlan(
+  store: ForgeStore,
+  sessionId: string,
+  options?: ProjectSessionPlanOptions,
+): SessionPlanView {
+  const journalStore = options?.journalStore ?? new SessionJournalStore(store);
+  const snapshot = journalStore.getLatestPlanSnapshot(
+    sessionId,
+    options?.channelId,
+  );
+  const {threads, latestThreadEventId} = collectSessionThreadFacts(
+    store,
+    sessionId,
+  );
+
+  let channelId =
+    options?.channelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID;
+  let source: SessionPlanSource = 'threads';
+  let phases: Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] = [];
+  let updatedAt = '';
+  let snapshotSeq = 0;
+
+  if (snapshot) {
+    const parsed = parseSnapshotPhases(snapshot.payload, snapshot.updatedAt);
+    if (parsed.length > 0) {
+      source = 'journal_plan';
+      channelId = snapshot.channelId;
+      snapshotSeq = snapshot.seq;
+      updatedAt = snapshot.updatedAt;
+      phases = overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt);
+    }
+  }
+
+  if (phases.length === 0) {
+    const ws = resolveSessionWorkspacePath(
+      store,
+      sessionId,
+      options?.workspacePath,
+    );
+    const file = ws ? findActiveTasksMarkdownFile(ws) : null;
+    if (file) {
+      try {
+        const mtimeIso = new Date(file.mtimeMs).toISOString();
+        const parsed = parseSpecTasksMarkdown(
+          readFileSync(file.path, 'utf8'),
+          mtimeIso,
+        );
+        if (parsed.length > 0) {
+          source = 'spec_tasks';
+          updatedAt = mtimeIso;
+          phases = overlayThreadsOnPhases(parsed, threads, mtimeIso);
+        }
+      } catch {
+        // Fall through cleanly to thread projection.
+      }
+    }
+  }
+
+  if (phases.length === 0 && threads.length > 0) {
+    source = 'threads';
+    phases = [
+      {
+        id: 'phase-1',
+        title: DEFAULT_THREADS_PHASE_TITLE,
+        order: 1,
+        tasks: threads.map((th, idx) => ({
+          id: th.id,
+          code: `Task 1.${idx + 1}`,
+          title: th.title || th.id,
+          phaseId: 'phase-1',
+          phaseTitle: DEFAULT_THREADS_PHASE_TITLE,
+          status: th.status,
+          linkedThreadId: th.id,
+          ...(th.ownerLabel ? {ownerLabel: th.ownerLabel} : {}),
+          updatedAt: th.updatedAt || th.createdAt || new Date().toISOString(),
+        })),
+      },
+    ];
+  }
+
+  for (const phase of phases) {
+    for (const task of phase.tasks) {
+      if (task.updatedAt && task.updatedAt > updatedAt) {
+        updatedAt = task.updatedAt;
+      }
+    }
+  }
+
+  const completedThreads = threads.filter(t => t.status === 'completed').length;
+  const activeThreads = threads.filter(t => t.status === 'in_progress').length;
+  const failedThreads = threads.filter(
+    t => t.status === 'failed' || t.status === 'blocked',
+  ).length;
+  const revision = Math.max(
+    1,
+    snapshotSeq * 1000 +
+      latestThreadEventId * 10 +
+      completedThreads * 3 +
+      activeThreads * 2 +
+      failedThreads +
+      phases.reduce((acc, p) => acc + p.tasks.length, 0),
+  );
+
+  return summarizeSessionPlan({
+    sessionId,
+    channelId,
+    revision,
+    source,
+    phases,
+    updatedAt: updatedAt || new Date().toISOString(),
+  });
+}
+
+export function publishSessionPlanUpdate(
+  store: ForgeStore,
+  publish: (event: V4SseEvent) => void,
+  sessionId: string,
+  options?: ProjectSessionPlanOptions,
+): SessionPlanView {
+  const plan = projectSessionPlan(store, sessionId, options);
+  publish({
+    type: 'session.plan.updated',
+    sessionId,
+    channelId: plan.channelId,
+    plan,
+  });
+  return plan;
+}

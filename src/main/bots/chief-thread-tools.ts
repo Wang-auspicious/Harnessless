@@ -19,6 +19,10 @@ import {
   publishThreadEvent,
   publishThreadSnapshot,
 } from './thread-projection.ts';
+import {
+  projectSessionPlan,
+  publishSessionPlanUpdate,
+} from '../session/session-plan-projection.ts';
 import type {UnifiedThreadKind} from '../../shared/v4-types.ts';
 import {
   guardCandidatePatch,
@@ -185,214 +189,110 @@ export function projectChiefTwinGraph(
     throw new ForgeError('NOT_FOUND', '此工程没有所选研发线程。', 404);
   if (!thread) {
     if (graph.nodes.length > 0) return graph;
-    const sessionTasks = store.suite
-      .listTasks()
-      .filter(task => task.sessionId === sessionId);
-    const sessionThreads = listChiefThreads(store).filter(
-      row => row.sessionId === sessionId,
-    );
-    if (sessionTasks.length === 0 && sessionThreads.length === 0) return graph;
-    const ts = new Date().toISOString();
+    const plan = projectSessionPlan(store, sessionId);
+    if (plan.totalCount === 0) return graph;
     const nodes: TwinCheckpointNode[] = [];
     const edges: TwinWorkflowGraph['edges'][number][] = [];
-    const phaseId = `${sessionId}:phase-1`;
-    const itemSeeds =
-      sessionTasks.length > 0
-        ? sessionTasks.map((tk, idx) => ({
-            id: `${sessionId}:task-${tk.id}`,
-            code: `1.1.${idx + 1}`,
-            title: tk.title,
-            description: tk.description || tk.title,
-            status: (tk.status === 'done'
-              ? 'passed'
-              : tk.status === 'in_review' || tk.dispatchStatus === 'running'
-                ? 'active'
-                : tk.status === 'blocked' || tk.dispatchStatus === 'failed'
-                  ? 'failed'
-                  : 'pending') as TwinCheckpointNode['status'],
-            fileScope: [] as string[],
-            taskId: tk.id,
-          }))
-        : sessionThreads.map((th, idx) => ({
-            id: `${sessionId}:thread-${th.id}`,
-            code: `1.1.${idx + 1}`,
-            title: th.title,
-            description: th.lastSummary || th.goal,
-            status: (th.status === 'done'
-              ? 'passed'
-              : th.status === 'running' || th.status === 'starting'
-                ? 'active'
-                : th.status === 'awaiting_human'
-                  ? 'awaiting_human'
-                  : th.status === 'failed'
-                    ? 'failed'
-                    : 'pending') as TwinCheckpointNode['status'],
-            fileScope: [...th.targetFiles],
-            taskId: undefined as string | undefined,
-          }));
-    const allPassed = itemSeeds.every(item => item.status === 'passed');
-    const anyFailed = itemSeeds.some(item => item.status === 'failed');
-    const anyActive = itemSeeds.some(
-      item => item.status === 'active' || item.status === 'awaiting_human',
-    );
-    nodes.push({
-      id: phaseId,
-      code: 'Phase 1',
-      parentPhaseId: null,
-      kind: 'phase',
-      title: '实现与验证',
-      description: '当前项目的真实任务与执行阶段',
-      status: anyFailed
-        ? 'failed'
-        : anyActive
-          ? 'active'
-          : allPassed
-            ? 'passed'
-            : 'pending',
-      fileScope: [],
-      acceptanceChecks: [],
-      inputContract: '',
-      outputContract: '',
-      checkpointHash: null,
-      contextDigest: '',
-      contextBudgetPct: 0,
-      compactionReset: false,
-      attempt: 1,
-      revision: 1,
-      ghostOfNodeId: null,
-      restoreTargetId: null,
-      updatedAt: ts,
-    });
-    let prevId: string = phaseId;
-    for (const item of itemSeeds) {
+    let prevId: string | null = null;
+    for (const phase of plan.phases) {
+      const phaseNodeId = `${sessionId}:${phase.id}`;
+      const anyFailed = phase.tasks.some(
+        tk => tk.status === 'failed' || tk.status === 'blocked',
+      );
+      const anyActive = phase.tasks.some(tk => tk.status === 'in_progress');
+      const allDone =
+        phase.totalCount > 0 && phase.completedCount === phase.totalCount;
       nodes.push({
-        id: item.id,
-        code: item.code,
-        parentPhaseId: phaseId,
-        kind: 'task',
-        title: item.title,
-        description: item.description,
-        status: item.status,
-        fileScope: item.fileScope,
+        id: phaseNodeId,
+        code: `P${phase.order}`,
+        parentPhaseId: null,
+        kind: 'phase',
+        title: phase.title,
+        description: phase.title,
+        status: anyFailed
+          ? 'failed'
+          : anyActive
+            ? 'active'
+            : allDone
+              ? 'passed'
+              : 'pending',
+        fileScope: [],
         acceptanceChecks: [],
         inputContract: '',
         outputContract: '',
         checkpointHash: null,
-        contextDigest: item.description.slice(0, 180),
+        contextDigest: '',
         contextBudgetPct: 0,
         compactionReset: false,
-        attempt: item.status === 'pending' ? 0 : 1,
-        revision: 1,
+        attempt: 1,
+        revision: plan.revision,
         ghostOfNodeId: null,
         restoreTargetId: null,
-        updatedAt: ts,
-        taskId: item.taskId,
+        updatedAt: plan.updatedAt,
       });
-      edges.push({
-        id: `e:${prevId}->${item.id}`,
-        source: prevId,
-        target: item.id,
-        kind: 'sequence',
-        label: 'logic',
-      });
-      prevId = item.id;
-    }
-    const decisionRows = store.db
-      .prepare(
-        `SELECT e.data_json, e.created_at FROM chief_thread_events e
-         JOIN chief_threads t ON e.thread_id = t.id
-         WHERE t.session_id=? AND e.kind='decision-card'
-         ORDER BY e.id ASC`,
-      )
-      .all(sessionId) as Array<{data_json?: string; created_at?: string}>;
-    for (const row of decisionRows) {
-      try {
-        const d = JSON.parse(String(row.data_json || '{}')) as Record<
-          string,
-          unknown
-        >;
-        const decId = String(d.decisionId || '');
-        if (!decId) continue;
-        const decNodeId = `${sessionId}:decision-${decId}`;
-        const decStatus: TwinCheckpointNode['status'] =
-          d.status === 'decided' ? 'passed' : 'awaiting_human';
-        nodes.push({
-          id: decNodeId,
-          code: 'DecisionNode',
-          parentPhaseId: null,
-          kind: 'decision',
-          title: String(d.question || '待拍板问题'),
-          description:
-            d.status === 'decided'
-              ? `${String(d.decidedBy || '')} · ${String(d.chosenOptionLabel || '')}`
-              : '等待人类或主管 Bot 拍板',
-          status: decStatus,
-          fileScope: [],
-          acceptanceChecks: [],
-          inputContract: '',
-          outputContract: String(d.chosenOptionLabel || ''),
-          checkpointHash: null,
-          contextDigest: String(d.rationale || ''),
-          contextBudgetPct: 0,
-          compactionReset: false,
-          attempt: 1,
-          revision: 1,
-          ghostOfNodeId: null,
-          restoreTargetId: null,
-          updatedAt: String(row.created_at || ts),
-        });
+      if (prevId) {
         edges.push({
-          id: `e:${prevId}->${decNodeId}`,
+          id: `e:${prevId}->${phaseNodeId}`,
           source: prevId,
-          target: decNodeId,
+          target: phaseNodeId,
           kind: 'sequence',
           label: 'logic',
         });
-        prevId = decNodeId;
-      } catch {
-        // Ignore malformed decision event.
+      }
+      prevId = phaseNodeId;
+      for (const tk of phase.tasks) {
+        const taskNodeId = `${sessionId}:plan-${tk.id}`;
+        const nodeStatus: TwinCheckpointNode['status'] =
+          tk.status === 'completed'
+            ? 'passed'
+            : tk.status === 'in_progress'
+              ? 'active'
+              : tk.status === 'failed' || tk.status === 'blocked'
+                ? 'failed'
+                : 'pending';
+        nodes.push({
+          id: taskNodeId,
+          code: tk.code.replace(/^Task\s+/i, ''),
+          parentPhaseId: phaseNodeId,
+          kind: 'task',
+          title: tk.title,
+          description: tk.title,
+          status: nodeStatus,
+          fileScope: [],
+          acceptanceChecks: [],
+          inputContract: '',
+          outputContract: '',
+          checkpointHash: null,
+          contextDigest: tk.ownerLabel ?? '',
+          contextBudgetPct: 0,
+          compactionReset: false,
+          attempt: nodeStatus === 'pending' ? 0 : 1,
+          revision: plan.revision,
+          ghostOfNodeId: null,
+          restoreTargetId: null,
+          updatedAt: tk.updatedAt,
+          taskId: tk.id,
+        });
+        edges.push({
+          id: `e:${prevId}->${taskNodeId}`,
+          source: prevId,
+          target: taskNodeId,
+          kind: 'sequence',
+          label: 'logic',
+        });
+        prevId = taskNodeId;
       }
     }
-    const gateId = `${sessionId}:gate-final`;
-    nodes.push({
-      id: gateId,
-      code: 'GATE',
-      parentPhaseId: null,
-      kind: 'gate',
-      title: 'Lint / Test',
-      description: '真实测试与门禁检查',
-      status: allPassed ? 'passed' : anyFailed ? 'failed' : 'pending',
-      fileScope: [],
-      acceptanceChecks: [],
-      inputContract: '',
-      outputContract: allPassed ? 'PASS' : 'PENDING',
-      checkpointHash: null,
-      contextDigest: '',
-      contextBudgetPct: 0,
-      compactionReset: false,
-      attempt: 1,
-      revision: 1,
-      ghostOfNodeId: null,
-      restoreTargetId: null,
-      updatedAt: ts,
-    });
-    edges.push({
-      id: `e:${prevId}->${gateId}`,
-      source: prevId,
-      target: gateId,
-      kind: 'sequence',
-      label: 'logic',
-    });
     return {
       ...graph,
       nodes,
       edges,
       activeNodeId:
-        nodes.find(n => n.status === 'awaiting_human' || n.status === 'active')
+        nodes.find(n => n.status === 'active' || n.status === 'awaiting_human')
           ?.id ??
         nodes.at(-1)?.id ??
         null,
-      updatedAt: ts,
+      updatedAt: plan.updatedAt,
     };
   }
   if (graph.nodes.length) {
@@ -791,6 +691,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         sessionId: projected.sessionId,
         thread: projected,
       });
+      if (
+        !['worker-progress', 'worker-request', 'worker-response'].includes(kind)
+      ) {
+        publishSessionPlanUpdate(
+          store,
+          e => master.publish(e),
+          projected.sessionId,
+          {journalStore: master.sessionRunner.journalStore},
+        );
+      }
     }
     return eventId;
   }

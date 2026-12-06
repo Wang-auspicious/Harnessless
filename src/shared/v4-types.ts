@@ -9,6 +9,7 @@ import type {
   SessionJournalSupersededEvent,
   SessionTurnSnapshot,
 } from './session-journal-types.ts';
+import type {SessionPlanUpdatedEvent} from './session-plan-types.ts';
 
 export type KernelId =
   | 'master'
@@ -735,6 +736,7 @@ export type V4SseEvent =
   | ({
       readonly type: 'session.journal.superseded';
     } & SessionJournalSupersededEvent)
+  | SessionPlanUpdatedEvent
   | {
       readonly type: 'v4.chief.tool';
       readonly sessionId: string;

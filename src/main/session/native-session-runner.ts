@@ -49,10 +49,11 @@ import type {
 } from '../../shared/v4-types.ts';
 import {
   buildHostToolDefinitions,
-  normalizePlanUpdateItems,
+  normalizePlanUpdatePayload,
   startHostToolBridgeServer,
 } from './host-tool-bridge-server.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
+import {publishSessionPlanUpdate} from './session-plan-projection.ts';
 import {
   extractTurnAbortReason,
   TurnStateMachine,
@@ -231,8 +232,20 @@ function nativeToolTarget(
       return val.trim().slice(0, 180);
     }
   }
-  if (toolName === 'plan_update' && Array.isArray(args.items)) {
-    return `${args.items.length} plan items`;
+  if (toolName === 'plan_update') {
+    if (Array.isArray(args.phases) && args.phases.length > 0) {
+      const taskTotal = args.phases.reduce((sum, phase) => {
+        const tasks =
+          phase && typeof phase === 'object'
+            ? (phase as {tasks?: unknown[]}).tasks
+            : undefined;
+        return sum + (Array.isArray(tasks) ? tasks.length : 0);
+      }, 0);
+      return `${args.phases.length} phases · ${taskTotal} tasks`;
+    }
+    if (Array.isArray(args.items)) {
+      return `${args.items.length} plan items`;
+    }
   }
   if (toolName === 'decision_ask' && typeof args.question === 'string') {
     return args.question.slice(0, 180);
@@ -642,7 +655,7 @@ export class NativeSessionRunner {
       'Execution rules:',
       '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, etc.).',
       '- Use native tools directly when reading, searching, editing, or running verification commands in the workspace.',
-      '- For multi-step engineering tasks, call plan_update early with the full phase breakdown and keep task statuses updated.',
+      '- For multi-step engineering tasks, call plan_update in Step 1 with the COMPLETE multi-phase plan upfront (using `phases` containing every phase and all of its concrete sub-tasks), then update each task status in-place (`pending` -> `in_progress` -> `completed` / `blocked` / `failed`) as work progresses. Never drip-feed tasks one by one as child threads are dispatched.',
       '- When delegating parallel or specialist work, use thread_spawn / thread_steer (asynchronous dispatch; do not block waiting). Inspect worker results with thread_inspect_diff / thread_inspect_trace / thread_audit_turn when needed.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
@@ -1130,13 +1143,14 @@ export class NativeSessionRunner {
         try {
           let result: unknown;
           if (toolName === 'plan_update') {
-            const items = normalizePlanUpdateItems(args.items);
-            if (!items) {
+            const normalized = normalizePlanUpdatePayload(args);
+            if (!normalized) {
               throw new Error(
-                'plan_update requires a non-empty items array with content and pending|in_progress|completed status.',
+                'plan_update requires a non-empty phases array (title + tasks[]) or items array with content/title and valid status (pending|in_progress|completed|blocked|failed).',
               );
             }
-            planItems = items;
+            planItems = normalized.items;
+            let projectedPlan = null;
             if (isCurrent()) {
               const planEntry = this.journalStore.upsertStreamItem({
                 sessionId: session.id,
@@ -1150,12 +1164,33 @@ export class NativeSessionRunner {
                   attemptId,
                 ),
                 status: 'completed',
-                payload: {items},
+                payload: {
+                  phases: normalized.phases,
+                  items: normalized.items,
+                },
               });
               emitEntry(planEntry);
+              if (this.publish) {
+                projectedPlan = publishSessionPlanUpdate(
+                  this.store,
+                  this.publish,
+                  session.id,
+                  {
+                    channelId: post.channelId,
+                    journalStore: this.journalStore,
+                  },
+                );
+              }
             }
-            emitStatus({planItems: items});
-            result = {ok: true, count: items.length, items};
+            emitStatus({planItems: normalized.items});
+            result = {
+              ok: true,
+              phases: normalized.phases.length,
+              count: normalized.items.length,
+              completedCount: projectedPlan?.completedCount ?? 0,
+              totalCount: projectedPlan?.totalCount ?? normalized.items.length,
+              items: normalized.items,
+            };
           } else if (toolName === 'decision_ask') {
             const question =
               typeof args.question === 'string' ? args.question.trim() : '';
@@ -1442,7 +1477,9 @@ export class NativeSessionRunner {
             },
             onToolEvent: handleLiveToolEvent,
             onPlan: items => {
-              planItems = items;
+              const normalized = normalizePlanUpdatePayload({items});
+              const nextItems = normalized?.items ?? items;
+              planItems = nextItems;
               if (isCurrent()) {
                 const planEntry = this.journalStore.upsertStreamItem({
                   sessionId: session.id,
@@ -1456,11 +1493,24 @@ export class NativeSessionRunner {
                     attemptId,
                   ),
                   status: 'completed',
-                  payload: {items},
+                  payload: normalized
+                    ? {phases: normalized.phases, items: normalized.items}
+                    : {items: nextItems},
                 });
                 emitEntry(planEntry);
+                if (this.publish) {
+                  publishSessionPlanUpdate(
+                    this.store,
+                    this.publish,
+                    session.id,
+                    {
+                      channelId: post.channelId,
+                      journalStore: this.journalStore,
+                    },
+                  );
+                }
               }
-              emitStatus({planItems: items});
+              emitStatus({planItems: nextItems});
             },
             onRetry: retry => {
               emitStatus({

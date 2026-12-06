@@ -1,0 +1,186 @@
+export const SESSION_PLAN_TASK_STATUSES = [
+  'pending',
+  'in_progress',
+  'completed',
+  'blocked',
+  'failed',
+] as const;
+
+export type SessionPlanTaskStatus = (typeof SESSION_PLAN_TASK_STATUSES)[number];
+
+export type SessionPlanSource = 'journal_plan' | 'spec_tasks' | 'threads';
+
+export interface SessionPlanTaskItem {
+  readonly id: string;
+  readonly code: string;
+  readonly title: string;
+  readonly phaseId: string;
+  readonly phaseTitle: string;
+  readonly status: SessionPlanTaskStatus;
+  readonly linkedThreadId?: string;
+  readonly ownerLabel?: string;
+  readonly updatedAt: string;
+}
+
+export interface SessionPlanPhase {
+  readonly id: string;
+  readonly title: string;
+  readonly order: number;
+  readonly tasks: readonly SessionPlanTaskItem[];
+  readonly completedCount: number;
+  readonly totalCount: number;
+}
+
+export interface SessionPlanView {
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly revision: number;
+  readonly source: SessionPlanSource;
+  readonly phases: readonly SessionPlanPhase[];
+  readonly totalCount: number;
+  readonly completedCount: number;
+  readonly inProgressCount: number;
+  readonly blockedCount: number;
+  readonly failedCount: number;
+  readonly percent: number;
+  readonly updatedAt: string;
+}
+
+export interface SessionPlanUpdatedEvent {
+  readonly type: 'session.plan.updated';
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly plan: SessionPlanView;
+}
+
+export interface PlanUpdateTaskInput {
+  readonly id?: string;
+  readonly code?: string;
+  readonly title?: string;
+  readonly content?: string;
+  readonly phase?: string;
+  readonly phaseId?: string;
+  readonly phaseTitle?: string;
+  readonly status: SessionPlanTaskStatus;
+  readonly linkedThreadId?: string;
+  readonly ownerLabel?: string;
+}
+
+export interface PlanUpdatePhaseInput {
+  readonly id?: string;
+  readonly title: string;
+  readonly order?: number;
+  readonly tasks: readonly PlanUpdateTaskInput[];
+}
+
+export interface SessionPlanSnapshotPayload {
+  readonly phases?: readonly PlanUpdatePhaseInput[];
+  readonly items?: readonly (PlanUpdateTaskInput & {
+    readonly content: string;
+    readonly status: SessionPlanTaskStatus;
+  })[];
+}
+
+const MAX_PLAN_TITLE_LENGTH = 96;
+
+function trimDanglingHighSurrogate(value: string): string {
+  if (!value) return value;
+  const code = value.charCodeAt(value.length - 1);
+  return code >= 0xd800 && code <= 0xdbff ? value.slice(0, -1) : value;
+}
+
+export function normalizePlanTaskTitle(
+  raw: string | null | undefined,
+  maxLength = MAX_PLAN_TITLE_LENGTH,
+): string {
+  if (!raw) return '';
+  const stripped = raw
+    .replace(/^\s*(?:[-*+]\s+\[[ xX]\]\s*|#{1,6}\s+)/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return '';
+  if (stripped.length <= maxLength) return stripped;
+  const body = trimDanglingHighSurrogate(
+    stripped.slice(0, Math.max(1, maxLength - 1)),
+  ).trimEnd();
+  return `${body}…`;
+}
+
+export function normalizePlanTaskStatus(
+  raw: unknown,
+): SessionPlanTaskStatus | null {
+  if (typeof raw !== 'string') return null;
+  const value = raw.trim().toLowerCase();
+  if (
+    value === 'pending' ||
+    value === 'in_progress' ||
+    value === 'completed' ||
+    value === 'blocked' ||
+    value === 'failed'
+  ) {
+    return value;
+  }
+  if (value === 'done' || value === 'passed') return 'completed';
+  if (value === 'running' || value === 'active') return 'in_progress';
+  return null;
+}
+
+export function summarizeSessionPlan(input: {
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly revision: number;
+  readonly source: SessionPlanSource;
+  readonly phases: readonly Omit<
+    SessionPlanPhase,
+    'completedCount' | 'totalCount'
+  >[];
+  readonly updatedAt: string;
+}): SessionPlanView {
+  let totalCount = 0;
+  let completedCount = 0;
+  let inProgressCount = 0;
+  let blockedCount = 0;
+  let failedCount = 0;
+
+  const phases: SessionPlanPhase[] = input.phases.map(phase => {
+    let phaseDone = 0;
+    for (const task of phase.tasks) {
+      totalCount += 1;
+      if (task.status === 'completed') {
+        completedCount += 1;
+        phaseDone += 1;
+      } else if (task.status === 'in_progress') {
+        inProgressCount += 1;
+      } else if (task.status === 'blocked') {
+        blockedCount += 1;
+      } else if (task.status === 'failed') {
+        failedCount += 1;
+      }
+    }
+    return {
+      ...phase,
+      completedCount: phaseDone,
+      totalCount: phase.tasks.length,
+    };
+  });
+
+  const percent =
+    totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
+
+  return {
+    sessionId: input.sessionId,
+    channelId: input.channelId,
+    revision: input.revision,
+    source: input.source,
+    phases,
+    totalCount,
+    completedCount,
+    inProgressCount,
+    blockedCount,
+    failedCount,
+    percent,
+    updatedAt: input.updatedAt,
+  };
+}

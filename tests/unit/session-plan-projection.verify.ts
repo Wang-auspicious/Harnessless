@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {ForgeStore} from '../../src/main/persistence/database.ts';
+import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
+import {
+  mapThreadStatusToPlanStatus,
+  normalizePlanUpdatePayload,
+  projectSessionPlan,
+} from '../../src/main/session/session-plan-projection.ts';
+import {SuiteAutoProjector} from '../../src/main/orchestration/suite-auto-projector.ts';
+import {buildJournalItemKey} from '../../src/shared/session-journal-types.ts';
+
+function createTempStore() {
+  const dir = mkdtempSync(join(tmpdir(), 'hl-d4-plan-'));
+  const dbPath = join(dir, 'forge.db');
+  const workspaceDir = join(dir, 'workspace');
+  mkdirSync(workspaceDir, {recursive: true});
+  const store = new ForgeStore(dbPath);
+  const journal = new SessionJournalStore(store);
+
+  const hub = store.createHub({
+    name: 'D4 Hub',
+    rootPath: workspaceDir,
+    description: 'D4 test hub',
+    permissionTier: 'turbo',
+  });
+  const repo = store.registerRepository({
+    hubId: hub.id,
+    name: 'demo-repo',
+    tier: 'service',
+    localPath: workspaceDir,
+    defaultBranch: 'main',
+    verifyCommand: 'npm test',
+    contractSummary: 'D4 demo repository',
+    boundedContext: 'core',
+  });
+  const session = store.v4.createSession({
+    hubId: hub.id,
+    repoId: repo.id,
+    title: 'D4 Single Plan Session',
+    workspacePath: workspaceDir,
+    mode: 'team',
+    executionMode: 'local',
+    sessionKind: 'workspace',
+  });
+
+  return {
+    dir,
+    workspaceDir,
+    store,
+    journal,
+    repo,
+    session,
+    cleanup() {
+      store.close();
+      rmSync(dir, {recursive: true, force: true});
+    },
+  };
+}
+
+function insertChiefThread(
+  store: ForgeStore,
+  input: {
+    readonly id: string;
+    readonly sessionId: string;
+    readonly repoId: string;
+    readonly title: string;
+    readonly goal?: string;
+    readonly status: string;
+    readonly updatedAt?: string;
+  },
+): void {
+  const ts = input.updatedAt ?? new Date().toISOString();
+  store.db
+    .prepare(
+      `INSERT INTO chief_threads (
+        id, session_id, repo_id, source_session_id, source_post_id, channel_id,
+        bot_id, thread_kind, slot, title, goal, mode, priority, status,
+        branch, worktree_path, scope_json, base_commit, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      input.id,
+      input.sessionId,
+      input.repoId,
+      input.sessionId,
+      `post-${input.id}`,
+      'ch-req-room',
+      'core-builder',
+      'engineering',
+      'primary',
+      input.title,
+      input.goal ?? input.title,
+      'worktree',
+      'medium',
+      input.status,
+      `branch/${input.id}`,
+      '',
+      '[]',
+      '',
+      ts,
+      ts,
+    );
+}
+
+test('projects full multi-phase plan snapshot upfront, overlays child threads without truncating future phases, and updates in-place', () => {
+  const env = createTempStore();
+  try {
+    const normalized = normalizePlanUpdatePayload({
+      phases: [
+        {
+          id: 'phase-1',
+          title: 'Phase 1: 架构与现状核验',
+          order: 1,
+          tasks: [
+            {
+              id: 't-1-1',
+              code: 'Task 1.1',
+              title: '盘点现有任务与计划双轨写入点',
+              status: 'completed',
+            },
+            {
+              id: 't-1-2',
+              code: 'Task 1.2',
+              title: '定义单一计划投影领域类型',
+              status: 'in_progress',
+            },
+          ],
+        },
+        {
+          id: 'phase-2',
+          title: 'Phase 2: 后端单一投影与推送',
+          order: 2,
+          tasks: [
+            {
+              id: 't-2-1',
+              code: 'Task 2.1',
+              title: '实现只读会话计划投影器',
+              status: 'pending',
+            },
+            {
+              id: 't-2-2',
+              code: 'Task 2.2',
+              title: '修复线程完成态映射',
+              status: 'pending',
+            },
+          ],
+        },
+        {
+          id: 'phase-3',
+          title: 'Phase 3: 抽屉重构与真机验收',
+          order: 3,
+          tasks: [
+            {
+              id: 't-3-1',
+              code: 'Task 3.1',
+              title: '右侧任务抽屉切换为只读单一投影',
+              status: 'pending',
+            },
+            {
+              id: 't-3-2',
+              code: 'Task 3.2',
+              title: '隔离库 Electron CDP 亮暗双主题截图',
+              status: 'pending',
+            },
+          ],
+        },
+      ],
+    });
+    assert.ok(normalized);
+    assert.equal(normalized.phases.length, 3);
+    assert.equal(normalized.items.length, 6);
+
+    env.journal.upsertStreamItem({
+      sessionId: env.session.id,
+      channelId: 'ch-req-room',
+      turnId: 'turn-1',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: buildJournalItemKey('plan_snapshot', 'turn-1', 1),
+      status: 'completed',
+      payload: {phases: normalized.phases, items: normalized.items},
+    });
+
+    // Only one child thread is dispatched for Task 1.2 (now done).
+    // Future Phase 2 and Phase 3 tasks MUST remain intact!
+    insertChiefThread(env.store, {
+      id: 'thr-1-2',
+      sessionId: env.session.id,
+      repoId: env.repo.id,
+      title: 'Task 1.2: 定义单一计划投影领域类型',
+      status: 'done',
+    });
+
+    const view1 = projectSessionPlan(env.store, env.session.id, {
+      journalStore: env.journal,
+    });
+    assert.equal(view1.source, 'journal_plan');
+    assert.equal(view1.phases.length, 3);
+    assert.equal(view1.totalCount, 6);
+    assert.equal(view1.completedCount, 2);
+    assert.equal(view1.percent, 33);
+    assert.equal(view1.phases[0]!.completedCount, 2);
+    assert.equal(view1.phases[0]!.tasks[1]!.status, 'completed');
+    assert.equal(view1.phases[0]!.tasks[1]!.linkedThreadId, 'thr-1-2');
+    assert.equal(view1.phases[1]!.totalCount, 2);
+    assert.equal(view1.phases[2]!.totalCount, 2);
+
+    // Update snapshot in-place to complete all 6 tasks.
+    const completedPhases = normalized.phases.map(phase => ({
+      ...phase,
+      tasks: phase.tasks.map(task => ({...task, status: 'completed' as const})),
+    }));
+    env.journal.upsertStreamItem({
+      sessionId: env.session.id,
+      channelId: 'ch-req-room',
+      turnId: 'turn-1',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: buildJournalItemKey('plan_snapshot', 'turn-1', 1),
+      status: 'completed',
+      payload: {phases: completedPhases, items: normalized.items},
+    });
+
+    const view2 = projectSessionPlan(env.store, env.session.id, {
+      journalStore: env.journal,
+    });
+    assert.equal(view2.totalCount, 6);
+    assert.equal(view2.completedCount, 6);
+    assert.equal(view2.percent, 100);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('maps done child threads to completed in both session-plan-projection and SuiteAutoProjector', () => {
+  const env = createTempStore();
+  try {
+    assert.equal(mapThreadStatusToPlanStatus('done'), 'completed');
+    assert.equal(mapThreadStatusToPlanStatus('running'), 'in_progress');
+    assert.equal(mapThreadStatusToPlanStatus('failed'), 'failed');
+    assert.equal(mapThreadStatusToPlanStatus('paused'), 'blocked');
+    assert.equal(mapThreadStatusToPlanStatus('queued'), 'pending');
+
+    insertChiefThread(env.store, {
+      id: 'thr-done-1',
+      sessionId: env.session.id,
+      repoId: env.repo.id,
+      title: '实现核心解析器',
+      status: 'done',
+    });
+    insertChiefThread(env.store, {
+      id: 'thr-done-2',
+      sessionId: env.session.id,
+      repoId: env.repo.id,
+      title: '补齐验证用例',
+      status: 'done',
+    });
+
+    // Fallback thread projection must show 2/2 (100%), never 0/2!
+    const planView = projectSessionPlan(env.store, env.session.id, {
+      journalStore: env.journal,
+    });
+    assert.equal(planView.source, 'threads');
+    assert.equal(planView.totalCount, 2);
+    assert.equal(planView.completedCount, 2);
+    assert.equal(planView.percent, 100);
+
+    // SuiteAutoProjector must also project done threads as engineering task status 'done'.
+    const projector = new SuiteAutoProjector(env.store);
+    projector.syncThread('thr-done-1');
+    projector.syncThread('thr-done-2');
+    const tasks = env.store.suite
+      .listTasks()
+      .filter(tk => tk.sessionId === env.session.id);
+    assert.equal(tasks.length, 2);
+    assert.ok(tasks.every(tk => tk.status === 'done'));
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('falls back to active change tasks.md, overlays thread statuses, and guards invalid plan inputs', () => {
+  const env = createTempStore();
+  try {
+    const changeDir = join(env.workspaceDir, 'docs', 'changes', 'd4-change');
+    mkdirSync(changeDir, {recursive: true});
+    writeFileSync(
+      join(changeDir, 'tasks.md'),
+      [
+        '<!-- stage: S1 | name: 核心后端 -->',
+        '- [x] **T1** 建立单一事件日志 <!-- id:T1 owner:pi -->',
+        '- [ ] **T2** 实现计划投影服务 <!-- id:T2 owner:pi -->',
+        '<!-- stage: S2 | name: 前端验收 -->',
+        '- [ ] **T3** 接入右侧抽屉 <!-- id:T3 owner:codex -->',
+      ].join('\n'),
+      'utf8',
+    );
+
+    insertChiefThread(env.store, {
+      id: 'thr-t2',
+      sessionId: env.session.id,
+      repoId: env.repo.id,
+      title: 'T2 实现计划投影服务',
+      status: 'running',
+    });
+
+    const view = projectSessionPlan(env.store, env.session.id, {
+      journalStore: env.journal,
+    });
+    assert.equal(view.source, 'spec_tasks');
+    assert.equal(view.phases.length, 2);
+    assert.equal(view.totalCount, 3);
+    assert.equal(view.completedCount, 1);
+    assert.equal(view.inProgressCount, 1);
+    assert.equal(view.percent, 33);
+    assert.equal(view.phases[0]!.tasks[1]!.status, 'in_progress');
+    assert.equal(view.phases[0]!.tasks[1]!.linkedThreadId, 'thr-t2');
+    assert.equal(view.phases[1]!.tasks[0]!.status, 'pending');
+
+    // Invalid payloads are rejected cleanly.
+    assert.equal(normalizePlanUpdatePayload(null), null);
+    assert.equal(normalizePlanUpdatePayload({items: []}), null);
+    assert.equal(
+      normalizePlanUpdatePayload({
+        items: [{content: 'Bad status', status: 'bogus'}],
+      }),
+      null,
+    );
+    assert.equal(
+      normalizePlanUpdatePayload({
+        phases: [{title: 'Empty phase', tasks: []}],
+      }),
+      null,
+    );
+  } finally {
+    env.cleanup();
+  }
+});

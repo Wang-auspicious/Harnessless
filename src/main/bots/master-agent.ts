@@ -991,10 +991,9 @@ export class MasterAgentEngine {
         status: p.status,
       })),
     };
-    const activePlan =
-      (session.activePlanId
-        ? this.store.v4.getTaskPlan(session.activePlanId)
-        : null) ?? this.store.v4.getLatestTaskPlanForSession(sessionId);
+    const activePlan = session.activePlanId
+      ? this.store.v4.getTaskPlan(session.activePlanId)
+      : null;
     const diffs = this.store.v4.listTurnDiffSnapshots(sessionId);
     const latestShip = this.store.v4.getLatestShipReview(sessionId);
     const collabFeed = this.listCollab(sessionId);

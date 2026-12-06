@@ -18,6 +18,7 @@ import {
   readNativeTranscriptIncremental,
 } from '../providers/native-transcript-decoder.ts';
 import {readTracePlan} from '../orchestration/conversation-plan.ts';
+import {publishSessionPlanUpdate} from '../session/session-plan-projection.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {BOT_INBOX_SESSION_ID} from '../../shared/bot-chat.ts';
@@ -1105,6 +1106,9 @@ export function publishThreadSnapshot(
     type: 'v4.thread.updated',
     sessionId: thread.sessionId,
     thread,
+  });
+  publishSessionPlanUpdate(store, e => master.publish(e), thread.sessionId, {
+    journalStore: master.sessionRunner.journalStore,
   });
 }
 
