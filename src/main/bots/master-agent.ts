@@ -10,7 +10,7 @@ import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {SuiteAutoProjector} from '../orchestration/suite-auto-projector.ts';
 import {LocalMediaStore} from '../media/local-media-store.ts';
 import {BackgroundTaskRegistry} from '../runtime/background-task-registry.ts';
-import {ChiefSupervisor} from './chief-supervisor.ts';
+import {NativeSessionRunner} from '../session/native-session-runner.ts';
 import {createChiefTools, type ChiefTools} from './chief-tools.ts';
 import {HeartbeatWatchdog} from '../daemon/heartbeat-watchdog.ts';
 import {BotGroupRuntime} from './bot-group-runtime.ts';
@@ -527,7 +527,7 @@ export class MasterAgentEngine {
     this.authorizedBenchmarkRepos.add(session.repoId);
   }
   readonly chiefTools: ChiefTools;
-  readonly chiefSupervisor: ChiefSupervisor;
+  readonly sessionRunner: NativeSessionRunner;
   readonly suiteProjector: SuiteAutoProjector;
   readonly chiefHeartbeat: HeartbeatWatchdog;
   readonly suiteEngine: WorkspaceSuiteEngine;
@@ -625,14 +625,14 @@ export class MasterAgentEngine {
     });
     this.chiefHeartbeat = new HeartbeatWatchdog(options.store, this);
 
-    this.chiefSupervisor = new ChiefSupervisor(
+    this.sessionRunner = new NativeSessionRunner(
       this.store,
       this.botWorkspaces,
       this.chiefTools,
       {
+        dataDir: this.dataDir,
         benchmarkRepos: this.chiefBenchmarkRepoIds,
         invoke: options.guestBackend?.invokeChief,
-        runRemainingMs: options.guestBackend?.profile.remainingMs,
         publish: event => this.publish(event),
       },
     );
@@ -677,7 +677,7 @@ export class MasterAgentEngine {
       gateway: this.gateway,
       dataDir: this.dataDir,
       delegate: input => this.bot.delegate(input),
-      chief: this.chiefSupervisor,
+      chief: this.sessionRunner,
       publish: this.publish,
     });
     this.commands = new UpstreamCommandHub({

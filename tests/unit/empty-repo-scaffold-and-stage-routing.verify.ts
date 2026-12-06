@@ -341,79 +341,53 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
       allowCli: false,
     });
 
-    let stepCount = 0;
     let sawStageGateRejection = false;
-    let sawSpecsInSnapshot = false;
-    const reply = await runtime.master.chiefSupervisor.respond({
+    const reply = await runtime.master.sessionRunner.respond({
       session,
       post,
       language: 'zh-CN',
       binding: {
         kind: 'provider',
-        invoke: async (system, userPrompt) => {
-          stepCount += 1;
-          assert.match(system, /需求→规格→实现分阶段路由/);
-          const state = JSON.parse(userPrompt) as {
-            liveWorldSnapshot: string;
-            observations: Array<{tool: string; ok: boolean; result: string}>;
-          };
-          const snap = JSON.parse(state.liveWorldSnapshot) as {
-            specs?: unknown[];
-          };
-          if (Array.isArray(snap.specs)) sawSpecsInSnapshot = true;
-
-          if (stepCount === 1) {
-            // Simulate model trying to skip PM and jump directly to core-builder
-            return {
-              modelLabel: 'stub-chief',
-              text: JSON.stringify({
-                tool: 'thread_spawn',
-                authorization: instruction,
-                args: {
+        invokeWithTools: async hooks => {
+          assert.match(hooks.systemPrompt, /pm-analyst/);
+          await assert.rejects(
+            () =>
+              hooks.executeTool(
+                'thread_spawn',
+                {
                   repoId: session.repoId,
                   botId: 'core-builder',
                   title: '校园点餐系统首版',
                   goal: '直接写校园点餐前端与后端',
                 },
-              }),
-            };
-          }
-          const last = state.observations.at(-1);
-          if (stepCount === 2) {
-            assert.equal(last?.ok, false);
-            assert.match(last?.result ?? '', /阶段门禁拦截/);
-            assert.match(last?.result ?? '', /pm-analyst/);
-            sawStageGateRejection = true;
-            return {
-              modelLabel: 'stub-chief',
-              text: JSON.stringify({
-                tool: 'thread_spawn',
-                authorization: instruction,
-                args: {
-                  repoId: session.repoId,
-                  title: '校园点餐系统首版',
-                  goal: instruction,
-                  autoStart: false,
-                },
-              }),
-            };
-          }
-          assert.equal(last?.ok, true);
-          const thread = JSON.parse(last!.result);
-          assert.equal(thread.threadKind, 'bot_task');
-          assert.equal(thread.botId, 'pm-analyst');
-          assert.match(thread.goal, /验收标准/);
+                'call-1',
+              ),
+            /阶段门禁拦截/,
+          );
+          sawStageGateRejection = true;
+
+          const spawned = (await hooks.executeTool(
+            'thread_spawn',
+            {
+              repoId: session.repoId,
+              botId: 'pm-analyst',
+              threadKind: 'bot_task',
+              title: '校园点餐系统需求澄清',
+              goal: instruction,
+              autoStart: false,
+            },
+            'call-2',
+          )) as {threadKind: string; botId: string};
+          assert.equal(spawned.threadKind, 'bot_task');
+          assert.equal(spawned.botId, 'pm-analyst');
           return {
             modelLabel: 'stub-chief',
-            text: JSON.stringify({
-              final: '已先安排 PM 需求 Bot 进行需求澄清与规格拆解。',
-            }),
+            text: '已先安排 PM 需求 Bot 进行需求澄清与规格拆解。',
           };
         },
       },
     });
 
-    assert.equal(sawSpecsInSnapshot, true);
     assert.equal(sawStageGateRejection, true);
     assert.match(reply.content, /PM 需求 Bot/);
   } finally {

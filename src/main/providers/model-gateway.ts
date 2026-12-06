@@ -2834,4 +2834,303 @@ export class ModelGatewayEngine {
       },
     );
   }
+
+  /**
+   * Standard OpenAI-compatible Function Calling loop for HTTP API models
+   * when no local native CLI harness is selected.
+   */
+  async invokeToolCallingSession(input: {
+    readonly route?: BotProviderRoute | null;
+    readonly providerId?: string | null;
+    readonly modelId?: string | null;
+    readonly agent?: AgentPersonaRecord | null;
+    readonly systemPrompt: string;
+    readonly userPrompt: string;
+    readonly tools: readonly {
+      readonly name: string;
+      readonly description: string;
+      readonly inputSchema: Readonly<Record<string, unknown>>;
+    }[];
+    readonly executeTool: (
+      toolName: string,
+      args: Record<string, unknown>,
+      callId: string,
+    ) => Promise<unknown>;
+    readonly maxRounds?: number;
+    readonly signal?: AbortSignal;
+    readonly onRetry?: (retry: TurnRetryState) => void;
+    readonly onResponseText?: (text: string) => void;
+    readonly onThinkingText?: (thinking: string) => void;
+    readonly onToolEvent?: (event: {
+      readonly phase: 'start' | 'end';
+      readonly callId: string;
+      readonly toolName: string;
+      readonly args?: Record<string, unknown>;
+      readonly ok?: boolean;
+      readonly summary?: string;
+    }) => void;
+  }): Promise<{
+    readonly text: string;
+    readonly thinking?: string;
+    readonly modelLabel: string;
+  }> {
+    let provider: ModelProviderRecord;
+    let modelId: string;
+    let apiKey: string;
+
+    if (input.route) {
+      const resolved = this.botProvider(input.route);
+      provider = resolved.provider;
+      apiKey = resolved.key.rawKey;
+      modelId = isDeepSeekOfficial(provider.baseUrl)
+        ? deepSeekModelId(input.route.model)
+        : input.route.model;
+    } else {
+      const targets =
+        input.providerId && input.modelId
+          ? [{providerId: input.providerId, modelId: input.modelId}]
+          : input.agent
+            ? this.resolveOrderedTargets(input.agent, input.userPrompt.length)
+            : [];
+      const rows = this.db
+        .prepare('SELECT * FROM v4_model_providers WHERE enabled = 1')
+        .all() as SqlRow[];
+      const providerMap = new Map(
+        rows.map(r => {
+          const mapped = this.mapProvider(r);
+          return [mapped.publicRecord.id, mapped] as const;
+        }),
+      );
+      let picked: {
+        provider: ModelProviderRecord;
+        modelId: string;
+        apiKey: string;
+      } | null = null;
+      for (const target of targets) {
+        const entry = providerMap.get(target.providerId);
+        if (!entry) continue;
+        const key =
+          entry.publicRecord.kind === 'ollama'
+            ? {rawKey: 'ollama'}
+            : entry.internalKeys.find(
+                k => k.enabled && !k.quotaExhausted && k.rawKey.length > 0,
+              );
+        if (!key) continue;
+        picked = {
+          provider: entry.publicRecord,
+          modelId: isDeepSeekOfficial(entry.publicRecord.baseUrl)
+            ? deepSeekModelId(target.modelId)
+            : target.modelId,
+          apiKey: key.rawKey,
+        };
+        break;
+      }
+      if (!picked) {
+        throw new ForgeError(
+          'ADAPTER_UNAVAILABLE',
+          '没有可用的 HTTP 模型供应商或有效 API 密钥。',
+          503,
+        );
+      }
+      provider = picked.provider;
+      modelId = picked.modelId;
+      apiKey = picked.apiKey;
+    }
+
+    const base = provider.baseUrl.replace(/\/+$/, '');
+    const modelLabel = `${provider.name} / ${modelId}`;
+    const openAiTools = input.tools.map(t => ({
+      type: 'function' as const,
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.inputSchema,
+      },
+    }));
+
+    const messages: Array<Record<string, unknown>> = [
+      {role: 'system', content: input.systemPrompt},
+      {role: 'user', content: input.userPrompt},
+    ];
+    const maxRounds = input.maxRounds ?? 16;
+    const thinkingParts: string[] = [];
+
+    for (let round = 0; round < maxRounds; round++) {
+      input.signal?.throwIfAborted();
+      const responseData = await retryWithBackoff(
+        async () => {
+          const watchdog = createStreamIdleWatchdog({
+            idleTimeoutMs: 150_000,
+            hardCeilingMs: 900_000,
+            signal: input.signal,
+          });
+          try {
+            const res = await fetch(openAiEndpoint(base, 'chat/completions'), {
+              method: 'POST',
+              ...(isDeepSeekOfficial(base) ? {redirect: 'error' as const} : {}),
+              headers: {
+                'Content-Type': 'application/json',
+                ...(apiKey && apiKey !== 'ollama'
+                  ? {Authorization: `Bearer ${apiKey}`}
+                  : {}),
+              },
+              body: JSON.stringify({
+                model: modelId,
+                stream: false,
+                messages,
+                ...(openAiTools.length > 0
+                  ? {tools: openAiTools, tool_choice: 'auto'}
+                  : {}),
+              }),
+              signal: watchdog.signal,
+            });
+            if (!res.ok) {
+              const rawBody = isDeepSeekOfficial(base)
+                ? await providerHttpError(res, apiKey)
+                : redactProviderDiagnostic(
+                    await res.text().catch(() => ''),
+                    apiKey,
+                  );
+              throw new ModelGatewayCallError(
+                classifyModelFailure({
+                  statusCode: res.status,
+                  rawBody,
+                  retryAfterHeader: res.headers.get('retry-after'),
+                  providerName: provider.name,
+                  modelId,
+                }),
+              );
+            }
+            watchdog.touch();
+            return (await res.json()) as {
+              readonly choices?: readonly {
+                readonly message?: {
+                  readonly role?: string;
+                  readonly content?: string | null;
+                  readonly reasoning_content?: string | null;
+                  readonly tool_calls?: readonly {
+                    readonly id?: string;
+                    readonly type?: string;
+                    readonly function?: {
+                      readonly name?: string;
+                      readonly arguments?: string;
+                    };
+                  }[];
+                };
+              }[];
+            };
+          } catch (err) {
+            if (err instanceof ModelGatewayCallError) throw err;
+            const mapped = watchdog.aborted
+              ? (input.signal?.reason ??
+                new DOMException('Aborted', 'AbortError'))
+              : watchdog.timedOut
+                ? new DOMException('Model request timed out', 'TimeoutError')
+                : err;
+            throw new ModelGatewayCallError(
+              classifyModelFailure({
+                error: mapped,
+                providerName: provider.name,
+                modelId,
+              }),
+            );
+          } finally {
+            watchdog.dispose();
+          }
+        },
+        {
+          maxRetries: 4,
+          signal: input.signal,
+          onRetry: input.onRetry,
+        },
+      );
+
+      const message = responseData.choices?.[0]?.message;
+      const content =
+        typeof message?.content === 'string' ? message.content : '';
+      const reasoning =
+        typeof message?.reasoning_content === 'string'
+          ? message.reasoning_content.trim()
+          : '';
+      if (reasoning) {
+        thinkingParts.push(reasoning);
+        input.onThinkingText?.(thinkingParts.join('\n\n'));
+      }
+      const toolCalls = Array.isArray(message?.tool_calls)
+        ? message.tool_calls
+        : [];
+      if (toolCalls.length === 0) {
+        if (content) input.onResponseText?.(content);
+        return {
+          text: content.trim(),
+          thinking: thinkingParts.join('\n\n') || undefined,
+          modelLabel,
+        };
+      }
+
+      messages.push({
+        role: 'assistant',
+        content: content || null,
+        tool_calls: toolCalls,
+      });
+
+      for (let i = 0; i < toolCalls.length; i++) {
+        input.signal?.throwIfAborted();
+        const tc = toolCalls[i]!;
+        const callId = tc.id || `fc-${round}-${i}`;
+        const toolName = tc.function?.name?.trim() ?? '';
+        let args: Record<string, unknown> = {};
+        if (typeof tc.function?.arguments === 'string') {
+          try {
+            const parsed = JSON.parse(tc.function.arguments) as unknown;
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
+              args = parsed as Record<string, unknown>;
+          } catch {
+            args = {};
+          }
+        }
+        input.onToolEvent?.({phase: 'start', callId, toolName, args});
+        try {
+          const result = await input.executeTool(toolName, args, callId);
+          const text =
+            typeof result === 'string'
+              ? result
+              : JSON.stringify(result ?? null);
+          input.onToolEvent?.({
+            phase: 'end',
+            callId,
+            toolName,
+            ok: true,
+            summary: text.slice(0, 1200),
+          });
+          messages.push({
+            role: 'tool',
+            tool_call_id: callId,
+            content: text,
+          });
+        } catch (error) {
+          const errText =
+            error instanceof Error ? error.message : String(error);
+          input.onToolEvent?.({
+            phase: 'end',
+            callId,
+            toolName,
+            ok: false,
+            summary: errText.slice(0, 1200),
+          });
+          messages.push({
+            role: 'tool',
+            tool_call_id: callId,
+            content: JSON.stringify({error: errText}),
+          });
+        }
+      }
+    }
+
+    throw new ForgeError(
+      'INTERNAL_ERROR',
+      `HTTP 工具调用达到最大轮次 (${maxRounds}) 仍未结束。`,
+      500,
+    );
+  }
 }

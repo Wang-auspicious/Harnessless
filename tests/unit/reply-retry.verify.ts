@@ -25,12 +25,25 @@ it('keeps a failed reply pending and retries only its original thread and prompt
     const prompts: string[] = [];
     let failing = false;
     t.mock.method(
-      runtime.master.chiefSupervisor,
-      'askModel',
-      async (input: {userPrompt: string}) => {
+      runtime.master.sessionRunner,
+      'runCli',
+      async (input: {
+        cliId: 'pi' | 'codex' | 'claude' | 'agy' | 'opencode' | 'gemini';
+        model?: string;
+        userPrompt: string;
+      }) => {
         prompts.push(input.userPrompt);
         if (failing) throw new Error('connection interrupted');
-        return JSON.stringify({final: 'reply delivered'});
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model ?? 'mock',
+          text: 'reply delivered',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
       },
     );
     const send = (content: string, parentPostId?: string) =>

@@ -41,13 +41,29 @@ test('channel fork and rewind persist the chosen prefix and use it on the next m
     await runtime.start();
     let history: string[] = [];
     const mockModel = () => {
-      runtime.master.chiefSupervisor.askModel = async input => {
-        const turn = JSON.parse(input.userPrompt) as {
-          history: {content: string}[];
-          latestInstruction: string;
+      runtime.master.sessionRunner.runCli = async input => {
+        const prompt = input.userPrompt;
+        const histMatch =
+          /Recent conversation history:\n([\s\S]*?)\n\n(?:Message attachments:|Current user request:)/.exec(
+            prompt,
+          );
+        history = histMatch
+          ? histMatch[1]!
+              .split('\n')
+              .map(line => line.replace(/^\[[^\]]+\]:\s*/, ''))
+          : [];
+        const reqMatch = /Current user request:\n([\s\S]*)$/.exec(prompt);
+        const latest = (reqMatch?.[1] ?? prompt).trim();
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model ?? 'mock',
+          text: 'answer ' + latest,
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
         };
-        history = turn.history.map(p => p.content);
-        return JSON.stringify({final: 'answer ' + turn.latestInstruction});
       };
     };
     mockModel();

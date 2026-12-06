@@ -247,9 +247,21 @@ test('Home answers the first workspace-wide project query from local records', a
       );
     }
     const model = t.mock.method(
-      runtime.master.chiefSupervisor,
-      'askModel',
-      async () => JSON.stringify({final: '可以，请说明验收条目所属的工程。'}),
+      runtime.master.sessionRunner,
+      'runCli',
+      async (input: {
+        cliId: 'pi' | 'codex' | 'claude' | 'agy' | 'opencode' | 'gemini';
+        model?: string;
+      }) => ({
+        ok: true,
+        cliId: input.cliId,
+        model: input.model ?? 'mock',
+        text: '可以，请说明验收条目所属的工程。',
+        stderr: '',
+        durationMs: 1,
+        exitCode: 0,
+        timedOut: false,
+      }),
     );
     const compound = await postChat(
       '我手上有哪些正在做的项目？然后新增一个验收条目。',

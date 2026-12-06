@@ -2070,10 +2070,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   }) {
     return store.atomic(() => {
       const existing = sql
-        .prepare('SELECT run_id FROM orch_chief_batches WHERE post_id=?')
-        .get(source.sourcePostId);
-      if (existing)
-        return master.orchestration.getRun(String(existing.run_id))!;
+        .prepare('SELECT run_id, phase FROM orch_chief_batches WHERE post_id=?')
+        .get(source.sourcePostId) as
+        {run_id?: unknown; phase?: unknown} | undefined;
+      if (existing) {
+        const runId = String(existing.run_id);
+        // Re-arm a completed batch when a follow-up wave dispatches new workers on the same source turn.
+        if (existing.phase === 'finished') {
+          sql
+            .prepare(
+              "UPDATE orch_chief_batches SET phase='collecting' WHERE post_id=?",
+            )
+            .run(source.sourcePostId);
+          sql
+            .prepare(
+              "UPDATE orch_runs SET status='active', updated_at=? WHERE id=?",
+            )
+            .run(now(), runId);
+        }
+        return master.orchestration.getRun(runId)!;
+      }
       const run = master.orchestration.createRun({
         sessionId: source.sourceSessionId,
         objective: sess.title || sess.id,
@@ -2085,6 +2101,93 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         .run(source.sourcePostId, run.id, source.language);
       return run;
     });
+  }
+
+  function resolveThreadInspectPath(thread: Thread): string | null {
+    if (thread.worktreePath && existsSync(thread.worktreePath)) {
+      return thread.worktreePath;
+    }
+    if (thread.repoId) {
+      const repoPath = store.getRepository(thread.repoId)?.localPath;
+      if (repoPath && existsSync(repoPath)) return repoPath;
+    }
+    return null;
+  }
+
+  function resolveThreadTranscriptPath(threadId: string): string | null {
+    const threadRow = sql
+      .prepare(
+        'SELECT transcript_path, archived_transcript_path FROM chief_threads WHERE id=?',
+      )
+      .get(threadId) as
+      | {
+          transcript_path?: unknown;
+          archived_transcript_path?: unknown;
+        }
+      | undefined;
+    const candidates: string[] = [];
+    if (typeof threadRow?.transcript_path === 'string') {
+      candidates.push(threadRow.transcript_path);
+    }
+    if (typeof threadRow?.archived_transcript_path === 'string') {
+      candidates.push(threadRow.archived_transcript_path);
+    }
+    try {
+      const providerRows = sql
+        .prepare(
+          'SELECT resume_cursor_json FROM orch_provider_threads WHERE app_thread_id=? ORDER BY updated_at DESC',
+        )
+        .all(threadId) as Array<{resume_cursor_json?: unknown}>;
+      for (const row of providerRows) {
+        if (typeof row.resume_cursor_json !== 'string') continue;
+        try {
+          const parsed = JSON.parse(row.resume_cursor_json) as unknown;
+          if (typeof parsed === 'string' && parsed.trim()) {
+            candidates.push(parsed.trim());
+          } else if (parsed && typeof parsed === 'object') {
+            const rec = parsed as Record<string, unknown>;
+            for (const key of ['sessionFile', 'transcriptPath', 'path']) {
+              if (typeof rec[key] === 'string' && rec[key]) {
+                candidates.push(String(rec[key]));
+              }
+            }
+          }
+        } catch {
+          if (row.resume_cursor_json.trim()) {
+            candidates.push(row.resume_cursor_json.trim());
+          }
+        }
+      }
+    } catch {
+      // Ignore if provider thread table is absent in minimal fixtures.
+    }
+    candidates.push(join(ctx.dataDir, 'native-sessions', `${threadId}.jsonl`));
+    for (const candidate of candidates) {
+      if (candidate && existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  function taskBelongsToAuthorizedProject(
+    taskRunId: string,
+    targetSession: {readonly id: string; readonly repoId?: string},
+  ): boolean {
+    const taskRun = master.orchestration.getRun(taskRunId);
+    if (!taskRun) return false;
+    if (
+      taskRun.sessionId === targetSession.id ||
+      taskRun.sessionId === source.sourceSessionId
+    ) {
+      return true;
+    }
+    const taskSession = taskRun.sessionId
+      ? store.v4.getSession(taskRun.sessionId)
+      : null;
+    if (!taskSession?.repoId) return false;
+    if (targetSession.repoId && taskSession.repoId === targetSession.repoId) {
+      return true;
+    }
+    return source.authorizedRepoIds.includes(taskSession.repoId);
   }
 
   async function runBoundCoding<T>(thread: Thread, run: () => Promise<T>) {
@@ -3080,15 +3183,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const traceForAudit = readThreadIntermediateTrace(sql, thread.id, {
         limit: 40,
       });
-      const diffForAudit =
-        thread.worktreePath && existsSync(thread.worktreePath)
-          ? inspectThreadWorktreeDiff({
-              worktreePath: thread.worktreePath,
-              baseCommit: thread.baseCommit,
-              targetFiles: thread.targetFiles,
-              maxDiffChars: 6000,
-            })
-          : null;
+      const inspectPathForAudit = resolveThreadInspectPath(thread);
+      const diffForAudit = inspectPathForAudit
+        ? inspectThreadWorktreeDiff({
+            worktreePath: inspectPathForAudit,
+            baseCommit: thread.baseCommit,
+            targetFiles: thread.targetFiles,
+            maxDiffChars: 6000,
+          })
+        : null;
       const priorNudgeRow = sql
         .prepare(
           "SELECT COUNT(*) AS cnt FROM chief_thread_events WHERE thread_id=? AND kind='supervision-audit' AND json_extract(data_json,'$.healthy')=0",
@@ -3318,9 +3421,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     });
     sql
       .prepare(
-        "UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'",
+        "UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase IN ('resuming', 'finished')",
       )
       .run(runId);
+    sql
+      .prepare("UPDATE orch_runs SET status='active', updated_at=? WHERE id=?")
+      .run(now(), runId);
     const orchMeta: LightweightOrchMeta = {
       runId,
       taskId: orchTask.id,
@@ -3415,9 +3521,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : null;
         if (
           input.orchTaskId &&
-          (!boundTask ||
-            source.sourceSessionId !== sess.id ||
-            master.orchestration.getRun(boundTask.runId)?.sessionId !== sess.id)
+          (!boundTask || !taskBelongsToAuthorizedProject(boundTask.runId, sess))
         )
           deny('The Run task must belong to the source project.');
         if (boundTask) {
@@ -3546,9 +3650,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (input.orchTaskId) {
         if (
           !codingTask ||
-          master.orchestration.getRun(codingTask.runId)?.sessionId !==
-            sess.id ||
-          source.sourceSessionId !== sess.id
+          !taskBelongsToAuthorizedProject(codingTask.runId, sess)
         )
           deny('The implementation task must belong to the source project.');
         const binding = master.orchestration.getTaskQuality(codingTask.id);
@@ -3862,9 +3964,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         if (nativeBotTurns.get(store)?.has(thread.id)) {
           conflict('旧线程仍在退出。');
         }
-        const invokedFromChief =
-          isBotInboxConversation(source.sourceSessionId) &&
-          !source.callId?.startsWith('manual-steer-');
+        const invokedFromChief = !source.callId?.startsWith('manual-steer-');
         if (
           invokedFromChief ||
           ((thread.status === 'failed' || thread.status === 'ready') &&
@@ -4266,22 +4366,17 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     thread_inspect_trace(input: ChiefToolInput<'thread_inspect_trace'>) {
       const thread = get(input.threadId, true);
-      const nativeRow = sql
-        .prepare('SELECT native_session_file FROM chief_threads WHERE id=?')
-        .get(thread.id) as {native_session_file?: unknown} | undefined;
       return readThreadIntermediateTrace(sql, thread.id, {
         kinds: input.kinds,
         limit: input.limit,
         includeNativeTailLines: input.includeNativeTailLines,
-        nativeSessionFile:
-          typeof nativeRow?.native_session_file === 'string'
-            ? nativeRow.native_session_file
-            : null,
+        nativeSessionFile: resolveThreadTranscriptPath(thread.id),
       });
     },
     thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
       const thread = get(input.threadId, true);
-      if (!thread.worktreePath || !existsSync(thread.worktreePath)) {
+      const inspectPath = resolveThreadInspectPath(thread);
+      if (!inspectPath) {
         return {
           worktreePath: thread.worktreePath,
           headSha: null,
@@ -4291,13 +4386,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           untrackedFiles: [],
           outOfScopeFiles: [],
           frozenFilesTouched: [],
-          diffStat: '(no active worktree on disk)',
+          diffStat: '(no active worktree or repository path on disk)',
           diffExcerpt: '',
           addedLines: [],
         };
       }
       return inspectThreadWorktreeDiff({
-        worktreePath: thread.worktreePath,
+        worktreePath: inspectPath,
         baseCommit: thread.baseCommit,
         targetFiles: thread.targetFiles,
         maxDiffChars: input.maxDiffChars,
@@ -4306,15 +4401,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
       const thread = get(input.threadId, true);
       const trace = readThreadIntermediateTrace(sql, thread.id, {limit: 50});
-      const diff =
-        thread.worktreePath && existsSync(thread.worktreePath)
-          ? inspectThreadWorktreeDiff({
-              worktreePath: thread.worktreePath,
-              baseCommit: thread.baseCommit,
-              targetFiles: thread.targetFiles,
-              maxDiffChars: 8000,
-            })
-          : null;
+      const inspectPath = resolveThreadInspectPath(thread);
+      const diff = inspectPath
+        ? inspectThreadWorktreeDiff({
+            worktreePath: inspectPath,
+            baseCommit: thread.baseCommit,
+            targetFiles: thread.targetFiles,
+            maxDiffChars: 8000,
+          })
+        : null;
       const lastReply = [...trace.entries]
         .reverse()
         .find(

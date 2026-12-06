@@ -139,27 +139,41 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
     const channelId = channels?.[0]?.id ?? 'ch-general';
     const collab = runtime.master.collab;
     let firstTurn = true;
-    const seenCurrentPlans: unknown[] = [];
+    const seenPrompts: string[] = [];
 
     t.mock.method(
-      runtime.master.chiefSupervisor,
-      'askModel',
-      async (input: {userPrompt: string}) => {
-        const parsed = JSON.parse(input.userPrompt) as {
-          currentPlan?: unknown;
-        };
-        seenCurrentPlans.push(parsed.currentPlan ?? null);
+      runtime.master.sessionRunner,
+      'runCli',
+      async (input: {
+        cliId: 'pi' | 'codex' | 'claude' | 'agy' | 'opencode' | 'gemini';
+        model?: string;
+        userPrompt: string;
+        onPlan?: (
+          items: readonly {
+            content: string;
+            status: 'pending' | 'in_progress' | 'completed';
+          }[],
+        ) => void;
+      }) => {
+        seenPrompts.push(input.userPrompt);
         if (firstTurn) {
           firstTurn = false;
           throw new Error('Request rejected (429): Usage limit reached');
         }
-        return JSON.stringify({
-          plan: [
-            {content: 'Inspect gateway logs', status: 'completed'},
-            {content: 'Verify build gates', status: 'completed'},
-          ],
-          final: 'Continued and finished remaining steps.',
-        });
+        input.onPlan?.([
+          {content: 'Inspect gateway logs', status: 'completed'},
+          {content: 'Verify build gates', status: 'completed'},
+        ]);
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model ?? 'mock',
+          text: 'Continued and finished remaining steps.',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
       },
     );
 
@@ -169,7 +183,7 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       language: 'en',
       allowCli: true,
     });
-    const state1 = runtime.master.chiefSupervisor.journal.open(
+    const state1 = runtime.master.sessionRunner.journal.open(
       p1.post.id,
       session.id,
       channelId,
@@ -179,14 +193,13 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       {content: 'Inspect gateway logs', status: 'completed'},
       {content: 'Verify build gates', status: 'pending'},
     ];
-    runtime.master.chiefSupervisor.journal.save(p1.post.id, state1);
+    runtime.master.sessionRunner.journal.save(p1.post.id, state1);
 
-    const inherited =
-      runtime.master.chiefSupervisor.journal.latestIncompletePlan(
-        session.id,
-        channelId,
-        'next-post-id',
-      );
+    const inherited = runtime.master.sessionRunner.journal.latestIncompletePlan(
+      session.id,
+      channelId,
+      'next-post-id',
+    );
     assert.deepEqual(inherited, state1.planItems);
 
     const p2 = await collab.postToChannel(session.id, {
@@ -196,9 +209,10 @@ it('preserves incomplete plan state across interrupted turns when continuing on 
       allowCli: true,
     });
     assert.equal(p2.spawnedCount, 1);
-    assert.deepEqual(seenCurrentPlans.at(-1), state1.planItems);
+    assert.match(seenPrompts.at(-1) ?? '', /Inspect gateway logs/);
+    assert.match(seenPrompts.at(-1) ?? '', /Verify build gates/);
     const doneInherited =
-      runtime.master.chiefSupervisor.journal.latestIncompletePlan(
+      runtime.master.sessionRunner.journal.latestIncompletePlan(
         session.id,
         channelId,
         'third-post-id',
