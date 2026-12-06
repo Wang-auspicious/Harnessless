@@ -1,5 +1,6 @@
 import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
+import type {QualityTaskBinding} from '../../shared/quality-acceptance.ts';
 import {buildDispatchPreamble} from './preamble.ts';
 import {initOrchestrationSchema} from './schema.ts';
 import {
@@ -186,6 +187,9 @@ function mapTask(row: Record<string, unknown>): OrchTaskRecord {
     spec: String(row.spec),
     status: String(row.status) as OrchTaskStatus,
     deps: parseJsonArray(row.deps_json),
+    ...(typeof row.quality_json === 'string'
+      ? {quality: JSON.parse(row.quality_json) as QualityTaskBinding}
+      : {}),
     assignedProvider: row.assigned_provider
       ? normalizeProviderKey(String(row.assigned_provider))
       : null,
@@ -346,6 +350,10 @@ export class OrchestrationStore {
   >();
   private readonly cliCommand: string;
   private hasEffectsOutboxTable: boolean | null = null;
+  qualityAdmission?: (
+    task: OrchTaskRecord,
+    binding: QualityTaskBinding,
+  ) => void;
 
   constructor(db: DatabaseSync, options: OrchestrationStoreOptions = {}) {
     this.db = db;
@@ -551,16 +559,23 @@ export class OrchestrationStore {
     readonly deps?: readonly string[];
     readonly parentTaskId?: string | null;
     readonly assignedProvider?: ProviderKey | null;
+    readonly quality?: QualityTaskBinding;
   }): OrchTaskRecord {
     return this.withImmediateTxn(() => {
       const run = this.getRun(params.runId);
       if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
       const deps = [...new Set((params.deps ?? []).filter(Boolean))];
+      for (const depId of deps) {
+        if (this.getTask(depId)?.runId !== run.id)
+          throw new Error(
+            `Dependency ${depId} does not belong to run ${run.id}.`,
+          );
+      }
       let initialStatus: OrchTaskStatus = 'ready';
       if (deps.length > 0) {
         const allCompleted = deps.every(depId => {
           const dep = this.getTask(depId);
-          return dep?.status === 'completed';
+          return dep?.status === 'completed' && dep.quality?.stage !== 'system';
         });
         initialStatus = allCompleted ? 'ready' : 'pending';
       }
@@ -583,13 +598,28 @@ export class OrchestrationStore {
           params.assignedProvider ?? null,
           ts,
         );
+      if (params.quality)
+        this.db
+          .prepare('INSERT INTO orch_task_quality VALUES (?, ?)')
+          .run(id, JSON.stringify(params.quality));
       return this.getTask(id)!;
     });
   }
 
+  getTaskQuality(taskId: string): QualityTaskBinding | null {
+    const row = this.db
+      .prepare('SELECT binding_json FROM orch_task_quality WHERE task_id=?')
+      .get(taskId);
+    return row
+      ? (JSON.parse(String(row.binding_json)) as QualityTaskBinding)
+      : null;
+  }
+
   getTask(taskId: string): OrchTaskRecord | null {
     const row = this.db
-      .prepare('SELECT * FROM orch_tasks WHERE id = ?')
+      .prepare(
+        'SELECT t.*, q.binding_json AS quality_json FROM orch_tasks t LEFT JOIN orch_task_quality q ON q.task_id=t.id WHERE t.id=?',
+      )
       .get(taskId) as Record<string, unknown> | undefined;
     return row ? mapTask(row) : null;
   }
@@ -602,12 +632,12 @@ export class OrchestrationStore {
     const rows = status
       ? (this.db
           .prepare(
-            'SELECT * FROM orch_tasks WHERE run_id = ? AND status = ? ORDER BY rowid ASC',
+            'SELECT t.*, q.binding_json AS quality_json FROM orch_tasks t LEFT JOIN orch_task_quality q ON q.task_id=t.id WHERE t.run_id=? AND t.status=? ORDER BY t.rowid ASC',
           )
           .all(runId, status) as Record<string, unknown>[])
       : (this.db
           .prepare(
-            'SELECT * FROM orch_tasks WHERE run_id = ? ORDER BY rowid ASC',
+            'SELECT t.*, q.binding_json AS quality_json FROM orch_tasks t LEFT JOIN orch_task_quality q ON q.task_id=t.id WHERE t.run_id=? ORDER BY t.rowid ASC',
           )
           .all(runId) as Record<string, unknown>[]);
     return rows.map(mapTask);
@@ -632,7 +662,13 @@ export class OrchestrationStore {
     );
     for (const row of pendingRows) {
       const deps = parseJsonArray(row.deps_json);
-      if (deps.every(depId => completedIds.has(depId))) {
+      if (
+        deps.every(
+          depId =>
+            completedIds.has(depId) &&
+            this.getTaskQuality(depId)?.stage !== 'system',
+        )
+      ) {
         const res = updateStmt.run(String(row.id));
         if (res.changes === 1) {
           promoted.push(String(row.id));
@@ -671,13 +707,31 @@ export class OrchestrationStore {
           `Task ${params.taskId} does not belong to run ${params.runId}.`,
         );
       }
+      const quality = this.getTaskQuality(task.id);
+      if (quality) {
+        if (!this.qualityAdmission)
+          throw new Error('Quality admission is unavailable.');
+        this.qualityAdmission(task, quality);
+      }
+      if (
+        task.deps.some(
+          id =>
+            this.getTask(id)?.status !== 'completed' ||
+            this.getTaskQuality(id)?.stage === 'system',
+        )
+      )
+        throw new Error(`Task ${task.id} has incomplete dependencies.`);
       const previous =
         params.retryFailed && task.status === 'failed'
           ? this.getLatestDispatchForTask(task.id)
           : null;
       if (
         task.status !== 'ready' &&
-        !(previous?.status === 'failed' && previous.completedAt)
+        !(
+          previous?.completedAt &&
+          (previous.status === 'failed' ||
+            (quality && previous.status === 'completed'))
+        )
       ) {
         throw new Error(
           `Task ${params.taskId} cannot be dispatched from status "${task.status}" (must be "ready").`,
@@ -1047,8 +1101,21 @@ export class OrchestrationStore {
 
     const expectedDispatchStatus: OrchDispatchStatus =
       params.outcome === 'succeeded' ? 'completed' : 'failed';
-    const expectedTaskStatus: OrchTaskStatus =
-      params.outcome === 'succeeded' ? 'completed' : 'failed';
+    const quality = this.getTaskQuality(task.id);
+    const evidence =
+      quality && quality.stage !== 'coding'
+        ? this.db
+            .prepare(
+              'SELECT id, decision FROM orch_quality_attempts WHERE dispatch_id=?',
+            )
+            .get(dispatch.id)
+        : undefined;
+    const accepted =
+      params.outcome === 'succeeded' &&
+      (!quality || quality.stage === 'coding' || evidence?.decision === 'PASS');
+    const expectedTaskStatus: OrchTaskStatus = accepted
+      ? 'completed'
+      : 'failed';
 
     // Idempotent duplicate check before stale/inactive checks.
     if (
@@ -1084,7 +1151,15 @@ export class OrchestrationStore {
     }
 
     const ts = nowIso();
-    const resultJson = JSON.stringify(params.result);
+    const resultJson = JSON.stringify({
+      ...params.result,
+      ...(quality && quality.stage !== 'coding'
+        ? {
+            qualityDecision: evidence?.decision ?? 'NOT_RUN',
+            evidenceId: evidence?.id ?? null,
+          }
+        : {}),
+    });
 
     this.db.exec('SAVEPOINT settle_worker_report');
     const dispatchUpdate = this.db
@@ -1130,10 +1205,9 @@ export class OrchestrationStore {
       )
       .run(ts, params.dispatchId);
 
-    const promotedTaskIds =
-      params.outcome === 'succeeded'
-        ? this.promoteReadyTasksInTxn(task.runId)
-        : [];
+    const promotedTaskIds = accepted
+      ? this.promoteReadyTasksInTxn(task.runId)
+      : [];
     this.db.exec('RELEASE settle_worker_report');
 
     return {

@@ -1652,6 +1652,12 @@ export function StudioSidebar({
                                   <button
                                     type="button"
                                     className="csb-hdr-btn"
+                                    data-testid="sidebar-manage-project"
+                                    aria-label={t(
+                                      language,
+                                      '管理项目',
+                                      'Manage project',
+                                    )}
                                     title={t(
                                       language,
                                       '管理项目',

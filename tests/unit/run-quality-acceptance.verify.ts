@@ -1,0 +1,354 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import test from 'node:test';
+import {BotGroupRuntime} from '../../src/main/bots/bot-group-runtime.ts';
+import {BotWorkspaceStore} from '../../src/main/bots/bot-workspace.ts';
+import {OrchestrationStore} from '../../src/main/orchestration/store.ts';
+import {ForgeStore} from '../../src/main/persistence/database.ts';
+import {SpecWorkflowService} from '../../src/main/spec-workflow/spec-workflow-service.ts';
+import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
+import {readAcceptancePlan} from '../../src/main/verification/testing/acceptance-plan.ts';
+import {RunAcceptance} from '../../src/main/verification/testing/run-acceptance.ts';
+
+const criteria = [
+  {
+    id: 'AC-ADD',
+    requirementId: 'REQ-01',
+    required: true,
+    kind: 'functional',
+    condition: '2 + 3 returns 5.',
+  },
+  {
+    id: 'AC-TOTAL',
+    requirementId: 'REQ-01',
+    required: true,
+    kind: 'integration',
+    condition: 'A two-operation total uses both real summands.',
+  },
+];
+const acceptancePlan = {
+  criteria,
+  visualNotApplicable: 'Library with no user interface.',
+  policy: {
+    schemaVersion: 2,
+    tasks: {
+      'Arithmetic/Add': {
+        framework: 'node',
+        level: 'unit',
+        files: ['tests/add.test.mjs'],
+        acceptanceCases: {'AC-ADD': 'adds two operands'},
+      },
+    },
+    integrationGroups: [
+      {
+        id: 'total',
+        tasks: ['Arithmetic/Add'],
+        suite: {
+          framework: 'node',
+          level: 'integration',
+          files: ['tests/total.test.mjs'],
+          acceptanceCases: {'AC-TOTAL': 'combines real operations'},
+        },
+      },
+    ],
+  },
+};
+
+test('a successful Worker cannot promote a failed or unexecuted required suite, and an approval expires when the candidate changes', async () => {
+  assert.throws(
+    () =>
+      readAcceptancePlan(
+        {
+          ...acceptancePlan,
+          criteria: [
+            ...criteria,
+            {
+              id: 'AC-MISSING',
+              requirementId: 'REQ-01',
+              required: true,
+              kind: 'nonfunctional',
+              condition: 'Bounded run time',
+            },
+          ],
+        },
+        ['REQ-01'],
+      ),
+    /no executable case mapping/,
+  );
+  const temp = mkdtempSync(join(tmpdir(), 'run-qa-'));
+  const workspace = join(temp, 'arithmetic');
+  const worktrees = join(temp, 'worktrees');
+  const data = join(temp, 'data');
+  for (const path of [workspace, worktrees, data, join(workspace, 'tests')])
+    mkdirSync(path);
+  const dbPath = join(data, 'state.sqlite');
+  const store = new ForgeStore(dbPath);
+  const trusted = process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+  process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = '1';
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', workspace, ...args], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15_000,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  try {
+    git('init');
+    git('config', 'user.name', 'QA fixture');
+    git('config', 'user.email', 'fixture@example.invalid');
+    writeFileSync(
+      join(workspace, 'math.mjs'),
+      'export const add = (a, b) => a - b;\n',
+    );
+    writeFileSync(
+      join(workspace, 'tests', 'add.test.mjs'),
+      `import test from 'node:test';
+import assert from 'node:assert/strict';
+import {add} from '../math.mjs';
+test('adds two operands', () => assert.equal(add(2, 3), 5));
+`,
+    );
+    writeFileSync(
+      join(workspace, 'tests', 'total.test.mjs'),
+      `import test from 'node:test';
+import assert from 'node:assert/strict';
+import {add} from '../math.mjs';
+test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 10));
+`,
+    );
+    git('add', '.');
+    git('commit', '-m', 'Arithmetic baseline');
+
+    const botWorkspaces = new BotWorkspaceStore(data);
+    const botGroups = new BotGroupRuntime({
+      db: store.db,
+      botWorkspaces,
+      gateway: {
+        invokeAgentModel: async () => ({
+          text: 'APPROVE',
+          modelLabel: 'Fixture review',
+          tokens: 0,
+          outputTokens: 0,
+        }),
+      } as never,
+    });
+    const specs = new SpecWorkflowService({
+      db: store.db,
+      botWorkspaces,
+      botGroups,
+    });
+    const workflow = await specs.startWorkflow({
+      workspacePath: workspace,
+      changeId: 'chg-arithmetic-qa',
+      rawRequest: 'Add two operands',
+      acceptancePlan,
+    });
+    const hub = store.createHub({
+      name: 'QA fixture',
+      rootPath: workspace,
+      description: '',
+      permissionTier: 'supervised',
+    });
+    const repo = store.registerRepository({
+      hubId: hub.id,
+      name: 'Arithmetic',
+      localPath: workspace,
+      defaultBranch: git('branch', '--show-current'),
+      boundedContext: 'math',
+      contractSummary: 'Arithmetic',
+      tier: 'service',
+      verifyCommand: 'node --test',
+    });
+    const session = store.v4.createSession({
+      hubId: hub.id,
+      repoId: repo.id,
+      workspacePath: workspace,
+      title: 'Arithmetic',
+      sessionKind: 'workspace',
+      mode: 'team',
+      executionMode: 'local',
+    });
+    const orch = new OrchestrationStore(store.db);
+    const quality = new RunAcceptance(
+      store,
+      orch,
+      specs,
+      new SandboxProcessRunner(),
+      worktrees,
+    );
+    orch.qualityAdmission = (task, binding) => quality.admit(task, binding);
+    const {id: runId} = orch.createRun({
+      sessionId: session.id,
+      objective: 'Accept arithmetic',
+    });
+    const create = (
+      title: string,
+      deps: string[],
+      binding?: Parameters<typeof orch.createTask>[0]['quality'],
+    ) => orch.createTask({runId, title, spec: title, deps, quality: binding});
+    const dispatch = (taskId: string) =>
+      orch.dispatchTask({
+        runId,
+        taskId,
+        providerKey: 'codex',
+        assigneeHandle: 'bot:fixture',
+        immediateStart: true,
+        retryFailed: true,
+      });
+    const done = ({
+      dispatch: attempt,
+      dispatchCapability,
+    }: ReturnType<typeof dispatch>) =>
+      orch.sendMessage({
+        runId,
+        fromHandle: 'bot:fixture',
+        type: 'worker_done',
+        subject: 'Worker finished',
+        dispatchCapability,
+        payload: {
+          taskId: attempt.taskId,
+          dispatchId: attempt.id,
+          outcome: 'succeeded',
+        },
+      });
+
+    const implementation = create('Implementation', []);
+    const module = create('Module gate', [implementation.id], {
+      stage: 'module',
+      suite: 'Arithmetic/Add',
+      workflowId: workflow.id,
+    });
+    const integration = create('Integration gate', [module.id], {
+      stage: 'integration',
+      suite: '@integration/total',
+      workflowId: workflow.id,
+    });
+    const review = create('Independent review', [integration.id], {
+      stage: 'review',
+      workflowId: workflow.id,
+    });
+    const acceptance = create(
+      'System acceptance',
+      [module.id, integration.id, review.id],
+      {
+        stage: 'system',
+        workflowId: workflow.id,
+      },
+    );
+    done(dispatch(implementation.id));
+    assert.throws(() => dispatch(module.id), /intact frozen acceptance plan/);
+    await specs.runBotGroupReview(workflow.id);
+    specs.submitDecision(workflow.id, {confirmSpec: true});
+    specs.freezeWorkflow(workflow.id);
+    git('add', '.');
+    git('commit', '-m', 'Frozen QA fixture');
+
+    const unexecuted = dispatch(module.id);
+    done(unexecuted);
+    assert.equal(orch.getTask(module.id)?.result?.qualityDecision, 'NOT_RUN');
+    assert.equal(orch.getTask(review.id)?.status, 'pending');
+    assert.equal(
+      orch.getTask(create('Independent work', []).id)?.status,
+      'ready',
+    );
+    const failing = dispatch(module.id);
+    const failed = await quality.execute(module.id, failing.dispatch.id);
+    assert.equal(failed?.reports[0]?.report.cases[0]?.status, 'failed');
+    done(failing);
+    assert.equal(orch.getDispatch(failing.dispatch.id)?.status, 'completed');
+    assert.equal(orch.getTask(module.id)?.status, 'failed');
+    assert.throws(() => dispatch(integration.id), /incomplete dependencies/);
+    assert.throws(() => dispatch(review.id), /incomplete dependencies/);
+    await assert.rejects(
+      quality.decide(session.id, acceptance.id, 'unexecuted', 'approve', ''),
+      /current objective evidence/,
+    );
+
+    writeFileSync(
+      join(workspace, 'math.mjs'),
+      'export const add = (a, b) => a + b;\n',
+    );
+    git('add', 'math.mjs');
+    git('commit', '-m', 'Repair implementation');
+    const retried = dispatch(module.id);
+    const passed = await quality.execute(module.id, retried.dispatch.id);
+    assert.equal(passed?.decision, 'PASS', passed?.reason ?? 'Missing report');
+    done(retried);
+    const integrating = dispatch(integration.id);
+    const integrated = await quality.execute(
+      integration.id,
+      integrating.dispatch.id,
+    );
+    assert.equal(
+      integrated?.decision,
+      'PASS',
+      integrated?.reason ?? 'Missing integration report',
+    );
+    assert.deepEqual(
+      integrated?.reports.map(item => item.key),
+      ['@integration/total', 'Arithmetic/Add'],
+    );
+    done(integrating);
+    assert.equal(orch.getTask(review.id)?.status, 'ready');
+    const reviewing = dispatch(review.id);
+    const reviewInput = await quality.reviewInput(review.id);
+    assert.ok(reviewInput);
+    await quality.recordReview(
+      review.id,
+      reviewing.dispatch.id,
+      reviewInput,
+      JSON.stringify({
+        approved: true,
+        revision: reviewInput.revision,
+        findings: [],
+      }),
+      new Date().toISOString(),
+    );
+    done(reviewing);
+    const system = dispatch(acceptance.id);
+    const candidate = await quality.execute(acceptance.id, system.dispatch.id);
+    assert.ok(candidate);
+    assert.equal(candidate.decision, 'PASS', candidate.reason);
+    assert.equal(
+      (await quality.card(session.id, acceptance.id)).status,
+      'BLOCKED',
+    );
+    done(system);
+    assert.equal(
+      (await quality.card(session.id, acceptance.id)).status,
+      'REVIEW_REQUIRED',
+    );
+    await quality.decide(
+      session.id,
+      acceptance.id,
+      candidate.id,
+      'approve',
+      '',
+    );
+    assert.equal(
+      (await quality.card(session.id, acceptance.id)).status,
+      'APPROVED',
+    );
+    writeFileSync(
+      join(workspace, 'math.mjs'),
+      'export const add = (a, b) => 0;\n',
+    );
+    assert.equal(
+      (await quality.card(session.id, acceptance.id)).status,
+      'STALE',
+    );
+    assert.equal(
+      (await quality.card(session.id, acceptance.id)).history[0]?.evidenceId,
+      candidate.id,
+    );
+  } finally {
+    store.close();
+    if (trusted === undefined)
+      delete process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'];
+    else process.env['HARNESSLESS_ALLOW_TRUSTED_TESTPILOT'] = trusted;
+    rmSync(temp, {recursive: true, force: true});
+  }
+});

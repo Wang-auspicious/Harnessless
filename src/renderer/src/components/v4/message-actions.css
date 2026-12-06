@@ -118,6 +118,11 @@ article:has(.code-turn-interrupted) > .history-actions {
 .history-dialog-content footer button.history-confirm:hover:not(:disabled) {
   opacity: 0.9;
 }
+.history-dialog-content .workspace-item-error,
+.history-dialog-content footer button.workspace-item-delete {
+  color: var(--mp-danger);
+  overflow-wrap: anywhere;
+}
 @media (hover: none) {
   .history-actions {
     opacity: 1;

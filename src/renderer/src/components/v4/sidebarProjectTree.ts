@@ -262,8 +262,9 @@ function cleanPathName(
   }
   const parts = cleanPath.split(/[\\/]/).filter(Boolean);
   const folderName = parts[parts.length - 1] || fallback;
+  const windowsPath = /^(?:[a-z]:[\\/]|\\\\)/i.test(cleanPath);
   return {
-    key: cleanPath.toLowerCase(),
+    key: windowsPath ? cleanPath.replace(/\\/g, '/').toLowerCase() : cleanPath,
     folderName,
     folderPath: cleanPath,
   };

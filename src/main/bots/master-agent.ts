@@ -3,6 +3,7 @@ import {
   readLiveDelivery,
 } from '../orchestration/delivery-history.ts';
 import {certifyScopedCandidate} from '../verification/candidate-certification.ts';
+import {RunAcceptance} from '../verification/testing/run-acceptance.ts';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import type {ProductGuestBackend} from '../orchestration/product-guest-backend.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
@@ -504,6 +505,7 @@ export class MasterAgentEngine {
   readonly botWorkspaces: BotWorkspaceStore;
   readonly botGroups: BotGroupRuntime;
   readonly specWorkflows: SpecWorkflowService;
+  readonly runAcceptance: RunAcceptance;
   readonly orchestration: OrchestrationStore;
   readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
@@ -661,6 +663,15 @@ export class MasterAgentEngine {
       botGroups: this.botGroups,
       publish: event => this.publish(event as V4SseEvent),
     });
+    this.runAcceptance = new RunAcceptance(
+      this.store,
+      this.orchestration,
+      this.specWorkflows,
+      this.runner,
+      this.worktreesRoot,
+    );
+    this.orchestration.qualityAdmission = (task, binding) =>
+      this.runAcceptance.admitDispatch(task, binding);
     this.collab = new RequirementsCollabEngine({
       store: this.store,
       gateway: this.gateway,
@@ -1577,21 +1588,40 @@ export class MasterAgentEngine {
       .run(sessionId);
   }
 
-  manageProject(repoId: string, title?: string): void {
-    if (!this.store.getRepository(repoId))
+  isConversationRemoved(sessionId: string): boolean {
+    return Boolean(
+      this.store.db
+        .prepare('SELECT 1 FROM v4_removed_conversations WHERE session_id=?')
+        .get(sessionId),
+    );
+  }
+
+  manageProject(repoId: string, title?: string): string[] {
+    const repository = this.store.getRepository(repoId);
+    if (!repository)
       throw new ForgeError('NOT_FOUND', 'Project not found.', 404);
-    if (title !== undefined) {
-      this.store.db
-        .prepare('UPDATE repositories SET name=? WHERE id=?')
-        .run(title, repoId);
-    } else {
-      this.store.db
-        .prepare(
-          `INSERT OR IGNORE INTO v4_removed_conversations
-        SELECT id FROM v4_master_sessions WHERE repo_id=? AND session_kind='workspace'`,
-        )
-        .run(repoId);
-    }
+    const root = workspacePathKey(repository.localPath);
+    const repoIds = this.store
+      .listRepositories()
+      .filter(repo => workspacePathKey(repo.localPath) === root)
+      .map(repo => repo.id);
+    return this.store.atomic(() => {
+      if (title !== undefined) {
+        const rename = this.store.db.prepare(
+          'UPDATE repositories SET name=? WHERE id=?',
+        );
+        for (const id of repoIds) rename.run(title, id);
+        return [];
+      }
+      const remove = this.store.db.prepare(
+        `INSERT OR IGNORE INTO v4_removed_conversations
+         SELECT id FROM v4_master_sessions WHERE repo_id=? AND session_kind='workspace'
+         RETURNING session_id`,
+      );
+      return repoIds.flatMap(id =>
+        remove.all(id).map(row => String(row['session_id'])),
+      );
+    });
   }
 
   updateSessionMeta(

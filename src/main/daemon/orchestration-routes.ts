@@ -29,6 +29,7 @@ import {
   reqString,
 } from '../../shared/validation.ts';
 import type {V4RouteHelpers} from './v4-routes.ts';
+import {readQualityBinding} from '../verification/testing/acceptance-plan.ts';
 
 const reqLeadByMaster = new WeakMap<MasterAgentEngine, ReqLeadOrchestrator>();
 function getReqLead(master: MasterAgentEngine): ReqLeadOrchestrator {
@@ -184,6 +185,10 @@ export async function handleOrchestrationRoute(
         spec: reqString(body, 'spec', 16000),
         deps: parseStringArray(body.deps),
         parentTaskId: optStr(body, 'parentTaskId', 120) ?? null,
+        quality:
+          body.quality === undefined
+            ? undefined
+            : readQualityBinding(body.quality),
         assignedProvider:
           typeof body.provider === 'string'
             ? normalizeProviderKey(body.provider)
@@ -745,6 +750,7 @@ export async function handleOrchestrationRoute(
         requirements: Array.isArray(body.requirements)
           ? (body.requirements as ReqRequirementSpec[])
           : undefined,
+        acceptancePlan: body.acceptancePlan,
         runtimeEnvSetup: optStr(body, 'runtimeEnvSetup', 2000),
         nonGoals: parseStringArray(body.nonGoals),
         humanDecisionsNeeded: Array.isArray(body.humanDecisionsNeeded)
@@ -802,6 +808,7 @@ export async function handleOrchestrationRoute(
       answers,
       resolveFindings,
       confirmSpec,
+      acceptancePlan: body.acceptancePlan,
       runtimeEnvSetup: optStr(body, 'runtimeEnvSetup', 2000),
       nonGoals: parseStringArray(body.nonGoals),
     });

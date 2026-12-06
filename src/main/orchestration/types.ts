@@ -90,6 +90,7 @@ export interface OrchTaskRecord {
   readonly spec: string;
   readonly status: OrchTaskStatus;
   readonly deps: readonly string[];
+  readonly quality?: import('../../shared/quality-acceptance.ts').QualityTaskBinding;
   readonly assignedProvider: ProviderKey | null;
   readonly result: Record<string, unknown> | null;
   readonly createdAt: string;

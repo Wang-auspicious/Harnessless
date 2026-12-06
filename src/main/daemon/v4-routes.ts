@@ -831,8 +831,11 @@ export async function handleV4Route(
       method === 'PATCH'
         ? reqString(asRecord(await helpers.readJsonBody(req)), 'title', 200)
         : undefined;
-    master.manageProject(decodeURIComponent(projectMatch[1]!), title);
-    helpers.sendJson(res, 200, {ok: true});
+    const removedSessionIds = master.manageProject(
+      decodeURIComponent(projectMatch[1]!),
+      title,
+    );
+    helpers.sendJson(res, 200, {ok: true, removedSessionIds});
     return true;
   }
 
@@ -844,6 +847,12 @@ export async function handleV4Route(
       master.removeConversation(sessionId);
       helpers.sendJson(res, 200, {ok: true});
       return true;
+    }
+    if (
+      (method === 'GET' || method === 'PATCH') &&
+      master.isConversationRemoved(sessionId)
+    ) {
+      throw new ForgeError('NOT_FOUND', 'Conversation was removed.', 404);
     }
     if (method === 'GET') {
       helpers.sendJson(res, 200, master.getSessionDetail(sessionId));
@@ -2501,6 +2510,42 @@ export async function handleV4Route(
       threads,
       snapshot: master.swarm.getSnapshot(sessionId),
     });
+    return true;
+  }
+
+  const acceptanceMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/quality-acceptance(?:\/([^/]+)\/(test\.md|evidence\.md|report\.json|\d{1,2}))?$/.exec(
+      path,
+    );
+  if (method === 'GET' && acceptanceMatch) {
+    const sessionId = decodeURIComponent(acceptanceMatch[1]!);
+    const target = acceptanceMatch[2] && decodeURIComponent(acceptanceMatch[2]);
+    const selector = acceptanceMatch[3];
+    if (!target) {
+      helpers.sendJson(res, 200, {
+        cards: await master.runAcceptance.list(sessionId),
+      });
+    } else if (selector === 'test.md' || selector === 'evidence.md') {
+      helpers.sendJson(res, 200, {
+        content: master.runAcceptance.readDocument(sessionId, target, selector),
+      });
+    } else if (selector === 'report.json') {
+      helpers.sendJson(
+        res,
+        200,
+        master.runAcceptance.readReport(sessionId, target),
+      );
+    } else {
+      const {file, bytes} = master.runAcceptance.readFile(
+        sessionId,
+        target,
+        Number(selector),
+      );
+      helpers.sendJson(res, 200, {
+        mediaType: file.mediaType,
+        base64: Buffer.from(bytes).toString('base64'),
+      });
+    }
     return true;
   }
 

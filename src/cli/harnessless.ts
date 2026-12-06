@@ -1,4 +1,5 @@
 import type {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {
   closeHardenedDatabase,
@@ -385,6 +386,7 @@ async function dispatchOverHttp(
         repoId: strFlag(flags, 'repo'),
         sessionId: strFlag(flags, 'session'),
         itemUid: strFlag(flags, 'item'),
+        taskId: strFlag(flags, 'task'),
         threadKind: strFlag(flags, 'kind') ?? 'bot_task',
         start: true,
       },
@@ -481,6 +483,14 @@ async function dispatchOverHttp(
           'Task',
         spec: strFlag(flags, 'spec') ?? '',
         deps: parseList(strFlag(flags, 'deps')),
+        quality: strFlag(flags, 'quality-stage')
+          ? {
+              stage: strFlag(flags, 'quality-stage'),
+              workflowId: strFlag(flags, 'workflow'),
+              suite: strFlag(flags, 'suite'),
+              candidateThreadId: strFlag(flags, 'candidate-thread'),
+            }
+          : undefined,
         parentTaskId: strFlag(flags, 'parent'),
         provider: strFlag(flags, 'provider'),
       },
@@ -546,6 +556,13 @@ async function dispatchOverHttp(
     );
   }
   if (cmd === 'req' && sub === 'start') {
+    const planFile = strFlag(flags, 'acceptance-plan');
+    const input = planFile
+      ? (JSON.parse(readFileSync(planFile, 'utf8')) as {
+          requirements?: unknown;
+          acceptancePlan?: unknown;
+        })
+      : {};
     return callApi(
       apiUrl,
       token,
@@ -560,6 +577,8 @@ async function dispatchOverHttp(
         modules: parseList(strFlag(flags, 'modules')),
         nonGoals: parseList(strFlag(flags, 'non-goals')),
         runtimeEnvSetup: strFlag(flags, 'env'),
+        requirements: input.requirements,
+        acceptancePlan: input.acceptancePlan,
       },
     );
   }

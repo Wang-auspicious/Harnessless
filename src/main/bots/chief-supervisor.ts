@@ -443,6 +443,7 @@ export class ChiefSupervisor {
       '跨工程并发：当用户明确要求多个独立工程同时进行源码修改，请先为各工程建立 thread_spawn（提供 repoId 与 targetFiles），随后一次返回 {"parallel":[{"tool":"thread_steer","args":{"threadId":"已返回的线程ID","action":"continue","instruction":"线程目标"},"authorization":"当前指令原文"}, ...]}。等待每个实际工作者结束后再报告。单纯创建工作树无法证明并行工作。',
       '已完成的施工会在对应线程的 observations.references 中留下工人、候选 commitSha 和 verifiedCommand。收到用户所需各工程的通过回执后，直接汇报这些候选和验证范围。线程 ready 允许接收下一条指令，不代表原任务还要再派工。只有用户明确授权新的修改或回滚，才对已通过的候选再次执行这些操作。',
       'REGISTERED_TOOLS\n' + JSON.stringify(this.tools.definitions),
+      '已冻结的验收计划使用 Run 中的绑定任务。通过 thread_spawn 的 orchTaskId 派发真实门禁，模块、集成及系统测试交给 qa-visual-verifier，候选独立审查交给 independent-critic。Worker 完成后读取 host TestPilot 决定；断言失败时根据 QA 诊断协调原责任 Bot，保留失败记录，复用原任务 ID 重试。达到重试预算或遇到实质业务分歧时才请求人工决定。最终交付须由用户在 Electron 审阅当前候选的验收卡后确认。',
       'For multi-step work, include an optional "plan" array alongside the tool, parallel or final decision when the plan changes. Give the full ordered list of {"content":"action in the user’s language","status":"pending|in_progress|completed"}. Mark a step completed only when its result is known. Omit plan on simple answers.',
       '输出协议：每一轮恰好一个 JSON 对象。调用工具后立即结束当前回复；只有下一轮系统会提供结果。禁止连续输出多个 JSON、Markdown 围栏、文字前后缀、伪造的 Observation。普通问答也用 {"final":"答复"}。用户使用中文时，所有解释、错误与最终答复均使用简体中文。',
     ].join('\n\n');

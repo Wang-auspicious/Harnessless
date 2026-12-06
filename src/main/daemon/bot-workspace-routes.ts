@@ -1021,16 +1021,28 @@ export async function handleBotWorkspaceRoute(
       b.threadKind === 'engineering'
         ? b.threadKind
         : 'bot_task';
-    const goal = reqString(b, 'goal', 4000);
+    const taskId = typeof b.taskId === 'string' ? b.taskId : undefined;
+    const task = taskId ? master.orchestration.getTask(taskId) : null;
+    if (taskId && (!task || !start || threadKind !== 'bot_task'))
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'A registered Run task and Bot task start are required.',
+        400,
+      );
+    const goal = task?.spec ?? reqString(b, 'goal', 4000);
     const session = start
       ? hostStore.v4
           .listWorkspaceSessions()
           .find(s =>
-            sessionId
-              ? s.id === sessionId && (!repoId || s.repoId === repoId)
-              : repoId
-                ? s.repoId === repoId
-                : true,
+            task
+              ? s.id === master.orchestration.getRun(task.runId)?.sessionId &&
+                (!repoId || s.repoId === repoId) &&
+                (!sessionId || s.id === sessionId)
+              : sessionId
+                ? s.id === sessionId && (!repoId || s.repoId === repoId)
+                : repoId
+                  ? s.repoId === repoId
+                  : true,
           )
       : undefined;
     const source =
@@ -1046,6 +1058,41 @@ export async function handleBotWorkspaceRoute(
         'Worker start requires a registered project.',
         409,
       );
+    }
+    if (task) {
+      if (
+        !session ||
+        typeof source?.id !== 'string' ||
+        typeof source.channel_id !== 'string'
+      )
+        throw new ForgeError(
+          'SETUP_REQUIRED',
+          'A Run Worker requires a human conversation in its workspace.',
+          409,
+        );
+      const result = await master.chiefTools.execute(
+        'thread_spawn',
+        {
+          title: task.title,
+          goal: goal.slice(0, 4000),
+          sessionId: session.id,
+          botId: id,
+          orchTaskId: task.id,
+          threadKind: 'bot_task',
+          autoStart: true,
+        },
+        {
+          sourceSessionId: session.id,
+          sourcePostId: source.id,
+          channelId: source.channel_id,
+          language: 'zh-CN',
+          authorizedRepoIds: session.repoId ? [session.repoId] : [],
+          readOnly: false,
+          botId: id,
+          callId: 'worker-start-' + task.id,
+        },
+      );
+      return send({result}, 201);
     }
     const dispatched = bridge.dispatchThreadFromBot({
       bots: store,

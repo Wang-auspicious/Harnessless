@@ -42,6 +42,10 @@ const bridge: ForgePreloadBridge = {
     ),
   resolveCommandApproval: input =>
     ipcRenderer.invoke('harnessless:resolve-command-approval', input),
+  resolveQualityAcceptance: input =>
+    ipcRenderer.invoke('harnessless:resolve-quality-acceptance', input),
+  copyQualityEvidenceImage: input =>
+    ipcRenderer.invoke('harnessless:copy-quality-evidence-image', input),
   coordinatorApprovalSetting: enabled =>
     ipcRenderer.invoke('harnessless:coordinator-approval-setting', enabled),
   copyMessage: (text, html) =>
