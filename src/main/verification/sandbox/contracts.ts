@@ -73,6 +73,30 @@ export interface RepoMergeReadinessResult {
   readonly diagnostic: string;
 }
 
+export interface RegisteredWorktreeEntry {
+  readonly path: string;
+  readonly head: string | null;
+  readonly branch: string | null;
+  readonly bare: boolean;
+  readonly locked: boolean;
+  readonly prunable: boolean;
+}
+
+export interface SafeWorktreeRemovalResult {
+  readonly removed: boolean;
+  readonly branchDeleted: boolean;
+  readonly pruned: boolean;
+  readonly markerIdentity: string | null;
+}
+
+export interface ReadOnlyRepoProbe {
+  readonly isGitRepo: boolean;
+  readonly repoRoot: string | null;
+  readonly branch: string | null;
+  readonly headSha: string | null;
+  readonly isDirty: boolean;
+}
+
 export interface IGitWorktreeManager {
   resolveInside(
     rootDir: string,
@@ -118,4 +142,17 @@ export interface IGitWorktreeManager {
     changeBranch: string,
   ): Promise<RepoMergeReadinessResult>;
   cleanupOrphanWorktrees(repoPath: string): Promise<readonly string[]>;
+  listRegisteredWorktrees?(
+    repoPath: string,
+  ): Promise<readonly RegisteredWorktreeEntry[]>;
+  removeWorktreeSafe?(input: {
+    readonly repoPath: string;
+    readonly worktreePath: string;
+    readonly branchName?: string;
+    readonly deleteBranch?: boolean;
+    readonly force?: boolean;
+    readonly allowUnregisteredEmpty?: boolean;
+  }): Promise<SafeWorktreeRemovalResult>;
+  probeDirectoryReadOnly?(dirPath: string): Promise<ReadOnlyRepoProbe>;
+  isRemovalPending?(worktreePath: string, branchName?: string): boolean;
 }

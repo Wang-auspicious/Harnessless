@@ -92,6 +92,38 @@ export const chiefToolSchemas = {
     dispatchId: dslIdentifier,
     offset: dslInteger(0, 2147483647),
   }),
+  thread_search_history: dslObject(
+    {
+      query: dslString(240, 0),
+      repoId: dslOptional(dslIdentifier),
+      status: dslOptional(dslString(40, 1)),
+      limit: dslOptional(dslInteger(1, 50)),
+    },
+    ['repoId', 'status', 'limit'],
+  ),
+  thread_resume: dslObject(
+    {
+      threadId: dslIdentifier,
+      instruction: dslOptional(goal),
+    },
+    ['instruction'],
+  ),
+  thread_mailbox_check: dslObject(
+    {
+      runId: dslOptional(dslIdentifier),
+      claim: dslOptional(dslBoolean),
+      limit: dslOptional(dslInteger(1, 50)),
+    },
+    ['runId', 'claim', 'limit'],
+  ),
+  thread_reply: dslObject(
+    {
+      messageId: dslIdentifier,
+      replyBody: goal,
+      ackDeliveryId: dslOptional(dslIdentifier),
+    },
+    ['ackDeliveryId'],
+  ),
   thread_steer: dslObject(
     {
       threadId: dslIdentifier,

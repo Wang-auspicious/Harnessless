@@ -2992,6 +2992,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (input.action === 'pause') {
         stopPersistentPi(store, thread.id);
         nativeBotTurns.get(store)?.get(thread.id)?.abort();
+        // Cascade-cancel child dispatches and release file leases so no orphan workers leak.
+        master.swarm.releaseThreadLeases(thread.id);
+        const dispatchRow = sql
+          .prepare('SELECT dispatch_id FROM chief_threads WHERE id=?')
+          .get(thread.id) as {dispatch_id?: unknown} | undefined;
+        const threadDispatchId =
+          typeof dispatchRow?.dispatch_id === 'string'
+            ? dispatchRow.dispatch_id
+            : null;
+        if (threadDispatchId) {
+          const disp = master.orchestration.getDispatch(threadDispatchId);
+          if (disp) {
+            for (const child of master.orchestration.listDispatches(
+              disp.runId,
+            )) {
+              if (
+                child.creatorDispatchId === disp.id &&
+                (child.status === 'pending' || child.status === 'dispatched')
+              ) {
+                master.orchestration.failDispatch(
+                  child.id,
+                  'parent_thread_paused_cascade',
+                );
+              }
+            }
+          }
+        }
         sql
           .prepare('UPDATE chief_threads SET terminal_id=NULL WHERE id=?')
           .run(thread.id);
@@ -3253,6 +3280,144 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         },
         true,
       );
+    },
+    thread_search_history(input: ChiefToolInput<'thread_search_history'>) {
+      const q = input.query.trim().toLowerCase();
+      const limit = input.limit ?? 20;
+      const threads = listChiefThreads(store)
+        .filter(t => {
+          if (t.repoId && !source.authorizedRepoIds.includes(t.repoId)) {
+            return false;
+          }
+          if (input.repoId && t.repoId !== input.repoId) return false;
+          if (input.status && t.status !== input.status) return false;
+          if (!q) return true;
+          const haystack = [
+            t.id,
+            t.title,
+            t.goal,
+            t.lastSummary ?? '',
+            t.branch ?? '',
+            t.botId ?? '',
+          ]
+            .join('\n')
+            .toLowerCase();
+          return haystack.includes(q);
+        })
+        .slice(0, limit)
+        .map(t => ({
+          threadId: t.id,
+          sessionId: t.sessionId,
+          repoId: t.repoId,
+          botId: t.botId,
+          threadKind: t.threadKind,
+          title: t.title,
+          goal: t.goal.slice(0, 240),
+          status: t.status,
+          branch: t.branch,
+          worktreePath: t.worktreePath,
+          lastSummary: t.lastSummary,
+          updatedAt: t.updatedAt,
+        }));
+      const orchHits = master.orchestration.searchOrchestrationHistory({
+        query: input.query,
+        limit,
+      });
+      return {threads, orchestration: orchHits};
+    },
+    async thread_resume(input: ChiefToolInput<'thread_resume'>) {
+      const thread = get(input.threadId, true);
+      if (thread.threadKind === 'engineering' && thread.repoId) {
+        const repo = store.getRepository(thread.repoId);
+        if (!repo) deny('找不到历史线程对应的工程仓库。');
+        if (!thread.worktreePath || !existsSync(thread.worktreePath)) {
+          const handle = await worktrees.provisionWorktree({
+            repoPath: repo.localPath,
+            repoId: repo.id,
+            worktreesRoot: root,
+            changeCode: thread.id,
+            changeId: thread.id,
+            baseRef: thread.branch || thread.baseCommit || undefined,
+          });
+          sql
+            .prepare(
+              'UPDATE chief_threads SET branch=?, worktree_path=?, base_commit=?, updated_at=? WHERE id=?',
+            )
+            .run(
+              handle.branchName,
+              handle.worktreePath,
+              handle.baseCommitSha,
+              now(),
+              thread.id,
+            );
+        }
+      }
+      if (thread.status !== 'running' && thread.status !== 'starting') {
+        status(thread.id, 'ready', null);
+      }
+      event(thread.id, 'resumed', {
+        previousStatus: thread.status,
+        hasInstruction: Boolean(input.instruction?.trim()),
+      });
+      publishThreadSnapshot(store, master, thread.id);
+      if (input.instruction?.trim()) {
+        return this.thread_steer({
+          threadId: thread.id,
+          action: 'continue',
+          instruction: input.instruction.trim(),
+        });
+      }
+      return get(thread.id);
+    },
+    thread_mailbox_check(input: ChiefToolInput<'thread_mailbox_check'>) {
+      const run = input.runId
+        ? master.orchestration.getRun(input.runId)
+        : (master.orchestration.listRuns(source.sourceSessionId)[0] ?? null);
+      if (!run) {
+        return {
+          runId: null,
+          delivery: null,
+          unreadMessages: [],
+          decisionPackets: master.orchestration.listDecisionPackets(),
+        };
+      }
+      const delivery = input.claim
+        ? master.orchestration.claimDelivery({
+            runId: run.id,
+            limit: input.limit ?? 20,
+            takerKey: `bot:${source.botId ?? 'chief-supervisor'}`,
+          })
+        : null;
+      const unreadMessages = delivery
+        ? delivery.messages
+        : master.orchestration.peekInbox({
+            runId: run.id,
+            unreadOnly: true,
+            limit: input.limit ?? 20,
+          });
+      return {
+        runId: run.id,
+        consumerGeneration: run.consumerGeneration,
+        delivery,
+        unreadMessages,
+        decisionPackets: master.orchestration.listDecisionPackets({
+          runId: run.id,
+        }),
+      };
+    },
+    thread_reply(input: ChiefToolInput<'thread_reply'>) {
+      const responderHandle = `bot:${source.botId ?? 'chief-supervisor'}`;
+      const question = master.orchestration.answerQuestion({
+        messageId: input.messageId,
+        responderHandle,
+        answerBody: input.replyBody,
+      });
+      const ack = input.ackDeliveryId
+        ? master.orchestration.ackDelivery({
+            deliveryId: input.ackDeliveryId,
+          })
+        : null;
+      return {question, ack};
     },
   };
 }

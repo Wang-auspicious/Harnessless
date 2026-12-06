@@ -1,5 +1,19 @@
 import type {DatabaseSync} from 'node:sqlite';
 
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  definition: string,
+): void {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+    name: string;
+  }>;
+  if (!cols.some(c => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
 export function initOrchestrationSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS orch_runs (
@@ -167,5 +181,17 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
       updated_at           TEXT NOT NULL,
       PRIMARY KEY (app_thread_id, provider_key)
     );
+
+    CREATE TABLE IF NOT EXISTS orch_mail_wake_attempts (
+      target_key  TEXT PRIMARY KEY,
+      wake_id     TEXT NOT NULL,
+      run_id      TEXT NOT NULL,
+      started_at  INTEGER NOT NULL
+    );
   `);
+
+  ensureColumn(db, 'orch_dispatches', 'creator_dispatch_id', 'TEXT');
+  ensureColumn(db, 'orch_questions', 'taken_by', 'TEXT');
+  ensureColumn(db, 'orch_questions', 'context_summary', 'TEXT');
+  ensureColumn(db, 'orch_questions', 'recommended_default', 'TEXT');
 }

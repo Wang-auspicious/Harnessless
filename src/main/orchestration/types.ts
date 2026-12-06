@@ -100,6 +100,7 @@ export interface OrchDispatchRecord {
   readonly id: string;
   readonly runId: string;
   readonly taskId: string;
+  readonly creatorDispatchId?: string | null;
   readonly attemptNumber: number;
   readonly providerKey: ProviderKey;
   readonly assigneeHandle: string;
@@ -151,12 +152,64 @@ export interface OrchQuestionRecord {
   readonly question: string;
   readonly options: readonly string[];
   readonly status: OrchQuestionStatus;
+  readonly takenBy?: string | null;
+  readonly contextSummary?: string | null;
+  readonly recommendedDefault?: string | null;
   readonly answerMessageId: string | null;
   readonly answerBody: string | null;
   readonly answeredByGeneration: number | null;
   readonly createdAt: string;
   readonly answeredAt: string | null;
   readonly closedAt: string | null;
+}
+
+export interface MailWakeAttemptRecord {
+  readonly targetKey: string;
+  readonly wakeId: string;
+  readonly runId: string;
+  readonly startedAt: number;
+}
+
+export interface DecisionPacketRecord {
+  readonly messageId: string;
+  readonly runId: string;
+  readonly dispatchId: string;
+  readonly askerHandle: string;
+  readonly question: string;
+  readonly contextSummary: string;
+  readonly options: readonly string[];
+  readonly recommendedDefault: string | null;
+  readonly takenBy: string | null;
+  readonly ageMs: number;
+  readonly stale: boolean;
+  readonly createdAt: string;
+}
+
+export interface StructuredWorkerReceipt {
+  readonly header: {
+    readonly status: WorkerReportOutcome;
+    readonly taskId: string;
+    readonly dispatchId: string;
+    readonly filesTouched: readonly string[];
+    readonly commitSha: string | null;
+    readonly verifiedCommands: readonly string[];
+    readonly artifactPaths: readonly string[];
+  };
+  readonly summary: string;
+  readonly spilloverPath: string | null;
+  readonly totalChars: number;
+}
+
+export interface OrchestrationHistoryHit {
+  readonly kind: 'run' | 'task' | 'message' | 'turn';
+  readonly runId: string | null;
+  readonly sessionId: string | null;
+  readonly threadId: string | null;
+  readonly refId: string;
+  readonly title: string;
+  readonly snippet: string;
+  readonly status: string;
+  readonly updatedAt: string;
 }
 
 export interface AppThreadTurnRecord {
