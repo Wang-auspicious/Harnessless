@@ -1,10 +1,17 @@
-import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
-import {basename, join, relative} from 'node:path';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import {basename, dirname, join, relative, resolve} from 'node:path';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 
 export type ManagedDocType =
   | 'proposal'
   | 'prd'
+  | 'design'
   | 'spec'
   | 'tasks'
   | 'test'
@@ -22,6 +29,7 @@ export interface ParsedDocFrontmatter {
   readonly type?: ManagedDocType;
   readonly status?: string;
   readonly version?: string;
+  readonly owner?: string;
   readonly dependsOn: readonly string[];
   readonly updatedAt?: string;
   readonly rawFields: Readonly<Record<string, string>>;
@@ -36,11 +44,21 @@ export interface ConsistencyIssue {
     | 'UNTESTED_REQUIREMENT'
     | 'TASK_GRAPH_ERROR'
     | 'WEAK_TEST_ENV'
-    | 'BLOATED_DOC';
+    | 'BLOATED_DOC'
+    | 'CROSS_CHANGE_REQ_COLLISION'
+    | 'CROSS_CHANGE_SCOPE_COLLISION';
   readonly severity: 'error' | 'warning';
   readonly file: string;
   readonly message: string;
   readonly fixHint: string;
+  readonly reqIds?: readonly string[];
+}
+
+export interface ConsistencyPausedScope {
+  readonly globalStop: false;
+  readonly affectedFiles: readonly string[];
+  readonly affectedReqIds: readonly string[];
+  readonly affectedTaskIds: readonly string[];
 }
 
 export interface ConsistencyGateReport {
@@ -52,11 +70,19 @@ export interface ConsistencyGateReport {
   readonly staleFiles: readonly string[];
   readonly issues: readonly ConsistencyIssue[];
   readonly summary: string;
+  readonly pausedScope?: ConsistencyPausedScope | null;
   readonly traceability: {
     readonly reqIds: readonly string[];
     readonly coveredInTasks: readonly string[];
     readonly coveredInTests: readonly string[];
   };
+}
+
+export interface ConsistencyHealResult {
+  readonly report: ConsistencyGateReport;
+  readonly healed: boolean;
+  readonly passesUsed: number;
+  readonly repairsApplied: readonly string[];
 }
 
 /**
@@ -120,6 +146,7 @@ export function parseDocFrontmatter(markdown: string): {
       type: rawFields.type as ManagedDocType | undefined,
       status: rawFields.status,
       version: rawFields.version,
+      owner: rawFields.owner,
       dependsOn,
       updatedAt: rawFields.updated_at,
       rawFields,
@@ -132,6 +159,7 @@ function inferDocTypeFromFilename(relPath: string): ManagedDocType {
   const name = basename(relPath).toLowerCase();
   if (name === 'proposal.md') return 'proposal';
   if (name === 'prd.md') return 'prd';
+  if (name === 'design.md') return 'design';
   if (name === 'spec.md' || relPath.toLowerCase().includes('/specs/'))
     return 'spec';
   if (name === 'tasks.md' || name.endsWith('.tasks.md')) return 'tasks';
@@ -174,7 +202,27 @@ function extractReqIds(text: string): string[] {
  *   4. Real-environment acceptance verification guard in test.md (rejects static code-review-only stubs).
  *   5. Single-screen conciseness advisory when a non-modular change doc balloons past 120 lines.
  */
-export function runConsistencyGate(changeDir: string): ConsistencyGateReport {
+function extractTaskFileScopes(markdown: string): string[] {
+  const scopes = new Set<string>();
+  for (const m of markdown.matchAll(/scope:([^\s>]+)/gi)) {
+    for (const part of m[1]!.split(',')) {
+      const cleaned = part.trim().replace(/^['"`]|['"`]$/g, '');
+      if (cleaned) scopes.add(cleaned);
+    }
+  }
+  return [...scopes].sort();
+}
+
+function scopesOverlap(a: string, b: string): boolean {
+  const na = a.replace(/\\/g, '/').replace(/\/\*+$/, '');
+  const nb = b.replace(/\\/g, '/').replace(/\/\*+$/, '');
+  return na === nb || na.startsWith(`${nb}/`) || nb.startsWith(`${na}/`);
+}
+
+export function runConsistencyGate(
+  changeDir: string,
+  options?: {readonly checkSiblingChanges?: boolean},
+): ConsistencyGateReport {
   const files = collectMarkdownFiles(changeDir, changeDir);
   const issues: ConsistencyIssue[] = [];
   const staleSet = new Set<string>();
@@ -368,12 +416,136 @@ export function runConsistencyGate(changeDir: string): ConsistencyGateReport {
     }
   }
 
-  const errorCount = issues.filter(i => i.severity === 'error').length;
+  // 6. Tier B: Cross-Change REQ & fileScope Collision Check (sibling active changes)
+  if (options?.checkSiblingChanges !== false) {
+    const parentChangesDir = dirname(resolve(changeDir));
+    const currentChangeName = basename(resolve(changeDir));
+    if (
+      basename(parentChangesDir).toLowerCase() === 'changes' &&
+      existsSync(parentChangesDir)
+    ) {
+      const currentScopes = extractTaskFileScopes(taskText);
+      let siblings: string[] = [];
+      try {
+        siblings = readdirSync(parentChangesDir);
+      } catch {
+        siblings = [];
+      }
+      for (const sib of siblings) {
+        if (sib === currentChangeName || sib.startsWith('.')) continue;
+        const sibDir = join(parentChangesDir, sib);
+        try {
+          if (!statSync(sibDir).isDirectory()) continue;
+        } catch {
+          continue;
+        }
+        const sibFiles = collectMarkdownFiles(sibDir, sibDir);
+        const sibParsed = sibFiles.map(rel => {
+          const raw = readFileSync(join(sibDir, rel), 'utf8');
+          const p = parseDocFrontmatter(raw);
+          return {
+            rel,
+            raw,
+            type: p.frontmatter?.type ?? inferDocTypeFromFilename(rel),
+            status: (p.frontmatter?.status ?? 'active').toLowerCase(),
+          };
+        });
+        const isArchived =
+          sibParsed.length > 0 &&
+          sibParsed.every(
+            d =>
+              d.status === 'archived' ||
+              d.status === 'merged' ||
+              d.status === 'completed',
+          );
+        if (isArchived) continue;
+
+        const sibReqs = new Set(
+          sibParsed
+            .filter(d => d.type === 'spec')
+            .flatMap(d => extractReqIds(d.raw)),
+        );
+        const overlappingReqs = specReqIds.filter(
+          r => sibReqs.has(r) && !/^REQ-\d{2}$/i.test(r),
+        );
+        if (overlappingReqs.length > 0) {
+          issues.push({
+            code: 'CROSS_CHANGE_REQ_COLLISION',
+            severity: 'error',
+            file: specDocs[0]?.relPath ?? 'spec.md',
+            message: `Requirement ID(s) ${overlappingReqs.join(', ')} collide with active sibling change "${sib}".`,
+            fixHint: `Namespace or reconcile ${overlappingReqs.join(', ')} with docs/changes/${sib} before dispatching conflicting slices.`,
+            reqIds: overlappingReqs,
+          });
+        }
+
+        const sibScopes = extractTaskFileScopes(
+          sibParsed
+            .filter(d => d.type === 'tasks')
+            .map(d => d.raw)
+            .join('\n'),
+        );
+        for (const sc of currentScopes) {
+          const hit = sibScopes.find(other => scopesOverlap(sc, other));
+          if (hit) {
+            issues.push({
+              code: 'CROSS_CHANGE_SCOPE_COLLISION',
+              severity: 'warning',
+              file: taskDocs[0]?.relPath ?? 'tasks.md',
+              message: `fileScope "${sc}" overlaps sibling change "${sib}" scope "${hit}"; serialize affected waves.`,
+              fixHint: `Schedule overlapping tasks in a later wave or narrow fileScope in ${taskDocs[0]?.relPath ?? 'tasks.md'}.`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const errorIssues = issues.filter(i => i.severity === 'error');
+  const errorCount = errorIssues.length;
   const ok = errorCount === 0;
   const staleFiles = [...staleSet].sort();
+
+  let pausedScope: ConsistencyPausedScope | null = null;
+  if (!ok) {
+    const affectedFiles = [...new Set(errorIssues.map(i => i.file))].sort();
+    const affectedReqSet = new Set<string>();
+    for (const issue of errorIssues) {
+      if (issue.reqIds) {
+        for (const r of issue.reqIds) affectedReqSet.add(r);
+      }
+      for (const r of extractReqIds(issue.message)) {
+        affectedReqSet.add(r);
+      }
+    }
+    const affectedReqIds = [...affectedReqSet].sort();
+    const affectedTaskIds: string[] = [];
+    for (const td of taskDocs) {
+      const parsed = parseTasksMarkdown(td.body);
+      for (const item of parsed.tasks) {
+        if (
+          affectedReqIds.some(
+            r =>
+              item.title.includes(r) ||
+              item.reqIds.includes(r) ||
+              (td.raw.includes(`id:${item.id}`) && td.raw.includes(`req:${r}`)),
+          )
+        ) {
+          affectedTaskIds.push(item.id);
+        }
+      }
+    }
+    pausedScope = {
+      globalStop: false,
+      affectedFiles,
+      affectedReqIds,
+      affectedTaskIds: [...new Set(affectedTaskIds)].sort(),
+    };
+  }
+
   const summary = ok
     ? `Consistency Gate PASS (${docs.length} docs checked, ${specReqIds.length} requirements traced)`
-    : `Consistency Gate BLOCKED (${errorCount} errors, ${staleFiles.length} stale docs)`;
+    : `Consistency Gate SCOPED_PAUSE (${errorCount} errors, ${staleFiles.length} stale docs, affectedReqs=${pausedScope?.affectedReqIds.length ?? 0})`;
 
   return {
     ok,
@@ -384,10 +556,129 @@ export function runConsistencyGate(changeDir: string): ConsistencyGateReport {
     staleFiles,
     issues,
     summary,
+    pausedScope,
     traceability: {
       reqIds: specReqIds,
       coveredInTasks,
       coveredInTests,
     },
+  };
+}
+
+/**
+ * Self-Healing Consistency Gate (max 2 deterministic passes before scoped pause):
+ * auto-syncs stale downstream `depends_on` version refs and missing standard frontmatter,
+ * never halting unrelated tasks or projects.
+ */
+export function healConsistencyGate(
+  changeDir: string,
+  options?: {
+    readonly maxPasses?: number;
+    readonly checkSiblingChanges?: boolean;
+  },
+): ConsistencyHealResult {
+  const maxPasses = Math.max(1, Math.min(3, options?.maxPasses ?? 2));
+  const repairsApplied: string[] = [];
+  let report = runConsistencyGate(changeDir, {
+    checkSiblingChanges: options?.checkSiblingChanges,
+  });
+  let passesUsed = 0;
+
+  while (!report.ok && passesUsed < maxPasses) {
+    let repairedInPass = false;
+    passesUsed += 1;
+
+    // Build current upstream version map for deterministic depends_on resync.
+    const files = collectMarkdownFiles(changeDir, changeDir);
+    const versionMap = new Map<string, string>();
+    for (const rel of files) {
+      const parsed = parseDocFrontmatter(
+        readFileSync(join(changeDir, rel), 'utf8'),
+      );
+      const ver = parsed.frontmatter?.version;
+      if (ver) {
+        const type = parsed.frontmatter?.type ?? inferDocTypeFromFilename(rel);
+        versionMap.set(rel.toLowerCase(), ver);
+        versionMap.set(basename(rel, '.md').toLowerCase(), ver);
+        if (!versionMap.has(type)) versionMap.set(type, ver);
+      }
+    }
+
+    const now = new Date().toISOString();
+    const changeName = basename(resolve(changeDir));
+
+    for (const issue of report.issues) {
+      if (issue.severity !== 'error') continue;
+      const fullPath = join(changeDir, issue.file);
+      if (!existsSync(fullPath)) continue;
+
+      if (issue.code === 'STALE_DEPENDENCY') {
+        const raw = readFileSync(fullPath, 'utf8');
+        const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+        if (!match) continue;
+        let yaml = match[1]!;
+        const body = match[2] ?? '';
+        let changed = false;
+
+        yaml = yaml.replace(
+          /([a-zA-Z0-9_./-]+)@([0-9]+\.[0-9]+\.[0-9]+)/g,
+          (full, ref: string, oldVer: string) => {
+            const latest = versionMap.get(ref.toLowerCase());
+            if (latest && latest !== oldVer) {
+              changed = true;
+              repairsApplied.push(
+                `${issue.file}: bumped depends_on ${ref}@${oldVer} -> ${ref}@${latest}`,
+              );
+              return `${ref}@${latest}`;
+            }
+            return full;
+          },
+        );
+        if (changed) {
+          if (/^updated_at\s*:/m.test(yaml)) {
+            yaml = yaml.replace(/^updated_at\s*:.*$/m, `updated_at: ${now}`);
+          } else {
+            yaml = `${yaml.trimEnd()}\nupdated_at: ${now}`;
+          }
+          writeFileSync(fullPath, `---\n${yaml}\n---\n${body}`, 'utf8');
+          repairedInPass = true;
+        }
+      } else if (issue.code === 'MISSING_FRONTMATTER') {
+        const raw = readFileSync(fullPath, 'utf8');
+        if (!raw.startsWith('---')) {
+          const docType = inferDocTypeFromFilename(issue.file);
+          const header = [
+            '---',
+            `id: ${changeName}-${docType}`,
+            `project: ${basename(dirname(dirname(resolve(changeDir))))}`,
+            `type: ${docType}`,
+            'status: draft',
+            'version: 1.0.0',
+            'owner: harnessless',
+            'depends_on: []',
+            `updated_at: ${now}`,
+            '---',
+            '',
+          ].join('\n');
+          writeFileSync(fullPath, `${header}${raw}`, 'utf8');
+          repairsApplied.push(
+            `${issue.file}: prepended standard 8-field YAML frontmatter`,
+          );
+          repairedInPass = true;
+        }
+      }
+    }
+
+    if (!repairedInPass) break;
+    report = runConsistencyGate(changeDir, {
+      checkSiblingChanges: options?.checkSiblingChanges,
+    });
+  }
+
+  return {
+    report,
+    healed: repairsApplied.length > 0 && report.ok,
+    passesUsed,
+    repairsApplied,
   };
 }
