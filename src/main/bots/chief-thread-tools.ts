@@ -180,7 +180,218 @@ export function projectChiefTwinGraph(
       );
   if (threadId && (!thread || thread.sessionId !== sessionId))
     throw new ForgeError('NOT_FOUND', '此工程没有所选研发线程。', 404);
-  if (!thread) return graph;
+  if (!thread) {
+    if (graph.nodes.length > 0) return graph;
+    const sessionTasks = store.suite
+      .listTasks()
+      .filter(task => task.sessionId === sessionId);
+    const sessionThreads = listChiefThreads(store).filter(
+      row => row.sessionId === sessionId,
+    );
+    if (sessionTasks.length === 0 && sessionThreads.length === 0) return graph;
+    const ts = new Date().toISOString();
+    const nodes: TwinCheckpointNode[] = [];
+    const edges: TwinWorkflowGraph['edges'][number][] = [];
+    const phaseId = `${sessionId}:phase-1`;
+    const itemSeeds =
+      sessionTasks.length > 0
+        ? sessionTasks.map((tk, idx) => ({
+            id: `${sessionId}:task-${tk.id}`,
+            code: `1.1.${idx + 1}`,
+            title: tk.title,
+            description: tk.description || tk.title,
+            status: (tk.status === 'done'
+              ? 'passed'
+              : tk.status === 'in_review' || tk.dispatchStatus === 'running'
+                ? 'active'
+                : tk.status === 'blocked' || tk.dispatchStatus === 'failed'
+                  ? 'failed'
+                  : 'pending') as TwinCheckpointNode['status'],
+            fileScope: [] as string[],
+            taskId: tk.id,
+          }))
+        : sessionThreads.map((th, idx) => ({
+            id: `${sessionId}:thread-${th.id}`,
+            code: `1.1.${idx + 1}`,
+            title: th.title,
+            description: th.lastSummary || th.goal,
+            status: (th.status === 'done'
+              ? 'passed'
+              : th.status === 'running' || th.status === 'starting'
+                ? 'active'
+                : th.status === 'awaiting_human'
+                  ? 'awaiting_human'
+                  : th.status === 'failed'
+                    ? 'failed'
+                    : 'pending') as TwinCheckpointNode['status'],
+            fileScope: [...th.targetFiles],
+            taskId: undefined as string | undefined,
+          }));
+    const allPassed = itemSeeds.every(item => item.status === 'passed');
+    const anyFailed = itemSeeds.some(item => item.status === 'failed');
+    const anyActive = itemSeeds.some(
+      item => item.status === 'active' || item.status === 'awaiting_human',
+    );
+    nodes.push({
+      id: phaseId,
+      code: 'Phase 1',
+      parentPhaseId: null,
+      kind: 'phase',
+      title: '实现与验证',
+      description: '当前项目的真实任务与执行阶段',
+      status: anyFailed
+        ? 'failed'
+        : anyActive
+          ? 'active'
+          : allPassed
+            ? 'passed'
+            : 'pending',
+      fileScope: [],
+      acceptanceChecks: [],
+      inputContract: '',
+      outputContract: '',
+      checkpointHash: null,
+      contextDigest: '',
+      contextBudgetPct: 0,
+      compactionReset: false,
+      attempt: 1,
+      revision: 1,
+      ghostOfNodeId: null,
+      restoreTargetId: null,
+      updatedAt: ts,
+    });
+    let prevId: string = phaseId;
+    for (const item of itemSeeds) {
+      nodes.push({
+        id: item.id,
+        code: item.code,
+        parentPhaseId: phaseId,
+        kind: 'task',
+        title: item.title,
+        description: item.description,
+        status: item.status,
+        fileScope: item.fileScope,
+        acceptanceChecks: [],
+        inputContract: '',
+        outputContract: '',
+        checkpointHash: null,
+        contextDigest: item.description.slice(0, 180),
+        contextBudgetPct: 0,
+        compactionReset: false,
+        attempt: item.status === 'pending' ? 0 : 1,
+        revision: 1,
+        ghostOfNodeId: null,
+        restoreTargetId: null,
+        updatedAt: ts,
+        taskId: item.taskId,
+      });
+      edges.push({
+        id: `e:${prevId}->${item.id}`,
+        source: prevId,
+        target: item.id,
+        kind: 'sequence',
+        label: 'logic',
+      });
+      prevId = item.id;
+    }
+    const decisionRows = store.db
+      .prepare(
+        `SELECT e.data_json, e.created_at FROM chief_thread_events e
+         JOIN chief_threads t ON e.thread_id = t.id
+         WHERE t.session_id=? AND e.kind='decision-card'
+         ORDER BY e.id ASC`,
+      )
+      .all(sessionId) as Array<{data_json?: string; created_at?: string}>;
+    for (const row of decisionRows) {
+      try {
+        const d = JSON.parse(String(row.data_json || '{}')) as Record<
+          string,
+          unknown
+        >;
+        const decId = String(d.decisionId || '');
+        if (!decId) continue;
+        const decNodeId = `${sessionId}:decision-${decId}`;
+        const decStatus: TwinCheckpointNode['status'] =
+          d.status === 'decided' ? 'passed' : 'awaiting_human';
+        nodes.push({
+          id: decNodeId,
+          code: 'DecisionNode',
+          parentPhaseId: null,
+          kind: 'decision',
+          title: String(d.question || '待拍板问题'),
+          description:
+            d.status === 'decided'
+              ? `${String(d.decidedBy || '')} · ${String(d.chosenOptionLabel || '')}`
+              : '等待人类或主管 Bot 拍板',
+          status: decStatus,
+          fileScope: [],
+          acceptanceChecks: [],
+          inputContract: '',
+          outputContract: String(d.chosenOptionLabel || ''),
+          checkpointHash: null,
+          contextDigest: String(d.rationale || ''),
+          contextBudgetPct: 0,
+          compactionReset: false,
+          attempt: 1,
+          revision: 1,
+          ghostOfNodeId: null,
+          restoreTargetId: null,
+          updatedAt: String(row.created_at || ts),
+        });
+        edges.push({
+          id: `e:${prevId}->${decNodeId}`,
+          source: prevId,
+          target: decNodeId,
+          kind: 'sequence',
+          label: 'logic',
+        });
+        prevId = decNodeId;
+      } catch {
+        // Ignore malformed decision event.
+      }
+    }
+    const gateId = `${sessionId}:gate-final`;
+    nodes.push({
+      id: gateId,
+      code: 'GATE',
+      parentPhaseId: null,
+      kind: 'gate',
+      title: 'Lint / Test',
+      description: '真实测试与门禁检查',
+      status: allPassed ? 'passed' : anyFailed ? 'failed' : 'pending',
+      fileScope: [],
+      acceptanceChecks: [],
+      inputContract: '',
+      outputContract: allPassed ? 'PASS' : 'PENDING',
+      checkpointHash: null,
+      contextDigest: '',
+      contextBudgetPct: 0,
+      compactionReset: false,
+      attempt: 1,
+      revision: 1,
+      ghostOfNodeId: null,
+      restoreTargetId: null,
+      updatedAt: ts,
+    });
+    edges.push({
+      id: `e:${prevId}->${gateId}`,
+      source: prevId,
+      target: gateId,
+      kind: 'sequence',
+      label: 'logic',
+    });
+    return {
+      ...graph,
+      nodes,
+      edges,
+      activeNodeId:
+        nodes.find(n => n.status === 'awaiting_human' || n.status === 'active')
+          ?.id ??
+        nodes.at(-1)?.id ??
+        null,
+      updatedAt: ts,
+    };
+  }
   if (graph.nodes.length) {
     const history = store.db
       .prepare(
@@ -1940,9 +2151,82 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       '',
       '## 执行与交付标准',
       verificationContract,
-      '- 遇到不可逆产品/架构分叉或阻塞时，明确列出冲突事实与推荐默认方案，等待主管 Bot 或人类指示。',
+      '- 若遇到真正需要拍板的产品/接口/实现方案分叉（存在 2 个及以上合理方案且影响后续修改），不要擅自猜选或草草结束：先简要说明发现的事实，然后在回复末尾输出一个结构化问题卡片标签，线程将自动暂停等待人类或主管 Bot 拍板后继续执行：',
+      '  <harnessless_decision>{"question":"简明问题","context":"关键事实与权衡","options":[{"id":"a","label":"方案A（简短白话）","summary":"影响与优点"},{"id":"b","label":"方案B（简短白话）","summary":"影响与优点"}],"recommendedOptionId":"a"}</harnessless_decision>',
     ];
     return sections.join('\n');
+  }
+
+  interface ParsedWorkerDecision {
+    readonly question: string;
+    readonly context?: string;
+    readonly options: readonly {
+      readonly id: string;
+      readonly label: string;
+      readonly summary?: string;
+    }[];
+    readonly recommendedOptionId: string;
+  }
+
+  function parseWorkerDecisionBlock(rawText: string): {
+    readonly cleanText: string;
+    readonly decision: ParsedWorkerDecision;
+  } | null {
+    const match = rawText.match(
+      /<harnessless_decision>\s*([\s\S]*?)\s*<\/harnessless_decision>/i,
+    );
+    if (!match?.[1]) return null;
+    try {
+      const parsed = JSON.parse(match[1].trim()) as Record<string, unknown>;
+      const question =
+        typeof parsed.question === 'string' ? parsed.question.trim() : '';
+      const rawOptions = Array.isArray(parsed.options) ? parsed.options : [];
+      const options = rawOptions
+        .map((item, idx) => {
+          if (!item || typeof item !== 'object') return null;
+          const rec = item as Record<string, unknown>;
+          const label = typeof rec.label === 'string' ? rec.label.trim() : '';
+          if (!label) return null;
+          return {
+            id:
+              typeof rec.id === 'string' && rec.id.trim()
+                ? rec.id.trim()
+                : `opt-${idx + 1}`,
+            label,
+            summary:
+              typeof rec.summary === 'string' && rec.summary.trim()
+                ? rec.summary.trim()
+                : undefined,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+      if (!question || options.length < 2) return null;
+      const recId =
+        typeof parsed.recommendedOptionId === 'string' &&
+        options.some(o => o.id === parsed.recommendedOptionId)
+          ? parsed.recommendedOptionId
+          : options[0]!.id;
+      const cleanText = rawText
+        .replace(
+          /<harnessless_decision>\s*[\s\S]*?\s*<\/harnessless_decision>/gi,
+          '',
+        )
+        .trim();
+      return {
+        cleanText,
+        decision: {
+          question,
+          context:
+            typeof parsed.context === 'string' && parsed.context.trim()
+              ? parsed.context.trim()
+              : undefined,
+          options,
+          recommendedOptionId: recId,
+        },
+      };
+    } catch {
+      return null;
+    }
   }
 
   async function runLightweightBotTurn(
@@ -1970,7 +2254,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !providerRoute &&
       targetCli === 'claude' &&
       composerRun?.claudeTerminal === true;
-    const isReadOnly = thread.threadKind !== 'engineering';
+    const isReadOnly =
+      source.readOnly ||
+      thread.threadKind === 'research' ||
+      thread.threadKind === 'conversation';
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
@@ -2285,13 +2572,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               targetCli === 'pi'
                 ? isReadOnly
                   ? 'read,ls,find,grep'
-                  : 'read,bash,edit,write'
+                  : 'read,bash,edit,write,grep,find,ls'
                 : undefined,
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
             resumeSessionId: resumeProviderId,
             extraEnv,
-            thinkingLevel: 'low',
+            thinkingLevel: composerRun?.thinkingLevel ?? 'medium',
             systemPrompt,
             userPrompt,
           });
@@ -2481,6 +2768,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           artifactOpen: trace.artifactOpen,
         });
       }
+      const parsedDecision = parseWorkerDecisionBlock(replyText);
+      const displayReplyText = parsedDecision
+        ? parsedDecision.cleanText ||
+          `需要拍板：${parsedDecision.decision.question}`
+        : replyText;
       event(
         thread.id,
         'assistant-message',
@@ -2490,14 +2782,104 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           botId: bot.botId,
           botName: bot.botName,
           model: inv.modelLabel,
-          text: replyText,
+          text: displayReplyText,
         },
         partialReplyId,
       );
+      if (parsedDecision) {
+        const decisionId = `dec-${randomUUID().slice(0, 12)}`;
+        const ts = now();
+        try {
+          sql
+            .prepare(
+              `INSERT INTO v4_decision_items(
+                id, session_id, packet_id, question, options_json,
+                recommended_option_id, reversibility, status,
+                doc_anchor, source_post_id, revision, created_at, updated_at
+              ) VALUES(?,?,?,?,?,?,?,?,?,?,1,?,?)`,
+            )
+            .run(
+              decisionId,
+              thread.sessionId,
+              `thread:${thread.id}`,
+              parsedDecision.decision.question,
+              JSON.stringify(parsedDecision.decision.options),
+              parsedDecision.decision.recommendedOptionId,
+              'one_way_door',
+              'open',
+              thread.id,
+              thread.sourcePostId ?? null,
+              ts,
+              ts,
+            );
+        } catch {
+          // Best-effort mirror to v4_decision_items; thread decision-card event remains canonical.
+        }
+        event(thread.id, 'decision-card', {
+          decisionId,
+          threadId: thread.id,
+          workerId,
+          botId: bot.botId,
+          botName: bot.botName,
+          question: parsedDecision.decision.question,
+          context: parsedDecision.decision.context,
+          options: parsedDecision.decision.options,
+          recommendedOptionId: parsedDecision.decision.recommendedOptionId,
+          status: 'open',
+        });
+        master.orchestration.appendAppTurn({
+          appThreadId: thread.id,
+          role: 'assistant',
+          providerKey,
+          botId: bot.botId,
+          dispatchId: orchMeta?.dispatchId ?? null,
+          content: displayReplyText,
+          summary: `等待拍板：${parsedDecision.decision.question}`.slice(
+            0,
+            240,
+          ),
+        });
+        if (orchMeta) {
+          try {
+            master.orchestration.sendMessage({
+              runId: orchMeta.runId,
+              fromHandle: orchMeta.workerHandle,
+              toHandle: 'bot:chief-supervisor',
+              type: 'escalation',
+              priority: 'high',
+              subject: `需要拍板：${parsedDecision.decision.question.slice(0, 80)}`,
+              body: JSON.stringify({
+                decisionId,
+                threadId: thread.id,
+                question: parsedDecision.decision.question,
+                options: parsedDecision.decision.options,
+                recommendedOptionId:
+                  parsedDecision.decision.recommendedOptionId,
+              }),
+              threadId: thread.id,
+              payload: {
+                taskId: orchMeta.taskId,
+                dispatchId: orchMeta.dispatchId,
+                decisionId,
+                outcome: 'awaiting_decision',
+              },
+            });
+          } catch {
+            // Best-effort escalation.
+          }
+        }
+        status(thread.id, 'awaiting_human');
+        return {
+          ...get(thread.id),
+          reply: displayReplyText,
+          modelLabel: inv.modelLabel,
+          decisionId,
+        };
+      }
       event(thread.id, 'worker-end', {
         ...info,
         model: inv.modelLabel,
-        summary: replyText,
+        summary: displayReplyText,
       });
       master.chiefHeartbeat.observe({
         threadId: thread.id,

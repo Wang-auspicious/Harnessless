@@ -11,7 +11,11 @@ import {
   quietBotResultText,
 } from '../../src/shared/bot-quiet-result.ts';
 import {cleanThreadInstruction} from '../../src/shared/thread-conversation.ts';
-import {buildSidebarProjectTree} from '../../src/renderer/src/components/v4/sidebarProjectTree.ts';
+import {
+  buildSidebarProjectTree,
+  cleanSidebarDisplayTitle,
+  resolveSidebarDotTone,
+} from '../../src/renderer/src/components/v4/sidebarProjectTree.ts';
 import type {
   MasterSession,
   UnifiedThreadProjection,
@@ -173,5 +177,31 @@ test('buildSidebarProjectTree hides bot-owned workers from Projects while preser
   assert.deepEqual(
     fullWorkers.map(w => w.thread.threadId),
     ['th-known', 'th-orphan'],
+  );
+  assert.equal(fullWorkers[0]?.dotTone, 'running');
+});
+
+test('resolveSidebarDotTone maps statuses strictly to 4 Claude Desktop dot tones and cleanSidebarDisplayTitle strips boilerplate', () => {
+  assert.equal(resolveSidebarDotTone('running'), 'running');
+  assert.equal(resolveSidebarDotTone('starting'), 'running');
+  assert.equal(resolveSidebarDotTone('queued'), 'running');
+  assert.equal(resolveSidebarDotTone('awaiting_human'), 'attention');
+  assert.equal(resolveSidebarDotTone('paused'), 'attention');
+  assert.equal(resolveSidebarDotTone('stalled'), 'attention');
+  assert.equal(resolveSidebarDotTone('running', true), 'attention');
+  assert.equal(resolveSidebarDotTone('failed'), 'error');
+  assert.equal(resolveSidebarDotTone('interrupted'), 'error');
+  assert.equal(resolveSidebarDotTone('done'), 'idle');
+  assert.equal(resolveSidebarDotTone('ready'), 'idle');
+
+  assert.equal(
+    cleanSidebarDisplayTitle('[Worker] 修复侧边栏缩进'),
+    '修复侧边栏缩进',
+  );
+  assert.equal(
+    cleanSidebarDisplayTitle(
+      '已派发线程「DiskSentry W0-4」，小队正在独立工作区内推进。',
+    ),
+    'DiskSentry W0-4',
   );
 });

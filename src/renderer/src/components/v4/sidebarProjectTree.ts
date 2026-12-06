@@ -17,13 +17,17 @@ export type SidebarWorkerBrand =
   | 'pi'
   | 'master';
 
+export type SidebarDotTone = 'running' | 'attention' | 'error' | 'idle';
+
 export interface SidebarWorkerNode {
   readonly thread: UnifiedThreadProjection;
   readonly brand: SidebarWorkerBrand;
+  readonly dotTone: SidebarDotTone;
   readonly isActive: boolean;
   readonly isSpinning: boolean;
   readonly isNeedsAttention: boolean;
   readonly durationLabel: string;
+  readonly relativeTimeLabel: string;
   readonly statusTag: string;
   readonly branchLabel: string | null;
   readonly children: readonly SidebarWorkerNode[];
@@ -105,6 +109,49 @@ export function resolveProjectDotColor(projectName: string): string {
     hash = Math.imul(hash, 16777619) >>> 0;
   }
   return PROJECT_DOT_PALETTE[hash % PROJECT_DOT_PALETTE.length]!;
+}
+
+export function resolveSidebarDotTone(
+  status: UnifiedThreadStatus,
+  isStalled = false,
+): SidebarDotTone {
+  if (status === 'failed' || status === 'interrupted') {
+    return 'error';
+  }
+  if (
+    isStalled ||
+    status === 'awaiting_human' ||
+    status === 'waiting' ||
+    status === 'stalled' ||
+    status === 'paused'
+  ) {
+    return 'attention';
+  }
+  if (
+    status === 'running' ||
+    status === 'starting' ||
+    status === 'queued' ||
+    status === 'monitoring'
+  ) {
+    return 'running';
+  }
+  return 'idle';
+}
+
+export function cleanSidebarDisplayTitle(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(
+      /^(?:\[(?:worker|auto|bot|task|thread|agent|swarm)\]\s*|已派发(?:只读分析|线程)?[「"']|Dispatched\s+(?:thread|task)\s+["'])/i,
+      '',
+    )
+    .replace(
+      /[」"']\s*(?:[，,]\s*小队正在独立工作区内推进。?|\.\s*Working inside isolated scope\.?)?$/i,
+      '',
+    )
+    .trim();
+  return stripped || trimmed;
 }
 
 export function isWorkerThreadActive(status: UnifiedThreadStatus): boolean {
@@ -528,6 +575,7 @@ export function buildSidebarProjectTree(
       return {
         thread: th,
         brand: resolveWorkerBrand(th.vendorBrand, th.botId),
+        dotTone: resolveSidebarDotTone(th.status, th.isStalled),
         isActive,
         isSpinning,
         isNeedsAttention,
@@ -535,6 +583,11 @@ export function buildSidebarProjectTree(
           th.createdAt,
           th.updatedAt,
           isActive,
+          nowMs,
+        ),
+        relativeTimeLabel: formatRelativeCompact(
+          th.updatedAt ?? th.createdAt,
+          input.language,
           nowMs,
         ),
         statusTag: formatWorkerStatusTag(

@@ -131,8 +131,8 @@ function buildFocusedTaskHorizontalLevel(
           : isEn
             ? 'Queued'
             : '待启动',
-      durationLabel: '4s',
-      brand: 'deepseek',
+      durationLabel: '—',
+      brand: 'pi',
       col: 0,
       row: 0,
       checkpointId: `${task.id}-cp1`,
@@ -158,18 +158,18 @@ function buildFocusedTaskHorizontalLevel(
     },
     {
       id: `${task.id}:cp-impl`,
-      title: `${task.code} · ${task.title}`,
-      subtitle: linkedThread?.modelLabel || 'codex · gpt-6.2-sol',
+      title: `Task ${task.code}: ${task.title}`,
+      subtitle: linkedThread?.modelLabel || 'pi',
       description: isEn
-        ? 'Implement scoped changes in isolated git worktree'
-        : '在独立隔离工作树中实施最小改动并自检',
+        ? 'Implement scoped changes in workspace'
+        : '在工作区实施最小改动并自检',
       stageLabel: `${task.phaseCode} · ${isEn ? 'Step 2' : '检查点 2'}`,
       stageTone: 'generate',
       status: stepStatus(1),
       metricLabel: isDone
         ? isEn
-          ? 'Committed'
-          : '已自动提交'
+          ? 'Completed'
+          : '已完成'
         : isRunning
           ? isEn
             ? 'Editing…'
@@ -177,8 +177,8 @@ function buildFocusedTaskHorizontalLevel(
           : isEn
             ? 'Pending'
             : '待执行',
-      durationLabel: isDone ? '18s' : '—',
-      brand: 'codex',
+      durationLabel: '—',
+      brand: 'pi',
       col: 1,
       row: 0,
       checkpointId: `${task.id}-cp2`,
@@ -222,8 +222,8 @@ function buildFocusedTaskHorizontalLevel(
           : isEn
             ? 'Awaiting impl'
             : '等待实现',
-      durationLabel: isDone ? '12s' : '—',
-      brand: 'deepseek',
+      durationLabel: '—',
+      brand: 'pi',
       col: 2,
       row: 0,
       checkpointId: `${task.id}-cp3`,
@@ -262,7 +262,7 @@ function buildFocusedTaskHorizontalLevel(
         : isEn
           ? 'Pending'
           : '待归档',
-      durationLabel: isDone ? '1s' : '—',
+      durationLabel: '—',
       brand: 'master',
       col: 3,
       row: 0,
@@ -319,7 +319,7 @@ function buildFocusedTaskHorizontalLevel(
     nodes,
     edges,
     logs: [],
-    totalDurationLabel: isDone ? '35s' : '—',
+    totalDurationLabel: '—',
     needsHumanCount: 0,
   };
 }

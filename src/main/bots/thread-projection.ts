@@ -748,8 +748,16 @@ function projectNativeTranscriptEvents(
       if (block.type === 'thinking') {
         const text = block.text.trim();
         if (!text) continue;
-        pendingThinking.push(text);
+        events.push({
+          id: `${eventId}:think`,
+          threadId: thread.threadId,
+          kind: 'thinking',
+          summary: text.slice(0, 140),
+          data: {text},
+          createdAt,
+        });
       } else if (block.type === 'tool-call') {
+        flushStandaloneThinking(eventId, createdAt);
         const callId = block.toolCallId ?? eventId;
         const inputObj =
           block.input &&
@@ -769,9 +777,6 @@ function projectNativeTranscriptEvents(
             : typeof block.input === 'string'
               ? block.input
               : undefined;
-        const precedingThinking =
-          pendingThinking.length > 0 ? [...pendingThinking] : undefined;
-        pendingThinking = [];
         const batchLabel = batchLabels?.get(callId);
         const item: UnifiedThreadEventItem = {
           id: eventId,
@@ -784,7 +789,6 @@ function projectNativeTranscriptEvents(
             toolInput: block.input,
             ...(pathCandidate ? {path: pathCandidate} : {}),
             ...(commandCandidate ? {command: commandCandidate} : {}),
-            ...(precedingThinking ? {precedingThinking} : {}),
             ...(batchLabel ? {batchLabel} : {}),
             status: 'done',
           },
@@ -864,12 +868,19 @@ function projectNativeTranscriptEvents(
           continue;
         }
         flushStandaloneThinking(eventId, createdAt);
+        const cleanedAssistantText = rawText
+          .replace(
+            /<harnessless_decision>\s*[\s\S]*?\s*<\/harnessless_decision>/gi,
+            '',
+          )
+          .trim();
+        if (!cleanedAssistantText) continue;
         events.push({
           id: eventId,
           threadId: thread.threadId,
           kind: 'assistant-message',
-          summary: rawText.slice(0, 240),
-          data: {text: rawText},
+          summary: cleanedAssistantText.slice(0, 240),
+          data: {text: cleanedAssistantText},
           createdAt,
         });
       }
@@ -949,6 +960,7 @@ export function readThreadEventLog(
           'interrupted',
           'stalled',
           'bot-decision',
+          'decision-card',
         ]);
         const overlayEvents = events.filter(event =>
           preservedKinds.has(event.kind),

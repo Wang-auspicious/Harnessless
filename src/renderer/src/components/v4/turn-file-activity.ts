@@ -66,7 +66,7 @@ export function toolBlocks(
   items: readonly StreamToolCallItem[],
   activity?: readonly ConversationActivity[],
   summary?: string,
-  showThinking = false,
+  showThinking = true,
 ) {
   const blocks: ToolBlock[] = [];
   const byId = new Map(items.map(item => [item.callId ?? item.id, item]));

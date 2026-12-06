@@ -4362,23 +4362,23 @@ body.studio .mp-toolbar-button.is-on {
  * Editorial Spacing, Tooltips, Output Style, Tasks & Subagent
  * ---------------------------------------------------------------------------- */
 
-/* Exact Claude 6.x message spacing (--chat-turn-gap: 34px, --chat-item-gap: 13px) */
+/* Tightened conversation rhythm so text, thinking cards, and tool cards flow without dead gaps */
 body.studio .mp-chat-flow {
-  --chat-turn-gap: 34px;
-  --chat-item-gap: 13px;
-  gap: 14px;
+  --chat-turn-gap: 18px;
+  --chat-item-gap: 8px;
+  gap: 8px;
 }
 
 body.studio .mp-chat-flow > .mp-chat-user:not(:first-child) {
-  margin-top: 20px;
+  margin-top: 12px;
 }
 
 body.studio .mp-chat-assistant-body {
-  gap: var(--chat-item-gap, 13px);
+  gap: var(--chat-item-gap, 8px);
 }
 
 body.studio .mp-chat-markdown {
-  gap: var(--chat-item-gap, 13px);
+  gap: var(--chat-item-gap, 8px);
 }
 
 body.studio .mp-chat-action-time.is-delivered {

@@ -21,7 +21,6 @@ import {
   fileReceipt,
 } from './ConversationFileReceipts.tsx';
 import {postTurnTails} from './turn-file-activity.ts';
-import {useTranscriptView} from './transcript-view.ts';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {buildComposerModels, isUnavailableCliModel} from './composer-models.ts';
 import {
@@ -1631,7 +1630,7 @@ function MasterChatContent({
     }
     return out;
   }, [channelTopPosts, language, botWork]);
-  const showThinking = useTranscriptView() !== 'normal';
+  const showThinking = true;
   const fileTails = useMemo(() => {
     const activeIds = new Set(
       unreadQueue.filter(q => q.status !== 'done').map(q => q.postId),

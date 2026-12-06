@@ -320,7 +320,7 @@ function normalizeBrand(raw: string | undefined): FlowNodeBrand {
 }
 
 function brandSubtitle(brand: FlowNodeBrand, modelLabel?: string): string {
-  if (modelLabel && modelLabel !== 'chief' && modelLabel.length <= 28) {
+  if (modelLabel && modelLabel !== 'chief' && modelLabel.length <= 48) {
     return modelLabel;
   }
   switch (brand) {
@@ -518,7 +518,9 @@ export function buildOverviewExecutionFlow(
     }
 
     implThreads.forEach((th, idx) => {
-      const brand = normalizeBrand(`${th.vendorBrand} ${th.botId}`);
+      const brand = normalizeBrand(
+        th.modelLabel || `${th.vendorBrand} ${th.botId}`,
+      );
       const status = mapThreadStatus(th.status);
       const durMs = computeThreadDurationMs(th);
       totalMs += durMs;
@@ -629,7 +631,9 @@ export function buildOverviewExecutionFlow(
     });
 
     auditThreads.forEach((th, idx) => {
-      const brand = normalizeBrand(`${th.vendorBrand} ${th.botId}`);
+      const brand = normalizeBrand(
+        th.modelLabel || `${th.vendorBrand} ${th.botId}`,
+      );
       const status = mapThreadStatus(th.status);
       const durMs = computeThreadDurationMs(th);
       totalMs += durMs;
@@ -928,9 +932,18 @@ export function buildOverviewExecutionFlow(
     ];
     const executorBrand = normalizeBrand(input.twinGraph.executor?.kernelId);
 
+    const phaseCounts = new Map<string, {done: number; total: number}>();
     for (const tn of input.twinGraph.nodes) {
-      if (tn.kind === 'phase') continue;
-      const phaseKey = tn.parentPhaseId || tn.kind;
+      if (tn.kind !== 'task' || !tn.parentPhaseId) continue;
+      const cur = phaseCounts.get(tn.parentPhaseId) ?? {done: 0, total: 0};
+      cur.total += 1;
+      if (tn.status === 'passed') cur.done += 1;
+      phaseCounts.set(tn.parentPhaseId, cur);
+    }
+
+    for (const tn of input.twinGraph.nodes) {
+      const phaseKey =
+        tn.kind === 'phase' ? tn.id : tn.parentPhaseId || tn.kind;
       if (!phaseOrder.has(phaseKey)) {
         phaseOrder.set(phaseKey, nextCol);
         nextCol += 1;
@@ -939,29 +952,58 @@ export function buildOverviewExecutionFlow(
       const row = rowByCol.get(col) ?? 0;
       rowByCol.set(col, row + 1);
       const status = mapTwinStatus(tn.status);
+      const cleanCode = tn.code.replace(/^T/i, '');
+      const displayTitle =
+        tn.kind === 'task'
+          ? `Task ${cleanCode}: ${tn.title}`
+          : tn.kind === 'phase'
+            ? `${tn.code} · ${tn.title}`
+            : tn.kind === 'gate'
+              ? `Gates (${tn.title})`
+              : `${tn.code} · ${tn.title}`;
+      const pCount = tn.kind === 'phase' ? phaseCounts.get(tn.id) : undefined;
       nodes.push({
         id: `twin:${tn.id}`,
-        title: `${tn.code} · ${tn.title}`,
+        title: displayTitle,
         subtitle:
-          input.twinGraph.executor?.displayName || brandSubtitle(executorBrand),
+          tn.kind === 'phase' && pCount
+            ? `${pCount.done}/${pCount.total} tasks`
+            : input.twinGraph.executor?.displayName ||
+              brandSubtitle(executorBrand),
         description: tn.description || tn.kind,
-        stageLabel: tn.kind,
-        stageTone: tones[col % tones.length]!,
+        stageLabel:
+          tn.kind === 'phase'
+            ? 'PHASE'
+            : tn.kind === 'gate'
+              ? 'GATE'
+              : tn.kind === 'checkpoint'
+                ? 'CHECKPOINT'
+                : `T${cleanCode}`,
+        stageTone:
+          tn.kind === 'gate'
+            ? 'verify'
+            : tn.kind === 'checkpoint'
+              ? 'review'
+              : tones[col % tones.length]!,
         status,
         metricLabel:
-          status === 'done'
-            ? `${tn.fileScope.length} files · ${tn.contextBudgetPct}% ctx`
-            : status === 'running'
+          tn.kind === 'phase' && pCount
+            ? `${pCount.done}/${pCount.total} (${Math.round((pCount.done / Math.max(1, pCount.total)) * 100)}%)`
+            : status === 'done'
               ? lang === 'en'
-                ? 'Running...'
-                : '运行中...'
-              : status === 'skipped'
+                ? 'Completed'
+                : '已完成'
+              : status === 'running'
                 ? lang === 'en'
-                  ? 'Ghost revision'
-                  : '幽灵历史分支'
-                : lang === 'en'
-                  ? 'Checkpoint ready'
-                  : '检查点就绪',
+                  ? 'In Progress'
+                  : '执行中'
+                : status === 'skipped'
+                  ? lang === 'en'
+                    ? 'Ghost revision'
+                    : '幽灵历史分支'
+                  : lang === 'en'
+                    ? 'Pending'
+                    : '待执行',
         durationLabel: '—',
         brand: executorBrand,
         col,

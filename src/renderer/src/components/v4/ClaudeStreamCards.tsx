@@ -233,11 +233,12 @@ export function ClaudeThinkingCard({
   readonly isStreaming: boolean;
   readonly language: StudioLang;
 }): ReactElement | null {
-  const view = useTranscriptView();
-  const [open, setOpen] = useState(true);
-  const label = t(language, '思考过程', 'Thought process');
+  const [open, setOpen] = useState(isStreaming);
+  const label = isStreaming
+    ? t(language, '正在思考…', 'Thinking…')
+    : t(language, '思考过程', 'Thought process');
 
-  if (view === 'normal' || !thinkingText.trim()) return null;
+  if (!thinkingText.trim()) return null;
   // Older app-server records concatenated adjacent bold-only summary parts.
   const markdown = thinkingText
     .split('\n')
@@ -247,10 +248,21 @@ export function ClaudeThinkingCard({
         : line,
     )
     .join('\n');
+  const firstLine = markdown
+    .split('\n')
+    .map(l => l.replace(/^\*\*|\*\*$/g, '').trim())
+    .find(Boolean);
+  const preview =
+    !open && firstLine
+      ? firstLine.length > 72
+        ? `${firstLine.slice(0, 72)}…`
+        : firstLine
+      : '';
   return (
     <div
-      className="mp-chat-disclosure mp-chat-think"
+      className="mp-chat-disclosure mp-chat-think cds-think-card"
       data-cds="TurnStatus"
+      data-testid="chat-thinking-card"
       data-open={open ? 'true' : 'false'}
       data-state={isStreaming ? 'running' : 'done'}
     >
@@ -262,6 +274,11 @@ export function ClaudeThinkingCard({
         <span className="mp-chat-title">
           <ClaudeShimmerText text={label} active={isStreaming} />
         </span>
+        {preview ? (
+          <span className="cds-think-preview" title={firstLine}>
+            {preview}
+          </span>
+        ) : null}
         <button
           type="button"
           className="mp-chat-row-toggle mp-chat-think-toggle"
@@ -2090,7 +2107,7 @@ export function TurnActivityBlocks({
   ) => void;
 }) {
   const view = useTranscriptView();
-  const blocks = toolBlocks(items, activity, summary, view !== 'normal');
+  const blocks = toolBlocks(items, activity, summary, true);
   return (
     <>
       {blocks.map((block, i) =>
