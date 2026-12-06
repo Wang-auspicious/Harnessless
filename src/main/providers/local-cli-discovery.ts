@@ -40,7 +40,16 @@ import {
 import type {
   ConversationPlanItem,
   ShellToolTrace,
+  TurnRetryState,
 } from '../../shared/v4-types.ts';
+import {
+  classifyModelFailure,
+  ModelGatewayCallError,
+  parseRetryAfterMs,
+  retryWithBackoff,
+} from './gateway-resilience.ts';
+import {createStreamIdleWatchdog} from './stream-idle-watchdog.ts';
+import {reapProcessTree} from './process-tree-reap.ts';
 import {execFile, execFileSync, spawn} from 'node:child_process';
 import {
   existsSync,
@@ -155,6 +164,7 @@ export interface LocalCliInvokeRequest {
   readonly signal?: AbortSignal;
   readonly onCommentary?: (id: string, text: string) => void;
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
+  readonly onRetry?: (retry: TurnRetryState) => void;
   readonly requirePinnedPi?: true;
   readonly cliId: LocalCliId;
   readonly readOnly?: boolean;
@@ -163,6 +173,9 @@ export interface LocalCliInvokeRequest {
   readonly userPrompt: string;
   readonly cwd?: string;
   readonly timeoutMs?: number;
+  readonly idleTimeoutMs?: number;
+  readonly hardCeilingMs?: number;
+  readonly maxRetries?: number;
   readonly enableTools?: boolean;
   readonly toolsOverride?: string;
   readonly strictToolFree?: boolean;
@@ -204,6 +217,7 @@ export interface LocalCliInvokeResult {
   readonly durationMs: number;
   readonly exitCode: number | null;
   readonly timedOut: boolean;
+  readonly aborted?: boolean;
   readonly providerSessionId?: string;
   readonly transcriptPath?: string;
   readonly contextWindowTokens?: number;
@@ -1766,10 +1780,19 @@ export function parsePiJsonlOutput(stdout: string): {
             });
         }
         const parts: string[] = [];
+        const thinkingParts: string[] = [];
         for (const block of msg['content'] as Array<Record<string, unknown>>) {
           if (block['type'] === 'text' && typeof block['text'] === 'string') {
             parts.push(block['text']);
+          } else if (
+            block['type'] === 'thinking' &&
+            typeof block['thinking'] === 'string'
+          ) {
+            thinkingParts.push(block['thinking']);
           }
+        }
+        if (!streamedThinking && thinkingParts.length > 0) {
+          streamedThinking = thinkingParts.join('\n');
         }
         const joined = parts.join('\n').trim();
         if (joined) {
@@ -2002,6 +2025,131 @@ export function buildInteractivePtySpec(
   };
 }
 
+const DEFAULT_CLI_MAX_RETRIES = 3;
+
+function isOfflineCliRetryDisabled(): boolean {
+  return (
+    process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
+    (Boolean(process.env['NODE_TEST_CONTEXT']) && !benchmarkModelLocked())
+  );
+}
+
+function classifyLocalCliResultFailure(result: LocalCliInvokeResult) {
+  if (result.aborted) {
+    return classifyModelFailure({
+      error: new DOMException('Aborted', 'AbortError'),
+      providerName: result.cliId,
+      modelId: result.model,
+    });
+  }
+  const detail = result.stderr.trim();
+  if (
+    detail.startsWith('Local CLI "') ||
+    detail.includes('尚未提供禁止原生工具的传输') ||
+    isModelDeprecatedError(detail)
+  ) {
+    return classifyModelFailure({
+      statusCode: isModelDeprecatedError(detail) ? 410 : undefined,
+      rawBody: detail,
+      providerName: result.cliId,
+      modelId: result.model,
+    });
+  }
+  return classifyModelFailure({
+    rawBody:
+      detail ||
+      (result.timedOut
+        ? 'Request timed out'
+        : result.exitCode === 0
+          ? 'Empty response'
+          : `CLI exited with code ${result.exitCode ?? 'unknown'}`),
+    error: result.timedOut
+      ? new DOMException('Request timed out', 'TimeoutError')
+      : undefined,
+    providerName: result.cliId,
+    modelId: result.model,
+  });
+}
+
+async function invokeLocalCliWithRetry(
+  req: LocalCliInvokeRequest,
+  captureOutput?: (stdout: string) => void,
+): Promise<LocalCliInvokeResult> {
+  if (req.signal?.aborted) {
+    return {
+      ok: false,
+      cliId: req.cliId,
+      model: req.model?.trim() ?? '',
+      text: '',
+      stderr: 'Aborted',
+      durationMs: 0,
+      exitCode: null,
+      timedOut: false,
+      aborted: true,
+    };
+  }
+  const maxRetries =
+    req.maxRetries ??
+    (isOfflineCliRetryDisabled() || req.claudeTerminal
+      ? 0
+      : DEFAULT_CLI_MAX_RETRIES);
+
+  let lastResult: LocalCliInvokeResult = {
+    ok: false,
+    cliId: req.cliId,
+    model: req.model?.trim() ?? '',
+    text: '',
+    stderr: '',
+    durationMs: 0,
+    exitCode: null,
+    timedOut: false,
+  };
+
+  try {
+    return await retryWithBackoff(
+      async () => {
+        let attemptStdout = '';
+        lastResult = await invokeLocalCliUnchecked(req, output => {
+          attemptStdout = output;
+        });
+        if (lastResult.ok || req.signal?.aborted || lastResult.aborted) {
+          captureOutput?.(attemptStdout);
+          return lastResult;
+        }
+        const notice = classifyLocalCliResultFailure(lastResult);
+        if (!notice.retryable || maxRetries <= 0) {
+          captureOutput?.(attemptStdout);
+          return lastResult;
+        }
+        throw new ModelGatewayCallError(notice);
+      },
+      {
+        maxRetries,
+        signal: req.signal,
+        onRetry: req.onRetry,
+        computeDelayMs: (_attempt, err) =>
+          err instanceof ModelGatewayCallError
+            ? parseRetryAfterMs(undefined, err.notice.details)
+            : undefined,
+      },
+    );
+  } catch (error) {
+    if (req.signal?.aborted) {
+      return {
+        ...lastResult,
+        ok: false,
+        aborted: true,
+        timedOut: false,
+        stderr: lastResult.stderr || 'Aborted',
+      };
+    }
+    if (error instanceof ModelGatewayCallError) {
+      return lastResult;
+    }
+    throw error;
+  }
+}
+
 /**
  * Executes a single non-interactive turn through the user's installed official CLI.
  * For `pi`, uses `--mode json` with full JSONL parsing and optional real agent
@@ -2011,12 +2159,14 @@ export async function invokeLocalCli(
   req: LocalCliInvokeRequest,
 ): Promise<LocalCliInvokeResult> {
   const benchmark = assertBenchmarkLocalModel(req.cliId, req.model);
-  if (!benchmark && !req.requirePinnedPi) return invokeLocalCliUnchecked(req);
+  if (!benchmark && !req.requirePinnedPi) {
+    return invokeLocalCliWithRetry(req);
+  }
   if (req.cliId !== 'pi' || req.model !== BENCHMARK_PI_MODEL)
     throw new Error('Pinned Pi provider and model required.');
   let stdout = '';
   const start = Date.now();
-  const result = await invokeLocalCliUnchecked(
+  const result = await invokeLocalCliWithRetry(
     {...req, enableTools: false},
     output => {
       stdout = output;
@@ -2115,6 +2265,19 @@ async function invokeLocalCliUnchecked(
       ...req.extraEnv,
     });
   }
+  if (req.signal?.aborted) {
+    return {
+      ok: false,
+      cliId: req.cliId,
+      model,
+      text: '',
+      stderr: 'Aborted',
+      durationMs: 0,
+      exitCode: null,
+      timedOut: false,
+      aborted: true,
+    };
+  }
   const imageArgs = buildCliImageArgs(req.cliId, req.inputImages ?? []);
   const hostBridgeArgs = buildCliHostBridgeArgs(req.cliId, req.hostBridge);
   const effectiveUserPrompt = imageArgs.promptPrefix
@@ -2123,7 +2286,18 @@ async function invokeLocalCliUnchecked(
   const combinedPrompt = req.systemPrompt?.trim()
     ? `${req.systemPrompt.trim()}\n\n${effectiveUserPrompt}`
     : effectiveUserPrompt;
-  const timeoutMs = req.timeoutMs ?? (req.enableTools ? 120_000 : 75_000);
+  const idleTimeoutMs =
+    req.idleTimeoutMs ?? req.timeoutMs ?? (req.enableTools ? 150_000 : 120_000);
+  const hardCeilingMs =
+    req.hardCeilingMs ??
+    Math.max(
+      idleTimeoutMs * 3,
+      req.timeoutMs !== undefined && req.timeoutMs < 10_000
+        ? idleTimeoutMs * 4
+        : req.enableTools
+          ? 1_200_000
+          : 600_000,
+    );
   let cwd = req.cwd || process.cwd();
 
   let exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath;
@@ -2380,8 +2554,8 @@ async function invokeLocalCliUnchecked(
       cwd,
       env: mergedEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
       windowsHide: true,
-      signal: req.signal,
       shell:
         !cli.directNodeEntry &&
         process.platform === 'win32' &&
@@ -2402,9 +2576,33 @@ async function invokeLocalCliUnchecked(
     const claudeToolOrder = new Set<string>();
     const commentary = new ProviderCommentary(req.onCommentary);
     const claudePlan = new ClaudePlanStream();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let activeSince = Date.now();
-    let remainingMs = timeoutMs;
+    let reapPromise: Promise<boolean> | null = null;
+
+    const terminateChild = (
+      reason: 'idle_timeout' | 'hard_timeout' | 'aborted',
+    ): void => {
+      if (!reapPromise) {
+        reapPromise = reapProcessTree(child).catch(() => false);
+      }
+      if (reason === 'aborted') {
+        finish(null, false, true, 'Aborted');
+        return;
+      }
+      const note =
+        reason === 'idle_timeout'
+          ? `CLI stream idle timeout after ${idleTimeoutMs}ms`
+          : `CLI hard ceiling exceeded after ${hardCeilingMs}ms`;
+      finish(null, true, false, note);
+    };
+
+    const watchdog = createStreamIdleWatchdog({
+      idleTimeoutMs,
+      hardCeilingMs,
+      signal: req.signal,
+      onTimeout: reason => terminateChild(reason),
+      onAbort: () => terminateChild('aborted'),
+    });
+
     const nativePrompts = claudeHost
       ? new ClaudeNativePrompts(
           line => {
@@ -2415,10 +2613,8 @@ async function invokeLocalCliUnchecked(
           },
           claudeHost,
           waiting => {
-            if (waiting) {
-              clearTimeout(timer);
-              remainingMs -= Date.now() - activeSince;
-            } else if (!settled) armTimer();
+            if (waiting) watchdog.pause();
+            else if (!settled) watchdog.resume();
           },
         )
       : undefined;
@@ -2493,14 +2689,27 @@ async function invokeLocalCliUnchecked(
         const update = event.assistantMessageEvent;
         if (update?.type === 'text_delta' && typeof update.delta === 'string') {
           req.onProgress?.('text', update.delta);
+        } else if (
+          update?.type === 'thinking_delta' &&
+          typeof update.delta === 'string'
+        ) {
+          req.onProgress?.('summary', update.delta);
         }
       }
     };
 
-    const finish = (code: number | null, timedOut: boolean): void => {
+    const finish = (
+      code: number | null,
+      timedOut: boolean,
+      aborted = false,
+      terminationNote?: string,
+    ): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      watchdog.dispose();
+      if (terminationNote && !stderr.trim()) {
+        stderr = terminationNote;
+      }
 
       if (partial) observeLine(partial);
       nativePrompts?.close();
@@ -2742,7 +2951,7 @@ async function invokeLocalCliUnchecked(
         );
       }
       captureOutput?.(stdout);
-      resolvePromise({
+      const result: LocalCliInvokeResult = {
         ...(hasNativeImage ? {hasNativeImage} : {}),
         ...(observedModel ? {attestedModel: observedModel} : {}),
         ...(observedProviderSessionId
@@ -2757,6 +2966,7 @@ async function invokeLocalCliUnchecked(
         ok:
           code === 0 &&
           !timedOut &&
+          !aborted &&
           !claudeResultFailed &&
           (Boolean(finalText) ||
             hasNativeImage ||
@@ -2775,24 +2985,14 @@ async function invokeLocalCliUnchecked(
         durationMs: Date.now() - t0,
         exitCode: code,
         timedOut,
-      });
+        ...(aborted ? {aborted: true} : {}),
+      };
+      if (reapPromise) {
+        void reapPromise.finally(() => resolvePromise(result));
+      } else {
+        resolvePromise(result);
+      }
     };
-
-    function armTimer(): void {
-      activeSince = Date.now();
-      timer = setTimeout(
-        () => {
-          try {
-            child.kill('SIGKILL');
-          } catch {
-            // Ignore.
-          }
-          finish(null, true);
-        },
-        Math.max(0, remainingMs),
-      );
-    }
-    armTimer();
 
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -2800,6 +3000,7 @@ async function invokeLocalCliUnchecked(
       stderr += `\n${err.message}`;
     });
     child.stdout.on('data', chunk => {
+      if (!settled) watchdog.touch();
       stdout += String(chunk);
       if (streamClaudePlan || streamCodexPlan || req.cliId === 'pi') {
         const lines = (partial + chunk).split('\n');

@@ -67,6 +67,7 @@ import {
   parseRetryAfterMs,
   retryWithBackoff,
 } from './gateway-resilience.ts';
+import {createStreamIdleWatchdog} from './stream-idle-watchdog.ts';
 import {
   discoverLocalMagpieAsync,
   discoverLocalMagpieSync,
@@ -565,6 +566,7 @@ export function restorePrivacyMask(
 // Return a reason the operator can act on without persisting the raw transcript.
 function cliFailure(result: LocalCliInvokeResult): string {
   const target = [result.cliId, result.model].filter(Boolean).join(' · ');
+  if (result.aborted) return `${target}: aborted`;
   if (isModelDeprecatedError(result.stderr))
     return `${target} 已下线，请在输入框下方切换模型。`;
   if (result.timedOut) return `${target}: request timed out`;
@@ -582,8 +584,15 @@ function cliFailure(result: LocalCliInvokeResult): string {
   ) {
     return `${target}: sign-in required`;
   }
-  if (/rate.limit|quota|\b429\b/i.test(result.stderr)) {
-    return `${target}: rate or quota limit reached`;
+  if (
+    /FreeUsageLimitError|GoUsageLimitError|usage limit reached|insufficient_quota|quota exhausted/i.test(
+      result.stderr,
+    )
+  ) {
+    return `${target}: ${redactProviderDiagnostic(result.stderr)}`;
+  }
+  if (/rate.limit|\b429\b/i.test(result.stderr)) {
+    return `${target}: rate limit reached`;
   }
   if (/connection error|ECONNRESET|ENOTFOUND|fetch failed/i.test(result.stderr))
     return `${target}: provider connection failed`;
@@ -2019,6 +2028,7 @@ export class ModelGatewayEngine {
     readonly onWebFetch?: LocalCliInvokeRequest['onWebFetch'];
     readonly onCommentary?: LocalCliInvokeRequest['onCommentary'];
     readonly onResponseText?: (text: string) => void;
+    readonly onThinkingText?: (thinking: string) => void;
     readonly onRetry?: (retry: TurnRetryState) => void;
     readonly onShellCalls?: LocalCliInvokeRequest['onShellCalls'];
     readonly composerRun?: import('../../shared/v4-types.ts').ConversationRunOptions;
@@ -2132,7 +2142,16 @@ export class ModelGatewayEngine {
       attempted.add(key);
       const publishPlan = input.onPlan;
       let responseText = '';
+      let thinkingText = '';
       let nextTextAt = 0;
+      let nextThinkingAt = 0;
+      const idleTimeoutMs =
+        input.cliTimeoutMs ?? (input.enableTools ? 150_000 : 120_000);
+      const hardCeilingMs = input.cliTimeoutMs
+        ? Math.max(input.cliTimeoutMs * 3, 900_000)
+        : input.enableTools
+          ? 1_200_000
+          : 600_000;
       const result = await invokeLocalCli({
         claudeTerminal: input.claudeTerminal,
         onNativeTerminal: input.onNativeTerminal,
@@ -2149,22 +2168,44 @@ export class ModelGatewayEngine {
         onNativePrompt: input.onNativePrompt,
         onNativeImage: input.onNativeImage,
         onWebFetch: input.onWebFetch,
+        onRetry: retry => {
+          responseText = '';
+          thinkingText = '';
+          nextTextAt = 0;
+          nextThinkingAt = 0;
+          input.onRetry?.(retry);
+        },
         onCommentary:
           input.onCommentary &&
           ((id, text) => {
             responseText = '';
+            thinkingText = '';
             nextTextAt = 0;
+            nextThinkingAt = 0;
             input.onCommentary?.(id, restorePrivacyMask(text, tokenMap));
           }),
         onProgress:
-          input.onResponseText &&
-          ((kind, delta) => {
-            if (kind !== 'text') return;
-            responseText = (responseText + delta).slice(0, 65536);
-            if (Date.now() < nextTextAt) return;
-            input.onResponseText?.(restorePrivacyMask(responseText, tokenMap));
-            nextTextAt = Date.now() + 80;
-          }),
+          input.onResponseText || input.onThinkingText
+            ? (kind, delta) => {
+                if (kind === 'summary') {
+                  if (!input.onThinkingText) return;
+                  thinkingText = (thinkingText + delta).slice(-16_000);
+                  if (Date.now() < nextThinkingAt) return;
+                  input.onThinkingText(
+                    restorePrivacyMask(thinkingText, tokenMap),
+                  );
+                  nextThinkingAt = Date.now() + 80;
+                  return;
+                }
+                if (!input.onResponseText) return;
+                responseText = (responseText + delta).slice(0, 65536);
+                if (Date.now() < nextTextAt) return;
+                input.onResponseText(
+                  restorePrivacyMask(responseText, tokenMap),
+                );
+                nextTextAt = Date.now() + 80;
+              }
+            : undefined,
         onShellCalls:
           input.onShellCalls &&
           (calls => {
@@ -2189,8 +2230,8 @@ export class ModelGatewayEngine {
         persistSession: input.persistSession,
         extraEnv: input.extraEnv,
         thinkingLevel,
-        timeoutMs:
-          input.cliTimeoutMs ?? (input.enableTools ? 900_000 : 120_000),
+        idleTimeoutMs,
+        hardCeilingMs,
       });
       attempted.add(JSON.stringify([cliId, result.model]));
       if (
@@ -2205,10 +2246,26 @@ export class ModelGatewayEngine {
         lastError = cliFailure(result);
         lastNotice = classifyModelFailure({
           rawBody: result.stderr || lastError,
+          error: result.aborted
+            ? new DOMException('Aborted', 'AbortError')
+            : result.timedOut
+              ? new DOMException('Request timed out', 'TimeoutError')
+              : undefined,
           providerName: cliId,
           modelId: result.model,
         });
+        if (input.signal?.aborted || result.aborted) {
+          throw new ModelGatewayCallError(lastNotice);
+        }
         return null;
+      }
+      if (result.thinking && input.onThinkingText) {
+        input.onThinkingText(
+          restorePrivacyMask(result.thinking.slice(-16_000), tokenMap),
+        );
+      }
+      if (result.text && input.onResponseText) {
+        input.onResponseText(restorePrivacyMask(result.text, tokenMap));
       }
       return {
         mode: 'live-cli',
@@ -2365,6 +2422,12 @@ export class ModelGatewayEngine {
               signal: input.signal,
               inputImages: input.inputImages,
               onRetry: input.onRetry,
+              onThinkingText: input.onThinkingText
+                ? partial =>
+                    input.onThinkingText?.(
+                      restorePrivacyMask(partial, tokenMap),
+                    )
+                : undefined,
               onResponseText: input.onResponseText
                 ? partial =>
                     input.onResponseText?.(
@@ -2438,6 +2501,9 @@ export class ModelGatewayEngine {
       readonly inputImages?: readonly ResolvedInputImage[];
       readonly onRetry?: (retry: TurnRetryState) => void;
       readonly onResponseText?: (partialText: string) => void;
+      readonly onThinkingText?: (partialThinking: string) => void;
+      readonly idleTimeoutMs?: number;
+      readonly hardCeilingMs?: number;
     } = {},
   ): Promise<string | null> {
     const encodedImages = (options.inputImages ?? [])
@@ -2457,10 +2523,12 @@ export class ModelGatewayEngine {
     const base = provider.baseUrl.replace(/\/+$/, '');
     return retryWithBackoff(
       async () => {
-        const timeoutSignal = AbortSignal.timeout(120_000);
-        const signal = options.signal
-          ? AbortSignal.any([options.signal, timeoutSignal])
-          : timeoutSignal;
+        const watchdog = createStreamIdleWatchdog({
+          idleTimeoutMs: options.idleTimeoutMs ?? 150_000,
+          hardCeilingMs: options.hardCeilingMs ?? 900_000,
+          signal: options.signal,
+        });
+        const signal = watchdog.signal;
 
         const throwHttpFailure = async (res: Response): Promise<never> => {
           const rawBody = isDeepSeekOfficial(base)
@@ -2520,6 +2588,7 @@ export class ModelGatewayEngine {
               signal,
             });
             if (!res.ok) await throwHttpFailure(res);
+            watchdog.touch();
             const data = (await res.json()) as {
               readonly content?: readonly {readonly text?: string}[];
             };
@@ -2553,6 +2622,7 @@ export class ModelGatewayEngine {
               },
             );
             if (!res.ok) await throwHttpFailure(res);
+            watchdog.touch();
             const data = (await res.json()) as {
               readonly candidates?: readonly {
                 readonly content?: {
@@ -2567,7 +2637,9 @@ export class ModelGatewayEngine {
             );
           }
 
-          const useStream = Boolean(options.onResponseText);
+          const useStream = Boolean(
+            options.onResponseText || options.onThinkingText,
+          );
           const res = await fetch(openAiEndpoint(base, 'chat/completions'), {
             method: 'POST',
             ...(isDeepSeekOfficial(base) ? {redirect: 'error' as const} : {}),
@@ -2616,6 +2688,7 @@ export class ModelGatewayEngine {
             signal,
           });
           if (!res.ok) await throwHttpFailure(res);
+          watchdog.touch();
 
           const ctype = res.headers.get('content-type') ?? '';
           if (useStream && ctype.includes('text/event-stream') && res.body) {
@@ -2623,63 +2696,129 @@ export class ModelGatewayEngine {
             const decoder = new TextDecoder();
             let buf = '';
             let full = '';
-            let lastEmit = 0;
-            while (true) {
-              const {value, done} = await reader.read();
-              if (done) break;
-              buf += decoder.decode(value, {stream: true});
-              const lines = buf.split(/\r?\n/);
-              buf = lines.pop() ?? '';
-              for (const line of lines) {
-                const trimmed = line.trim();
-                if (!trimmed.startsWith('data:')) continue;
-                const payload = trimmed.slice(5).trim();
-                if (!payload || payload === '[DONE]') continue;
-                try {
-                  const chunk = JSON.parse(payload) as {
-                    choices?: readonly {
-                      delta?: {content?: string};
-                    }[];
-                  };
-                  const delta = chunk.choices?.[0]?.delta?.content;
-                  if (typeof delta === 'string' && delta.length > 0) {
-                    full += delta;
-                    if (Date.now() >= lastEmit) {
-                      options.onResponseText?.(full);
-                      lastEmit = Date.now() + 80;
-                    }
+            let fullThinking = '';
+            let lastTextEmit = 0;
+            let lastThinkingEmit = 0;
+            const consumeLine = (rawLine: string) => {
+              const trimmed = rawLine.trim();
+              if (!trimmed.startsWith('data:')) return;
+              const payload = trimmed.slice(5).trim();
+              if (!payload || payload === '[DONE]') return;
+              try {
+                const chunk = JSON.parse(payload) as {
+                  choices?: readonly {
+                    delta?: {
+                      content?: string;
+                      reasoning_content?: string;
+                      reasoning?: string;
+                    };
+                  }[];
+                };
+                const deltaObj = chunk.choices?.[0]?.delta;
+                const thinkDelta =
+                  typeof deltaObj?.reasoning_content === 'string'
+                    ? deltaObj.reasoning_content
+                    : typeof deltaObj?.reasoning === 'string'
+                      ? deltaObj.reasoning
+                      : '';
+                if (thinkDelta) {
+                  fullThinking = (fullThinking + thinkDelta).slice(-16_000);
+                  if (Date.now() >= lastThinkingEmit) {
+                    options.onThinkingText?.(fullThinking);
+                    lastThinkingEmit = Date.now() + 80;
                   }
-                } catch {
-                  // Ignore malformed SSE delta frame.
                 }
+                const delta = deltaObj?.content;
+                if (typeof delta === 'string' && delta.length > 0) {
+                  full += delta;
+                  if (Date.now() >= lastTextEmit) {
+                    options.onResponseText?.(full);
+                    lastTextEmit = Date.now() + 80;
+                  }
+                }
+              } catch {
+                // Ignore malformed SSE delta frame.
               }
+            };
+            try {
+              while (true) {
+                const {value, done} = await reader.read();
+                if (done) break;
+                watchdog.touch();
+                buf += decoder.decode(value, {stream: true});
+                const lines = buf.split(/\r?\n/);
+                buf = lines.pop() ?? '';
+                for (const line of lines) consumeLine(line);
+              }
+              buf += decoder.decode();
+              if (buf.trim()) consumeLine(buf);
+            } finally {
+              await reader.cancel().catch(() => undefined);
+              reader.releaseLock();
             }
-            if (full) {
+            if (fullThinking) {
+              options.onThinkingText?.(fullThinking);
+            }
+            const trimmedFull = full.trim();
+            if (trimmedFull) {
               options.onResponseText?.(full);
-              return full.trim() || null;
+              return trimmedFull;
             }
-            return null;
+            throw new ModelGatewayCallError(
+              classifyModelFailure({
+                rawBody: 'Empty response from model stream',
+                providerName: provider.name,
+                modelId,
+              }),
+            );
           }
 
           const data = (await res.json()) as {
             readonly choices?: readonly {
-              readonly message?: {readonly content?: string};
+              readonly message?: {
+                readonly content?: string;
+                readonly reasoning_content?: string;
+                readonly reasoning?: string;
+              };
             }[];
           };
+          const msgThinking =
+            data.choices?.[0]?.message?.reasoning_content ??
+            data.choices?.[0]?.message?.reasoning;
+          if (typeof msgThinking === 'string' && msgThinking.trim()) {
+            options.onThinkingText?.(msgThinking.trim());
+          }
           const out = data.choices?.[0]?.message?.content?.trim() || null;
           if (out && options.onResponseText) {
             options.onResponseText(out);
           }
+          if (!out) {
+            throw new ModelGatewayCallError(
+              classifyModelFailure({
+                rawBody: 'Empty response from model provider',
+                providerName: provider.name,
+                modelId,
+              }),
+            );
+          }
           return out;
         } catch (err) {
           if (err instanceof ModelGatewayCallError) throw err;
+          const mappedError = watchdog.aborted
+            ? (options.signal?.reason ??
+              new DOMException('Aborted', 'AbortError'))
+            : watchdog.timedOut
+              ? new DOMException('Model stream timed out', 'TimeoutError')
+              : err;
           throw new ModelGatewayCallError(
             classifyModelFailure({
-              error: err,
+              error: mappedError,
               providerName: provider.name,
               modelId,
             }),
           );
+        } finally {
+          watchdog.dispose();
         }
       },
       {

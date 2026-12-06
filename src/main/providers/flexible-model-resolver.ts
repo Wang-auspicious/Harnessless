@@ -1,4 +1,5 @@
 import {ForgeError} from '../../shared/errors.ts';
+import {isRetiredPiModel} from '../../shared/retired-cli-models.ts';
 import {
   discoverLocalClis,
   type DiscoveredLocalCli,
@@ -123,10 +124,20 @@ function scoreModelMatch(
   return base + bonus - lengthPenalty;
 }
 
-/** Mirrors Orca's `isPiModelOptionId`: Pi requires an explicit `provider/id` selector. */
+/** Pi requires an explicit `provider/id` selector. */
 function isPiModelOptionId(value: string): boolean {
   const slash = value.indexOf('/');
   return slash > 0 && slash < value.length - 1;
+}
+
+function isModelCandidateSelectable(
+  model: DiscoveredLocalCli['models'][number],
+): boolean {
+  return (
+    !isRetiredPiModel(model.id) &&
+    model.authReady !== false &&
+    !model.id.startsWith('cliproxy/')
+  );
 }
 
 function findBestMatchInClis(
@@ -138,12 +149,15 @@ function findBestMatchInClis(
     const cliId = normalizeCliId(cli.id);
     if (!cliId) continue;
     for (const m of cli.models ?? []) {
-      const s = scoreModelMatch(requestedModel, cli, m.id, m.label || m.id);
-      if (s > 0 && (!best || s > best.score)) {
+      if (!isModelCandidateSelectable(m)) continue;
+      const base = scoreModelMatch(requestedModel, cli, m.id, m.label || m.id);
+      if (base <= 0) continue;
+      const s = base + (m.reachable !== false ? 200 : 0);
+      if (!best || s > best.score) {
         best = {cliId, model: m.id, score: s};
       }
     }
-    if (cli.defaultModel) {
+    if (cli.defaultModel && !isRetiredPiModel(cli.defaultModel)) {
       const s = scoreModelMatch(
         requestedModel,
         cli,
@@ -195,11 +209,12 @@ export function resolveFlexibleCliModel(input: {
     }
 
     const effectiveCli = requestedCli ?? input.fallbackCliId ?? 'pi';
-    // Orca pre-launch guard: never send a bare shorthand (e.g. "hy4free" or "6.2sol") straight to CLI.
+    // Reject bare shorthands or retired models before spawning a CLI subprocess.
     const looksLikeExplicitModelId =
-      effectiveCli === 'pi'
+      !isRetiredPiModel(requestedModel) &&
+      (effectiveCli === 'pi'
         ? isPiModelOptionId(requestedModel)
-        : /^(?:gpt-|o[134]-|claude-|gemini-|deepseek-)/i.test(requestedModel);
+        : /^(?:gpt-|o[134]-|claude-|gemini-|deepseek-)/i.test(requestedModel));
     if (!looksLikeExplicitModelId) {
       const sample = clis
         .flatMap(c =>
@@ -275,12 +290,14 @@ export function summarizeAvailableCliModels(): readonly {
     )
     .map(cli => {
       const models = (cli.models ?? [])
-        .filter(m => !m.id.startsWith('cliproxy/'))
+        .filter(isModelCandidateSelectable)
         .slice()
         .sort(
           (a, b) =>
+            (a.reachable !== false ? 0 : 1) - (b.reachable !== false ? 0 : 1) ||
             modelDisplayPriority(cli.id, a.id) -
-              modelDisplayPriority(cli.id, b.id) || a.id.localeCompare(b.id),
+              modelDisplayPriority(cli.id, b.id) ||
+            a.id.localeCompare(b.id),
         )
         .map(m => m.id)
         .slice(0, 32);

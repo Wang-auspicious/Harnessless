@@ -1,8 +1,5 @@
 /**
  * Cached background CLI model capability probe & bounded failure output capture.
- * Architecture parity reference:
- * - Orca `src/main/text-generation/commit-message-text-generation.ts` (lines 236-350)
- * - Orca `src/main/text-generation/agent-failure-output.ts` (lines 1-74)
  */
 
 import {spawnSync} from 'node:child_process';
@@ -94,29 +91,49 @@ function readCodexModelsCacheFile(): ProbedModelCapability[] {
 function resolveDirectNodeCli(binary: string): string | null {
   if (binary !== 'pi') return null;
   const appData = process.env.APPDATA?.trim();
+  if (!appData) return null;
+  const cmdShim = join(appData, 'npm', 'pi.cmd');
+  if (process.platform === 'win32' && existsSync(cmdShim)) {
+    try {
+      const shim = readFileSync(cmdShim, 'utf8');
+      const m = /"%dp0%\\([^"]+\.(?:js|cjs|mjs))"/i.exec(shim);
+      if (m?.[1]) {
+        const target = join(appData, 'npm', ...m[1].split(/[\\/]+/));
+        if (existsSync(target)) return target;
+      }
+    } catch {
+      // Fall through to well-known package entrypoints.
+    }
+  }
   const candidates = [
-    ...(appData
-      ? [
-          join(
-            appData,
-            'npm',
-            'node_modules',
-            '@earendil-works',
-            'pi-coding-agent',
-            'dist',
-            'cli.js',
-          ),
-          join(
-            appData,
-            'npm',
-            'node_modules',
-            '@mariozechner',
-            'pi-coding-agent',
-            'dist',
-            'cli.js',
-          ),
-        ]
-      : []),
+    join(
+      appData,
+      'npm',
+      'node_modules',
+      '@earendil-works',
+      'pi-coding-agent',
+      'dist',
+      'bundle',
+      'cli.js',
+    ),
+    join(
+      appData,
+      'npm',
+      'node_modules',
+      '@earendil-works',
+      'pi-coding-agent',
+      'dist',
+      'cli.js',
+    ),
+    join(
+      appData,
+      'npm',
+      'node_modules',
+      '@mariozechner',
+      'pi-coding-agent',
+      'dist',
+      'cli.js',
+    ),
   ];
   return candidates.find(p => existsSync(p)) ?? null;
 }
@@ -202,7 +219,6 @@ export function probeAgentModelsSync(
     return result;
   }
 
-  // Mirrors Orca `finalizeModelDiscoveryOutput` (`commit-message-text-generation.ts:275-280`):
   // Pi writes `--list-models` to stdout or stderr depending on TTY/platform; parse both.
   let models = spec.modelDiscovery.parse(stdout);
   if (models.length === 0 && stderr.trim()) {
