@@ -35,6 +35,7 @@ import type {
   BotControlView,
   BotDocument,
   BotManifest,
+  BotProviderRoute,
   BotRevision,
 } from '../../../../../shared/bot-workspace.ts';
 import type {LocalCliId} from '../../../../../main/providers/local-cli-discovery.ts';
@@ -73,6 +74,7 @@ export interface CreateBotPayload {
   readonly primaryCli: LocalCliId;
   readonly fallbackCli: LocalCliId | null;
   readonly model: string;
+  readonly providerRoute?: BotProviderRoute | null;
   readonly vendorBrand: string;
   readonly maxConcurrency: number;
   readonly status?: 'enabled' | 'paused';

@@ -18,6 +18,61 @@ import {InfraStewardEngine} from '../../src/main/orchestration/infra-steward.ts'
 
 const execFileAsync = promisify(execFile);
 
+test('retry keeps the failed dispatch receipt and fences it from settling the new route', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'harnessless-dispatch-retry-'));
+  const store = new ForgeStore(join(dir, 'harnessless.sqlite'));
+  try {
+    const orch = new OrchestrationStore(store.db);
+    const run = orch.createRun({objective: 'Read-only inspection'});
+    const task = orch.createTask({
+      runId: run.id,
+      title: 'Inspect',
+      spec: 'Read tests',
+      assignedProvider: 'pi',
+    });
+    const first = orch.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'pi',
+      assigneeHandle: 'pm',
+      immediateStart: true,
+    });
+    const report = {
+      taskId: task.id,
+      dispatchId: first.dispatch.id,
+      dispatchCapability: first.dispatchCapability,
+      result: {reason: 'Pi executable missing'},
+    };
+    assert.equal(
+      orch.settleWorkerReport({...report, outcome: 'failed'}).action,
+      'settled',
+    );
+    const retry = orch.dispatchTask({
+      runId: run.id,
+      taskId: task.id,
+      providerKey: 'codex',
+      assigneeHandle: 'pm',
+      immediateStart: true,
+      retryFailed: true,
+    });
+    assert.equal(retry.dispatch.taskId, task.id);
+    assert.equal(retry.dispatch.attemptNumber, 2);
+    assert.equal(orch.getDispatch(first.dispatch.id)?.status, 'failed');
+    assert.equal(
+      orch.getDispatch(first.dispatch.id)?.lastFailure,
+      '{"reason":"Pi executable missing"}',
+    );
+    assert.equal(
+      orch.settleWorkerReport({...report, outcome: 'succeeded'}).action,
+      'rejected',
+    );
+    assert.equal(orch.getTask(task.id)?.status, 'dispatched');
+  } finally {
+    store.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 async function runCli(args: readonly string[]): Promise<unknown> {
   const cliPath = resolve('dist/cli/harnessless.mjs');
   const target = existsSync(cliPath)

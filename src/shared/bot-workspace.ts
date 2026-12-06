@@ -50,6 +50,7 @@ export interface BotManifest {
   primaryCli: LocalCliId;
   fallbackCli: LocalCliId | null;
   model: string;
+  providerRoute?: BotProviderRoute | null;
   maxConcurrency: number;
   status: 'enabled' | 'paused';
   createdAt: string;
@@ -79,6 +80,20 @@ export interface BotManifest {
   identityRevision?: string;
   agentsRevision?: string;
   pausedAt?: string | null;
+}
+
+export interface BotProviderRoute {
+  readonly providerId: string;
+  readonly keyId: string;
+  readonly model: string;
+  readonly thinking: 'off' | 'low' | 'high' | 'max';
+}
+
+export function botModelLabel(
+  bot: Pick<BotManifest, 'primaryCli' | 'model' | 'providerRoute'>,
+): string {
+  if (bot.providerRoute) return `DeepSeek / ${bot.providerRoute.model}`;
+  return bot.model ? `${bot.primaryCli} · ${bot.model}` : bot.primaryCli;
 }
 export interface BotRevision {
   id: string;

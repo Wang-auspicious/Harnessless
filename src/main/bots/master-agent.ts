@@ -646,6 +646,7 @@ export class MasterAgentEngine {
     this.gateway = new ModelGatewayEngine({
       store: this.store,
       runner: this.runner,
+      worktrees: this.worktrees,
       publish: this.publish,
     });
     this.botGroups = new BotGroupRuntime({

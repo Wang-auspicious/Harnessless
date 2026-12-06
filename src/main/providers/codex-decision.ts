@@ -76,6 +76,7 @@ function openConnection(
   let closed = false;
   const connection = {
     threadId: '',
+    model: '',
     nextRequestId: 4,
     lastTurnId: '',
     diagnostic: '',
@@ -159,6 +160,7 @@ export class CodexDecisionSession {
       model,
       req.systemPrompt,
       tools?.cwd,
+      tools?.readOnly,
     ]);
     if (
       !this.connection ||
@@ -216,10 +218,10 @@ export class CodexDecisionSession {
         conn.lastTurnId = turnId;
         if (error) conn.close();
         resolve({
-          ...(error ? {} : {attestedModel: model}),
+          ...(error || !conn.model ? {} : {attestedModel: conn.model}),
           ok: !error && (Boolean(final.trim()) || hasNativeImage),
           cliId: 'codex',
-          model,
+          model: conn.model || model,
           text: final.trim(),
           stderr: error,
           durationMs: Date.now() - started,
@@ -329,9 +331,10 @@ export class CodexDecisionSession {
                 ...(req.resumeSessionId
                   ? {threadId: req.resumeSessionId}
                   : {ephemeral: !req.persistSession}),
-                model,
+                ...(model ? {model} : {}),
                 cwd,
                 developerInstructions: req.systemPrompt,
+                ...(req.readOnly ? {sandbox: 'read-only'} : {}),
                 allowProviderModelFallback: false,
               },
             });
@@ -357,7 +360,7 @@ export class CodexDecisionSession {
             id: 3,
             method: 'thread/start',
             params: {
-              model,
+              ...(model ? {model} : {}),
               cwd,
               ephemeral: true,
               approvalPolicy: 'never',
@@ -372,7 +375,8 @@ export class CodexDecisionSession {
           });
         } else if (ev.id === 3) {
           conn.threadId = ev.result?.thread?.id ?? '';
-          if (!conn.threadId || ev.result?.model !== model)
+          conn.model = ev.result?.model ?? '';
+          if (!conn.threadId || !conn.model || (model && conn.model !== model))
             return finish('Codex 没有启动所选模型 ' + model + '。');
           startTurn();
         } else if (ev.id === turnRequest) {

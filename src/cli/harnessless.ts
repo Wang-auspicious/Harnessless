@@ -386,6 +386,7 @@ async function dispatchOverHttp(
         sessionId: strFlag(flags, 'session'),
         itemUid: strFlag(flags, 'item'),
         threadKind: strFlag(flags, 'kind') ?? 'bot_task',
+        start: true,
       },
     );
   }

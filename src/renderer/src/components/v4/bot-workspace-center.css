@@ -1792,6 +1792,25 @@
   min-width: 0;
 }
 
+.bset-crumb-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.bset-crumb-left > .bset-view-switch,
+.bset-crumb-left > .bset-icon-btn,
+.bset-crumb-actions {
+  flex: none;
+  white-space: nowrap;
+}
+
+.bset-crumb-btn,
+.bset-crumb-current {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .bset-crumb-btn {
   border: 0;
   background: transparent;

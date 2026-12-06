@@ -71,7 +71,8 @@ export interface GroupMemberInvokeResult {
 export interface BotGroupRuntimeOptions {
   readonly db: DatabaseSync;
   readonly botWorkspaces: BotWorkspaceStore;
-  readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'>;
+  readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'> &
+    Partial<Pick<ModelGatewayEngine, 'invokeBotProvider'>>;
   readonly publish?: (event: unknown) => void;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
@@ -81,7 +82,7 @@ export interface BotGroupRuntimeOptions {
 export class BotGroupRuntime {
   readonly store: BotGroupStore;
   private readonly botWorkspaces: BotWorkspaceStore;
-  private readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'>;
+  private readonly gateway: BotGroupRuntimeOptions['gateway'];
   private readonly publish?: (event: unknown) => void;
   private readonly customInvoke?: BotGroupRuntimeOptions['invokeMember'];
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -624,6 +625,7 @@ export class BotGroupRuntime {
           ...bot,
           primaryCli: cli,
           model: run?.model ?? (cli === bot.primaryCli ? bot.model : ''),
+          providerRoute: run?.cliId ? null : bot.providerRoute,
         },
         thinkingLevel: run?.thinkingLevel,
         sessionId: member.sessionId,
@@ -823,42 +825,56 @@ export class BotGroupRuntime {
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
     const allowTools = !offlineDeterministic;
     const startedMs = Date.now();
-    const res = await this.gateway.invokeAgentModel({
-      agentId: input.bot.id,
-      allowCli: !offlineDeterministic,
-      toolFree: !allowTools,
-      enableTools: allowTools,
-      toolsOverride: allowTools ? 'read,bash' : undefined,
-      cliOverride: input.bot.primaryCli,
-      modelOverride: input.bot.model || undefined,
-      thinkingLevel: input.thinkingLevel,
-      cwd:
-        input.group.projectPath ||
-        this.botWorkspaces.botDirectory(input.bot.id),
-      sessionFile: input.sessionFile,
-      persistSession: true,
-      resumeSessionId: input.member.providerSessionId,
-      signal: input.signal,
-      cliTimeoutMs: 180_000,
-      systemPrompt: input.systemPrompt,
-      userPrompt: input.userPrompt,
-      onShellCalls: calls => {
-        const latest = calls.at(-1);
-        if (!latest) return;
-        const cmd =
-          latest.shell.command?.trim() ||
-          latest.shell.description?.trim() ||
-          latest.toolName;
-        input.onActivity?.(`${latest.toolName}: ${cmd}`);
-        input.onStream?.({
-          liveCommand: cmd,
-          toolCount: calls.length,
+    const route = input.bot.providerRoute;
+    if (route && (offlineDeterministic || !this.gateway.invokeBotProvider))
+      throw new Error('Native API invocation is unavailable in this session.');
+    const res = route
+      ? await this.gateway.invokeBotProvider!({
+          route,
+          sessionId: input.sessionId,
+          cwd: input.group.projectPath || undefined,
+          systemPrompt: input.systemPrompt,
+          userPrompt: input.userPrompt,
+          signal: input.signal,
+          textOnly: !input.group.projectPath,
+          onResponseText: text => input.onStream?.({liveText: text}),
+        })
+      : await this.gateway.invokeAgentModel({
+          agentId: input.bot.id,
+          allowCli: !offlineDeterministic,
+          toolFree: !allowTools,
+          enableTools: allowTools,
+          toolsOverride: allowTools ? 'read,bash' : undefined,
+          cliOverride: input.bot.primaryCli,
+          modelOverride: input.bot.model || undefined,
+          thinkingLevel: input.thinkingLevel,
+          cwd:
+            input.group.projectPath ||
+            this.botWorkspaces.botDirectory(input.bot.id),
+          sessionFile: input.sessionFile,
+          persistSession: true,
+          resumeSessionId: input.member.providerSessionId,
+          signal: input.signal,
+          cliTimeoutMs: 180_000,
+          systemPrompt: input.systemPrompt,
+          userPrompt: input.userPrompt,
+          onShellCalls: calls => {
+            const latest = calls.at(-1);
+            if (!latest) return;
+            const cmd =
+              latest.shell.command?.trim() ||
+              latest.shell.description?.trim() ||
+              latest.toolName;
+            input.onActivity?.(`${latest.toolName}: ${cmd}`);
+            input.onStream?.({
+              liveCommand: cmd,
+              toolCount: calls.length,
+            });
+          },
+          onResponseText: text => {
+            input.onStream?.({liveText: text});
+          },
         });
-      },
-      onResponseText: text => {
-        input.onStream?.({liveText: text});
-      },
-    });
     const toolTraces: BotGroupToolTrace[] | undefined = res.toolTraces?.length
       ? res.toolTraces.map(trace => ({
           toolName: trace.toolName,
@@ -880,7 +896,9 @@ export class BotGroupRuntime {
       thinking: res.thinking?.trim() || undefined,
       toolTraces,
       durationMs: Math.max(0, Date.now() - startedMs),
-      transcriptPath: res.transcriptPath || input.sessionFile,
+      transcriptPath: route
+        ? undefined
+        : res.transcriptPath || input.sessionFile,
       providerSessionId: res.providerSessionId,
     };
   }

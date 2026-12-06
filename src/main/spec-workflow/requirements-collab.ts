@@ -3887,6 +3887,10 @@ export class RequirementsCollabEngine {
       if (allowCli === false)
         throw new ChiefTransportUnavailable('当前请求已关闭本地模型调用。');
       const defaultAgent = this.resolveAgent('coordinator');
+      const botProvider =
+        !benchmarkModelLocked() && !run?.cliId && !run?.providerId
+          ? this.chief.providerRoute
+          : null;
       const agent =
         run?.providerId && defaultAgent
           ? {
@@ -3926,8 +3930,25 @@ export class RequirementsCollabEngine {
         inputImages: chiefInputImages,
         signal: turnController.signal,
         thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
-        binding:
-          !run?.cliId && agent && agent.bindingKind !== 'cli_harness'
+        binding: botProvider
+          ? {
+              kind: 'provider',
+              invoke: async (systemPrompt, userPrompt) => {
+                const result = await this.gateway.invokeBotProvider({
+                  route: botProvider,
+                  sessionId: session.id,
+                  decision: true,
+                  systemPrompt,
+                  userPrompt,
+                });
+                if (!result.text)
+                  throw new ChiefTransportUnavailable(
+                    result.error || 'DeepSeek returned no decision.',
+                  );
+                return {text: result.text, modelLabel: result.modelLabel};
+              },
+            }
+          : !run?.cliId && agent && agent.bindingKind !== 'cli_harness'
             ? {
                 kind: 'provider',
                 invoke: async (systemPrompt, userPrompt, hooks) => {

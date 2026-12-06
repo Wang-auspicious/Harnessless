@@ -1041,6 +1041,9 @@ export function SettingsModal({
                                           ', ',
                                         )}${p.models.length > 3 ? '…' : ''}`
                                     : ''}
+                                  {p.healthStatus === 'ok'
+                                    ? t(language, ' · 连接成功', ' · Connected')
+                                    : ''}
                                   {p.lastError ? ` · ${p.lastError}` : ''}
                                 </small>
                               </div>

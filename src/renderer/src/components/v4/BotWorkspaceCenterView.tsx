@@ -1,6 +1,10 @@
 import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
 import {BotConversationList} from './bots/BotConversationList.tsx';
-import type {UnifiedThreadProjection} from '../../../../shared/v4-types.ts';
+import type {
+  ModelProviderRecord,
+  UnifiedThreadProjection,
+} from '../../../../shared/v4-types.ts';
+import {v4Api} from '../../api/v4-client.ts';
 import {
   useCallback,
   useEffect,
@@ -24,9 +28,11 @@ import {
   BOT_TEMPLATE_SKILLS,
   type BotTemplateCatalogEntry,
 } from '../../../../shared/bot-templates.ts';
-import type {
-  BotDocument,
-  BotManifest,
+import {
+  botModelLabel,
+  type BotDocument,
+  type BotManifest,
+  type BotProviderRoute,
 } from '../../../../shared/bot-workspace.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
@@ -61,6 +67,187 @@ type SettingsSubPage =
   | 'who-can-ask';
 
 type RightPanelTab = 'home' | 'chats';
+
+function BotProviderSettings({
+  bot,
+  busy,
+  language,
+  save,
+}: {
+  readonly bot: BotManifest;
+  readonly busy: boolean;
+  readonly language: StudioLang;
+  readonly save: (route: BotProviderRoute) => void;
+}) {
+  const [providers, setProviders] = useState<readonly ModelProviderRecord[]>();
+  const [error, setError] = useState('');
+  const [route, setRoute] = useState<BotProviderRoute>(
+    bot.providerRoute ?? {
+      providerId: '',
+      keyId: '',
+      model: '',
+      thinking: 'low',
+    },
+  );
+  useEffect(() => {
+    let active = true;
+    void v4Api
+      .getGateway()
+      .then(gateway => {
+        if (active)
+          setProviders(
+            gateway.providers.filter(
+              p =>
+                p.enabled &&
+                URL.parse(p.baseUrl)?.origin === 'https://api.deepseek.com',
+            ),
+          );
+      })
+      .catch((err: unknown) => {
+        if (active) setError(err instanceof Error ? err.message : String(err));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const provider = providers?.find(p => p.id === route.providerId);
+  const keys =
+    provider?.apiKeys.filter(key => key.enabled && !key.quotaExhausted) ?? [];
+  const modelListId = 'bot-api-models-' + bot.id;
+  return (
+    <div className="bset-card">
+      <div className="bset-field-row">
+        <label htmlFor="bot-api-provider">
+          {t(language, 'API 供应商', 'API provider')}
+        </label>
+        <select
+          id="bot-api-provider"
+          className="bset-select"
+          value={route.providerId}
+          disabled={busy}
+          onChange={event => {
+            const selected = providers?.find(p => p.id === event.target.value);
+            setRoute({
+              ...route,
+              providerId: selected?.id ?? '',
+              keyId: '',
+              model: selected?.models[0]?.id ?? '',
+            });
+          }}
+        >
+          <option value="">
+            {t(language, '选择供应商', 'Choose provider')}
+          </option>
+          {route.providerId && !provider && (
+            <option value={route.providerId} disabled>
+              {route.providerId}
+            </option>
+          )}
+          {providers?.map(p => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="bset-field-row">
+        <label htmlFor="bot-api-key">
+          {t(language, '已保存的密钥', 'Saved key')}
+        </label>
+        <select
+          id="bot-api-key"
+          className="bset-select"
+          value={route.keyId}
+          disabled={busy || !provider}
+          onChange={event => setRoute({...route, keyId: event.target.value})}
+        >
+          <option value="">{t(language, '选择密钥', 'Choose key')}</option>
+          {route.keyId && !keys.some(k => k.id === route.keyId) && (
+            <option value={route.keyId} disabled>
+              {t(language, '已保存的密钥不可用', 'Saved key unavailable')}
+            </option>
+          )}
+          {keys.map(key => (
+            <option key={key.id} value={key.id}>
+              {key.label} · {key.keyPreview}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="bset-field-row">
+        <label htmlFor="bot-api-model">
+          {t(language, '模型 ID', 'Model ID')}
+        </label>
+        <input
+          id="bot-api-model"
+          className="bset-select"
+          list={modelListId}
+          value={route.model}
+          disabled={busy || !provider}
+          onChange={event => setRoute({...route, model: event.target.value})}
+        />
+        <datalist id={modelListId}>
+          {provider?.models.map(model => (
+            <option key={model.id} value={model.id}>
+              {model.label}
+            </option>
+          ))}
+        </datalist>
+      </div>
+      <div className="bset-field-row">
+        <label htmlFor="bot-api-thinking">
+          {t(language, '思考模式', 'Thinking')}
+        </label>
+        <select
+          id="bot-api-thinking"
+          className="bset-select"
+          value={route.thinking}
+          disabled={busy}
+          onChange={event =>
+            setRoute({
+              ...route,
+              thinking: event.target.value as BotProviderRoute['thinking'],
+            })
+          }
+        >
+          <option value="off">{t(language, '关闭', 'Off')}</option>
+          <option value="low">{t(language, '低', 'Low')}</option>
+          <option value="high">{t(language, '高', 'High')}</option>
+          <option value="max">{t(language, '最大', 'Max')}</option>
+        </select>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {providers?.length === 0 && (
+        <p>
+          {t(
+            language,
+            '先在全局供应商设置中配置 DeepSeek。',
+            'Configure DeepSeek in global provider settings first.',
+          )}
+        </p>
+      )}
+      <div className="bset-field-row">
+        <p>
+          {t(
+            language,
+            'API 支持主管编排和只读任务。工程修改和命令执行使用本机 CLI。',
+            'API supports coordination and read-only tasks. Use the native CLI for edits and commands.',
+          )}
+        </p>
+        <button
+          type="button"
+          className="bset-select"
+          disabled={
+            busy || !keys.some(k => k.id === route.keyId) || !route.model.trim()
+          }
+          onClick={() => save({...route, model: route.model.trim()})}
+        >
+          {t(language, '应用 API 配置', 'Apply API configuration')}
+        </button>
+      </div>
+    </div>
+  );
+}
 
 const PERMISSION_LABELS: Record<
   BotPermissionMode,
@@ -194,6 +381,10 @@ export function BotWorkspaceCenterView({
   const [templatesResp, setTemplatesResp] =
     useState<BotTemplatesResponse | null>(null);
   const [clis, setClis] = useState<readonly DiscoveredLocalCli[]>([]);
+  const [backendDraft, setBackendDraft] = useState<{
+    botId: string;
+    api: boolean;
+  }>();
   const [selectedBotId, setSelectedBotId] = useState<string>(
     initialBotId || 'chief-supervisor',
   );
@@ -306,6 +497,7 @@ export function BotWorkspaceCenterView({
     if (!selectedBot) return;
     setBusyAction(true);
     setError('');
+    setStatusNotice(null);
     try {
       await botApi.updateBot(selectedBot.id, patch);
       await refreshState(selectedBot.id);
@@ -363,6 +555,10 @@ export function BotWorkspaceCenterView({
   const renderSettingsSubPage = (bot: BotManifest): ReactElement => {
     const activeCli = clis.find(c => c.id === bot.primaryCli);
     const readyClis = clis.filter(c => c.available && c.authReady);
+    const showApi =
+      backendDraft?.botId === bot.id
+        ? backendDraft.api
+        : Boolean(bot.providerRoute);
 
     switch (subPage) {
       case 'agent':
@@ -373,80 +569,171 @@ export function BotWorkspaceCenterView({
               <p>
                 {t(
                   language,
-                  '用于该 Bot 的新对话与自动化任务。切换后立即同步写入 bot.json 与工作目录。',
-                  'Used for bot conversations and automations. Saved directly to bot.json and workspace.',
+                  '用于新对话和任务派发。保存后写入 Bot 配置。',
+                  'Used for new conversations and tasks. Changes are saved to the Bot configuration.',
                 )}
               </p>
             </div>
+            <div className="bset-field-row">
+              <label htmlFor="bot-backend">
+                {t(language, '执行方式', 'Execution backend')}
+              </label>
+              <select
+                id="bot-backend"
+                className="bset-select"
+                value={showApi ? 'api' : 'cli'}
+                disabled={busyAction}
+                onChange={event =>
+                  setBackendDraft({
+                    botId: bot.id,
+                    api: event.target.value === 'api',
+                  })
+                }
+              >
+                <option value="cli">
+                  {t(language, '本机 CLI', 'Native CLI')}
+                </option>
+                <option value="api">
+                  {t(language, 'DeepSeek 官方 API', 'DeepSeek official API')}
+                </option>
+              </select>
+            </div>
+            {showApi ? (
+              <BotProviderSettings
+                key={bot.id}
+                bot={bot}
+                busy={busyAction}
+                language={language}
+                save={providerRoute =>
+                  void patchBot(
+                    {providerRoute},
+                    t(language, '已应用 API 配置', 'API configuration saved'),
+                  )
+                }
+              />
+            ) : null}
             <div className="bset-card">
-              <div className="bset-field-row">
-                <div>
-                  <strong>{t(language, '首选 CLI 引擎', 'Primary CLI')}</strong>
-                  <span>
-                    {t(
-                      language,
-                      '仅展示本机已探测并就绪的 CLI 运行时',
-                      'Locally detected and authenticated CLI runtimes',
-                    )}
-                  </span>
-                </div>
-                <select
-                  className="bset-select"
-                  value={bot.primaryCli}
-                  disabled={busyAction}
-                  onChange={e => {
-                    const nextCli = e.target.value as LocalCliId;
-                    const found = clis.find(c => c.id === nextCli);
-                    void patchBot(
-                      {
-                        primaryCli: nextCli,
-                        model: found?.defaultModel ?? '',
-                      },
-                      t(language, '已更新 CLI 路由', 'CLI updated'),
-                    );
-                  }}
-                >
-                  {(readyClis.length > 0 ? readyClis : clis).map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.id} {c.authReady ? '' : '(auth needed)'}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="bset-field-row">
-                <div>
-                  <strong>{t(language, '默认模型', 'Model')}</strong>
-                  <span>
-                    {t(
-                      language,
-                      '留空则跟随当前 CLI 的默认模型',
-                      'Leave blank to use CLI default model',
-                    )}
-                  </span>
-                </div>
-                <select
-                  className="bset-select"
-                  value={bot.model}
-                  disabled={busyAction}
-                  onChange={e =>
-                    void patchBot(
-                      {primaryCli: bot.primaryCli, model: e.target.value},
-                      t(language, '已更新模型配置', 'Model updated'),
-                    )
-                  }
-                >
-                  <option value="">
-                    {activeCli?.defaultModel
-                      ? `Default (${activeCli.defaultModel})`
-                      : 'Default'}
-                  </option>
-                  {(activeCli?.models ?? []).map(m => (
-                    <option key={m.id} value={m.id}>
-                      {m.id}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!showApi && (
+                <>
+                  <div className="bset-field-row">
+                    <div>
+                      <strong>
+                        {t(language, '首选 CLI 引擎', 'Primary CLI')}
+                      </strong>
+                      <span>
+                        {t(
+                          language,
+                          '仅展示本机已探测并就绪的 CLI 运行时',
+                          'Locally detected and authenticated CLI runtimes',
+                        )}
+                      </span>
+                    </div>
+                    <select
+                      className="bset-select"
+                      value={bot.primaryCli}
+                      disabled={busyAction}
+                      onChange={e => {
+                        const nextCli = e.target.value as LocalCliId;
+                        void patchBot(
+                          {
+                            primaryCli: nextCli,
+                            model: '',
+                            providerRoute: null,
+                          },
+                          t(language, '已更新 CLI 路由', 'CLI updated'),
+                        );
+                      }}
+                    >
+                      {!readyClis.some(c => c.id === bot.primaryCli) && (
+                        <option value={bot.primaryCli} disabled>
+                          {bot.primaryCli} (
+                          {t(language, '不可用', 'unavailable')})
+                        </option>
+                      )}
+                      {readyClis.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.id} {c.authReady ? '' : '(auth needed)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="bset-field-row">
+                    <div>
+                      <strong>{t(language, '默认模型', 'Model')}</strong>
+                      <span>
+                        {t(
+                          language,
+                          '留空则跟随当前 CLI 的默认模型',
+                          'Leave blank to use CLI default model',
+                        )}
+                      </span>
+                    </div>
+                    <select
+                      className="bset-select"
+                      value={bot.model}
+                      disabled={
+                        busyAction ||
+                        !readyClis.some(c => c.id === bot.primaryCli)
+                      }
+                      onChange={e =>
+                        void patchBot(
+                          {
+                            primaryCli: bot.primaryCli,
+                            model: e.target.value,
+                            providerRoute: null,
+                          },
+                          t(language, '已更新模型配置', 'Model updated'),
+                        )
+                      }
+                    >
+                      <option value="">
+                        {activeCli?.defaultModel
+                          ? `Default (${activeCli.defaultModel})`
+                          : 'Default'}
+                      </option>
+                      {bot.model &&
+                        !activeCli?.models.some(m => m.id === bot.model) && (
+                          <option value={bot.model} disabled>
+                            {bot.model}
+                          </option>
+                        )}
+                      {(activeCli?.models ?? []).map(m => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {bot.providerRoute && (
+                    <div className="bset-field-row">
+                      <button
+                        type="button"
+                        className="bset-select"
+                        disabled={
+                          busyAction ||
+                          !readyClis.some(c => c.id === bot.primaryCli)
+                        }
+                        onClick={() =>
+                          void patchBot(
+                            {
+                              primaryCli: bot.primaryCli,
+                              model: bot.model,
+                              providerRoute: null,
+                            },
+                            t(
+                              language,
+                              '已应用本机 CLI',
+                              'Native CLI configuration saved',
+                            ),
+                          )
+                        }
+                      >
+                        {t(language, '应用本机 CLI', 'Apply native CLI')}
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
               <div className="bset-field-row">
                 <div>
                   <strong>
@@ -1133,10 +1420,7 @@ export function BotWorkspaceCenterView({
             >
               <CdsIcon name="Sparkle" size="xs" />
               <span className="bset-row-title">Agent</span>
-              <span className="bset-row-val">
-                {bot.primaryCli}
-                {bot.model ? ` · ${bot.model}` : ''}
-              </span>
+              <span className="bset-row-val">{botModelLabel(bot)}</span>
               <CdsIcon name="CaretRight" size="xs" />
             </button>
             <button
@@ -1562,8 +1846,7 @@ export function BotWorkspaceCenterView({
                       ) : null}
                     </div>
                     <div className="bset-bot-row-line2">
-                      {bot.primaryCli}
-                      {bot.model ? ` · ${bot.model}` : ''} ·{' '}
+                      {botModelLabel(bot)} ·{' '}
                       {isPaused ? 'paused' : `${bot.activeThreads ?? 0} active`}
                     </div>
                   </div>

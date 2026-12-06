@@ -112,9 +112,11 @@ export function BotSettingsModal({
       let updated = (
         await botApi.updateBot(bot.id, {
           name: name.trim() || bot.name,
-          primaryCli,
-          fallbackCli,
-          model,
+          ...(primaryCli !== bot.primaryCli ||
+          model !== bot.model ||
+          fallbackCli !== bot.fallbackCli
+            ? {primaryCli, fallbackCli, model}
+            : {}),
           vendorBrand:
             cliEntry?.models[0]?.provider ?? cliEntry?.id ?? bot.vendorBrand,
           maxConcurrency,
@@ -278,10 +280,15 @@ export function BotSettingsModal({
                   onChange={e => {
                     const next = e.target.value as LocalCliId;
                     setPrimaryCli(next);
-                    const found = clis.find(c => c.id === next);
-                    setModel(found?.defaultModel ?? found?.models[0]?.id ?? '');
+                    setModel('');
+                    if (fallbackCli === next) setFallbackCli(null);
                   }}
                 >
+                  {!currentCliInfo && (
+                    <option value={primaryCli} disabled>
+                      {primaryCli} ({t(language, '不可用', 'unavailable')})
+                    </option>
+                  )}
                   {clis.map(c => (
                     <option key={c.id} value={c.id}>
                       {c.label} ({c.id})
@@ -292,24 +299,25 @@ export function BotSettingsModal({
 
               <label className="bot-field-label">
                 <span>{t(language, '模型 Model', 'Model')}</span>
-                {availableModels.length > 0 ? (
-                  <select
-                    value={model}
-                    onChange={e => setModel(e.target.value)}
-                  >
-                    {availableModels.map(m => (
-                      <option key={m.id} value={m.id}>
-                        {m.label || m.id}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    value={model}
-                    onChange={e => setModel(e.target.value)}
-                  />
-                )}
+                <select
+                  value={model}
+                  onChange={e => setModel(e.target.value)}
+                  disabled={!currentCliInfo}
+                >
+                  <option value="">
+                    {t(language, 'CLI 默认', 'CLI default')}
+                  </option>
+                  {model && !availableModels.some(m => m.id === model) && (
+                    <option value={model} disabled>
+                      {model}
+                    </option>
+                  )}
+                  {availableModels.map(m => (
+                    <option key={m.id} value={m.id}>
+                      {m.label || m.id}
+                    </option>
+                  ))}
+                </select>
               </label>
             </div>
 

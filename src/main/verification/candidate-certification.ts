@@ -404,6 +404,7 @@ export async function certifyScopedCandidate(input: {
     )) {
       const cli = bot.primaryCli;
       const locked = benchmarkModelLocked();
+      if (bot.providerRoute && !locked) continue;
       const model = locked ? BENCHMARK_PI_MODEL : bot.model;
       if (locked && cli !== 'pi') continue;
       if (

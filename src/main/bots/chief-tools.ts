@@ -450,6 +450,10 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
         const t = thread(a.threadId);
         const members = [...new Set(a.participantBotIds)].map(bot);
         check(members.length >= 2, '会诊需要至少两位不同成员');
+        check(
+          !members.some(member => member.providerRoute),
+          '此类会诊需要本机 CLI；API Bot 可通过只读 Bot 任务参与。',
+        );
         const meeting = store.suite.createMeeting({
           sessionId: t.sessionId,
           title: a.title,
