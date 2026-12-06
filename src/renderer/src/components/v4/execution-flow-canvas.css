@@ -128,10 +128,15 @@
 /* Clean flat canvas (no distracting dot-grid) */
 .eflow-viewport {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 220px;
+  flex: 0 0 36%;
+  min-height: 168px;
   overflow: auto;
   background-color: var(--ws-canvas-bg, #f9fafb);
+}
+
+.eflow-viewport.is-minimized {
+  min-height: 0;
+  flex: 0 0 0px;
 }
 
 :root[data-theme='dark'] body.studio .eflow-viewport {
@@ -519,19 +524,145 @@
   color: var(--ws-ink-muted);
 }
 
-/* Sticky Bottom Dual-Pane Master-Detail Inspector */
+/* Resizable Splitter between Horizontal DAG & Spacious Task Document Inspector */
+.eflow-splitter {
+  flex: none;
+  height: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: row-resize;
+  background: var(--ws-surface, #ffffff);
+  border-top: 1px solid var(--ws-border-strong);
+  transition: background 120ms ease;
+}
+
+.eflow-splitter:hover {
+  background: color-mix(in srgb, var(--ws-surface-hover) 90%, transparent);
+}
+
+.eflow-splitter-grip {
+  width: 34px;
+  height: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ws-ink-muted) 40%, transparent);
+}
+
+/* Spacious Bottom Task Markdown & I/O Inspector */
 .eflow-inspector {
   display: grid;
   grid-template-columns: minmax(170px, 215px) minmax(0, 1fr);
-  height: 220px;
-  border-top: 1px solid var(--ws-border-strong);
+  flex: 1 1 64%;
+  min-height: 280px;
   background: var(--ws-surface, #ffffff);
-  flex: none;
+  overflow: hidden;
+}
+
+.eflow-inspector.is-maximized {
+  flex: 1 1 100%;
+  min-height: 0;
 }
 
 .eflow-inspector.is-collapsed {
   grid-template-columns: 1fr;
+  flex: none;
   height: 36px;
+  min-height: 36px;
+  border-top: 1px solid var(--ws-border-strong);
+}
+
+.eflow-inspector-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.eflow-md-mode-group {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--ws-surface-hover) 72%, transparent);
+}
+
+.eflow-icon-btn {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--ws-border-strong) 75%, transparent);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ws-ink-secondary);
+  font-size: 11px;
+  font-weight: 520;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.eflow-icon-btn:hover {
+  background: var(--ws-surface-hover);
+  color: var(--ws-ink);
+}
+
+.eflow-io-body.is-doc-mode {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.eflow-wf-markdown {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 22px 24px;
+  overflow: auto;
+}
+
+.eflow-md-raw-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+
+.eflow-frontmatter-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid
+    color-mix(in srgb, var(--ws-border-strong) 65%, transparent);
+}
+
+.eflow-fm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--ws-surface-hover) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ws-border-strong) 55%, transparent);
+}
+
+.eflow-fm-key {
+  color: var(--ws-ink-muted);
+  font-weight: 550;
+  text-transform: uppercase;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+}
+
+.eflow-fm-val {
+  color: var(--ws-ink);
+  font-family: var(--mp-mono, ui-monospace, monospace);
+  font-size: 11px;
 }
 
 .eflow-inspector-left {

@@ -47,38 +47,81 @@ function cleanPhaseLabel(code: string, title: string): string {
 
 function buildTaskMarkdown(
   node: TwinCheckpointNode,
+  phaseCode: string,
   phaseTitle: string,
   language: StudioLang,
 ): string {
-  const sha = node.checkpointHash
-    ? `\`${node.checkpointHash.slice(0, 10)}\``
-    : '—';
-  const lines = [
-    `### ${node.code.replace(/^T/i, '')} · ${node.title}`,
-    '',
-    `- **${t(language, '阶段', 'Phase')}**: ${phaseTitle}`,
-    `- **${t(language, '状态', 'Status')}**: \`${node.status}\` · **Commit**: ${sha}`,
+  const code = node.code.replace(/^T/i, '');
+  const cleanPhase = cleanPhaseLabel(phaseCode, phaseTitle);
+  const sha = node.checkpointHash ? node.checkpointHash.slice(0, 10) : 'none';
+  const scopeList = node.fileScope?.length ? node.fileScope : [];
+  const frontmatter = [
+    '---',
+    `task: "${code}"`,
+    `title: "${node.title.replace(/"/g, '\\"')}"`,
+    `phase: "${phaseCode} · ${cleanPhase.replace(/"/g, '\\"')}"`,
+    `status: "${node.status}"`,
+    `commit: "${sha}"`,
+    ...(scopeList.length
+      ? [`file_scope: [${scopeList.map(f => `"${f}"`).join(', ')}]`]
+      : []),
+    ...(node.updatedAt ? [`updated_at: "${node.updatedAt}"`] : []),
+    '---',
   ];
-  if (node.fileScope?.length) {
+
+  const lines = [
+    ...frontmatter,
+    '',
+    `# ${code} · ${node.title}`,
+    '',
+    `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
+    '| --- | --- |',
+    `| **${t(language, '阶段', 'Phase')}** | \`${phaseCode}\` ${cleanPhase} |`,
+    `| **${t(language, '状态', 'Status')}** | \`${node.status}\` |`,
+    `| **Commit** | ${node.checkpointHash ? `\`${sha}\`` : '—'} |`,
+  ];
+
+  if (scopeList.length) {
     lines.push(
-      `- **${t(language, '文件域', 'File Scope')}**: ${node.fileScope.map(f => `\`${f}\``).join(', ')}`,
+      `| **${t(language, '文件域', 'File Scope')}** | ${scopeList.map(f => `\`${f}\``).join(', ')} |`,
     );
   }
-  const summaryBody = (node.description || node.outputContract || '').trim();
-  if (summaryBody) {
+  if (typeof node.attempt === 'number' && node.attempt > 1) {
     lines.push(
-      '',
-      `#### ${t(language, '规格摘要', 'Spec Summary')}`,
-      summaryBody,
+      `| **${t(language, '尝试轮次', 'Attempt')}** | #${node.attempt} |`,
     );
   }
+
+  const desc = (node.description || '').trim();
+  const inputC = (node.inputContract || '').trim();
+  const outputC = (node.outputContract || '').trim();
+  if (desc || inputC || outputC) {
+    lines.push('', `## ${t(language, '规格与交付契约', 'Spec & Contract')}`);
+    if (desc) lines.push('', desc);
+    if (inputC) {
+      lines.push(
+        '',
+        `**${t(language, '输入前置', 'Input Contract')}**: ${inputC}`,
+      );
+    }
+    if (outputC && outputC !== desc) {
+      lines.push(
+        '',
+        `**${t(language, '交付输出', 'Output Contract')}**: ${outputC}`,
+      );
+    }
+  }
+
   if (node.acceptanceChecks?.length) {
+    const checked = node.status === 'passed' ? 'x' : ' ';
     lines.push(
       '',
-      `#### ${t(language, '验收断言', 'Verification')}`,
-      ...node.acceptanceChecks.map(c => `- [ ] ${c}`),
+      `## ${t(language, '验收检查项', 'Verification Checklist')}`,
+      '',
+      ...node.acceptanceChecks.map(c => `- [${checked}] ${c}`),
     );
   }
+
   return lines.join('\n');
 }
 
@@ -126,7 +169,7 @@ export function CenterEdgeTaskDrawer({
                     : tk.status === 'failed'
                       ? ('failed' as const)
                       : ('pending' as const),
-              markdown: buildTaskMarkdown(tk, p.title, language),
+              markdown: buildTaskMarkdown(tk, p.code, p.title, language),
               linkedTaskId: tk.id,
             }));
           if (pTasks.length > 0) {
@@ -171,12 +214,33 @@ export function CenterEdgeTaskDrawer({
           title: tk.title,
           status: st,
           markdown: [
-            `### ${code} · ${tk.title}`,
+            '---',
+            `task: "${code}"`,
+            `title: "${tk.title.replace(/"/g, '\\"')}"`,
+            `phase: "${phaseCode}"`,
+            `status: "${st}"`,
+            ...(Array.isArray(tk.fileScope) && tk.fileScope.length
+              ? [`file_scope: [${tk.fileScope.map(f => `"${f}"`).join(', ')}]`]
+              : []),
+            '---',
             '',
-            `- **${t(language, '状态', 'Status')}**: \`${st}\``,
-            `- **${t(language, '文件域', 'File Scope')}**: ${scope}`,
+            `# ${code} · ${tk.title}`,
             '',
-            tk.description || '',
+            `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
+            '| --- | --- |',
+            `| **${t(language, '阶段', 'Phase')}** | \`${phaseCode}\` |`,
+            `| **${t(language, '状态', 'Status')}** | \`${st}\` |`,
+            ...(Array.isArray(tk.fileScope) && tk.fileScope.length
+              ? [`| **${t(language, '文件域', 'File Scope')}** | ${scope} |`]
+              : []),
+            ...(tk.description?.trim()
+              ? [
+                  '',
+                  `## ${t(language, '规格摘要', 'Spec Summary')}`,
+                  '',
+                  tk.description.trim(),
+                ]
+              : []),
           ].join('\n'),
           linkedTaskId: tk.id,
         });
