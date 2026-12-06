@@ -16,6 +16,7 @@ import {readTracePlan} from '../orchestration/conversation-plan.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {MasterAgentEngine} from './master-agent.ts';
 import {BOT_INBOX_SESSION_ID} from '../../shared/bot-chat.ts';
+import {botModelLabel} from '../../shared/bot-workspace.ts';
 import type {
   UnifiedThreadEventItem,
   UnifiedThreadKind,
@@ -60,9 +61,7 @@ function resolveBotIdentity(
 ): {botName: string; vendorBrand: string; modelLabel: string} {
   try {
     const bot = master.botWorkspaces.get(botId);
-    const model = bot.model.trim()
-      ? `${bot.primaryCli} · ${bot.model}`
-      : bot.primaryCli;
+    const model = botModelLabel(bot);
     return {
       botName: bot.name,
       vendorBrand: bot.vendorBrand || 'master',

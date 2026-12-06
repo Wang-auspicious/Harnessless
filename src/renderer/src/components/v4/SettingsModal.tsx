@@ -769,9 +769,11 @@ export function SettingsModal({
                                       providerId:
                                         ag.providerId ?? firstProv?.id ?? null,
                                       modelId:
-                                        ag.modelId ??
-                                        firstProv?.models[0]?.id ??
-                                        null,
+                                        providers.find(
+                                          p =>
+                                            p.id ===
+                                            (ag.providerId ?? firstProv?.id),
+                                        )?.models[0]?.id ?? null,
                                     });
                                   }
                                 }}
@@ -1055,6 +1057,9 @@ export function SettingsModal({
                               <small>
                                 {p.baseUrl} · {p.models.length}{' '}
                                 {t(language, '个模型', 'models')}
+                                {p.healthStatus === 'ok'
+                                  ? t(language, ' · 连接成功', ' · Connected')
+                                  : ''}
                                 {p.lastError ? ` · ${p.lastError}` : ''}
                               </small>
                             </div>

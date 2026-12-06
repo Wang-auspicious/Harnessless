@@ -47,7 +47,6 @@ import {
 } from './chief-stage-routing.ts';
 import {
   invokeLocalCli,
-  getDiscoveredCli,
   type LocalCliInvokeRequest,
 } from '../providers/local-cli-discovery.ts';
 
@@ -302,7 +301,14 @@ export class ChiefSupervisor {
     this.publish = options.publish;
   }
 
-  async askModel(input: LocalCliInvokeRequest) {
+  get providerRoute() {
+    return this.bots.get(chiefId).providerRoute;
+  }
+
+  async askModel(
+    input: LocalCliInvokeRequest,
+    onModel?: (model: string) => void,
+  ) {
     if (
       this.invoke === invokeLocalCli &&
       (process.env.HARNESSLESS_OFFLINE_DETERMINISTIC === '1' ||
@@ -313,7 +319,7 @@ export class ChiefSupervisor {
     if (
       !reply.ok ||
       reply.cliId !== input.cliId ||
-      reply.model !== input.model ||
+      (input.model && reply.model !== input.model) ||
       !reply.text.trim()
     ) {
       const target = [input.cliId, input.model].filter(Boolean).join(' · ');
@@ -326,6 +332,7 @@ export class ChiefSupervisor {
         `${target} 未返回答复（${reason}）。`,
       );
     }
+    if (reply.attestedModel) onModel?.(reply.attestedModel);
     return reply.text;
   }
 
@@ -583,11 +590,7 @@ export class ChiefSupervisor {
     const cliId = locked ? 'pi' : (selectedCli?.cliId ?? manifest.primaryCli);
     const model = locked
       ? BENCHMARK_PI_MODEL
-      : (selectedCli ? selectedCli.model : manifest.model.trim()) ||
-        getDiscoveredCli(cliId)?.defaultModel ||
-        (cliId === 'pi' ? BENCHMARK_PI_MODEL : '');
-    if (!model && binding?.kind !== 'provider')
-      throw new ChiefTransportUnavailable(`请先配置 ${cliId} 的模型。`);
+      : (selectedCli ? selectedCli.model : manifest.model.trim()) || '';
     const state = this.journal.open(
       post.id,
       session.id,
@@ -1020,8 +1023,12 @@ export class ChiefSupervisor {
             id: b.id,
             name: b.name,
             kind: b.kind,
-            primaryCli: b.primaryCli,
-            model: b.model,
+            ...(b.providerRoute
+              ? {
+                  providerId: b.providerRoute.providerId,
+                  model: b.providerRoute.model,
+                }
+              : {primaryCli: b.primaryCli, model: b.model}),
           })),
           liveWorldSnapshot: this.snapshot(repoIds),
           history,
@@ -1036,7 +1043,7 @@ export class ChiefSupervisor {
           ...(turn.workerEscalations?.length
             ? {
                 nextAction:
-                  'Escalations with approvalId are permission requests, not worker failures. Read the actual recorded request with worker_approval_review. If the requested action is appropriate and the runtime says mayAllow, use worker_approval_answer with the current revision and a concrete reason. You can deny a scoped request with a reason or leave it waiting for the person. Never retry or replace a worker just because an approval is waiting. For failure escalations without approvalId, diagnose the concrete error from workerEscalations/workerReports: if recoverable (e.g., transient connection/gateway error, bad model route, or incomplete instruction), immediately retry or steer that worker (thread_steer with action="continue" or thread_spawn replacement, max 2 retries per task) so it self-heals while sibling workers continue; otherwise report the exact error honestly without faking success.',
+                  'Escalations with approvalId are permission requests. Inspect them with worker_approval_review and use worker_approval_answer with the current revision and a concrete reason when authorized. Leave a pending approval with its current worker. For a transient failure, retry the same thread with thread_steer and action="continue" at most twice. For missing installations, invalid model routes, authentication failures, and HTTP 400, report the recorded error and wait for a configuration correction.',
               }
             : turn.workerReports
               ? {
@@ -1066,7 +1073,7 @@ export class ChiefSupervisor {
           authorizationQuotes,
         };
         const prompt = JSON.stringify(current);
-        let modelLabel = cliId + ' · ' + model;
+        let modelLabel = [cliId, model || 'CLI default'].join(' · ');
         let output = '';
         let summary = '';
         let nextPublish = 0;
@@ -1111,47 +1118,52 @@ export class ChiefSupervisor {
                   modelLabel = reply.modelLabel;
                   return reply.text;
                 }
-                modelLabel = cliId + ' · ' + model;
-                return this.askModel({
-                  cliId,
-                  model,
-                  strictToolFree: true,
-                  decisionSession,
-                  decisionDelta: JSON.stringify({
-                    continuation: current.continuation,
-                    liveWorldSnapshot: current.liveWorldSnapshot,
-                    currentPlan: state.planItems,
-                    observations: current.observations.slice(sentObservations),
-                  }),
-                  ...(locked && cliId === 'pi' && model === BENCHMARK_PI_MODEL
-                    ? {requirePinnedPi: true}
-                    : {}),
-                  enableTools: false,
-                  thinkingLevel: turn.thinkingLevel ?? 'low',
-                  signal,
-                  onProgress: progress,
-                  onCommentary: (id, text) => {
-                    if (signal.aborted) return;
-                    recordActivity({
-                      kind: 'commentary',
-                      id: 'text-' + step + '-' + id,
-                      text: clip(text, 8000),
-                    });
-                    emitStatus();
+                return this.askModel(
+                  {
+                    cliId,
+                    model,
+                    strictToolFree: true,
+                    decisionSession,
+                    decisionDelta: JSON.stringify({
+                      continuation: current.continuation,
+                      liveWorldSnapshot: current.liveWorldSnapshot,
+                      currentPlan: state.planItems,
+                      observations:
+                        current.observations.slice(sentObservations),
+                    }),
+                    ...(locked && cliId === 'pi' && model === BENCHMARK_PI_MODEL
+                      ? {requirePinnedPi: true}
+                      : {}),
+                    enableTools: false,
+                    thinkingLevel: turn.thinkingLevel ?? 'low',
+                    signal,
+                    onProgress: progress,
+                    onCommentary: (id, text) => {
+                      if (signal.aborted) return;
+                      recordActivity({
+                        kind: 'commentary',
+                        id: 'text-' + step + '-' + id,
+                        text: clip(text, 8000),
+                      });
+                      emitStatus();
+                    },
+                    onPlan: planItems => {
+                      if (signal.aborted) return;
+                      state.planItems = planItems;
+                      save();
+                      emitStatus({planItems});
+                    },
+                    timeoutMs: Math.max(
+                      1,
+                      Math.min(this.timeoutMs, totalMs - state.elapsed),
+                    ),
+                    systemPrompt,
+                    userPrompt: prompt,
                   },
-                  onPlan: planItems => {
-                    if (signal.aborted) return;
-                    state.planItems = planItems;
-                    save();
-                    emitStatus({planItems});
+                  actualModel => {
+                    modelLabel = cliId + ' · ' + actualModel;
                   },
-                  timeoutMs: Math.max(
-                    1,
-                    Math.min(this.timeoutMs, totalMs - state.elapsed),
-                  ),
-                  systemPrompt,
-                  userPrompt: prompt,
-                });
+                );
               },
               receipt => this.journal.attest(receipt),
             ),

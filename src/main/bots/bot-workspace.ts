@@ -402,6 +402,7 @@ export type BotSettings = Partial<
     | 'name'
     | 'vendorBrand'
     | 'primaryCli'
+    | 'providerRoute'
     | 'fallbackCli'
     | 'model'
     | 'maxConcurrency'

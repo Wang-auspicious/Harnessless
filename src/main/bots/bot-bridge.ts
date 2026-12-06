@@ -29,7 +29,7 @@ import {
   type BotWorkBinding,
   type HandOverThreadResult,
 } from '../../shared/bot-system.ts';
-import type {BotManifest} from '../../shared/bot-workspace.ts';
+import {botModelLabel, type BotManifest} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
 
 export interface BotBridgeStoreHost {
@@ -987,9 +987,7 @@ export class BotBridgeStore {
     const soulDoc = input.bots.document(bot.id, 'SOUL.md');
     const threadId = `chief-${randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const ts = nowIso();
-    const modelLabel = bot.model
-      ? `${bot.primaryCli} · ${bot.model}`
-      : bot.primaryCli;
+    const modelLabel = botModelLabel(bot);
 
     let sessionId = input.sessionId ?? '';
     if (input.hostStore && tableExists(input.hostStore.db, 'chief_threads')) {

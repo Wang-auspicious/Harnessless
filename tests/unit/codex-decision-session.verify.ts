@@ -21,7 +21,10 @@ test('decision steps reuse one process and native thread; abort and model change
       const {id,method,params}=JSON.parse(line);
       if(method==='initialize') send({id,result:{}});
       if(method==='config/read') send({id,result:{config:{}}});
-      if(method==='thread/start') send({id,result:{model:params.model,thread:{id:'thread-'+process.pid}}});
+      if(method==='thread/start') {
+        if(params.model==='') send({id,error:{message:'Omit the native default model'}});
+        else send({id,result:{model:params.model ?? 'server-default',thread:{id:'thread-'+process.pid}}});
+      }
       if(method==='turn/start') {
         const threadId=params.threadId, turnId=String(++turns), prompt=params.input[0].text;
         send({id,result:{turn:{id:turnId}}});
@@ -76,6 +79,9 @@ test('decision steps reuse one process and native thread; abort and model change
     );
     assert.notEqual(changed.pid, fresh.pid);
     assert.equal(changed.turns, 1);
+    const nativeDefault = await ask('native default', '', '');
+    assert.equal(nativeDefault.ok, true);
+    assert.equal(nativeDefault.attestedModel, 'server-default');
   } finally {
     session.close();
     rmSync(root, {recursive: true, force: true});

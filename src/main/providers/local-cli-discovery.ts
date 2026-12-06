@@ -150,6 +150,7 @@ export interface LocalCliInvokeRequest {
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
   readonly requirePinnedPi?: true;
   readonly cliId: LocalCliId;
+  readonly readOnly?: boolean;
   readonly model?: string;
   readonly systemPrompt?: string;
   readonly userPrompt: string;
@@ -909,14 +910,15 @@ function discoverCodexModels(): {
   readonly defaultModel: string;
   readonly fastModel: string;
 } {
-  const home = homedir();
+  const codexHome =
+    process.env['CODEX_HOME']?.trim() || join(homedir(), '.codex');
   const out: DiscoveredCliModel[] = [];
   const seen = new Set<string>();
-  const authReady = existsSync(join(home, '.codex', 'auth.json'));
+  const authReady = existsSync(join(codexHome, 'auth.json'));
 
   let configuredModel = '';
   let reviewModel = '';
-  const configPath = join(home, '.codex', 'config.toml');
+  const configPath = join(codexHome, 'config.toml');
   if (existsSync(configPath)) {
     try {
       const toml = readFileSync(configPath, 'utf8');
@@ -929,7 +931,7 @@ function discoverCodexModels(): {
     }
   }
 
-  const cachePath = join(home, '.codex', 'models_cache.json');
+  const cachePath = join(codexHome, 'models_cache.json');
   const parsed = safeReadJsonFile<{
     models?: Array<{
       slug?: string;
@@ -991,7 +993,7 @@ function discoverCodexModels(): {
     return bDef - aDef;
   });
 
-  const defaultModel = configuredModel || out[0]?.id || '';
+  const defaultModel = configuredModel;
   const fastModel =
     reviewModel ||
     out.find(m => /mini|flash|luna|terra/i.test(m.id))?.id ||
@@ -2028,7 +2030,13 @@ async function invokeLocalCliUnchecked(
 ): Promise<LocalCliInvokeResult> {
   const t0 = Date.now();
   const cli = getDiscoveredCli(req.cliId);
-  const model = req.model?.trim() || cli?.defaultModel || cli?.fastModel || '';
+  const requestedModel = req.model?.trim();
+  const model =
+    !requestedModel || /^default$/i.test(requestedModel)
+      ? req.cliId === 'codex'
+        ? ''
+        : cli?.defaultModel || cli?.fastModel || ''
+      : requestedModel;
   if (!cli || !cli.available || !cli.resolvedPath) {
     return {
       ok: false,

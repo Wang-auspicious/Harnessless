@@ -5,7 +5,23 @@ import {isModelDeprecatedError} from '../../shared/retired-cli-models.ts';
  */
 
 import {randomUUID} from 'node:crypto';
-import type {ISandboxProcessRunner} from '../verification/sandbox/contracts.ts';
+import {
+  DEEPSEEK_MODELS,
+  deepSeekCatalog,
+  deepSeekModelId,
+  isDeepSeekOfficial,
+  openAiEndpoint,
+  providerHttpError,
+  redactProviderDiagnostic,
+} from './deepseek-api.ts';
+import type {
+  IGitWorktreeManager,
+  ISandboxProcessRunner,
+} from '../verification/sandbox/contracts.ts';
+import {statSync} from 'node:fs';
+import {runNativeApiSession} from '../daemon/adapters/native-api.ts';
+import {BUILTIN_ADAPTER_MANIFESTS} from '../persistence/schema.ts';
+import type {BotProviderRoute} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
   BENCHMARK_PI_MODEL,
@@ -76,27 +92,7 @@ const SEED_PROVIDERS: readonly {
     kind: 'deepseek',
     baseUrl: 'https://api.deepseek.com/v1',
     priority: 10,
-    models: [
-      {
-        id: 'deepseek-v4.1-flash',
-        label: 'DeepSeek V4.1 Flash',
-        contextK: 1000,
-        supportsTools: true,
-        supportsReasoning: true,
-      },
-      {
-        id: 'deepseek-reasoner',
-        label: 'DeepSeek Reasoner',
-        contextK: 128,
-        supportsReasoning: true,
-      },
-      {
-        id: 'deepseek-chat',
-        label: 'DeepSeek Chat',
-        contextK: 128,
-        supportsTools: true,
-      },
-    ],
+    models: DEEPSEEK_MODELS,
   },
   {
     id: 'prov-anthropic',
@@ -575,10 +571,12 @@ function cliFailure(result: LocalCliInvokeResult): string {
   }
   if (/connection error|ECONNRESET|ENOTFOUND|fetch failed/i.test(result.stderr))
     return `${target}: provider connection failed`;
-  if (result.exitCode === null) return `${target}: could not start CLI`;
+  const detail = redactProviderDiagnostic(result.stderr);
+  if (result.exitCode === null)
+    return `${target}: could not start CLI${detail ? ': ' + detail : ''}`;
   return result.exitCode === 0
     ? `${target}: empty response`
-    : `${target}: CLI exited with code ${result.exitCode}`;
+    : `${target}: CLI exited with code ${result.exitCode}${detail ? ': ' + detail : ''}`;
 }
 
 export interface ModelInvocationResult {
@@ -598,6 +596,7 @@ export interface ModelInvocationResult {
 }
 
 export class ModelGatewayEngine {
+  private readonly worktrees?: IGitWorktreeManager;
   private readonly store: ForgeStore;
   private readonly runner: ISandboxProcessRunner;
   private readonly publish: (event: V4SseEvent) => void;
@@ -606,16 +605,156 @@ export class ModelGatewayEngine {
   constructor(options: {
     readonly store: ForgeStore;
     readonly runner: ISandboxProcessRunner;
+    readonly worktrees?: IGitWorktreeManager;
     readonly publish: (event: V4SseEvent) => void;
   }) {
     this.store = options.store;
     this.runner = options.runner;
+    this.worktrees = options.worktrees;
     this.publish = options.publish;
     this.ensureDefaults();
   }
 
   private get db(): DatabaseSync {
     return this.store.db;
+  }
+
+  private botProvider(route: BotProviderRoute) {
+    const row = this.db
+      .prepare('SELECT * FROM v4_model_providers WHERE id=? AND enabled=1')
+      .get(route.providerId) as SqlRow | undefined;
+    const record = row && this.mapProvider(row);
+    const key = record?.internalKeys.find(
+      k => k.id === route.keyId && k.enabled && !k.quotaExhausted,
+    );
+    if (
+      !record ||
+      !isDeepSeekOfficial(record.publicRecord.baseUrl) ||
+      !key?.rawKey ||
+      !/^[\x21-\x7E]+$/.test(key.rawKey)
+    ) {
+      throw new ForgeError(
+        'SETUP_REQUIRED',
+        'Select an enabled DeepSeek official provider and an active API key in Bot settings.',
+        409,
+      );
+    }
+    if (
+      !/^[a-z\d][a-z\d._-]{0,199}$/i.test(route.model) ||
+      /^default$/i.test(route.model)
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Enter a DeepSeek API model ID.',
+      );
+    }
+    return {provider: record.publicRecord, key};
+  }
+
+  validateBotProvider(route: BotProviderRoute): void {
+    this.botProvider(route);
+  }
+
+  async invokeBotProvider(input: {
+    route: BotProviderRoute;
+    sessionId: string;
+    cwd?: string;
+    systemPrompt: string;
+    userPrompt: string;
+    decision?: boolean;
+    textOnly?: boolean;
+    signal?: AbortSignal;
+    onResponseText?: (text: string) => void;
+  }): Promise<ModelInvocationResult> {
+    if (!this.worktrees)
+      throw new ForgeError(
+        'SETUP_REQUIRED',
+        'Native API workspace tools are unavailable.',
+        409,
+      );
+    const {provider, key} = this.botProvider(input.route);
+    if (
+      !input.decision &&
+      !input.textOnly &&
+      (!input.cwd ||
+        !statSync(input.cwd, {throwIfNoEntry: false})?.isDirectory())
+    ) {
+      throw new ForgeError(
+        'SETUP_REQUIRED',
+        'Open a valid project folder before starting a DeepSeek read-only Worker.',
+        409,
+      );
+    }
+    const model = deepSeekModelId(input.route.model);
+    const modelLabel = `${provider.name} / ${model}`;
+    const {maskedText, tokenMap} = applyPrivacyMask(
+      input.userPrompt,
+      this.getPrivacyMasking(),
+    );
+    const toolTraces: CliToolTraceItem[] = [];
+    let streamedText = '';
+    const result = await runNativeApiSession(
+      {
+        sessionId: input.sessionId,
+        hubId: input.sessionId,
+        changeId: null,
+        nodeId: null,
+        role: input.decision ? 'lead' : 'worker',
+        adapter: BUILTIN_ADAPTER_MANIFESTS.find(
+          manifest => manifest.transport === 'native-api',
+        )!,
+        model,
+        providerId: provider.id,
+        permissionTier: 'strict',
+        cwd: input.cwd ?? '',
+        systemPrompt: input.systemPrompt,
+        userPrompt: maskedText,
+        readOnly: true,
+        textOnly: input.decision || input.textOnly,
+        responseFormat: input.decision ? 'json_object' : undefined,
+        thinking: input.route.thinking,
+        stream: true,
+        timeoutMs: 120_000,
+        signal: input.signal,
+        onChunk: (role, content) => {
+          if (role === 'assistant') {
+            streamedText += content;
+            input.onResponseText?.(restorePrivacyMask(streamedText, tokenMap));
+          }
+        },
+        onToolResult: result =>
+          toolTraces.push({
+            callId: result.callId,
+            toolName: result.name,
+            summary: result.ok ? 'Completed' : 'Tool failed',
+            ok: result.ok,
+          }),
+      },
+      this.worktrees,
+      () => ({
+        providerId: provider.id,
+        protocol: 'openai-compatible',
+        baseUrl: provider.baseUrl,
+        apiKey: key.rawKey,
+      }),
+    );
+    return {
+      mode: 'live-api',
+      modelLabel,
+      providerName: provider.name,
+      text:
+        result.outcome === 'completed'
+          ? restorePrivacyMask(
+              result.finalText || result.mcpSubmission?.summary || '',
+              tokenMap,
+            )
+          : null,
+      error:
+        result.outcome === 'completed'
+          ? undefined
+          : `${modelLabel}: ${result.diagnostic}`,
+      toolTraces,
+    };
   }
 
   ensureDefaults(): void {
@@ -915,7 +1054,9 @@ export class ModelGatewayEngine {
         kind: str(row, 'kind') as ProviderPresetKind,
         baseUrl: str(row, 'base_url'),
         apiKeys: publicKeys,
-        models,
+        models: isDeepSeekOfficial(str(row, 'base_url'))
+          ? deepSeekCatalog(models)
+          : models,
         enabled: num(row, 'enabled', 1) === 1,
         priority: num(row, 'priority', 100),
         healthStatus,
@@ -979,7 +1120,10 @@ export class ModelGatewayEngine {
         };
       });
     }
-    if (input.newApiKey && input.newApiKey.trim().length > 0) {
+    if (
+      input.newApiKey?.trim() &&
+      !nextKeys.some(key => key.rawKey === input.newApiKey?.trim())
+    ) {
       nextKeys = [
         ...nextKeys,
         {
@@ -1111,15 +1255,37 @@ export class ModelGatewayEngine {
           if (activeKey?.rawKey) {
             headers['Authorization'] = `Bearer ${activeKey.rawKey}`;
           }
-          const res = await fetch(`${base}/models`, {
+          const res = await fetch(openAiEndpoint(base, 'models'), {
             headers,
             signal: AbortSignal.timeout(5000),
           });
           if (res.ok) {
+            if (isDeepSeekOfficial(base)) {
+              const catalog = (await res.json()) as {data?: {id?: unknown}[]};
+              if (!Array.isArray(catalog.data))
+                throw new Error('Invalid provider model catalog');
+              const discovered = catalog.data.flatMap(model =>
+                typeof model?.id === 'string' && model.id.trim()
+                  ? [{id: model.id, label: model.id, contextK: 0}]
+                  : [],
+              );
+              this.db
+                .prepare(
+                  'UPDATE v4_model_providers SET models_json = ? WHERE id = ? AND base_url = ? AND models_json = ?',
+                )
+                .run(
+                  JSON.stringify(
+                    deepSeekCatalog([...provider.models, ...discovered]),
+                  ),
+                  providerId,
+                  provider.baseUrl,
+                  str(row, 'models_json'),
+                );
+            }
             healthStatus = 'ok';
           } else {
             healthStatus = 'error';
-            lastError = `HTTP ${res.status} (${res.statusText})`;
+            lastError = await providerHttpError(res, activeKey?.rawKey ?? '');
           }
         }
       } catch (err) {
@@ -1255,7 +1421,12 @@ export class ModelGatewayEngine {
     return rows.map(r => {
       const bindingKind = str(r, 'binding_kind') as AgentBindingKind;
       const providerId = nullableStr(r, 'provider_id');
-      const modelId = nullableStr(r, 'model_id');
+      const savedModel = nullableStr(r, 'model_id');
+      const boundProvider = providerId ? providers.get(providerId) : undefined;
+      const modelId =
+        savedModel && boundProvider && isDeepSeekOfficial(boundProvider.baseUrl)
+          ? deepSeekModelId(savedModel)
+          : savedModel;
       const routingGroupId = nullableStr(r, 'routing_group_id');
       const harnessId = nullableStr(r, 'harness_id') as KernelId | null;
       const roleKey = str(r, 'role_key') as AgentRoleKey;
@@ -1330,6 +1501,57 @@ export class ModelGatewayEngine {
       throw new ForgeError('NOT_FOUND', `Agent "${agentId}" not found`, 404);
     }
     const now = nowIso();
+    const nextKind = patch.bindingKind ?? str(existing, 'binding_kind');
+    const providerId =
+      nextKind === 'provider_model'
+        ? patch.providerId === undefined
+          ? nullableStr(existing, 'provider_id')
+          : patch.providerId
+        : null;
+    const harnessId =
+      nextKind === 'cli_harness'
+        ? patch.harnessId === undefined
+          ? nullableStr(existing, 'harness_id')
+          : patch.harnessId
+        : null;
+    const routeChanged =
+      nextKind !== str(existing, 'binding_kind') ||
+      providerId !== nullableStr(existing, 'provider_id') ||
+      harnessId !== nullableStr(existing, 'harness_id');
+    const provider = providerId
+      ? this.listProviders().find(p => p.id === providerId)
+      : undefined;
+    const requestedModel =
+      patch.modelId === undefined
+        ? routeChanged
+          ? (provider?.models[0]?.id ?? null)
+          : nullableStr(existing, 'model_id')
+        : patch.modelId;
+    const modelId =
+      requestedModel && !/^default$/i.test(requestedModel)
+        ? provider && isDeepSeekOfficial(provider.baseUrl)
+          ? deepSeekModelId(requestedModel)
+          : requestedModel
+        : null;
+    if (
+      nextKind === 'provider_model' &&
+      routeChanged &&
+      providerId &&
+      !provider
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Choose a configured API provider.',
+      );
+    if (
+      modelId &&
+      provider?.models.length &&
+      !provider.models.some(model => model.id === modelId)
+    )
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select a model configured for this API provider.',
+      );
     this.db
       .prepare(
         `UPDATE v4_agent_roster
@@ -1339,19 +1561,13 @@ export class ModelGatewayEngine {
       )
       .run(
         patch.displayName?.trim() || str(existing, 'display_name'),
-        patch.bindingKind ?? str(existing, 'binding_kind'),
-        patch.providerId !== undefined
-          ? patch.providerId
-          : nullableStr(existing, 'provider_id'),
-        patch.modelId !== undefined
-          ? patch.modelId
-          : nullableStr(existing, 'model_id'),
+        nextKind,
+        providerId,
+        modelId,
         patch.routingGroupId !== undefined
           ? patch.routingGroupId
           : nullableStr(existing, 'routing_group_id'),
-        patch.harnessId !== undefined
-          ? patch.harnessId
-          : nullableStr(existing, 'harness_id'),
+        harnessId,
         patch.systemPrompt !== undefined
           ? patch.systemPrompt
           : str(existing, 'system_prompt'),
@@ -1374,10 +1590,7 @@ export class ModelGatewayEngine {
         patch.harnessId !== undefined
           ? patch.harnessId
           : nullableStr(existing, 'harness_id');
-      const nextModel =
-        patch.modelId !== undefined
-          ? patch.modelId
-          : nullableStr(existing, 'model_id');
+      const nextModel = modelId;
       if (nextHarness) {
         this.db
           .prepare(
@@ -1651,6 +1864,7 @@ export class ModelGatewayEngine {
     readonly allowCli?: boolean;
     readonly cwd?: string;
     readonly enableTools?: boolean;
+    readonly readOnly?: boolean;
     readonly toolsOverride?: string;
     readonly toolFree?: boolean;
     readonly signal?: AbortSignal;
@@ -1681,7 +1895,6 @@ export class ModelGatewayEngine {
         a => a.id === input.agentId || a.handle === input.agentId,
       ) ??
       allAgents[0];
-    const coordinator = allAgents.find(a => a.id === 'agent-coordinator');
     if (!agent) {
       if (locked)
         throw new ForgeError('NOT_FOUND', '基准请求找不到模型角色。', 404);
@@ -1799,6 +2012,7 @@ export class ModelGatewayEngine {
             );
           }),
         enableTools: input.toolFree ? false : input.enableTools,
+        readOnly: input.readOnly,
         toolsOverride: input.toolFree ? undefined : input.toolsOverride,
         signal: input.signal,
         sessionFile: input.sessionFile,
@@ -1824,7 +2038,7 @@ export class ModelGatewayEngine {
       }
       return {
         mode: 'live-cli',
-        modelLabel: `${result.cliId} · ${result.model}`,
+        modelLabel: `${result.cliId} · ${result.attestedModel || result.model || 'CLI default'}`,
         attestedModel: result.attestedModel,
         providerName: result.cliId,
         terminalExit: result.terminalExit,
@@ -1871,11 +2085,7 @@ export class ModelGatewayEngine {
     }
 
     const effectiveCliAgent =
-      agent.bindingKind === 'cli_harness' && agent.harnessId
-        ? agent
-        : coordinator?.bindingKind === 'cli_harness' && coordinator.harnessId
-          ? coordinator
-          : null;
+      agent.bindingKind === 'cli_harness' && agent.harnessId ? agent : null;
     if (
       !input.boundProviderAgent &&
       !run?.providerId &&
@@ -1903,10 +2113,11 @@ export class ModelGatewayEngine {
     }
 
     // 2. Try HTTP API providers with Magpie-style key/group failover
-    const targets =
-      run?.providerId && run.model
+    const targets = run?.providerId
+      ? run.model
         ? [{providerId: run.providerId, modelId: run.model}]
-        : this.resolveOrderedTargets(agent, maskedText.length);
+        : []
+      : this.resolveOrderedTargets(agent, maskedText.length);
     const allProviderRows = this.db
       .prepare('SELECT * FROM v4_model_providers WHERE enabled = 1')
       .all() as SqlRow[];
@@ -1921,6 +2132,13 @@ export class ModelGatewayEngine {
       const pEntry = providerMap.get(target.providerId);
       if (!pEntry) continue;
       const provider = pEntry.publicRecord;
+      const modelId = isDeepSeekOfficial(provider.baseUrl)
+        ? deepSeekModelId(target.modelId)
+        : target.modelId;
+      if (isDeepSeekOfficial(provider.baseUrl) && /[/]|^gpt-/i.test(modelId)) {
+        lastError = `${provider.name}: ${modelId} is not an official DeepSeek model ID.`;
+        continue;
+      }
       const candidateKeys =
         provider.kind === 'ollama'
           ? [{id: 'local', label: 'local', rawKey: 'ollama', enabled: true}]
@@ -1933,23 +2151,26 @@ export class ModelGatewayEngine {
         try {
           const text = await this.callProviderHttp(
             provider,
-            target.modelId,
+            modelId,
             keyEntry.rawKey,
             systemPrompt,
             maskedText,
             provider.models.some(
-              m => m.id === target.modelId && m.supportsReasoning,
+              m => m.id === modelId && m.supportsReasoning,
             ) &&
-              ['openai', 'openrouter', 'openai-compatible'].includes(
-                provider.kind,
-              )
+              [
+                'deepseek',
+                'openai',
+                'openrouter',
+                'openai-compatible',
+              ].includes(provider.kind)
               ? run?.thinkingLevel
               : undefined,
           );
           if (text) {
             return {
               mode: 'live-api',
-              modelLabel: `${provider.name} / ${target.modelId}`,
+              modelLabel: `${provider.name} / ${modelId}`,
               providerName: provider.name,
               text: restorePrivacyMask(text, tokenMap),
             };
@@ -2044,7 +2265,7 @@ export class ModelGatewayEngine {
       );
     }
 
-    const res = await fetch(`${base}/chat/completions`, {
+    const res = await fetch(openAiEndpoint(base, 'chat/completions'), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -2054,21 +2275,30 @@ export class ModelGatewayEngine {
       },
       body: JSON.stringify({
         model: modelId,
-        ...(effort
+        ...(isDeepSeekOfficial(base)
           ? {
-              reasoning_effort: effort === 'max' ? 'xhigh' : effort,
-              max_completion_tokens: 1200,
+              max_tokens: 4096,
+              thinking: {type: effort ? 'enabled' : 'disabled'},
+              ...(effort ? {reasoning_effort: effort} : {}),
             }
-          : {temperature: 0.3, max_tokens: 1200}),
+          : effort
+            ? {
+                reasoning_effort: effort === 'max' ? 'xhigh' : effort,
+                max_completion_tokens: 1200,
+              }
+            : {temperature: 0.3, max_tokens: 1200}),
         messages: [
           {role: 'system', content: systemPrompt},
           {role: 'user', content: userPrompt},
         ],
       }),
       signal: AbortSignal.timeout(18_000),
+      redirect: 'error',
     });
     if (!res.ok) {
-      throw new Error(`${provider.name} HTTP ${res.status}`);
+      throw new Error(
+        `${provider.name} ${await providerHttpError(res, apiKey)}`,
+      );
     }
     const data = (await res.json()) as {
       readonly choices?: readonly {

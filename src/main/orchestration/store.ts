@@ -572,6 +572,7 @@ export class OrchestrationStore {
     readonly appThreadId?: string | null;
     readonly immediateStart?: boolean;
     readonly enqueueOutbox?: boolean;
+    readonly retryFailed?: boolean;
   }): {
     readonly dispatch: OrchDispatchRecord;
     readonly dispatchCapability: string;
@@ -588,7 +589,14 @@ export class OrchestrationStore {
           `Task ${params.taskId} does not belong to run ${params.runId}.`,
         );
       }
-      if (task.status !== 'ready') {
+      const previous =
+        params.retryFailed && task.status === 'failed'
+          ? this.getLatestDispatchForTask(task.id)
+          : null;
+      if (
+        task.status !== 'ready' &&
+        !(previous?.status === 'failed' && previous.completedAt)
+      ) {
         throw new Error(
           `Task ${params.taskId} cannot be dispatched from status "${task.status}" (must be "ready").`,
         );

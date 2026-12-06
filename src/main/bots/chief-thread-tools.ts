@@ -1477,6 +1477,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     specs: readonly Subtask[],
     routing?: Routing,
   ) {
+    if (
+      !benchmarkModelLocked() &&
+      specs.some(
+        spec => resolveBotIdentity(spec.botId ?? thread.botId).providerRoute,
+      )
+    )
+      deny(
+        'Scoped engineering requires a native CLI. DeepSeek API is available for read-only Bot tasks.',
+      );
     const guest = master.guestBackend;
     if (guest && guest.accepts(thread.repoId)) {
       access(thread.repoId);
@@ -1765,6 +1774,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         vendorBrand: bot.vendorBrand,
         primaryCli: bot.primaryCli,
         model: bot.model,
+        providerRoute: bot.providerRoute,
         gatewayAgentId: gatewayAgentMap[bot.kind] ?? 'agent-coordinator',
         soul: master.botWorkspaces.readDocument(bot.id, 'SOUL.md'),
         identity: master.botWorkspaces.readDocument(bot.id, 'IDENTITY.md'),
@@ -1852,8 +1862,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     readonly dispatchId: string;
     readonly dispatchCapability: string;
     readonly workerHandle: string;
-    readonly providerKey:
-      'pi' | 'codex' | 'claude-code' | 'opencode' | 'gemini-cli';
   }
 
   async function runLightweightBotTurn(
@@ -1862,27 +1870,50 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     orchMeta?: LightweightOrchMeta,
   ) {
     const bot = resolveBotIdentity(thread.botId);
+    const composerRun =
+      orchMeta || thread.botId !== (source.botId ?? 'chief-supervisor')
+        ? undefined
+        : source.composerRun;
     const targetCli = benchmarkModelLocked()
       ? 'pi'
-      : (source.composerRun?.cliId ?? bot.primaryCli);
+      : (composerRun?.cliId ?? bot.primaryCli);
+    const providerRoute =
+      !benchmarkModelLocked() && !composerRun?.cliId && !composerRun?.providerId
+        ? bot.providerRoute
+        : null;
+    const providerKey = providerRoute
+      ? 'deepseek'
+      : cliToProviderKey(targetCli);
     const claudeTerminal =
-      targetCli === 'claude' && source.composerRun?.claudeTerminal === true;
+      !providerRoute &&
+      targetCli === 'claude' &&
+      composerRun?.claudeTerminal === true;
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
     if (activeTurns.has(thread.id)) conflict('此会话已有一个原生 CLI 调用。');
     const nativeTurn =
-      targetCli === 'claude' || targetCli === 'codex'
+      providerRoute || targetCli === 'claude' || targetCli === 'codex'
         ? new AbortController()
         : undefined;
     if (nativeTurn) activeTurns.set(thread.id, nativeTurn);
-    const workerId = thread.id + ':bot';
+    const workerId = thread.id + ':' + (orchMeta?.dispatchId ?? 'bot');
+    const requestedModel = benchmarkModelLocked()
+      ? BENCHMARK_PI_MODEL
+      : (providerRoute?.model ??
+        composerRun?.model ??
+        (targetCli === bot.primaryCli ? bot.model : ''));
+    const providerLabel = providerRoute ? 'DeepSeek' : targetCli;
     const ts = now();
     sql
       .prepare(
-        "UPDATE chief_threads SET status='running',operation='bot-turn',active_tool='model_invoke',error=NULL,updated_at=? WHERE id=?",
+        "UPDATE chief_threads SET status='running',operation='bot-turn',active_tool='model_invoke',error=NULL,model_label=?,updated_at=? WHERE id=?",
       )
-      .run(ts, thread.id);
+      .run(
+        `${providerLabel} · ${requestedModel || 'CLI default'}`,
+        ts,
+        thread.id,
+      );
     publishThreadSnapshot(store, master, thread.id);
 
     const info = {
@@ -1891,6 +1922,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       botName: bot.botName,
       title: thread.title,
       readOnly: true,
+      cliId: providerRoute ? undefined : targetCli,
+      providerId: providerRoute?.providerId,
+      model: requestedModel || undefined,
+      modelStrategy: requestedModel ? 'explicit' : 'cli_default',
+      configurationSource: composerRun ? 'conversation' : 'bot',
+      dispatchId: orchMeta?.dispatchId,
+      taskId: orchMeta?.taskId,
     };
     event(thread.id, 'worker-start', info);
     event(thread.id, 'tool-call', {
@@ -1909,9 +1947,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         partialReplyId,
       );
     };
+    let cwd: string | undefined;
     try {
       const sess = store.v4.getSession(thread.sessionId);
-      const cwd =
+      cwd =
         sess?.workspacePath &&
         sess.workspacePath !== '.' &&
         existsSync(sess.workspacePath)
@@ -1998,15 +2037,22 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
         | undefined;
       const nativeSessionFile =
-        targetCli === 'pi' && !benchmarkModelLocked()
-          ? existingSessionRow?.transcript_path ||
-            join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
+        !providerRoute && targetCli === 'pi' && !benchmarkModelLocked()
+          ? orchMeta
+            ? join(
+                ctx.dataDir,
+                'native-sessions',
+                `${workerId.replace(':', '-')}.jsonl`,
+              )
+            : existingSessionRow?.transcript_path ||
+              join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
           : undefined;
       if (nativeSessionFile)
         sql
           .prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?')
           .run(nativeSessionFile, thread.id);
       const resumeProviderId =
+        !orchMeta &&
         ((targetCli === 'codex' && /^codex\s*[:·]/i.test(thread.modelLabel)) ||
           (targetCli === 'claude' &&
             /^claude(?:-code)?\s*[:·]/i.test(thread.modelLabel))) &&
@@ -2033,7 +2079,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         master.orchestration.appendAppTurn({
           appThreadId: thread.id,
           role: 'user',
-          providerKey: cliToProviderKey(targetCli),
+          providerKey,
           botId: bot.botId,
           dispatchId: orchMeta?.dispatchId ?? null,
           content: instruction,
@@ -2053,118 +2099,139 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         typeof terminalDispatchId === 'string'
           ? master.orchestration.getDispatch(terminalDispatchId)
           : null;
-      const inv = await master.gateway.invokeAgentModel({
-        claudeTerminal: claudeTerminal
-          ? {
-              threadId: thread.id,
-              workerDispatchId:
-                terminalDispatch?.status === 'dispatched'
-                  ? terminalDispatch.id
-                  : undefined,
-            }
-          : undefined,
-        onNativeTerminal: terminalId => {
-          sql
-            .prepare('UPDATE chief_threads SET terminal_id=? WHERE id=?')
-            .run(terminalId, thread.id);
-          publishThreadSnapshot(store, master, thread.id);
-        },
-        onNativeImage: image =>
-          event(thread.id, 'native-image', {image, workerId}),
-        onNativePrompt: prompt => {
-          const existing = nativePromptEvents.get(prompt.id);
-          const eventId = event(
-            thread.id,
-            'native-prompt',
-            {prompt, workerId},
-            existing,
-          );
-          nativePromptEvents.set(prompt.id, eventId);
-          if (
-            !existing &&
-            terminalDispatch?.status === 'dispatched' &&
-            prompt.source === 'terminal' &&
-            prompt.status === 'pending'
-          ) {
-            try {
-              master.orchestration.sendMessage({
-                runId: terminalDispatch.runId,
-                fromHandle: terminalDispatch.assigneeHandle,
-                type: 'escalation',
-                priority: 'high',
-                subject: 'Claude terminal permission request',
-                threadId: thread.id,
-                body: JSON.stringify({
-                  toolName: prompt.toolName,
-                  approvalId: prompt.id,
-                  revision: 1,
+      const inv = providerRoute
+        ? await master.gateway.invokeBotProvider({
+            route: providerRoute,
+            sessionId: thread.id,
+            cwd,
+            signal: nativeTurn?.signal,
+            systemPrompt,
+            userPrompt,
+            onResponseText,
+          })
+        : await master.gateway.invokeAgentModel({
+            claudeTerminal: claudeTerminal
+              ? {
                   threadId: thread.id,
-                  mayAllow:
-                    master.commands.registry.coordinatorApprovalsEnabled(),
-                }),
-                payload: {
-                  dispatchId: terminalDispatch.id,
-                  approvalId: prompt.id,
-                },
-              });
-              master.collab.onChiefBatchReady?.(terminalDispatch.runId);
-            } catch {
-              // A stale dispatch must never crash the native prompt poll timer.
-            }
-          }
-        },
-        onWebFetch: recordWebFetch,
-        composerRun: source.composerRun,
-        onCommentary: (_id, text) => {
-          event(
-            thread.id,
-            'assistant-message',
-            {text, workerId, botName: bot.botName, phase: 'commentary'},
-            partialReplyId,
-          );
-          partialReplyId = undefined;
-        },
-        onResponseText,
-        onPlan: items => event(thread.id, 'plan-updated', {items, workerId}),
-        onShellCalls: calls => {
-          for (const call of calls) {
-            const prev = shellEvents.get(call.id);
-            if (prev?.call === call) continue;
-            const eventId = event(
-              thread.id,
-              'tool-call',
-              {
-                workerId,
-                toolName: call.toolName,
-                shell: call.shell,
-                status: call.state,
-              },
-              prev?.eventId,
-            );
-            shellEvents.set(call.id, {eventId, call});
-          }
-        },
-        agentId: bot.gatewayAgentId,
-        signal: nativeTurn?.signal,
-        cliOverride: targetCli,
-        modelOverride: benchmarkModelLocked()
-          ? BENCHMARK_PI_MODEL
-          : targetCli === bot.primaryCli
-            ? bot.model.trim() || undefined
-            : undefined,
-        cwd,
-        enableTools: !benchmarkModelLocked(),
-        persistSession: !benchmarkModelLocked(),
-        sessionFile: nativeSessionFile,
-        resumeSessionId: resumeProviderId,
-        extraEnv,
-        thinkingLevel: 'low',
-        systemPrompt,
-        userPrompt,
-      });
+                  workerDispatchId:
+                    terminalDispatch?.status === 'dispatched'
+                      ? terminalDispatch.id
+                      : undefined,
+                }
+              : undefined,
+            onNativeTerminal: terminalId => {
+              sql
+                .prepare('UPDATE chief_threads SET terminal_id=? WHERE id=?')
+                .run(terminalId, thread.id);
+              publishThreadSnapshot(store, master, thread.id);
+            },
+            onNativeImage: image =>
+              event(thread.id, 'native-image', {image, workerId}),
+            onNativePrompt: prompt => {
+              const existing = nativePromptEvents.get(prompt.id);
+              const eventId = event(
+                thread.id,
+                'native-prompt',
+                {prompt, workerId},
+                existing,
+              );
+              nativePromptEvents.set(prompt.id, eventId);
+              if (
+                !existing &&
+                terminalDispatch?.status === 'dispatched' &&
+                prompt.source === 'terminal' &&
+                prompt.status === 'pending'
+              ) {
+                try {
+                  master.orchestration.sendMessage({
+                    runId: terminalDispatch.runId,
+                    fromHandle: terminalDispatch.assigneeHandle,
+                    type: 'escalation',
+                    priority: 'high',
+                    subject: 'Claude terminal permission request',
+                    threadId: thread.id,
+                    body: JSON.stringify({
+                      toolName: prompt.toolName,
+                      approvalId: prompt.id,
+                      revision: 1,
+                      threadId: thread.id,
+                      mayAllow:
+                        master.commands.registry.coordinatorApprovalsEnabled(),
+                    }),
+                    payload: {
+                      dispatchId: terminalDispatch.id,
+                      approvalId: prompt.id,
+                    },
+                  });
+                  master.collab.onChiefBatchReady?.(terminalDispatch.runId);
+                } catch {
+                  // A stale dispatch must never crash the native prompt poll timer.
+                }
+              }
+            },
+            onWebFetch: recordWebFetch,
+            composerRun,
+            onCommentary: (_id, text) => {
+              event(
+                thread.id,
+                'assistant-message',
+                {text, workerId, botName: bot.botName, phase: 'commentary'},
+                partialReplyId,
+              );
+              partialReplyId = undefined;
+            },
+            onResponseText,
+            onPlan: items =>
+              event(thread.id, 'plan-updated', {items, workerId}),
+            onShellCalls: calls => {
+              for (const call of calls) {
+                const prev = shellEvents.get(call.id);
+                if (prev?.call === call) continue;
+                const eventId = event(
+                  thread.id,
+                  'tool-call',
+                  {
+                    workerId,
+                    toolName: call.toolName,
+                    shell: call.shell,
+                    status: call.state,
+                  },
+                  prev?.eventId,
+                );
+                shellEvents.set(call.id, {eventId, call});
+              }
+            },
+            agentId: bot.gatewayAgentId,
+            signal: nativeTurn?.signal,
+            cliOverride: targetCli,
+            modelOverride: benchmarkModelLocked()
+              ? BENCHMARK_PI_MODEL
+              : targetCli === bot.primaryCli
+                ? bot.model.trim() || undefined
+                : undefined,
+            cwd,
+            enableTools: !benchmarkModelLocked(),
+            readOnly: true,
+            toolsOverride: targetCli === 'pi' ? 'read,ls,find,grep' : undefined,
+            persistSession: !benchmarkModelLocked(),
+            sessionFile: nativeSessionFile,
+            resumeSessionId: resumeProviderId,
+            extraEnv,
+            thinkingLevel: 'low',
+            systemPrompt,
+            userPrompt,
+          });
       nativeTurn?.signal.throwIfAborted();
 
       for (const [index, trace] of (inv.toolTraces ?? []).entries()) {
+        if (providerRoute)
+          event(thread.id, 'tool-call', {
+            workerId,
+            callId: trace.callId,
+            toolName: trace.toolName,
+            status: trace.ok ? 'done' : 'failed',
+            summary: trace.summary,
+          });
         if (trace.webFetch)
           recordWebFetch({
             id: trace.callId ?? 'fetch-' + index,
@@ -2318,7 +2385,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         kind: 'verified',
         detail: inv.modelLabel,
       });
-      const providerKey = cliToProviderKey(targetCli);
       const assistantTurn = master.orchestration.appendAppTurn({
         appThreadId: thread.id,
         role: 'assistant',
@@ -2382,6 +2448,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
       event(thread.id, 'worker-failed', {
         ...info,
+        cwd,
+        stage: 'model_invoke',
         error: message,
       });
       if (orchMeta) {
@@ -2445,6 +2513,85 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         publishThreadSnapshot(store, master, thread.id);
       }
     }
+  }
+
+  async function launchLightweight(
+    thread: Thread,
+    sess: {readonly id: string; readonly title: string},
+    instruction: string,
+  ) {
+    const {id} = thread;
+    const bot = resolveBotIdentity(thread.botId);
+    const taskId = sql
+      .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
+      .get(id)?.orca_task_id;
+    const existingTask =
+      typeof taskId === 'string' ? master.orchestration.getTask(taskId) : null;
+    const runId = existingTask?.runId ?? ensureSessionOrchRun(sess).id;
+    const providerKey =
+      bot.providerRoute && !benchmarkModelLocked()
+        ? 'deepseek'
+        : cliToProviderKey(benchmarkModelLocked() ? 'pi' : bot.primaryCli);
+    const workerHandle = `bot:${bot.botId}:${id.slice(-6)}`;
+    const orchTask =
+      existingTask ??
+      master.orchestration.createTask({
+        runId,
+        title: thread.title,
+        spec: thread.goal,
+        assignedProvider: providerKey,
+      });
+    const dispatched = master.orchestration.dispatchTask({
+      runId,
+      taskId: orchTask.id,
+      providerKey,
+      assigneeHandle: workerHandle,
+      appThreadId: id,
+      immediateStart: true,
+      enqueueOutbox: false,
+      retryFailed: existingTask?.status === 'failed',
+    });
+    sql
+      .prepare(
+        "UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'",
+      )
+      .run(runId);
+    const orchMeta: LightweightOrchMeta = {
+      runId,
+      taskId: orchTask.id,
+      dispatchId: dispatched.dispatch.id,
+      dispatchCapability: dispatched.dispatchCapability,
+      workerHandle,
+    };
+    sql
+      .prepare(
+        "UPDATE chief_threads SET status='starting', dispatch_id=?, orca_task_id=?, updated_at=? WHERE id=?",
+      )
+      .run(dispatched.dispatch.id, orchTask.id, now(), id);
+    publishThreadSnapshot(store, master, id);
+
+    if (benchmarkModelLocked()) {
+      const turnOut = await runLightweightBotTurn(
+        get(id),
+        instruction,
+        orchMeta,
+      );
+      return {...turnOut, reply: turnOut.reply};
+    }
+
+    // Non-blocking dispatch: fire worker asynchronously and return dispatch handle
+    // immediately (<50ms) so Coordinator never blocks or hits turn timeouts.
+    void runLightweightBotTurn(get(id), instruction, orchMeta)
+      .catch(() => undefined)
+      .finally(() => master.collab.onChiefBatchReady?.(runId));
+    return {
+      ...get(id),
+      orchRunId: runId,
+      orchTaskId: orchTask.id,
+      dispatchId: dispatched.dispatch.id,
+      asyncDispatched: true,
+      note: `已异步派发 Bot 线程（Dispatch ${dispatched.dispatch.id}），无需阻塞等待；结果完成后将自动回写到邮箱与左侧线程列表。`,
+    };
   }
 
   return {
@@ -2528,7 +2675,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               bot.botId,
               threadKind,
               slot,
-              bot.model ? `${bot.primaryCli} · ${bot.model}` : bot.primaryCli,
+              bot.providerRoute && !benchmarkModelLocked()
+                ? `DeepSeek / ${bot.providerRoute.model}`
+                : bot.model
+                  ? `${bot.primaryCli} · ${bot.model}`
+                  : bot.primaryCli,
               input.goal.slice(0, 240),
               input.title,
               input.goal,
@@ -2553,68 +2704,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           input.autoStart ??
           (threadKind === 'conversation' || threadKind === 'bot_task');
         if (shouldAutoStart) {
-          const run = ensureSessionOrchRun(sess);
-          const providerKey = cliToProviderKey(
-            benchmarkModelLocked() ? 'pi' : bot.primaryCli,
-          );
-          const workerHandle = `bot:${bot.botId}:${id.slice(-6)}`;
-          const orchTask = master.orchestration.createTask({
-            runId: run.id,
-            title: input.title,
-            spec: input.goal,
-            assignedProvider: providerKey,
-          });
-          const dispatched = master.orchestration.dispatchTask({
-            runId: run.id,
-            taskId: orchTask.id,
-            providerKey,
-            assigneeHandle: workerHandle,
-            appThreadId: id,
-            immediateStart: true,
-            enqueueOutbox: false,
-          });
-          sql
-            .prepare(
-              "UPDATE orch_chief_batches SET phase='collecting' WHERE run_id=? AND phase='resuming'",
-            )
-            .run(run.id);
-          const orchMeta: LightweightOrchMeta = {
-            runId: run.id,
-            taskId: orchTask.id,
-            dispatchId: dispatched.dispatch.id,
-            dispatchCapability: dispatched.dispatchCapability,
-            workerHandle,
-            providerKey,
-          };
-          sql
-            .prepare(
-              "UPDATE chief_threads SET status='starting', dispatch_id=?, orca_task_id=?, updated_at=? WHERE id=?",
-            )
-            .run(dispatched.dispatch.id, orchTask.id, now(), id);
-          publishThreadSnapshot(store, master, id);
-
-          if (benchmarkModelLocked()) {
-            const turnOut = await runLightweightBotTurn(
-              get(id),
-              input.goal,
-              orchMeta,
-            );
-            return {...turnOut, reply: turnOut.reply};
-          }
-
-          // Non-blocking dispatch: fire worker asynchronously and return dispatch handle
-          // immediately (<50ms) so Coordinator never blocks or hits turn timeouts.
-          void runLightweightBotTurn(get(id), input.goal, orchMeta)
-            .catch(() => undefined)
-            .finally(() => master.collab.onChiefBatchReady?.(run.id));
-          return {
-            ...get(id),
-            orchRunId: run.id,
-            orchTaskId: orchTask.id,
-            dispatchId: dispatched.dispatch.id,
-            asyncDispatched: true,
-            note: `已异步派发独立原生 CLI 线程（Dispatch ${dispatched.dispatch.id}），无需阻塞等待；结果完成后将自动回写到邮箱与左侧线程列表。`,
-          };
+          return launchLightweight(get(id), sess, input.goal);
         }
         return get(id);
       }
@@ -2629,6 +2719,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (!sess || !repo || sess.hubId !== repo.hubId)
         deny('仅允许已登记的真实工程。');
       const bot = input.botId ? resolveBotIdentity(input.botId) : null;
+      if (
+        !benchmarkModelLocked() &&
+        (bot ?? resolveBotIdentity()).providerRoute
+      ) {
+        deny(
+          'DeepSeek API supports read-only Bot tasks. Select a native CLI for scoped engineering and verification.',
+        );
+      }
       const botId = bot?.botId ?? source.botId ?? 'chief-supervisor';
       const slot = input.slot?.trim() ?? '';
       const id =
@@ -2858,6 +2956,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ) {
         if (input.action === 'rollback') {
           conflict('轻量 Bot 对话线程不支持 Git 检查点回退。');
+        }
+        if (
+          (thread.status === 'failed' || thread.status === 'ready') &&
+          thread.threadKind === 'bot_task'
+        ) {
+          if (nativeBotTurns.get(store)?.has(thread.id))
+            conflict('旧线程仍在退出。');
+          return launchLightweight(
+            thread,
+            store.v4.getSessionOrThrow(thread.sessionId),
+            input.instruction,
+          );
         }
         return await runLightweightBotTurn(thread, input.instruction);
       }

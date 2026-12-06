@@ -73,8 +73,49 @@ function optionalSchedule(raw: unknown): BotScheduleConfig | undefined {
 async function settings(
   body: Record<string, unknown>,
   creating: boolean,
+  master: MasterAgentEngine,
+  previous?: import('../../shared/bot-workspace.ts').BotManifest,
 ): Promise<Partial<BotSettings>> {
   const values: Partial<BotSettings> = {};
+  if (body.providerRoute === null) {
+    values.providerRoute = null;
+    if (previous?.providerRoute && body.primaryCli === undefined)
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Select an available CLI to switch back from the API.',
+      );
+  } else if (body.providerRoute !== undefined) {
+    if (
+      body.primaryCli !== undefined ||
+      body.model !== undefined ||
+      body.fallbackCli !== undefined
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Choose one Bot execution backend.',
+      );
+    }
+    const route = asRecord(body.providerRoute, 'providerRoute');
+    const thinking = route.thinking;
+    if (
+      thinking !== 'off' &&
+      thinking !== 'low' &&
+      thinking !== 'high' &&
+      thinking !== 'max'
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid DeepSeek thinking mode.',
+      );
+    }
+    values.providerRoute = {
+      providerId: reqString(route, 'providerId', 240),
+      keyId: reqString(route, 'keyId', 240),
+      model: reqString(route, 'model', 200),
+      thinking,
+    };
+    master.gateway.validateBotProvider(values.providerRoute);
+  }
   if (creating || body.name !== undefined)
     values.name = reqString(body, 'name', 100);
   if (
@@ -85,7 +126,9 @@ async function settings(
   ) {
     const {clis} = await discoverLocalClisAsync();
     const ready = clis.filter(c => c.available && c.authReady);
-    const primary = ready.find(c => c.id === body.primaryCli);
+    const primary = ready.find(
+      c => c.id === (body.primaryCli ?? previous?.primaryCli),
+    );
     if (!primary)
       throw new ForgeError(
         'SETUP_REQUIRED',
@@ -93,11 +136,23 @@ async function settings(
         409,
       );
     values.primaryCli = primary.id;
-    const model = body.model ?? '';
+    const model =
+      body.model === undefined
+        ? primary.id === previous?.primaryCli
+          ? previous.model
+          : ''
+        : typeof body.model === 'string' && /^default$/i.test(body.model.trim())
+          ? ''
+          : body.model;
     if (
       typeof model !== 'string' ||
       (model &&
         model !== primary.defaultModel &&
+        !(
+          primary.id === 'codex' &&
+          primary.models.length === 0 &&
+          /^(?:gpt-[a-z0-9][a-z0-9.-]*|o[134](?:-[a-z0-9.-]+)?)$/i.test(model)
+        ) &&
         !primary.models.some(
           m => m.id === model && m.authReady !== false && m.reachable !== false,
         ))
@@ -107,9 +162,12 @@ async function settings(
         'Model is not available on this CLI.',
       );
     values.model = model;
-    if (body.fallbackCli === null || body.fallbackCli === undefined)
+    if (
+      body.fallbackCli === null ||
+      (body.fallbackCli === undefined && previous?.primaryCli !== primary.id)
+    )
       values.fallbackCli = null;
-    else {
+    else if (body.fallbackCli !== undefined) {
       const fallback = ready.find(c => c.id === body.fallbackCli);
       if (!fallback)
         throw new ForgeError(
@@ -440,7 +498,7 @@ export async function handleBotWorkspaceRoute(
     const b = await body();
     const bot = store.create(
       reqString(b, 'templateId', 64),
-      await settings(b, true),
+      await settings(b, true, master),
     );
     return send({bot}, 201);
   }
@@ -537,7 +595,10 @@ export async function handleBotWorkspaceRoute(
         availableSkills: BOT_TEMPLATE_SKILLS,
       });
     if (req.method === 'PATCH') {
-      const updated = store.update(id, await settings(await body(), false));
+      const updated = store.update(
+        id,
+        await settings(await body(), false, master, store.get(id)),
+      );
       if (updated.status === 'paused') {
         master.botGroups.revokeBotAcrossGroups(updated.id);
       }
@@ -628,7 +689,7 @@ export async function handleBotWorkspaceRoute(
       if (act === 'clear') {
         return send({bot: store.clearUploadedAvatar(id), dataUrl: null});
       }
-      const patch = await settings(b, false);
+      const patch = await settings(b, false, master, store.get(id));
       return send({bot: store.update(id, patch)});
     }
   }
@@ -950,23 +1011,84 @@ export async function handleBotWorkspaceRoute(
     req.method === 'POST'
   ) {
     const b = await body();
+    const start = b.start === true;
+    const repoId = typeof b.repoId === 'string' ? b.repoId : undefined;
+    const sessionId = typeof b.sessionId === 'string' ? b.sessionId : undefined;
+    const threadKind =
+      b.threadKind === 'conversation' ||
+      b.threadKind === 'research' ||
+      b.threadKind === 'engineering'
+        ? b.threadKind
+        : 'bot_task';
+    const goal = reqString(b, 'goal', 4000);
+    const session = start
+      ? hostStore.v4
+          .listWorkspaceSessions()
+          .find(s =>
+            sessionId
+              ? s.id === sessionId && (!repoId || s.repoId === repoId)
+              : repoId
+                ? s.repoId === repoId
+                : true,
+          )
+      : undefined;
+    const source =
+      session &&
+      hostStore.db
+        .prepare(
+          "SELECT id, channel_id FROM v4_collab_posts WHERE session_id=? AND author_kind='human' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get(session.id);
+    if (start && (repoId || sessionId) && !session) {
+      throw new ForgeError(
+        'SETUP_REQUIRED',
+        'Worker start requires a registered project.',
+        409,
+      );
+    }
     const dispatched = bridge.dispatchThreadFromBot({
       bots: store,
       botId: id,
       title: reqString(b, 'title', 200),
-      goal: reqString(b, 'goal', 4000),
-      repoId: typeof b.repoId === 'string' ? b.repoId : undefined,
-      sessionId: typeof b.sessionId === 'string' ? b.sessionId : undefined,
+      goal,
+      repoId: session?.repoId || repoId,
+      sessionId: session?.id ?? sessionId,
       itemUid: typeof b.itemUid === 'string' ? b.itemUid : undefined,
-      threadKind:
-        b.threadKind === 'conversation' ||
-        b.threadKind === 'research' ||
-        b.threadKind === 'engineering'
-          ? b.threadKind
-          : 'bot_task',
+      threadKind,
       hostStore,
     });
-    return send(dispatched, 201);
+    if (
+      threadKind === 'bot_task' &&
+      session &&
+      typeof source?.id === 'string' &&
+      typeof source.channel_id === 'string'
+    ) {
+      const result = await master.chiefTools.execute(
+        'thread_steer',
+        {threadId: dispatched.threadId, action: 'continue', instruction: goal},
+        {
+          sourceSessionId: session.id,
+          sourcePostId: source.id,
+          channelId: source.channel_id,
+          language: 'zh-CN',
+          authorizedRepoIds: session.repoId ? [session.repoId] : [],
+          readOnly: false,
+          botId: id,
+          callId: 'worker-start-' + dispatched.threadId,
+        },
+      );
+      return send({...dispatched, result}, 201);
+    }
+    return send(
+      start
+        ? {
+            ...dispatched,
+            startBlockedReason:
+              'Automatic launch requires a Bot task and a registered project with a human conversation.',
+          }
+        : dispatched,
+      201,
+    );
   }
 
   // Suggestions dismiss
@@ -1146,6 +1268,12 @@ export function buildBotSidebarSummary(
       finishedWorkers,
       primaryCli: bot.primaryCli,
       model: bot.model,
+      apiModel: bot.providerRoute
+        ? {
+            providerId: bot.providerRoute.providerId,
+            model: bot.providerRoute.model,
+          }
+        : undefined,
       homeUpdatedAt: home?.latest?.createdAt,
       runningTotal: runningWorkers.length,
       finishedTotal: finishedWorkers.length,

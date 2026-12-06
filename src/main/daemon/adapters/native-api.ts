@@ -23,6 +23,14 @@ import type {
   ProviderSecretResolved,
 } from './contracts.ts';
 import {parseRetryAfterSeconds} from './rate-limiter.ts';
+import {
+  deepSeekModelId,
+  isDeepSeekOfficial,
+  openAiEndpoint,
+  providerHttpError,
+  readDeepSeekCompletion,
+  redactProviderDiagnostic,
+} from '../../providers/deepseek-api.ts';
 
 function inferProviderCandidates(model: string): string[] {
   const lower = model.toLowerCase();
@@ -56,10 +64,7 @@ function resolveProviderConfig(
   lookupProvider: ProviderSecretLookup,
 ): ProviderSecretResolved | null {
   if (req.providerId) {
-    const explicit = lookupProvider(req.providerId);
-    if (explicit) {
-      return explicit;
-    }
+    return lookupProvider(req.providerId);
   }
   const direct = lookupProvider(req.model);
   if (direct) {
@@ -418,7 +423,9 @@ export async function runNativeApiSession(
   if (benchmarkModelLocked()) blockBenchmarkModelRoute('legacy-adapter');
   const startedAt = Date.now();
   const provider = resolveProviderConfig(req, lookupProvider);
-  const modelId = req.model || req.adapter.defaultModel;
+  const requestedModel = req.model || req.adapter.defaultModel;
+  const deepSeek = provider && isDeepSeekOfficial(provider.baseUrl);
+  const modelId = deepSeek ? deepSeekModelId(requestedModel) : requestedModel;
   const invalidKey = provider?.apiKey && /[^\x21-\x7E]/.test(provider.apiKey);
 
   if (!provider?.apiKey || invalidKey) {
@@ -471,10 +478,8 @@ export async function runNativeApiSession(
 
   try {
     if (provider.protocol === 'openai-compatible') {
-      const base = provider.baseUrl.replace(/\/+$/, '');
-      const endpoint = base.endsWith('/chat/completions')
-        ? base
-        : `${base}/chat/completions`;
+      const endpoint = openAiEndpoint(provider.baseUrl, 'chat/completions');
+      const stream = deepSeek && req.stream === true;
 
       const messages: Array<Record<string, unknown>> = [
         {role: 'system', content: req.systemPrompt},
@@ -502,14 +507,24 @@ export async function runNativeApiSession(
           model: modelId,
           messages,
           max_tokens: maxTokens,
+          ...(stream
+            ? {stream: true, stream_options: {include_usage: true}}
+            : {}),
         };
-        if (
-          req.textOnly &&
-          req.responseFormat === 'json_object' &&
-          provider.providerId === 'deepseek'
-        ) {
+        if (req.textOnly && req.responseFormat === 'json_object' && deepSeek) {
           bodyPayload['response_format'] = {type: 'json_object'};
+        }
+        if (
+          deepSeek &&
+          (req.thinking === 'off' ||
+            (!req.thinking &&
+              req.textOnly &&
+              req.responseFormat === 'json_object'))
+        ) {
           bodyPayload['thinking'] = {type: 'disabled'};
+        } else if (deepSeek && req.thinking) {
+          bodyPayload['thinking'] = {type: 'enabled'};
+          bodyPayload['reasoning_effort'] = req.thinking;
         }
         if (!req.textOnly) {
           bodyPayload['tools'] = req.readOnly
@@ -521,6 +536,7 @@ export async function runNativeApiSession(
           endpoint,
           {
             method: 'POST',
+            ...(deepSeek ? {redirect: 'error' as const} : {}),
             headers: {
               'content-type': 'application/json',
               authorization: `Bearer ${provider.apiKey}`,
@@ -568,7 +584,7 @@ export async function runNativeApiSession(
         }
 
         if (!res.ok) {
-          const errBody = await res.text();
+          const diagnostic = await providerHttpError(res, provider.apiKey);
           return {
             outcome: 'task_failure',
             finalText: assistantTexts.join('\n').trim(),
@@ -579,11 +595,15 @@ export async function runNativeApiSession(
             outputTokens,
             costUsd: finalizeCost(),
             durationSec: Math.max(0.01, (Date.now() - startedAt) / 1000),
-            diagnostic: `HTTP ${res.status}: ${errBody.slice(0, 300)}`,
+            diagnostic,
           };
         }
 
-        const data = (await res.json()) as Record<string, unknown>;
+        const data = stream
+          ? await readDeepSeekCompletion(res, delta =>
+              req.onChunk?.('assistant', delta, null),
+            )
+          : ((await res.json()) as Record<string, unknown>);
         if (data['usage'] && typeof data['usage'] === 'object') {
           const u = data['usage'] as Record<string, unknown>;
           const promptTok =
@@ -642,7 +662,7 @@ export async function runNativeApiSession(
 
         if (typeof msg['content'] === 'string' && msg['content'].trim()) {
           assistantTexts.push(msg['content']);
-          req.onChunk?.('assistant', msg['content'], null);
+          if (!stream) req.onChunk?.('assistant', msg['content'], null);
         }
 
         const toolCalls = Array.isArray(msg['tool_calls'])
@@ -652,7 +672,14 @@ export async function runNativeApiSession(
           break;
         }
 
-        messages.push(msg);
+        messages.push({
+          role: 'assistant',
+          content: msg['content'] ?? null,
+          tool_calls: toolCalls,
+          ...(deepSeek && req.thinking !== 'off'
+            ? {reasoning_content: msg['reasoning_content'] ?? ''}
+            : {}),
+        });
 
         for (const tc of toolCalls) {
           if (!tc || typeof tc !== 'object') {
@@ -702,6 +729,7 @@ export async function runNativeApiSession(
                 isError: true,
               };
           req.onChunk?.('tool', toolRes.output, toolName);
+          req.onToolResult?.({name: toolName, callId, ok: !toolRes.isError});
           if (toolRes.submission) {
             mcpSubmission = toolRes.submission;
           }
@@ -823,7 +851,7 @@ export async function runNativeApiSession(
         }
 
         if (!res.ok) {
-          const errBody = await res.text();
+          const diagnostic = await providerHttpError(res, provider.apiKey);
           return {
             outcome: 'task_failure',
             finalText: assistantTexts.join('\n').trim(),
@@ -834,7 +862,7 @@ export async function runNativeApiSession(
             outputTokens,
             costUsd: finalizeCost(),
             durationSec: Math.max(0.01, (Date.now() - startedAt) / 1000),
-            diagnostic: `HTTP ${res.status}: ${errBody.slice(0, 300)}`,
+            diagnostic,
           };
         }
 
@@ -893,6 +921,11 @@ export async function runNativeApiSession(
               inputArgs,
             );
             req.onChunk?.('tool', toolRes.output, toolName);
+            req.onToolResult?.({
+              name: toolName,
+              callId: toolId,
+              ok: !toolRes.isError,
+            });
             if (toolRes.submission) {
               mcpSubmission = toolRes.submission;
             }
@@ -929,7 +962,7 @@ export async function runNativeApiSession(
       outputTokens,
       costUsd: finalizeCost(),
       durationSec: Math.max(0.01, (Date.now() - startedAt) / 1000),
-      diagnostic: `Native API transport error: ${msg}${code ? ` (${code})` : ''}`,
+      diagnostic: `Native API transport error: ${redactProviderDiagnostic(msg, provider.apiKey)}${code ? ` (${code})` : ''}`,
     };
   }
 

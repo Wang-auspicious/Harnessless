@@ -165,7 +165,7 @@ export interface MasterChatPaneProps {
   readonly onOpenDecision?: (item: SuperAgentAttentionItem) => void;
   readonly chiefDefault?: Pick<
     import('../../../../shared/bot-group.ts').BotSidebarBotSummary,
-    'primaryCli' | 'model'
+    'primaryCli' | 'model' | 'apiModel'
   >;
   readonly pendingCommandApprovals?: readonly PendingApprovalRecord[];
   readonly swarmSnapshot?: SwarmSnapshot | null;
@@ -501,7 +501,13 @@ function MasterChatContent({
     session?.id === BOT_INBOX_SESSION_ID ? chiefDefault : undefined;
   const displayRun =
     chiefHome && !runOptions.cliId && !runOptions.providerId
-      ? {...runOptions, cliId: chiefHome.primaryCli, model: chiefHome.model}
+      ? {
+          ...runOptions,
+          ...(chiefHome.apiModel ?? {
+            cliId: chiefHome.primaryCli,
+            model: chiefHome.model || undefined,
+          }),
+        }
       : runOptions;
   const unavailableModel = isUnavailableCliModel(
     detectedClis,

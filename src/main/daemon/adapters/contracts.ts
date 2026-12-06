@@ -128,6 +128,13 @@ export interface AgentInvocationRequest {
   readonly readOnly: boolean;
   readonly textOnly?: boolean;
   readonly responseFormat?: 'json_object';
+  readonly thinking?: 'off' | 'low' | 'high' | 'max';
+  readonly stream?: boolean;
+  readonly onToolResult?: (result: {
+    name: string;
+    callId: string;
+    ok: boolean;
+  }) => void;
   readonly maxOutputTokens?: number;
   readonly maxToolTurns?: number;
   readonly fileScope?: readonly string[];
