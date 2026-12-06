@@ -260,12 +260,20 @@ export function scanDeterministicHygieneRules(input: {
 export function buildBlindAuditChecklistPrompt(input: {
   readonly changeId: string;
   readonly specExcerpt: string;
+  readonly changedFilesList?: readonly string[];
   readonly diffExcerpt: string;
   readonly probeSummary: string;
 }): string {
   const checklistLines = BLIND_AUDIT_CHECKLIST_SPEC.map(
     c => `- ${c.id} (${c.name}, ${c.maxPoints} pts): ${c.description}`,
   );
+  const filesSection = input.changedFilesList?.length
+    ? [
+        '',
+        '--- COMPLETE CHANGED FILE LIST ---',
+        ...input.changedFilesList.map(f => `- ${f}`),
+      ]
+    : [];
   return [
     'You are a zero-history independent engineering auditor.',
     'STRICT RULE: Do NOT output any numeric score or risk percentage. Your score is computed deterministically by the Harnessless rubric engine from your binary checklist.',
@@ -280,6 +288,7 @@ export function buildBlindAuditChecklistPrompt(input: {
     '',
     '--- SPEC EXCERPT ---',
     input.specExcerpt.slice(0, 3000),
+    ...filesSection,
     '',
     '--- IMPLEMENTATION DIFF ---',
     input.diffExcerpt.slice(0, 5000),
