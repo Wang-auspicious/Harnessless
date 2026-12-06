@@ -1936,6 +1936,47 @@ export function ForgeStudioApp({
     setManagedItem({kind: 'conversation', id: session.id, name: session.title});
   };
 
+  const handleManageWorkspaceItem = async (name?: string): Promise<void> => {
+    if (!managedItem) return;
+    const {kind, id} = managedItem;
+    let removedIds: readonly string[] = [];
+    if (kind === 'project') {
+      ({removedSessionIds: removedIds} = await v4Api.manageProject(id, name));
+    } else if (name === undefined) {
+      await v4Api.removeConversation(id);
+      removedIds = [id];
+    } else {
+      const {session} = await v4Api.patchSession(id, {title: name});
+      setOpenTabs(tabs =>
+        tabs.map(tab =>
+          tab.sessionId === id ? {...tab, title: session.title} : tab,
+        ),
+      );
+    }
+
+    const active = selectedSession.current;
+    if (name === undefined) {
+      const removed = new Set(removedIds);
+      setOpenTabs(tabs => tabs.filter(tab => !removed.has(tab.sessionId)));
+      setNavHistory(entries =>
+        entries.map(entry =>
+          entry.sessionId && removed.has(entry.sessionId)
+            ? {...entry, sessionId: null, chatAnchor: undefined}
+            : entry,
+        ),
+      );
+      if (active && removed.has(active)) {
+        setActiveSessionId(null);
+        setActiveCenterTabId(null);
+        setInspectorOpen(false);
+      }
+    } else if (active && (kind === 'project' || active === id)) {
+      void loadSessionDetail(active);
+    }
+    await loadBootstrap();
+    setManagedItem(null);
+  };
+
   const handleOnboardFolder = async (folderPath: string): Promise<void> => {
     const version = ++selectionVersion.current;
     await withBusy(async () => {
@@ -4657,31 +4698,7 @@ export function ForgeStudioApp({
           language={language}
           busy={busy}
           onClose={() => setManagedItem(null)}
-          onSave={async name => {
-            await withBusy(async () => {
-              if (managedItem.kind === 'project') {
-                await v4Api.manageProject(managedItem.id, name);
-              } else if (name === undefined) {
-                await v4Api.removeConversation(managedItem.id);
-              } else {
-                await v4Api.patchSession(managedItem.id, {title: name});
-              }
-              const active = sessions.find(
-                s => s.id === selectedSession.current,
-              );
-              if (
-                active &&
-                (managedItem.kind === 'project'
-                  ? active.repoId === managedItem.id
-                  : active.id === managedItem.id)
-              ) {
-                if (name === undefined) setActiveSessionId(null);
-                else await loadSessionDetail(active.id);
-              }
-              setManagedItem(null);
-              await loadBootstrap();
-            });
-          }}
+          onSave={handleManageWorkspaceItem}
         />
       )}
       {folderDialogOpen ? (
