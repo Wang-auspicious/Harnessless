@@ -149,7 +149,7 @@ function buildFocusedTaskHorizontalLevel(
     {
       id: `${task.id}:cp-impl`,
       title: `${task.code} · ${task.title}`,
-      subtitle: 'codex · gpt-6-luna',
+      subtitle: linkedThread?.modelLabel || 'codex · gpt-6.2-sol',
       description: isEn
         ? 'Implement scoped changes in isolated git worktree'
         : '在独立隔离工作树中实施最小改动并自检',
@@ -833,7 +833,7 @@ export function ExecutionFlowCanvas({
                   }}
                 >
                   {tab === 'summary'
-                    ? t(language, '任务摘要 MD', 'MD Summary')
+                    ? t(language, '摘要', 'Summary')
                     : tab === 'input'
                       ? 'Input'
                       : tab === 'output'
