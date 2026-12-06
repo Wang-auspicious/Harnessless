@@ -21,6 +21,7 @@ import type {
   UnifiedThreadProjection,
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {visibleWithOverflow} from '../../../../shared/sidebar-list-overflow.ts';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
 import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
@@ -34,6 +35,31 @@ import {
   type SidebarSessionNode,
   type SidebarWorkerNode,
 } from './sidebarProjectTree.ts';
+
+function dedupeWorkerBots(
+  workers: readonly SidebarWorkerNode[],
+): readonly SidebarProjectBotPresence[] {
+  const byKey = new Map<string, SidebarProjectBotPresence>();
+  const visit = (node: SidebarWorkerNode): void => {
+    const key = node.thread.botId || node.brand;
+    const label = node.thread.botName || node.thread.modelLabel || node.brand;
+    const isWorking = node.isSpinning || node.isActive;
+    const seen = byKey.get(key);
+    if (!seen) {
+      byKey.set(key, {
+        brand: node.brand,
+        botId: node.thread.botId || undefined,
+        label,
+        isWorking,
+      });
+    } else if (isWorking && !seen.isWorking) {
+      byKey.set(key, {...seen, isWorking: true});
+    }
+    node.children.forEach(visit);
+  };
+  workers.forEach(visit);
+  return [...byKey.values()];
+}
 
 function InboxTrayIcon(): ReactElement {
   return (
@@ -1016,11 +1042,12 @@ export function StudioSidebar({
                         expandedWorkflows[foldKey] ?? defaultExpanded;
                       const showAllWorkers =
                         expandedWorkerLists[foldKey] ?? false;
-                      const visibleWorkers = showAllWorkers
-                        ? currentWorkers
-                        : currentWorkers.slice(0, 5);
-                      const hiddenWorkerCount =
-                        currentWorkers.length - visibleWorkers.length;
+                      const workerPage = visibleWithOverflow(
+                        currentWorkers,
+                        showAllWorkers ? currentWorkers.length : 5,
+                      );
+                      const visibleWorkers = workerPage.visible;
+                      const hiddenWorkerCount = workerPage.hiddenCount;
                       const totalChildCount =
                         node.totalWorkerCount + node.forkChildren.length;
 
@@ -1120,7 +1147,7 @@ export function StudioSidebar({
                                 }));
                               }}
                             >
-                              <span>
+                              <span className="nav-session-fold-label">
                                 {hasForks
                                   ? t(
                                       language,
@@ -1129,14 +1156,23 @@ export function StudioSidebar({
                                     )
                                   : t(
                                       language,
-                                      `${node.totalWorkerCount} 个线程`,
-                                      `${node.totalWorkerCount} threads`,
+                                      `${node.totalWorkerCount} 个智能体`,
+                                      `${node.totalWorkerCount} agents`,
                                     )}
                               </span>
-                              <CdsIcon
-                                name={isExpanded ? 'CaretDown' : 'CaretRight'}
-                                size="xs"
-                              />
+                              {!isExpanded && node.workerNodes.length > 0 ? (
+                                <ProjectBotAvatarStack
+                                  bots={dedupeWorkerBots(node.workerNodes)}
+                                  theme={theme}
+                                  compact
+                                />
+                              ) : null}
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={isExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                             </button>
                           ) : null}
 
@@ -1145,7 +1181,7 @@ export function StudioSidebar({
                               className="cds-tree-workers"
                               data-testid={`sidebar-session-workers-${s.id}`}
                             >
-                              {visibleWorkers.map(worker =>
+                              {visibleWorkers.map((worker: SidebarWorkerNode) =>
                                 renderWorkerNode(worker, s.id, 3),
                               )}
                               {archivedWorkers.length > 0 && (
@@ -1191,7 +1227,7 @@ export function StudioSidebar({
                                     }))
                                   }
                                 >
-                                  {t(language, '收起', 'Show less')}
+                                  {t(language, '收起', 'Show fewer')}
                                 </button>
                               ) : null}
                             </div>
@@ -1368,12 +1404,12 @@ export function StudioSidebar({
                                 }))
                               }
                             >
-                              <CdsIcon
-                                name={
-                                  folderExpanded ? 'CaretDown' : 'CaretRight'
-                                }
-                                size="xs"
-                              />
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={folderExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                               <span
                                 className="sbs-project-mark"
                                 style={{

@@ -5093,6 +5093,22 @@ body.studio .cds-ws-folder-name {
   white-space: nowrap;
 }
 
+body.studio .cds-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: transform 120ms ease;
+}
+
+body.studio .cds-fold-chevron[data-open] {
+  transform: rotate(0deg);
+}
+
+body.studio .cds-fold-chevron:not([data-open]) {
+  transform: rotate(-90deg);
+}
+
 body.studio .cds-ws-folder-actions {
   display: inline-flex;
   align-items: center;
@@ -6743,6 +6759,25 @@ body.studio #studio-sidebar .nav-session-fold {
   background: transparent;
   cursor: pointer;
   text-align: start;
+}
+body.studio #studio-sidebar .nav-session-fold-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack {
+  margin-inline-start: auto;
+  padding-inline-end: 2px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar-inner {
+  width: 11px;
+  height: 11px;
 }
 body.studio #studio-sidebar .nav-thread-line .cds-tree-worker-title {
   flex: 1;
