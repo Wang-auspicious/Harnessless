@@ -58,7 +58,7 @@ export function receiptForTool(
 }
 
 type ToolBlock =
-  | {kind: 'tools'; items: StreamToolCallItem[]}
+  | {kind: 'tools'; items: StreamToolCallItem[]; label?: string}
   | {kind: 'artifact'; id: string; item: StreamToolCallItem}
   | {kind: 'commentary' | 'summary'; id: string; text: string};
 
@@ -70,14 +70,14 @@ export function toolBlocks(
 ) {
   const blocks: ToolBlock[] = [];
   const byId = new Map(items.map(item => [item.callId ?? item.id, item]));
-  function append(item: StreamToolCallItem) {
+  function append(item: StreamToolCallItem, label?: string) {
     if (item.artifact) {
       blocks.push({kind: 'artifact', id: item.id, item});
       return;
     }
     const last = blocks.at(-1);
     if (last?.kind === 'tools') last.items.push(item);
-    else blocks.push({kind: 'tools', items: [item]});
+    else blocks.push({kind: 'tools', items: [item], label});
   }
   if (
     showThinking &&
@@ -100,6 +100,7 @@ export function toolBlocks(
                 ? 'failed'
                 : 'done',
         },
+        entry.batchLabel,
       );
       byId.delete(entry.id);
     } else if (entry.kind === 'commentary' || showThinking) blocks.push(entry);

@@ -23,7 +23,15 @@ import type {
   UnifiedThreadProjection,
   UnifiedThreadStatus,
 } from '../../shared/v4-types.ts';
-import type {SwarmThreadRecord} from '../../shared/swarm-types.ts';
+import {
+  detectWorktreePullRequest,
+  getCachedWorktreePullRequest,
+} from '../git/thread-pr-tracker.ts';
+import {readThreadUserMetaMap} from '../daemon/runtime-media-and-thread-routes.ts';
+import type {
+  SwarmThreadRecord,
+  ThreadPullRequestMeta,
+} from '../../shared/swarm-types.ts';
 
 const TINTS: readonly UnifiedThreadProjection['colorToken'][] = [
   'sage',
@@ -203,11 +211,41 @@ function threadIsArchived(store: ForgeStore, threadId: string) {
   );
 }
 
+function parseStoredPr(
+  raw: string | null | undefined,
+): ThreadPullRequestMeta | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as ThreadPullRequestMeta;
+    return parsed &&
+      typeof parsed.number === 'number' &&
+      typeof parsed.url === 'string'
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolvePullRequestNonBlocking(
+  worktreePath: string | null,
+  branch: string | null,
+  storedPrJson: string | null | undefined,
+): ThreadPullRequestMeta | null {
+  const cached = getCachedWorktreePullRequest(worktreePath, branch);
+  if (cached !== undefined) return cached;
+  if (worktreePath && branch && branch !== 'main' && branch !== 'master') {
+    void detectWorktreePullRequest(worktreePath, branch).catch(() => null);
+  }
+  return parseStoredPr(storedPrJson);
+}
+
 function projectChiefRow(
   store: ForgeStore,
   master: MasterAgentEngine,
   row: Record<string, unknown>,
   nowMs = Date.now(),
+  metaMap?: ReturnType<typeof readThreadUserMetaMap>,
 ): UnifiedThreadProjection {
   const id = String(row.id);
   const sessionId = String(row.session_id);
@@ -293,10 +331,28 @@ function projectChiefRow(
     eventSummary ||
     String(row.goal ?? '').slice(0, 160);
 
+  const userMeta = (metaMap ?? readThreadUserMetaMap(store.db)).get(id);
+  const branch =
+    typeof row.branch === 'string' && row.branch ? row.branch : null;
+  const worktreePath =
+    typeof row.worktree_path === 'string' && row.worktree_path
+      ? row.worktree_path
+      : null;
+  const pullRequest = resolvePullRequestNonBlocking(
+    worktreePath,
+    branch,
+    userMeta?.prJson,
+  );
   return {
     threadId: id,
     source: 'chief',
-    archived: threadIsArchived(store, id),
+    archived: userMeta?.archived ?? threadIsArchived(store, id),
+    pinned: userMeta?.pinned ?? false,
+    completed: userMeta?.completed ?? false,
+    section: userMeta?.section,
+    keepAwake: userMeta?.keepAwake ?? false,
+    forkedFromThreadId: userMeta?.forkedFromThreadId ?? null,
+    pullRequest,
     threadKind,
     sessionId,
     sourceSessionId,
@@ -308,7 +364,7 @@ function projectChiefRow(
     botName: identity.botName,
     vendorBrand: identity.vendorBrand,
     modelLabel: identity.modelLabel,
-    title: String(row.title),
+    title: userMeta?.customTitle || String(row.title),
     goal: String(row.goal),
     mode: String(row.mode || 'auto'),
     priority:
@@ -322,20 +378,23 @@ function projectChiefRow(
     activeOperation: operation,
     lastSummary,
     error: errorText,
-    branch: typeof row.branch === 'string' && row.branch ? row.branch : null,
-    worktreePath:
-      typeof row.worktree_path === 'string' && row.worktree_path
-        ? row.worktree_path
-        : null,
+    branch,
+    worktreePath,
     terminalId: typeof row.terminal_id === 'string' ? row.terminal_id : null,
     parentThreadId:
-      typeof row.parent_thread_id === 'string' && row.parent_thread_id
-        ? row.parent_thread_id
-        : null,
+      userMeta?.parentThreadId !== undefined
+        ? userMeta.parentThreadId
+        : typeof row.parent_thread_id === 'string' && row.parent_thread_id
+          ? row.parent_thread_id
+          : null,
     colorToken: pickTint(botId + ':' + id),
     eventCount: Number(stats?.cnt ?? 0),
     unread:
-      status === 'done' || status === 'failed' || status === 'awaiting_human',
+      userMeta?.unread !== undefined
+        ? userMeta.unread
+        : status === 'done' ||
+          status === 'failed' ||
+          status === 'awaiting_human',
     isStalled,
     heartbeatAt,
     updatedAt,
@@ -348,11 +407,22 @@ function projectSwarmRow(
   master: MasterAgentEngine,
   th: SwarmThreadRecord,
   parentChiefId: string | null,
+  metaMap?: ReturnType<typeof readThreadUserMetaMap>,
 ): UnifiedThreadProjection {
   const sess = store.v4.getSession(th.sessionId);
   const repo = sess?.repoId ? store.getRepository(sess.repoId) : null;
   const botId = th.activeAgentId || th.subagents[0] || 'agent-coordinator';
-  const identity = resolveBotIdentity(master, botId, '');
+  const identity = resolveBotIdentity(master, botId, th.modelLabel ?? '');
+  const userMeta = (metaMap ?? readThreadUserMetaMap(store.db)).get(
+    th.threadId,
+  );
+  const pullRequest =
+    th.pullRequest ??
+    resolvePullRequestNonBlocking(
+      sess?.workspacePath ?? null,
+      null,
+      userMeta?.prJson,
+    );
   const status: UnifiedThreadStatus =
     th.status === 'awaiting_human'
       ? 'awaiting_human'
@@ -385,7 +455,13 @@ function projectSwarmRow(
   return {
     threadId: th.threadId,
     source: 'swarm',
-    archived: threadIsArchived(store, th.threadId),
+    archived: userMeta?.archived ?? threadIsArchived(store, th.threadId),
+    pinned: userMeta?.pinned ?? false,
+    completed: userMeta?.completed ?? false,
+    section: userMeta?.section,
+    keepAwake: userMeta?.keepAwake ?? false,
+    forkedFromThreadId: userMeta?.forkedFromThreadId ?? null,
+    pullRequest,
     threadKind: th.fileScope.length > 0 ? 'engineering' : 'bot_task',
     sessionId: th.sessionId,
     sourceSessionId: th.sessionId,
@@ -400,8 +476,8 @@ function projectSwarmRow(
     botId,
     botName: identity.botName,
     vendorBrand: identity.vendorBrand,
-    modelLabel: identity.modelLabel,
-    title: th.title,
+    modelLabel: th.modelLabel || identity.modelLabel,
+    title: userMeta?.customTitle || th.title,
     goal: goalText,
     mode: th.phaseId,
     priority: 'medium',
@@ -410,14 +486,21 @@ function projectSwarmRow(
     activeOperation: status === 'running' ? th.phaseId : null,
     lastSummary: th.summary,
     error: status === 'failed' ? th.summary : null,
-    branch: null,
+    branch: pullRequest?.branch ?? null,
     worktreePath: sess?.workspacePath ?? null,
     terminalId: null,
-    parentThreadId: parentChiefId,
+    parentThreadId:
+      userMeta?.parentThreadId !== undefined
+        ? userMeta.parentThreadId
+        : parentChiefId,
     colorToken: th.colorToken,
     eventCount: 1,
     unread:
-      status === 'done' || status === 'failed' || status === 'awaiting_human',
+      userMeta?.unread !== undefined
+        ? userMeta.unread
+        : status === 'done' ||
+          status === 'failed' ||
+          status === 'awaiting_human',
     isStalled: false,
     heartbeatAt: th.updatedAt,
     updatedAt: th.updatedAt,

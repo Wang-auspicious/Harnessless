@@ -12,6 +12,7 @@ import {
   handleBotWorkspaceRoute,
 } from './bot-workspace-routes.ts';
 import {handleOrchestrationRoute} from './orchestration-routes.ts';
+import {handleRuntimeMediaAndThreadRoutes} from './runtime-media-and-thread-routes.ts';
 import {
   checkOpenSpecConsistency,
   listOpenSpecChanges,
@@ -224,6 +225,9 @@ export async function handleV4Route(
     path.startsWith('/api/v4/orchestration/')
   )
     return handleOrchestrationRoute(req, res, url, master, helpers);
+  if (await handleRuntimeMediaAndThreadRoutes(req, res, url, master, helpers)) {
+    return true;
+  }
   if (
     await master.withWorkspaceSuite(
       url.searchParams.get('suiteSessionId'),
@@ -1326,7 +1330,84 @@ export async function handleV4Route(
   // Magpie-Inspired Model Gateway, Providers, Routing, Profiles, Agents, Connectors
   // =========================================================================
   if (method === 'GET' && path === '/api/v4/gateway') {
-    helpers.sendJson(res, 200, master.gateway.getSnapshot());
+    const sync = url.searchParams.get('sync') === '1';
+    if (sync) {
+      helpers.sendJson(
+        res,
+        200,
+        (await master.gateway.syncLocalGateway()).gateway,
+      );
+    } else {
+      helpers.sendJson(res, 200, master.gateway.getSnapshot());
+    }
+    return true;
+  }
+
+  if (method === 'POST' && path === '/api/v4/gateway/sync') {
+    helpers.sendJson(res, 200, await master.gateway.syncLocalGateway());
+    return true;
+  }
+
+  const interruptMatch = /^\/api\/v4\/sessions\/([^/]+)\/interrupt$/.exec(path);
+  if (method === 'POST' && interruptMatch) {
+    const sessionId = decodeURIComponent(interruptMatch[1]!);
+    helpers.sendJson(res, 200, master.collab.interruptSessionTurn(sessionId));
+    return true;
+  }
+
+  const retryTurnMatch = /^\/api\/v4\/sessions\/([^/]+)\/retry$/.exec(path);
+  if (method === 'POST' && retryTurnMatch) {
+    const sessionId = decodeURIComponent(retryTurnMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const noticePostId = reqString(body, 'noticePostId', 200);
+    const thinkingLevel = optEnum(body, 'thinkingLevel', [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ] as const);
+    const rawComposerRun =
+      body.composerRun &&
+      typeof body.composerRun === 'object' &&
+      !Array.isArray(body.composerRun)
+        ? (body.composerRun as Record<string, unknown>)
+        : undefined;
+    const composerRun = rawComposerRun
+      ? {
+          cliId: optEnum(rawComposerRun, 'cliId', [
+            'claude',
+            'codex',
+            'gemini',
+            'opencode',
+            'pi',
+          ] as const),
+          providerId:
+            optString(rawComposerRun, 'providerId', '', 120) || undefined,
+          model: optString(rawComposerRun, 'model', '', 200) || undefined,
+          thinkingLevel: optEnum(rawComposerRun, 'thinkingLevel', [
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+          ] as const),
+          mode: optEnum(rawComposerRun, 'mode', [
+            'live',
+            'auto',
+            'local',
+          ] as const),
+        }
+      : undefined;
+    const retryResult = await master.collab.retrySessionTurn(sessionId, {
+      noticePostId,
+      composerRun,
+      thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
+    });
+    helpers.sendJson(res, 200, {
+      ...retryResult,
+      session: master.getSessionDetail(sessionId),
+    });
     return true;
   }
 

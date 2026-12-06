@@ -3,7 +3,8 @@
  * for calm, low-noise conversation streams.
  */
 
-export type SummaryOutcome = 'succeeded' | 'failed' | 'blocked' | 'pending';
+export type SummaryOutcome =
+  'succeeded' | 'failed' | 'blocked' | 'stopped' | 'pending';
 export type SummaryLocale = 'en' | 'zh-CN';
 
 export interface SummaryCall {
@@ -20,6 +21,7 @@ export interface SummaryPart {
   readonly count: number;
   readonly failed?: number;
   readonly blocked?: number;
+  readonly stopped?: number;
   readonly isError?: boolean;
 }
 
@@ -41,6 +43,8 @@ const EN_WORDS = {
   steer: ['Steered', 'a thread', '# threads'],
   note: ['Saved', 'a note or decision', '# notes or decisions'],
   fetch: ['Fetched', 'a page', '# pages'],
+  skill: ['Ran', 'a skill', '# skills'],
+  tool_search: ['Loaded', 'tools'],
   uncategorized: ['Used', 'a tool', '# tools'],
 } as const satisfies Record<string, WordEntry>;
 
@@ -62,6 +66,8 @@ const ZH_WORDS: Record<Category, WordEntry> = {
   steer: ['指导了', '1 条线程', '# 条线程'],
   note: ['保存了', '1 条笔记或决策', '# 条笔记或决策'],
   fetch: ['获取了', '1 个页面', '# 个页面'],
+  skill: ['调用了', '1 个技能', '# 个技能'],
+  tool_search: ['加载了', '工具'],
   uncategorized: ['调用了', '1 个工具', '# 个工具'],
 };
 
@@ -97,6 +103,13 @@ const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   fetch: 'fetch',
   agent: 'task',
   task: 'task',
+  start_session: 'task',
+  startsession: 'task',
+  skill: 'skill',
+  run_skill: 'skill',
+  toolsearch: 'tool_search',
+  tool_search: 'tool_search',
+  load_tools: 'tool_search',
   todowrite: 'todo',
   update_plan: 'todo',
 };
@@ -145,6 +158,7 @@ export function summarizeToolCallsText(
   if (calls.length === 0) {
     return {text: '', hasError: false, parts: []};
   }
+  const FILE_CATS = new Set<Category>(['read', 'view', 'write', 'edit']);
   const groups = new Map<Category, Map<string, SummaryOutcome | undefined>>();
   for (const call of calls) {
     const cat =
@@ -156,7 +170,57 @@ export function summarizeToolCallsText(
       map = new Map();
       groups.set(cat, map);
     }
-    map.set(call.key, call.outcome);
+    const dedupeKey =
+      FILE_CATS.has(cat) && call.filePath?.trim()
+        ? call.filePath.trim().replaceAll('\\', '/').toLowerCase()
+        : call.key;
+    const prev = map.get(dedupeKey);
+    const next =
+      prev === 'failed' || call.outcome === 'failed'
+        ? 'failed'
+        : prev === 'blocked' || call.outcome === 'blocked'
+          ? 'blocked'
+          : prev === 'stopped' && call.outcome !== 'succeeded'
+            ? 'stopped'
+            : (call.outcome ?? prev);
+    map.set(dedupeKey, next);
+  }
+
+  // Merge multi-op file actions on the exact same single file (e.g. "Read, edited foo.ts").
+  if (
+    groups.size > 1 &&
+    [...groups.keys()].every(cat => FILE_CATS.has(cat)) &&
+    [...groups.values()].every(m => m.size === 1)
+  ) {
+    const uniqueFiles = new Set(
+      calls.map(c => c.filePath?.trim().replaceAll('\\', '/')).filter(Boolean),
+    );
+    if (uniqueFiles.size === 1) {
+      const fileName = [...uniqueFiles][0]!.split('/').pop() ?? '';
+      const table = locale === 'zh-CN' ? ZH_WORDS : EN_WORDS;
+      const verbs = [...groups.keys()].map((cat, idx) => {
+        const v = table[cat][0];
+        return locale === 'en' && idx > 0 ? v.toLowerCase() : v;
+      });
+      const failed = calls.filter(c => c.outcome === 'failed').length;
+      const text =
+        locale === 'en'
+          ? `${verbs.join(', ')} ${fileName}${failed ? ` (${failed} failed)` : ''}`
+          : `${verbs.join('并')} ${fileName}${failed ? `（${failed} 个失败）` : ''}`;
+      return {
+        text,
+        hasError: failed > 0,
+        parts: [
+          {
+            verb: verbs.join(locale === 'en' ? ', ' : '并'),
+            meta: fileName,
+            plainMeta: fileName,
+            count: calls.length,
+            ...(failed ? {failed, isError: failed >= calls.length} : {}),
+          },
+        ],
+      };
+    }
   }
 
   const parts: SummaryPart[] = [];
@@ -165,24 +229,40 @@ export function summarizeToolCallsText(
 
   for (const [cat, map] of groups.entries()) {
     const count = map.size;
-    const failed = [...map.values()].filter(v => v === 'failed').length;
-    const blocked = [...map.values()].filter(v => v === 'blocked').length;
+    const values = [...map.values()];
+    const failed = values.filter(v => v === 'failed').length;
+    const blocked = values.filter(v => v === 'blocked').length;
+    const stopped = values.filter(v => v === 'stopped').length;
     if (failed > 0) hasError = true;
     const [verb, one, many] = table[cat] as WordEntry;
-    let meta = (count === 1 || !many ? one : many).replace('#', String(count));
-    const plainMeta = meta;
+    const baseMeta = (count === 1 || !many ? one : many).replace(
+      '#',
+      String(count),
+    );
+    const plainMeta =
+      stopped > 0
+        ? locale === 'zh-CN'
+          ? `${baseMeta}（${stopped} 个已停止）`
+          : `${baseMeta} (${stopped} stopped)`
+        : baseMeta;
+    let meta = plainMeta;
     if (failed > 0 || blocked > 0) {
       const notes =
         locale === 'zh-CN'
           ? [
               ...(failed ? [`${failed} 个失败`] : []),
               ...(blocked ? [`${blocked} 个待批`] : []),
+              ...(stopped ? [`${stopped} 个已停止`] : []),
             ].join('，')
           : [
               ...(failed ? [`${failed} failed`] : []),
               ...(blocked ? [`${blocked} blocked`] : []),
+              ...(stopped ? [`${stopped} stopped`] : []),
             ].join(', ');
-      meta += locale === 'zh-CN' ? `（${notes}）` : ` (${notes})`;
+      meta =
+        locale === 'zh-CN'
+          ? `${baseMeta}（${notes}）`
+          : `${baseMeta} (${notes})`;
     }
     parts.push({
       verb,
@@ -191,6 +271,7 @@ export function summarizeToolCallsText(
       count,
       ...(failed ? {failed} : {}),
       ...(blocked ? {blocked} : {}),
+      ...(stopped ? {stopped} : {}),
       ...(failed >= count ? {isError: true} : {}),
     });
   }

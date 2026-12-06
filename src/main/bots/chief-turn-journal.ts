@@ -151,4 +151,66 @@ export class ChiefTurnJournal {
       .prepare('SELECT reply_id FROM v4_chief_turn_progress WHERE post_id=?')
       .get(postId)?.reply_id;
   }
+  reopenForRetry(postId: string) {
+    const row = this.store.db
+      .prepare(
+        'SELECT progress_json FROM v4_chief_turn_progress WHERE post_id=?',
+      )
+      .get(postId) as {progress_json?: string} | undefined;
+    if (!row?.progress_json) return;
+    try {
+      const parsed = JSON.parse(String(row.progress_json)) as Record<
+        string,
+        unknown
+      >;
+      parsed.stopped = null;
+      parsed.answer = null;
+      this.store.db
+        .prepare(
+          'UPDATE v4_chief_turn_progress SET reply_id=NULL, progress_json=?, updated_at=? WHERE post_id=?',
+        )
+        .run(JSON.stringify(parsed), new Date().toISOString(), postId);
+    } catch {
+      this.store.db
+        .prepare(
+          'UPDATE v4_chief_turn_progress SET reply_id=NULL, updated_at=? WHERE post_id=?',
+        )
+        .run(new Date().toISOString(), postId);
+    }
+  }
+  latestIncompletePlan(
+    sessionId: string,
+    channelId: string,
+    excludePostId?: string,
+  ): readonly ConversationPlanItem[] | undefined {
+    const rows = this.store.db
+      .prepare(
+        `SELECT post_id, progress_json
+         FROM v4_chief_turn_progress
+         WHERE session_id = ? AND channel_id = ?
+         ORDER BY updated_at DESC, rowid DESC
+         LIMIT 6`,
+      )
+      .all(sessionId, channelId) as Array<{
+      post_id?: string;
+      progress_json?: string;
+    }>;
+    for (const row of rows) {
+      if (excludePostId && row.post_id === excludePostId) continue;
+      if (!row.progress_json) continue;
+      try {
+        const prog = JSON.parse(
+          String(row.progress_json),
+        ) as Partial<ChiefProgress>;
+        if (!Array.isArray(prog.planItems) || prog.planItems.length === 0)
+          continue;
+        return prog.planItems.some(item => item.status !== 'completed')
+          ? prog.planItems
+          : undefined;
+      } catch {
+        // Ignore malformed progress row.
+      }
+    }
+    return undefined;
+  }
 }

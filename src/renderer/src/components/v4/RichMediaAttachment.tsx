@@ -1,5 +1,6 @@
 import {useState, type ReactElement} from 'react';
 import type {PostAttachment, WorkspaceTabId} from '../../api/v4-types.ts';
+import {resolveApiMediaUrl} from '../../api/v4-client.ts';
 import {CdsIcon, FileTypeIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
 import {formatBytes, t, type StudioLang} from './studioLocale.ts';
@@ -309,30 +310,20 @@ export function RichMediaAttachment({
     );
   }
 
-  // 5. Image Media (X-style frame + lightbox click)
+  // 5. Image Media (Clean rounded tile; clicking opens carousel lightbox)
   if (attachment.kind === 'image' && attachment.url) {
+    const label = attachment.fileName || attachment.title || 'image.png';
+    const resolvedUrl = resolveApiMediaUrl(attachment.url) ?? attachment.url;
     return (
-      <figure className="sd-media-frame" style={{margin: 0}}>
-        <img
-          src={attachment.url}
-          alt={attachment.title}
-          onClick={() => onZoomImage?.(attachment.url!, attachment.title)}
-        />
-        {attachment.title ? (
-          <figcaption className="sd-media-caption">
-            <span>{attachment.title}</span>
-            <button
-              type="button"
-              className="sd-btn"
-              style={{height: 22, padding: '0 7px', fontSize: 11}}
-              onClick={() => onZoomImage?.(attachment.url!, attachment.title)}
-            >
-              <CdsIcon name="ZoomIn" size="xs" />
-              <span>{t(language, '大图', 'Expand')}</span>
-            </button>
-          </figcaption>
-        ) : null}
-      </figure>
+      <button
+        type="button"
+        className="cds-image-tile"
+        data-testid="chat-image-tile"
+        aria-label={label}
+        onClick={() => onZoomImage?.(resolvedUrl, label)}
+      >
+        <img src={resolvedUrl} alt={label} loading="lazy" />
+      </button>
     );
   }
 

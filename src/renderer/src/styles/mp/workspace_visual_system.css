@@ -3748,24 +3748,51 @@ body.studio .mpw-claude-foot-btn {
   transition: background-color 120ms ease;
 }
 
+body.studio .mpw-claude-foot-btn.is-model-effort {
+  gap: 6px;
+  padding: 0 7px;
+  border-radius: 7px;
+}
+
 body.studio .mpw-claude-foot-btn #composer-model-label,
 body.studio .mpw-claude-foot-btn .mpw-perm-label {
   display: inline-block;
-  max-width: 230px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap !important;
   line-height: 24px;
 }
 
-body.studio .mpw-claude-foot-btn:hover {
-  background: var(--ws-surface-hover);
-}
-
-body.studio .mpw-claude-foot-btn.is-effort-muted {
+body.studio .mpw-effort-inline {
   color: var(--ws-ink-muted);
   font-weight: 450;
-  padding: 0 4px;
+  font-size: 12.5px;
+  line-height: 24px;
+  flex-shrink: 0;
+}
+
+body.studio .mpw-model-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-ink-muted);
+}
+
+body.studio .mpw-model-pin-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.studio .mpw-claude-foot-btn:hover,
+body.studio .mpw-claude-foot-btn[aria-expanded='true'] {
+  background: var(--ws-surface-hover);
 }
 
 body.studio .mpw-claude-foot-btn.is-perm {
@@ -3979,6 +4006,35 @@ body.studio .mpw-effort-info-dot {
   justify-content: center;
 }
 
+body.studio .mpw-ios-switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--ws-border-strong);
+  transition: background-color 140ms ease;
+}
+
+body.studio .mpw-ios-switch::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 140ms ease;
+}
+
+body.studio .mpw-ios-switch.is-on {
+  background: #257de0;
+}
+
+body.studio .mpw-ios-switch.is-on::after {
+  transform: translateX(14px);
+}
 
 /* Context Ring Popover (1:1 agy-context-ring / claude-context-ring palette & layout) */
 body.studio {
@@ -5093,6 +5149,22 @@ body.studio .cds-ws-folder-name {
   white-space: nowrap;
 }
 
+body.studio .cds-fold-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  transition: transform 120ms ease;
+}
+
+body.studio .cds-fold-chevron[data-open] {
+  transform: rotate(0deg);
+}
+
+body.studio .cds-fold-chevron:not([data-open]) {
+  transform: rotate(-90deg);
+}
+
 body.studio .cds-ws-folder-actions {
   display: inline-flex;
   align-items: center;
@@ -5113,8 +5185,8 @@ body.studio .cds-ws-folder-hover-actions {
   background: linear-gradient(
     90deg,
     transparent 0%,
-    var(--ws-sidebar-bg, #f9f8f6) 24%,
-    var(--ws-sidebar-bg, #f9f8f6) 100%
+    var(--ws-sidebar) 24%,
+    var(--ws-sidebar) 100%
   );
   opacity: 0;
   pointer-events: none;
@@ -5315,7 +5387,7 @@ body.studio .cds-tree-worker-presence {
   width: 5px;
   height: 5px;
   border-radius: 999px;
-  box-shadow: 0 0 0 1.25px var(--ws-sidebar-bg, #f9f8f6);
+  box-shadow: 0 0 0 1.25px var(--ws-sidebar);
   background: var(--ws-ink-muted);
 }
 
@@ -5910,7 +5982,7 @@ body.studio .cds-rail-dot {
   height: 6px;
   border-radius: 999px;
   background: var(--mp-clay, #d97757);
-  box-shadow: 0 0 0 1.5px var(--ws-sidebar-bg, #f9f8f6);
+  box-shadow: 0 0 0 1.5px var(--ws-sidebar);
 }
 
 /* Interactive Breadcrumb Topbar (Image 3 + Video 2) */
@@ -6743,6 +6815,25 @@ body.studio #studio-sidebar .nav-session-fold {
   background: transparent;
   cursor: pointer;
   text-align: start;
+}
+body.studio #studio-sidebar .nav-session-fold-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack {
+  margin-inline-start: auto;
+  padding-inline-end: 2px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+body.studio #studio-sidebar .nav-session-fold .cds-proj-bot-stack.is-compact .cds-proj-bot-avatar-inner {
+  width: 11px;
+  height: 11px;
 }
 body.studio #studio-sidebar .nav-thread-line .cds-tree-worker-title {
   flex: 1;

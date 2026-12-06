@@ -21,19 +21,49 @@ import type {
   UnifiedThreadProjection,
 } from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
+import {visibleWithOverflow} from '../../../../shared/sidebar-list-overflow.ts';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {SidebarBotsSection} from './bots/SidebarBotsSection.tsx';
 import type {WorkspaceItem} from './WorkspaceItemDialog.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
+import {
+  ThreadContextMenu,
+  type ThreadMenuAction,
+} from './ThreadContextMenu.tsx';
+import {ThreadPrIcon} from './ThreadPrIcon.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {
   buildSidebarProjectTree,
-  formatRelativeCompact,
   resolveProjectDotColor,
   type SidebarProjectBotPresence,
   type SidebarSessionNode,
   type SidebarWorkerNode,
 } from './sidebarProjectTree.ts';
+
+function dedupeWorkerBots(
+  workers: readonly SidebarWorkerNode[],
+): readonly SidebarProjectBotPresence[] {
+  const byKey = new Map<string, SidebarProjectBotPresence>();
+  const visit = (node: SidebarWorkerNode): void => {
+    const key = node.thread.botId || node.brand;
+    const label = node.thread.botName || node.thread.modelLabel || node.brand;
+    const isWorking = node.isSpinning || node.isActive;
+    const seen = byKey.get(key);
+    if (!seen) {
+      byKey.set(key, {
+        brand: node.brand,
+        botId: node.thread.botId || undefined,
+        label,
+        isWorking,
+      });
+    } else if (isWorking && !seen.isWorking) {
+      byKey.set(key, {...seen, isWorking: true});
+    }
+    node.children.forEach(visit);
+  };
+  workers.forEach(visit);
+  return [...byKey.values()];
+}
 
 function InboxTrayIcon(): ReactElement {
   return (
@@ -170,6 +200,10 @@ export interface StudioSidebarProps {
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly activeLiveThreadId?: string | null;
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onThreadMenuAction?: (
+    thread: UnifiedThreadProjection,
+    action: ThreadMenuAction,
+  ) => void;
   readonly detectedClis?: readonly DiscoveredLocalCli[];
   readonly onLaunchCliTerminal?: (
     cliId: LocalCliId | 'shell',
@@ -241,6 +275,7 @@ export function StudioSidebar({
   liveThreads = [],
   activeLiveThreadId = null,
   onOpenLiveThread,
+  onThreadMenuAction,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -274,6 +309,15 @@ export function StudioSidebar({
   onOpenCreateBotGroup,
 }: StudioSidebarProps): ReactElement {
   const [viewsExpanded, setViewsExpanded] = useState(true);
+  const [threadCtxMenu, setThreadCtxMenu] = useState<{
+    readonly thread: UnifiedThreadProjection;
+    readonly rect: {
+      readonly top: number;
+      readonly left: number;
+      readonly right: number;
+      readonly bottom: number;
+    };
+  } | null>(null);
   const [botsCollapsed, setBotsCollapsed] = useState<boolean>(() => {
     try {
       return (
@@ -656,6 +700,20 @@ export function StudioSidebar({
             </button>
           </div>
         </div>
+        {threadCtxMenu && onThreadMenuAction ? (
+          <ThreadContextMenu
+            thread={threadCtxMenu.thread}
+            anchorRect={threadCtxMenu.rect}
+            siblingThreads={liveThreads.filter(
+              item => item.sessionId === threadCtxMenu.thread.sessionId,
+            )}
+            language={language}
+            onAction={action =>
+              onThreadMenuAction(threadCtxMenu.thread, action)
+            }
+            onClose={() => setThreadCtxMenu(null)}
+          />
+        ) : null}
       </aside>
     );
   }
@@ -914,51 +972,117 @@ export function StudioSidebar({
                       return (
                         <div
                           key={th.threadId}
-                          className={`cds-tree-worker-item ${level > 3 ? 'is-nested' : ''}`}
+                          className={`cds-tree-worker-item ${level > 3 ? 'is-nested' : ''}${th.forkedFromThreadId ? ' is-forked' : ''}${th.completed ? ' is-completed' : ''}`}
                           data-level={level}
                         >
-                          <button
-                            type="button"
-                            className={`cds-tree-worker-row nav-thread-line ${isSelected ? 'is-active' : ''}`}
-                            data-testid={`sidebar-live-thread-${th.threadId}`}
-                            data-thread-status={th.status}
-                            title={tooltipParts.join('\n')}
-                            onClick={() => {
-                              if (onOpenLiveThread) {
-                                onOpenLiveThread(th);
-                              } else if (th.rootPostId) {
-                                if (parentSessionId !== activeSessionId) {
-                                  onSelectSession(parentSessionId);
-                                }
-                                onSelectNav('chat');
-                                onOpenSwarmThread?.(th.rootPostId);
-                              }
+                          <div
+                            className={`cds-tree-worker-row-wrap${isSelected ? ' is-active' : ''}`}
+                            draggable
+                            onDragStart={event => {
+                              event.dataTransfer.setData(
+                                'application/x-harnessless-thread',
+                                th.threadId,
+                              );
+                              event.dataTransfer.effectAllowed = 'move';
+                            }}
+                            onContextMenu={event => {
+                              if (!onThreadMenuAction) return;
+                              event.preventDefault();
+                              setThreadCtxMenu({
+                                thread: th,
+                                rect: {
+                                  top: event.clientY,
+                                  bottom: event.clientY,
+                                  left: event.clientX,
+                                  right: event.clientX,
+                                },
+                              });
                             }}
                           >
-                            <span
-                              className="sbs-worker-dot"
-                              data-status={th.status}
-                              aria-hidden="true"
-                            />
-                            <AgentBrandIcon
-                              kernelId={node.brand}
-                              theme={theme}
-                              size={12}
-                            />
-                            <span className="cds-tree-worker-title">
-                              {displayTitle}
-                            </span>
-                            <span className="nav-thread-model">
-                              {th.modelLabel}
-                            </span>
-                            <time>
-                              {formatRelativeCompact(
-                                th.updatedAt,
-                                language,
-                                Date.now(),
-                              )}
-                            </time>
-                          </button>
+                            <button
+                              type="button"
+                              className={`cds-tree-worker-row nav-thread-line ${isSelected ? 'is-active' : ''}`}
+                              data-testid={`sidebar-live-thread-${th.threadId}`}
+                              data-thread-status={th.status}
+                              title={tooltipParts.join('\n')}
+                              onClick={() => {
+                                if (onOpenLiveThread) {
+                                  onOpenLiveThread(th);
+                                } else if (th.rootPostId) {
+                                  if (parentSessionId !== activeSessionId) {
+                                    onSelectSession(parentSessionId);
+                                  }
+                                  onSelectNav('chat');
+                                  onOpenSwarmThread?.(th.rootPostId);
+                                }
+                              }}
+                            >
+                              {th.forkedFromThreadId ? (
+                                <span
+                                  className="cds-tree-fork-glyph"
+                                  aria-hidden="true"
+                                  title={t(
+                                    language,
+                                    '分支线程',
+                                    'Forked thread',
+                                  )}
+                                >
+                                  <CdsIcon name="GitBranch" size="xs" />
+                                </span>
+                              ) : null}
+                              <span className="cds-tree-worker-title">
+                                {displayTitle}
+                              </span>
+                              {th.pullRequest ? (
+                                <ThreadPrIcon
+                                  pr={th.pullRequest}
+                                  language={language}
+                                  size="xs"
+                                  onOpen={
+                                    onThreadMenuAction
+                                      ? () =>
+                                          onThreadMenuAction(th, {
+                                            type: 'open_pr',
+                                          })
+                                      : undefined
+                                  }
+                                />
+                              ) : null}
+                              <span
+                                className="sbs-worker-dot"
+                                data-status={th.status}
+                                aria-hidden="true"
+                              />
+                            </button>
+                            {onThreadMenuAction ? (
+                              <button
+                                type="button"
+                                className="cds-thread-more-btn"
+                                data-testid={`thread-more-${th.threadId}`}
+                                aria-label={t(
+                                  language,
+                                  `线程操作：${displayTitle}`,
+                                  `Thread options: ${displayTitle}`,
+                                )}
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  const rect =
+                                    event.currentTarget.getBoundingClientRect();
+                                  setThreadCtxMenu({
+                                    thread: th,
+                                    rect: {
+                                      top: rect.top,
+                                      bottom: rect.bottom,
+                                      left: rect.left,
+                                      right: rect.right,
+                                    },
+                                  });
+                                }}
+                              >
+                                <CdsIcon name="Ellipsis" size="xs" />
+                              </button>
+                            ) : null}
+                          </div>
 
                           {node.children.length > 0 ? (
                             <div className="cds-tree-worker-children">
@@ -1016,11 +1140,12 @@ export function StudioSidebar({
                         expandedWorkflows[foldKey] ?? defaultExpanded;
                       const showAllWorkers =
                         expandedWorkerLists[foldKey] ?? false;
-                      const visibleWorkers = showAllWorkers
-                        ? currentWorkers
-                        : currentWorkers.slice(0, 5);
-                      const hiddenWorkerCount =
-                        currentWorkers.length - visibleWorkers.length;
+                      const workerPage = visibleWithOverflow(
+                        currentWorkers,
+                        showAllWorkers ? currentWorkers.length : 5,
+                      );
+                      const visibleWorkers = workerPage.visible;
+                      const hiddenWorkerCount = workerPage.hiddenCount;
                       const totalChildCount =
                         node.totalWorkerCount + node.forkChildren.length;
 
@@ -1120,7 +1245,7 @@ export function StudioSidebar({
                                 }));
                               }}
                             >
-                              <span>
+                              <span className="nav-session-fold-label">
                                 {hasForks
                                   ? t(
                                       language,
@@ -1129,14 +1254,23 @@ export function StudioSidebar({
                                     )
                                   : t(
                                       language,
-                                      `${node.totalWorkerCount} 个线程`,
-                                      `${node.totalWorkerCount} threads`,
+                                      `${node.totalWorkerCount} 个智能体`,
+                                      `${node.totalWorkerCount} agents`,
                                     )}
                               </span>
-                              <CdsIcon
-                                name={isExpanded ? 'CaretDown' : 'CaretRight'}
-                                size="xs"
-                              />
+                              {!isExpanded && node.workerNodes.length > 0 ? (
+                                <ProjectBotAvatarStack
+                                  bots={dedupeWorkerBots(node.workerNodes)}
+                                  theme={theme}
+                                  compact
+                                />
+                              ) : null}
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={isExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                             </button>
                           ) : null}
 
@@ -1145,7 +1279,7 @@ export function StudioSidebar({
                               className="cds-tree-workers"
                               data-testid={`sidebar-session-workers-${s.id}`}
                             >
-                              {visibleWorkers.map(worker =>
+                              {visibleWorkers.map((worker: SidebarWorkerNode) =>
                                 renderWorkerNode(worker, s.id, 3),
                               )}
                               {archivedWorkers.length > 0 && (
@@ -1191,7 +1325,7 @@ export function StudioSidebar({
                                     }))
                                   }
                                 >
-                                  {t(language, '收起', 'Show less')}
+                                  {t(language, '收起', 'Show fewer')}
                                 </button>
                               ) : null}
                             </div>
@@ -1368,12 +1502,12 @@ export function StudioSidebar({
                                 }))
                               }
                             >
-                              <CdsIcon
-                                name={
-                                  folderExpanded ? 'CaretDown' : 'CaretRight'
-                                }
-                                size="xs"
-                              />
+                              <span
+                                className="cds-fold-chevron"
+                                data-open={folderExpanded || undefined}
+                              >
+                                <CdsIcon name="CaretDown" size="xs" />
+                              </span>
                               <span
                                 className="sbs-project-mark"
                                 style={{
@@ -1784,6 +1918,18 @@ export function StudioSidebar({
           </div>
         </div>
       </div>
+      {threadCtxMenu && onThreadMenuAction ? (
+        <ThreadContextMenu
+          thread={threadCtxMenu.thread}
+          anchorRect={threadCtxMenu.rect}
+          siblingThreads={liveThreads.filter(
+            item => item.sessionId === threadCtxMenu.thread.sessionId,
+          )}
+          language={language}
+          onAction={action => onThreadMenuAction(threadCtxMenu.thread, action)}
+          onClose={() => setThreadCtxMenu(null)}
+        />
+      ) : null}
     </aside>
   );
 }

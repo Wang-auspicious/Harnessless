@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import type {
   AgentBindingKind,
+  GatewayLocalSyncResult,
   GatewaySnapshot,
   HostedAppCard,
   KernelId,
@@ -18,7 +19,6 @@ import {
 } from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {
-  localizeAgentName,
   localizeConnectorName,
   localizeProfileDescription,
   localizeProfileName,
@@ -46,9 +46,9 @@ const NAV_EN: Readonly<
   },
   models: {
     group: 'General & Models',
-    title: 'Models & Agent Bindings',
+    title: 'Models & Providers',
     description:
-      'Manage API providers, multi-key pools, and the exact model or CLI assigned to each specialist agent.',
+      'Auto-import local gateway routes with zero setup, manage API providers, and pick your default CLI engine.',
   },
   routing: {
     group: 'General & Models',
@@ -123,6 +123,7 @@ export interface SettingsModalProps {
   }) => Promise<void>;
   readonly onTestProvider: (providerId: string) => Promise<void>;
   readonly onDeleteProvider: (providerId: string) => Promise<void>;
+  readonly onSyncLocalGateway?: () => Promise<GatewayLocalSyncResult>;
   readonly onActivateProfile: (profileId: string) => Promise<void>;
   readonly onUpsertRoutingGroup: (input: {
     readonly id?: string;
@@ -186,12 +187,12 @@ const NAV_ITEMS: readonly NavItemMeta[] = [
   {
     id: 'models',
     group: '通用与模型',
-    title: '模型与角色绑定',
+    title: '模型与供应商',
     description:
-      '独立管理各家 API 供应商、密钥池，以及每位协同智能体实际绑定的模型或 CLI。',
+      '零配置导入本机网关供应商与已选模型，管理 API 密钥池与默认 CLI 引擎（对话模型可在底部栏随时切换）。',
     icon: 'Agent',
     keywords:
-      'provider anthropic openai gemini deepseek kimi ollama model agent 模型 供应商 密钥 角色',
+      'provider anthropic openai gemini deepseek kimi ollama model magpie gateway 模型 供应商 密钥',
   },
   {
     id: 'routing',
@@ -287,6 +288,72 @@ function SettingSwitch({
   );
 }
 
+function LocalGatewaySyncCard({
+  language,
+  busy,
+  providersCount,
+  routingGroupsCount,
+  onSync,
+}: {
+  readonly language: StudioLang;
+  readonly busy: boolean;
+  readonly providersCount: number;
+  readonly routingGroupsCount: number;
+  readonly onSync: () => Promise<GatewayLocalSyncResult>;
+}): ReactElement {
+  const [syncing, setSyncing] = useState(false);
+  const [statusText, setStatusText] = useState('');
+  return (
+    <div className="model-connections">
+      <div className="model-connections-heading">
+        <h3>
+          {t(
+            language,
+            '本地网关路由自动导入 (零配置)',
+            'Local Gateway Auto-Import (Zero-Config)',
+          )}
+        </h3>
+        <button
+          type="button"
+          disabled={busy || syncing}
+          onClick={() => {
+            setSyncing(true);
+            void onSync()
+              .then(res => {
+                setStatusText(
+                  res.reachable
+                    ? t(
+                        language,
+                        `已导入 ${res.providersImported} 个供应商 · ${res.modelsImported} 个已选模型 · ${res.routingGroupsImported} 条自动路由`,
+                        `Synced ${res.providersImported} providers · ${res.modelsImported} models · ${res.routingGroupsImported} routes`,
+                      )
+                    : t(
+                        language,
+                        '未检测到运行中的本地网关，已读取本地缓存配置',
+                        'Local gateway offline; using cached config if present',
+                      ),
+                );
+              })
+              .finally(() => setSyncing(false));
+          }}
+        >
+          {syncing
+            ? t(language, '同步中…', 'Syncing…')
+            : t(language, '立即扫描导入', 'Sync Gateway Now')}
+        </button>
+      </div>
+      <p className="model-connection-hint">
+        {statusText ||
+          t(
+            language,
+            `已自动接入 ${providersCount} 个碎片供应商与 ${routingGroupsCount} 条自动路由，仅展示你已加入的模型。`,
+            `Auto-synced ${providersCount} gateway providers & ${routingGroupsCount} auto-routes; showing only your enabled models.`,
+          )}
+      </p>
+    </div>
+  );
+}
+
 export function SettingsModal({
   onPruneDemos,
   open,
@@ -302,6 +369,7 @@ export function SettingsModal({
   onUpsertProvider,
   onTestProvider,
   onDeleteProvider,
+  onSyncLocalGateway,
   onActivateProfile,
   onUpsertRoutingGroup,
   onUpdateAgentBinding,
@@ -668,37 +736,54 @@ export function SettingsModal({
 
                 {activePage === 'models' ? (
                   <>
-                    {/* Agent Role Bindings — Transparently bind each specialist role to real model / routing group / CLI */}
-                    <div className="model-connections">
-                      <div className="model-connections-heading">
-                        <h3>
-                          {t(
-                            language,
-                            `团队角色模型绑定 (${agents.length} 个角色)`,
-                            `Agent Role Bindings (${agents.length} roles)`,
-                          )}
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => onChangePage('routing')}
-                        >
-                          {t(
-                            language,
-                            '管理方案与路由组 →',
-                            'Manage profiles & routing →',
-                          )}
-                        </button>
-                      </div>
-                      <p className="model-connection-hint">
-                        {t(
-                          language,
-                          '每个专业角色独立选择模型或本地引擎，杜绝黑盒伪装。未配置 API 密钥或 CLI 时会如实标注「本地规则回退」。',
-                          'Bind each specialist role to an explicit model, failover route, or CLI kernel. Unconfigured roles transparently report Local Rules Engine.',
-                        )}
-                      </p>
+                    {/* Zero-Config Local Gateway Auto-Import */}
+                    {onSyncLocalGateway ? (
+                      <LocalGatewaySyncCard
+                        language={language}
+                        busy={busy}
+                        providersCount={
+                          providers.filter(p => p.id.startsWith('magpie-'))
+                            .length
+                        }
+                        routingGroupsCount={
+                          routingGroups.filter(g =>
+                            g.id.startsWith('grp-magpie-'),
+                          ).length
+                        }
+                        onSync={onSyncLocalGateway}
+                      />
+                    ) : null}
 
-                      {agents.map(ag => (
-                        <div key={ag.id} className="model-connection-row">
+                    {/* Default CLI Engine Selector (for local CLI execution) */}
+                    {agents[0] ? (
+                      <div className="model-connections">
+                        <div className="model-connections-heading">
+                          <h3>
+                            {t(
+                              language,
+                              '默认本机 CLI 引擎',
+                              'Default Local CLI Engine',
+                            )}
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => onChangePage('clis')}
+                          >
+                            {t(
+                              language,
+                              '查看本机 CLI 状态 →',
+                              'Inspect CLI status →',
+                            )}
+                          </button>
+                        </div>
+                        <p className="model-connection-hint">
+                          {t(
+                            language,
+                            '对话时可直接在输入栏左下角随时切换任意模型或 CLI；此处仅设置后台默认 CLI 引擎。',
+                            'Switch any model or CLI anytime in the composer bar; this sets only the default local CLI runner.',
+                          )}
+                        </p>
+                        <div className="model-connection-row">
                           <div
                             style={{
                               display: 'flex',
@@ -708,190 +793,61 @@ export function SettingsModal({
                           >
                             <AgentBrandIcon
                               kernelId={resolveBrandForAgent({
-                                avatarKey: ag.avatarKey,
-                                bindingKind: ag.bindingKind,
-                                providerId: ag.providerId,
-                                harnessId: ag.harnessId,
+                                avatarKey: agents[0].avatarKey,
+                                bindingKind: agents[0].bindingKind,
+                                providerId: agents[0].providerId,
+                                harnessId: agents[0].harnessId,
                               })}
                               theme={theme}
                               size={20}
                               framed
                             />
                             <div>
-                              <strong>{localizeAgentName(ag, language)}</strong>{' '}
-                              <span
-                                style={{
-                                  fontSize: 11.5,
-                                  color: 'var(--mp-text-muted)',
-                                }}
-                              >
-                                @{ag.handle}
-                              </span>
+                              <strong>
+                                {t(language, '默认 CLI 执行器', 'Default CLI')}
+                              </strong>
                               <small>
-                                {t(language, '当前生效：', 'Active: ')}
+                                {t(language, '当前默认：', 'Default: ')}
                                 {localizeResolvedModelLabel(
-                                  ag.resolvedModelLabel,
+                                  agents[0].resolvedModelLabel,
                                   language,
                                 )}
                               </small>
                             </div>
                           </div>
-
                           <div className="model-connection-actions">
                             <label className="settings-select sd-compact-select">
                               <select
                                 aria-label={t(
                                   language,
-                                  `${ag.displayName} 绑定方式`,
-                                  `Binding mode for ${localizeAgentName(ag, language)}`,
+                                  '选择默认本机 CLI',
+                                  'Select default CLI engine',
                                 )}
-                                value={ag.bindingKind}
+                                value={agents[0].harnessId ?? 'pi'}
                                 disabled={busy}
-                                onChange={e => {
-                                  const bk = e.target.value as AgentBindingKind;
-                                  if (bk === 'routing_group') {
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: bk,
-                                      routingGroupId:
-                                        ag.routingGroupId ??
-                                        routingGroups[0]?.id ??
-                                        'grp-reasoning',
-                                    });
-                                  } else if (bk === 'cli_harness') {
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: bk,
-                                      harnessId: ag.harnessId ?? 'claude-code',
-                                    });
-                                  } else {
-                                    const firstProv = providers[0];
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: bk,
-                                      providerId:
-                                        ag.providerId ?? firstProv?.id ?? null,
-                                      modelId:
-                                        providers.find(
-                                          p =>
-                                            p.id ===
-                                            (ag.providerId ?? firstProv?.id),
-                                        )?.models[0]?.id ?? null,
-                                    });
-                                  }
-                                }}
+                                onChange={e =>
+                                  void onUpdateAgentBinding(agents[0]!.id, {
+                                    bindingKind: 'cli_harness',
+                                    harnessId: e.target.value as KernelId,
+                                  })
+                                }
                               >
-                                <option value="provider_model">指定模型</option>
-                                <option value="routing_group">
-                                  路由组自动切
-                                </option>
-                                <option value="cli_harness">
-                                  本机 CLI 引擎
-                                </option>
+                                {cliKernels.map(k => (
+                                  <option key={k.kernelId} value={k.kernelId}>
+                                    {k.displayName} (
+                                    {k.installed
+                                      ? t(language, '已就绪', 'Ready')
+                                      : t(language, '未安装', 'Not installed')}
+                                    )
+                                  </option>
+                                ))}
                               </select>
                               <CdsIcon name="CaretDownSmall" size="xs" />
                             </label>
-
-                            {ag.bindingKind === 'provider_model' ? (
-                              <label className="settings-select sd-compact-select">
-                                <select
-                                  aria-label={t(
-                                    language,
-                                    `${ag.displayName} 选择模型`,
-                                    `Select model for ${localizeAgentName(ag, language)}`,
-                                  )}
-                                  value={`${ag.providerId ?? ''}::${ag.modelId ?? ''}`}
-                                  disabled={busy}
-                                  onChange={e => {
-                                    const [pid, mid] =
-                                      e.target.value.split('::');
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: 'provider_model',
-                                      providerId: pid || null,
-                                      modelId: mid || null,
-                                    });
-                                  }}
-                                >
-                                  {providers.flatMap(p =>
-                                    p.models.map(m => (
-                                      <option
-                                        key={`${p.id}::${m.id}`}
-                                        value={`${p.id}::${m.id}`}
-                                      >
-                                        {p.name} / {m.label}
-                                      </option>
-                                    )),
-                                  )}
-                                </select>
-                                <CdsIcon name="CaretDownSmall" size="xs" />
-                              </label>
-                            ) : null}
-
-                            {ag.bindingKind === 'routing_group' ? (
-                              <label className="settings-select sd-compact-select">
-                                <select
-                                  aria-label={t(
-                                    language,
-                                    `${ag.displayName} 选择路由组`,
-                                    `Select routing group for ${localizeAgentName(ag, language)}`,
-                                  )}
-                                  value={ag.routingGroupId ?? ''}
-                                  disabled={busy}
-                                  onChange={e =>
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: 'routing_group',
-                                      routingGroupId: e.target.value,
-                                    })
-                                  }
-                                >
-                                  {routingGroups.map(g => (
-                                    <option key={g.id} value={g.id}>
-                                      {localizeRoutingGroupName(
-                                        g.name,
-                                        language,
-                                      )}
-                                    </option>
-                                  ))}
-                                </select>
-                                <CdsIcon name="CaretDownSmall" size="xs" />
-                              </label>
-                            ) : null}
-
-                            {ag.bindingKind === 'cli_harness' ? (
-                              <label className="settings-select sd-compact-select">
-                                <select
-                                  aria-label={t(
-                                    language,
-                                    `${ag.displayName} 选择 CLI`,
-                                    `Select CLI kernel for ${localizeAgentName(ag, language)}`,
-                                  )}
-                                  value={ag.harnessId ?? 'claude-code'}
-                                  disabled={busy}
-                                  onChange={e =>
-                                    void onUpdateAgentBinding(ag.id, {
-                                      bindingKind: 'cli_harness',
-                                      harnessId: e.target.value as KernelId,
-                                    })
-                                  }
-                                >
-                                  {cliKernels.map(k => (
-                                    <option key={k.kernelId} value={k.kernelId}>
-                                      {k.displayName} (
-                                      {k.installed
-                                        ? t(language, '已就绪', 'Ready')
-                                        : t(
-                                            language,
-                                            '未安装',
-                                            'Not installed',
-                                          )}
-                                      )
-                                    </option>
-                                  ))}
-                                </select>
-                                <CdsIcon name="CaretDownSmall" size="xs" />
-                              </label>
-                            ) : null}
                           </div>
                         </div>
-                      ))}
-                    </div>
+                      </div>
+                    ) : null}
 
                     {/* Providers & Multi-Key Pool */}
                     <div className="model-connections">
@@ -1024,116 +980,162 @@ export function SettingsModal({
                         </form>
                       ) : null}
 
-                      {providers.map(p => (
-                        <div key={p.id} className="model-connection-row">
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 10,
-                            }}
-                          >
-                            <AgentBrandIcon
-                              kernelId={p.kind}
-                              theme={theme}
-                              size={18}
-                              framed
-                            />
-                            <div>
-                              <strong>{p.name}</strong>{' '}
-                              <span
-                                className={`sd-pill ${p.healthStatus === 'ok' ? 'is-success' : ''}`}
-                              >
-                                {p.apiKeys.length > 0
-                                  ? `${p.apiKeys.length} Key · ${p.apiKeys[0]?.keyPreview}`
-                                  : p.kind === 'ollama'
-                                    ? t(language, '本地免密', 'Local · No Key')
-                                    : t(
+                      {providers
+                        .filter(
+                          p =>
+                            p.id.startsWith('magpie-') ||
+                            p.apiKeys.length > 0 ||
+                            p.kind === 'ollama',
+                        )
+                        .map(p => (
+                          <div key={p.id} className="model-connection-row">
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: 10,
+                              }}
+                            >
+                              <AgentBrandIcon
+                                kernelId={resolveBrandForAgent({
+                                  bindingKind: 'provider_model',
+                                  providerId: p.id,
+                                })}
+                                theme={theme}
+                                size={18}
+                                framed
+                              />
+                              <div>
+                                <strong>{p.name}</strong>{' '}
+                                <span
+                                  className={`sd-pill ${p.healthStatus === 'ok' ? 'is-success' : ''}`}
+                                >
+                                  {p.id.startsWith('magpie-')
+                                    ? t(
                                         language,
-                                        '未配置 Key',
-                                        'No Key Configured',
-                                      )}
-                              </span>
-                              <small>
-                                {p.baseUrl} · {p.models.length}{' '}
-                                {t(language, '个模型', 'models')}
-                                {p.healthStatus === 'ok'
-                                  ? t(language, ' · 连接成功', ' · Connected')
-                                  : ''}
-                                {p.lastError ? ` · ${p.lastError}` : ''}
-                              </small>
+                                        '零配置已接入',
+                                        'Auto-Imported',
+                                      )
+                                    : p.apiKeys.length > 0
+                                      ? `${p.apiKeys.length} Key · ${p.apiKeys[0]?.keyPreview}`
+                                      : p.kind === 'ollama'
+                                        ? t(
+                                            language,
+                                            '本地免密',
+                                            'Local · No Key',
+                                          )
+                                        : t(
+                                            language,
+                                            '未配置 Key',
+                                            'No Key Configured',
+                                          )}
+                                </span>
+                                <small>
+                                  {p.models.length}{' '}
+                                  {t(language, '个已选模型', 'models')}
+                                  {p.models.length > 0
+                                    ? ` · ${p.models
+                                        .slice(0, 3)
+                                        .map(m => m.label)
+                                        .join(
+                                          ', ',
+                                        )}${p.models.length > 3 ? '…' : ''}`
+                                    : ''}
+                                  {p.healthStatus === 'ok'
+                                    ? t(language, ' · 连接成功', ' · Connected')
+                                    : ''}
+                                  {p.lastError ? ` · ${p.lastError}` : ''}
+                                </small>
+                              </div>
                             </div>
-                          </div>
 
-                          <div className="model-connection-actions">
-                            {keyAddTargetId === p.id ? (
-                              <>
-                                <input
-                                  type="password"
-                                  className="sd-input"
-                                  style={{width: 150}}
-                                  value={keyDraft}
-                                  onChange={e => setKeyDraft(e.target.value)}
-                                  placeholder={t(
-                                    language,
-                                    '粘贴 sk-...',
-                                    'Paste sk-...',
-                                  )}
-                                />
-                                <button
-                                  type="button"
-                                  disabled={busy || !keyDraft.trim()}
-                                  onClick={() => {
-                                    void onUpsertProvider({
-                                      id: p.id,
-                                      name: p.name,
-                                      kind: p.kind,
-                                      baseUrl: p.baseUrl,
-                                      newApiKey: keyDraft.trim(),
-                                    }).then(() => {
-                                      setKeyDraft('');
-                                      setKeyAddTargetId(null);
-                                    });
-                                  }}
-                                >
-                                  {t(language, '保存', 'Save')}
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => setKeyAddTargetId(p.id)}
-                                >
-                                  {t(language, '添加密钥', 'Add Key')}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => void onTestProvider(p.id)}
-                                >
-                                  {t(language, '测活', 'Test')}
-                                </button>
-                                {!p.id.startsWith('prov-') ? (
+                            <div className="model-connection-actions">
+                              {keyAddTargetId === p.id ? (
+                                <>
+                                  <input
+                                    type="password"
+                                    className="sd-input"
+                                    style={{width: 150}}
+                                    value={keyDraft}
+                                    onChange={e => setKeyDraft(e.target.value)}
+                                    placeholder={t(
+                                      language,
+                                      '粘贴 sk-...',
+                                      'Paste sk-...',
+                                    )}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={busy || !keyDraft.trim()}
+                                    onClick={() => {
+                                      void onUpsertProvider({
+                                        id: p.id,
+                                        name: p.name,
+                                        kind: p.kind,
+                                        baseUrl: p.baseUrl,
+                                        newApiKey: keyDraft.trim(),
+                                      }).then(() => {
+                                        setKeyDraft('');
+                                        setKeyAddTargetId(null);
+                                      });
+                                    }}
+                                  >
+                                    {t(language, '保存', 'Save')}
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setKeyAddTargetId(p.id)}
+                                  >
+                                    {t(language, '添加密钥', 'Add Key')}
+                                  </button>
                                   <button
                                     type="button"
                                     disabled={busy}
-                                    onClick={() => void onDeleteProvider(p.id)}
+                                    onClick={() => void onTestProvider(p.id)}
                                   >
-                                    {t(language, '移除', 'Remove')}
+                                    {t(language, '测活', 'Test')}
                                   </button>
-                                ) : null}
-                              </>
-                            )}
+                                  {!p.id.startsWith('prov-') ? (
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() =>
+                                        void onDeleteProvider(p.id)
+                                      }
+                                    >
+                                      {t(language, '移除', 'Remove')}
+                                    </button>
+                                  ) : null}
+                                </>
+                              )}
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        ))}
                     </div>
                   </>
                 ) : null}
 
                 {activePage === 'routing' ? (
                   <>
+                    {onSyncLocalGateway ? (
+                      <LocalGatewaySyncCard
+                        language={language}
+                        busy={busy}
+                        providersCount={
+                          providers.filter(p => p.id.startsWith('magpie-'))
+                            .length
+                        }
+                        routingGroupsCount={
+                          routingGroups.filter(g =>
+                            g.id.startsWith('grp-magpie-'),
+                          ).length
+                        }
+                        onSync={onSyncLocalGateway}
+                      />
+                    ) : null}
                     <section className="mp-settings-section">
                       <h3>
                         {t(
@@ -1301,8 +1303,8 @@ export function SettingsModal({
                     <p className="model-connection-hint">
                       {t(
                         language,
-                        '当你的团队角色（如开发工程师或独立审校官）选择「本机 CLI 引擎」时，将直接调用此处探测到的命令行工具在隔离 Git Worktree 中工作。',
-                        'When a role (e.g., Staff Engineer or Independent Auditor) uses a Local CLI Kernel, the detected CLI runs directly inside an isolated Git Worktree.',
+                        '当使用本地命令行执行研发任务时，将调用此处探测到的 CLI 引擎在隔离工作区中运行。',
+                        'Detected local CLI runners execute directly inside isolated workspace directories when selected.',
                       )}
                     </p>
                     {cliKernels.map(k => (

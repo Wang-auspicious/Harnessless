@@ -48,7 +48,7 @@ import {
   type ReactElement,
   type SetStateAction,
 } from 'react';
-import {v4Api} from '../../api/v4-client.ts';
+import {resolveApiMediaUrl, v4Api, v4Fetch} from '../../api/v4-client.ts';
 import type {ChannelSendIntent, ChatDrafts} from './chat-drafts.ts';
 import type {
   AgentPersonaRecord,
@@ -99,10 +99,22 @@ import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {SlackChannelWelcome} from './SlackAgentParts.tsx';
 import {SwarmThreadCard} from './SwarmThreadCard.tsx';
+import {ClaudeSessionLaunchCard} from './ClaudeSessionLaunchCard.tsx';
+import {
+  ImageCarouselLightbox,
+  type LightboxImageItem,
+} from './ImageCarouselLightbox.tsx';
+import {
+  BackgroundCommandRow,
+  SessionCompactedDivider,
+  TurnWrapUpCard,
+} from './TurnWrapUpCard.tsx';
+import type {TurnWrapUpOption} from '../../../../shared/v4-types.ts';
 import {
   ChiefTurnActivity,
   TurnActivityBlocks,
   ClaudeToolActivityStack,
+  TurnInlineNoticeRow,
   type StreamToolCallItem,
 } from './ClaudeStreamCards.tsx';
 import {
@@ -210,6 +222,12 @@ export interface MasterChatPaneProps {
     },
   ) => void;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
+  readonly onInterruptTurn?: () => Promise<void>;
+  readonly onRetryTurn?: (input: {
+    readonly noticePostId: string;
+    readonly composerRun?: ConversationRunOptions;
+    readonly thinkingLevel?: ChatReasoningEffort;
+  }) => Promise<boolean>;
   readonly onSendTurn: (
     text: string,
     opts?: {
@@ -275,6 +293,12 @@ export interface MasterChatPaneProps {
   readonly onAdvanceTwin?: () => Promise<void>;
   readonly onSelectSessionId?: (sessionId: string) => void;
   readonly onOpenProjectReference?: OpenProjectReference;
+  readonly onRespondWrapUp?: (
+    postId: string,
+    wrapUpId: string,
+    option: TurnWrapUpOption,
+  ) => Promise<void>;
+  readonly onInspectBackgroundTask?: (taskId: string) => void;
   readonly focusPostId?: string;
   readonly chiefLiveState?: ChiefTurnLiveState | null;
   readonly chiefToolEvents?: readonly ChiefToolLiveEvent[];
@@ -386,6 +410,8 @@ function MasterChatContent({
   onToggleTab,
   onOpenTab,
   onOpenSettings,
+  onInterruptTurn,
+  onRetryTurn,
   onSendTurn,
   onPostMessage,
   onPostHistory,
@@ -400,6 +426,8 @@ function MasterChatContent({
   superagentOverview,
   onOpenTwinPage,
   onOpenProjectReference,
+  onRespondWrapUp,
+  onInspectBackgroundTask,
   focusPostId,
   chiefLiveState = null,
   chiefToolEvents = [],
@@ -551,9 +579,22 @@ function MasterChatContent({
     ),
   );
   const [lightbox, setLightbox] = useState<{
-    readonly src: string;
-    readonly alt: string;
+    readonly images: readonly LightboxImageItem[];
+    readonly index: number;
   } | null>(null);
+  const openSingleLightbox = useCallback((src: string, alt: string) => {
+    setLightbox({
+      images: [{src, alt, fileName: alt}],
+      index: 0,
+    });
+  }, []);
+  const openGalleryLightbox = useCallback(
+    (images: readonly LightboxImageItem[], index: number) => {
+      if (!images.length) return;
+      setLightbox({images, index});
+    },
+    [],
+  );
   const [selectionBar, setSelectionBar] = useState<{
     readonly text: string;
     readonly left: number;
@@ -767,6 +808,73 @@ function MasterChatContent({
     matchingTurn.phase !== 'failed'
       ? matchingTurn
       : null;
+  const retryNoticePostId = useMemo(() => {
+    let lastNoticeIdx = -1;
+    let lastCompletedAssistantIdx = -1;
+    for (let i = 0; i < channelTopPosts.length; i++) {
+      const p = channelTopPosts[i];
+      if (!p) continue;
+      const noticeAtt = p.attachments.find(
+        a => a.kind === 'turn_notice' && Boolean(a.notice),
+      );
+      if (noticeAtt?.notice) {
+        if (!noticeAtt.notice.settled) {
+          lastNoticeIdx = i;
+        }
+      } else if (p.authorKind !== 'human' && p.content.trim()) {
+        lastCompletedAssistantIdx = i;
+      }
+    }
+    if (lastNoticeIdx >= 0 && lastNoticeIdx > lastCompletedAssistantIdx) {
+      return channelTopPosts[lastNoticeIdx]?.id ?? null;
+    }
+    return null;
+  }, [channelTopPosts]);
+
+  const {settledNoticeTargetByPostId, deferredHumanPostIds} = useMemo(() => {
+    const targetMap = new Map<string, string>();
+    const deferredSet = new Set<string>();
+    for (let i = 0; i < channelTopPosts.length; i++) {
+      const p = channelTopPosts[i];
+      if (!p) continue;
+      const settledNotice = p.attachments.find(
+        a => a.kind === 'turn_notice' && a.notice?.settled === true,
+      );
+      if (!settledNotice) continue;
+      const rawPrefix = p.id.startsWith('chief-reply-')
+        ? p.id.slice('chief-reply-'.length).replace(/-r\d+$/, '')
+        : undefined;
+      const human =
+        (rawPrefix
+          ? channelTopPosts.find(
+              c => c.id === rawPrefix && c.authorKind === 'human',
+            )
+          : undefined) ??
+        channelTopPosts
+          .slice(0, i)
+          .reverse()
+          .find(c => c.authorKind === 'human');
+      if (human) {
+        const hasLaterCompleted = channelTopPosts
+          .slice(i + 1)
+          .some(
+            later =>
+              later.authorKind !== 'human' &&
+              later.content.trim().length > 0 &&
+              !later.attachments.some(a => a.kind === 'turn_notice'),
+          );
+        if (!hasLaterCompleted) {
+          targetMap.set(p.id, human.id);
+          deferredSet.add(human.id);
+        }
+      }
+    }
+    return {
+      settledNoticeTargetByPostId: targetMap,
+      deferredHumanPostIds: deferredSet,
+    };
+  }, [channelTopPosts]);
+
   const hasContent =
     Boolean(session) &&
     (channelTopPosts.length > 0 ||
@@ -892,6 +1000,56 @@ function MasterChatContent({
   const canSetEffort = activeEntry?.providerId
     ? activeEntry.supportsEffort
     : hasCliEffort(activeCli ?? undefined);
+  const activeModelRetryLabel =
+    activeEntry?.label || displayRun.model || undefined;
+  const handleRetryNoticeTurn = async (
+    noticePost: CollabPostRecord,
+  ): Promise<boolean> => {
+    const nextRun: ConversationRunOptions = {
+      ...displayRun,
+      mode: displayRun.mode ?? session?.executionMode ?? 'auto',
+      thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+    };
+    if (onRetryTurn) {
+      return onRetryTurn({
+        noticePostId: noticePost.id,
+        composerRun: nextRun,
+        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      });
+    }
+    const channelId = currentChannel?.id ?? activeChannel;
+    const matchedPromptId = noticePost.id.startsWith('chief-reply-')
+      ? noticePost.id.slice('chief-reply-'.length)
+      : undefined;
+    const noticeIndex = channelTopPosts.findIndex(p => p.id === noticePost.id);
+    const fallbackHuman =
+      (matchedPromptId
+        ? channelTopPosts.find(
+            p => p.id === matchedPromptId && p.authorKind === 'human',
+          )
+        : undefined) ??
+      channelTopPosts
+        .slice(0, noticeIndex >= 0 ? noticeIndex : channelTopPosts.length)
+        .reverse()
+        .find(p => p.authorKind === 'human');
+    const retryContent =
+      fallbackHuman?.content.trim() ||
+      t(
+        language,
+        '继续完成上一步未完成的任务。',
+        'Continue the previous task.',
+      );
+    return onPostMessage({
+      channelId,
+      intent: {id: crypto.randomUUID()},
+      composerRun: nextRun,
+      thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+      content: retryContent,
+      attachments: fallbackHuman?.attachments.length
+        ? fallbackHuman.attachments
+        : undefined,
+    });
+  };
   const attachFiles = (fileList: FileList | null): void => {
     if (!fileList || fileList.length === 0) return;
     Array.from(fileList).forEach(file => {
@@ -907,18 +1065,52 @@ function MasterChatContent({
         const result = typeof reader.result === 'string' ? reader.result : '';
         if (!result) return;
         if (isImage) {
-          setPendingAttachments(prev => [
-            ...prev,
-            {
-              id: `att-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              kind: 'image',
-              title: file.name,
-              fileName: file.name,
-              mimeType: file.type,
-              fileSizeBytes: file.size,
-              url: result,
-            },
-          ]);
+          const attId = `att-img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          void (async () => {
+            try {
+              const uploaded = await v4Fetch<{
+                id: string;
+                url: string;
+                mimeType: string;
+                fileName: string;
+                fileSizeBytes: number;
+              }>('/api/v4/media', {
+                method: 'POST',
+                body: {
+                  dataUrl: result,
+                  fileName: file.name,
+                },
+              });
+              setPendingAttachments(prev => [
+                ...prev,
+                {
+                  id: attId,
+                  kind: 'image',
+                  mediaId: uploaded.id,
+                  title: uploaded.fileName,
+                  fileName: uploaded.fileName,
+                  mimeType: uploaded.mimeType,
+                  fileSizeBytes: uploaded.fileSizeBytes,
+                  url: uploaded.url,
+                },
+              ]);
+              return;
+            } catch {
+              // Fall back to in-memory preview when daemon media upload is unavailable.
+            }
+            setPendingAttachments(prev => [
+              ...prev,
+              {
+                id: attId,
+                kind: 'image',
+                title: file.name,
+                fileName: file.name,
+                mimeType: file.type,
+                fileSizeBytes: file.size,
+                url: result,
+              },
+            ]);
+          })();
         } else if (isVideo) {
           setPendingAttachments(prev => [
             ...prev,
@@ -1983,6 +2175,29 @@ function MasterChatContent({
       </div>
 
       {/* Unified Pill Composer + External Footer Row */}
+      {errorText ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            padding: '0 6px 6px',
+            fontSize: 12.5,
+            color: 'var(--ws-ink-secondary)',
+          }}
+          role="status"
+        >
+          <span>{errorText}</span>
+          <button
+            type="button"
+            className="cds-btn is-sm"
+            onClick={onDismissError}
+          >
+            {t(language, '关闭', 'Dismiss')}
+          </button>
+        </div>
+      ) : null}
       <form
         className="mpw-input-form mp-compact-composer mp-claude-composer"
         id="composer-form"
@@ -2028,7 +2243,10 @@ function MasterChatContent({
                       className={`mchip ${isImage ? 'is-img' : 'is-file'}`}
                     >
                       {isImage ? (
-                        <img src={att.url} alt={att.title} />
+                        <img
+                          src={resolveApiMediaUrl(att.url)}
+                          alt={att.title}
+                        />
                       ) : (
                         <span className="mchip-file-body">
                           <span className="mchip-file-meta">
@@ -2053,7 +2271,9 @@ function MasterChatContent({
                           </span>
                         </span>
                       )}
-                      <small title={att.title}>{att.title}</small>
+                      {!isImage ? (
+                        <small title={att.title}>{att.title}</small>
+                      ) : null}
                       <button
                         type="button"
                         className="mchip-x"
@@ -2188,21 +2408,28 @@ function MasterChatContent({
               }}
               submit={
                 <button
-                  type="submit"
+                  type={busy ? 'button' : 'submit'}
                   data-testid="v4-send-btn"
                   className={`mpw-primary ${busy ? 'is-stop' : ''} ${draft.trim() || composerTokens.length > 0 || pendingAttachments.length > 0 ? 'is-ready' : 'is-quiet'}`}
                   title={
                     busy
-                      ? t(language, '处理中…', 'Running…')
+                      ? t(language, '停止响应', 'Stop generating')
                       : t(language, '发送 (Enter)', 'Send (Enter)')
                   }
-                  aria-label={busy ? 'Running' : 'Send'}
+                  aria-label={busy ? 'Stop' : 'Send'}
                   disabled={
-                    busy ||
-                    (!draft.trim() &&
-                      composerTokens.length === 0 &&
-                      pendingAttachments.length === 0 &&
-                      !(queuedComments.length > 0 && onApplyQueuedComments))
+                    !busy &&
+                    !draft.trim() &&
+                    composerTokens.length === 0 &&
+                    pendingAttachments.length === 0 &&
+                    !(queuedComments.length > 0 && onApplyQueuedComments)
+                  }
+                  onClick={
+                    busy
+                      ? () => {
+                          void onInterruptTurn?.();
+                        }
+                      : undefined
                   }
                 >
                   <CdsIcon
@@ -2910,6 +3137,22 @@ function MasterChatContent({
                   const legacyMeetingAtt = post.attachments.find(
                     a => a.kind === 'meeting_card',
                   );
+                  const turnNoticeAtt = post.attachments.find(
+                    a => a.kind === 'turn_notice' && Boolean(a.notice),
+                  );
+                  const turnNotice = turnNoticeAtt?.notice;
+                  const wrapUpAtts = post.attachments.filter(
+                    a => a.kind === 'turn_wrap_up' && Boolean(a.wrapUp),
+                  );
+                  const bgCmdAtts = post.attachments.filter(
+                    a =>
+                      a.kind === 'background_command' &&
+                      Boolean(a.backgroundTask),
+                  );
+                  const compactedAtt = post.attachments.find(
+                    a =>
+                      a.kind === 'session_compacted' && Boolean(a.compaction),
+                  );
                   const otherAtts = post.attachments.filter(
                     a =>
                       !(a.kind === 'image' && Boolean(a.url)) &&
@@ -2919,6 +3162,10 @@ function MasterChatContent({
                       a.kind !== 'workspace_project' &&
                       a.kind !== 'tool_trace' &&
                       a.kind !== 'prompt_suggestions' &&
+                      a.kind !== 'turn_notice' &&
+                      a.kind !== 'turn_wrap_up' &&
+                      a.kind !== 'background_command' &&
+                      a.kind !== 'session_compacted' &&
                       (post.authorKind === 'human' || !fileReceipt(a)),
                   );
                   const timeStr = new Date(post.createdAt).toLocaleTimeString(
@@ -2941,13 +3188,20 @@ function MasterChatContent({
                       focusComposer={() => inputRef.current?.focus()}
                     />
                   );
-                  const humanAtts = isHuman
+                  const humanImageAtts = isHuman
                     ? post.attachments.filter(
-                        att =>
-                          (att.kind === 'image' && Boolean(att.url)) ||
-                          att.kind === 'file',
+                        att => att.kind === 'image' && Boolean(att.url),
                       )
                     : [];
+                  const humanFileAtts = isHuman
+                    ? post.attachments.filter(att => att.kind === 'file')
+                    : [];
+                  const humanImageGallery: LightboxImageItem[] =
+                    humanImageAtts.map(att => ({
+                      src: att.url!,
+                      alt: att.fileName || att.title,
+                      fileName: att.fileName || att.title,
+                    }));
                   const {
                     items: mappedPostTools,
                     activity,
@@ -2955,36 +3209,36 @@ function MasterChatContent({
                   } = postToolActivity(post);
                   const work = botWork.groups.get(post.id);
                   const savedPlan = planFromPost(post);
-                  const ownsChief = matchingTurn?.postId === post.id;
-                  const sourcePlan = ownsChief
-                    ? (matchingTurn.planItems ?? chiefPlans.get(post.id))
-                    : chiefPlans.get(post.id);
-                  const stalePlan =
-                    ownsChief && sourcePlan === undefined
-                      ? priorPlan
-                      : undefined;
-                  const awaitsChild =
-                    post.id === lastUserPost &&
-                    sessionThreads.some(
-                      thread =>
-                        thread.sourcePostId === post.id &&
-                        !thread.error &&
-                        !thread.isStalled &&
-                        ['starting', 'running', 'monitoring'].includes(
-                          thread.status,
-                        ),
-                    );
-                  const sourcePhase =
-                    ownsChief &&
-                    matchingTurn.phase !== 'done' &&
-                    post.id === lastUserPost
-                      ? chiefPlanPhase(matchingTurn)
-                      : awaitsChild
-                        ? 'waiting'
-                        : 'settled';
-                  const directPhase = queuedPlanPhase(post, unreadQueue);
+                  const replyForHuman = isHuman
+                    ? channelTopPosts.find(
+                        candidate => candidate.id === 'chief-reply-' + post.id,
+                      )
+                    : undefined;
+                  const replyHasNoticePlan = Boolean(
+                    replyForHuman?.attachments.some(
+                      a => a.kind === 'turn_notice' && a.notice,
+                    ) &&
+                    replyForHuman &&
+                    planFromPost(replyForHuman),
+                  );
+                  const hasNewerActivePlan = Boolean(
+                    activeTurn?.planItems?.length ||
+                    (savedPlan &&
+                      channelTopPosts.some(
+                        later =>
+                          later.createdAt > post.createdAt &&
+                          planFromPost(later) !== null,
+                      )),
+                  );
+                  const directPhase =
+                    turnNotice &&
+                    savedPlan?.some(item => item.status !== 'completed') &&
+                    !hasNewerActivePlan
+                      ? 'interrupted'
+                      : queuedPlanPhase(post, unreadQueue);
                   if (
                     savedPlan !== null &&
+                    !turnNotice &&
                     !post.content.trim() &&
                     post.attachments.every(att => att.traceMode === 'plan')
                   ) {
@@ -3007,16 +3261,53 @@ function MasterChatContent({
                         </div>
                       ) : null}
 
+                      {compactedAtt?.compaction ? (
+                        <SessionCompactedDivider
+                          compaction={compactedAtt.compaction}
+                          language={language}
+                        />
+                      ) : null}
+
                       {isHuman ? (
                         <ConversationTurn
                           human
                           actions={messageActions}
                           testId={`collab-post-${post.id}`}
                           tabIndex={focusPostId === post.id ? -1 : undefined}
+                          beforeBubble={
+                            humanImageAtts.length > 0 ? (
+                              <div
+                                className={`cds-user-image-grid${humanImageAtts.length === 1 ? ' is-single' : ''}`}
+                                data-testid="user-image-grid"
+                              >
+                                {humanImageAtts.map((att, imgIdx) => (
+                                  <button
+                                    key={att.id}
+                                    type="button"
+                                    className="cds-user-image-thumb"
+                                    data-testid="user-image-thumb"
+                                    aria-label={att.fileName || att.title}
+                                    onClick={() =>
+                                      openGalleryLightbox(
+                                        humanImageGallery,
+                                        imgIdx,
+                                      )
+                                    }
+                                  >
+                                    <img
+                                      src={resolveApiMediaUrl(att.url)}
+                                      alt={att.fileName || att.title}
+                                      loading="lazy"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null
+                          }
                           additions={
-                            humanAtts.length > 0 ? (
+                            humanFileAtts.length > 0 ? (
                               <div className="sd-feed-attachments">
-                                {humanAtts.map(att => (
+                                {humanFileAtts.map(att => (
                                   <RichMediaAttachment
                                     key={att.id}
                                     postId={post.id}
@@ -3024,9 +3315,7 @@ function MasterChatContent({
                                     busy={busy}
                                     language={language}
                                     onOpenTab={onOpenTab}
-                                    onZoomImage={(src, alt) =>
-                                      setLightbox({src, alt})
-                                    }
+                                    onZoomImage={openSingleLightbox}
                                   />
                                 ))}
                               </div>
@@ -3048,7 +3337,7 @@ function MasterChatContent({
                               );
                               inputRef.current?.focus();
                             }}
-                            onImageClick={(src, alt) => setLightbox({src, alt})}
+                            onImageClick={openSingleLightbox}
                           />
                         </ConversationTurn>
                       ) : (
@@ -3149,55 +3438,110 @@ function MasterChatContent({
                               );
                             const dispatchTitle =
                               liveSwarm?.title ?? swarmAtt?.title ?? '';
-                            const mergedTools: StreamToolCallItem[] = [
-                              ...mappedPostTools,
-                              ...(swarmAtt
-                                ? [
-                                    {
-                                      id: `dispatch-${post.id}`,
-                                      name: dispatchTitle,
-                                      kind: 'agent' as const,
-                                      target: dispatchTitle,
-                                      state:
-                                        liveSwarm?.status === 'running'
-                                          ? ('busy' as const)
-                                          : liveSwarm?.status === 'failed'
-                                            ? ('failed' as const)
-                                            : ('done' as const),
-                                      onSelect: () => {
-                                        const matchingLive =
-                                          liveSwarm &&
-                                          liveThreads.find(
-                                            lt =>
-                                              lt.threadId ===
-                                              liveSwarm.threadId,
-                                          );
-                                        if (matchingLive && onOpenLiveThread) {
-                                          onOpenLiveThread(matchingLive);
-                                        } else {
-                                          onOpenTab('thread', {
-                                            threadId: post.id,
-                                          });
-                                        }
-                                      },
-                                    },
-                                  ]
-                                : []),
-                            ];
+                            const openSwarmThread = () => {
+                              const matchingLive =
+                                liveSwarm &&
+                                liveThreads.find(
+                                  lt => lt.threadId === liveSwarm.threadId,
+                                );
+                              if (matchingLive && onOpenLiveThread) {
+                                onOpenLiveThread(matchingLive);
+                              } else {
+                                onOpenTab('thread', {
+                                  threadId: post.id,
+                                });
+                              }
+                            };
+                            const swarmCardState =
+                              liveSwarm?.status === 'running'
+                                ? 'running'
+                                : liveSwarm?.status === 'queued'
+                                  ? 'starting'
+                                  : liveSwarm?.status === 'awaiting_human'
+                                    ? 'needs_you'
+                                    : liveSwarm?.status === 'failed'
+                                      ? 'failed'
+                                      : 'done';
 
                             return (
                               <>
                                 <TurnActivityBlocks
                                   activity={activity}
                                   summary={reasoningSummary}
-                                  items={mergedTools}
+                                  items={mappedPostTools}
                                   language={language}
-                                  triggerTestId={
-                                    swarmAtt ? 'sd-swarm-open-btn' : undefined
-                                  }
+                                  onOpenLightbox={openGalleryLightbox}
                                 />
+                                {swarmAtt && dispatchTitle ? (
+                                  <ClaudeSessionLaunchCard
+                                    title={dispatchTitle}
+                                    caption={
+                                      liveSwarm?.summary &&
+                                      liveSwarm.summary.trim() !==
+                                        dispatchTitle.trim()
+                                        ? liveSwarm.summary
+                                        : undefined
+                                    }
+                                    meta={
+                                      liveSwarm?.modelLabel?.trim() ||
+                                      (post.modelLabel &&
+                                      post.modelLabel !== 'Bot Dispatch'
+                                        ? post.modelLabel
+                                        : undefined)
+                                    }
+                                    pullRequest={liveSwarm?.pullRequest}
+                                    state={swarmCardState}
+                                    language={language}
+                                    threadId={
+                                      liveSwarm?.threadId ??
+                                      swarmAtt.swarmThreadId
+                                    }
+                                    testId="sd-swarm-open-btn"
+                                    onOpen={openSwarmThread}
+                                  />
+                                ) : null}
+                                {bgCmdAtts.map(att => (
+                                  <BackgroundCommandRow
+                                    key={att.id}
+                                    task={att.backgroundTask!}
+                                    language={language}
+                                    onInspect={onInspectBackgroundTask}
+                                  />
+                                ))}
+                                {wrapUpAtts.map(att => (
+                                  <TurnWrapUpCard
+                                    key={att.id}
+                                    postId={post.id}
+                                    wrapUp={att.wrapUp!}
+                                    language={language}
+                                    busy={busy}
+                                    onRespond={onRespondWrapUp}
+                                  />
+                                ))}
+                                {turnNotice ? (
+                                  <TurnInlineNoticeRow
+                                    notice={turnNotice}
+                                    language={language}
+                                    canRetry={
+                                      post.id === retryNoticePostId &&
+                                      !turnNotice.settled &&
+                                      !activeTurn
+                                    }
+                                    busy={busy}
+                                    activeModelLabel={activeModelRetryLabel}
+                                    hasIncompletePlan={Boolean(
+                                      savedPlan?.some(
+                                        item => item.status !== 'completed',
+                                      ),
+                                    )}
+                                    onRetryTurn={() =>
+                                      handleRetryNoticeTurn(post)
+                                    }
+                                  />
+                                ) : null}
                                 {savedPlan &&
-                                  !post.id.startsWith('chief-reply-') && (
+                                  (!post.id.startsWith('chief-reply-') ||
+                                    Boolean(turnNotice)) && (
                                     <PlanStreamCard
                                       planId={post.id}
                                       items={savedPlan}
@@ -3205,7 +3549,14 @@ function MasterChatContent({
                                       phase={directPhase}
                                     />
                                   )}
-                                {!isDispatchNoise ? (
+                                {!isDispatchNoise &&
+                                !(
+                                  turnNotice &&
+                                  (!post.content.trim() ||
+                                    turnNotice.kind === 'interrupted' ||
+                                    post.content.trim() ===
+                                      turnNotice.details?.trim())
+                                ) ? (
                                   <div className="mp-chat-answer">
                                     <MpMarkdown
                                       text={post.content}
@@ -3221,9 +3572,7 @@ function MasterChatContent({
                                         });
                                         inputRef.current?.focus();
                                       }}
-                                      onImageClick={(src, alt) =>
-                                        setLightbox({src, alt})
-                                      }
+                                      onImageClick={openSingleLightbox}
                                     />
                                   </div>
                                 ) : null}
@@ -3259,42 +3608,49 @@ function MasterChatContent({
                               onResumeThread={onResumeSwarmThread}
                             />
                           ) : legacyMeetingAtt ? (
-                            <div className="cds-thread-disclosure">
-                              <button
-                                type="button"
-                                className="cds-thread-link-btn"
-                                data-testid="sd-swarm-open-btn"
-                                onClick={() =>
-                                  onOpenTab('thread', {threadId: post.id})
-                                }
-                              >
-                                {legacyMeetingAtt.meetingTitle ||
-                                  legacyMeetingAtt.title}
-                              </button>
-                            </div>
+                            <ClaudeSessionLaunchCard
+                              title={
+                                legacyMeetingAtt.meetingTitle ||
+                                legacyMeetingAtt.title
+                              }
+                              state="done"
+                              language={language}
+                              testId="sd-swarm-open-btn"
+                              onOpen={() =>
+                                onOpenTab('thread', {threadId: post.id})
+                              }
+                            />
                           ) : null}
 
                           {imageAtts.length > 0 ? (
                             <div
                               className={
                                 imageAtts.length >= 2
-                                  ? 'sd-image-grid'
+                                  ? 'cds-assistant-image-grid'
                                   : 'sd-feed-attachments'
                               }
                             >
-                              {imageAtts.map(att => (
-                                <RichMediaAttachment
-                                  key={att.id}
-                                  postId={post.id}
-                                  attachment={att}
-                                  busy={busy}
-                                  language={language}
-                                  onOpenTab={onOpenTab}
-                                  onZoomImage={(src, alt) =>
-                                    setLightbox({src, alt})
-                                  }
-                                />
-                              ))}
+                              {imageAtts.map((att, imgIdx) => {
+                                const gallery: LightboxImageItem[] =
+                                  imageAtts.map(a => ({
+                                    src: a.url!,
+                                    alt: a.fileName || a.title,
+                                    fileName: a.fileName || a.title,
+                                  }));
+                                return (
+                                  <RichMediaAttachment
+                                    key={att.id}
+                                    postId={post.id}
+                                    attachment={att}
+                                    busy={busy}
+                                    language={language}
+                                    onOpenTab={onOpenTab}
+                                    onZoomImage={() =>
+                                      openGalleryLightbox(gallery, imgIdx)
+                                    }
+                                  />
+                                );
+                              })}
                             </div>
                           ) : null}
 
@@ -3310,33 +3666,74 @@ function MasterChatContent({
                                   onOpenTab={onOpenTab}
                                   onSelectPollOption={onSelectPollOption}
                                   onSaveMockupHtml={onSaveMockupHtml}
-                                  onZoomImage={(src, alt) =>
-                                    setLightbox({src, alt})
-                                  }
+                                  onZoomImage={openSingleLightbox}
                                 />
                               ))}
                             </div>
                           ) : null}
                         </ConversationTurn>
                       )}
-                      {isHuman &&
-                        (post.id === lastUserPost ||
-                          ownsChief ||
-                          sourcePlan !== undefined) && (
-                          <PlanStreamCard
-                            planId={'chief-reply-' + post.id}
-                            items={sourcePlan ?? stalePlan}
-                            language={language}
-                            phase={stalePlan ? 'stale' : sourcePhase}
-                          />
-                        )}
-                      {activeTurn?.postId === post.id && (
-                        <ChiefTurnActivity
-                          turn={activeTurn}
-                          events={chiefToolEvents}
-                          language={language}
-                        />
-                      )}
+                      {(() => {
+                        const liveTargetHumanId = isHuman
+                          ? deferredHumanPostIds.has(post.id)
+                            ? undefined
+                            : post.id
+                          : settledNoticeTargetByPostId.get(post.id);
+                        if (!liveTargetHumanId) return null;
+                        const ownsTarget =
+                          matchingTurn?.postId === liveTargetHumanId;
+                        const targetPlan = ownsTarget
+                          ? (matchingTurn.planItems ??
+                            chiefPlans.get(liveTargetHumanId))
+                          : chiefPlans.get(liveTargetHumanId);
+                        const targetStalePlan =
+                          ownsTarget && targetPlan === undefined
+                            ? priorPlan
+                            : undefined;
+                        const awaitsTargetChild =
+                          liveTargetHumanId === lastUserPost &&
+                          sessionThreads.some(
+                            thread =>
+                              thread.sourcePostId === liveTargetHumanId &&
+                              !thread.error &&
+                              !thread.isStalled &&
+                              ['starting', 'running', 'monitoring'].includes(
+                                thread.status,
+                              ),
+                          );
+                        const targetPhase =
+                          ownsTarget &&
+                          matchingTurn.phase !== 'done' &&
+                          liveTargetHumanId === lastUserPost
+                            ? chiefPlanPhase(matchingTurn)
+                            : awaitsTargetChild
+                              ? 'waiting'
+                              : 'settled';
+                        return (
+                          <>
+                            {(isHuman
+                              ? !replyHasNoticePlan &&
+                                (post.id === lastUserPost ||
+                                  ownsTarget ||
+                                  targetPlan !== undefined)
+                              : ownsTarget || targetPlan !== undefined) && (
+                              <PlanStreamCard
+                                planId={'chief-reply-' + liveTargetHumanId}
+                                items={targetPlan ?? targetStalePlan}
+                                language={language}
+                                phase={targetStalePlan ? 'stale' : targetPhase}
+                              />
+                            )}
+                            {activeTurn?.postId === liveTargetHumanId && (
+                              <ChiefTurnActivity
+                                turn={activeTurn}
+                                events={chiefToolEvents}
+                                language={language}
+                              />
+                            )}
+                          </>
+                        );
+                      })()}
                       {work &&
                         (() => {
                           const summaryPost = work.summary;
@@ -3593,14 +3990,15 @@ function MasterChatContent({
       </div>
 
       {lightbox ? (
-        <div
-          className="sd-lightbox-backdrop"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setLightbox(null)}
-        >
-          <img src={lightbox.src} alt={lightbox.alt} />
-        </div>
+        <ImageCarouselLightbox
+          images={lightbox.images}
+          activeIndex={lightbox.index}
+          language={language}
+          onChangeIndex={nextIdx =>
+            setLightbox(prev => (prev ? {...prev, index: nextIdx} : null))
+          }
+          onClose={() => setLightbox(null)}
+        />
       ) : null}
     </section>
   );

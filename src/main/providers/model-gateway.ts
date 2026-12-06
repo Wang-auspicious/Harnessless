@@ -18,7 +18,8 @@ import type {
   IGitWorktreeManager,
   ISandboxProcessRunner,
 } from '../verification/sandbox/contracts.ts';
-import {statSync} from 'node:fs';
+import {readFileSync, statSync} from 'node:fs';
+import type {ResolvedInputImage} from '../media/local-media-store.ts';
 import {runNativeApiSession} from '../daemon/adapters/native-api.ts';
 import {BUILTIN_ADAPTER_MANIFESTS} from '../persistence/schema.ts';
 import type {BotProviderRoute} from '../../shared/bot-workspace.ts';
@@ -41,8 +42,10 @@ import type {
   AgentBindingKind,
   AgentPersonaRecord,
   AgentRoleKey,
+  ChatReasoningEffort,
   ConnectorKind,
   ExternalConnectorRecord,
+  GatewayLocalSyncResult,
   GatewaySnapshot,
   KernelId,
   ModelProfileRecord,
@@ -54,8 +57,21 @@ import type {
   RoutingGroupRecord,
   RoutingStrategy,
   RoutingTarget,
+  TurnNoticeRecord,
+  TurnRetryState,
   V4SseEvent,
 } from '../../shared/v4-types.ts';
+import {
+  classifyModelFailure,
+  ModelGatewayCallError,
+  parseRetryAfterMs,
+  retryWithBackoff,
+} from './gateway-resilience.ts';
+import {
+  discoverLocalMagpieAsync,
+  discoverLocalMagpieSync,
+  type MagpieGatewayDiscovery,
+} from './magpie-sync.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {DatabaseSync} from 'node:sqlite';
 
@@ -590,6 +606,7 @@ export interface ModelInvocationResult {
   readonly thinking?: string;
   readonly toolTraces?: readonly CliToolTraceItem[];
   readonly error?: string;
+  readonly notice?: TurnNoticeRecord;
   readonly providerSessionId?: string;
   readonly transcriptPath?: string;
   readonly contextWindowTokens?: number;
@@ -1003,6 +1020,153 @@ export class ModelGatewayEngine {
         }
       }
     }
+
+    const isTestRunner =
+      process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1' ||
+      Boolean(process.env['NODE_TEST_CONTEXT']) ||
+      process.argv.includes('--test');
+    if (!isTestRunner) {
+      const localDiscovery = discoverLocalMagpieSync();
+      if (localDiscovery.gatewayUrl && localDiscovery.providers.length > 0) {
+        this.applyMagpieDiscovery(localDiscovery);
+      }
+    }
+  }
+
+  applyMagpieDiscovery(
+    discovery: MagpieGatewayDiscovery,
+  ): GatewayLocalSyncResult {
+    const now = nowIso();
+    if (!discovery.gatewayUrl || discovery.providers.length === 0) {
+      return {
+        gatewayUrl: discovery.gatewayUrl,
+        reachable: discovery.reachable,
+        providersImported: 0,
+        modelsImported: 0,
+        routingGroupsImported: 0,
+        syncedAt: now,
+      };
+    }
+
+    const activeProvIds = new Set<string>();
+    const activeGroupIds = new Set<string>();
+    this.store.atomic(() => {
+      for (const p of discovery.providers) {
+        activeProvIds.add(p.id);
+        const keyEntry: InternalKeyEntry[] = [
+          {
+            id: `${p.id}-auto`,
+            label: '本地网关零配置',
+            rawKey: discovery.authToken,
+            enabled: true,
+          },
+        ];
+        const health = discovery.reachable ? 'ok' : 'untested';
+        this.db
+          .prepare(
+            `INSERT INTO v4_model_providers
+             (id, name, kind, base_url, api_keys_json, models_json, enabled, priority, health_status, last_error, updated_at)
+             VALUES (?, ?, 'openai-compatible', ?, ?, ?, 1, ?, ?, NULL, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               base_url = excluded.base_url,
+               api_keys_json = excluded.api_keys_json,
+               models_json = excluded.models_json,
+               enabled = 1,
+               priority = excluded.priority,
+               health_status = CASE WHEN excluded.health_status = 'ok' THEN 'ok' ELSE v4_model_providers.health_status END,
+               last_error = CASE WHEN excluded.health_status = 'ok' THEN NULL ELSE v4_model_providers.last_error END,
+               updated_at = excluded.updated_at`,
+          )
+          .run(
+            p.id,
+            p.name,
+            p.baseUrl,
+            JSON.stringify(keyEntry),
+            JSON.stringify(p.models),
+            p.priority,
+            health,
+            now,
+          );
+      }
+
+      if (discovery.reachable) {
+        const existingMagpie = this.db
+          .prepare("SELECT id FROM v4_model_providers WHERE id LIKE 'magpie-%'")
+          .all() as SqlRow[];
+        for (const row of existingMagpie) {
+          const pid = str(row, 'id');
+          if (!activeProvIds.has(pid)) {
+            this.db
+              .prepare('DELETE FROM v4_model_providers WHERE id = ?')
+              .run(pid);
+          }
+        }
+      }
+
+      for (const grp of discovery.routingGroups) {
+        activeGroupIds.add(grp.id);
+        this.db
+          .prepare(
+            `INSERT INTO v4_routing_groups
+             (id, name, strategy, targets_json, failover_enabled, updated_at)
+             VALUES (?, ?, ?, ?, 1, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               strategy = excluded.strategy,
+               targets_json = excluded.targets_json,
+               failover_enabled = 1,
+               updated_at = excluded.updated_at`,
+          )
+          .run(
+            grp.id,
+            grp.name,
+            grp.strategy,
+            JSON.stringify(grp.targets),
+            now,
+          );
+      }
+
+      if (discovery.reachable) {
+        const existingGroups = this.db
+          .prepare(
+            "SELECT id FROM v4_routing_groups WHERE id LIKE 'grp-magpie-%'",
+          )
+          .all() as SqlRow[];
+        for (const row of existingGroups) {
+          const gid = str(row, 'id');
+          if (!activeGroupIds.has(gid)) {
+            this.db
+              .prepare('DELETE FROM v4_routing_groups WHERE id = ?')
+              .run(gid);
+          }
+        }
+      }
+    });
+
+    this.publish({type: 'v4.gateway.updated', scope: 'providers'});
+    this.publish({type: 'v4.gateway.updated', scope: 'routing'});
+    return {
+      gatewayUrl: discovery.gatewayUrl,
+      reachable: discovery.reachable,
+      providersImported: discovery.providers.length,
+      modelsImported: discovery.modelCount,
+      routingGroupsImported: discovery.routingGroups.length,
+      syncedAt: now,
+    };
+  }
+
+  async syncLocalGateway(options?: {
+    readonly configDir?: string;
+    readonly cacheDir?: string;
+    readonly fetchImpl?: typeof fetch;
+  }): Promise<{
+    readonly sync: GatewayLocalSyncResult;
+    readonly gateway: GatewaySnapshot;
+  }> {
+    const discovery = await discoverLocalMagpieAsync(options);
+    const sync = this.applyMagpieDiscovery(discovery);
+    return {sync, gateway: this.getSnapshot()};
   }
 
   private readEnvFallbackKey(kind: ProviderPresetKind): string {
@@ -1855,6 +2019,7 @@ export class ModelGatewayEngine {
     readonly onWebFetch?: LocalCliInvokeRequest['onWebFetch'];
     readonly onCommentary?: LocalCliInvokeRequest['onCommentary'];
     readonly onResponseText?: (text: string) => void;
+    readonly onRetry?: (retry: TurnRetryState) => void;
     readonly onShellCalls?: LocalCliInvokeRequest['onShellCalls'];
     readonly composerRun?: import('../../shared/v4-types.ts').ConversationRunOptions;
     readonly onPlan?: LocalCliInvokeRequest['onPlan'];
@@ -1877,6 +2042,7 @@ export class ModelGatewayEngine {
     readonly resumeSessionId?: string;
     readonly persistSession?: boolean;
     readonly extraEnv?: Readonly<Record<string, string>>;
+    readonly inputImages?: readonly ResolvedInputImage[];
   }): Promise<ModelInvocationResult> {
     const locked = benchmarkModelLocked();
     const run = input.composerRun;
@@ -1923,6 +2089,7 @@ export class ModelGatewayEngine {
         model: BENCHMARK_PI_MODEL,
         systemPrompt: `${lockedInstructions}\n默认使用中文回答。若任务要求固定 JSON 结构，请遵守原字段名和格式。你没有外部工具，只能依据提供的材料作答，不可声称已检查文件、执行命令或应用修改。`,
         userPrompt: maskedText,
+        inputImages: input.inputImages,
         cwd: input.cwd,
         enableTools: false,
         thinkingLevel,
@@ -1953,6 +2120,7 @@ export class ModelGatewayEngine {
     const allowLiveCli = input.allowCli ?? !isTestRunner;
 
     let lastError: string | undefined;
+    let lastNotice: TurnNoticeRecord | undefined;
 
     const attempted = new Set<string>();
     const tryCli = async (
@@ -1972,6 +2140,7 @@ export class ModelGatewayEngine {
         model,
         systemPrompt,
         userPrompt: maskedText,
+        inputImages: input.inputImages,
         cwd: input.cwd,
         ...(input.toolFree && cliId === 'pi' && model === BENCHMARK_PI_MODEL
           ? {requirePinnedPi: true}
@@ -2034,6 +2203,11 @@ export class ModelGatewayEngine {
           ))
       ) {
         lastError = cliFailure(result);
+        lastNotice = classifyModelFailure({
+          rawBody: result.stderr || lastError,
+          providerName: cliId,
+          modelId: result.model,
+        });
         return null;
       }
       return {
@@ -2073,7 +2247,14 @@ export class ModelGatewayEngine {
         : chosenCli;
       const failMsg = lastError || `${failLabel} 未返回有效结果。`;
       if (run?.cliId || run?.mode === 'live') {
-        throw new ForgeError('ADAPTER_UNAVAILABLE', failMsg, 503);
+        throw new ModelGatewayCallError(
+          lastNotice ??
+            classifyModelFailure({
+              rawBody: failMsg,
+              providerName: chosenCli,
+              modelId: requestedModel,
+            }),
+        );
       }
       return {
         mode: 'local-deterministic',
@@ -2081,6 +2262,7 @@ export class ModelGatewayEngine {
         providerName: chosenCli,
         text: null,
         error: failMsg,
+        notice: lastNotice,
       };
     }
 
@@ -2108,11 +2290,12 @@ export class ModelGatewayEngine {
           providerName: cliId,
           modelLabel: boundLabel,
           error: lastError || `${boundLabel} 未返回有效结果。`,
+          notice: lastNotice,
         };
       }
     }
 
-    // 2. Try HTTP API providers with Magpie-style key/group failover
+    // Try the selected provider or the configured routing group.
     const targets = run?.providerId
       ? run.model
         ? [{providerId: run.providerId, modelId: run.model}]
@@ -2147,6 +2330,28 @@ export class ModelGatewayEngine {
             );
       if (candidateKeys.length === 0) continue;
 
+      const modelMeta = provider.models.find(m => m.id === modelId);
+      const supportedEfforts = modelMeta?.supportedEfforts;
+      const chatEffort: ChatReasoningEffort | undefined =
+        thinkingLevel && thinkingLevel !== 'off' && thinkingLevel !== 'minimal'
+          ? thinkingLevel
+          : undefined;
+      const effectiveEffort: ChatReasoningEffort | undefined =
+        chatEffort &&
+        modelMeta?.supportsReasoning &&
+        [
+          'deepseek',
+          'openai',
+          'openrouter',
+          'openai-compatible',
+          'anthropic',
+        ].includes(provider.kind) &&
+        (!supportedEfforts ||
+          supportedEfforts.length === 0 ||
+          supportedEfforts.includes(chatEffort))
+          ? chatEffort
+          : modelMeta?.defaultEffort;
+
       for (const keyEntry of candidateKeys) {
         try {
           const text = await this.callProviderHttp(
@@ -2155,40 +2360,58 @@ export class ModelGatewayEngine {
             keyEntry.rawKey,
             systemPrompt,
             maskedText,
-            provider.models.some(
-              m => m.id === modelId && m.supportsReasoning,
-            ) &&
-              [
-                'deepseek',
-                'openai',
-                'openrouter',
-                'openai-compatible',
-              ].includes(provider.kind)
-              ? run?.thinkingLevel
-              : undefined,
+            {
+              effort: effectiveEffort,
+              signal: input.signal,
+              inputImages: input.inputImages,
+              onRetry: input.onRetry,
+              onResponseText: input.onResponseText
+                ? partial =>
+                    input.onResponseText?.(
+                      restorePrivacyMask(partial, tokenMap),
+                    )
+                : undefined,
+            },
           );
           if (text) {
             return {
               mode: 'live-api',
-              modelLabel: `${provider.name} / ${modelId}`,
+              modelLabel: `${provider.name} / ${modelMeta?.label ?? modelId}`,
               providerName: provider.name,
               text: restorePrivacyMask(text, tokenMap),
+              contextWindowTokens: modelMeta?.contextK
+                ? modelMeta.contextK * 1000
+                : undefined,
             };
           }
         } catch (err) {
-          lastError = err instanceof Error ? err.message : String(err);
+          if (err instanceof ModelGatewayCallError) {
+            lastNotice = err.notice;
+            lastError = err.notice.details || err.notice.label;
+          } else {
+            lastNotice = classifyModelFailure({
+              error: err,
+              providerName: provider.name,
+              modelId: target.modelId,
+            });
+            lastError = lastNotice.details || lastNotice.label;
+          }
+          if (input.signal?.aborted || lastNotice.kind === 'interrupted') {
+            throw new ModelGatewayCallError(lastNotice);
+          }
         }
       }
     }
 
-    // Cross-CLI waterfall fallback removed (Orca fail-fast rule: never silently switch
-    // from one CLI/model to another on failure; surface the exact CLI failure directly).
-
+    if (lastNotice && (run?.providerId || run?.mode === 'live')) {
+      throw new ModelGatewayCallError(lastNotice);
+    }
     if (run?.providerId || run?.mode === 'live') {
-      throw new ForgeError(
-        'ADAPTER_UNAVAILABLE',
-        lastError || '所选服务商没有返回结果。',
-        503,
+      throw new ModelGatewayCallError(
+        classifyModelFailure({
+          rawBody: lastError || '所选服务商没有返回结果。',
+          modelId: run?.model,
+        }),
       );
     }
     return {
@@ -2199,6 +2422,7 @@ export class ModelGatewayEngine {
       providerName: null,
       text: null,
       error: lastError,
+      notice: lastNotice,
     };
   }
 
@@ -2208,103 +2432,267 @@ export class ModelGatewayEngine {
     apiKey: string,
     systemPrompt: string,
     userPrompt: string,
-    effort?: import('../../shared/v4-types.ts').ChatReasoningEffort,
+    options: {
+      readonly effort?: ChatReasoningEffort;
+      readonly signal?: AbortSignal;
+      readonly inputImages?: readonly ResolvedInputImage[];
+      readonly onRetry?: (retry: TurnRetryState) => void;
+      readonly onResponseText?: (partialText: string) => void;
+    } = {},
   ): Promise<string | null> {
-    const base = provider.baseUrl.replace(/\/+$/, '');
-    if (provider.kind === 'anthropic') {
-      const res = await fetch(`${base}/v1/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: modelId,
-          max_tokens: 1200,
-          system: systemPrompt,
-          messages: [{role: 'user', content: userPrompt}],
-        }),
-        signal: AbortSignal.timeout(18_000),
-      });
-      if (!res.ok) {
-        throw new Error(`Anthropic HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        readonly content?: readonly {readonly text?: string}[];
-      };
-      return data.content?.map(c => c.text ?? '').join('') || null;
-    }
-
-    if (provider.kind === 'gemini') {
-      const res = await fetch(
-        `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            systemInstruction: {parts: [{text: systemPrompt}]},
-            contents: [{role: 'user', parts: [{text: userPrompt}]}],
-          }),
-          signal: AbortSignal.timeout(18_000),
-        },
-      );
-      if (!res.ok) {
-        throw new Error(`Gemini HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as {
-        readonly candidates?: readonly {
-          readonly content?: {
-            readonly parts?: readonly {readonly text?: string}[];
+    const encodedImages = (options.inputImages ?? [])
+      .map(img => {
+        try {
+          return {
+            mimeType: img.mimeType,
+            base64: readFileSync(img.filePath).toString('base64'),
           };
-        }[];
-      };
-      return (
-        data.candidates?.[0]?.content?.parts?.map(p => p.text ?? '').join('') ||
-        null
+        } catch {
+          return null;
+        }
+      })
+      .filter((item): item is {mimeType: string; base64: string} =>
+        Boolean(item),
       );
-    }
+    const base = provider.baseUrl.replace(/\/+$/, '');
+    return retryWithBackoff(
+      async () => {
+        const timeoutSignal = AbortSignal.timeout(120_000);
+        const signal = options.signal
+          ? AbortSignal.any([options.signal, timeoutSignal])
+          : timeoutSignal;
 
-    const res = await fetch(openAiEndpoint(base, 'chat/completions'), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKey && apiKey !== 'ollama'
-          ? {Authorization: `Bearer ${apiKey}`}
-          : {}),
-      },
-      body: JSON.stringify({
-        model: modelId,
-        ...(isDeepSeekOfficial(base)
-          ? {
-              max_tokens: 4096,
-              thinking: {type: effort ? 'enabled' : 'disabled'},
-              ...(effort ? {reasoning_effort: effort} : {}),
-            }
-          : effort
-            ? {
-                reasoning_effort: effort === 'max' ? 'xhigh' : effort,
-                max_completion_tokens: 1200,
+        const throwHttpFailure = async (res: Response): Promise<never> => {
+          const rawBody = isDeepSeekOfficial(base)
+            ? await providerHttpError(res, apiKey)
+            : redactProviderDiagnostic(
+                await res.text().catch(() => ''),
+                apiKey,
+              );
+          const retryAfter = res.headers.get('retry-after');
+          const notice = classifyModelFailure({
+            statusCode: res.status,
+            rawBody,
+            retryAfterHeader: retryAfter,
+            providerName: provider.name,
+            modelId,
+          });
+          const err = new ModelGatewayCallError(notice);
+          throw err;
+        };
+
+        try {
+          if (provider.kind === 'anthropic') {
+            const res = await fetch(`${base}/v1/messages`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'x-api-key': apiKey,
+                'anthropic-version': '2023-06-01',
+              },
+              body: JSON.stringify({
+                model: modelId,
+                max_tokens: 8192,
+                system: systemPrompt,
+                messages: [
+                  {
+                    role: 'user',
+                    content:
+                      encodedImages.length > 0
+                        ? [
+                            ...encodedImages.map(img => ({
+                              type: 'image',
+                              source: {
+                                type: 'base64',
+                                media_type: img.mimeType,
+                                data: img.base64,
+                              },
+                            })),
+                            {type: 'text', text: userPrompt},
+                          ]
+                        : userPrompt,
+                  },
+                ],
+                ...(options.effort
+                  ? {output_config: {effort: options.effort}}
+                  : {}),
+              }),
+              signal,
+            });
+            if (!res.ok) await throwHttpFailure(res);
+            const data = (await res.json()) as {
+              readonly content?: readonly {readonly text?: string}[];
+            };
+            return data.content?.map(c => c.text ?? '').join('') || null;
+          }
+
+          if (provider.kind === 'gemini') {
+            const res = await fetch(
+              `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                  systemInstruction: {parts: [{text: systemPrompt}]},
+                  contents: [
+                    {
+                      role: 'user',
+                      parts: [
+                        ...encodedImages.map(img => ({
+                          inlineData: {
+                            mimeType: img.mimeType,
+                            data: img.base64,
+                          },
+                        })),
+                        {text: userPrompt},
+                      ],
+                    },
+                  ],
+                }),
+                signal,
+              },
+            );
+            if (!res.ok) await throwHttpFailure(res);
+            const data = (await res.json()) as {
+              readonly candidates?: readonly {
+                readonly content?: {
+                  readonly parts?: readonly {readonly text?: string}[];
+                };
+              }[];
+            };
+            return (
+              data.candidates?.[0]?.content?.parts
+                ?.map(p => p.text ?? '')
+                .join('') || null
+            );
+          }
+
+          const useStream = Boolean(options.onResponseText);
+          const res = await fetch(openAiEndpoint(base, 'chat/completions'), {
+            method: 'POST',
+            ...(isDeepSeekOfficial(base) ? {redirect: 'error' as const} : {}),
+            headers: {
+              'Content-Type': 'application/json',
+              ...(apiKey && apiKey !== 'ollama'
+                ? {Authorization: `Bearer ${apiKey}`}
+                : {}),
+            },
+            body: JSON.stringify({
+              model: modelId,
+              stream: useStream,
+              ...(isDeepSeekOfficial(base)
+                ? {
+                    max_tokens: 4096,
+                    thinking: {type: options.effort ? 'enabled' : 'disabled'},
+                    ...(options.effort
+                      ? {reasoning_effort: options.effort}
+                      : {}),
+                  }
+                : options.effort
+                  ? {
+                      reasoning_effort: options.effort,
+                      max_completion_tokens: 8192,
+                    }
+                  : {temperature: 0.3, max_tokens: 8192}),
+              messages: [
+                {role: 'system', content: systemPrompt},
+                {
+                  role: 'user',
+                  content:
+                    encodedImages.length > 0
+                      ? [
+                          ...encodedImages.map(img => ({
+                            type: 'image_url',
+                            image_url: {
+                              url: `data:${img.mimeType};base64,${img.base64}`,
+                            },
+                          })),
+                          {type: 'text', text: userPrompt},
+                        ]
+                      : userPrompt,
+                },
+              ],
+            }),
+            signal,
+          });
+          if (!res.ok) await throwHttpFailure(res);
+
+          const ctype = res.headers.get('content-type') ?? '';
+          if (useStream && ctype.includes('text/event-stream') && res.body) {
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buf = '';
+            let full = '';
+            let lastEmit = 0;
+            while (true) {
+              const {value, done} = await reader.read();
+              if (done) break;
+              buf += decoder.decode(value, {stream: true});
+              const lines = buf.split(/\r?\n/);
+              buf = lines.pop() ?? '';
+              for (const line of lines) {
+                const trimmed = line.trim();
+                if (!trimmed.startsWith('data:')) continue;
+                const payload = trimmed.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                try {
+                  const chunk = JSON.parse(payload) as {
+                    choices?: readonly {
+                      delta?: {content?: string};
+                    }[];
+                  };
+                  const delta = chunk.choices?.[0]?.delta?.content;
+                  if (typeof delta === 'string' && delta.length > 0) {
+                    full += delta;
+                    if (Date.now() >= lastEmit) {
+                      options.onResponseText?.(full);
+                      lastEmit = Date.now() + 80;
+                    }
+                  }
+                } catch {
+                  // Ignore malformed SSE delta frame.
+                }
               }
-            : {temperature: 0.3, max_tokens: 1200}),
-        messages: [
-          {role: 'system', content: systemPrompt},
-          {role: 'user', content: userPrompt},
-        ],
-      }),
-      signal: AbortSignal.timeout(18_000),
-      redirect: 'error',
-    });
-    if (!res.ok) {
-      throw new Error(
-        `${provider.name} ${await providerHttpError(res, apiKey)}`,
-      );
-    }
-    const data = (await res.json()) as {
-      readonly choices?: readonly {
-        readonly message?: {readonly content?: string};
-      }[];
-    };
-    return data.choices?.[0]?.message?.content?.trim() || null;
+            }
+            if (full) {
+              options.onResponseText?.(full);
+              return full.trim() || null;
+            }
+            return null;
+          }
+
+          const data = (await res.json()) as {
+            readonly choices?: readonly {
+              readonly message?: {readonly content?: string};
+            }[];
+          };
+          const out = data.choices?.[0]?.message?.content?.trim() || null;
+          if (out && options.onResponseText) {
+            options.onResponseText(out);
+          }
+          return out;
+        } catch (err) {
+          if (err instanceof ModelGatewayCallError) throw err;
+          throw new ModelGatewayCallError(
+            classifyModelFailure({
+              error: err,
+              providerName: provider.name,
+              modelId,
+            }),
+          );
+        }
+      },
+      {
+        maxRetries: 10,
+        signal: options.signal,
+        onRetry: options.onRetry,
+        computeDelayMs: (_attempt, err) => {
+          if (err instanceof ModelGatewayCallError) {
+            return parseRetryAfterMs(undefined, err.notice.details);
+          }
+          return undefined;
+        },
+      },
+    );
   }
 }
