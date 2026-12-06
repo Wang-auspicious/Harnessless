@@ -1,5 +1,14 @@
 import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
+import {
+  labelToolBatches,
+  toolBatchCall,
+} from '../providers/tool-batch-labeler.ts';
+import {
+  toolBatchGroups,
+  withBatchLabels,
+} from '../../shared/tool-batch-label.ts';
 import {
   getUnifiedThread,
   publishThreadEvent,
@@ -1940,6 +1949,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         bot.soul ? `# SOUL\n${bot.soul}` : '',
         bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
         `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请直接高质量完成当前线程任务；若用户使用中文，请用自然简洁的简体中文回复。`,
+        turnCommunicationContract(false),
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -2164,6 +2174,39 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       });
       nativeTurn?.signal.throwIfAborted();
 
+      const workerActivity = Array.from(shellEvents?.values() ?? []).map(
+        entry => ({
+          kind: 'tool' as const,
+          id: entry.call.id,
+          tool: entry.call.toolName,
+          status: entry.call.state === 'done' ? 'completed' : 'failed',
+        }),
+      ) as Array<
+        Extract<
+          import('../../shared/v4-types.ts').ConversationActivity,
+          {kind: 'tool'}
+        >
+      >;
+      const workerLabels = await labelToolBatches({
+        jobs: toolBatchGroups(workerActivity).map(group => ({
+          firstId: group.firstId,
+          calls: group.entries.map(entry =>
+            toolBatchCall(entry, inv.toolTraces),
+          ),
+        })),
+        intent: instruction,
+        isEn: false,
+      });
+      const labeledWorkerActivity = withBatchLabels(
+        workerActivity,
+        workerLabels,
+      );
+      if (
+        labeledWorkerActivity.some(
+          entry => entry.kind === 'tool' && entry.batchLabel,
+        )
+      )
+        event(thread.id, 'activity', {activity: labeledWorkerActivity});
       for (const [index, trace] of (inv.toolTraces ?? []).entries()) {
         if (trace.webFetch)
           recordWebFetch({
@@ -2833,6 +2876,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     async thread_steer(input: ChiefToolInput<'thread_steer'>) {
       const thread = get(input.threadId);
       event(thread.id, 'instruction', input);
+      const nextModelLabel =
+        source.composerRun?.cliId || source.composerRun?.model
+          ? [source.composerRun.cliId, source.composerRun.model]
+              .filter(Boolean)
+              .join(' · ')
+          : undefined;
+      if (nextModelLabel && input.action !== 'pause') {
+        const ts = now();
+        sql
+          .prepare(
+            'UPDATE chief_threads SET model_label=?, error=NULL, updated_at=? WHERE id=?',
+          )
+          .run(nextModelLabel, ts, thread.id);
+        publishThreadSnapshot(store, master, thread.id);
+      }
       if (input.action === 'pause') {
         stopPersistentPi(store, thread.id);
         nativeBotTurns.get(store)?.get(thread.id)?.abort();

@@ -94,7 +94,7 @@ export function ComposerToolbar({
   context,
 }: {
   model: ReactNode;
-  effort: ReactNode;
+  effort?: ReactNode;
   mode: ReactNode;
   context?: ReactNode;
 }) {

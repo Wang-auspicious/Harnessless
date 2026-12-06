@@ -554,8 +554,13 @@ export interface V4SessionDetail {
 export type {BotDelegationSpan} from '../../../main/orchestration/types.ts';
 
 export type {
+  ChatReasoningEffort,
   ChiefToolLiveEvent,
   ChiefTurnLiveState,
+  GatewayLocalSyncResult,
+  TurnNoticeKind,
+  TurnNoticeRecord,
+  TurnRetryState,
   UnifiedThreadEventItem,
   UnifiedThreadKind,
   UnifiedThreadProjection,
@@ -590,6 +595,9 @@ export interface ProviderModelEntry {
   readonly contextK: number;
   readonly supportsTools?: boolean;
   readonly supportsReasoning?: boolean;
+  readonly supportedEfforts?: readonly import('../../../shared/v4-types.ts').ChatReasoningEffort[];
+  readonly defaultEffort?: import('../../../shared/v4-types.ts').ChatReasoningEffort;
+  readonly source?: 'magpie' | 'manual' | 'seed';
 }
 
 export interface ProviderApiKeyEntry {
@@ -744,6 +752,9 @@ export interface SlackTraceStep {
   readonly target?: string;
   readonly fileChange?: import('../../../shared/conversation-files.ts').ConversationFileChange;
   readonly shell?: import('../../../shared/v4-types.ts').ShellToolTrace;
+  readonly precedingThinking?: readonly string[];
+  readonly backgroundTask?: import('../../../shared/v4-types.ts').BackgroundTaskRecord;
+  readonly wrapUp?: import('../../../shared/v4-types.ts').TurnWrapUpPayload;
   readonly id: string;
   readonly label: string;
   readonly kind?: 'thinking' | 'search' | 'tool' | 'calendar' | 'doc';
@@ -806,6 +817,11 @@ export interface PostAttachment {
   readonly swarmGatePrompt?: string;
   readonly swarmCandidateAvailable?: boolean;
   readonly workspaceProject?: WorkspaceProjectReference;
+  readonly notice?: import('../../../shared/v4-types.ts').TurnNoticeRecord;
+  readonly mediaId?: string;
+  readonly wrapUp?: import('../../../shared/v4-types.ts').TurnWrapUpPayload;
+  readonly backgroundTask?: import('../../../shared/v4-types.ts').BackgroundTaskRecord;
+  readonly compaction?: import('../../../shared/v4-types.ts').CompactionNoticePayload;
 }
 
 export interface WorkspaceGitInfo {

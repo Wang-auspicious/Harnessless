@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {it} from 'node:test';
+import {
+  buildMagpieDiscoveryFromModels,
+  normalizeSupportedEfforts,
+} from '../../src/main/providers/magpie-sync.ts';
+import {
+  classifyModelFailure,
+  ModelGatewayCallError,
+  retryWithBackoff,
+} from '../../src/main/providers/gateway-resilience.ts';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+
+it('maps per-model reasoning efforts strictly from user-selected gateway models', () => {
+  assert.deepEqual(normalizeSupportedEfforts(['high']), ['high']);
+  assert.deepEqual(normalizeSupportedEfforts(['none', 'low', 'high', 'max']), [
+    'low',
+    'high',
+    'max',
+  ]);
+
+  const selected = new Map<string, Set<string>>([
+    ['workbuddy', new Set(['hy4flash', 'deepseek-v4.1-flash'])],
+  ]);
+  const discovery = buildMagpieDiscoveryFromModels({
+    gatewayUrl: 'http://127.0.0.1:3425',
+    reachable: true,
+    rawModels: [
+      {
+        id: 'workbuddy/hy4flash',
+        magpie_label: 'Hy4 flash · WorkBuddy',
+        owned_by: 'workbuddy',
+        context_window: 960000,
+        reasoning: true,
+        reasoning_levels: ['high'],
+        tool_call: true,
+      },
+      {
+        id: 'workbuddy/deepseek-v4.1-flash',
+        magpie_label: 'DeepSeek-V4.1-Flash · WorkBuddy',
+        owned_by: 'workbuddy',
+        context_window: 512000,
+        reasoning: true,
+        reasoning_levels: ['none', 'low', 'high', 'max'],
+        tool_call: true,
+      },
+      {
+        id: 'workbuddy/unselected-candidate',
+        magpie_label: 'Unselected · WorkBuddy',
+        owned_by: 'workbuddy',
+        context_window: 128000,
+        reasoning_levels: ['low', 'medium'],
+      },
+      {
+        id: 'auto/glm-5.3-flash',
+        magpie_label: 'GLM-5.3-Flash · routing group',
+        owned_by: 'zcode',
+        context_window: 1000000,
+        reasoning: true,
+        reasoning_levels: ['low', 'high', 'max'],
+      },
+    ],
+    selectedByProvider: selected,
+  });
+
+  const wb = discovery.providers.find(p => p.id === 'magpie-workbuddy');
+  assert.ok(wb);
+  assert.deepEqual(
+    wb.models.map(m => m.id),
+    ['workbuddy/hy4flash', 'workbuddy/deepseek-v4.1-flash'],
+  );
+  assert.deepEqual(wb.models[0]?.supportedEfforts, ['high']);
+  assert.deepEqual(wb.models[1]?.supportedEfforts, ['low', 'high', 'max']);
+  assert.equal(discovery.routingGroups.length, 1);
+  assert.equal(discovery.routingGroups[0]?.routeModelId, 'auto/glm-5.3-flash');
+});
+
+it('classifies usage limits vs transient retries up to maxRetries=10 cleanly', async () => {
+  const usageNotice = classifyModelFailure({
+    statusCode: 429,
+    rawBody: JSON.stringify({
+      error: {
+        message:
+          'OpenCode Zen Free: Free usage limit reached (reset after 1h0m0s)',
+        type: 'FreeUsageLimitError',
+      },
+    }),
+    providerName: 'OpenCode Zen Free',
+    modelId: 'opencode-zen-free/hy4-flash-free',
+  });
+  assert.equal(usageNotice.kind, 'usage_limit');
+  assert.equal(usageNotice.retryable, false);
+  assert.equal(usageNotice.label, 'Usage limit reached');
+
+  const retries: number[] = [];
+  let calls = 0;
+  const value = await retryWithBackoff(
+    async () => {
+      calls += 1;
+      if (calls <= 2) {
+        throw new ModelGatewayCallError(
+          classifyModelFailure({
+            statusCode: 502,
+            rawBody: 'Bad Gateway',
+            providerName: 'WorkBuddy',
+          }),
+        );
+      }
+      return 'recovered';
+    },
+    {
+      maxRetries: 10,
+      computeDelayMs: () => 1,
+      onRetry: r => retries.push(r.attempt),
+    },
+  );
+  assert.equal(value, 'recovered');
+  assert.deepEqual(retries, [1, 2]);
+});
+
+it('preserves incomplete plan state across interrupted turns when continuing on a new model', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'forge-plan-continue-'));
+  const workspace = join(root, 'project');
+  mkdirSync(workspace);
+  const runtime = new ForgeRuntime({
+    dataDir: join(root, 'data'),
+    seedDemoOnEmpty: false,
+  });
+  try {
+    const {session, channels} = await runtime.master.onboardFolder({
+      folderPath: workspace,
+      mode: 'team',
+      title: 'Continue Plan',
+      language: 'en',
+    });
+    const channelId = channels?.[0]?.id ?? 'ch-general';
+    const collab = runtime.master.collab;
+    let firstTurn = true;
+    const seenCurrentPlans: unknown[] = [];
+
+    t.mock.method(
+      runtime.master.chiefSupervisor,
+      'askModel',
+      async (input: {userPrompt: string}) => {
+        const parsed = JSON.parse(input.userPrompt) as {
+          currentPlan?: unknown;
+        };
+        seenCurrentPlans.push(parsed.currentPlan ?? null);
+        if (firstTurn) {
+          firstTurn = false;
+          throw new Error('Request rejected (429): Usage limit reached');
+        }
+        return JSON.stringify({
+          plan: [
+            {content: 'Inspect gateway logs', status: 'completed'},
+            {content: 'Verify build gates', status: 'completed'},
+          ],
+          final: 'Continued and finished remaining steps.',
+        });
+      },
+    );
+
+    const p1 = await collab.postToChannel(session.id, {
+      channelId,
+      content: '@coordinator Start multi-step task',
+      language: 'en',
+      allowCli: true,
+    });
+    const state1 = runtime.master.chiefSupervisor.journal.open(
+      p1.post.id,
+      session.id,
+      channelId,
+      '@coordinator Start multi-step task',
+    );
+    state1.planItems = [
+      {content: 'Inspect gateway logs', status: 'completed'},
+      {content: 'Verify build gates', status: 'pending'},
+    ];
+    runtime.master.chiefSupervisor.journal.save(p1.post.id, state1);
+
+    const inherited =
+      runtime.master.chiefSupervisor.journal.latestIncompletePlan(
+        session.id,
+        channelId,
+        'next-post-id',
+      );
+    assert.deepEqual(inherited, state1.planItems);
+
+    const p2 = await collab.postToChannel(session.id, {
+      channelId,
+      content: '@coordinator Continue with new model',
+      language: 'en',
+      allowCli: true,
+    });
+    assert.equal(p2.spawnedCount, 1);
+    assert.deepEqual(seenCurrentPlans.at(-1), state1.planItems);
+    const doneInherited =
+      runtime.master.chiefSupervisor.journal.latestIncompletePlan(
+        session.id,
+        channelId,
+        'third-post-id',
+      );
+    assert.equal(doneInherited, undefined);
+  } finally {
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

@@ -3748,24 +3748,51 @@ body.studio .mpw-claude-foot-btn {
   transition: background-color 120ms ease;
 }
 
+body.studio .mpw-claude-foot-btn.is-model-effort {
+  gap: 6px;
+  padding: 0 7px;
+  border-radius: 7px;
+}
+
 body.studio .mpw-claude-foot-btn #composer-model-label,
 body.studio .mpw-claude-foot-btn .mpw-perm-label {
   display: inline-block;
-  max-width: 230px;
+  max-width: 210px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap !important;
   line-height: 24px;
 }
 
-body.studio .mpw-claude-foot-btn:hover {
-  background: var(--ws-surface-hover);
-}
-
-body.studio .mpw-claude-foot-btn.is-effort-muted {
+body.studio .mpw-effort-inline {
   color: var(--ws-ink-muted);
   font-weight: 450;
-  padding: 0 4px;
+  font-size: 12.5px;
+  line-height: 24px;
+  flex-shrink: 0;
+}
+
+body.studio .mpw-model-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ws-ink-muted);
+}
+
+body.studio .mpw-model-pin-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.studio .mpw-claude-foot-btn:hover,
+body.studio .mpw-claude-foot-btn[aria-expanded='true'] {
+  background: var(--ws-surface-hover);
 }
 
 body.studio .mpw-claude-foot-btn.is-perm {
@@ -3983,21 +4010,6 @@ body.studio .mpw-effort-info-dot {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-
-body.studio .mpw-ultracode-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px 2px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ws-ink);
-  cursor: pointer;
-}
-
-body.studio .mpw-ultracode-row input {
-  display: none;
 }
 
 body.studio .mpw-ios-switch {

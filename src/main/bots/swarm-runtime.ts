@@ -159,6 +159,11 @@ export class SwarmRuntime {
     this.collab = options.collab;
     this.publish = options.publish;
     this.collabBridge = options.collabBridge;
+    try {
+      this.db.exec('ALTER TABLE v4_swarm_threads ADD COLUMN model_label TEXT');
+    } catch {
+      // Column already exists.
+    }
   }
 
   private emitRefresh(sessionId: string): void {
@@ -208,7 +213,8 @@ export class SwarmRuntime {
       botId,
       botName: agent?.displayName ?? botId,
       vendorBrand: agent?.harnessId ?? agent?.avatarKey ?? 'master',
-      modelLabel: agent?.modelId || agent?.harnessId || 'gateway',
+      modelLabel:
+        thread.modelLabel || agent?.modelId || agent?.harnessId || 'gateway',
       title: thread.title,
       goal: thread.summary,
       mode: thread.phaseId,
@@ -584,6 +590,16 @@ export class SwarmRuntime {
       status === 'failed' || (status === 'done' && sourcePostId)
         ? this.store.v4.getScopedEditReceipt(threadId)
         : null;
+    const rootModelRow = str(r, 'root_post_id')
+      ? (this.db
+          .prepare('SELECT model_label FROM v4_collab_posts WHERE id=? LIMIT 1')
+          .get(str(r, 'root_post_id')) as {model_label?: string} | undefined)
+      : undefined;
+    const storedModelLabel =
+      nullableStr(r, 'model_label') ||
+      (rootModelRow?.model_label && rootModelRow.model_label !== 'Bot Dispatch'
+        ? String(rootModelRow.model_label)
+        : undefined);
     return {
       threadId,
       sessionId: str(r, 'session_id'),
@@ -594,6 +610,7 @@ export class SwarmRuntime {
       colorToken: str(r, 'color_token') as MorandiTint,
       status,
       activeAgentId: str(r, 'active_agent_id'),
+      ...(storedModelLabel ? {modelLabel: storedModelLabel} : {}),
       subagents: parseJson<string[]>(str(r, 'subagents_json'), []),
       fileScope: parseJson<string[]>(str(r, 'file_scope_json'), []),
       resumePaths:
@@ -876,6 +893,7 @@ export class SwarmRuntime {
     patch: Partial<{
       readonly status: SwarmThreadStatus;
       readonly activeAgentId: string;
+      readonly modelLabel: string | null;
       readonly blackboardRev: number;
       readonly pendingApprovalId: string | null;
       readonly summary: string;
@@ -891,6 +909,10 @@ export class SwarmRuntime {
     }
     const nextStatus = patch.status ?? current.status;
     const nextAgent = patch.activeAgentId ?? current.activeAgentId;
+    const nextModelLabel =
+      patch.modelLabel !== undefined
+        ? patch.modelLabel || undefined
+        : current.modelLabel;
     const nextRev =
       patch.blackboardRev ?? this.getLatestBlackboardRev(current.sessionId);
     const nextApproval =
@@ -902,22 +924,31 @@ export class SwarmRuntime {
     this.db
       .prepare(
         `UPDATE v4_swarm_threads
-         SET status = ?, active_agent_id = ?, blackboard_rev = ?, pending_approval_id = ?, summary = ?, updated_at = ?
+         SET status = ?, active_agent_id = ?, model_label = ?, blackboard_rev = ?, pending_approval_id = ?, summary = ?, updated_at = ?
          WHERE thread_id = ?`,
       )
       .run(
         nextStatus,
         nextAgent,
+        nextModelLabel ?? null,
         nextRev,
         nextApproval,
         nextSummary,
         now,
         threadId,
       );
+    if (nextModelLabel && current.rootPostId) {
+      this.db
+        .prepare(
+          'UPDATE v4_collab_posts SET model_label = ?, updated_at = ? WHERE id = ?',
+        )
+        .run(nextModelLabel, now, current.rootPostId);
+    }
     const updated: SwarmThreadRecord = {
       ...current,
       status: nextStatus,
       activeAgentId: nextAgent,
+      ...(nextModelLabel ? {modelLabel: nextModelLabel} : {}),
       blackboardRev: nextRev,
       pendingApprovalId: nextApproval,
       summary: nextSummary,
@@ -1367,14 +1398,25 @@ export class SwarmRuntime {
         404,
       );
     }
-    if (thread.status !== 'awaiting_human') {
+    if (
+      thread.status !== 'awaiting_human' &&
+      thread.status !== 'failed' &&
+      thread.status !== 'done'
+    ) {
       throw new ForgeError(
         'CONFLICT',
-        `Swarm thread ${input.threadId} is not awaiting_human (current: ${thread.status}).`,
+        `Swarm thread ${input.threadId} cannot be resumed from status: ${thread.status}.`,
         409,
         {reason: 'INVALID_STATE'},
       );
     }
+
+    const nextModelLabel =
+      input.composerRun?.cliId || input.composerRun?.model
+        ? [input.composerRun.cliId, input.composerRun.model]
+            .filter(Boolean)
+            .join(' · ')
+        : undefined;
 
     const isEn = input.isEn ?? false;
     const channelId = this.getPrimaryChannelId(thread.sessionId);
@@ -1433,7 +1475,15 @@ export class SwarmRuntime {
     this.updateThreadRecord(thread.threadId, {
       status: 'running',
       pendingApprovalId: null,
+      ...(nextModelLabel ? {modelLabel: nextModelLabel} : {}),
+      summary:
+        thread.status === 'failed'
+          ? isEn
+            ? `Resumed${nextModelLabel ? ` with ${nextModelLabel}` : ''}…`
+            : `已切换并恢复执行${nextModelLabel ? `（${nextModelLabel}）` : ''}…`
+          : thread.summary,
     });
+    this.emitRefresh(thread.sessionId);
 
     const finished = await this.finishBuilderAndReviewerSteps(
       this.getThread(thread.threadId)!,

@@ -96,6 +96,7 @@ export function ConversationTurn({
   human,
   actions,
   children,
+  beforeBubble,
   additions,
   heading,
   testId,
@@ -104,6 +105,7 @@ export function ConversationTurn({
   human: boolean;
   children: ReactNode;
   actions: ReactNode;
+  beforeBubble?: ReactNode;
   additions?: ReactNode;
   heading?: ReactNode;
   testId?: string;
@@ -118,6 +120,7 @@ export function ConversationTurn({
       {heading}
       {human ? (
         <div className="mp-chat-user-stack">
+          {beforeBubble}
           <div className="mp-chat-bubble">{children}</div>
           {additions}
         </div>

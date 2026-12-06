@@ -169,6 +169,21 @@ export async function v4Fetch<T>(
   return parsed as T;
 }
 
+export function resolveApiMediaUrl(
+  rawUrl: string | undefined,
+): string | undefined {
+  if (!rawUrl) return undefined;
+  if (rawUrl.startsWith('/api/v4/media/')) {
+    const cfg = getBridgeConfig();
+    const base = cfg.apiBaseUrl.replace(/\/+$/, '');
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    return cfg.sessionToken
+      ? `${base}${rawUrl}${sep}token=${encodeURIComponent(cfg.sessionToken)}`
+      : `${base}${rawUrl}`;
+  }
+  return rawUrl;
+}
+
 export function buildPtyWsUrl(terminalId: string): string {
   const cfg = getBridgeConfig();
   const base = cfg.apiBaseUrl.replace(/^http/i, 'ws').replace(/\/+$/, '');
@@ -709,8 +724,23 @@ export const v4Api = {
   },
 
   // Magpie-inspired Model Gateway, Providers, Routing, Profiles, Agents, Connectors
-  getGateway: (): Promise<GatewaySnapshot> =>
-    v4Fetch<GatewaySnapshot>('/api/v4/gateway'),
+  getGateway: (sync = false): Promise<GatewaySnapshot> =>
+    v4Fetch<GatewaySnapshot>(
+      sync ? '/api/v4/gateway?sync=1' : '/api/v4/gateway',
+    ),
+
+  syncLocalGateway: (): Promise<{
+    readonly sync: import('./v4-types.ts').GatewayLocalSyncResult;
+    readonly gateway: GatewaySnapshot;
+  }> => v4Fetch('/api/v4/gateway/sync', {method: 'POST', body: {}}),
+
+  interruptSession: (
+    sessionId: string,
+  ): Promise<{readonly interrupted: boolean}> =>
+    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/interrupt`, {
+      method: 'POST',
+      body: {},
+    }),
 
   getDashboard: (): Promise<DashboardSummaryPayload> =>
     v4Fetch<DashboardSummaryPayload>('/api/v4/dashboard'),

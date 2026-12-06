@@ -54,6 +54,9 @@ export interface ConversationFileRead {
   path: string;
   content: string;
   firstLine: number;
+  endLine?: number;
+  imageUrl?: string;
+  fileName?: string;
 }
 
 export function fileReadOutput(
@@ -68,10 +71,16 @@ export function fileReadOutput(
   if (!lines.every(line => !line || prefix.test(line)))
     return {path, content: text, firstLine: 1};
   const first = Number.parseInt(lines[0] ?? '', 10);
+  const startLine = Number.isSafeInteger(first) && first > 0 ? first : 1;
+  const nonEmptyCount = lines.filter(
+    (line, idx) => idx < lines.length - 1 || Boolean(line),
+  ).length;
+  const endLine = nonEmptyCount > 0 ? startLine + nonEmptyCount - 1 : undefined;
   return {
     path,
     content: lines.map(line => line.replace(prefix, '')).join('\n'),
-    firstLine: Number.isSafeInteger(first) && first > 0 ? first : 1,
+    firstLine: startLine,
+    ...(endLine && endLine >= startLine ? {endLine} : {}),
   };
 }
 
@@ -85,14 +94,28 @@ export function readFileOutput(raw: unknown): ConversationFileRead | undefined {
     typeof raw.content !== 'string'
   )
     return;
-  const first = 'firstLine' in raw ? raw.firstLine : 1;
+  const record = raw as Record<string, unknown>;
+  const first = record.firstLine;
+  const firstLine =
+    typeof first === 'number' && Number.isSafeInteger(first) && first > 0
+      ? first
+      : 1;
+  const end = record.endLine;
+  const endLine =
+    typeof end === 'number' && Number.isSafeInteger(end) && end >= firstLine
+      ? end
+      : undefined;
   return {
     path: raw.path,
     content: raw.content,
-    firstLine:
-      typeof first === 'number' && Number.isSafeInteger(first) && first > 0
-        ? first
-        : 1,
+    firstLine,
+    ...(endLine !== undefined ? {endLine} : {}),
+    ...(typeof record.imageUrl === 'string' && record.imageUrl
+      ? {imageUrl: record.imageUrl}
+      : {}),
+    ...(typeof record.fileName === 'string' && record.fileName
+      ? {fileName: record.fileName}
+      : {}),
   };
 }
 export interface PublishedArtifactReceipt {

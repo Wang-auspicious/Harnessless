@@ -42,6 +42,17 @@ export interface FileScopeLease {
   readonly releasedAt: string | null;
 }
 
+export type ThreadPullRequestState =
+  'open' | 'draft' | 'queued' | 'merged' | 'closed';
+
+export interface ThreadPullRequestMeta {
+  readonly number: number;
+  readonly state: ThreadPullRequestState;
+  readonly url: string;
+  readonly title?: string;
+  readonly branch?: string;
+}
+
 export interface SwarmThreadRecord {
   readonly threadId: string;
   readonly sessionId: string;
@@ -52,6 +63,8 @@ export interface SwarmThreadRecord {
   readonly colorToken: MorandiTint;
   readonly status: SwarmThreadStatus;
   readonly activeAgentId: string;
+  readonly modelLabel?: string;
+  readonly pullRequest?: ThreadPullRequestMeta | null;
   readonly subagents: readonly string[];
   readonly fileScope: readonly string[];
   readonly resumePaths?: readonly string[];
