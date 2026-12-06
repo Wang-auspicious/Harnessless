@@ -53,6 +53,12 @@ import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts
 import type {DispatchSwarmThreadInput} from '../../shared/swarm-types.ts';
 import {TaskGitCandidate} from '../git/task-git-candidate.ts';
 import {
+  buildProjectSupervisionPulse,
+  evaluateWorkerTurnCompleteness,
+  inspectThreadWorktreeDiff,
+  readThreadIntermediateTrace,
+} from './worker-supervision.ts';
+import {
   DEFAULT_MAX_SCOPED_FILES,
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
   diagnoseFileScopeError,
@@ -2444,6 +2450,45 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         resumeCursor: inv.transcriptPath ?? nativeSessionFile ?? null,
         syncedThroughTurnSeq: assistantTurn.turnSeq,
       });
+      const traceForAudit = readThreadIntermediateTrace(sql, thread.id, {
+        limit: 40,
+      });
+      const diffForAudit =
+        thread.worktreePath && existsSync(thread.worktreePath)
+          ? inspectThreadWorktreeDiff({
+              worktreePath: thread.worktreePath,
+              baseCommit: thread.baseCommit,
+              targetFiles: thread.targetFiles,
+              maxDiffChars: 6000,
+            })
+          : null;
+      const priorNudgeRow = sql
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM chief_thread_events WHERE thread_id=? AND kind='supervision-audit' AND json_extract(data_json,'$.healthy')=0",
+        )
+        .get(thread.id) as {cnt?: number} | undefined;
+      const supervisionAudit = evaluateWorkerTurnCompleteness({
+        threadId: thread.id,
+        threadKind: thread.threadKind,
+        goal: thread.goal,
+        replyText,
+        expectCodeChanges:
+          thread.threadKind === 'engineering' && thread.targetFiles.length > 0,
+        diff: diffForAudit,
+        trace: traceForAudit,
+        autoNudgeCount: Number(priorNudgeRow?.cnt ?? 0),
+        status: 'done',
+      });
+      event(thread.id, 'supervision-audit', {
+        verdict: supervisionAudit.verdict,
+        healthy: supervisionAudit.healthy,
+        changedFilesCount: supervisionAudit.changedFilesCount,
+        outOfScopeFiles: supervisionAudit.outOfScopeFiles,
+        testCommandsRunCount: supervisionAudit.testCommandsRunCount,
+        signals: supervisionAudit.signals,
+        canAutoContinue: supervisionAudit.canAutoContinue,
+        autoFollowUpPrompt: supervisionAudit.autoFollowUpPrompt,
+      });
       if (orchMeta) {
         master.orchestration.sendMessage({
           runId: orchMeta.runId,
@@ -2457,7 +2502,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           payload: {
             taskId: orchMeta.taskId,
             dispatchId: orchMeta.dispatchId,
-            outcome: 'succeeded',
+            outcome: supervisionAudit.healthy ? 'succeeded' : 'needs_followup',
+            supervisionAudit,
           },
         });
       }
@@ -3418,6 +3464,217 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           })
         : null;
       return {question, ack};
+    },
+    thread_inspect_trace(input: ChiefToolInput<'thread_inspect_trace'>) {
+      const thread = get(input.threadId, true);
+      const nativeRow = sql
+        .prepare('SELECT native_session_file FROM chief_threads WHERE id=?')
+        .get(thread.id) as {native_session_file?: unknown} | undefined;
+      return readThreadIntermediateTrace(sql, thread.id, {
+        kinds: input.kinds,
+        limit: input.limit,
+        includeNativeTailLines: input.includeNativeTailLines,
+        nativeSessionFile:
+          typeof nativeRow?.native_session_file === 'string'
+            ? nativeRow.native_session_file
+            : null,
+      });
+    },
+    thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
+      const thread = get(input.threadId, true);
+      if (!thread.worktreePath || !existsSync(thread.worktreePath)) {
+        return {
+          worktreePath: thread.worktreePath,
+          headSha: null,
+          baseCommit: thread.baseCommit,
+          hasNewCommits: false,
+          changedFiles: [],
+          untrackedFiles: [],
+          outOfScopeFiles: [],
+          frozenFilesTouched: [],
+          diffStat: '(no active worktree on disk)',
+          diffExcerpt: '',
+          addedLines: [],
+        };
+      }
+      return inspectThreadWorktreeDiff({
+        worktreePath: thread.worktreePath,
+        baseCommit: thread.baseCommit,
+        targetFiles: thread.targetFiles,
+        maxDiffChars: input.maxDiffChars,
+      });
+    },
+    thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
+      const thread = get(input.threadId, true);
+      const trace = readThreadIntermediateTrace(sql, thread.id, {limit: 50});
+      const diff =
+        thread.worktreePath && existsSync(thread.worktreePath)
+          ? inspectThreadWorktreeDiff({
+              worktreePath: thread.worktreePath,
+              baseCommit: thread.baseCommit,
+              targetFiles: thread.targetFiles,
+              maxDiffChars: 8000,
+            })
+          : null;
+      const lastReply = [...trace.entries]
+        .reverse()
+        .find(
+          e => e.kind === 'assistant-message' || e.kind === 'worker-end',
+        )?.summary;
+      const priorNudgeRow = sql
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM chief_thread_events WHERE thread_id=? AND kind='supervision-audit' AND json_extract(data_json,'$.healthy')=0",
+        )
+        .get(thread.id) as {cnt?: number} | undefined;
+      const updatedMs = Date.parse(thread.updatedAt);
+      const heartbeatAgeMs = Number.isFinite(updatedMs)
+        ? Math.max(0, Date.now() - updatedMs)
+        : 0;
+      const audit = evaluateWorkerTurnCompleteness({
+        threadId: thread.id,
+        threadKind: thread.threadKind,
+        goal: thread.goal,
+        replyText: lastReply ?? thread.lastSummary ?? '',
+        expectCodeChanges:
+          thread.threadKind === 'engineering' && thread.targetFiles.length > 0,
+        diff,
+        trace,
+        autoNudgeCount: Number(priorNudgeRow?.cnt ?? 0),
+        heartbeatAgeMs,
+        status: thread.status,
+      });
+      event(thread.id, 'supervision-audit', {
+        verdict: audit.verdict,
+        healthy: audit.healthy,
+        changedFilesCount: audit.changedFilesCount,
+        outOfScopeFiles: audit.outOfScopeFiles,
+        testCommandsRunCount: audit.testCommandsRunCount,
+        signals: audit.signals,
+        canAutoContinue: audit.canAutoContinue,
+        autoFollowUpPrompt: audit.autoFollowUpPrompt,
+      });
+      return audit;
+    },
+    async thread_verify_claim(input: ChiefToolInput<'thread_verify_claim'>) {
+      const thread = get(input.threadId, true);
+      const cmd = input.command.trim();
+      if (
+        /\b(?:rm\s+-rf|del\s+\/f|git\s+push|git\s+reset\s+--hard|format\s+|shutdown|reboot)\b/i.test(
+          cmd,
+        )
+      ) {
+        deny(
+          'thread_verify_claim 仅允许执行非破坏性核查命令，已拒绝危险指令。',
+        );
+      }
+      const cwd =
+        thread.worktreePath && existsSync(thread.worktreePath)
+          ? thread.worktreePath
+          : thread.repoId
+            ? store.getRepository(thread.repoId)?.localPath
+            : undefined;
+      if (!cwd || !existsSync(cwd)) {
+        deny('找不到该线程对应的可执行工作目录。');
+      }
+      const isWin = process.platform === 'win32';
+      const result = await runner.run({
+        executable: isWin ? 'cmd.exe' : 'sh',
+        args: isWin ? ['/d', '/s', '/c', cmd] : ['-lc', cmd],
+        cwd,
+        timeoutMs: input.timeoutMs ?? 60_000,
+      });
+      const passed = result.exitCode === 0;
+      event(thread.id, 'gate', {
+        tool: 'thread_verify_claim',
+        command: cmd,
+        exitCode: result.exitCode,
+        passed,
+        status: passed ? 'completed' : 'failed',
+        summary: `${cmd} -> exit ${result.exitCode}`,
+        stdout: result.stdout.slice(0, 2000),
+        stderr: result.stderr.slice(0, 2000),
+      });
+      return {
+        threadId: thread.id,
+        cwd,
+        command: cmd,
+        passed,
+        exitCode: result.exitCode,
+        stdout: result.stdout.slice(0, 4000),
+        stderr: result.stderr.slice(0, 2000),
+      };
+    },
+    async thread_reassign(input: ChiefToolInput<'thread_reassign'>) {
+      const thread = get(input.threadId, true);
+      const nextBot = master.botWorkspaces.get(input.targetBotId);
+      const previousBotId = thread.botId;
+      stopPersistentPi(store, thread.id);
+      nativeBotTurns.get(store)?.get(thread.id)?.abort();
+      sql
+        .prepare(
+          'UPDATE chief_threads SET bot_id=?, status=?, error=NULL, updated_at=? WHERE id=?',
+        )
+        .run(nextBot.id, 'ready', now(), thread.id);
+      event(thread.id, 'reassigned', {
+        previousBotId,
+        targetBotId: nextBot.id,
+        targetBotName: nextBot.name,
+        reason: input.reason,
+        worktreePath: thread.worktreePath,
+        branch: thread.branch,
+      });
+      publishThreadSnapshot(store, master, thread.id);
+      if (input.instruction?.trim()) {
+        return this.thread_steer({
+          threadId: thread.id,
+          action: 'continue',
+          instruction: `[Handoff from ${previousBotId}: ${input.reason}]\n${input.instruction.trim()}`,
+        });
+      }
+      return {
+        ...get(thread.id),
+        previousBotId,
+        targetBotId: nextBot.id,
+        reason: input.reason,
+      };
+    },
+    project_supervision_pulse(
+      input: ChiefToolInput<'project_supervision_pulse'>,
+    ) {
+      const threads = listChiefThreads(store).filter(t => {
+        if (input.repoId && t.repoId !== input.repoId) return false;
+        if (input.sessionId && t.sessionId !== input.sessionId) return false;
+        if (t.repoId) return source.authorizedRepoIds.includes(t.repoId);
+        return (
+          isBotInboxConversation(source.sourceSessionId) ||
+          t.sessionId === source.sourceSessionId
+        );
+      });
+      const projectId =
+        input.repoId ||
+        input.sessionId ||
+        source.authorizedRepoIds[0] ||
+        source.sourceSessionId;
+      return buildProjectSupervisionPulse({
+        projectId,
+        db: sql,
+        orchestration: master.orchestration,
+        threads: threads.map(t => ({
+          id: t.threadId,
+          title: t.title,
+          botId: t.botId,
+          status: t.status,
+          threadKind: t.threadKind,
+          goal: t.goal,
+          worktreePath: t.worktreePath,
+          baseCommit: t.baseCommit,
+          targetFiles: t.targetFiles,
+          updatedAt: t.updatedAt,
+        })),
+        stallThresholdMs: input.stallThresholdSec
+          ? input.stallThresholdSec * 1000
+          : undefined,
+      });
     },
   };
 }

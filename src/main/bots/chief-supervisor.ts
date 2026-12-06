@@ -59,6 +59,10 @@ const readOnlyTools = new Set([
   'thread_read_report',
   'thread_search_history',
   'thread_mailbox_check',
+  'thread_inspect_trace',
+  'thread_inspect_diff',
+  'thread_audit_turn',
+  'project_supervision_pulse',
 ]);
 const documentOrder: readonly BotDocument[] = [
   'SOUL.md',
@@ -1082,7 +1086,7 @@ export class ChiefSupervisor {
             : turn.workerReports
               ? {
                   nextAction:
-                    'Use the settled reports as evidence for the original request. If any worker failed with a recoverable error, self-heal with thread_steer/thread_spawn; otherwise summarize verified evidence concisely. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
+                    'Act like a proactive senior engineering lead supervising teammates while the human may be AFK. Default to final receipts, but whenever a worker result looks partial, vague, unverified, or mismatched, immediately drill down with thread_inspect_diff / thread_inspect_trace / thread_audit_turn (and thread_verify_claim if needed). If a worker slacked, left TODO stubs, skipped verification, or drifted out of scope, autonomously follow up in-place via thread_steer(action="continue") with exact gaps (at most twice) or hand off via thread_reassign before escalating to the human. Use project_supervision_pulse to monitor WIP and stalled lanes. A non-null nextOffset means more report text is available with thread_read_report(dispatchId, offset).',
                 }
               : {}),
           observations: notes.map((note, i) => ({
