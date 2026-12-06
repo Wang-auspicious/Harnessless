@@ -151,6 +151,15 @@ export function setRuntimeCliBridgeEnv(
     : null;
 }
 
+export interface CliLiveToolEvent {
+  readonly phase: 'start' | 'end';
+  readonly callId: string;
+  readonly toolName: string;
+  readonly args?: Record<string, unknown>;
+  readonly ok?: boolean;
+  readonly summary?: string;
+}
+
 export interface LocalCliInvokeRequest {
   readonly claudeTerminal?: {threadId: string; workerDispatchId?: string};
   readonly onNativeTerminal?: (terminalId: string) => void;
@@ -161,6 +170,7 @@ export interface LocalCliInvokeRequest {
   ) => void;
   readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
+  readonly onToolEvent?: (event: CliLiveToolEvent) => void;
   readonly signal?: AbortSignal;
   readonly onCommentary?: (id: string, text: string) => void;
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
@@ -2348,7 +2358,11 @@ async function invokeLocalCliUnchecked(
       args.push('--no-extensions', '--no-session', '--mode', 'json');
     }
     if (req.enableTools) {
-      args.push('--tools', req.toolsOverride?.trim() || 'read,bash,edit,write');
+      if (req.toolsOverride?.trim()) {
+        args.push('--tools', req.toolsOverride.trim());
+      } else if (hostBridgeArgs.length === 0) {
+        args.push('--tools', 'read,bash,edit,write');
+      }
       if (effectiveThinking) args.push('--thinking', effectiveThinking);
     } else {
       args.push('--no-context-files', '--no-tools');
@@ -2378,10 +2392,8 @@ async function invokeLocalCliUnchecked(
         instructions,
       );
     }
-    // Pi reads the first prompt from piped stdin in one-shot JSON mode.
+    // Keep --no-extensions so only the explicit -e host bridge loads without user global extension noise.
     if (hostBridgeArgs.length > 0) {
-      const noExtIdx = args.indexOf('--no-extensions');
-      if (noExtIdx >= 0) args.splice(noExtIdx, 1);
       args.push(...hostBridgeArgs);
     }
     if (imageArgs.extraArgs.length > 0) {
@@ -2537,7 +2549,12 @@ async function invokeLocalCliUnchecked(
       if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
       if (req.toolsOverride !== undefined)
         args.push('--tools', req.toolsOverride);
-    } else args.push('-p', combinedPrompt);
+      if (hostBridgeArgs.length > 0) args.push(...hostBridgeArgs);
+    } else {
+      if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
+      if (hostBridgeArgs.length > 0) args.push(...hostBridgeArgs);
+      args.push('-p', combinedPrompt);
+    }
   } else {
     args = [combinedPrompt];
   }
@@ -2658,8 +2675,53 @@ async function invokeLocalCliUnchecked(
           Array.isArray(event.message?.content)
         ) {
           for (const block of event.message.content) {
-            if (block?.type === 'tool_use' && typeof block.id === 'string')
+            if (block?.type === 'tool_use' && typeof block.id === 'string') {
               claudeToolOrder.add(block.id);
+              req.onToolEvent?.({
+                phase: 'start',
+                callId: block.id,
+                toolName: typeof block.name === 'string' ? block.name : 'tool',
+                args:
+                  block.input && typeof block.input === 'object'
+                    ? (block.input as Record<string, unknown>)
+                    : undefined,
+              });
+            }
+          }
+        } else if (
+          event.type === 'user' &&
+          Array.isArray(event.message?.content)
+        ) {
+          for (const block of event.message.content) {
+            if (
+              block?.type === 'tool_result' &&
+              typeof block.tool_use_id === 'string'
+            ) {
+              const summary =
+                typeof block.content === 'string'
+                  ? block.content.slice(0, 1200)
+                  : Array.isArray(block.content)
+                    ? block.content
+                        .map((item: unknown) =>
+                          item &&
+                          typeof item === 'object' &&
+                          'text' in item &&
+                          typeof (item as {text?: unknown}).text === 'string'
+                            ? String((item as {text?: unknown}).text)
+                            : '',
+                        )
+                        .filter(Boolean)
+                        .join('\n')
+                        .slice(0, 1200)
+                    : '';
+              req.onToolEvent?.({
+                phase: 'end',
+                callId: block.tool_use_id,
+                toolName: 'tool',
+                ok: block.is_error !== true,
+                summary,
+              });
+            }
           }
         }
       }
@@ -2685,6 +2747,58 @@ async function invokeLocalCliUnchecked(
       ) {
         const plan = readProviderPlan(event.item.items);
         if (plan) req.onPlan?.(plan);
+      } else if (
+        streamCodexPlan &&
+        (event?.type === 'item.started' || event?.type === 'item.completed') &&
+        event?.item &&
+        typeof event.item === 'object' &&
+        (event.item.type === 'command_execution' ||
+          event.item.type === 'mcp_tool_call' ||
+          event.item.type === 'file_change')
+      ) {
+        const item = event.item as Record<string, unknown>;
+        const callId =
+          typeof item.id === 'string'
+            ? item.id
+            : `codex-${String(item.type)}-${Date.now()}`;
+        const toolName =
+          item.type === 'command_execution'
+            ? 'Bash'
+            : item.type === 'file_change'
+              ? 'Edit'
+              : typeof item.tool === 'string'
+                ? item.tool
+                : 'mcp_tool';
+        if (event.type === 'item.started') {
+          req.onToolEvent?.({
+            phase: 'start',
+            callId,
+            toolName,
+            args:
+              item.arguments && typeof item.arguments === 'object'
+                ? (item.arguments as Record<string, unknown>)
+                : typeof item.command === 'string'
+                  ? {command: item.command}
+                  : undefined,
+          });
+        } else {
+          const exitCode =
+            typeof item.exit_code === 'number' ? item.exit_code : 0;
+          const ok = item.status !== 'failed' && exitCode === 0;
+          const summary =
+            typeof item.aggregated_output === 'string'
+              ? item.aggregated_output.slice(0, 1200)
+              : typeof item.result === 'string'
+                ? item.result.slice(0, 1200)
+                : '';
+          req.onToolEvent?.({
+            phase: 'end',
+            callId,
+            toolName,
+            ok,
+            summary,
+          });
+        }
       } else if (req.cliId === 'pi' && event?.type === 'message_update') {
         const update = event.assistantMessageEvent;
         if (update?.type === 'text_delta' && typeof update.delta === 'string') {
@@ -2695,6 +2809,62 @@ async function invokeLocalCliUnchecked(
         ) {
           req.onProgress?.('summary', update.delta);
         }
+      } else if (
+        req.cliId === 'pi' &&
+        event?.type === 'tool_execution_start' &&
+        typeof event.toolCallId === 'string' &&
+        typeof event.toolName === 'string'
+      ) {
+        const canonical: Record<string, string> = {
+          read: 'Read',
+          write: 'Write',
+          edit: 'Edit',
+          bash: 'Bash',
+        };
+        req.onToolEvent?.({
+          phase: 'start',
+          callId: event.toolCallId,
+          toolName: canonical[event.toolName] ?? event.toolName,
+          args:
+            event.args && typeof event.args === 'object'
+              ? (event.args as Record<string, unknown>)
+              : undefined,
+        });
+      } else if (
+        req.cliId === 'pi' &&
+        event?.type === 'tool_execution_end' &&
+        typeof event.toolCallId === 'string' &&
+        typeof event.toolName === 'string'
+      ) {
+        const canonical: Record<string, string> = {
+          read: 'Read',
+          write: 'Write',
+          edit: 'Edit',
+          bash: 'Bash',
+        };
+        const resultObj = event.result as Record<string, unknown> | undefined;
+        const content =
+          resultObj && Array.isArray(resultObj.content)
+            ? resultObj.content
+            : [];
+        const summary = content
+          .flatMap((block: unknown) =>
+            block &&
+            typeof block === 'object' &&
+            (block as {type?: unknown}).type === 'text' &&
+            typeof (block as {text?: unknown}).text === 'string'
+              ? [String((block as {text?: unknown}).text)]
+              : [],
+          )
+          .join('\n')
+          .slice(0, 1200);
+        req.onToolEvent?.({
+          phase: 'end',
+          callId: event.toolCallId,
+          toolName: canonical[event.toolName] ?? event.toolName,
+          ok: !event.isError,
+          summary,
+        });
       }
     };
 

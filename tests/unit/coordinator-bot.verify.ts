@@ -123,25 +123,25 @@ test('Bot inbox, live role routing, and verified scoped edits use the normal cha
       .listRepositories()
       .map(repository => repository.id);
     const workspaceModel = t.mock.method(
-      runtime.master.chiefSupervisor,
-      'askModel',
+      runtime.master.sessionRunner,
+      'runCli',
       async (
-        input: Parameters<typeof runtime.master.chiefSupervisor.askModel>[0],
+        input: Parameters<typeof runtime.master.sessionRunner.runCli>[0],
       ) => {
-        assert.equal(input.strictToolFree, true);
-        assert.equal(input.enableTools, false);
-        const snapshot = JSON.parse(
-          JSON.parse(input.userPrompt).liveWorldSnapshot,
-        );
-        assert.equal(
-          snapshot.approvals[0]?.summary,
-          'Confirm decimal rounding',
-        );
-        assert.equal(snapshot.approvals[0]?.total, 1);
+        assert.equal(input.enableTools, true);
+        assert.notEqual(input.strictToolFree, true);
+        assert.match(input.systemPrompt ?? '', /Confirm decimal rounding/);
         assert.doesNotMatch(input.userPrompt, /harnessless-bot-/);
-        return JSON.stringify({
-          final: 'One decision: confirm decimal rounding.',
-        });
+        return {
+          ok: true,
+          cliId: input.cliId,
+          model: input.model ?? 'mock',
+          text: 'One decision: confirm decimal rounding.',
+          stderr: '',
+          durationMs: 1,
+          exitCode: 0,
+          timedOut: false,
+        };
       },
     );
     const followup = await request<ChatOutcome>(`${inboxRoute}/collab/posts`, {

@@ -106,10 +106,10 @@ import {
 } from '../providers/model-gateway.ts';
 import {quickChatAttachment} from '../bots/quick-chat-context.ts';
 import {
-  ChiefTransportUnavailable,
-  ChiefTurnStopped,
-  type ChiefSupervisor,
-} from '../bots/chief-supervisor.ts';
+  SessionTransportUnavailable,
+  SessionTurnStopped,
+  type NativeSessionRunner,
+} from '../session/native-session-runner.ts';
 import {
   describeWorkspaceProjects,
   workspaceProjectAttachments,
@@ -927,7 +927,7 @@ export class RequirementsCollabEngine {
   private readonly dataDir: string;
   private readonly mediaStore: LocalMediaStore;
   private readonly delegate: CoordinatorBot['delegate'];
-  private readonly chief: ChiefSupervisor;
+  private readonly chief: NativeSessionRunner;
   private readonly publish: (event: V4SseEvent) => void;
   private readonly activePosts = new Map<string, Promise<ChannelPostResult>>();
   private readonly turnAbortControllers = new Map<
@@ -940,7 +940,7 @@ export class RequirementsCollabEngine {
     readonly gateway: ModelGatewayEngine;
     readonly dataDir: string;
     readonly delegate: CoordinatorBot['delegate'];
-    readonly chief: ChiefSupervisor;
+    readonly chief: NativeSessionRunner;
     readonly publish: (event: V4SseEvent) => void;
   }) {
     this.store = options.store;
@@ -1028,7 +1028,7 @@ export class RequirementsCollabEngine {
     if (!set || set.size === 0) {
       return {interrupted: false};
     }
-    const reason = new ChiefTurnStopped(
+    const reason = new SessionTurnStopped(
       isEn ? 'Session was interrupted' : '会话已中断',
     );
     for (const controller of Array.from(set)) {
@@ -3885,7 +3885,7 @@ export class RequirementsCollabEngine {
     const turnController = this.registerTurnController(session.id);
     try {
       if (allowCli === false)
-        throw new ChiefTransportUnavailable('当前请求已关闭本地模型调用。');
+        throw new SessionTransportUnavailable('当前请求已关闭本地模型调用。');
       const defaultAgent = this.resolveAgent('coordinator');
       const botProvider =
         !benchmarkModelLocked() && !run?.cliId && !run?.providerId
@@ -3910,7 +3910,7 @@ export class RequirementsCollabEngine {
         agent?.bindingKind === 'cli_harness' &&
         !cliId
       )
-        throw new ChiefTransportUnavailable(
+        throw new SessionTransportUnavailable(
           '当前选择的 CLI 无可用模型适配器。',
         );
       const reports = resuming
@@ -3933,53 +3933,38 @@ export class RequirementsCollabEngine {
         binding: botProvider
           ? {
               kind: 'provider',
-              invoke: async (systemPrompt, userPrompt, hooks) => {
-                const result = await this.gateway.invokeBotProvider({
+              invokeWithTools: hooks =>
+                this.gateway.invokeToolCallingSession({
                   route: botProvider,
-                  sessionId: session.id,
-                  decision: true,
-                  signal: hooks?.signal ?? turnController.signal,
-                  systemPrompt,
-                  userPrompt,
-                  onResponseText: hooks?.onResponseText,
-                });
-                if (!result.text)
-                  throw new ChiefTransportUnavailable(
-                    result.error || 'DeepSeek returned no decision.',
-                  );
-                return {text: result.text, modelLabel: result.modelLabel};
-              },
+                  systemPrompt: hooks.systemPrompt,
+                  userPrompt: hooks.userPrompt,
+                  tools: hooks.tools,
+                  executeTool: hooks.executeTool,
+                  signal: hooks.signal ?? turnController.signal,
+                  onRetry: hooks.onRetry,
+                  onThinkingText: hooks.onThinkingText,
+                  onResponseText: hooks.onResponseText,
+                  onToolEvent: hooks.onToolEvent,
+                }),
             }
           : !run?.cliId && agent && agent.bindingKind !== 'cli_harness'
             ? {
                 kind: 'provider',
-                invoke: async (systemPrompt, userPrompt, hooks) => {
-                  const result = await this.gateway.invokeAgentModel({
-                    agentId: agent.id,
-                    boundProviderAgent: agent,
-                    composerRun: run,
-                    systemPrompt,
-                    userPrompt,
-                    inputImages: chiefInputImages,
-                    allowCli: false,
-                    enableTools: false,
-                    signal: hooks?.signal ?? turnController.signal,
-                    onRetry: hooks?.onRetry,
-                    onThinkingText: hooks?.onThinkingText,
-                    onResponseText: hooks?.onResponseText,
-                    thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
-                  });
-                  if (!result.text || result.mode !== 'live-api') {
-                    if (result.notice) {
-                      throw new ModelGatewayCallError(result.notice);
-                    }
-                    throw new ChiefTransportUnavailable(
-                      result.error ||
-                        agent.resolvedModelLabel + ' 未返回答复。',
-                    );
-                  }
-                  return {text: result.text, modelLabel: result.modelLabel};
-                },
+                invokeWithTools: hooks =>
+                  this.gateway.invokeToolCallingSession({
+                    providerId: run?.providerId ?? agent.providerId,
+                    modelId: run?.model ?? agent.modelId,
+                    agent,
+                    systemPrompt: hooks.systemPrompt,
+                    userPrompt: hooks.userPrompt,
+                    tools: hooks.tools,
+                    executeTool: hooks.executeTool,
+                    signal: hooks.signal ?? turnController.signal,
+                    onRetry: hooks.onRetry,
+                    onThinkingText: hooks.onThinkingText,
+                    onResponseText: hooks.onResponseText,
+                    onToolEvent: hooks.onToolEvent,
+                  }),
               }
             : cliId
               ? {
@@ -4123,7 +4108,7 @@ export class RequirementsCollabEngine {
     } catch (error) {
       this.store.atomic(() => {
         if (
-          error instanceof ChiefTransportUnavailable &&
+          error instanceof SessionTransportUnavailable &&
           mode !== 'live' &&
           !run?.cliId &&
           !run?.providerId &&
@@ -4148,7 +4133,8 @@ export class RequirementsCollabEngine {
         } else {
           const reason = error instanceof Error ? error.message : String(error);
           const stoppedByUser =
-            error instanceof ChiefTurnStopped || turnController.signal.aborted;
+            error instanceof SessionTurnStopped ||
+            turnController.signal.aborted;
           const notice: TurnNoticeRecord = stoppedByUser
             ? {
                 kind: 'interrupted',

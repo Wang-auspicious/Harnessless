@@ -122,13 +122,22 @@ test('one channel send reaches SQLite and its handler once, including ordinary a
       }
       return model('fixture reply');
     };
-    runtime.master.chiefSupervisor.askModel = async () => {
+    runtime.master.sessionRunner.runCli = async input => {
       calls++;
       if (calls === 1) {
         started.release();
         await continueReply.promise;
       }
-      return JSON.stringify({final: 'fixture reply'});
+      return {
+        ok: true,
+        cliId: input.cliId,
+        model: input.model ?? 'mock',
+        text: 'fixture reply',
+        stderr: '',
+        durationMs: 1,
+        exitCode: 0,
+        timedOut: false,
+      };
     };
     let api = client(runtime.httpServer);
     const {session, channels} = await api.request<V4SessionDetail>(
@@ -292,7 +301,7 @@ test('an interrupted accepted channel send reopens the original post after a rea
     const runtime = new ForgeRuntime({dataDir: process.argv[1], seedDemoOnEmpty: false});
     await runtime.start();
     const session = await runtime.master.onboardFolder({folderPath: process.argv[2], title: 'Interrupted send'});
-    runtime.master.chiefSupervisor.askModel = () => {
+    runtime.master.sessionRunner.runCli = () => {
       process.send({stage:'started'});
       return new Promise(() => {});
     };
@@ -346,9 +355,18 @@ test('an interrupted accepted channel send reopens the original post after a rea
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     await runtime.start();
     let invocations = 0;
-    runtime.master.chiefSupervisor.askModel = async () => {
+    runtime.master.sessionRunner.runCli = async input => {
       invocations++;
-      return JSON.stringify({final: 'fresh user request'});
+      return {
+        ok: true,
+        cliId: input.cliId,
+        model: input.model ?? 'mock',
+        text: 'fresh user request',
+        stderr: '',
+        durationMs: 1,
+        exitCode: 0,
+        timedOut: false,
+      };
     };
     const api = client(runtime.httpServer);
     const replay = await api.request<PostOutcome>(route, body);

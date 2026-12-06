@@ -21,7 +21,6 @@ import {
   readBenchmarkModelEvidence,
 } from '../../src/main/providers/benchmark-model-lock.ts';
 import type {LocalCliInvokeRequest} from '../../src/main/providers/local-cli-discovery.ts';
-import type {ChiefProgress} from '../../src/main/bots/chief-turn-journal.ts';
 import type {DashboardMetricsSnapshot} from '../../src/shared/workspace-suite-types.ts';
 import type {
   MasterSession,
@@ -184,52 +183,67 @@ test(
       const clockStart = new Date().toISOString();
       if (!live)
         t.mock.method(
-          runtime.master.chiefSupervisor,
-          'askModel',
+          runtime.master.sessionRunner,
+          'runCli',
           async (req: LocalCliInvokeRequest) => {
-            const state = JSON.parse(req.userPrompt) as {
-              latestInstruction: string;
-              observations: ChiefProgress['observations'];
-            };
-            assert.equal(state.latestInstruction, input);
-            const obs = state.observations;
-            assert.ok(
-              obs.every(o => o.ok),
-              JSON.stringify(obs),
-            );
-            if (!obs.length)
-              return JSON.stringify({
-                tool: 'workspace_list_projects',
-                args: {},
+            const bridgeUrl = req.extraEnv?.HARNESSLESS_BRIDGE_URL;
+            const bridgeToken = req.extraEnv?.HARNESSLESS_BRIDGE_TOKEN;
+            assert.ok(bridgeUrl && bridgeToken);
+            const callBridge = async (
+              tool: string,
+              args: Record<string, unknown>,
+            ) => {
+              const res = await fetch(`${bridgeUrl}/tool-call`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'X-Harnessless-Bridge-Token': bridgeToken,
+                },
+                body: JSON.stringify({tool, args}),
               });
-            const threads = obs.filter(o => o.tool === 'thread_spawn');
-            if (threads.length < 3) {
-              const repo = obs[0]!.references![threads.length]!;
-              return JSON.stringify({
-                tool: 'thread_spawn',
-                args: {
+              const data = (await res.json()) as {
+                ok: boolean;
+                result?: unknown;
+                error?: string;
+              };
+              assert.equal(data.ok, true, data.error ?? 'bridge call failed');
+              return data.result;
+            };
+            const repos = (await callBridge(
+              'workspace_list_projects',
+              {},
+            )) as Array<{repoId: string; name: string}>;
+            const spawned: Array<{id: string}> = [];
+            for (const repo of repos.slice(0, 3)) {
+              spawned.push(
+                (await callBridge('thread_spawn', {
                   repoId: repo.repoId,
                   title: repo.name + ' · 独立复核',
                   goal: '只读检查工作区状态',
                   mode: 'single_worker',
                   targetFiles: [],
-                },
-                authorization: input,
-              });
+                })) as {id: string},
+              );
             }
-            if (!obs.some(o => o.tool === 'thread_steer'))
-              return JSON.stringify({
-                parallel: threads.map(o => ({
-                  tool: 'thread_steer',
-                  args: {
-                    threadId: o.references![0]!.id,
-                    action: 'continue',
-                    instruction: '只读核查当前工作区并返回结果',
-                  },
-                  authorization: input,
-                })),
-              });
-            return JSON.stringify({final: '三个独立工作者均已返回。'});
+            await Promise.all(
+              spawned.map(th =>
+                callBridge('thread_steer', {
+                  threadId: th.id,
+                  action: 'continue',
+                  instruction: '只读核查当前工作区并返回结果',
+                }),
+              ),
+            );
+            return {
+              ok: true,
+              cliId: req.cliId,
+              model: req.model ?? 'mock',
+              text: '三个独立工作者均已返回。',
+              stderr: '',
+              durationMs: 1,
+              exitCode: 0,
+              timedOut: false,
+            };
           },
         );
       const sent = await api<{post: CollabPostRecord; detail: V4SessionDetail}>(

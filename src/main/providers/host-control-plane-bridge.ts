@@ -135,55 +135,71 @@ export interface HostBridgeLaunchConfig {
   readonly daemonUrl: string;
   readonly sessionId: string;
   readonly bridgeScriptPath?: string;
+  readonly claudeMcpConfigPath?: string;
+  readonly token?: string;
 }
 
 /**
- * Generates native CLI flags to mount the Harnessless host control-plane MCP bridge
+ * Generates native CLI flags to mount the Harnessless host control-plane bridge
  * without overriding any native coding tools.
  */
 export function buildCliHostBridgeArgs(
   cliId: LocalCliId,
   config: HostBridgeLaunchConfig | undefined,
 ): readonly string[] {
-  if (!config?.bridgeScriptPath) return [];
+  if (!config) return [];
   if (cliId === 'codex') {
-    const encodedArgs = JSON.stringify([
+    if (!config.bridgeScriptPath) return [];
+    const bridgeArgs = [
       config.bridgeScriptPath,
       '--url',
       config.daemonUrl,
       '--session',
       config.sessionId,
-    ]);
+      ...(config.token ? ['--token', config.token] : []),
+    ];
     return [
       '-c',
       'mcp_servers.harnessless.command="node"',
       '-c',
-      `mcp_servers.harnessless.args=${encodedArgs}`,
+      `mcp_servers.harnessless.args=${JSON.stringify(bridgeArgs)}`,
     ];
   }
+  if (cliId === 'claude') {
+    if (!config.claudeMcpConfigPath) return [];
+    return ['--mcp-config', config.claudeMcpConfigPath];
+  }
   if (cliId === 'pi') {
+    if (!config.bridgeScriptPath) return [];
     return ['-e', config.bridgeScriptPath];
   }
   return [];
 }
 
+export interface HostControlRpcHandlers {
+  readonly tools?: readonly HostControlToolDefinition[];
+  readonly onToolCall?: (
+    toolName: string,
+    args: Record<string, unknown>,
+  ) => Promise<unknown>;
+  readonly onStartSession?: (
+    args: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
+  readonly onTurnWrapUp?: (
+    args: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
+  readonly onListBackgroundTasks?: (
+    args: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>;
+}
+
 /**
  * Handles JSON-RPC 2.0 MCP requests (`initialize`, `tools/list`, `tools/call`)
- * against the running Harnessless daemon control-plane.
+ * against the running Harnessless host control-plane.
  */
 export async function handleHostControlRpc(
   body: Record<string, unknown>,
-  handlers: {
-    readonly onStartSession?: (
-      args: Record<string, unknown>,
-    ) => Promise<Record<string, unknown>>;
-    readonly onTurnWrapUp?: (
-      args: Record<string, unknown>,
-    ) => Promise<Record<string, unknown>>;
-    readonly onListBackgroundTasks?: (
-      args: Record<string, unknown>,
-    ) => Promise<Record<string, unknown>>;
-  },
+  handlers: HostControlRpcHandlers,
 ): Promise<Record<string, unknown>> {
   const id = body.id ?? null;
   const method = typeof body.method === 'string' ? body.method : '';
@@ -204,11 +220,15 @@ export async function handleHostControlRpc(
     };
   }
 
+  if (method === 'notifications/initialized') {
+    return {jsonrpc: '2.0', id, result: {}};
+  }
+
   if (method === 'tools/list') {
     return {
       jsonrpc: '2.0',
       id,
-      result: {tools: HOST_CONTROL_TOOLS},
+      result: {tools: handlers.tools ?? HOST_CONTROL_TOOLS},
     };
   }
 
@@ -218,6 +238,30 @@ export async function handleHostControlRpc(
       params.arguments && typeof params.arguments === 'object'
         ? (params.arguments as Record<string, unknown>)
         : {};
+    if (handlers.onToolCall) {
+      try {
+        const result = await handlers.onToolCall(toolName, args);
+        const text =
+          typeof result === 'string' ? result : JSON.stringify(result ?? null);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [{type: 'text', text}],
+          },
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            isError: true,
+            content: [{type: 'text', text: message}],
+          },
+        };
+      }
+    }
     let payload: Record<string, unknown>;
     if (toolName === 'start_session' && handlers.onStartSession) {
       payload = await handlers.onStartSession(args);
