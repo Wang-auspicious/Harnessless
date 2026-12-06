@@ -1,7 +1,7 @@
 import type {ReactElement} from 'react';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {PostAttachment} from '../../api/v4-types.ts';
-import {MpMarkdown} from './MpMarkdown.tsx';
+import {ClaudeSessionApprovalCard} from './ClaudeSessionLaunchCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface SwarmThreadCardProps {
@@ -18,11 +18,6 @@ export interface SwarmThreadCardProps {
   ) => Promise<void>;
 }
 
-/**
- * Inline decision card rendered ONLY when a dispatched thread pauses for
- * explicit human approval. Normal thread dispatch renders cleanly inside
- * the conversation's collapsible tool activity row instead of noisy button bars.
- */
 export function SwarmThreadCard({
   attachment,
   liveThread,
@@ -40,59 +35,25 @@ export function SwarmThreadCard({
     return null;
   }
 
+  const subtitle =
+    fileScope.length > 0
+      ? t(
+          language,
+          `在独立工作树中运行 · ${fileScope[0]}`,
+          `Works in its own worktree · ${fileScope[0]}`,
+        )
+      : t(language, '在独立工作树中运行', 'Works in its own worktree');
+
   return (
-    <div
-      className="cds-thread-disclosure"
-      data-testid="sd-swarm-thread-entry"
-      data-swarm-thread-id={threadId}
-      data-status={status}
-    >
-      <div className="cds-decision-card">
-        <div className="cds-decision-head">
-          <div>
-            <span className="cds-decision-kicker">
-              <span className="cds-decision-icon" aria-hidden="true">
-                !
-              </span>
-              {t(language, 'Decision · 等待拍板', 'Decision · Needs input')}
-            </span>
-            <span className="cds-decision-title">
-              <span>{title}</span>
-            </span>
-          </div>
-          <span className="cds-decision-badge">
-            {t(language, '等待拍板', 'Needs decision')}
-          </span>
-        </div>
-        {liveThread?.humanGatePrompt ? (
-          <div className="cds-decision-body">
-            <MpMarkdown text={liveThread.humanGatePrompt} />
-            {fileScope.length > 0 ? (
-              <code className="cds-decision-scope">{fileScope[0]}</code>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="cds-decision-foot">
-          <button
-            type="button"
-            className="cds-btn is-sm is-danger"
-            data-testid="sd-swarm-reject-btn"
-            disabled={busy}
-            onClick={() => void onResumeThread(threadId, 'reject')}
-          >
-            {t(language, '暂缓 / 拒绝', 'Decline')}
-          </button>
-          <button
-            type="button"
-            className="cds-btn is-sm is-primary"
-            data-testid="sd-swarm-approve-btn"
-            disabled={busy}
-            onClick={() => void onResumeThread(threadId, 'approve')}
-          >
-            {t(language, '同意放行', 'Approve & Continue')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <ClaudeSessionApprovalCard
+      title={title}
+      subtitle={subtitle}
+      promptText={liveThread?.humanGatePrompt ?? undefined}
+      language={language}
+      busy={busy}
+      threadId={threadId}
+      onDeny={() => void onResumeThread(threadId, 'reject')}
+      onApprove={() => void onResumeThread(threadId, 'approve')}
+    />
   );
 }

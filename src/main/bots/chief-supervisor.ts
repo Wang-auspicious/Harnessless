@@ -45,6 +45,7 @@ import {
   checkRequirementStageGate,
   preferredPlanningBot,
 } from './chief-stage-routing.ts';
+import type {ResolvedInputImage} from '../media/local-media-store.ts';
 import {
   invokeLocalCli,
   getDiscoveredCli,
@@ -78,9 +79,17 @@ type ChiefTurn = {
         invoke: (
           system: string,
           prompt: string,
+          hooks?: {
+            readonly signal?: AbortSignal;
+            readonly onRetry?: (
+              retry: import('../../shared/v4-types.ts').TurnRetryState,
+            ) => void;
+            readonly onResponseText?: (text: string) => void;
+          },
         ) => Promise<{text: string; modelLabel: string}>;
       };
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
+  readonly inputImages?: readonly ResolvedInputImage[];
   readonly workerReports?: readonly Record<string, unknown>[];
   readonly workerEscalations?: readonly ChiefWorkerEscalation[];
   readonly inFlightWorkers?: number;
@@ -101,7 +110,12 @@ function clip(text: string, bytes: number) {
 }
 
 export class ChiefTransportUnavailable extends Error {}
-export class ChiefTurnStopped extends Error {}
+export class ChiefTurnStopped extends Error {
+  constructor(message?: string) {
+    super(message);
+    this.name = 'ChiefTurnStopped';
+  }
+}
 
 const repairInstruction =
   '上一轮的整条输出未被执行，没有产生工具回执。请只重新提交一个尚未执行且已获授权的动作，收到回执后再处理下一个。每次只输出一个有效 JSON 对象，不要连写多个对象、模拟回执或添加代码围栏。已经完成所有请求的动作时，输出 {"final":"答复"}。';
@@ -595,6 +609,17 @@ export class ChiefSupervisor {
       post.content,
     );
     if (state.stopped) throw new ChiefTurnStopped(state.stopped);
+    if (state.steps === 0 && !state.planItems?.length) {
+      const inheritedPlan = this.journal.latestIncompletePlan(
+        session.id,
+        post.channelId,
+        post.id,
+      );
+      if (inheritedPlan?.length) {
+        state.planItems = inheritedPlan;
+        this.journal.save(post.id, state);
+      }
+    }
     if (
       state.answer &&
       !turn.workerReports?.length &&
@@ -749,9 +774,15 @@ export class ChiefSupervisor {
           role: row.role,
           content: clip(String(row.content), 380),
         }));
-      const attachments = post.attachments.slice(0, 4).map(a => ({
+      const attachments = post.attachments.slice(0, 8).map(a => ({
+        kind: a.kind,
         title: clip(a.title, 140),
-        excerpt: clip(a.markdownContent ?? '', 500),
+        ...(a.kind === 'image'
+          ? {
+              fileName: a.fileName ?? a.title,
+              attachedToModel: Boolean(turn.inputImages?.length),
+            }
+          : {excerpt: clip(a.markdownContent ?? '', 500)}),
       }));
       const notes = state.observations;
       const completed = new Set(
@@ -1001,6 +1032,7 @@ export class ChiefSupervisor {
           completedTools: completed.size,
           summary: undefined,
           responseText: undefined,
+          retry: undefined,
           message: language === 'en' ? 'Waiting for model' : '等待模型响应',
         });
         const enabledBots = this.bots
@@ -1107,7 +1139,38 @@ export class ChiefSupervisor {
               {...source, step, phase: 'decision'},
               async () => {
                 if (binding?.kind === 'provider') {
-                  const reply = await binding.invoke(systemPrompt, prompt);
+                  const reply = await binding.invoke(systemPrompt, prompt, {
+                    signal,
+                    onRetry: retry => {
+                      if (signal.aborted) return;
+                      emitStatus({
+                        phase: 'retrying',
+                        retry,
+                        message:
+                          language === 'en'
+                            ? `Retrying (${retry.attempt}/${retry.maxRetries})`
+                            : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
+                      });
+                    },
+                    onResponseText: text => {
+                      if (signal.aborted) return;
+                      const responseText = streamedFinalText(text);
+                      liveStatus = {
+                        ...liveStatus,
+                        phase: 'thinking',
+                        retry: undefined,
+                        responseText,
+                        message: responseText
+                          ? language === 'en'
+                            ? 'Responding'
+                            : '正在生成回复'
+                          : language === 'en'
+                            ? 'Thinking'
+                            : '思考中',
+                      };
+                      emitStatus();
+                    },
+                  });
                   modelLabel = reply.modelLabel;
                   return reply.text;
                 }
@@ -1116,6 +1179,7 @@ export class ChiefSupervisor {
                   cliId,
                   model,
                   strictToolFree: true,
+                  inputImages: turn.inputImages,
                   decisionSession,
                   decisionDelta: JSON.stringify({
                     continuation: current.continuation,

@@ -1,4 +1,8 @@
+import {readFileSync, realpathSync, statSync} from 'node:fs';
+import {basename, isAbsolute, relative, resolve, sep} from 'node:path';
 import type {CliToolTraceItem} from './local-cli-discovery.ts';
+import {imageFromClaudeBlock} from './native-provider-images.ts';
+import {sniffImageMime} from '../media/local-media-store.ts';
 import {
   artifactUrl,
   fileReadOutput,
@@ -6,6 +10,42 @@ import {
   type ConversationFileChange,
   type PublishedArtifactReceipt,
 } from '../../shared/conversation-files.ts';
+
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|gif)$/i;
+const MAX_READ_IMAGE_BYTES = 8 * 1024 * 1024;
+
+function readWorkspaceImageDataUrl(
+  filePath: string,
+  cwd?: string,
+): string | undefined {
+  if (!IMAGE_FILE_EXT_RE.test(filePath)) return undefined;
+  try {
+    const resolved = cwd ? resolve(cwd, filePath) : resolve(filePath);
+    if (cwd) {
+      const root = realpathSync(cwd);
+      const realTarget = realpathSync(resolved);
+      const rel = relative(root, realTarget);
+      if (
+        !rel ||
+        isAbsolute(rel) ||
+        rel === '..' ||
+        rel.startsWith('..' + sep)
+      ) {
+        return undefined;
+      }
+    }
+    const stat = statSync(resolved);
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_READ_IMAGE_BYTES) {
+      return undefined;
+    }
+    const bytes = readFileSync(resolved);
+    const mime = sniffImageMime(bytes);
+    if (!mime) return undefined;
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  } catch {
+    return undefined;
+  }
+}
 
 type Fields = Record<string, unknown>;
 const object = (value: unknown): Fields | undefined =>
@@ -299,12 +339,23 @@ function fileChange(
 }
 
 export class FileToolReceipts {
+  private readonly cwd?: string;
   private pending = new Map<
     string,
-    {name: string; input: Fields; staged: boolean}
+    {
+      name: string;
+      input: Fields;
+      staged: boolean;
+      precedingThinking?: readonly string[];
+    }
   >();
+  private pendingThinking: string[] = [];
   private readonly startOrder = new Set<string>();
   private readonly completed = new Map<string, CliToolTraceItem>();
+
+  constructor(cwd?: string) {
+    this.cwd = cwd;
+  }
 
   get traces(): ReadonlyMap<string, CliToolTraceItem> {
     const result = new Map<string, CliToolTraceItem>();
@@ -315,6 +366,15 @@ export class FileToolReceipts {
     return result;
   }
   observe(event: Fields) {
+    if (
+      (event.type === 'item.completed' || event.type === 'response_item') &&
+      (object(event.item)?.type === 'reasoning' ||
+        object(event.item)?.type === 'agent_reasoning')
+    ) {
+      const item = object(event.item);
+      const text = string(item?.text) ?? string(item?.summary);
+      if (text?.trim()) this.pendingThinking.push(text.trim().slice(0, 4000));
+    }
     const blocks = object(event.message)?.content;
     if (Array.isArray(blocks))
       for (const raw of blocks) {
@@ -322,10 +382,24 @@ export class FileToolReceipts {
         if (!b) continue;
         if (
           event.type === 'assistant' &&
+          (b.type === 'thinking' || b.type === 'reasoning')
+        ) {
+          const thought = string(b.thinking) ?? string(b.text);
+          if (thought?.trim()) {
+            this.pendingThinking.push(thought.trim().slice(0, 4000));
+          }
+          continue;
+        }
+        if (
+          event.type === 'assistant' &&
           b.type === 'tool_use' &&
           typeof b.name === 'string' &&
           typeof b.id === 'string'
         ) {
+          const thoughts =
+            this.pendingThinking.length > 0
+              ? this.pendingThinking.splice(0, this.pendingThinking.length)
+              : undefined;
           if (
             !separatelyRecorded.has(b.name) &&
             !this.completed.has(b.id) &&
@@ -336,6 +410,7 @@ export class FileToolReceipts {
               name: b.name,
               input: object(b.input) ?? {},
               staged: b.staged !== undefined || event.staged !== undefined,
+              ...(thoughts ? {precedingThinking: thoughts} : {}),
             });
           }
           continue;
@@ -373,20 +448,65 @@ export class FileToolReceipts {
           ok,
           toolInput,
           summary: output.slice(0, 120000),
+          ...(tool.precedingThinking?.length
+            ? {precedingThinking: tool.precedingThinking}
+            : {}),
         };
-        if (ok && toolName === 'Read' && readPath && output) {
-          const result = object(event.tool_use_result);
-          const file = object(result?.file);
-          const nativeText = !result || result.type === 'text';
-          if (
-            nativeText &&
-            (!file || !file.filePath || file.filePath === readPath)
-          ) {
+        if (ok && toolName === 'Read' && readPath) {
+          const inlineImage = Array.isArray(b.content)
+            ? b.content
+                .map(rawBlock => imageFromClaudeBlock(rawBlock))
+                .find(Boolean)
+            : undefined;
+          const imageUrl =
+            inlineImage?.url ?? readWorkspaceImageDataUrl(readPath, this.cwd);
+          if (imageUrl) {
             this.completed.set(callId, {
               ...base,
-              fileRead: fileReadOutput(readPath, output.slice(0, 120000)),
+              fileRead: {
+                path: readPath,
+                content: '',
+                firstLine: 1,
+                imageUrl,
+                fileName: basename(readPath.replaceAll('\\', '/')),
+              },
             });
             continue;
+          }
+          if (output) {
+            const result = object(event.tool_use_result);
+            const file = object(result?.file);
+            const nativeText = !result || result.type === 'text';
+            if (
+              nativeText &&
+              (!file || !file.filePath || file.filePath === readPath)
+            ) {
+              const parsedRead = fileReadOutput(
+                readPath,
+                output.slice(0, 120000),
+              );
+              const offset =
+                typeof input.offset === 'number' && input.offset > 0
+                  ? Math.floor(input.offset)
+                  : undefined;
+              const limit =
+                typeof input.limit === 'number' && input.limit > 0
+                  ? Math.floor(input.limit)
+                  : undefined;
+              const startLine = offset ?? parsedRead.firstLine;
+              const endLine =
+                parsedRead.endLine ??
+                (limit ? startLine + limit - 1 : undefined);
+              this.completed.set(callId, {
+                ...base,
+                fileRead: {
+                  ...parsedRead,
+                  firstLine: startLine,
+                  ...(endLine && endLine >= startLine ? {endLine} : {}),
+                },
+              });
+              continue;
+            }
           }
         }
         if (!ok) {

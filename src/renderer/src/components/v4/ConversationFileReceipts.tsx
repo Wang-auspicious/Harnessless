@@ -217,7 +217,10 @@ export function DiffStat({added, removed}: {added?: number; removed?: number}) {
     <span dir="ltr" className="conversation-diff-stat">
       {typeof added === 'number' && <span className="is-add">+{added}</span>}
       {typeof removed === 'number' && (
-        <span className="is-del">-{removed}</span>
+        <span className="is-del">
+          {'\u2212'}
+          {removed}
+        </span>
       )}
     </span>
   );

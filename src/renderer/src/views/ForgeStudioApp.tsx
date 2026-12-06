@@ -3,10 +3,15 @@ import {
   type WorkspaceFileRequest,
 } from '../components/v4/workspace-file-navigation.ts';
 import type {
+  BackgroundTaskRecord,
   ChatReasoningEffort,
   ConversationRunOptions,
+  TurnWrapUpOption,
 } from '../../../shared/v4-types.ts';
 import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
+import {BackgroundTasksDrawer} from '../components/v4/BackgroundTasksDrawer.tsx';
+import {SplitWorkspaceLayout} from '../components/v4/SplitWorkspaceLayout.tsx';
+import type {ThreadMenuAction} from '../components/v4/ThreadContextMenu.tsx';
 import {
   Suspense,
   useCallback,
@@ -18,7 +23,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
-import {v4Api} from '../api/v4-client.ts';
+import {v4Api, v4Fetch} from '../api/v4-client.ts';
 import {
   isQuickChatPage,
   isQuickChatRecordPage,
@@ -1572,8 +1577,247 @@ export function ForgeStudioApp({
         });
       }
       await loadFocusedThreadEvents(threadId);
+      if (activeSessionId) {
+        void loadSessionDetail(activeSessionId);
+      }
     },
-    [preferences.language, loadFocusedThreadEvents],
+    [
+      preferences.language,
+      loadFocusedThreadEvents,
+      activeSessionId,
+      loadSessionDetail,
+    ],
+  );
+
+  const [splitThreadId, setSplitThreadId] = useState<string | null>(null);
+  const [splitThreadEvents, setSplitThreadEvents] = useState<
+    readonly UnifiedThreadEventItem[]
+  >([]);
+  const [focusedSplitPane, setFocusedSplitPane] = useState<
+    'primary' | 'secondary'
+  >('primary');
+  const [bgDrawerOpen, setBgDrawerOpen] = useState(false);
+  const [focusedBgTaskId, setFocusedBgTaskId] = useState<string | null>(null);
+  const [daemonBgTasks, setDaemonBgTasks] = useState<
+    readonly BackgroundTaskRecord[]
+  >([]);
+
+  const splitLiveThread = useMemo(
+    () =>
+      splitThreadId
+        ? (liveThreads.find(th => th.threadId === splitThreadId) ?? null)
+        : null,
+    [splitThreadId, liveThreads],
+  );
+
+  useEffect(() => {
+    if (!splitThreadId) {
+      setSplitThreadEvents([]);
+      return;
+    }
+    let cancelled = false;
+    void v4Api
+      .getThreadEvents(splitThreadId)
+      .then(res => {
+        if (!cancelled) setSplitThreadEvents(res.events ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) setSplitThreadEvents([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [splitThreadId]);
+
+  const refreshBackgroundTasks = useCallback(async (sid: string | null) => {
+    if (!sid) {
+      setDaemonBgTasks([]);
+      return;
+    }
+    try {
+      const data = await v4Fetch<{tasks?: readonly BackgroundTaskRecord[]}>(
+        `/api/v4/sessions/${encodeURIComponent(sid)}/background-tasks`,
+      );
+      setDaemonBgTasks(data.tasks ?? []);
+    } catch {
+      // Ignore background-task fetch failure in offline mode.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshBackgroundTasks(activeSessionId);
+  }, [activeSessionId, bgDrawerOpen, refreshBackgroundTasks]);
+
+  const combinedBgTasks = useMemo<readonly BackgroundTaskRecord[]>(() => {
+    const byId = new Map<string, BackgroundTaskRecord>();
+    for (const task of daemonBgTasks) {
+      byId.set(task.id, task);
+    }
+    for (const post of detail?.posts ?? []) {
+      for (const att of post.attachments) {
+        if (att.kind === 'background_command' && att.backgroundTask) {
+          if (!byId.has(att.backgroundTask.id)) {
+            byId.set(att.backgroundTask.id, att.backgroundTask);
+          }
+        }
+      }
+    }
+    for (const th of liveThreads) {
+      if (th.sessionId !== activeSessionId) continue;
+      if (byId.has(`sub-${th.threadId}`)) continue;
+      byId.set(`sub-${th.threadId}`, {
+        id: `sub-${th.threadId}`,
+        sessionId: th.sessionId,
+        kind: 'subagent',
+        title: th.title,
+        status:
+          th.status === 'failed'
+            ? 'failed'
+            : th.status === 'done' || th.status === 'ready'
+              ? 'completed'
+              : th.status === 'paused' || th.status === 'interrupted'
+                ? 'stopped'
+                : 'running',
+        outputTail: th.lastSummary || th.error || undefined,
+        threadId: th.threadId,
+        startedAt: th.createdAt,
+        endedAt:
+          th.status === 'done' || th.status === 'failed'
+            ? th.updatedAt
+            : undefined,
+      });
+    }
+    return [...byId.values()].sort((a, b) =>
+      b.startedAt.localeCompare(a.startedAt),
+    );
+  }, [daemonBgTasks, detail?.posts, liveThreads, activeSessionId]);
+
+  const handleStopBackgroundTask = useCallback(
+    async (taskId: string) => {
+      if (!activeSessionId) return;
+      if (taskId.startsWith('sub-')) {
+        await handleSteerLiveThread(taskId.slice(4), 'pause');
+        return;
+      }
+      await v4Fetch(
+        `/api/v4/sessions/${encodeURIComponent(activeSessionId)}/background-tasks/${encodeURIComponent(taskId)}/stop`,
+        {method: 'POST'},
+      );
+      await refreshBackgroundTasks(activeSessionId);
+    },
+    [activeSessionId, handleSteerLiveThread, refreshBackgroundTasks],
+  );
+
+  const handleRespondWrapUp = useCallback(
+    async (postId: string, wrapUpId: string, option: TurnWrapUpOption) => {
+      if (!activeSessionId) return;
+      await v4Fetch(
+        `/api/v4/sessions/${encodeURIComponent(activeSessionId)}/wrap-up/${encodeURIComponent(wrapUpId)}/respond`,
+        {
+          method: 'POST',
+          body: {
+            postId,
+            optionId: option.id,
+            optionLabel: option.label,
+            prompt: option.prompt ?? option.label,
+          },
+        },
+      );
+      await loadSessionDetail(activeSessionId);
+    },
+    [activeSessionId, loadSessionDetail],
+  );
+
+  const handleThreadMenuAction = useCallback(
+    async (thread: UnifiedThreadProjection, action: ThreadMenuAction) => {
+      const refreshAllThreads = async () => {
+        try {
+          const list = await v4Api.listThreads();
+          setLiveThreads(list.threads);
+        } catch {
+          // Ignore refresh error.
+        }
+      };
+      if (action.type === 'open_split') {
+        setActiveNav('chat');
+        setSidebarThread(false);
+        setSplitThreadId(thread.threadId);
+        setFocusedSplitPane('secondary');
+        return;
+      }
+      if (action.type === 'open_pr') {
+        await v4Fetch(
+          `/api/v4/threads/${encodeURIComponent(thread.threadId)}/open-pr`,
+          {method: 'POST'},
+        ).catch(() => undefined);
+        return;
+      }
+      if (action.type === 'open_new_window') {
+        window.open(window.location.href, '_blank', 'noopener,noreferrer');
+        return;
+      }
+      if (action.type === 'open_external') {
+        const fsPath = thread.worktreePath || detail?.session.workspacePath;
+        if (fsPath) {
+          await v4Fetch('/api/v4/workspace/open-external', {
+            method: 'POST',
+            body: {target: action.target, path: fsPath},
+          }).catch(() => undefined);
+        }
+        return;
+      }
+      if (action.type === 'fork') {
+        await v4Fetch(
+          `/api/v4/threads/${encodeURIComponent(thread.threadId)}/fork`,
+          {method: 'POST'},
+        );
+        await refreshAllThreads();
+        return;
+      }
+      if (action.type === 'delete') {
+        await v4Fetch(
+          `/api/v4/threads/${encodeURIComponent(thread.threadId)}`,
+          {
+            method: 'DELETE',
+          },
+        );
+        if (splitThreadId === thread.threadId) setSplitThreadId(null);
+        await refreshAllThreads();
+        return;
+      }
+      let patch: Record<string, unknown> | null = null;
+      if (action.type === 'toggle_pin') patch = {pinned: !thread.pinned};
+      else if (action.type === 'toggle_unread') patch = {unread: true};
+      else if (action.type === 'toggle_completed')
+        patch = {completed: !thread.completed};
+      else if (action.type === 'toggle_keep_awake')
+        patch = {keepAwake: !thread.keepAwake};
+      else if (action.type === 'archive') patch = {archived: true};
+      else if (action.type === 'move_section')
+        patch = {section: action.section};
+      else if (action.type === 'nest_under')
+        patch = {parentThreadId: action.parentThreadId};
+      else if (action.type === 'rename') {
+        const nextTitle = window.prompt(
+          t(preferences.language, '重命名线程', 'Rename thread'),
+          thread.title,
+        );
+        if (nextTitle && nextTitle.trim()) {
+          patch = {customTitle: nextTitle.trim()};
+        }
+      }
+      if (patch) {
+        await v4Fetch(
+          `/api/v4/threads/${encodeURIComponent(thread.threadId)}/meta`,
+          {
+            method: 'PATCH',
+            body: patch,
+          },
+        );
+        await refreshAllThreads();
+      }
+    },
+    [detail?.session.workspacePath, preferences.language, splitThreadId],
   );
 
   const focusedLiveThread = useMemo(
@@ -2714,6 +2958,36 @@ export function ForgeStudioApp({
     });
   };
 
+  const handleSyncLocalGateway = async () => {
+    const res = await v4Api.syncLocalGateway();
+    setGateway(res.gateway);
+    return res.sync;
+  };
+
+  const handleInterruptSession = async (): Promise<void> => {
+    const sid = selectedSession.current ?? activeSessionId;
+    if (!sid) return;
+    await v4Api.interruptSession(sid).catch(() => undefined);
+  };
+
+  const handleRetrySessionTurn = async (input: {
+    readonly noticePostId: string;
+    readonly composerRun?: ConversationRunOptions;
+    readonly thinkingLevel?: ChatReasoningEffort;
+  }): Promise<boolean> => {
+    const sid = selectedSession.current ?? activeSessionId;
+    if (!sid) return false;
+    let retried = false;
+    await withChatBusy(async claim => {
+      claim(sid);
+      const res = await v4Api.retrySessionTurn(sid, input);
+      applySessionDetail(res.session);
+      await loadSessionDetail(sid);
+      retried = res.retried;
+    });
+    return retried;
+  };
+
   const handleActivateProfile = async (profileId: string): Promise<void> => {
     await withBusy(async () => {
       const res = await v4Api.activateProfile(profileId);
@@ -2976,6 +3250,10 @@ export function ForgeStudioApp({
       .getDetectedClis()
       .then(snap => setDetectedClis(snap.clis))
       .catch(() => undefined);
+    void v4Api
+      .getGateway(true)
+      .then(setGateway)
+      .catch(() => undefined);
   }, []);
   useEffect(() => {
     const timer = window.setTimeout(refreshComposerModels, 900);
@@ -3215,6 +3493,7 @@ export function ForgeStudioApp({
         liveThreads={liveThreads}
         activeLiveThreadId={focusedLiveThreadId}
         onOpenLiveThread={openThreadInCenter}
+        onThreadMenuAction={(th, act) => void handleThreadMenuAction(th, act)}
         detectedClis={detectedClis}
         agents={gateway?.agents ?? []}
         onMentionHandle={handleMentionHandle}
@@ -3401,91 +3680,169 @@ export function ForgeStudioApp({
                 }}
               />
             ) : activeNav === 'chat' ? (
-              <MasterChatPane
-                onRenameSession={handleRenameSession}
-                draftBuffer={currentDraftBuffer}
-                session={detail?.session ?? null}
-                specRevision={detail?.specIR.revision ?? 0}
-                messages={detail?.messages ?? []}
-                posts={detail?.posts ?? []}
-                delegationSpans={detail?.delegationSpans}
-                channels={detail?.channels ?? []}
-                agents={gateway?.agents ?? []}
-                collabDoc={detail?.collabDoc}
-                collabFeed={detail?.collabFeed ?? []}
-                pins={detail?.pins ?? []}
-                diffs={detail?.diffs ?? []}
-                kernels={kernels}
-                detectedClis={detectedClis}
-                gateway={gateway}
-                recentSessions={sessions}
-                unreadQueue={detail?.unreadQueue ?? []}
-                onRefreshModels={refreshComposerModels}
-                onOpenDecision={handleOpenFormalDecision}
-                chiefDefault={botSidebarSummary?.bots.find(
-                  bot => bot.botId === 'chief-supervisor',
-                )}
-                pendingCommandApprovals={pendingCommandApprovals}
-                onResolveCommandApproval={handleResolveCommandApproval}
-                swarmSnapshot={swarmSnapshot}
-                chiefLiveState={chiefLiveState}
-                chiefToolEvents={chiefToolEvents}
-                liveThreads={liveThreads}
-                onOpenLiveThread={handleOpenLiveThread}
-                onResumeSwarmThread={handleResumeSwarmThread}
-                onDispatchSwarmThread={handleDispatchSwarmThread}
-                sessionCount={sessions.length}
-                pendingApprovalsCount={pendingApprovalsCount}
-                inspectorOpen={inspectorOpen}
-                activeTab={activeTab}
-                activeChannel={activeChannel}
-                theme={theme}
-                language={language}
-                prefillMention={prefillMention}
-                busy={busy || chatPending}
-                errorText={errorText ?? sessionLoadError}
-                onDismissError={() => {
-                  setErrorText(null);
-                  setSessionLoadError(null);
-                }}
-                onDemoRun={handleDemoRun}
-                onOpenFolderPrompt={handleOpenFolderPrompt}
-                onSelectWorkspaceFolder={handleOnboardFolder}
-                onClearWorkspaceFolder={handleNewSession}
-                onSelectChannel={handleSelectChannel}
-                onToggleTab={toggleInspectorTab}
-                onOpenTab={openInspectorTab}
-                onOpenSettings={openSettings}
-                onSendTurn={handleSendTurn}
-                onPostMessage={handlePostMessage}
-                onPostHistory={handlePostHistory}
-                historyMarkers={detail?.historyMarkers}
-                onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
-                onReactPost={handleReactPost}
-                onToggleResolveThread={handleToggleResolveThread}
-                onSelectPollOption={handleSelectPollOption}
-                onSaveMockupHtml={handleSaveMockupHtml}
-                onSubmitGrilling={handleSubmitGrilling}
-                onRerunQuantize={handleRunQuantize}
-                onApplyQueuedComments={handleApplyQueuedComments}
-                onToggleCommentQueue={(blockId, commentId) =>
-                  handleUpdateDocComment(blockId, commentId, 'toggle_queue')
+              (() => {
+                const primaryChatNode = (
+                  <MasterChatPane
+                    onRenameSession={handleRenameSession}
+                    draftBuffer={currentDraftBuffer}
+                    session={detail?.session ?? null}
+                    specRevision={detail?.specIR.revision ?? 0}
+                    messages={detail?.messages ?? []}
+                    posts={detail?.posts ?? []}
+                    delegationSpans={detail?.delegationSpans}
+                    channels={detail?.channels ?? []}
+                    agents={gateway?.agents ?? []}
+                    collabDoc={detail?.collabDoc}
+                    collabFeed={detail?.collabFeed ?? []}
+                    pins={detail?.pins ?? []}
+                    diffs={detail?.diffs ?? []}
+                    kernels={kernels}
+                    detectedClis={detectedClis}
+                    gateway={gateway}
+                    recentSessions={sessions}
+                    unreadQueue={detail?.unreadQueue ?? []}
+                    onRefreshModels={refreshComposerModels}
+                    onOpenDecision={handleOpenFormalDecision}
+                    chiefDefault={botSidebarSummary?.bots.find(
+                      bot => bot.botId === 'chief-supervisor',
+                    )}
+                    pendingCommandApprovals={pendingCommandApprovals}
+                    onResolveCommandApproval={handleResolveCommandApproval}
+                    swarmSnapshot={swarmSnapshot}
+                    chiefLiveState={chiefLiveState}
+                    chiefToolEvents={chiefToolEvents}
+                    liveThreads={liveThreads}
+                    onOpenLiveThread={handleOpenLiveThread}
+                    onResumeSwarmThread={handleResumeSwarmThread}
+                    onDispatchSwarmThread={handleDispatchSwarmThread}
+                    sessionCount={sessions.length}
+                    pendingApprovalsCount={pendingApprovalsCount}
+                    inspectorOpen={inspectorOpen}
+                    activeTab={activeTab}
+                    activeChannel={activeChannel}
+                    theme={theme}
+                    language={language}
+                    prefillMention={prefillMention}
+                    busy={busy || chatPending}
+                    errorText={errorText ?? sessionLoadError}
+                    onDismissError={() => {
+                      setErrorText(null);
+                      setSessionLoadError(null);
+                    }}
+                    onDemoRun={handleDemoRun}
+                    onOpenFolderPrompt={handleOpenFolderPrompt}
+                    onSelectWorkspaceFolder={handleOnboardFolder}
+                    onClearWorkspaceFolder={handleNewSession}
+                    onSelectChannel={handleSelectChannel}
+                    onToggleTab={toggleInspectorTab}
+                    onOpenTab={openInspectorTab}
+                    onOpenSettings={openSettings}
+                    onInterruptTurn={handleInterruptSession}
+                    onRetryTurn={handleRetrySessionTurn}
+                    onSendTurn={handleSendTurn}
+                    onPostMessage={handlePostMessage}
+                    onPostHistory={handlePostHistory}
+                    historyMarkers={detail?.historyMarkers}
+                    onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
+                    onReactPost={handleReactPost}
+                    onToggleResolveThread={handleToggleResolveThread}
+                    onSelectPollOption={handleSelectPollOption}
+                    onSaveMockupHtml={handleSaveMockupHtml}
+                    onSubmitGrilling={handleSubmitGrilling}
+                    onRerunQuantize={handleRunQuantize}
+                    onApplyQueuedComments={handleApplyQueuedComments}
+                    onToggleCommentQueue={(blockId, commentId) =>
+                      handleUpdateDocComment(blockId, commentId, 'toggle_queue')
+                    }
+                    twinGraph={twinGraph}
+                    superagentOverview={superagentOverview}
+                    onOpenTwinPage={() => handleSelectNav('twin')}
+                    onAdvanceTwin={handleAdvanceTwin}
+                    onSelectSessionId={sid => {
+                      setActiveCenterTabId(`sess-${sid}`);
+                      void handleSelectSession(sid);
+                    }}
+                    onOpenProjectReference={handleOpenProjectReference}
+                    onRespondWrapUp={handleRespondWrapUp}
+                    onInspectBackgroundTask={taskId => {
+                      setFocusedBgTaskId(taskId);
+                      setBgDrawerOpen(true);
+                    }}
+                    focusPostId={
+                      navHistory[navCursor]?.sessionId === activeSessionId
+                        ? navHistory[navCursor]?.chatAnchor?.postId
+                        : undefined
+                    }
+                  />
+                );
+
+                if (splitLiveThread) {
+                  const splitRootPost =
+                    detail?.posts?.find(
+                      p =>
+                        p.id === splitLiveThread.rootPostId ||
+                        p.id === splitLiveThread.sourcePostId,
+                    ) ?? null;
+                  const splitReplies = splitRootPost
+                    ? (detail?.posts?.filter(
+                        p => p.parentPostId === splitRootPost.id,
+                      ) ?? [])
+                    : [];
+                  const secondaryPaneNode = (
+                    <ThreadDrawerTab
+                      unreadQueue={detail?.unreadQueue}
+                      key={`split-${splitLiveThread.threadId}`}
+                      draftBuffer={chatDrafts.forChannel(
+                        activeSessionId,
+                        `thread:${splitLiveThread.threadId}`,
+                      )}
+                      rootPost={splitRootPost}
+                      replies={splitReplies}
+                      focusedLiveThread={splitLiveThread}
+                      focusedThreadEvents={splitThreadEvents}
+                      chiefLiveState={chiefLiveState}
+                      onSteerLiveThread={handleSteerLiveThread}
+                      detectedClis={detectedClis}
+                      gateway={gateway}
+                      kernels={kernels}
+                      agents={gateway?.agents ?? []}
+                      theme={theme}
+                      language={language}
+                      busy={busy}
+                      onReplyThread={handleReplyThread}
+                      onThreadHistory={handleThreadHistory}
+                      onOpenTab={openInspectorTab}
+                      onReact={handleReactPost}
+                      onToggleResolve={handleToggleResolveThread}
+                    />
+                  );
+                  return (
+                    <SplitWorkspaceLayout
+                      primaryTitle={
+                        detail?.session.title ||
+                        t(language, '主对话', 'Primary session')
+                      }
+                      secondaryTitle={splitLiveThread.title}
+                      primaryPane={primaryChatNode}
+                      secondaryPane={secondaryPaneNode}
+                      language={language}
+                      focusedPane={focusedSplitPane}
+                      onFocusPane={setFocusedSplitPane}
+                      onSwapPanes={() => {
+                        openThreadInCenter(splitLiveThread);
+                        setSplitThreadId(null);
+                      }}
+                      onCloseSplit={() => setSplitThreadId(null)}
+                      onDropThread={droppedId => {
+                        setSplitThreadId(droppedId);
+                        setFocusedSplitPane('secondary');
+                      }}
+                    />
+                  );
                 }
-                twinGraph={twinGraph}
-                superagentOverview={superagentOverview}
-                onOpenTwinPage={() => handleSelectNav('twin')}
-                onAdvanceTwin={handleAdvanceTwin}
-                onSelectSessionId={sid => {
-                  setActiveCenterTabId(`sess-${sid}`);
-                  void handleSelectSession(sid);
-                }}
-                onOpenProjectReference={handleOpenProjectReference}
-                focusPostId={
-                  navHistory[navCursor]?.sessionId === activeSessionId
-                    ? navHistory[navCursor]?.chatAnchor?.postId
-                    : undefined
-                }
-              />
+
+                return primaryChatNode;
+              })()
             ) : activeNav === 'dashboard' ? (
               <EngineeringDashboardView
                 overview={superagentOverview}
@@ -4012,6 +4369,22 @@ export function ForgeStudioApp({
         </RecoverableErrorBoundary>
       ) : null}
 
+      <BackgroundTasksDrawer
+        open={bgDrawerOpen}
+        tasks={combinedBgTasks}
+        focusedTaskId={focusedBgTaskId}
+        language={language}
+        onClose={() => setBgDrawerOpen(false)}
+        onStopTask={handleStopBackgroundTask}
+        onOpenThread={tid => {
+          const match = liveThreads.find(th => th.threadId === tid);
+          if (match) {
+            setBgDrawerOpen(false);
+            openThreadInCenter(match);
+          }
+        }}
+      />
+
       <footer className="hrd-statusbar" data-testid="hrd-statusbar">
         <div className="hrd-statusbar-left">
           <span className="hrd-statusbar-msg">
@@ -4021,6 +4394,15 @@ export function ForgeStudioApp({
           </span>
         </div>
         <div className="hrd-statusbar-right">
+          <button
+            type="button"
+            className={`hrd-statusbar-chip cds-bg-drawer-toggle${bgDrawerOpen ? ' is-active' : ''}`}
+            data-testid="bg-tasks-drawer-toggle"
+            onClick={() => setBgDrawerOpen(prev => !prev)}
+          >
+            <strong>{combinedBgTasks.length}</strong>{' '}
+            {t(language, '后台任务', 'Background')}
+          </button>
           <span className="hrd-statusbar-chip">
             <strong>{availableCliCount}</strong>{' '}
             {t(language, '本机 CLI 就绪', 'CLIs ready')}
@@ -4086,6 +4468,7 @@ export function ForgeStudioApp({
         onUpsertProvider={handleUpsertProvider}
         onTestProvider={handleTestProvider}
         onDeleteProvider={handleDeleteProvider}
+        onSyncLocalGateway={handleSyncLocalGateway}
         onActivateProfile={handleActivateProfile}
         onUpsertRoutingGroup={handleUpsertRoutingGroup}
         onUpdateAgentBinding={handleUpdateAgentBinding}

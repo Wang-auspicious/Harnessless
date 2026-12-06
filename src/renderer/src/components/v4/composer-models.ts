@@ -5,6 +5,7 @@ import type {
 } from '../../../../main/providers/local-cli-discovery.ts';
 import type {
   AgentBindingKind,
+  ChatReasoningEffort,
   GatewaySnapshot,
   NativeKernelCard,
   KernelId,
@@ -30,7 +31,35 @@ export interface ModelCatalogEntry {
   readonly harnessId?: KernelId;
   readonly cliId?: LocalCliId;
   readonly supportsEffort?: boolean;
+  readonly supportedEfforts?: readonly ChatReasoningEffort[];
+  readonly defaultEffort?: ChatReasoningEffort;
+  readonly source?: 'magpie' | 'cli' | 'manual';
   readonly contextWindow: number;
+}
+
+function cliSupportedEfforts(
+  cliId: LocalCliId,
+  modelId: string,
+  gatewayProviders?: GatewaySnapshot['providers'],
+): readonly ChatReasoningEffort[] {
+  const bare = modelId.includes('/') ? modelId.split('/').at(-1)! : modelId;
+  for (const prov of gatewayProviders ?? []) {
+    for (const m of prov.models) {
+      const mBare = m.id.includes('/') ? m.id.split('/').at(-1)! : m.id;
+      if (
+        (m.id === modelId || mBare === bare) &&
+        Array.isArray(m.supportedEfforts) &&
+        m.supportedEfforts.length > 0
+      ) {
+        return m.supportedEfforts;
+      }
+    }
+  }
+  if (cliId === 'codex') return ['low', 'medium', 'high', 'xhigh'];
+  if (cliId === 'pi') return ['low', 'medium', 'high'];
+  if (cliId === 'claude' || cliId === 'agy')
+    return ['low', 'medium', 'high', 'max'];
+  return [];
 }
 
 export function buildComposerModels(
@@ -40,6 +69,50 @@ export function buildComposerModels(
 ): readonly ModelCatalogEntry[] {
   const list: ModelCatalogEntry[] = [];
   const seenKeys = new Set<string>();
+
+  for (const p of gateway?.providers ?? []) {
+    const hasConfiguredKey =
+      p.kind === 'ollama' || p.apiKeys.some(k => k.enabled);
+    if (!hasConfiguredKey) continue;
+    for (const m of p.models) {
+      const key = `${p.id}::${m.id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const supportedEfforts: readonly ChatReasoningEffort[] = Array.isArray(
+        m.supportedEfforts,
+      )
+        ? m.supportedEfforts
+        : m.supportsReasoning === true
+          ? ['low', 'medium', 'high']
+          : [];
+      const isMagpieOrOpenAiCompat =
+        m.source === 'magpie' ||
+        p.id.startsWith('magpie-') ||
+        ['openai', 'openrouter', 'openai-compatible', 'anthropic'].includes(
+          p.kind,
+        );
+      list.push({
+        key,
+        id: m.id,
+        label: m.label || m.id,
+        provider: p.name,
+        bindingKind: 'provider_model',
+        providerId: p.id,
+        supportsEffort: isMagpieOrOpenAiCompat && supportedEfforts.length > 0,
+        supportedEfforts: isMagpieOrOpenAiCompat ? supportedEfforts : [],
+        defaultEffort:
+          m.defaultEffort ??
+          (supportedEfforts.includes('high') ? 'high' : supportedEfforts[0]),
+        source:
+          m.source === 'magpie' || p.id.startsWith('magpie-')
+            ? 'magpie'
+            : 'manual',
+        modelId: m.id,
+        contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
+      });
+    }
+  }
+
   const cliOrder: readonly LocalCliId[] = [
     'pi',
     'codex',
@@ -79,6 +152,11 @@ export function buildComposerModels(
                   ? 'OpenCode'
                   : 'Gemini';
       const compactProvider = subProv ? `${cliShort} · ${subProv}` : cliShort;
+      const supportedEfforts = cliSupportedEfforts(
+        cli.id,
+        m.id,
+        gateway?.providers,
+      );
       list.push({
         key,
         id: m.id,
@@ -88,29 +166,12 @@ export function buildComposerModels(
         harnessId,
         cliId: cli.id,
         modelId: m.id,
-        contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
-      });
-    }
-  }
-  for (const p of gateway?.providers ?? []) {
-    const hasConfiguredKey =
-      p.kind === 'ollama' || p.apiKeys.some(k => k.enabled);
-    if (!hasConfiguredKey) continue;
-    for (const m of p.models) {
-      const key = `${p.id}::${m.id}`;
-      if (seenKeys.has(key)) continue;
-      seenKeys.add(key);
-      list.push({
-        key,
-        id: m.id,
-        label: m.label || m.id,
-        provider: p.name,
-        bindingKind: 'provider_model',
-        providerId: p.id,
-        supportsEffort:
-          ['openai', 'openrouter', 'openai-compatible'].includes(p.kind) &&
-          m.supportsReasoning === true,
-        modelId: m.id,
+        supportsEffort: supportedEfforts.length > 0,
+        supportedEfforts,
+        defaultEffort: supportedEfforts.includes('high')
+          ? 'high'
+          : supportedEfforts[0],
+        source: 'cli',
         contextWindow: m.contextK ? m.contextK * 1000 : 200_000,
       });
     }

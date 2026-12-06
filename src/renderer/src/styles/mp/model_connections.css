@@ -104,7 +104,8 @@
 }
 .model-connection-actions {
   justify-content: flex-end;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 .model-connection-actions [type='submit'] {
   background: var(--mp-text);

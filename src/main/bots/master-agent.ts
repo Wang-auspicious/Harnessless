@@ -3,9 +3,12 @@ import {
   readLiveDelivery,
 } from '../orchestration/delivery-history.ts';
 import {certifyScopedCandidate} from '../verification/candidate-certification.ts';
+import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import type {ProductGuestBackend} from '../orchestration/product-guest-backend.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
 import {SuiteAutoProjector} from '../orchestration/suite-auto-projector.ts';
+import {LocalMediaStore} from '../media/local-media-store.ts';
+import {BackgroundTaskRegistry} from '../runtime/background-task-registry.ts';
 import {ChiefSupervisor} from './chief-supervisor.ts';
 import {createChiefTools, type ChiefTools} from './chief-tools.ts';
 import {HeartbeatWatchdog} from '../daemon/heartbeat-watchdog.ts';
@@ -526,6 +529,8 @@ export class MasterAgentEngine {
   readonly suiteProjector: SuiteAutoProjector;
   readonly chiefHeartbeat: HeartbeatWatchdog;
   readonly suiteEngine: WorkspaceSuiteEngine;
+  readonly mediaStore: LocalMediaStore;
+  readonly backgroundTasks: BackgroundTaskRegistry;
   private readonly demoSuites = new Map<
     string,
     {store: ForgeStore; engine: WorkspaceSuiteEngine; readers: number}
@@ -603,6 +608,8 @@ export class MasterAgentEngine {
     this.adapters = options.adapters;
     this.worktreesRoot = options.worktreesRoot;
     this.dataDir = options.dataDir;
+    this.mediaStore = new LocalMediaStore(this.dataDir);
+    this.backgroundTasks = new BackgroundTaskRegistry();
     this.deliveryArchiveRoot = join(this.dataDir, 'deliveries');
     this.botWorkspaces = new BotWorkspaceStore(this.dataDir);
     this.orchestration =
@@ -1804,7 +1811,7 @@ export class MasterAgentEngine {
         enableTools: true,
         thinkingLevel: 'low',
         userPrompt: `Workspace directory: ${workspaceCwd}\nSession: ${session.title}\nUser request:\n${trimmed}`,
-        systemPrompt: `You are the Master Software Engineering Agent inside Harnessless (working directory: ${workspaceCwd}). Execute the user's request directly using real tools (read, bash, edit, write) whenever inspecting files, editing code, or running tests. Be concise, accurate, and grounded in real tool outputs.`,
+        systemPrompt: `You are the Master Software Engineering Agent inside Harnessless (working directory: ${workspaceCwd}). Execute the user's request directly using real tools (read, bash, edit, write) whenever inspecting files, editing code, or running tests. Be concise, accurate, and grounded in real tool outputs.\n\n${turnCommunicationContract(true)}`,
       });
       if ((inv.mode === 'live-cli' || inv.mode === 'live-api') && inv.text) {
         const traceItems: TraceSummaryItem[] | undefined =

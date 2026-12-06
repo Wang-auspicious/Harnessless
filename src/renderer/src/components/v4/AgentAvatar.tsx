@@ -117,6 +117,16 @@ export function resolveBrandForAgent(input: {
     return input.harnessId as AgentBrandId;
   }
   if (input.providerId) {
+    if (input.providerId.startsWith('magpie-')) {
+      const mp = input.providerId.slice('magpie-'.length);
+      if (mp === 'codex' || mp === 'openai') return 'codex';
+      if (mp === 'deepseek') return 'deepseek';
+      if (mp === 'anthropic' || mp === 'claude') return 'anthropic';
+      if (mp === 'gemini') return 'gemini';
+      if (mp === 'qwen') return 'qwen';
+      // Preserve our Pi brand icon across auto-imported gateway providers & routes
+      return 'pi';
+    }
     const p = input.providerId.replace(/^prov-/, '');
     if (
       p === 'anthropic' ||

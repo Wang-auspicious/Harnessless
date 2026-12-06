@@ -10,6 +10,12 @@ import {
   nativeProviderImages,
   type NativeProviderImage,
 } from './native-provider-images.ts';
+import {
+  buildCliHostBridgeArgs,
+  buildCliImageArgs,
+  type HostBridgeLaunchConfig,
+} from './host-control-plane-bridge.ts';
+import type {ResolvedInputImage} from '../media/local-media-store.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
 /**
  * Magpie-Inspired Zero-Config Local CLI & Model Discovery + Direct Native Invocation.
@@ -117,6 +123,7 @@ export interface CliToolTraceItem {
   readonly publication?: import('../../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly artifactOpen?: import('../../shared/conversation-files.ts').PublishedArtifactReceipt;
   readonly shell?: ShellToolTrace;
+  readonly precedingThinking?: readonly string[];
   readonly toolName: string;
   readonly summary: string;
   readonly ok: boolean;
@@ -165,6 +172,8 @@ export interface LocalCliInvokeRequest {
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
   readonly extraEnv?: Readonly<Record<string, string>>;
+  readonly inputImages?: readonly ResolvedInputImage[];
+  readonly hostBridge?: HostBridgeLaunchConfig;
   readonly thinkingLevel?:
     'off' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 }
@@ -2087,9 +2096,14 @@ async function invokeLocalCliUnchecked(
       ...req.extraEnv,
     });
   }
-  const combinedPrompt = req.systemPrompt?.trim()
-    ? `${req.systemPrompt.trim()}\n\n${req.userPrompt.trim()}`
+  const imageArgs = buildCliImageArgs(req.cliId, req.inputImages ?? []);
+  const hostBridgeArgs = buildCliHostBridgeArgs(req.cliId, req.hostBridge);
+  const effectiveUserPrompt = imageArgs.promptPrefix
+    ? `${imageArgs.promptPrefix}\n\n${req.userPrompt.trim()}`
     : req.userPrompt.trim();
+  const combinedPrompt = req.systemPrompt?.trim()
+    ? `${req.systemPrompt.trim()}\n\n${effectiveUserPrompt}`
+    : effectiveUserPrompt;
   const timeoutMs = req.timeoutMs ?? (req.enableTools ? 120_000 : 75_000);
   let cwd = req.cwd || process.cwd();
 
@@ -2172,8 +2186,16 @@ async function invokeLocalCliUnchecked(
       );
     }
     // Pi reads the first prompt from piped stdin in one-shot JSON mode.
+    if (hostBridgeArgs.length > 0) {
+      const noExtIdx = args.indexOf('--no-extensions');
+      if (noExtIdx >= 0) args.splice(noExtIdx, 1);
+      args.push(...hostBridgeArgs);
+    }
+    if (imageArgs.extraArgs.length > 0) {
+      args.push(...imageArgs.extraArgs);
+    }
     args.push('-p');
-    stdinText = req.userPrompt.trim();
+    stdinText = effectiveUserPrompt;
   } else if (req.cliId === 'agy') {
     exe = cli.resolvedPath;
     args = [];
@@ -2241,6 +2263,12 @@ async function invokeLocalCliUnchecked(
       args.push('-c', `model_reasoning_effort="${effectiveThinking}"`);
     }
     args.push('-c', 'notify=[]');
+    if (hostBridgeArgs.length > 0) {
+      args.push(...hostBridgeArgs);
+    }
+    if (imageArgs.extraArgs.length > 0) {
+      args.push(...imageArgs.extraArgs);
+    }
     if (!usePersistentCodex && !req.resumeSessionId) {
       args.push('--ephemeral');
     }
@@ -2350,7 +2378,7 @@ async function invokeLocalCliUnchecked(
     let partial = '';
     let observedProviderSessionId: string | undefined = req.resumeSessionId;
     const shellCalls = new ShellToolCalls(req.onShellCalls);
-    const fileReceipts = new FileToolReceipts();
+    const fileReceipts = new FileToolReceipts(cwd);
     const webFetchReceipts = new WebFetchReceipts(req.onWebFetch);
     const claudeToolOrder = new Set<string>();
     const commentary = new ProviderCommentary(req.onCommentary);
@@ -2772,12 +2800,19 @@ async function invokeLocalCliUnchecked(
     });
 
     if (nativePrompts) {
+      const userContent =
+        imageArgs.claudeContentBlocks.length > 0
+          ? [
+              ...imageArgs.claudeContentBlocks,
+              {type: 'text', text: combinedPrompt},
+            ]
+          : combinedPrompt;
       child.stdin.write(
         JSON.stringify({
           type: 'user',
           session_id: req.resumeSessionId ?? '',
           parent_tool_use_id: null,
-          message: {role: 'user', content: combinedPrompt},
+          message: {role: 'user', content: userContent},
         }) + '\n',
       );
     } else {

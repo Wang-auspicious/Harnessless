@@ -11,6 +11,7 @@ import {
 import type {ConversationActivity} from '../../../../shared/v4-types.ts';
 import {useTranscriptView} from './transcript-view.ts';
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -21,6 +22,7 @@ import {
 import type {
   ChiefToolLiveEvent,
   ChiefTurnLiveState,
+  TurnNoticeRecord,
 } from '../../api/v4-types.ts';
 import type {ShellToolTrace} from '../../../../shared/v4-types.ts';
 import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
@@ -48,6 +50,26 @@ import {
   toolIdentifier,
   summarizeToolCallsText,
 } from './chat-tool-summary.ts';
+import {
+  buildStructuredFields,
+  parseGlobOutput,
+  parseGrepOutput,
+  parseJsonObjectFields,
+  parseSkillTool,
+  parseToolSearchResult,
+  parseWebFetchOutcome,
+  parseWebSearchResult,
+  type StructuredField,
+} from './tool-card-parsers.ts';
+import {
+  ClaudeSessionLaunchCard,
+  type SessionCardState,
+} from './ClaudeSessionLaunchCard.tsx';
+import {resolveApiMediaUrl} from '../../api/v4-client.ts';
+import {
+  ImageHoverThumbStrip,
+  type LightboxImageItem,
+} from './ImageCarouselLightbox.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './claude-stream-cards.css';
 import './claude-tool-transcript.css';
@@ -283,12 +305,19 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly diff?: string;
   readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../../shared/conversation-files.ts').ConversationFileRead;
+  readonly precedingThinking?: readonly string[];
   readonly addedLines?: number;
   readonly removedLines?: number;
   readonly exitCode?: number;
   readonly truncated?: boolean;
   readonly state:
     'pending' | 'busy' | 'done' | 'failed' | 'stopped' | 'blocked';
+  readonly sessionMeta?: {
+    readonly title?: string;
+    readonly caption?: string;
+    readonly modelLabel?: string;
+    readonly threadId?: string;
+  };
   readonly onSelect?: () => void;
 }
 
@@ -477,8 +506,45 @@ function formatToolVerbAndSummary(
   item: StreamToolCallItem,
   kind: NonNullable<StreamToolCallItem['kind']>,
   language: StudioLang,
-) {
-  const fetch = nativeWebFetch(item);
+): {verb: string; summary: string; primarySummary?: boolean} {
+  const skill = parseSkillTool(item.name, item.input, item.target);
+  if (skill) {
+    const verb =
+      item.state === 'failed'
+        ? t(language, '调用技能失败', 'Failed to run skill')
+        : item.state === 'busy' || item.state === 'pending'
+          ? t(language, '正在调用技能', 'Running skill')
+          : t(language, '调用了技能', 'Ran skill');
+    return {verb, summary: skill.slashName, primarySummary: true};
+  }
+  const toolSearch = parseToolSearchResult(
+    item.name,
+    item.input,
+    item.output,
+    item.target,
+  );
+  if (toolSearch) {
+    const verb =
+      item.state === 'failed'
+        ? t(language, '加载工具失败', 'Failed to load tools')
+        : item.state === 'busy' || item.state === 'pending'
+          ? t(language, '正在加载工具', 'Loading tools')
+          : t(language, '已加载工具', 'Loaded tools');
+    return {
+      verb,
+      summary: toolSearch.summaryNames,
+      primarySummary: true,
+    };
+  }
+  const fetch =
+    nativeWebFetch(item) ??
+    parseWebFetchOutcome(
+      item.name,
+      item.input,
+      item.output,
+      item.target,
+      item.state === 'failed',
+    );
   if (fetch)
     return {
       verb:
@@ -486,7 +552,26 @@ function formatToolVerbAndSummary(
           ? t(language, '已获取', 'Fetched')
           : t(language, '获取', 'Fetching'),
       summary: fetch.url,
+      primarySummary: true,
     };
+  const webSearch = parseWebSearchResult(
+    item.name,
+    item.input,
+    item.output,
+    item.target,
+  );
+  if (webSearch && webSearch.query) {
+    return {
+      verb:
+        item.state === 'failed'
+          ? t(language, '检索网页失败', 'Failed to search')
+          : item.state === 'busy' || item.state === 'pending'
+            ? t(language, '正在检索网页', 'Searching')
+            : t(language, '检索了', 'Searched'),
+      summary: webSearch.query,
+      primarySummary: true,
+    };
+  }
   if (kind === 'bash') {
     const embedded = /^(?:bash|powershell|sh)\s+(.+)$/is.exec(item.name)?.[1];
     return shellTitle({...item, command: item.command ?? embedded}, language);
@@ -513,7 +598,17 @@ function formatToolVerbAndSummary(
   const remainder = item.name.replace(/^\S+(?:\s*·\s*|\s+)/u, '').trim();
   const target =
     item.target ??
-    (['url', 'query', 'file_path', 'title', 'repoId', 'threadId'] as const)
+    (
+      [
+        'url',
+        'query',
+        'pattern',
+        'file_path',
+        'title',
+        'repoId',
+        'threadId',
+      ] as const
+    )
       .map(key => item.input?.[key])
       .find(
         (value): value is string =>
@@ -521,7 +616,7 @@ function formatToolVerbAndSummary(
       );
   if (!project && kind === 'mcp') {
     const name = item.name
-      .replace(/^mcp__[^_]+__/, '')
+      .replace(/^mcp__.*?__/i, '')
       .replace(/([a-z])([A-Z])/g, '$1 $2')
       .replace(/[_-]+/g, ' ')
       .trim()
@@ -545,23 +640,43 @@ function formatToolVerbAndSummary(
     : rawSummary;
   return {verb, summary};
 }
-function visibleToolInput(item: StreamToolCallItem): [string, string][] {
-  return Object.entries(item.input ?? {}).flatMap(([key, value]) => {
-    const text =
-      typeof value === 'string'
-        ? value
-        : value === null || value === undefined
-          ? ''
-          : JSON.stringify(value);
-    return text?.trim()
-      ? [
-          [
-            key.replace(/[_-]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2'),
-            text,
-          ] as [string, string],
-        ]
-      : [];
-  });
+function StructuredFieldList({
+  fields,
+}: {
+  readonly fields: readonly StructuredField[];
+}): ReactElement | null {
+  if (!fields.length) return null;
+  return (
+    <>
+      {fields.map(field =>
+        field.children?.length ? (
+          <div className="code-tool-field-group" key={field.key}>
+            <span className="code-tool-field-key">{field.label}</span>
+            <div className="code-tool-field-nested">
+              <StructuredFieldList fields={field.children} />
+            </div>
+          </div>
+        ) : (
+          <div className="code-tool-field" key={field.key}>
+            <span className="code-tool-field-key">{field.label}</span>
+            <span
+              className={`code-tool-field-val${field.isCode ? ' is-code' : ''}`}
+            >
+              {field.isPath ? (
+                <code className="code-tool-code-chip">{field.value}</code>
+              ) : (
+                field.value
+              )}
+            </span>
+          </div>
+        ),
+      )}
+    </>
+  );
+}
+
+function visibleToolInput(item: StreamToolCallItem): StructuredField[] {
+  return buildStructuredFields(item.input ?? {});
 }
 
 function displayOutput(item: StreamToolCallItem) {
@@ -581,6 +696,10 @@ function hasToolDetail(item: StreamToolCallItem) {
     item.fileRead ||
     displayOutput(item) ||
     visibleToolInput(item).length ||
+    parseSkillTool(item.name, item.input, item.target) ||
+    parseToolSearchResult(item.name, item.input, item.output, item.target) ||
+    parseWebFetchOutcome(item.name, item.input, item.output, item.target) ||
+    parseWebSearchResult(item.name, item.input, item.output, item.target) ||
     item.truncated ||
     (typeof item.exitCode === 'number' && item.exitCode !== 0) ||
     /^(?:bash|powershell|sh)\s+\S/i.test(item.name),
@@ -592,12 +711,19 @@ export function ClaudeToolActivityStack({
   defaultExpanded = false,
   thinkingText,
   triggerTestId,
+  batchLabel,
+  onOpenLightbox,
 }: {
   readonly items: readonly StreamToolCallItem[];
   readonly language: StudioLang;
   readonly defaultExpanded?: boolean;
   readonly thinkingText?: string;
   readonly triggerTestId?: string;
+  readonly batchLabel?: string;
+  readonly onOpenLightbox?: (
+    images: readonly LightboxImageItem[],
+    index: number,
+  ) => void;
 }): ReactElement | null {
   const cleanedItems = useMemo(() => {
     const filtered = items.filter(it => toolIdentifier(it.name) !== 'protocol');
@@ -639,9 +765,11 @@ export function ClaudeToolActivityStack({
               ? 'failed'
               : it.state === 'blocked'
                 ? 'blocked'
-                : it.state === 'busy' || it.state === 'pending'
-                  ? 'pending'
-                  : 'succeeded',
+                : it.state === 'stopped'
+                  ? 'stopped'
+                  : it.state === 'busy' || it.state === 'pending'
+                    ? 'pending'
+                    : 'succeeded',
         })),
         language,
       ),
@@ -653,10 +781,31 @@ export function ClaudeToolActivityStack({
     (n, i) => n + (i.removedLines ?? 0),
     0,
   );
+  const batchReadImages = useMemo<readonly LightboxImageItem[]>(() => {
+    const out: LightboxImageItem[] = [];
+    for (const item of cleanedItems) {
+      if (item.fileRead?.imageUrl) {
+        const name =
+          item.fileRead.fileName ||
+          item.fileRead.path.replaceAll('\\', '/').split('/').at(-1) ||
+          'image.png';
+        out.push({
+          src: item.fileRead.imageUrl,
+          alt: name,
+          fileName: name,
+        });
+      }
+    }
+    return out;
+  }, [cleanedItems]);
 
   if (cleanedItems.length === 0) return null;
 
-  const isSingle = cleanedItems.length === 1 && !thinkingText;
+  const hasPrecedingThinking = cleanedItems.some(
+    it => (it.precedingThinking?.length ?? 0) > 0,
+  );
+  const isSingle =
+    cleanedItems.length === 1 && !thinkingText && !hasPrecedingThinking;
   const singleItem = isSingle ? cleanedItems[0] : null;
 
   const toggleItem = (id: string): void => {
@@ -713,21 +862,416 @@ export function ClaudeToolActivityStack({
     const isError =
       item.state === 'failed' ||
       (typeof item.exitCode === 'number' && item.exitCode !== 0);
-    const webFetch = nativeWebFetch(item);
-    if (webFetch)
+
+    const renderCardCopyButton = (
+      id: string,
+      payload: string,
+      alwaysVisible = false,
+    ) =>
+      payload.trim() ? (
+        <button
+          type="button"
+          className={`code-tool-card-copy${alwaysVisible ? ' is-always' : ''}${copiedId === id ? ' is-copied' : ''}`}
+          aria-label={t(language, '复制', 'Copy')}
+          title={
+            copiedId === id
+              ? t(language, '已复制', 'Copied')
+              : t(language, '复制', 'Copy')
+          }
+          onClick={e => {
+            e.stopPropagation();
+            void handleCopy(id, payload);
+          }}
+        >
+          <CdsIcon name={copiedId === id ? 'Check' : 'Copy'} size="xs" />
+        </button>
+      ) : null;
+
+    // 1. Skill tool card (Fig 4 & multi-tool inline skill)
+    const skill = parseSkillTool(item.name, item.input, item.target);
+    if (skill) {
+      const skillFields: StructuredField[] = [
+        {
+          key: 'skill',
+          label: t(language, '技能', 'Skill'),
+          value: skill.skillName,
+        },
+        ...(skill.args
+          ? [
+              {
+                key: 'args',
+                label: t(language, '参数', 'Args'),
+                value: skill.args,
+              },
+            ]
+          : []),
+        ...skill.extraFields,
+      ];
+      if (!standalone && !skill.args && skill.extraFields.length === 0) {
+        return (
+          <div className="code-skill-inline">
+            <div>
+              <span className="code-skill-inline-key">skill:</span>{' '}
+              <span>{skill.skillName}</span>
+            </div>
+            <div>
+              {actualOutput ||
+                t(
+                  language,
+                  `正在加载技能：${skill.skillName}`,
+                  `Launching skill: ${skill.skillName}`,
+                )}
+            </div>
+          </div>
+        );
+      }
+      const skillCopy = [
+        `Skill: ${skill.skillName}`,
+        skill.args && `Args: ${skill.args}`,
+        actualOutput,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return (
+        <div className="code-tool-details">
+          {standalone && renderCardCopyButton(item.id, skillCopy)}
+          <section>
+            <div className="code-tool-field-title">
+              {t(language, '输入', 'Input')}
+            </div>
+            <div
+              className="code-tool-input"
+              tabIndex={0}
+              role="group"
+              aria-label={t(language, '技能输入', 'Tool call input')}
+            >
+              <StructuredFieldList fields={skillFields} />
+            </div>
+          </section>
+          {actualOutput && (
+            <section className="code-tool-section-divider">
+              <div className="code-tool-field-title">
+                {t(language, '输出', 'Output')}
+              </div>
+              <div
+                className="code-tool-result"
+                data-error={isError || undefined}
+              >
+                {actualOutput}
+              </div>
+            </section>
+          )}
+        </div>
+      );
+    }
+
+    // 2. Loaded tools / ToolSearch table card (Fig 6 top)
+    const toolSearch = parseToolSearchResult(
+      item.name,
+      item.input,
+      item.output,
+      item.target,
+    );
+    if (toolSearch) {
+      const hasDesc = toolSearch.rows.some(r => Boolean(r.description));
+      const copyTable = toolSearch.rows
+        .map(r => (r.description ? `${r.name}\t${r.description}` : r.name))
+        .join('\n');
+      return (
+        <div className="code-tool-table-wrap">
+          {renderCardCopyButton(item.id, copyTable, true)}
+          <table
+            className="code-tool-table"
+            aria-label={t(language, '已加载工具', 'Loaded tools')}
+          >
+            <thead>
+              <tr>
+                <th scope="col">{t(language, '名称', 'Name')}</th>
+                {hasDesc && (
+                  <th scope="col">{t(language, '说明', 'Description')}</th>
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {toolSearch.rows.length > 0 ? (
+                toolSearch.rows.map(row => (
+                  <tr key={row.name}>
+                    <td>{row.name}</td>
+                    {hasDesc && (
+                      <td className="is-muted">{row.description ?? ''}</td>
+                    )}
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td className="is-muted" colSpan={hasDesc ? 2 : 1}>
+                    {t(language, '无匹配工具', 'Nothing to list')}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    // 3. WebFetch card (ky + Ty + Ey)
+    const webFetch = parseWebFetchOutcome(
+      item.name,
+      item.input,
+      actualOutput,
+      item.target,
+      isError,
+    );
+    if (webFetch) {
+      const fetchCopy =
+        webFetch.pageMarkdown || webFetch.errorStatus || webFetch.url;
       return (
         <div className="code-webfetch-details">
-          <p>
-            {t(language, '提问：', 'Asked: ')}
-            <bdi>{webFetch.prompt}</bdi>
-          </p>
-          {actualOutput && (
-            <div className="code-tool-result" data-error={isError || undefined}>
-              {actualOutput}
+          {renderCardCopyButton(item.id, fetchCopy)}
+          {(webFetch.prompt || webFetch.offset || standalone) && (
+            <p className="code-tool-scope-bar">
+              {standalone && (
+                <span>
+                  <code>
+                    <bdi dir="ltr">{webFetch.url}</bdi>
+                  </code>
+                </span>
+              )}
+              {webFetch.offset && (
+                <span>
+                  {t(
+                    language,
+                    `从第 ${webFetch.offset} 字符起`,
+                    `From character ${webFetch.offset}`,
+                  )}
+                </span>
+              )}
+              {webFetch.prompt && (
+                <span>
+                  {t(language, '提问：', 'Asked: ')}
+                  <bdi>{webFetch.prompt}</bdi>
+                </span>
+              )}
+            </p>
+          )}
+          {webFetch.errorStatus ? (
+            <div className="code-tool-details">
+              <div className="code-tool-error-text">{webFetch.errorStatus}</div>
+              {webFetch.redirectUrl && (
+                <div className="code-tool-muted-note">
+                  {t(
+                    language,
+                    `重定向至 ${webFetch.redirectUrl}，未自动跟随`,
+                    `Redirects to ${webFetch.redirectUrl}, which was not followed`,
+                  )}
+                </div>
+              )}
+            </div>
+          ) : webFetch.isEmpty ? (
+            <div className="code-tool-muted-note">
+              {item.state === 'busy' || item.state === 'pending'
+                ? t(language, '正在读取页面…', 'Reading page…')
+                : t(
+                    language,
+                    '该页面没有可读取的文本',
+                    'The page had no text to read',
+                  )}
+            </div>
+          ) : (
+            <div className="code-webfetch-body">
+              <MpMarkdown text={webFetch.pageMarkdown} />
             </div>
           )}
         </div>
       );
+    }
+
+    // 4. WebSearch card (Sy / Cy / ky)
+    const webSearch = parseWebSearchResult(
+      item.name,
+      item.input,
+      actualOutput,
+      item.target,
+    );
+    if (webSearch) {
+      const searchCopy = [
+        ...webSearch.links.map(l => `${l.title} (${l.url})`),
+        webSearch.answer,
+      ]
+        .filter(Boolean)
+        .join('\n');
+      return (
+        <div className="code-webfetch-details">
+          {renderCardCopyButton(item.id, searchCopy)}
+          {(webSearch.allowedDomains.length > 0 ||
+            webSearch.blockedDomains.length > 0) && (
+            <p className="code-tool-scope-bar">
+              {webSearch.allowedDomains.length > 0 && (
+                <span>
+                  {t(language, '仅限 ', 'Only ')}
+                  {webSearch.allowedDomains.join(', ')}
+                </span>
+              )}
+              {webSearch.blockedDomains.length > 0 && (
+                <span>
+                  {t(language, '排除 ', 'Not ')}
+                  {webSearch.blockedDomains.join(', ')}
+                </span>
+              )}
+            </p>
+          )}
+          {webSearch.links.length > 0 && (
+            <ul className="code-websearch-links" role="list">
+              {webSearch.links.map((link, idx) => (
+                <li key={`${link.url}-${idx}`}>
+                  <a
+                    className="code-websearch-link"
+                    href={link.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {link.title}
+                  </a>
+                  {link.domain && (
+                    <span className="code-websearch-domain">
+                      <bdi dir="ltr">{link.domain}</bdi>
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {webSearch.answer && (
+            <div className="code-webfetch-body">
+              <MpMarkdown text={webSearch.answer} />
+            </div>
+          )}
+          {webSearch.links.length === 0 && !webSearch.answer && (
+            <div className="code-tool-muted-note">
+              {item.state === 'busy' || item.state === 'pending'
+                ? t(language, '正在检索…', 'Searching…')
+                : t(language, '没有找到相关结果', 'No results found')}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 5. Grep structured card (vy / ky)
+    const grepView = parseGrepOutput(
+      item.name,
+      item.input,
+      actualOutput,
+      item.target,
+    );
+    if (grepView && (grepView.groups.length > 0 || grepView.pattern)) {
+      return (
+        <div className="code-grep-card">
+          {renderCardCopyButton(item.id, actualOutput)}
+          {(grepView.path ||
+            grepView.glob ||
+            grepView.fileType ||
+            grepView.ignoreCase ||
+            grepView.multiline) && (
+            <p className="code-tool-scope-bar">
+              {grepView.path && (
+                <span>
+                  {t(language, '目录 ', 'In ')}
+                  <code>
+                    <bdi dir="ltr">{grepView.path}</bdi>
+                  </code>
+                </span>
+              )}
+              {grepView.glob && (
+                <span>
+                  <code>{grepView.glob}</code>
+                </span>
+              )}
+              {grepView.fileType && (
+                <span>
+                  {t(
+                    language,
+                    `${grepView.fileType} 文件`,
+                    `${grepView.fileType} files`,
+                  )}
+                </span>
+              )}
+              {grepView.ignoreCase && (
+                <span>{t(language, '忽略大小写', 'Ignoring case')}</span>
+              )}
+              {grepView.multiline && (
+                <span>{t(language, '跨行匹配', 'Across lines')}</span>
+              )}
+            </p>
+          )}
+          {grepView.groups.length > 0 ? (
+            <div className="code-grep-groups">
+              {grepView.groups.map(group => (
+                <div className="code-grep-group" key={group.file}>
+                  <div className="code-grep-file">{group.file}</div>
+                  <div className="code-grep-lines">
+                    {group.lines.map((line, idx) => (
+                      <div
+                        style={{display: 'contents'}}
+                        key={`${group.file}:${line.lineNo ?? idx}:${idx}`}
+                      >
+                        <span className="code-grep-lineno">
+                          {line.lineNo ?? ''}
+                        </span>
+                        <span className="code-grep-text">{line.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : actualOutput ? (
+            <div className="code-tool-result is-mono">{actualOutput}</div>
+          ) : (
+            <div className="code-tool-muted-note">
+              {t(language, '没有匹配项', 'No matches')}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // 6. Glob / LS file-list card (yy)
+    const globView = parseGlobOutput(
+      item.name,
+      item.input,
+      actualOutput,
+      item.target,
+    );
+    if (globView && (globView.files.length > 0 || globView.pattern)) {
+      return (
+        <div className="code-grep-card">
+          {renderCardCopyButton(item.id, actualOutput)}
+          {globView.path && (
+            <p className="code-tool-scope-bar">
+              <span>
+                {t(language, '目录 ', 'In ')}
+                <code>
+                  <bdi dir="ltr">{globView.path}</bdi>
+                </code>
+              </span>
+            </p>
+          )}
+          {globView.files.length > 0 ? (
+            <ul className="code-glob-list" role="list">
+              {globView.files.map((file, idx) => (
+                <li key={`${file}-${idx}`}>{file}</li>
+              ))}
+            </ul>
+          ) : (
+            <div className="code-tool-muted-note">
+              {t(language, '没有匹配的文件', 'No matching files')}
+            </div>
+          )}
+        </div>
+      );
+    }
 
     const patch = item.fileChange?.patch ?? item.diff;
     const path = item.fileChange?.path ?? item.fileRead?.path ?? item.target;
@@ -764,6 +1308,37 @@ export function ClaudeToolActivityStack({
         (toolIdentifier(item.name) === 'read' && actualOutput
           ? fileReadOutput(path, actualOutput)
           : undefined);
+      if (read?.imageUrl) {
+        const imgName =
+          read.fileName ||
+          read.path.replaceAll('\\', '/').split('/').at(-1) ||
+          'image.png';
+        const imgIdx = Math.max(
+          0,
+          batchReadImages.findIndex(x => x.src === read.imageUrl),
+        );
+        const gallery =
+          batchReadImages.length > 0
+            ? batchReadImages
+            : [{src: read.imageUrl, alt: imgName, fileName: imgName}];
+        return (
+          <div
+            className="claude-read-image-detail"
+            data-testid="read-image-detail"
+          >
+            <div className="claude-read-image-path" title={read.path}>
+              {read.path}
+            </div>
+            <button
+              type="button"
+              className="claude-read-image-frame"
+              onClick={() => onOpenLightbox?.(gallery, imgIdx)}
+            >
+              <img src={resolveApiMediaUrl(read.imageUrl)} alt={imgName} />
+            </button>
+          </div>
+        );
+      }
       if (read)
         return (
           <ClaudeFileToolContent
@@ -835,45 +1410,101 @@ export function ClaudeToolActivityStack({
             ) : null}
           </div>
         ) : (
-          <div className="code-tool-details">
-            {visibleToolInput(item).length > 0 && (
-              <section>
-                <div className="code-tool-field-title">
-                  {t(language, '输入', 'Input')}
-                </div>
-                <div
-                  className="code-tool-input"
-                  tabIndex={0}
-                  role="group"
-                  aria-label={t(language, '工具输入', 'Tool call input')}
-                >
-                  {visibleToolInput(item).map(([key, value]) => (
-                    <div className="code-tool-field" key={key}>
-                      <span>{key}</span> {value}
+          (() => {
+            const inputFields = visibleToolInput(item);
+            const structuredOutput = parseJsonObjectFields(actualOutput);
+            const hasInput = inputFields.length > 0;
+            const waiting =
+              (item.state === 'busy' || item.state === 'pending') &&
+              !actualOutput;
+            const emptyDone = item.state === 'done' && !actualOutput;
+            return (
+              <div className="code-tool-details">
+                {standalone && renderCardCopyButton(item.id, copyPayload)}
+                {hasInput && (
+                  <section>
+                    <div className="code-tool-field-title">
+                      {t(language, '输入', 'Input')}
                     </div>
-                  ))}
-                </div>
-              </section>
-            )}
-            {actualOutput && (
-              <section>
-                {visibleToolInput(item).length > 0 && (
-                  <div className="code-tool-field-title">
-                    {t(language, '输出', 'Output')}
-                  </div>
+                    <div
+                      className="code-tool-input"
+                      tabIndex={0}
+                      role="group"
+                      aria-label={t(language, '工具输入', 'Tool call input')}
+                    >
+                      <StructuredFieldList fields={inputFields} />
+                    </div>
+                  </section>
                 )}
-                <div
-                  className="code-tool-result"
-                  role="group"
-                  tabIndex={0}
-                  aria-label={t(language, '工具输出', 'Tool output')}
-                  data-error={isError || undefined}
-                >
-                  {actualOutput}
-                </div>
-              </section>
-            )}
-          </div>
+                {waiting ? (
+                  <section
+                    className={
+                      hasInput ? 'code-tool-section-divider' : undefined
+                    }
+                  >
+                    {hasInput && (
+                      <div className="code-tool-field-title">
+                        {t(language, '输出', 'Output')}
+                      </div>
+                    )}
+                    <div className="code-tool-muted-note">
+                      {t(language, '等待结果…', 'Waiting for the result')}
+                    </div>
+                  </section>
+                ) : structuredOutput ? (
+                  <section
+                    className={
+                      hasInput ? 'code-tool-section-divider' : undefined
+                    }
+                  >
+                    {hasInput && (
+                      <div className="code-tool-field-title">
+                        {t(language, '输出', 'Output')}
+                      </div>
+                    )}
+                    <div
+                      className="code-tool-input"
+                      role="group"
+                      tabIndex={0}
+                      aria-label={t(language, '工具输出', 'Tool output')}
+                    >
+                      <StructuredFieldList fields={structuredOutput} />
+                    </div>
+                  </section>
+                ) : actualOutput ? (
+                  <section
+                    className={
+                      hasInput ? 'code-tool-section-divider' : undefined
+                    }
+                  >
+                    {hasInput && (
+                      <div className="code-tool-field-title">
+                        {t(language, '输出', 'Output')}
+                      </div>
+                    )}
+                    <div
+                      className="code-tool-result"
+                      role="group"
+                      tabIndex={0}
+                      aria-label={t(language, '工具输出', 'Tool output')}
+                      data-error={isError || undefined}
+                    >
+                      {actualOutput}
+                    </div>
+                  </section>
+                ) : emptyDone && hasInput ? (
+                  <section className="code-tool-section-divider">
+                    <div className="code-tool-field-title">
+                      {t(language, '输出', 'Output')}
+                    </div>
+                    <div className="code-tool-muted-note">
+                      {t(language, '无输出', 'No output')}
+                    </div>
+                  </section>
+                ) : null}
+              </div>
+            );
+          })()
         )}
 
         {(kind !== 'bash' &&
@@ -923,15 +1554,31 @@ export function ClaudeToolActivityStack({
           <ClaudeShimmerText text={title.verb} active={item.state === 'busy'} />
         </span>
         {file ? (
-          <EditFileSummary
-            path={item.target!}
-            added={item.addedLines || undefined}
-            removed={item.removedLines || undefined}
-          />
+          <>
+            <EditFileSummary
+              path={item.target!}
+              added={item.addedLines || undefined}
+              removed={item.removedLines || undefined}
+            />
+            {toolIdentifier(item.name) === 'read' &&
+            item.fileRead &&
+            !item.fileRead.imageUrl &&
+            item.fileRead.endLine &&
+            (item.fileRead.firstLine > 1 ||
+              item.fileRead.endLine > item.fileRead.firstLine) ? (
+              <span
+                className="code-tool-line-range"
+                data-testid="read-line-range"
+              >
+                ({item.fileRead.firstLine}–{item.fileRead.endLine})
+              </span>
+            ) : null}
+          </>
         ) : (
           title.summary && (
             <span
               className="code-tool-meta"
+              data-primary={title.primarySummary ? 'true' : undefined}
               data-fetch-url={fetch ? true : undefined}
               title={title.summary}
             >
@@ -960,10 +1607,62 @@ export function ClaudeToolActivityStack({
     );
   };
 
+  const singleHeader = (item: StreamToolCallItem) =>
+    batchLabel &&
+    inferToolKind(item) !== 'edit' &&
+    !parseSkillTool(item.name, item.input, item.target) &&
+    !parseToolSearchResult(item.name, item.input, item.output, item.target) ? (
+      <span
+        className="code-tool-label"
+        data-failed={item.state === 'failed' || undefined}
+      >
+        <ClaudeShimmerText text={batchLabel} active={item.state === 'busy'} />
+      </span>
+    ) : (
+      label(item)
+    );
+
+  // Child session / thread launch standalone card (BF — Fig 5 & Fig 6)
+  if (
+    singleItem &&
+    (singleItem.sessionMeta ||
+      (singleItem.onSelect &&
+        (toolIdentifier(singleItem.name) === 'thread_spawn' ||
+          toolIdentifier(singleItem.name) === 'start_session' ||
+          singleItem.kind === 'agent'))) &&
+    singleItem.state !== 'failed'
+  ) {
+    const cardState: SessionCardState =
+      singleItem.state === 'busy'
+        ? 'running'
+        : singleItem.state === 'pending'
+          ? 'starting'
+          : singleItem.state === 'blocked'
+            ? 'needs_you'
+            : singleItem.state === 'stopped'
+              ? 'stopped'
+              : 'done';
+    return (
+      <ClaudeSessionLaunchCard
+        title={
+          singleItem.sessionMeta?.title ?? singleItem.target ?? singleItem.name
+        }
+        caption={singleItem.sessionMeta?.caption}
+        meta={singleItem.sessionMeta?.modelLabel}
+        state={cardState}
+        language={language}
+        threadId={singleItem.sessionMeta?.threadId}
+        canOpen={Boolean(singleItem.onSelect)}
+        onOpen={singleItem.onSelect}
+        testId={triggerTestId}
+      />
+    );
+  }
+
   if (singleItem && !singleItem.onSelect && !hasToolDetail(singleItem)) {
     return (
       <div className="code-tool-transcript">
-        <div className="code-tool-static">{label(singleItem)}</div>
+        <div className="code-tool-static">{singleHeader(singleItem)}</div>
       </div>
     );
   }
@@ -985,10 +1684,13 @@ export function ClaudeToolActivityStack({
         }}
       >
         {singleItem ? (
-          label(singleItem)
+          singleHeader(singleItem)
         ) : (
           <>
-            <ClaudeShimmerText text={summary.text} active={hasActive} />
+            <ClaudeShimmerText
+              text={batchLabel ?? summary.text}
+              active={hasActive}
+            />
             {(totalAdded > 0 || totalRemoved > 0) && (
               <DiffStat
                 added={totalAdded || undefined}
@@ -998,6 +1700,12 @@ export function ClaudeToolActivityStack({
           </>
         )}
         {caret(groupOpen)}
+        {!groupOpen && batchReadImages.length > 0 ? (
+          <ImageHoverThumbStrip
+            images={batchReadImages}
+            onOpenLightbox={onOpenLightbox}
+          />
+        ) : null}
       </summary>
       {groupOpen &&
         (singleItem ? (
@@ -1018,12 +1726,36 @@ export function ClaudeToolActivityStack({
             {cleanedItems.map(item => {
               const open = Boolean(openIds[item.id]);
               const expandable = hasToolDetail(item);
+              const readImgUrl = item.fileRead?.imageUrl;
+              const readImgName =
+                item.fileRead?.fileName ||
+                item.fileRead?.path.replaceAll('\\', '/').split('/').at(-1) ||
+                'image.png';
+              const readImgIdx = readImgUrl
+                ? Math.max(
+                    0,
+                    batchReadImages.findIndex(x => x.src === readImgUrl),
+                  )
+                : 0;
               return (
                 <div
                   key={item.id}
                   className="code-tool-cell"
                   data-state={item.state}
                 >
+                  {item.precedingThinking &&
+                  item.precedingThinking.length > 0 ? (
+                    <div
+                      className="claude-tool-preceding-thinking"
+                      data-testid="tool-preceding-thinking"
+                    >
+                      {item.precedingThinking.map((thought, tIdx) => (
+                        <p key={tIdx} className="claude-tool-thinking-line">
+                          {thought}
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
                   {item.onSelect || expandable ? (
                     <button
                       type="button"
@@ -1033,8 +1765,57 @@ export function ClaudeToolActivityStack({
                         item.onSelect ? item.onSelect() : toggleItem(item.id)
                       }
                     >
-                      {label(item)}
-                      {caret(open)}
+                      <span className="code-tool-row-main">
+                        {label(item)}
+                        {caret(open)}
+                      </span>
+                      {!open && readImgUrl ? (
+                        <span
+                          className="cds-read-row-thumb"
+                          data-testid="read-row-mini-thumb"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={readImgName}
+                          onClick={event => {
+                            event.stopPropagation();
+                            onOpenLightbox?.(
+                              batchReadImages.length > 0
+                                ? batchReadImages
+                                : [
+                                    {
+                                      src: readImgUrl,
+                                      alt: readImgName,
+                                      fileName: readImgName,
+                                    },
+                                  ],
+                              readImgIdx,
+                            );
+                          }}
+                          onKeyDown={event => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              event.stopPropagation();
+                              onOpenLightbox?.(
+                                batchReadImages.length > 0
+                                  ? batchReadImages
+                                  : [
+                                      {
+                                        src: readImgUrl,
+                                        alt: readImgName,
+                                        fileName: readImgName,
+                                      },
+                                    ],
+                                readImgIdx,
+                              );
+                            }
+                          }}
+                        >
+                          <img
+                            src={resolveApiMediaUrl(readImgUrl)}
+                            alt={readImgName}
+                          />
+                        </span>
+                      ) : null}
                     </button>
                   ) : (
                     <div className="code-tool-static">{label(item)}</div>
@@ -1053,6 +1834,240 @@ export function ClaudeToolActivityStack({
   );
 }
 
+export function TurnInlineNoticeRow({
+  notice,
+  language,
+  defaultExpanded,
+  canRetry = false,
+  busy = false,
+  activeModelLabel,
+  hasIncompletePlan = false,
+  onRetryTurn,
+}: {
+  readonly notice: TurnNoticeRecord;
+  readonly language: StudioLang;
+  readonly defaultExpanded?: boolean;
+  readonly canRetry?: boolean;
+  readonly busy?: boolean;
+  readonly activeModelLabel?: string;
+  readonly hasIncompletePlan?: boolean;
+  readonly onRetryTurn?: () => Promise<boolean> | boolean | void;
+}): ReactElement {
+  const isSettled = Boolean(notice.settled);
+  const showWrappedCard = Boolean(canRetry && !isSettled && onRetryTurn);
+  const [expanded, setExpanded] = useState(
+    isSettled
+      ? false
+      : (defaultExpanded ??
+          (notice.kind === 'usage_limit' ||
+            notice.kind === 'model_unavailable' ||
+            notice.kind === 'auth')),
+  );
+  const [copied, setCopied] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const hasDetails = Boolean(notice.details?.trim());
+  const isLimit = notice.kind === 'usage_limit' || notice.kind === 'rate_limit';
+
+  useEffect(() => {
+    if (isSettled) {
+      setExpanded(false);
+    }
+  }, [isSettled]);
+
+  const handleRetry = useCallback(() => {
+    if (!onRetryTurn || busy || retrying) return;
+    setRetrying(true);
+    void Promise.resolve(onRetryTurn()).finally(() => setRetrying(false));
+  }, [onRetryTurn, busy, retrying]);
+
+  useEffect(() => {
+    if (!showWrappedCard || busy) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;
+      const active = document.activeElement;
+      if (active?.closest('.mpw-input-form')) return;
+      event.preventDefault();
+      handleRetry();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showWrappedCard, busy, handleRetry]);
+
+  const noticeHeader = (
+    <div className="cds-inline-notice-head">
+      <span
+        className={`cds-inline-notice-icon ${isLimit ? 'is-limit' : 'is-warning'}`}
+        aria-hidden="true"
+      >
+        <CdsIcon
+          name={isLimit ? 'UsageGaugeHigh' : 'Warning'}
+          size="sm"
+          className="cds-inline-notice-glyph"
+        />
+      </span>
+      <span className="cds-inline-notice-label">{notice.label}</span>
+    </div>
+  );
+
+  const detailsSection = hasDetails ? (
+    <>
+      <button
+        type="button"
+        className="cds-inline-notice-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(prev => !prev)}
+      >
+        <span>{t(language, '查看详情', 'View details')}</span>
+        <span
+          className={`cds-inline-notice-chevron ${expanded ? 'is-open' : ''}`}
+          aria-hidden="true"
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
+            <path
+              d="M3 4.5L6 7.5L9 4.5"
+              stroke="currentColor"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </span>
+      </button>
+      {expanded ? (
+        <div
+          className="cds-inline-notice-card"
+          data-testid="turn-notice-details"
+        >
+          <button
+            type="button"
+            className="cds-inline-notice-copy"
+            aria-label={t(language, '复制详情', 'Copy details')}
+            title={t(language, '复制详情', 'Copy details')}
+            onClick={() => {
+              const payload = notice.details ?? '';
+              if (!payload) return;
+              void navigator.clipboard?.writeText(payload).then(() => {
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1600);
+              });
+            }}
+          >
+            <CdsIcon name={copied ? 'Check' : 'Copy'} size="xs" />
+          </button>
+          <pre className="cds-inline-notice-details">{notice.details}</pre>
+        </div>
+      ) : null}
+    </>
+  ) : null;
+
+  if (showWrappedCard) {
+    const retrySummaryText = activeModelLabel
+      ? hasIncompletePlan
+        ? t(
+            language,
+            `当前请求未完成，未完成计划进度已保留。底部已选中「${activeModelLabel}」，点击右下角即可原地重试并继续推进。`,
+            `This turn paused with plan progress preserved. Ready to continue with ${activeModelLabel}.`,
+          )
+        : t(
+            language,
+            `当前请求未能完成。可先在底部切换模型，当前已选「${activeModelLabel}」，点击右下角即可原地重试。`,
+            `This turn could not complete. Ready to retry in place with ${activeModelLabel}.`,
+          )
+      : hasIncompletePlan
+        ? t(
+            language,
+            '当前请求未完成且计划进度已保留，切换可用模型后点击右下角重试即可继续。',
+            'This turn paused with plan progress preserved. Switch models or retry to continue.',
+          )
+        : t(
+            language,
+            '切换底部模型或等待配额恢复后，点击右下角重试即可原地继续。',
+            'Switch models below or retry in place once ready.',
+          );
+
+    return (
+      <div
+        className="claude-session-approval-wrap cds-recovery-wrap"
+        data-testid="turn-retry-card"
+      >
+        <div className="claude-needs-input-row">
+          <span className="claude-needs-input-ring" aria-hidden="true" />
+          <span className="claude-needs-input-pill">
+            {t(language, '等待操作', 'Needs your input')}
+          </span>
+        </div>
+        <div
+          className="claude-session-approval-card cds-recovery-card"
+          data-notice-kind={notice.kind}
+          data-testid="turn-inline-notice"
+          role="group"
+        >
+          <div className="cds-recovery-card-body">
+            {noticeHeader}
+            {detailsSection}
+            <p className="cds-inline-retry-summary">{retrySummaryText}</p>
+          </div>
+          <div className="claude-session-approval-foot">
+            <button
+              type="button"
+              className="claude-approval-btn is-retry-white"
+              data-testid="turn-retry-btn"
+              disabled={busy || retrying}
+              onClick={handleRetry}
+            >
+              <span>
+                {retrying
+                  ? t(language, '正在重试…', 'Retrying…')
+                  : activeModelLabel
+                    ? t(
+                        language,
+                        `重试 · ${activeModelLabel}`,
+                        `Retry · ${activeModelLabel}`,
+                      )
+                    : t(language, '重试', 'Retry')}
+              </span>
+              <kbd className="claude-approval-kbd" aria-hidden="true">
+                Ctrl ↵
+              </kbd>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="cds-inline-notice-row"
+      data-notice-kind={notice.kind}
+      data-settled={isSettled ? 'true' : undefined}
+      data-testid="turn-inline-notice"
+      role="status"
+    >
+      {noticeHeader}
+      {detailsSection}
+    </div>
+  );
+}
+
+export function ClaudeInterruptedNotice({
+  language,
+  label,
+}: {
+  readonly language: StudioLang;
+  readonly label?: string;
+}): ReactElement {
+  return (
+    <TurnInlineNoticeRow
+      language={language}
+      notice={{
+        kind: 'interrupted',
+        label: label ?? t(language, '会话已中断', 'Session was interrupted'),
+      }}
+    />
+  );
+}
+
 export function TurnActivityBlocks({
   activity,
   items,
@@ -1060,6 +2075,7 @@ export function TurnActivityBlocks({
   thinking = false,
   language,
   triggerTestId,
+  onOpenLightbox,
 }: {
   activity?: readonly ConversationActivity[];
   items: readonly StreamToolCallItem[];
@@ -1067,6 +2083,10 @@ export function TurnActivityBlocks({
   thinking?: boolean;
   language: StudioLang;
   triggerTestId?: string;
+  onOpenLightbox?: (
+    images: readonly LightboxImageItem[],
+    index: number,
+  ) => void;
 }) {
   const view = useTranscriptView();
   const blocks = toolBlocks(items, activity, summary, view !== 'normal');
@@ -1080,6 +2100,8 @@ export function TurnActivityBlocks({
             language={language}
             defaultExpanded={view === 'verbose'}
             triggerTestId={triggerTestId}
+            batchLabel={block.label}
+            onOpenLightbox={onOpenLightbox}
           />
         ) : block.kind === 'artifact' ? (
           <ArtifactReferenceCard key={block.id} receipt={block.item.artifact} />
@@ -1114,6 +2136,18 @@ export function ChiefTurnActivity({
   readonly language: StudioLang;
 }): ReactElement | null {
   if (!turn || turn.phase === 'done' || turn.phase === 'failed') return null;
+  const retryText = turn.retry
+    ? language === 'en'
+      ? `Retrying (${turn.retry.attempt}/${turn.retry.maxRetries})`
+      : `正在重试 (${turn.retry.attempt}/${turn.retry.maxRetries})`
+    : null;
+  const footerLabel = retryText
+    ? turn.message &&
+      !turn.message.includes('Retrying') &&
+      !turn.message.includes('重试')
+      ? `${turn.message} · ${retryText}`
+      : `${language === 'en' ? 'Waiting for model' : '等待模型响应'} · ${retryText}`
+    : turn.message;
   return (
     <div
       className="mp-chat-live-turn-stream"
@@ -1153,9 +2187,9 @@ export function ChiefTurnActivity({
         <MpMarkdown className="mp-chat-agent-body" text={turn.responseText} />
       )}
       <ClaudeLiveTurnFooter
-        label={turn.message}
+        label={footerLabel}
         activity={
-          turn.phase === 'stalled'
+          turn.phase === 'stalled' || turn.phase === 'retrying'
             ? 'blocked'
             : turn.phase === 'thinking'
               ? 'think'
@@ -1193,7 +2227,7 @@ export function ClaudeLiveTurnFooter({
     return () => window.clearInterval(id);
   }, [elapsedSec]);
 
-  const showElapsed = activity !== 'blocked' && tickSec >= 5;
+  const showElapsed = tickSec >= 3;
 
   return (
     <>

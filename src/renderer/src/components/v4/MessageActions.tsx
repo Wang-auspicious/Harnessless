@@ -126,7 +126,11 @@ export function MessageActions<T extends ActionMessage>({
   async function copy(button: HTMLButtonElement) {
     const request = ++copyRequest.current;
     window.clearTimeout(timer.current);
-    const text = post.content.trim();
+    const rawNotice = button
+      .closest('article')
+      ?.querySelector('[data-testid="turn-inline-notice"]')
+      ?.textContent?.trim();
+    const text = post.content.trim() || rawNotice || '';
     const rendered = button
       .closest('article')
       ?.querySelector(

@@ -749,8 +749,63 @@ export type UnifiedThreadStatus =
 export type UnifiedThreadKind =
   'engineering' | 'bot_task' | 'research' | 'conversation';
 
+export interface ThreadUserMeta {
+  readonly pinned?: boolean;
+  readonly unread?: boolean;
+  readonly completed?: boolean;
+  readonly customTitle?: string;
+  readonly section?: string;
+  readonly parentThreadId?: string | null;
+  readonly forkedFromThreadId?: string | null;
+  readonly archived?: boolean;
+  readonly keepAwake?: boolean;
+}
+
+export interface BackgroundTaskRecord {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly kind: 'command' | 'subagent';
+  readonly title: string;
+  readonly command?: string;
+  readonly status: 'running' | 'completed' | 'failed' | 'stopped';
+  readonly exitCode?: number;
+  readonly outputTail?: string;
+  readonly threadId?: string;
+  readonly startedAt: string;
+  readonly endedAt?: string;
+}
+
+export interface TurnWrapUpOption {
+  readonly id: string;
+  readonly label: string;
+  readonly prompt?: string;
+  readonly style?: 'primary' | 'secondary';
+}
+
+export interface TurnWrapUpPayload {
+  readonly id: string;
+  readonly question: string;
+  readonly summary?: string;
+  readonly options: readonly TurnWrapUpOption[];
+  readonly selectedOptionId?: string;
+  readonly selectedLabel?: string;
+  readonly settledAt?: string;
+}
+
+export interface CompactionNoticePayload {
+  readonly fromTokens: number;
+  readonly toTokens?: number;
+}
+
 export interface UnifiedThreadProjection {
   readonly archived?: boolean;
+  readonly pinned?: boolean;
+  readonly completed?: boolean;
+  readonly section?: string;
+  readonly keepAwake?: boolean;
+  readonly forkedFromThreadId?: string | null;
+  readonly pullRequest?:
+    import('./swarm-types.ts').ThreadPullRequestMeta | null;
   readonly threadId: string;
   readonly source: 'chief' | 'swarm';
   readonly threadKind: UnifiedThreadKind;
@@ -815,7 +870,38 @@ export type ConversationActivity =
       status: 'started' | 'completed' | 'failed';
       target?: string;
       detail?: string;
+      batchLabel?: string;
     };
+
+export type TurnNoticeKind =
+  | 'usage_limit'
+  | 'rate_limit'
+  | 'model_unavailable'
+  | 'auth'
+  | 'interrupted'
+  | 'error';
+
+export interface TurnNoticeRecord {
+  readonly kind: TurnNoticeKind;
+  readonly label: string;
+  readonly hint?: string;
+  readonly details?: string;
+  readonly statusCode?: number;
+  readonly errorType?: string;
+  readonly providerName?: string;
+  readonly modelId?: string;
+  readonly retryable?: boolean;
+  readonly settled?: boolean;
+}
+
+export interface TurnRetryState {
+  readonly attempt: number;
+  readonly maxRetries: number;
+  readonly retryInMs: number;
+  readonly nextAttemptAt?: string;
+  readonly statusCode?: number;
+  readonly reason?: string;
+}
 
 export interface ChiefTurnLiveState {
   readonly activity?: readonly ConversationActivity[];
@@ -830,6 +916,7 @@ export interface ChiefTurnLiveState {
     | 'thinking'
     | 'tool_running'
     | 'waiting_workers'
+    | 'retrying'
     | 'stalled'
     | 'done'
     | 'failed';
@@ -842,6 +929,7 @@ export interface ChiefTurnLiveState {
   readonly elapsedMs: number;
   readonly heartbeatAt: string;
   readonly message: string;
+  readonly retry?: TurnRetryState;
   readonly error?: string;
 }
 
@@ -881,6 +969,18 @@ export interface ProviderModelEntry {
   readonly contextK: number;
   readonly supportsTools?: boolean;
   readonly supportsReasoning?: boolean;
+  readonly supportedEfforts?: readonly ChatReasoningEffort[];
+  readonly defaultEffort?: ChatReasoningEffort;
+  readonly source?: 'magpie' | 'manual' | 'seed';
+}
+
+export interface GatewayLocalSyncResult {
+  readonly gatewayUrl: string | null;
+  readonly reachable: boolean;
+  readonly providersImported: number;
+  readonly modelsImported: number;
+  readonly routingGroupsImported: number;
+  readonly syncedAt: string;
 }
 
 export interface ProviderApiKeyEntry {
@@ -1036,6 +1136,10 @@ export type PostAttachmentKind =
   | 'tool_trace'
   | 'prompt_suggestions'
   | 'quick_chat_source'
+  | 'turn_notice'
+  | 'turn_wrap_up'
+  | 'background_command'
+  | 'session_compacted'
   | 'file';
 
 export interface SlackTraceSourceRef {
@@ -1056,6 +1160,9 @@ export interface SlackTraceStep {
   readonly target?: string;
   readonly fileChange?: import('./conversation-files.ts').ConversationFileChange;
   readonly shell?: ShellToolTrace;
+  readonly precedingThinking?: readonly string[];
+  readonly backgroundTask?: BackgroundTaskRecord;
+  readonly wrapUp?: TurnWrapUpPayload;
   readonly id: string;
   readonly label: string;
   readonly kind?: 'thinking' | 'search' | 'tool' | 'calendar' | 'doc';
@@ -1136,6 +1243,11 @@ export interface PostAttachment {
   readonly swarmGatePrompt?: string;
   readonly swarmCandidateAvailable?: boolean;
   readonly workspaceProject?: WorkspaceProjectReference;
+  readonly notice?: TurnNoticeRecord;
+  readonly mediaId?: string;
+  readonly wrapUp?: TurnWrapUpPayload;
+  readonly backgroundTask?: BackgroundTaskRecord;
+  readonly compaction?: CompactionNoticePayload;
 }
 
 export interface WorkspaceProjectReference {

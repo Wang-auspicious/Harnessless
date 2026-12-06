@@ -10,7 +10,9 @@
 .history-actions[data-align='user'] {
   justify-content: flex-end;
 }
-article:hover > .history-actions {
+article:hover > .history-actions,
+article:has(.cds-inline-notice-row) > .history-actions,
+article:has(.code-turn-interrupted) > .history-actions {
   opacity: 1;
   transition-duration: 120ms;
   transition-delay: 100ms;
