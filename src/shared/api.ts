@@ -460,6 +460,18 @@ export interface ForgePreloadBridge {
     readonly approval: import('./command-types.ts').PendingApprovalRecord;
   }>;
   coordinatorApprovalSetting?(enabled?: boolean): Promise<boolean>;
+  resolveQualityAcceptance?(input: {
+    readonly sessionId: string;
+    readonly taskId: string;
+    readonly evidenceId: string;
+    readonly action: 'approve' | 'return';
+    readonly note: string;
+  }): Promise<import('./quality-acceptance.ts').QualityHumanDecision>;
+  copyQualityEvidenceImage?(input: {
+    readonly sessionId: string;
+    readonly evidenceId: string;
+    readonly index: number;
+  }): Promise<void>;
   copyMessage?(text: string, html?: string): Promise<boolean>;
   pickDirectory(): Promise<string | null>;
   openExternal?(url: string): Promise<boolean>;

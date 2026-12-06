@@ -59,6 +59,7 @@ export const chiefToolSchemas = {
       repoId: dslOptional(dslIdentifier),
       sessionId: dslOptional(dslIdentifier),
       botId: dslOptional(dslIdentifier),
+      orchTaskId: dslOptional(dslIdentifier),
       threadKind: dslOptional(
         dslChoice('engineering', 'bot_task', 'research', 'conversation'),
       ),
@@ -74,6 +75,7 @@ export const chiefToolSchemas = {
       'repoId',
       'sessionId',
       'botId',
+      'orchTaskId',
       'threadKind',
       'slot',
       'mode',

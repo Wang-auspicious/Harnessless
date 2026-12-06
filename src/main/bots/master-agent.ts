@@ -3,6 +3,7 @@ import {
   readLiveDelivery,
 } from '../orchestration/delivery-history.ts';
 import {certifyScopedCandidate} from '../verification/candidate-certification.ts';
+import {RunAcceptance} from '../verification/testing/run-acceptance.ts';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import type {ProductGuestBackend} from '../orchestration/product-guest-backend.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
@@ -504,6 +505,7 @@ export class MasterAgentEngine {
   readonly botWorkspaces: BotWorkspaceStore;
   readonly botGroups: BotGroupRuntime;
   readonly specWorkflows: SpecWorkflowService;
+  readonly runAcceptance: RunAcceptance;
   readonly orchestration: OrchestrationStore;
   readonly deliveryArchiveRoot: string;
   private readonly authorizedBenchmarkRepos = new Set<string>();
@@ -661,6 +663,15 @@ export class MasterAgentEngine {
       botGroups: this.botGroups,
       publish: event => this.publish(event as V4SseEvent),
     });
+    this.runAcceptance = new RunAcceptance(
+      this.store,
+      this.orchestration,
+      this.specWorkflows,
+      this.runner,
+      this.worktreesRoot,
+    );
+    this.orchestration.qualityAdmission = (task, binding) =>
+      this.runAcceptance.admitDispatch(task, binding);
     this.collab = new RequirementsCollabEngine({
       store: this.store,
       gateway: this.gateway,

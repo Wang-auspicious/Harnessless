@@ -51,6 +51,8 @@ import type {
   ReqRequirementSpec,
 } from './req-lead-orchestrator.ts';
 import {SpecWorkflowStore} from './spec-workflow-store.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import {sha256Canonical} from '../core/canonical-json.ts';
 
 const DEFAULT_REVIEW_BOT_PRIORITY = [
   'independent-critic',
@@ -65,6 +67,7 @@ export interface StartSpecWorkflowInput {
   readonly rawRequest: string;
   readonly modules?: readonly string[];
   readonly requirements?: readonly ReqRequirementSpec[];
+  readonly acceptancePlan?: unknown;
   readonly runtimeEnvSetup?: string;
   readonly nonGoals?: readonly string[];
   readonly humanDecisionsNeeded?: readonly {
@@ -91,6 +94,7 @@ export interface SubmitWorkflowDecisionInput {
   readonly confirmSpec?: boolean;
   readonly runtimeEnvSetup?: string;
   readonly nonGoals?: readonly string[];
+  readonly acceptancePlan?: unknown;
 }
 
 export interface TaskProjectionAdapter {
@@ -156,6 +160,15 @@ function normalizeOwnerVendor(owner: string): VendorBrandId {
   if (lower.includes('gemini')) return 'gemini';
   if (lower.includes('codex') || lower.includes('gpt')) return 'codex';
   return 'pi';
+}
+
+function acceptanceReviewDigest(workflow: RequirementSpecWorkflow) {
+  return sha256Canonical({
+    requirements: workflow.requirements,
+    acceptancePlan: workflow.acceptancePlan,
+    runtime: workflow.runtimeEnvSetup,
+    nonGoals: workflow.nonGoals,
+  });
 }
 
 function computeNextStatus(
@@ -337,6 +350,12 @@ export class SpecWorkflowService {
           ? [...elicited]
           : decomposeRawRequestToRequirements(rawRequest, modules);
 
+    if (input.acceptancePlan !== undefined)
+      readAcceptancePlan(
+        input.acceptancePlan,
+        requirements.map(item => item.reqId),
+      );
+
     const nonGoals =
       input.nonGoals && input.nonGoals.length > 0
         ? [...input.nonGoals]
@@ -371,10 +390,12 @@ export class SpecWorkflowService {
       status: 'drafting',
       grounding,
       requirements,
+      acceptancePlan: input.acceptancePlan,
       runtimeEnvSetup,
       nonGoals,
       openQuestions,
-      humanConfirmed: openQuestions.length === 0,
+      humanConfirmed:
+        input.acceptancePlan === undefined && openQuestions.length === 0,
       reviewGroupId: null,
       reviewRounds: [],
       critiqueFindings: [],
@@ -411,6 +432,17 @@ export class SpecWorkflowService {
   ): Promise<RequirementSpecWorkflow> {
     const existing = this.getWorkflow(workflowId);
     const participants = this.selectReviewParticipants(options.botIds);
+    if (
+      existing.acceptancePlan !== undefined &&
+      !['independent-critic', 'qa-visual-verifier'].every(id =>
+        participants.some(item => item.botId === id),
+      )
+    )
+      throw new ForgeError(
+        'CONFLICT',
+        'Select both QA and Independent Review for this acceptance plan.',
+        409,
+      );
     if (participants.length === 0) {
       throw new ForgeError(
         'VALIDATION_ERROR',
@@ -576,6 +608,9 @@ export class SpecWorkflowService {
       outcome,
       blockingCount,
       advisoryCount,
+      ...(existing.acceptancePlan === undefined
+        ? {}
+        : {acceptanceDigest: acceptanceReviewDigest(existing)}),
       replies,
     };
 
@@ -612,6 +647,11 @@ export class SpecWorkflowService {
     input: SubmitWorkflowDecisionInput,
   ): RequirementSpecWorkflow {
     const existing = this.getWorkflow(workflowId);
+    if (input.acceptancePlan !== undefined)
+      readAcceptancePlan(
+        input.acceptancePlan,
+        existing.requirements.map(item => item.reqId),
+      );
     const answers = input.answers ?? {};
     const resolveFindings = input.resolveFindings ?? {};
 
@@ -633,6 +673,7 @@ export class SpecWorkflowService {
 
     let updated: RequirementSpecWorkflow = {
       ...existing,
+      acceptancePlan: input.acceptancePlan ?? existing.acceptancePlan,
       openQuestions: nextQuestions,
       critiqueFindings: nextFindings,
       humanConfirmed:
@@ -649,6 +690,13 @@ export class SpecWorkflowService {
       integrity: null,
       updatedAt: new Date().toISOString(),
     };
+
+    if (
+      updated.acceptancePlan !== undefined &&
+      acceptanceReviewDigest(updated) !==
+        existing.reviewRounds.at(-1)?.acceptanceDigest
+    )
+      updated = {...updated, humanConfirmed: false};
 
     const materialized = this.materializeChangePackage(updated, 'draft');
     updated = {
@@ -668,6 +716,22 @@ export class SpecWorkflowService {
 
   freezeWorkflow(workflowId: string): RequirementSpecWorkflow {
     const existing = this.getWorkflow(workflowId);
+    if (existing.acceptancePlan !== undefined) {
+      readAcceptancePlan(
+        existing.acceptancePlan,
+        existing.requirements.map(item => item.reqId),
+      );
+      const review = existing.reviewRounds.at(-1);
+      if (
+        review?.outcome !== 'approved' ||
+        review.acceptanceDigest !== acceptanceReviewDigest(existing)
+      )
+        throw new ForgeError(
+          'CONFLICT',
+          'The latest accepted plan must pass independent spec review.',
+          409,
+        );
+    }
 
     const openHuman = existing.openQuestions.filter(
       q => q.status === 'open' && q.requiresHuman,
@@ -1293,6 +1357,9 @@ export class SpecWorkflowService {
       '',
       '## Draft Requirements & Verification',
       reqLines,
+      workflow.acceptancePlan === undefined
+        ? ''
+        : `## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
       `Runtime Verification Setup: ${workflow.runtimeEnvSetup}`,
       resolvedPrev ? `\n## Previously Resolved Findings\n${resolvedPrev}` : '',
       extraGuidance?.trim()
@@ -1300,7 +1367,7 @@ export class SpecWorkflowService {
         : '',
       '',
       '## Critique Protocol (Strict)',
-      'You are reviewing with zero prior chat history in a tool-free room. All grounding evidence and draft requirements are provided inline above; review directly from this context and cite listed files or spec docs.',
+      'Review the draft from this zero-history context. Check that each required acceptance criterion has a feasible verification method, testable boundaries, and a clear expected result. Cite the affected requirement or acceptance criterion and the spec location.',
       'Be concise (at most 5 findings total, 1-2 lines each). Start each finding on its own line using one of these exact prefixes:',
       '[BLOCKING] [spec.md] <defect + concrete fix>',
       '[ADVISORY] [test.md] <non-blocking suggestion>',
@@ -1351,6 +1418,14 @@ export class SpecWorkflowService {
     const baseDir = `docs/changes/${workflow.changeId}`;
     const generated: string[] = [];
     const reqs = workflow.requirements;
+    const acceptance =
+      workflow.acceptancePlan === undefined
+        ? null
+        : readAcceptancePlan(
+            workflow.acceptancePlan,
+            reqs.map(item => item.reqId),
+          );
+    const cell = (value: string) => value.replace(/[\r\n|]+/g, ' ');
 
     // 1. proposal.md
     const groundingSummary = workflow.grounding.evidenceItems
@@ -1405,6 +1480,15 @@ updated_at: ${now}
 | ID | Capability | EARS Contract |
 | --- | --- | --- |
 ${prdRows}
+${
+  acceptance
+    ? `
+## Acceptance Criteria
+| Requirement | Criterion | Type | Required | Condition |
+| --- | --- | --- | --- | --- |
+${acceptance.criteria.map(item => `| ${item.requirementId} | ${item.id} | ${item.kind} | ${item.required ? 'Yes' : 'No'} | ${cell(item.condition)} |`).join('\n')}`
+    : ''
+}
 `;
     writeProjectDoc(workflow.workspacePath, `${baseDir}/prd.md`, prdMd);
     generated.push(`${baseDir}/prd.md`);
@@ -1599,6 +1683,21 @@ ${workflow.runtimeEnvSetup}
 | Requirement | Executable Verification Check | Required Objective Evidence |
 | --- | --- | --- |
 ${testRows}
+${
+  acceptance
+    ? `
+## Executable Criteria
+| Suite | Level | Criterion | Case |
+| --- | --- | --- | --- |
+${[...acceptance.suites].flatMap(([key, suite]) => Object.entries(suite.acceptanceCases).map(([id, name]) => `| ${key} | ${suite.level} | ${id} | ${cell(name)} |`)).join('\n')}
+
+${acceptance.visualNotApplicable ? `Visual acceptance not applicable: ${cell(acceptance.visualNotApplicable)}` : 'Playwright produces candidate screenshots for human review.'}
+
+\`\`\`json
+${JSON.stringify(workflow.acceptancePlan, null, 2).replaceAll('`', '\\u0060')}
+\`\`\``
+    : ''
+}
 `;
     writeProjectDoc(workflow.workspacePath, `${baseDir}/test.md`, testMd);
     generated.push(`${baseDir}/test.md`);

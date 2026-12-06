@@ -57,6 +57,33 @@ export function initOrchestrationSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_orch_tasks_run_status
       ON orch_tasks(run_id, status);
 
+    CREATE TABLE IF NOT EXISTS orch_task_quality (
+      task_id TEXT PRIMARY KEY REFERENCES orch_tasks(id) ON DELETE CASCADE,
+      binding_json TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS orch_quality_attempts (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES orch_tasks(id) ON DELETE CASCADE,
+      dispatch_id TEXT NOT NULL UNIQUE REFERENCES orch_dispatches(id) ON DELETE CASCADE,
+      decision TEXT NOT NULL,
+      report_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_orch_quality_attempts_task ON orch_quality_attempts(task_id);
+
+    CREATE TABLE IF NOT EXISTS orch_quality_files (
+      evidence_id TEXT NOT NULL REFERENCES orch_quality_attempts(id) ON DELETE CASCADE,
+      file_index INTEGER NOT NULL,
+      bytes BLOB NOT NULL,
+      PRIMARY KEY (evidence_id, file_index)
+    );
+
+    CREATE TABLE IF NOT EXISTS orch_quality_decisions (
+      evidence_id TEXT PRIMARY KEY REFERENCES orch_quality_attempts(id) ON DELETE CASCADE,
+      decision_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS orch_dispatches (
       id                    TEXT PRIMARY KEY,
       run_id                TEXT NOT NULL REFERENCES orch_runs(id) ON DELETE CASCADE,

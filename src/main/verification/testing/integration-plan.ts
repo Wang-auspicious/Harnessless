@@ -11,6 +11,34 @@ export function integrationCode(id: string): string {
   return `integration.${id}`;
 }
 
+function integrationError(message: string): never {
+  throw new ForgeError(
+    'VALIDATION_ERROR',
+    `Bottom-up integration: ${message}`,
+    400,
+  );
+}
+
+export function orderIntegrationGroups(
+  groups: readonly IntegrationGroupSpec[],
+) {
+  const byId = new Map(groups.map(group => [group.id, group]));
+  const ordered = new Map<string, IntegrationGroupSpec>();
+  const visiting = new Set<string>();
+  const visit = (id: string) => {
+    if (ordered.has(id)) return;
+    const group =
+      byId.get(id) ?? integrationError(`unknown dependency group ${id}`);
+    if (visiting.has(id)) integrationError(`cycle involving ${id}`);
+    visiting.add(id);
+    group.dependsOn.forEach(visit);
+    visiting.delete(id);
+    ordered.set(id, group);
+  };
+  groups.forEach(group => visit(group.id));
+  return [...ordered.values()];
+}
+
 export function planBottomUp(
   original: readonly PhaseBlueprint[],
   joint: readonly PhaseBlueprint[],
@@ -18,13 +46,7 @@ export function planBottomUp(
   groups: readonly IntegrationGroupSpec[],
 ): readonly PhaseBlueprint[] {
   if (!groups.length) return joint;
-  const fail = (message: string): never => {
-    throw new ForgeError(
-      'VALIDATION_ERROR',
-      `Bottom-up integration: ${message}`,
-      400,
-    );
-  };
+  const fail = integrationError;
   const developers = new Map(
     original.flatMap((phase, phaseIndex) =>
       phase.tasks.map(
@@ -50,7 +72,6 @@ export function planBottomUp(
       original.reduce((size, phase) => size + phase.tasks.length, 0)
   )
     fail('phase and task keys must be unique');
-  const byId = new Map(groups.map(group => [group.id, group]));
   const owner = new Map<string, string>();
   const early = new Set<string>();
   for (const group of groups) {
@@ -92,15 +113,12 @@ export function planBottomUp(
   }
 
   const plans = new Map<string, IntegrationGroupPlan>();
+  const byId = new Map(groups.map(group => [group.id, group]));
   const ancestors = new Map<string, Set<string>>();
   const visiting = new Set<string>();
-  const plan = (id: string): IntegrationGroupPlan => {
-    const planned = plans.get(id);
-    if (planned) return planned;
-    const group = byId.get(id) ?? fail(`unknown dependency group ${id}`);
-    if (visiting.has(id)) fail(`cycle involving ${id}`);
-    visiting.add(id);
-    const parents = group.dependsOn.map(plan);
+  for (const group of orderIntegrationGroups(groups)) {
+    const {id} = group;
+    const parents = group.dependsOn.map(parent => plans.get(parent)!);
     const phaseIndex = Math.max(
       ...group.tasks.map(key => developers.get(key)!.phaseIndex),
       ...parents.map(parent =>
@@ -113,7 +131,6 @@ export function planBottomUp(
       level: Math.max(-1, ...parents.map(parent => parent.level)) + 1,
       strategy: 'bottom_up',
     };
-    visiting.delete(id);
     plans.set(id, result);
     ancestors.set(
       id,
@@ -121,9 +138,7 @@ export function planBottomUp(
         parents.flatMap(parent => [parent.id, ...ancestors.get(parent.id)!]),
       ),
     );
-    return result;
-  };
-  groups.forEach(group => plan(group.id));
+  }
 
   const checked = new Set<string>();
   const checkDependencies = (key: string) => {
