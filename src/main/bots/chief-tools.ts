@@ -46,6 +46,14 @@ const description: Record<ChiefToolName, string> = {
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
+  thread_search_history:
+    '按关键词、工程或状态检索历史线程、运行记录与邮箱消息，便于定位并恢复过往线程。',
+  thread_resume:
+    '按 threadId 恢复历史线程（必要时原位重建隔离工作树并保留分支血缘），可选直接附带新指令继续推进。',
+  thread_mailbox_check:
+    '检查当前运行或会话的未读邮箱消息与自包含待拍板决策包，可选原子认领投递批次并标记 taken_by。',
+  thread_reply:
+    '回复子线程的挂起问题（answerQuestion），立即向提问方投递答复并唤醒其继续执行。',
   thread_steer: '向已有线程提交继续、暂停、回退或切换模式的指令。',
   thread_fanout_subagents: '向不重叠的文件域或多个只读方向派发子任务。',
   task_upsert: '在任务所属的真实工程创建或更新任务。',
@@ -159,6 +167,8 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       'workspace_probe_repo',
       'thread_list_status',
       'thread_read_report',
+      'thread_search_history',
+      'thread_mailbox_check',
       'worker_approval_review',
     ]);
     if (ctx.readOnly && !readonlyTools.has(tool))

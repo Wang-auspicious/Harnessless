@@ -57,6 +57,8 @@ const readOnlyTools = new Set([
   'workspace_probe_repo',
   'thread_list_status',
   'thread_read_report',
+  'thread_search_history',
+  'thread_mailbox_check',
 ]);
 const documentOrder: readonly BotDocument[] = [
   'SOUL.md',

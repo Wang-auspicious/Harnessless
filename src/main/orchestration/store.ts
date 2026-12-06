@@ -7,11 +7,14 @@ import {
   type AppThreadTurnRecord,
   type BotDelegationSpan,
   type ContextHandoffPlan,
+  type DecisionPacketRecord,
+  type MailWakeAttemptRecord,
   type OrchDeliveryRecord,
   type OrchDeliveryStatus,
   type OrchDispatchOutboxPayload,
   type OrchDispatchRecord,
   type OrchDispatchStatus,
+  type OrchestrationHistoryHit,
   type OrchMessagePriority,
   type OrchMessageRecord,
   type OrchMessageType,
@@ -24,11 +27,56 @@ import {
   type OrchTaskStatus,
   type ProviderKey,
   type ProviderThreadBinding,
+  type StructuredWorkerReceipt,
   type WorkerReportOutcome,
   type WorkerReportSettlement,
 } from './types.ts';
 
 const CIRCUIT_BREAKER_LIMIT = 3;
+const WAKING_MESSAGE_TYPES: ReadonlySet<OrchMessageType> = new Set([
+  'question',
+  'handoff',
+  'worker_done',
+  'escalation',
+  'decision_gate',
+]);
+const NATURAL_SUMMARY_INLINE_LIMIT = 1500;
+
+export function buildStructuredWorkerReceipt(input: {
+  readonly status: WorkerReportOutcome;
+  readonly taskId: string;
+  readonly dispatchId: string;
+  readonly filesTouched?: readonly string[];
+  readonly commitSha?: string | null;
+  readonly verifiedCommands?: readonly string[];
+  readonly artifactPaths?: readonly string[];
+  readonly body: string;
+  readonly spilloverPath?: string | null;
+}): StructuredWorkerReceipt {
+  const normalized = input.body.trim();
+  const summary =
+    normalized.length <= NATURAL_SUMMARY_INLINE_LIMIT
+      ? normalized
+      : `${normalized.slice(0, NATURAL_SUMMARY_INLINE_LIMIT)}…`;
+  return {
+    header: {
+      status: input.status,
+      taskId: input.taskId,
+      dispatchId: input.dispatchId,
+      filesTouched: [...(input.filesTouched ?? [])],
+      commitSha: input.commitSha ?? null,
+      verifiedCommands: [...(input.verifiedCommands ?? [])],
+      artifactPaths: [...(input.artifactPaths ?? [])],
+    },
+    summary,
+    spilloverPath:
+      input.spilloverPath ??
+      (normalized.length > NATURAL_SUMMARY_INLINE_LIMIT
+        ? `artifacts/${input.dispatchId}.log`
+        : null),
+    totalChars: normalized.length,
+  };
+}
 
 const PROVIDER_LABELS: Readonly<Record<ProviderKey, string>> = {
   codex: 'Codex',
@@ -152,6 +200,9 @@ function mapDispatch(row: Record<string, unknown>): OrchDispatchRecord {
     id: String(row.id),
     runId: String(row.run_id),
     taskId: String(row.task_id),
+    creatorDispatchId: row.creator_dispatch_id
+      ? String(row.creator_dispatch_id)
+      : null,
     attemptNumber: Number(row.attempt_number ?? 1),
     providerKey: normalizeProviderKey(String(row.provider_key)),
     assigneeHandle: String(row.assignee_handle),
@@ -200,6 +251,11 @@ function mapQuestion(row: Record<string, unknown>): OrchQuestionRecord {
     question: String(row.question),
     options: parseJsonArray(row.options_json),
     status: String(row.status) as OrchQuestionStatus,
+    takenBy: row.taken_by ? String(row.taken_by) : null,
+    contextSummary: row.context_summary ? String(row.context_summary) : null,
+    recommendedDefault: row.recommended_default
+      ? String(row.recommended_default)
+      : null,
     answerMessageId: row.answer_message_id
       ? String(row.answer_message_id)
       : null,
@@ -277,6 +333,7 @@ function formatHandoffDelta(
 export interface OrchestrationStoreOptions {
   readonly onWorkerReport?: (runId: string) => void;
   readonly onOutboxEnqueued?: () => void;
+  readonly onMailArrived?: (message: OrchMessageRecord) => void;
   readonly cliCommand?: string;
 }
 
@@ -284,6 +341,9 @@ export class OrchestrationStore {
   readonly db: DatabaseSync;
   private readonly onWorkerReport?: (runId: string) => void;
   private readonly onOutboxEnqueued?: () => void;
+  private readonly mailListeners = new Set<
+    (message: OrchMessageRecord) => void
+  >();
   private readonly cliCommand: string;
   private hasEffectsOutboxTable: boolean | null = null;
 
@@ -291,8 +351,29 @@ export class OrchestrationStore {
     this.db = db;
     this.onOutboxEnqueued = options.onOutboxEnqueued;
     this.onWorkerReport = options.onWorkerReport;
+    if (options.onMailArrived) this.mailListeners.add(options.onMailArrived);
     this.cliCommand = options.cliCommand ?? 'harnessless';
     initOrchestrationSchema(this.db);
+  }
+
+  subscribeMailArrived(
+    listener: (message: OrchMessageRecord) => void,
+  ): () => void {
+    this.mailListeners.add(listener);
+    return () => {
+      this.mailListeners.delete(listener);
+    };
+  }
+
+  private emitMailIfWaking(message: OrchMessageRecord, force = false): void {
+    if (!force && !WAKING_MESSAGE_TYPES.has(message.type)) return;
+    for (const listener of this.mailListeners) {
+      try {
+        listener(message);
+      } catch {
+        // Isolate subscriber errors so mailbox delivery never aborts.
+      }
+    }
   }
 
   private withImmediateTxn<T>(fn: () => T): T {
@@ -568,6 +649,7 @@ export class OrchestrationStore {
     readonly taskId: string;
     readonly providerKey: ProviderKey;
     readonly assigneeHandle: string;
+    readonly creatorDispatchId?: string | null;
     readonly worktreePath?: string | null;
     readonly appThreadId?: string | null;
     readonly immediateStart?: boolean;
@@ -649,15 +731,16 @@ export class OrchestrationStore {
       this.db
         .prepare(
           `INSERT INTO orch_dispatches
-            (id, run_id, task_id, attempt_number, provider_key, assignee_handle, worktree_path,
+            (id, run_id, task_id, creator_dispatch_id, attempt_number, provider_key, assignee_handle, worktree_path,
              capability_hash, capability_revoked_at, status, failure_count, last_failure,
              dispatched_at, last_heartbeat_at, completed_at, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, NULL, ?, NULL, NULL, ?)`,
         )
         .run(
           dispatchId,
           params.runId,
           params.taskId,
+          params.creatorDispatchId ?? null,
           attemptNumber,
           params.providerKey,
           params.assigneeHandle,
@@ -1063,6 +1146,25 @@ export class OrchestrationStore {
 
   // ── Persistent SQLite Actor Mailbox ──────────────────────────────────────────
 
+  resolveReportMailbox(runId: string, dispatchId?: string | null): string {
+    const run = this.getRun(runId);
+    if (!run) throw new Error(`Unknown orchestration run ${runId}.`);
+    if (dispatchId) {
+      const dispatch = this.getDispatch(dispatchId);
+      if (dispatch?.creatorDispatchId) {
+        const creator = this.getDispatch(dispatch.creatorDispatchId);
+        if (
+          creator &&
+          creator.runId === runId &&
+          (creator.status === 'pending' || creator.status === 'dispatched')
+        ) {
+          return `dispatch:${creator.id}`;
+        }
+      }
+    }
+    return run.coordinatorHandle;
+  }
+
   sendMessage(params: {
     readonly runId: string;
     readonly fromHandle: string;
@@ -1084,8 +1186,17 @@ export class OrchestrationStore {
       if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
       const id = makeId('msg');
       const ts = nowIso();
-      const toHandle = params.toHandle?.trim() || run.coordinatorHandle;
       const payload = params.payload ?? null;
+      const reportDispatchId =
+        typeof payload?.dispatchId === 'string' ? payload.dispatchId : null;
+      const toHandle =
+        params.toHandle?.trim() ||
+        (params.type === 'worker_done' ||
+        params.type === 'escalation' ||
+        params.type === 'heartbeat' ||
+        params.type === 'status'
+          ? this.resolveReportMailbox(params.runId, reportDispatchId)
+          : run.coordinatorHandle);
 
       this.db
         .prepare(
@@ -1117,6 +1228,31 @@ export class OrchestrationStore {
           payload.outcome === 'failed' ? 'failed' : 'succeeded';
         if (this.getDispatch(dispatchId)?.runId !== run.id)
           throw new Error('Worker report does not belong to this run.');
+        const receipt = buildStructuredWorkerReceipt({
+          status: outcome,
+          taskId,
+          dispatchId,
+          filesTouched: Array.isArray(payload.filesModified)
+            ? payload.filesModified.filter(
+                (item): item is string => typeof item === 'string',
+              )
+            : [],
+          commitSha:
+            typeof payload.commitSha === 'string' ? payload.commitSha : null,
+          verifiedCommands: Array.isArray(payload.verifiedCommands)
+            ? payload.verifiedCommands.filter(
+                (item): item is string => typeof item === 'string',
+              )
+            : [],
+          artifactPaths: Array.isArray(payload.artifactPaths)
+            ? payload.artifactPaths.filter(
+                (item): item is string => typeof item === 'string',
+              )
+            : [],
+          body: params.body ?? '',
+          spilloverPath:
+            typeof payload.reportPath === 'string' ? payload.reportPath : null,
+        });
         const settlement = this.settleWorkerReportInTxn({
           taskId,
           dispatchId,
@@ -1128,13 +1264,9 @@ export class OrchestrationStore {
             subject: params.subject,
             body: params.body ?? '',
             outcome,
-            filesModified: Array.isArray(payload.filesModified)
-              ? payload.filesModified
-              : [],
-            reportPath:
-              typeof payload.reportPath === 'string'
-                ? payload.reportPath
-                : null,
+            filesModified: receipt.header.filesTouched,
+            reportPath: receipt.spilloverPath,
+            receipt,
             completedAt: ts,
           },
         });
@@ -1156,6 +1288,7 @@ export class OrchestrationStore {
     });
     if (result.settlement?.action === 'settled')
       this.onWorkerReport?.(params.runId);
+    this.emitMailIfWaking(result.message);
     return result;
   }
 
@@ -1198,6 +1331,7 @@ export class OrchestrationStore {
   claimDelivery(params: {
     readonly runId: string;
     readonly limit?: number;
+    readonly takerKey?: string;
   }): OrchDeliveryRecord | null {
     return this.withImmediateTxn(() => {
       const run = this.getRun(params.runId);
@@ -1210,22 +1344,30 @@ export class OrchestrationStore {
         .get(params.runId) as Record<string, unknown> | undefined;
 
       if (existing) {
-        const messageIds = parseJsonArray(existing.message_ids_json);
-        const messages = messageIds
-          .map(mid => this.getMessageById(mid))
-          .filter((m): m is OrchMessageRecord => m !== null);
-        return {
-          id: String(existing.id),
-          runId: String(existing.run_id),
-          consumerGeneration: Number(existing.consumer_generation),
-          messageIds,
-          messages,
-          status: String(existing.status) as OrchDeliveryStatus,
-          createdAt: String(existing.created_at),
-          acknowledgedAt: existing.acknowledged_at
-            ? String(existing.acknowledged_at)
-            : null,
-        };
+        if (Number(existing.consumer_generation) !== run.consumerGeneration) {
+          this.db
+            .prepare(
+              "UPDATE orch_deliveries SET status = 'fenced' WHERE id = ?",
+            )
+            .run(String(existing.id));
+        } else {
+          const messageIds = parseJsonArray(existing.message_ids_json);
+          const messages = messageIds
+            .map(mid => this.getMessageById(mid))
+            .filter((m): m is OrchMessageRecord => m !== null);
+          return {
+            id: String(existing.id),
+            runId: String(existing.run_id),
+            consumerGeneration: Number(existing.consumer_generation),
+            messageIds,
+            messages,
+            status: String(existing.status) as OrchDeliveryStatus,
+            createdAt: String(existing.created_at),
+            acknowledgedAt: existing.acknowledged_at
+              ? String(existing.acknowledged_at)
+              : null,
+          };
+        }
       }
 
       const unread = this.peekInbox({
@@ -1252,6 +1394,19 @@ export class OrchestrationStore {
           JSON.stringify(messageIds),
           ts,
         );
+
+      // Atomically stamp taken_by on unread questions claimed in this batch (Orca mail-taker invariant).
+      const taker =
+        params.takerKey?.trim() || `handle:${run.coordinatorHandle}`;
+      const stampStmt = this.db.prepare(
+        `UPDATE orch_questions
+         SET taken_by = ?
+         WHERE taken_by IS NULL AND status = 'pending' AND message_id = ?`,
+      );
+      for (const mid of messageIds) {
+        stampStmt.run(taker, mid);
+      }
+
       return {
         id: deliveryId,
         runId: params.runId,
@@ -1336,8 +1491,10 @@ export class OrchestrationStore {
     readonly askerHandle: string;
     readonly question: string;
     readonly options?: readonly string[];
+    readonly contextSummary?: string | null;
+    readonly recommendedDefault?: string | null;
   }): OrchQuestionRecord {
-    return this.withImmediateTxn(() => {
+    const out = this.withImmediateTxn(() => {
       const run = this.getRun(params.runId);
       if (!run) throw new Error(`Unknown orchestration run ${params.runId}.`);
       const dispatch = this.getDispatch(params.dispatchId);
@@ -1368,6 +1525,8 @@ export class OrchestrationStore {
             dispatchId: params.dispatchId,
             taskId: dispatch.taskId,
             options,
+            contextSummary: params.contextSummary ?? null,
+            recommendedDefault: params.recommendedDefault ?? null,
           }),
           ts,
         );
@@ -1376,8 +1535,9 @@ export class OrchestrationStore {
         .prepare(
           `INSERT INTO orch_questions
             (message_id, run_id, dispatch_id, asker_handle, question, options_json, status,
+             taken_by, context_summary, recommended_default,
              answer_message_id, answer_body, answered_by_generation, created_at, answered_at, closed_at)
-           VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, ?, NULL, NULL)`,
+           VALUES (?, ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, NULL, NULL, NULL, ?, NULL, NULL)`,
         )
         .run(
           messageId,
@@ -1386,11 +1546,18 @@ export class OrchestrationStore {
           params.askerHandle,
           params.question,
           JSON.stringify(options),
+          params.contextSummary ?? null,
+          params.recommendedDefault ?? null,
           ts,
         );
 
-      return this.getQuestion(messageId)!;
+      return {
+        question: this.getQuestion(messageId)!,
+        message: this.getMessageById(messageId)!,
+      };
     });
+    this.emitMailIfWaking(out.message, true);
+    return out.question;
   }
 
   getQuestion(messageId: string): OrchQuestionRecord | null {
@@ -1415,13 +1582,13 @@ export class OrchestrationStore {
     readonly answerBody: string;
     readonly consumerGeneration?: number;
   }): OrchQuestionRecord {
-    return this.withImmediateTxn(() => {
+    const out = this.withImmediateTxn(() => {
       const existing = this.getQuestion(params.messageId);
       if (!existing) {
         throw new Error(`Unknown question ${params.messageId}.`);
       }
       if (existing.status === 'answered') {
-        return existing;
+        return {answered: existing, answerMsg: null};
       }
       if (existing.status === 'closed') {
         throw new Error(
@@ -1466,6 +1633,7 @@ export class OrchestrationStore {
         .prepare(
           `UPDATE orch_questions
            SET status = 'answered',
+               taken_by = COALESCE(taken_by, ?),
                answer_message_id = ?,
                answer_body = ?,
                answered_by_generation = ?,
@@ -1473,6 +1641,7 @@ export class OrchestrationStore {
            WHERE message_id = ? AND status = 'pending'`,
         )
         .run(
+          `reply:${params.responderHandle}`,
           answerMessageId,
           params.answerBody,
           run?.consumerGeneration ?? 1,
@@ -1480,8 +1649,252 @@ export class OrchestrationStore {
           params.messageId,
         );
 
-      return this.getQuestion(params.messageId)!;
+      const answered = this.getQuestion(params.messageId)!;
+      const answerMsg = this.getMessageById(answerMessageId);
+      return {answered, answerMsg};
     });
+    if (out.answerMsg) {
+      this.emitMailIfWaking(out.answerMsg, true);
+    }
+    return out.answered;
+  }
+
+  // ── Idempotent Mail Wake Claims (Orca Parity) ──────────────────────────────
+
+  claimMailWake(params: {
+    readonly targetKey: string;
+    readonly runId: string;
+    readonly wakeId?: string;
+    readonly startedAt?: number;
+  }): {readonly claimed: boolean; readonly wakeId: string} {
+    const wakeId = params.wakeId ?? makeId('wake');
+    const startedAt = params.startedAt ?? Date.now();
+    const res = this.db
+      .prepare(
+        `INSERT OR IGNORE INTO orch_mail_wake_attempts
+          (target_key, wake_id, run_id, started_at)
+         VALUES (?, ?, ?, ?)`,
+      )
+      .run(params.targetKey, wakeId, params.runId, startedAt);
+    return {claimed: res.changes === 1, wakeId};
+  }
+
+  settleMailWake(targetKey: string, wakeId: string): boolean {
+    const res = this.db
+      .prepare(
+        'DELETE FROM orch_mail_wake_attempts WHERE target_key = ? AND wake_id = ?',
+      )
+      .run(targetKey, wakeId);
+    return res.changes === 1;
+  }
+
+  listActiveMailWakes(): MailWakeAttemptRecord[] {
+    const rows = this.db
+      .prepare(
+        'SELECT target_key, wake_id, run_id, started_at FROM orch_mail_wake_attempts ORDER BY started_at ASC',
+      )
+      .all() as Record<string, unknown>[];
+    return rows.map(row => ({
+      targetKey: String(row.target_key),
+      wakeId: String(row.wake_id),
+      runId: String(row.run_id),
+      startedAt: Number(row.started_at),
+    }));
+  }
+
+  // ── Coordinator Home-Chat Handover (Orca botMailSession parity) ────────────
+
+  handOverCoordinatorRuns(params: {
+    readonly fromHandle: string;
+    readonly toHandle: string;
+    readonly toBotId?: string;
+  }): {
+    readonly transferredRunIds: readonly string[];
+    readonly reroutedMessages: number;
+    readonly fencedDeliveries: number;
+  } {
+    return this.withImmediateTxn(() => {
+      const ts = nowIso();
+      const runs = this.db
+        .prepare(
+          "SELECT id FROM orch_runs WHERE coordinator_handle = ? AND status IN ('active', 'paused')",
+        )
+        .all(params.fromHandle) as Array<{id: string}>;
+      const runIds = runs.map(r => r.id);
+      if (runIds.length === 0) {
+        return {
+          transferredRunIds: [],
+          reroutedMessages: 0,
+          fencedDeliveries: 0,
+        };
+      }
+      let reroutedMessages = 0;
+      let fencedDeliveries = 0;
+      for (const runId of runIds) {
+        if (params.toBotId) {
+          this.db
+            .prepare(
+              `UPDATE orch_runs
+               SET coordinator_handle = ?, coordinator_bot_id = ?, consumer_generation = consumer_generation + 1, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(params.toHandle, params.toBotId, ts, runId);
+        } else {
+          this.db
+            .prepare(
+              `UPDATE orch_runs
+               SET coordinator_handle = ?, consumer_generation = consumer_generation + 1, updated_at = ?
+               WHERE id = ?`,
+            )
+            .run(params.toHandle, ts, runId);
+        }
+        const fenceRes = this.db
+          .prepare(
+            "UPDATE orch_deliveries SET status = 'fenced' WHERE run_id = ? AND status = 'outstanding'",
+          )
+          .run(runId);
+        fencedDeliveries += Number(fenceRes.changes);
+        const msgRes = this.db
+          .prepare(
+            'UPDATE orch_messages SET to_handle = ? WHERE run_id = ? AND to_handle = ? AND read = 0',
+          )
+          .run(params.toHandle, runId, params.fromHandle);
+        reroutedMessages += Number(msgRes.changes);
+      }
+      return {
+        transferredRunIds: runIds,
+        reroutedMessages,
+        fencedDeliveries,
+      };
+    });
+  }
+
+  // ── Anti-Factory-Trap: Self-Contained Decision Packets ─────────────────────
+
+  listDecisionPackets(params?: {
+    readonly runId?: string;
+    readonly staleAfterMs?: number;
+    readonly nowMs?: number;
+  }): DecisionPacketRecord[] {
+    const staleAfterMs = params?.staleAfterMs ?? 24 * 60 * 60 * 1000;
+    const nowMs = params?.nowMs ?? Date.now();
+    const rows = params?.runId
+      ? (this.db
+          .prepare(
+            "SELECT * FROM orch_questions WHERE run_id = ? AND status = 'pending' ORDER BY created_at ASC",
+          )
+          .all(params.runId) as Record<string, unknown>[])
+      : (this.db
+          .prepare(
+            "SELECT * FROM orch_questions WHERE status = 'pending' ORDER BY created_at ASC LIMIT 50",
+          )
+          .all() as Record<string, unknown>[]);
+    return rows.map(row => {
+      const q = mapQuestion(row);
+      const createdMs = Date.parse(q.createdAt);
+      const ageMs = Number.isFinite(createdMs)
+        ? Math.max(0, nowMs - createdMs)
+        : 0;
+      const run = this.getRun(q.runId);
+      const fallbackContext = run
+        ? `Run "${run.objective}" (dispatch ${q.dispatchId})`
+        : `Dispatch ${q.dispatchId}`;
+      return {
+        messageId: q.messageId,
+        runId: q.runId,
+        dispatchId: q.dispatchId,
+        askerHandle: q.askerHandle,
+        question: q.question,
+        contextSummary: q.contextSummary?.trim() || fallbackContext,
+        options: q.options,
+        recommendedDefault: q.recommendedDefault ?? q.options[0] ?? null,
+        takenBy: q.takenBy ?? null,
+        ageMs,
+        stale: ageMs >= staleAfterMs,
+        createdAt: q.createdAt,
+      };
+    });
+  }
+
+  // ── History Search for Resume ──────────────────────────────────────────────
+
+  searchOrchestrationHistory(params: {
+    readonly query: string;
+    readonly sessionId?: string;
+    readonly limit?: number;
+  }): OrchestrationHistoryHit[] {
+    const q = params.query.trim().toLowerCase();
+    const like = `%${q}%`;
+    const limit = Math.max(1, Math.min(50, params.limit ?? 20));
+    const hits: OrchestrationHistoryHit[] = [];
+
+    const runRows = params.sessionId
+      ? (this.db
+          .prepare(
+            `SELECT * FROM orch_runs
+             WHERE session_id = ? AND (? = '' OR lower(objective) LIKE ? OR lower(id) LIKE ?)
+             ORDER BY updated_at DESC LIMIT ?`,
+          )
+          .all(params.sessionId, q, like, like, limit) as Record<
+          string,
+          unknown
+        >[])
+      : (this.db
+          .prepare(
+            `SELECT * FROM orch_runs
+             WHERE (? = '' OR lower(objective) LIKE ? OR lower(id) LIKE ?)
+             ORDER BY updated_at DESC LIMIT ?`,
+          )
+          .all(q, like, like, limit) as Record<string, unknown>[]);
+    for (const r of runRows) {
+      hits.push({
+        kind: 'run',
+        runId: String(r.id),
+        sessionId: r.session_id ? String(r.session_id) : null,
+        threadId: null,
+        refId: String(r.id),
+        title: String(r.objective).slice(0, 120),
+        snippet: `coordinator=${String(r.coordinator_handle)} gen=${Number(r.consumer_generation)}`,
+        status: String(r.status),
+        updatedAt: String(r.updated_at),
+      });
+    }
+
+    const msgRows = this.db
+      .prepare(
+        `SELECT m.*, r.session_id
+         FROM orch_messages m
+         JOIN orch_runs r ON r.id = m.run_id
+         WHERE (? = '' OR r.session_id = ?)
+           AND (? = '' OR lower(m.subject) LIKE ? OR lower(m.body) LIKE ? OR lower(m.from_handle) LIKE ?)
+         ORDER BY m.sequence DESC LIMIT ?`,
+      )
+      .all(
+        params.sessionId ?? '',
+        params.sessionId ?? '',
+        q,
+        like,
+        like,
+        like,
+        limit,
+      ) as Record<string, unknown>[];
+    for (const m of msgRows) {
+      hits.push({
+        kind: 'message',
+        runId: String(m.run_id),
+        sessionId: m.session_id ? String(m.session_id) : null,
+        threadId: m.thread_id ? String(m.thread_id) : null,
+        refId: String(m.id),
+        title: `[${String(m.type)}] ${String(m.subject)}`.slice(0, 120),
+        snippet: String(m.body ?? '').slice(0, 240),
+        status: Number(m.read ?? 0) === 1 ? 'read' : 'unread',
+        updatedAt: String(m.created_at),
+      });
+    }
+
+    return hits
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit);
   }
 
   // ── Dual-Layer Thread Ledger (AppThread <-> ProviderThread) ──────────────────
