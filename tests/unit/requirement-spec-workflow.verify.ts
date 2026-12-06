@@ -265,11 +265,11 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     assert.equal(afterRound2.reviewRounds.length, 2);
     assert.equal(afterRound2.reviewRounds[1]!.outcome, 'approved');
 
-    // 4. Freeze -> all 6 docs become status=frozen with SHA-256 manifest
+    // 4. Freeze -> all 7 docs (including design.md) become status=frozen with SHA-256 manifest
     const frozen = service.freezeWorkflow(started.id);
     assert.equal(frozen.status, 'frozen');
     assert.equal(frozen.integrity?.ok, true);
-    assert.equal(frozen.freezeManifest?.files.length, 6);
+    assert.equal(frozen.freezeManifest?.files.length, 7);
     const frozenSpec = readFileSync(
       join(targetWs, 'docs/changes/chg-scan-timeout/spec.md'),
       'utf8',

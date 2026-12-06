@@ -33,10 +33,15 @@ import {
 } from '../orchestration/spec-task-graph.ts';
 import {runParallelCodebaseGrounding} from './codebase-grounding.ts';
 import {
+  healConsistencyGate,
   parseDocFrontmatter,
   runConsistencyGate,
   type ConsistencyGateReport,
 } from './doc-consistency-gate.ts';
+import {
+  DEFAULT_MAX_ACTIVE_WIP_PER_PROJECT,
+  evaluateProjectWip,
+} from '../orchestration/wip-governor.ts';
 import {
   initProjectBaselineDocs,
   writeProjectDoc,
@@ -66,6 +71,13 @@ export interface StartSpecWorkflowInput {
     readonly topic: string;
     readonly question: string;
   }[];
+  readonly bypassWipCap?: boolean;
+  readonly maxActiveWip?: number;
+  readonly elicitor?: (input: {
+    readonly rawRequest: string;
+    readonly grounding: CodebaseGroundingReport;
+    readonly modules: readonly string[];
+  }) => Promise<readonly ReqRequirementSpec[] | null>;
 }
 
 export interface RunBotGroupReviewOptions {
@@ -179,6 +191,40 @@ function computeNextStatus(
   return 'drafting';
 }
 
+function toEarsStatement(raw: string): string {
+  const cleaned = raw.trim().replace(/^[\d.\-*•]+\s*/, '');
+  if (!cleaned) return 'THE SYSTEM SHALL satisfy the requested behavior.';
+  if (/\bTHE SYSTEM SHALL\b/i.test(cleaned)) return cleaned;
+  return `WHEN requested, THE SYSTEM SHALL ${cleaned}`;
+}
+
+function decomposeRawRequestToRequirements(
+  rawRequest: string,
+  modules: readonly string[],
+): ReqRequirementSpec[] {
+  const segments = rawRequest
+    .split(/(?:\r?\n+|(?<=[。；;])\s*|\s+(?=\d+[.)、]\s+))/)
+    .map(s => s.trim().replace(/^[\d.)、\-*•]+\s*/, ''))
+    .filter(s => s.length >= 6);
+  const items =
+    segments.length > 0 ? segments.slice(0, 8) : [rawRequest.trim()];
+  return items.map((item, idx) => {
+    const reqId = `REQ-${String(idx + 1).padStart(2, '0')}`;
+    const isRemove = /^(?:remove|delete|drop|移除|删除)/i.test(item);
+    const isModify =
+      /^(?:update|modify|change|fix|refactor|修改|重构|修复|优化)/i.test(item);
+    return {
+      reqId,
+      title: item.slice(0, 72),
+      deltaKind: isRemove ? 'REMOVED' : isModify ? 'MODIFIED' : 'ADDED',
+      detail: toEarsStatement(item),
+      owner: 'codex',
+      verificationCheck: `Run target project runtime/test verification command for ${reqId} and assert exit 0 with observable output.`,
+      moduleName: modules[idx] ?? modules[0],
+    };
+  });
+}
+
 function ensureTargetWorkspaceExists(workspacePath: string): string {
   const root = resolve(workspacePath);
   if (!existsSync(root) || !statSync(root).isDirectory()) {
@@ -250,25 +296,46 @@ export class SpecWorkflowService {
       : validateChangeId(slugifyWorkflowChangeId(rawRequest));
 
     const grounding = await runParallelCodebaseGrounding(root);
+    // Brownfield first-contact onboarding: initialize missing baseline docs without overwriting user files.
+    initProjectBaselineDocs(root);
+
+    if (!input.bypassWipCap) {
+      const existingForWs = this.store.list(root);
+      const wipReport = evaluateProjectWip({
+        projectKey: root,
+        items: existingForWs.map(w => ({
+          id: w.id,
+          projectKey: w.workspacePath,
+          title: w.rawRequest.slice(0, 80),
+          status: w.status,
+          updatedAt: w.updatedAt,
+        })),
+        maxActiveWip: input.maxActiveWip ?? DEFAULT_MAX_ACTIVE_WIP_PER_PROJECT,
+      });
+      if (!wipReport.canAdmit) {
+        throw new ForgeError(
+          'CONFLICT',
+          `WIP cap reached for ${grounding.projectName}: ${wipReport.blockedReasons.join(' ')}`,
+          409,
+        );
+      }
+    }
+
     const now = new Date().toISOString();
     const id = `reqwf-${Date.now()}-${randomUUID().slice(0, 6)}`;
     const modules = (input.modules ?? []).map(m => m.trim()).filter(Boolean);
 
+    let elicited: readonly ReqRequirementSpec[] | null = null;
+    if (!input.requirements?.length && input.elicitor) {
+      elicited = await input.elicitor({rawRequest, grounding, modules});
+    }
+
     const requirements: ReqRequirementSpec[] =
       input.requirements && input.requirements.length > 0
         ? [...input.requirements]
-        : [
-            {
-              reqId: 'REQ-01',
-              title: rawRequest.slice(0, 64),
-              deltaKind: 'ADDED',
-              detail: rawRequest,
-              owner: 'codex',
-              verificationCheck:
-                'Run target project runtime/test verification command and capture exit code 0 with real state output.',
-              moduleName: modules[0],
-            },
-          ];
+        : elicited && elicited.length > 0
+          ? [...elicited]
+          : decomposeRawRequestToRequirements(rawRequest, modules);
 
     const nonGoals =
       input.nonGoals && input.nonGoals.length > 0
@@ -373,7 +440,7 @@ export class SpecWorkflowService {
         .find(
           g =>
             g.projectPath === existing.workspacePath &&
-            /^Spec\s*评审/i.test(g.name),
+            /^(?:需求评审组|Spec\s*评审)/i.test(g.name),
         );
       if (reusable) {
         const existingIds = new Set(reusable.members.map(m => m.botId));
@@ -384,7 +451,7 @@ export class SpecWorkflowService {
         groupId = reusable.id;
       } else {
         const created = this.botGroups.createGroup({
-          name: `Spec 评审 · ${existing.projectName || existing.changeId}`,
+          name: `需求评审组 · ${existing.projectName || existing.changeId}`,
           memberBotIds: memberIds,
           replyMode: 'mentions_only',
           projectPath: existing.workspacePath,
@@ -394,9 +461,8 @@ export class SpecWorkflowService {
     }
 
     const nextRound = existing.reviewRounds.length + 1;
-    // Keep Round 1 in the primary room thread ('') so users clicking into BotGroupRoomView
-    // see the full cross-vendor critique immediately; each review prompt is self-contained.
-    const reviewThreadId = '';
+    // Isolate each change in its own topic thread under ONE persistent requirement council group.
+    const reviewThreadId = existing.changeId;
     const startedAt = new Date().toISOString();
 
     const reviewingWf: RequirementSpecWorkflow = {
@@ -1296,6 +1362,8 @@ project: ${workflow.projectName}
 type: proposal
 status: ${docStatus}
 version: 1.0.0
+owner: pm-analyst
+depends_on: []
 updated_at: ${now}
 ---
 
@@ -1318,7 +1386,7 @@ updated_at: ${now}
 
     // 2. prd.md
     const prdRows = reqs
-      .map(r => `| ${r.reqId} | ${r.title} | ${r.detail} |`)
+      .map(r => `| ${r.reqId} | ${r.title} | ${toEarsStatement(r.detail)} |`)
       .join('\n');
     const prdMd = `---
 id: ${workflow.changeId}-prd
@@ -1326,6 +1394,7 @@ project: ${workflow.projectName}
 type: prd
 status: ${docStatus}
 version: 1.0.0
+owner: pm-analyst
 depends_on:
   - proposal@1.0.0
 updated_at: ${now}
@@ -1333,18 +1402,66 @@ updated_at: ${now}
 
 # PRD: ${workflow.rawRequest}
 
-| ID | Capability | Expected User Outcome |
+| ID | Capability | EARS Contract |
 | --- | --- | --- |
 ${prdRows}
 `;
     writeProjectDoc(workflow.workspacePath, `${baseDir}/prd.md`, prdMd);
     generated.push(`${baseDir}/prd.md`);
 
-    // 3. spec.md (+ modular specs/<module>.md when multiple modules exist)
+    // 2.5 design.md (OpenSpec technical design)
+    const designMd = `---
+id: ${workflow.changeId}-design
+project: ${workflow.projectName}
+type: design
+status: ${docStatus}
+version: 1.0.0
+owner: architect-lead
+depends_on:
+  - prd@1.0.0
+updated_at: ${now}
+---
+
+# Technical Design: ${workflow.rawRequest}
+
+## Scope and Architecture
+- Target project: \`${workflow.projectName}\` (\`${workflow.grounding.probes.stackAndScripts.ecosystem}\`)
+- Requirements covered: ${reqs.map(r => r.reqId).join(', ')}
+- Non-goals: ${workflow.nonGoals.join(' / ')}
+
+## Verification Environment
+${workflow.runtimeEnvSetup}
+`;
+    writeProjectDoc(workflow.workspacePath, `${baseDir}/design.md`, designMd);
+    generated.push(`${baseDir}/design.md`);
+
+    const renderDeltaSections = (list: readonly ReqRequirementSpec[]) => {
+      const added = list.filter(r => r.deltaKind === 'ADDED');
+      const modified = list.filter(r => r.deltaKind === 'MODIFIED');
+      const removed = list.filter(r => r.deltaKind === 'REMOVED');
+      const section = (label: string, items: readonly ReqRequirementSpec[]) =>
+        items.length === 0
+          ? ''
+          : `## ${label} Requirements\n${items
+              .map(
+                r =>
+                  `- **${r.reqId}** ${r.title}: ${toEarsStatement(r.detail)}`,
+              )
+              .join('\n')}\n`;
+      return [
+        section('ADDED', added),
+        section('MODIFIED', modified),
+        section('REMOVED', removed),
+      ]
+        .filter(Boolean)
+        .join('\n');
+    };
+
+    // 3. spec.md (+ modular specs/<module>/spec.md when multiple modules exist)
     const isModular = workflow.modules.length > 1;
     if (isModular) {
       const moduleIndexRows = workflow.modules
-        .map(m => `| ${m} | \`specs/${m}.md\` | \`tasks/${m}.tasks.md\` |`)
+        .map(m => `| ${m} | \`specs/${m}/spec.md\` | \`tasks.md\` |`)
         .join('\n');
       const indexSpecMd = `---
 id: ${workflow.changeId}-spec-index
@@ -1352,14 +1469,16 @@ project: ${workflow.projectName}
 type: spec
 status: ${docStatus}
 version: 1.0.0
+owner: architect-lead
 depends_on:
   - prd@1.0.0
+  - design@1.0.0
 updated_at: ${now}
 ---
 
 # Spec Index: ${workflow.rawRequest}
 
-| Module | Sub-Spec | Sub-Tasks |
+| Module | Sub-Spec | Tasks |
 | --- | --- | --- |
 ${moduleIndexRows}
 `;
@@ -1374,51 +1493,48 @@ ${moduleIndexRows}
         const modReqs = reqs.filter(
           r => (r.moduleName ?? workflow.modules[0]) === mod,
         );
-        const deltaLines = (modReqs.length > 0 ? modReqs : reqs)
-          .map(
-            r => `- **[${r.deltaKind}] ${r.reqId}** ${r.title} (${r.detail})`,
-          )
-          .join('\n');
+        const targetReqs = modReqs.length > 0 ? modReqs : reqs;
         const subSpecMd = `---
 id: ${workflow.changeId}-spec-${mod}
 project: ${workflow.projectName}
 type: spec
 status: ${docStatus}
 version: 1.0.0
+owner: architect-lead
 depends_on:
   - prd@1.0.0
+  - design@1.0.0
 updated_at: ${now}
 ---
 
 # Delta Spec (${mod})
 
-${deltaLines}
+${renderDeltaSections(targetReqs)}
 `;
         writeProjectDoc(
           workflow.workspacePath,
-          `${baseDir}/specs/${mod}.md`,
+          `${baseDir}/specs/${mod}/spec.md`,
           subSpecMd,
         );
-        generated.push(`${baseDir}/specs/${mod}.md`);
+        generated.push(`${baseDir}/specs/${mod}/spec.md`);
       }
     } else {
-      const deltaLines = reqs
-        .map(r => `- **[${r.deltaKind}] ${r.reqId}** ${r.title}: ${r.detail}`)
-        .join('\n');
       const specMd = `---
 id: ${workflow.changeId}-spec
 project: ${workflow.projectName}
 type: spec
 status: ${docStatus}
 version: 1.0.0
+owner: architect-lead
 depends_on:
   - prd@1.0.0
+  - design@1.0.0
 updated_at: ${now}
 ---
 
 # Delta Spec: ${workflow.rawRequest}
 
-${deltaLines}
+${renderDeltaSections(reqs)}
 `;
       writeProjectDoc(workflow.workspacePath, `${baseDir}/spec.md`, specMd);
       generated.push(`${baseDir}/spec.md`);
@@ -1443,6 +1559,7 @@ project: ${workflow.projectName}
 type: tasks
 status: ${docStatus}
 version: 1.0.0
+owner: architect-lead
 depends_on:
   - spec@1.0.0
 updated_at: ${now}
@@ -1467,6 +1584,7 @@ project: ${workflow.projectName}
 type: test
 status: ${docStatus}
 version: 1.0.0
+owner: qa-visual-verifier
 depends_on:
   - spec@1.0.0
 updated_at: ${now}
@@ -1486,7 +1604,8 @@ ${testRows}
     generated.push(`${baseDir}/test.md`);
 
     // 6. evidence.md
-    const preReport = runConsistencyGate(join(workflow.workspacePath, baseDir));
+    const changeAbsDir = join(workflow.workspacePath, baseDir);
+    const preReport = healConsistencyGate(changeAbsDir).report;
     const evidenceMd = this.renderEvidenceMarkdown(
       {...workflow, consistencyReport: preReport},
       docStatus,
@@ -1499,8 +1618,84 @@ ${testRows}
     );
     generated.push(`${baseDir}/evidence.md`);
 
-    const report = runConsistencyGate(join(workflow.workspacePath, baseDir));
+    const report = healConsistencyGate(changeAbsDir).report;
     return {generatedFiles: generated, report};
+  }
+
+  /**
+   * Phase 3 Spec Compaction: compacts verified change delta specs into
+   * canonical `docs/specs/<capability>.md` and refreshes `docs/CONTEXT.md`.
+   */
+  compactChangeIntoCanonicalSpecs(workflowId: string): {
+    readonly canonicalFiles: readonly string[];
+    readonly contextUpdated: boolean;
+  } {
+    const wf = this.getWorkflow(workflowId);
+    const now = new Date().toISOString();
+    const canonicalFiles: string[] = [];
+    const caps = wf.modules.length > 0 ? wf.modules : [wf.changeId];
+
+    for (const cap of caps) {
+      const capReqs =
+        wf.modules.length > 1
+          ? wf.requirements.filter(r => (r.moduleName ?? wf.modules[0]) === cap)
+          : wf.requirements;
+      const targetReqs = capReqs.length > 0 ? capReqs : wf.requirements;
+      const relPath = `docs/specs/${cap}.md`;
+      const absPath = join(wf.workspacePath, relPath);
+      const existingBody = existsSync(absPath)
+        ? parseDocFrontmatter(readFileSync(absPath, 'utf8')).body.trim()
+        : '';
+
+      const deltaBlock = [
+        `## Compacted from \`${wf.changeId}\` (${now.slice(0, 10)})`,
+        ...targetReqs
+          .filter(r => r.deltaKind !== 'REMOVED')
+          .map(
+            r => `- **${r.reqId}** ${r.title}: ${toEarsStatement(r.detail)}`,
+          ),
+        ...targetReqs
+          .filter(r => r.deltaKind === 'REMOVED')
+          .map(r => `- ~~${r.reqId} ${r.title}~~ (Removed in ${wf.changeId})`),
+      ].join('\n');
+
+      const merged = [
+        '---',
+        `id: canonical-spec-${cap}`,
+        `project: ${wf.projectName}`,
+        'type: spec',
+        'status: canonical',
+        'version: 1.0.0',
+        'owner: architect-lead',
+        'depends_on: []',
+        `updated_at: ${now}`,
+        '---',
+        '',
+        existingBody || `# Canonical Spec: ${cap}`,
+        '',
+        deltaBlock,
+        '',
+      ].join('\n');
+
+      writeProjectDoc(wf.workspacePath, relPath, merged);
+      canonicalFiles.push(relPath);
+    }
+
+    const contextRel = 'docs/CONTEXT.md';
+    const contextAbs = join(wf.workspacePath, contextRel);
+    const prevContext = existsSync(contextAbs)
+      ? readFileSync(contextAbs, 'utf8').trimEnd()
+      : '# Project Context';
+    const entry = `- [${now.slice(0, 10)}] Compacted \`${wf.changeId}\` (${wf.requirements.map(r => r.reqId).join(', ')}) into ${canonicalFiles.map(f => `\`${f}\``).join(', ')}`;
+    if (!prevContext.includes(`Compacted \`${wf.changeId}\``)) {
+      writeProjectDoc(
+        wf.workspacePath,
+        contextRel,
+        `${prevContext}\n${entry}\n`,
+      );
+    }
+
+    return {canonicalFiles, contextUpdated: true};
   }
 
   private renderEvidenceMarkdown(
