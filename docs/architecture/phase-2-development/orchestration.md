@@ -1,0 +1,56 @@
+---
+name: phase-2-development
+description: >-
+  Phase 2 of Harnessless. Compiles frozen tasks.md into parallel multi-wave
+  isolated worktree executions across Bots, Threads, and Sub-Agents, handles
+  GitHub PR/Issue triage, and heals mid-flight spec drift without global stops.
+---
+
+# Phase 2: Development Orchestration
+
+拿到 Phase 1 冻结的变更包或经过分诊的外部 PR 后，Phase 2 负责把任务稳定拆成多波次并行编码、在隔离工作树里跑通确定性内环，并在中途遇阻时局部自愈，绝不互相踩文件、绝不全量停机。
+
+![Multi-Wave Execution & Scoped Self-Healing](../assets/multiwave-execution.jpg)
+
+## Recipe
+
+多波次执行遵循固定节奏，所有状态写入持久化 SQLite 并通过事件驱动唤醒主管。
+
+```text
+HARNESSLESS orchestration run-create --change <change_id> --json
+HARNESSLESS orchestration task-list --run <run_id> --ready --brief --json
+HARNESSLESS orchestration worker-start --task <task_id> --worktree new-child --agent <agent> --json
+```
+
+1. **Wave 0 (Freeze contracts).** 先落盘并验证跨模块共享类型、接口 Schema 与探针骨架，消除下游并行冲突。
+2. **Wave 1..N (Disjoint parallel lanes).** 调度器检查就绪任务的 `fileScope` glob 交集。文件域不重叠的任务单批最多并发 4 个，各领独立 `git worktree`（非 Git 目录走目录写租约）；有重叠的任务自动排入下一波串行。
+3. **AFK inner loop.** 每条编码 Thread 在工作树内自治运行「修改 → 0 Token 类型/Lint/局部单测 → 失败自修 → 落细粒度检查点 Commit (`cp-x.x`)」，全部跑绿再汇报 `worker_done`。
+4. **Steer & wake.** 需要补充指示或追问任意在途/休眠线程时，统一走 `send --to dispatch:<dispatch_id>`；拉起一批并行线程后立即结束本轮等待事件唤醒。
+5. **PR / Issue intake.** 外部 PR 与 Issue 先做价值判定与独立方案推导，再按 A 直接合入 / B 工作树补 Followup / C 关闭重写加 Co-Author 分流执行。
+
+## When Harnessless wakes you
+
+- 收到 `question`：答案可由 `spec.md`、`CONSTRAINTS.md` 或 `DECISIONS.md` 推出的，主管 Bot 直接 `reply` 放行；涉及不可逆产品取舍或越权，才汇总推给人类 30 秒拍板。
+- 收到 `PatchProposal`（Worker 撞上真实代码冲突上诉）或上游文档修改：单写者经 CAS 串行合入升版，先触发最多 2 轮自动修复同步下游文档；若确有硬冲突，只暂停受影响的 `REQ` 子图并级联中止其 Sub-Agent，无关泳道继续全速推进。
+- 收到 `escalation` 且带 `stopReason`：`exited` 已确认进程退出，按根因决定 `--retry-of` 重试或上报；`lost` 或 `unverifiable` 先运行 `worker-show` 核实，未确认退出前绝不重派写线程。
+- 收到 `worker_done`：正式结算该 Task 并拉起下一波就绪任务；绝不把 Worker 上报的 `failed` 改写成完成。
+
+## Never
+
+- **禁止两个并发写者共享工作树或重叠 `fileScope`.** 可写 Sub-Agent 必须让父 Thread 暂停让权或另领 `new-child` worktree。
+- **禁止轮询脚本消费邮箱.** 派发后结束本轮等待事件唤醒；`--type status` 永不唤醒接收方。
+- **禁止编码 Worker 绕过规格私写 Workaround 或修改 `test.md`.** 发现规格与现实冲突必须提 `PatchProposal` 上诉。
+- **禁止因局部文档失步全量停机.** 先走自动修复；真冲突也仅暂停受影响的局部线程。
+- **禁止手工建检出目录或用 heredoc 传多行参数.** 统一通过 `--spec-file` / `--body-file` 与 `worker-start` 管理受控 worktree。
+
+## Safety
+
+静默、超时或 `unverifiable` 存活性永远不能证明进程已退出。所有重试必须通过 `--retry-of <dispatch_id>` 挂在原 Task 上，连续 3 次启动失败触发 `circuit_broken` 自动熔断，禁止靠新建 Run 或同名 Task 绕过。
+
+## References
+
+| Situation | Reference |
+| --- | --- |
+| 1 Bot → N Threads → M Sub-Agents 隔离、三层回执、Outbox、代际围栏与级联中止 | [references/execution-topology.md](./references/execution-topology.md) |
+| 双向变更、单写者 CAS、自愈型三层一致性门禁与局部失效 | [references/change-and-consistency.md](./references/change-and-consistency.md) |
+| GitHub PR / Issue 价值判断、独立方案推导与 A/B/C 三路分诊 | [references/pr-and-issue-triage.md](./references/pr-and-issue-triage.md) |

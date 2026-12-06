@@ -1,0 +1,50 @@
+---
+name: harnessless-architecture
+description: >-
+  Complete system architecture for Harnessless. Connects cross-cutting
+  foundations (Environment, Bot Model, Signals and Feedback) with the three
+  end-to-end production phases (Requirements, Development Orchestration,
+  Verification and Delivery).
+---
+
+# Harnessless Architecture
+
+Harnessless 是一套以**磁盘活规格文件树**为唯一控制面、以**持久化 Bot 分身**填补人类多项目精力缺口、以**隔离实机证据**替代空谈代码审查的完整软件生产架构。所有工作从统一 Signal 进入，依次穿过三个松耦合但强契约衔接的工程阶段，再经线上反馈闭环持续加固门禁。
+
+![Harnessless Architecture Panorama](./assets/architecture-panorama.jpg)
+
+## System map
+
+整套系统由**三块横切底座**托起**三大生产阶段**。每块底座和每个阶段都是自包含的模块入口，按需下钻到对应细则，不堆砌万字单体长文。
+
+### Foundation (Cross-cutting)
+
+| Module | What it owns | Entry |
+| --- | --- | --- |
+| **Environment** | 控制面集中 + 执行面隔离、指针索引、`Brownfield` 首次建档、深模块与 0 Token 确定性内环 | [foundation/environment.md](./foundation/environment.md) |
+| **Bot Model** | Bot 作为人类多项目精力分身的灵活调度、多线索发消息、静音消化、微校准与决策边界 | [foundation/bot-model.md](./foundation/bot-model.md) |
+| **Signals & Feedback** | 统一 Signal 入口、后台 Workstream (`Loops`)、无悔合入率回溯与渐进式自治放权 | [foundation/signals-and-feedback.md](./foundation/signals-and-feedback.md) |
+
+### Three production phases
+
+| Phase | Core responsibility | Phase hub |
+| --- | --- | --- |
+| **Phase 1: Requirements** | 脚本+探针摸底、爆炸半径分诊、原型与 PoC 6 维评分、`HAMA-Loop` 固定群组收敛、OpenSpec 完整变更包与 EARS 冻结 | [phase-1-requirements/requirements.md](./phase-1-requirements/requirements.md) |
+| **Phase 2: Development** | `tasks.md` 投影多波次 DAG、1 Bot → N Threads → M Sub-Agents 并发隔离、Outbox 与代际围栏、自愈型跨文档一致性与 PR 三路分诊 | [phase-2-development/orchestration.md](./phase-2-development/orchestration.md) |
+| **Phase 3: Verification** | 写隔离本地试验台、协议回环与 API 场景 Mock、30 秒视觉证据包、风险分级与 P0/P1 定向深审、Spec Compaction 归档合入 | [phase-3-verification/verification.md](./phase-3-verification/verification.md) |
+
+## End-to-end handoff contracts
+
+三个阶段之间不靠聊天口头传话，只通过落盘的确定性契约交接：
+
+1. **Signal → Phase 1.** 任何想法、PR/Issue、CI 故障或定时 Workstream 归一化为 `Signal` 并触发目标仓只读摸底。
+2. **Phase 1 → Phase 2.** 只有过一致性门禁、带 SHA-256 指纹的冻结变更包（含 `tasks.md` 与 `test.md`）才移交 Phase 2 编译器生成多波次执行树；外部 PR 则走独立方案推导与 A/B/C 分诊直接进入隔离工作树。
+3. **Phase 2 → Phase 3.** 编码线程跑通 0 Token 确定性内环并落盘检查点提交后，移交零历史、写隔离的 Phase 3 验收 Runner 拉起真实环境核验。
+4. **Phase 3 → Foundation.** 验收全绿合入后，增量规格压缩进长期 `docs/specs/` 并刷新 `CONTEXT.md`；上线后任何异常自动回溯原始变更，转化为新 Signal 与新门禁约束。
+
+## System-wide invariants
+
+- **文件高于对话.** 磁盘规格、检查点提交与实机证据是唯一真相，不依赖脆弱的长对话记忆。
+- **隔离优先于加锁.** 多仓隔离执行、写线程独占 `fileScope`、编码与测试物理写隔离。
+- **自愈优先于停机.** 编译报错、单测失败与可确定同步的下游文档失步先在局部自动闭环，绝不因单点异常拖停全项目。
+- **人只做高杠杆监管.** 95% 常规运转由 Bot 静默消化，人类只花 30 秒看原型、拍不可逆决策、核视觉证据包和定自治规则。

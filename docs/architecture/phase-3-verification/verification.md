@@ -1,0 +1,41 @@
+---
+name: phase-3-verification
+description: >-
+  Phase 3 of Harnessless. Replaces static AI code nitpicking with write-isolated
+  live verification, 30-second visual evidence bundles, risk-stratified P0/P1
+  security/cost audits, spec compaction, and post-merge regression attribution.
+---
+
+# Phase 3: Verification and Delivery
+
+代码能编译、单测全绿不等于能交付。Phase 3 砍掉空耗 Token 的静态代码风格审查，用**写隔离的真实运行环境**把改动跑通，把结果压缩成人类 30 秒一眼能判对错的证据包，再按风险分级完成合入与归档。
+
+![Evidence-First Verification & Feedback Loop](../assets/live-verification-loop.jpg)
+
+## Flow
+
+1. **Boot hermetic testbed.** 新开零历史验收会话，按 `test.md` 拉起隔离 worktree、动态空闲端口、临时隔离数据库、脱敏环境变量与本地协议回环接收器（HTTP Webhook / SMTP / WebSocket / 无头或非抢焦 Chromium CDP）。
+2. **Run live probes & scenario mocks.** 实跑正常交互路径、故障注入（超时、HTTP `503`、畸形输入）与盲测边界用例；前端与多态接口自动 Mock API 响应一次跑完空态、长文本、权限拒收等全场景。
+3. **Pack 30-second evidence.** 自动产出低负担证据包并索引入 `evidence.md`：新功能给实机截图与录屏，修 Bug 或合 PR 给同视口「改前 vs 改后」对比截图，后端与 CLI 给可视化 HTML 验收报告。
+4. **Rework or grade risk.**
+   - 任一探针失败：按 `PROBE-XX -> REQ-XX -> Task` 打包 stderr 与失败画面定向打回责任线程，不全局返工。
+   - 全部通过：走风险分级（`Low / Medium / High`）；若命中安全、权限、资金/成本或数据迁移高敏触发器，追加定向 P0/P1 深审。
+5. **Ship, compact & learn.** 达标且通过人类确认（或满足已挣得的低风险自动合入阈值）后合入主干；把 `changes/<id>/specs/` 原子压缩进长期 `docs/specs/`，刷新 `CONTEXT.md` 并归档变更包。上线后若暴露回归，自动回溯原始变更生成修复 Signal 并补齐漏掉的约束与探针。
+
+## Never
+
+- **禁止编码 Worker 读写 `test.md` 与 `verify/` 目录.** 工具层硬性拒绝，防止改松断言或 Mock 骗绿灯。
+- **禁止把静态 AI 看 Diff 当成验收手段.** 没有实机运行证据或对比截图不得标记 `verified`。
+- **禁止对常规 PR 做风格与细枝末节拉扯.** 代码格式交给确定性 Linter，深审只盯 P0/P1 安全、成本与数据完整性。
+- **禁止测试环境直连宿主机生产密钥或真实外部用户通道.** 所有外部副作用必须路由至本地回环接收器。
+
+## Safety
+
+验收失败不得被静默忽略，也不得由编码者自我签发通过。任何在合并后于真实运行中引发回滚或故障的变更，都会计入项目无悔合入率统计并自动触发门禁补漏。
+
+## References
+
+| Situation | Reference |
+| --- | --- |
+| 写隔离试验台、协议回环 Sink、API 场景 Mock、30 秒视觉证据包与定向返工 | [references/live-testbed.md](./references/live-testbed.md) |
+| 风险分级、P0/P1 定向审计、三态终结、存活性衰减、熔断器与检查点回退 | [references/risk-and-recovery.md](./references/risk-and-recovery.md) |
