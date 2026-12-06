@@ -9,6 +9,8 @@ import type {
   LocalCliInvokeRequest,
   LocalCliInvokeResult,
 } from './local-cli-discovery.ts';
+import {reapProcessTree} from './process-tree-reap.ts';
+import {createStreamIdleWatchdog} from './stream-idle-watchdog.ts';
 
 interface CodexItem {
   id?: string;
@@ -69,6 +71,7 @@ function openConnection(
   const child = spawn(executable, args, {
     cwd,
     env: tools?.extraEnv ? {...process.env, ...tools.extraEnv} : process.env,
+    detached: process.platform !== 'win32',
     windowsHide: true,
     stdio: 'pipe',
   });
@@ -80,6 +83,7 @@ function openConnection(
     nextRequestId: 4,
     lastTurnId: '',
     diagnostic: '',
+    onActivity: undefined as (() => void) | undefined,
     handleLine: undefined as ((ev: RpcEvent) => void) | undefined,
     handleFailure: undefined as ((reason: string) => void) | undefined,
     get closed() {
@@ -94,7 +98,9 @@ function openConnection(
       lines.close();
       child.stdin.end();
       if (child.exitCode === null && child.signalCode === null) {
-        const timer = setTimeout(() => child.kill(), 1500);
+        const timer = setTimeout(() => {
+          void reapProcessTree(child);
+        }, 1500);
         timer.unref();
         child.once('close', () => clearTimeout(timer));
       }
@@ -113,6 +119,7 @@ function openConnection(
     failed('Codex 连接提前关闭 (' + code + ')。' + connection.diagnostic),
   );
   lines.on('line', line => {
+    connection.onActivity?.();
     let ev: RpcEvent;
     try {
       ev = JSON.parse(line);
@@ -185,34 +192,45 @@ export class CodexDecisionSession {
     let hasNativeImage = false;
     const shellCalls = new ShellToolCalls(req.onShellCalls);
     return await new Promise<LocalCliInvokeResult>(resolve => {
+      if (req.signal?.aborted) {
+        resolve({
+          ok: false,
+          cliId: 'codex',
+          model: conn.model || model,
+          text: '',
+          stderr: 'Codex 请求已中止。',
+          durationMs: Date.now() - started,
+          exitCode: null,
+          timedOut: false,
+          aborted: true,
+        });
+        return;
+      }
       let settled = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let activeSince = Date.now();
-      let remainingMs = req.timeoutMs ?? 180000;
-      const armTimer = () => {
-        activeSince = Date.now();
-        timer = setTimeout(
-          () => finish('Codex 模型请求超时。', true),
-          Math.max(0, remainingMs),
+      const idleTimeoutMs = req.idleTimeoutMs ?? req.timeoutMs ?? 180_000;
+      const hardCeilingMs =
+        req.hardCeilingMs ??
+        Math.max(
+          idleTimeoutMs * 3,
+          req.timeoutMs !== undefined && req.timeoutMs < 10_000
+            ? idleTimeoutMs * 4
+            : 900_000,
         );
-      };
       const questions = tools?.onNativePrompt
         ? new CodexNativeQuestions(tools.onNativePrompt, waiting => {
-            if (waiting) {
-              clearTimeout(timer);
-              remainingMs -= Date.now() - activeSince;
-            } else if (!settled) armTimer();
+            if (waiting) watchdog.pause();
+            else if (!settled) watchdog.resume();
           })
         : undefined;
-      const finish = (error = '', timedOut = false) => {
+      const finish = (error = '', timedOut = false, aborted = false) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        watchdog.dispose();
         questions?.close();
         shellCalls.settleOrphanedCalls(
           error || 'Codex closed this turn before a shell result arrived.',
         );
-        req.signal?.removeEventListener('abort', abort);
+        conn.onActivity = undefined;
         conn.handleLine = undefined;
         conn.handleFailure = undefined;
         conn.lastTurnId = turnId;
@@ -227,6 +245,7 @@ export class CodexDecisionSession {
           durationMs: Date.now() - started,
           exitCode: error ? null : 0,
           timedOut,
+          ...(aborted ? {aborted: true} : {}),
           ...(hasNativeImage ? {hasNativeImage} : {}),
           ...(tools ? {providerSessionId: conn.threadId || undefined} : {}),
           ...(shellCalls.calls.size
@@ -245,11 +264,22 @@ export class CodexDecisionSession {
             : {}),
         });
       };
-      const abort = () => finish('Codex 请求已中止。');
-      armTimer();
-      conn.handleFailure = finish;
-      if (req.signal?.aborted) return abort();
-      req.signal?.addEventListener('abort', abort, {once: true});
+      const watchdog = createStreamIdleWatchdog({
+        idleTimeoutMs,
+        hardCeilingMs,
+        signal: req.signal,
+        onTimeout: reason =>
+          finish(
+            reason === 'idle_timeout'
+              ? 'Codex 模型响应空闲超时。'
+              : 'Codex 模型请求达到总时长上限。',
+            true,
+            false,
+          ),
+        onAbort: () => finish('Codex 请求已中止。', false, true),
+      });
+      conn.onActivity = () => watchdog.touch();
+      conn.handleFailure = reason => finish(reason);
       const startTurn = () => {
         const effort =
           req.thinkingLevel === 'off'

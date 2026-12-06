@@ -2,6 +2,32 @@ import type {TurnNoticeRecord, TurnRetryState} from '../../shared/v4-types.ts';
 
 export const DEFAULT_MAX_RETRY_ATTEMPTS = 10;
 
+const TIMEOUT_ERROR_CODES = new Set([
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+const TRANSIENT_STATUS_CODES = new Set([
+  408, 409, 425, 500, 502, 503, 504, 529,
+]);
+
+const HARD_CLIENT_STATUS_CODES = new Set([400, 422]);
+
+const NON_RETRYABLE_ERROR_CODES = new Set([
+  'EACCES',
+  'EPERM',
+  'UND_ERR_INVALID_ARG',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
 export class ModelGatewayCallError extends Error {
   readonly notice: TurnNoticeRecord;
 
@@ -12,10 +38,90 @@ export class ModelGatewayCallError extends Error {
   }
 }
 
+function readErrorProps(error: unknown): {
+  readonly name: string;
+  readonly message: string;
+  readonly code: string;
+  readonly cause: unknown;
+  readonly errors?: readonly unknown[];
+} | null {
+  if (!error || typeof error !== 'object') return null;
+  const rec = error as Record<string, unknown>;
+  return {
+    name: typeof rec.name === 'string' ? rec.name : '',
+    message: typeof rec.message === 'string' ? rec.message : '',
+    code: typeof rec.code === 'string' ? rec.code : '',
+    cause: rec.cause,
+    errors: Array.isArray(rec.errors) ? rec.errors : undefined,
+  };
+}
+
+function findInErrorChain<T>(
+  error: unknown,
+  pick: (
+    props: NonNullable<ReturnType<typeof readErrorProps>>,
+  ) => T | undefined,
+  depth = 0,
+  seen = new Set<object>(),
+): T | undefined {
+  if (depth >= 6 || !error || typeof error !== 'object') return undefined;
+  if (seen.has(error)) return undefined;
+  seen.add(error);
+  const props = readErrorProps(error);
+  if (!props) return undefined;
+  const direct = pick(props);
+  if (direct !== undefined) return direct;
+  if (props.errors) {
+    for (const inner of props.errors) {
+      const nested = findInErrorChain(inner, pick, depth + 1, seen);
+      if (nested !== undefined) return nested;
+    }
+  }
+  return findInErrorChain(props.cause, pick, depth + 1, seen);
+}
+
+export function isTimeoutLikeError(error: unknown): boolean {
+  const isSupervisorStop = findInErrorChain(error, props =>
+    props.name === 'ChiefTurnStopped' ? true : undefined,
+  );
+  if (isSupervisorStop) return false;
+
+  return Boolean(
+    findInErrorChain(error, props => {
+      if (
+        props.name === 'TimeoutError' ||
+        TIMEOUT_ERROR_CODES.has(props.code.toUpperCase()) ||
+        /\b(?:aborted due to timeout|timed out|timeout exceeded|idle timeout|hard ceiling exceeded|ETIMEDOUT)\b/i.test(
+          props.message,
+        )
+      ) {
+        return true;
+      }
+      return undefined;
+    }),
+  );
+}
+
 export function isAbortLikeError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') return false;
-  const name = 'name' in error ? String(error.name) : '';
-  return name === 'AbortError' || name === 'ChiefTurnStopped';
+  const isSupervisorStop = findInErrorChain(error, props =>
+    props.name === 'ChiefTurnStopped' ? true : undefined,
+  );
+  if (isSupervisorStop) return true;
+  if (isTimeoutLikeError(error)) return false;
+
+  return Boolean(
+    findInErrorChain(error, props => {
+      if (
+        props.name === 'AbortError' ||
+        /^(?:aborted|this operation was aborted|the operation was aborted)$/i.test(
+          props.message.trim(),
+        )
+      ) {
+        return true;
+      }
+      return undefined;
+    }),
+  );
 }
 
 export function computeRetryDelayMs(attempt: number): number {
@@ -88,6 +194,17 @@ function extractErrorTextFromBody(rawBody: string): {
   }
 }
 
+function extractHttpStatusFromText(raw: string): number | undefined {
+  const match =
+    /^(?:Error:\s*)?(400|401|403|404|408|409|410|422|425|429|500|502|503|504|529)(?::|\s|$)/i.exec(
+      raw,
+    ) ??
+    /\b(?:HTTP(?:\/\d\.\d)?\s+|Request rejected \(|status(?:\s*code)?[:=\s]+)(400|401|403|404|408|409|410|422|425|429|500|502|503|504|529)\b/i.exec(
+      raw,
+    );
+  return match?.[1] ? Number(match[1]) : undefined;
+}
+
 export function classifyModelFailure(input: {
   readonly statusCode?: number;
   readonly rawBody?: string;
@@ -112,11 +229,11 @@ export function classifyModelFailure(input: {
     input.rawBody?.trim() ||
     (input.error instanceof Error
       ? input.error.message
-      : String(input.error ?? ''));
+      : readErrorProps(input.error)?.message || String(input.error ?? ''));
   const parsed = extractErrorTextFromBody(bodyRaw);
   const bodyMsg = parsed.message || bodyRaw;
-  const combined = `${parsed.errorType ?? ''} ${bodyMsg}`.trim();
-  const status = input.statusCode;
+  const combined = `${parsed.errorType ?? ''} ${bodyMsg} ${bodyRaw}`.trim();
+  const status = input.statusCode ?? extractHttpStatusFromText(bodyRaw);
 
   const prefix = status
     ? `Request rejected (${status})${input.providerName ? ` · ${input.providerName}` : ''}`
@@ -157,7 +274,8 @@ export function classifyModelFailure(input: {
 
   if (
     status === 404 ||
-    /model_not_found|unknown model|model_not_in_accessible_catalog|deprecated|retired|does not exist/i.test(
+    status === 410 ||
+    /model_not_found|unknown model|model_not_in_accessible_catalog|ModelDeprecated|deprecated|retired|does not exist/i.test(
       combined,
     )
   ) {
@@ -176,7 +294,7 @@ export function classifyModelFailure(input: {
   if (
     status === 401 ||
     status === 403 ||
-    /unauthorized|invalid.?api.?key|authentication|forbidden|not authenticated|not logged in/i.test(
+    /unauthorized|invalid.?api.?key|authentication|forbidden|not authenticated|not logged in|sign-in required/i.test(
       combined,
     )
   ) {
@@ -192,10 +310,49 @@ export function classifyModelFailure(input: {
     };
   }
 
+  const hasPermanentErrorCode = Boolean(
+    findInErrorChain(input.error, props =>
+      NON_RETRYABLE_ERROR_CODES.has(props.code.toUpperCase())
+        ? true
+        : undefined,
+    ),
+  );
+
+  if (
+    hasPermanentErrorCode ||
+    (status !== undefined && HARD_CLIENT_STATUS_CODES.has(status)) ||
+    /invalid_request_error|bad request|context_length_exceeded|maximum context length|not found on PATH|executable not found|\bENOENT\b|\bEACCES\b|禁止原生工具/i.test(
+      combined,
+    )
+  ) {
+    return {
+      kind: 'error',
+      label: isEn ? 'Model request failed' : '模型调用失败',
+      details: formattedDetails,
+      statusCode: status,
+      errorType: parsed.errorType ?? 'invalid_request',
+      providerName: input.providerName,
+      modelId: input.modelId,
+      retryable: false,
+    };
+  }
+
+  if (isTimeoutLikeError(input.error)) {
+    return {
+      kind: 'error',
+      label: isEn ? 'Model request timed out' : '模型请求超时',
+      details: formattedDetails,
+      statusCode: status,
+      errorType: parsed.errorType ?? 'timeout',
+      providerName: input.providerName,
+      modelId: input.modelId,
+      retryable: true,
+    };
+  }
+
   const isTransient =
-    (status !== undefined &&
-      [408, 409, 425, 500, 502, 503, 504, 529].includes(status)) ||
-    /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EPIPE|fetch failed|network error|timeout|timed out|overloaded|bad gateway|service unavailable/i.test(
+    (status !== undefined && TRANSIENT_STATUS_CODES.has(status)) ||
+    /ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EPIPE|ECONNABORTED|UND_ERR_SOCKET|ERR_STREAM_PREMATURE_CLOSE|socket hang up|fetch failed|network error|provider connection failed|timeout|timed out|overloaded|bad gateway|service unavailable|empty response|no response|stream ended|premature close|unexpected end/i.test(
       combined,
     );
 
@@ -264,6 +421,11 @@ export async function retryWithBackoff<T>(
   let attempt = 0;
 
   while (true) {
+    if (options.signal?.aborted) {
+      throw options.signal.reason instanceof Error
+        ? options.signal.reason
+        : new DOMException('Aborted', 'AbortError');
+    }
     attempt += 1;
     try {
       return await operation(attempt);
@@ -272,9 +434,10 @@ export async function retryWithBackoff<T>(
         throw error;
       }
       const notice =
-        error instanceof ModelGatewayCallError ? error.notice : undefined;
-      const canRetry =
-        attempt <= maxRetries && (notice ? Boolean(notice.retryable) : true);
+        error instanceof ModelGatewayCallError
+          ? error.notice
+          : classifyModelFailure({error});
+      const canRetry = attempt <= maxRetries && Boolean(notice.retryable);
       if (!canRetry) {
         throw error;
       }
@@ -290,9 +453,9 @@ export async function retryWithBackoff<T>(
         maxRetries,
         retryInMs,
         nextAttemptAt: new Date(Date.now() + retryInMs).toISOString(),
-        statusCode: notice?.statusCode,
+        statusCode: notice.statusCode,
         reason:
-          notice?.label ??
+          notice.label ??
           (error instanceof Error ? error.message : String(error)),
       });
       await delayWithSignal(retryInMs, options.signal);

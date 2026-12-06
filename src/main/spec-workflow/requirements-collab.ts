@@ -3933,13 +3933,15 @@ export class RequirementsCollabEngine {
         binding: botProvider
           ? {
               kind: 'provider',
-              invoke: async (systemPrompt, userPrompt) => {
+              invoke: async (systemPrompt, userPrompt, hooks) => {
                 const result = await this.gateway.invokeBotProvider({
                   route: botProvider,
                   sessionId: session.id,
                   decision: true,
+                  signal: hooks?.signal ?? turnController.signal,
                   systemPrompt,
                   userPrompt,
+                  onResponseText: hooks?.onResponseText,
                 });
                 if (!result.text)
                   throw new ChiefTransportUnavailable(
@@ -3963,6 +3965,7 @@ export class RequirementsCollabEngine {
                     enableTools: false,
                     signal: hooks?.signal ?? turnController.signal,
                     onRetry: hooks?.onRetry,
+                    onThinkingText: hooks?.onThinkingText,
                     onResponseText: hooks?.onResponseText,
                     thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
                   });
@@ -4540,6 +4543,37 @@ export class RequirementsCollabEngine {
       };
       const workerController = this.registerTurnController(sessionId);
       const startedAt = Date.now();
+      let statusEmitted = false;
+      let latestThinkingSummary = '';
+      const publishWorkerStatus = (
+        patch: Partial<
+          import('../../shared/v4-types.ts').ChiefTurnLiveState
+        > & {
+          readonly phase: import('../../shared/v4-types.ts').ChiefTurnLiveState['phase'];
+          readonly message: string;
+        },
+      ) => {
+        statusEmitted = true;
+        this.publish({
+          type: 'v4.chief.status',
+          sessionId,
+          status: {
+            sessionId,
+            postId: item.postId,
+            channelId: item.channelId,
+            step: 1,
+            maxSteps: 1,
+            activeTool: null,
+            toolSummary: null,
+            activeWorkers: 0,
+            completedTools: 0,
+            elapsedMs: Date.now() - startedAt,
+            heartbeatAt: nowIso(),
+            ...(latestThinkingSummary ? {summary: latestThinkingSummary} : {}),
+            ...patch,
+          },
+        });
+      };
       let inv;
       try {
         inv = await this.gateway
@@ -4547,27 +4581,24 @@ export class RequirementsCollabEngine {
             agentId: agent.id,
             signal: workerController.signal,
             onRetry: retry => {
-              this.publish({
-                type: 'v4.chief.status',
-                sessionId,
-                status: {
-                  sessionId,
-                  postId: item.postId,
-                  channelId: item.channelId,
-                  phase: 'retrying',
-                  step: 1,
-                  maxSteps: 1,
-                  activeTool: null,
-                  toolSummary: null,
-                  activeWorkers: 0,
-                  completedTools: 0,
-                  elapsedMs: Date.now() - startedAt,
-                  heartbeatAt: nowIso(),
-                  retry,
-                  message: isEn
-                    ? `Retrying (${retry.attempt}/${retry.maxRetries})`
-                    : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
-                },
+              latestThinkingSummary = '';
+              publishWorkerStatus({
+                phase: 'retrying',
+                retry,
+                summary: undefined,
+                message: isEn
+                  ? `Retrying (${retry.attempt}/${retry.maxRetries})`
+                  : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
+              });
+            },
+            onThinkingText: thinking => {
+              if (workerController.signal.aborted) return;
+              latestThinkingSummary = thinking.slice(-8000);
+              publishWorkerStatus({
+                phase: 'thinking',
+                retry: undefined,
+                summary: latestThinkingSummary || undefined,
+                message: isEn ? 'Thinking' : '思考中',
               });
             },
             onWebFetch: call => {
@@ -4759,6 +4790,13 @@ export class RequirementsCollabEngine {
             )
             .run(markDone ? 'done' : 'queued', item.id);
         });
+        if (statusEmitted) {
+          publishWorkerStatus({
+            phase: 'failed',
+            message: notice.label,
+            error: notice.details || notice.label,
+          });
+        }
         continue;
       }
       const batchLabels = await labelToolBatches({
@@ -5051,6 +5089,12 @@ export class RequirementsCollabEngine {
           )
           .run(nowIso(), item.id);
       });
+      if (statusEmitted) {
+        publishWorkerStatus({
+          phase: 'done',
+          message: isEn ? 'Completed' : '已完成',
+        });
+      }
       count += 1;
     }
 

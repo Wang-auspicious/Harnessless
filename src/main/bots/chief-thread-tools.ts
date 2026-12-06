@@ -2438,6 +2438,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     });
 
     let partialReplyId: number | undefined;
+    let partialThinkingId: number | undefined;
     const onResponseText = (text: string) => {
       if (!text && partialReplyId === undefined) return;
       partialReplyId = event(
@@ -2445,6 +2446,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         'assistant-message',
         {text, workerId, botName: bot.botName, partial: true},
         partialReplyId,
+      );
+    };
+    const onThinkingText = (thinking: string) => {
+      if (!thinking.trim() && partialThinkingId === undefined) return;
+      partialThinkingId = event(
+        thread.id,
+        'thinking',
+        {text: thinking, workerId, botName: bot.botName, partial: true},
+        partialThinkingId,
       );
     };
     let cwd: string | undefined;
@@ -2696,7 +2706,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 partialReplyId,
               );
               partialReplyId = undefined;
+              partialThinkingId = undefined;
             },
+            onRetry: () => {
+              partialReplyId = undefined;
+              partialThinkingId = undefined;
+            },
+            onThinkingText,
             onResponseText,
             onPlan: items =>
               event(thread.id, 'plan-updated', {items, workerId}),

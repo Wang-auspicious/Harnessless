@@ -91,6 +91,7 @@ type ChiefTurn = {
               retry: import('../../shared/v4-types.ts').TurnRetryState,
             ) => void;
             readonly onResponseText?: (text: string) => void;
+            readonly onThinkingText?: (thinking: string) => void;
           },
         ) => Promise<{text: string; modelLabel: string}>;
       };
@@ -337,6 +338,9 @@ export class ChiefSupervisor {
     )
       throw new ChiefTransportUnavailable('模型传输当前处于离线模式。');
     const reply = await this.invoke(input);
+    if (reply.aborted) {
+      throw new ChiefTurnStopped('Turn stopped by user');
+    }
     if (
       !reply.ok ||
       reply.cliId !== input.cliId ||
@@ -1209,6 +1213,23 @@ export class ChiefSupervisor {
                             : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
                       });
                     },
+                    onThinkingText: thinkText => {
+                      if (signal.aborted) return;
+                      summary = thinkText.slice(-8000);
+                      recordActivity({
+                        kind: 'summary',
+                        id: 'summary-' + step,
+                        text: summary,
+                      });
+                      liveStatus = {
+                        ...liveStatus,
+                        phase: 'thinking',
+                        retry: undefined,
+                        summary: summary || undefined,
+                        message: language === 'en' ? 'Thinking' : '思考中',
+                      };
+                      emitStatus();
+                    },
                     onResponseText: text => {
                       if (signal.aborted) return;
                       const responseText = streamedFinalText(text);
@@ -1251,6 +1272,22 @@ export class ChiefSupervisor {
                     enableTools: false,
                     thinkingLevel: turn.thinkingLevel ?? 'low',
                     signal,
+                    onRetry: retry => {
+                      if (signal.aborted) return;
+                      output = '';
+                      summary = '';
+                      nextPublish = 0;
+                      emitStatus({
+                        phase: 'retrying',
+                        retry,
+                        summary: undefined,
+                        responseText: undefined,
+                        message:
+                          language === 'en'
+                            ? `Retrying (${retry.attempt}/${retry.maxRetries})`
+                            : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
+                      });
+                    },
                     onProgress: progress,
                     onCommentary: (id, text) => {
                       if (signal.aborted) return;
