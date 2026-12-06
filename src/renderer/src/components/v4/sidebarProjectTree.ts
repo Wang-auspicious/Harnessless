@@ -1,5 +1,4 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
-import {resolveCanonicalBotId} from '../../../../shared/bot-group.ts';
 import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
 import type {
@@ -86,8 +85,6 @@ export interface BuildSidebarProjectTreeInput {
   readonly searchQuery: string;
   readonly language: StudioLang;
   readonly nowMs?: number;
-  readonly hideBotWorkspaces?: boolean;
-  readonly registeredBotIds?: ReadonlySet<string>;
 }
 
 const PROJECT_DOT_PALETTE = [
@@ -437,15 +434,7 @@ export function buildSidebarProjectTree(
       folderNameToProjectKey.set(name, null);
   }
 
-  const hideBotOwned =
-    Boolean(input.hideBotWorkspaces) &&
-    Boolean(input.registeredBotIds && input.registeredBotIds.size > 0);
-  const isHiddenBotWorker = (th: UnifiedThreadProjection): boolean => {
-    if (!hideBotOwned || !input.registeredBotIds) return false;
-    if (th.threadId === input.activeLiveThreadId) return false;
-    return resolveCanonicalBotId(th.botId, input.registeredBotIds) !== null;
-  };
-  const visibleThreads = filteredThreads.filter(th => !isHiddenBotWorker(th));
+  const visibleThreads = filteredThreads;
   const workersBySessionId = new Map<string, UnifiedThreadProjection[]>();
   const inboxByProject = new Map<string, UnifiedThreadProjection[]>();
   for (const th of visibleThreads) {
@@ -828,6 +817,18 @@ export function buildSidebarProjectTree(
 
   // Sort Projects: active worker projects first, then most worker/session richness,
   // keeping cross-repo fallback last unless it is the only active one.
+  const latestProjectUpdatedMs = (p: SidebarProjectGroup): number => {
+    let best = 0;
+    for (const s of p.sessions) {
+      const sMs = Date.parse(s.session.updatedAt);
+      if (Number.isFinite(sMs) && sMs > best) best = sMs;
+      for (const w of s.workerNodes) {
+        const wMs = Date.parse(w.thread.updatedAt);
+        if (Number.isFinite(wMs) && wMs > best) best = wMs;
+      }
+    }
+    return best;
+  };
   projects.sort((a, b) => {
     if (a.activeWorkerCount !== b.activeWorkerCount) {
       return b.activeWorkerCount - a.activeWorkerCount;
@@ -835,8 +836,10 @@ export function buildSidebarProjectTree(
     if (a.isCrossRepoBucket !== b.isCrossRepoBucket) {
       return a.isCrossRepoBucket ? 1 : -1;
     }
-    if (a.totalWorkerCount !== b.totalWorkerCount) {
-      return b.totalWorkerCount - a.totalWorkerCount;
+    const aMs = latestProjectUpdatedMs(a);
+    const bMs = latestProjectUpdatedMs(b);
+    if (aMs !== bMs) {
+      return bMs - aMs;
     }
     return a.folderName.localeCompare(b.folderName);
   });

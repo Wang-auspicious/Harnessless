@@ -36,7 +36,17 @@ export async function labelToolBatches(input: {
   readonly jobs: readonly ToolBatchLabelJob[];
   readonly intent: string;
   readonly isEn: boolean;
+  readonly model?: string;
 }): Promise<Map<string, string>> {
+  const candidates = [
+    ...new Set(
+      [
+        input.model?.trim(),
+        BENCHMARK_PI_MODEL,
+        'magpie/workbuddy/hy4flash',
+      ].filter((m): m is string => Boolean(m)),
+    ),
+  ];
   const settled = await Promise.allSettled(
     input.jobs.map(async job => {
       const {systemPrompt, userPrompt} = toolBatchLabelPrompt({
@@ -44,23 +54,26 @@ export async function labelToolBatches(input: {
         intent: input.intent,
         isEn: input.isEn,
       });
-      const result = await invokeLocalCli({
-        cliId: 'pi',
-        model: BENCHMARK_PI_MODEL,
-        requirePinnedPi: true,
-        enableTools: false,
-        systemPrompt,
-        userPrompt,
-        timeoutMs: LABEL_TIMEOUT_MS,
-      });
-      const label = result.ok
-        ? normalizeToolBatchLabel(result.text)
-        : undefined;
-      if (!label)
-        throw new Error(
-          `tool batch label unavailable (ok=${result.ok}, exit=${result.exitCode}, timedOut=${result.timedOut})`,
-        );
-      return [job.firstId, label] as const;
+      let lastDetail = 'no model candidates';
+      for (const candidate of candidates) {
+        const result = await invokeLocalCli({
+          cliId: 'pi',
+          model: candidate,
+          ...(candidate === BENCHMARK_PI_MODEL
+            ? {requirePinnedPi: true as const}
+            : {}),
+          enableTools: false,
+          systemPrompt,
+          userPrompt,
+          timeoutMs: LABEL_TIMEOUT_MS,
+        });
+        const label = result.ok
+          ? normalizeToolBatchLabel(result.text)
+          : undefined;
+        if (label) return [job.firstId, label] as const;
+        lastDetail = `model=${candidate} ok=${result.ok} exit=${result.exitCode} timedOut=${result.timedOut}`;
+      }
+      throw new Error(`tool batch label unavailable (${lastDetail})`);
     }),
   );
   const labels = new Map<string, string>();

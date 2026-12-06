@@ -75,9 +75,17 @@ export function toolBlocks(
       blocks.push({kind: 'artifact', id: item.id, item});
       return;
     }
+    const effectiveLabel = label ?? item.batchLabel;
     const last = blocks.at(-1);
-    if (last?.kind === 'tools') last.items.push(item);
-    else blocks.push({kind: 'tools', items: [item], label});
+    if (
+      last?.kind === 'tools' &&
+      (!effectiveLabel || !last.label || last.label === effectiveLabel)
+    ) {
+      if (!last.label && effectiveLabel) last.label = effectiveLabel;
+      last.items.push(item);
+    } else {
+      blocks.push({kind: 'tools', items: [item], label: effectiveLabel});
+    }
   }
   if (
     showThinking &&
@@ -105,7 +113,7 @@ export function toolBlocks(
       byId.delete(entry.id);
     } else if (entry.kind === 'commentary' || showThinking) blocks.push(entry);
   }
-  for (const item of byId.values()) append(item);
+  for (const item of byId.values()) append(item, item.batchLabel);
   return blocks;
 }
 

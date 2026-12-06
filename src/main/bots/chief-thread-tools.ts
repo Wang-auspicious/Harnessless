@@ -1880,16 +1880,82 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     readonly workerHandle: string;
   }
 
+  interface TurnSenderMeta {
+    readonly senderKind?: 'human' | 'bot';
+    readonly senderName?: string;
+  }
+
+  function buildStructuredWorkerPrompt(input: {
+    readonly thread: Thread;
+    readonly botName: string;
+    readonly instruction: string;
+    readonly cwd?: string;
+    readonly isReadOnly: boolean;
+    readonly continuingNativeSession: boolean;
+    readonly sender?: TurnSenderMeta;
+  }): string {
+    const cleanInstruction = input.instruction.trim();
+    if (input.continuingNativeSession) {
+      if (input.sender?.senderKind === 'bot') {
+        const label = input.sender.senderName?.trim() || 'Harnessless Bot';
+        return `[主管 Bot 决策 · ${label}]\n${cleanInstruction}`;
+      }
+      return cleanInstruction;
+    }
+
+    const pointerCandidates = [
+      'docs/CONTEXT.md',
+      'docs/CONSTRAINTS.md',
+      'docs/DECISIONS.md',
+      'AGENTS.md',
+      'README.md',
+    ];
+    const discoveredPointers = input.cwd
+      ? pointerCandidates.filter(rel => existsSync(join(input.cwd!, rel)))
+      : [];
+    const scopeLine =
+      input.thread.targetFiles.length > 0
+        ? input.thread.targetFiles.join(', ')
+        : input.isReadOnly
+          ? '只读探测（严禁修改工作区文件）'
+          : '当前工作区（按任务目标最小范围修改）';
+    const verificationContract = input.isReadOnly
+      ? '- 先用真实工具读取相关文件，再输出结论；每条发现必须引用真实 `path:line` 与实际输出，禁止臆测。'
+      : '- 修改代码前先读取相关规格与源码；完成后必须运行项目真实校验/测试命令（如 `npm test` / `npm run typecheck`），在交付总结里给出修改文件清单、实测命令与退出码。';
+
+    const sections = [
+      '## 任务上下文',
+      `- 线程标题：${input.thread.title}`,
+      `- 执行角色：${input.botName}（${input.isReadOnly ? '只读分析/审查' : '可写工程实现'}）`,
+      ...(input.cwd ? [`- 工作区目录：${input.cwd}`] : []),
+      `- 授权文件范围：${scopeLine}`,
+      ...(discoveredPointers.length > 0
+        ? [
+            `- 仓库上下文指针（优先按需 \`read\`）：${discoveredPointers.join(', ')}`,
+          ]
+        : []),
+      '',
+      '## 具体目标',
+      cleanInstruction,
+      '',
+      '## 执行与交付标准',
+      verificationContract,
+      '- 遇到不可逆产品/架构分叉或阻塞时，明确列出冲突事实与推荐默认方案，等待主管 Bot 或人类指示。',
+    ];
+    return sections.join('\n');
+  }
+
   async function runLightweightBotTurn(
     thread: Thread,
     instruction: string,
     orchMeta?: LightweightOrchMeta,
+    sender?: TurnSenderMeta,
   ) {
     const bot = resolveBotIdentity(thread.botId);
     const composerRun =
-      orchMeta || thread.botId !== (source.botId ?? 'chief-supervisor')
-        ? undefined
-        : source.composerRun;
+      thread.botId === (source.botId ?? 'chief-supervisor')
+        ? source.composerRun
+        : undefined;
     const targetCli = benchmarkModelLocked()
       ? 'pi'
       : (composerRun?.cliId ?? bot.primaryCli);
@@ -1904,12 +1970,16 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       !providerRoute &&
       targetCli === 'claude' &&
       composerRun?.claudeTerminal === true;
+    const isReadOnly = thread.threadKind !== 'engineering';
     const activeTurns =
       nativeBotTurns.get(store) ?? new Map<string, AbortController>();
     nativeBotTurns.set(store, activeTurns);
     if (activeTurns.has(thread.id)) conflict('此会话已有一个原生 CLI 调用。');
     const nativeTurn =
-      providerRoute || targetCli === 'claude' || targetCli === 'codex'
+      providerRoute ||
+      targetCli === 'pi' ||
+      targetCli === 'claude' ||
+      targetCli === 'codex'
         ? new AbortController()
         : undefined;
     if (nativeTurn) activeTurns.set(thread.id, nativeTurn);
@@ -1937,7 +2007,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       botId: bot.botId,
       botName: bot.botName,
       title: thread.title,
-      readOnly: true,
+      readOnly: isReadOnly,
       cliId: providerRoute ? undefined : targetCli,
       providerId: providerRoute?.providerId,
       model: requestedModel || undefined,
@@ -1972,42 +2042,58 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         existsSync(sess.workspacePath)
           ? sess.workspacePath
           : undefined;
-      const priorMessages = sql
+      const existingSessionRow = sql
         .prepare(
-          "SELECT kind, data_json FROM chief_thread_events WHERE thread_id=? AND kind IN ('instruction','assistant-message') AND NOT EXISTS (SELECT 1 FROM v4_thread_hidden_events h WHERE h.thread_id=chief_thread_events.thread_id AND h.event_id=CAST(chief_thread_events.id AS TEXT)) ORDER BY id DESC LIMIT 8",
+          'SELECT provider_session_id, transcript_path, synced_turn_cursor FROM chief_threads WHERE id=?',
         )
-        .all(thread.id)
-        .reverse()
-        .map(row => {
-          const data = JSON.parse(String(row.data_json)) as Record<
-            string,
-            unknown
-          >;
-          return {
-            role: row.kind === 'instruction' ? 'user' : 'assistant',
-            text: String(data.text ?? data.instruction ?? '').slice(0, 800),
-          };
-        })
-        .filter(item => item.text.trim().length > 0);
+        .get(thread.id) as
+        | {
+            provider_session_id?: string | null;
+            transcript_path?: string | null;
+            synced_turn_cursor?: number | null;
+          }
+        | undefined;
+      const nativeSessionFile =
+        !providerRoute && targetCli === 'pi' && !benchmarkModelLocked()
+          ? existingSessionRow?.transcript_path ||
+            join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
+          : undefined;
+      if (nativeSessionFile)
+        sql
+          .prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?')
+          .run(nativeSessionFile, thread.id);
+      const resumeProviderId =
+        !orchMeta &&
+        ((targetCli === 'codex' && /^codex\s*[:·]/i.test(thread.modelLabel)) ||
+          (targetCli === 'claude' &&
+            /^claude(?:-code)?\s*[:·]/i.test(thread.modelLabel))) &&
+        existingSessionRow?.provider_session_id
+          ? existingSessionRow.provider_session_id
+          : undefined;
+      const continuingNativeSession = Boolean(
+        (nativeSessionFile && existsSync(nativeSessionFile)) ||
+        resumeProviderId,
+      );
 
       const systemPrompt = [
         bot.identity ? `# IDENTITY\n${bot.identity}` : '',
         bot.soul ? `# SOUL\n${bot.soul}` : '',
         bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
-        `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请直接高质量完成当前线程任务；若用户使用中文，请用自然简洁的简体中文回复。`,
+        `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请使用原生工具基于真实代码与命令输出完成任务；若用户使用中文，请用自然简洁的简体中文回复。`,
         turnCommunicationContract(false),
       ]
         .filter(Boolean)
         .join('\n\n');
 
-      const userPrompt = priorMessages.length
-        ? JSON.stringify({
-            threadTitle: thread.title,
-            slot: thread.slot || undefined,
-            priorConversation: priorMessages,
-            instruction,
-          })
-        : `线程标题：${thread.title}\n${thread.slot ? `序号槽位：${thread.slot}\n` : ''}当前任务：\n${instruction}`;
+      const userPrompt = buildStructuredWorkerPrompt({
+        thread,
+        botName: bot.botName,
+        instruction,
+        cwd,
+        isReadOnly,
+        continuingNativeSession,
+        sender,
+      });
 
       const shellEvents = new Map<
         string,
@@ -2042,40 +2128,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         );
         fetchEvents.set(call.id, {eventId, call});
       };
-      const existingSessionRow = sql
-        .prepare(
-          'SELECT provider_session_id, transcript_path, synced_turn_cursor FROM chief_threads WHERE id=?',
-        )
-        .get(thread.id) as
-        | {
-            provider_session_id?: string | null;
-            transcript_path?: string | null;
-            synced_turn_cursor?: number | null;
-          }
-        | undefined;
-      const nativeSessionFile =
-        !providerRoute && targetCli === 'pi' && !benchmarkModelLocked()
-          ? orchMeta
-            ? join(
-                ctx.dataDir,
-                'native-sessions',
-                `${workerId.replace(':', '-')}.jsonl`,
-              )
-            : existingSessionRow?.transcript_path ||
-              join(ctx.dataDir, 'native-sessions', `${thread.id}.jsonl`)
-          : undefined;
-      if (nativeSessionFile)
-        sql
-          .prepare('UPDATE chief_threads SET transcript_path=? WHERE id=?')
-          .run(nativeSessionFile, thread.id);
-      const resumeProviderId =
-        !orchMeta &&
-        ((targetCli === 'codex' && /^codex\s*[:·]/i.test(thread.modelLabel)) ||
-          (targetCli === 'claude' &&
-            /^claude(?:-code)?\s*[:·]/i.test(thread.modelLabel))) &&
-        existingSessionRow?.provider_session_id
-          ? existingSessionRow.provider_session_id
-          : undefined;
 
       const extraEnv: Record<string, string> = {
         HARNESSLESS_THREAD_ID: thread.id,
@@ -2228,12 +2280,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 : undefined,
             cwd,
             enableTools: !benchmarkModelLocked(),
-            readOnly: thread.threadKind !== 'engineering',
+            readOnly: isReadOnly,
             toolsOverride:
               targetCli === 'pi'
-                ? thread.threadKind === 'engineering'
-                  ? 'read,bash,edit,write'
-                  : 'read,ls,find,grep'
+                ? isReadOnly
+                  ? 'read,ls,find,grep'
+                  : 'read,bash,edit,write'
                 : undefined,
             persistSession: !benchmarkModelLocked(),
             sessionFile: nativeSessionFile,
@@ -2245,13 +2297,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           });
       nativeTurn?.signal.throwIfAborted();
 
-      const workerActivity = Array.from(shellEvents?.values() ?? []).map(
-        entry => ({
-          kind: 'tool' as const,
-          id: entry.call.id,
-          tool: entry.call.toolName,
-          status: entry.call.state === 'done' ? 'completed' : 'failed',
-        }),
+      const workerActivity = (
+        inv.toolTraces?.length
+          ? inv.toolTraces.map((trace, idx) => ({
+              kind: 'tool' as const,
+              id: trace.callId || `trace-${idx}`,
+              tool: trace.toolName,
+              target: trace.summary,
+              status: trace.ok ? ('completed' as const) : ('failed' as const),
+            }))
+          : Array.from(shellEvents?.values() ?? []).map(entry => ({
+              kind: 'tool' as const,
+              id: entry.call.id,
+              tool: entry.call.toolName,
+              status:
+                entry.call.state === 'done'
+                  ? ('completed' as const)
+                  : ('failed' as const),
+            }))
       ) as Array<
         Extract<
           import('../../shared/v4-types.ts').ConversationActivity,
@@ -2267,6 +2330,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         })),
         intent: instruction,
         isEn: false,
+        model: requestedModel || undefined,
       });
       const labeledWorkerActivity = withBatchLabels(
         workerActivity,
@@ -3117,7 +3181,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             input.instruction,
           );
         }
-        return await runLightweightBotTurn(thread, input.instruction);
+        return await runLightweightBotTurn(
+          thread,
+          input.instruction,
+          undefined,
+          {
+            senderKind: input.senderKind,
+            senderName: input.senderName,
+          },
+        );
       }
       if (input.action === 'rollback') {
         if (!input.checkpointId) conflict('回退需要指定真实检查点。');

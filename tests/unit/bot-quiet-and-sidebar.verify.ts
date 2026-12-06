@@ -152,40 +152,26 @@ test('buildSidebarProjectTree hides bot-owned workers from Projects while preser
     updatedAt: now,
   });
 
-  const registered = new Set(['pm-analyst', 'core-builder']);
   const threads = [
     makeThread('th-known', 'agent-pm'),
     makeThread('th-orphan', 'deleted-bot'),
   ];
 
-  const hiddenTree = buildSidebarProjectTree({
-    sessions: [session],
-    liveThreads: threads,
-    swarmThreads: [],
-    activeSessionId: 'sess-ds',
-    catchupOnly: false,
-    searchQuery: '',
-    language: 'zh-CN',
-    hideBotWorkspaces: true,
-    registeredBotIds: registered,
-  });
-  const dsWorkers = hiddenTree.projects[0]?.sessions[0]?.workerNodes ?? [];
-  assert.deepEqual(
-    dsWorkers.map(w => w.thread.threadId),
-    ['th-orphan'],
-  );
-
+  // Single source of truth: project tree keeps all project worker threads visible
+  // regardless of activeLiveThreadId so folding/switching never drops threads to 0.
   const fullTree = buildSidebarProjectTree({
     sessions: [session],
     liveThreads: threads,
     swarmThreads: [],
     activeSessionId: 'sess-ds',
+    activeLiveThreadId: null,
     catchupOnly: false,
     searchQuery: '',
     language: 'zh-CN',
-    hideBotWorkspaces: false,
-    registeredBotIds: registered,
   });
   const fullWorkers = fullTree.projects[0]?.sessions[0]?.workerNodes ?? [];
-  assert.equal(fullWorkers.length, 2);
+  assert.deepEqual(
+    fullWorkers.map(w => w.thread.threadId),
+    ['th-known', 'th-orphan'],
+  );
 });

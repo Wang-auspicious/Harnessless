@@ -2705,6 +2705,12 @@ export async function handleV4Route(
       action === 'pause' ? '暂停当前线程' : '继续执行并汇报最新状态',
       6000,
     );
+    const senderKindRaw = optString(body, 'senderKind', '', 16);
+    const senderKind =
+      senderKindRaw === 'bot' || senderKindRaw === 'human'
+        ? senderKindRaw
+        : undefined;
+    const senderName = optString(body, 'senderName', '', 120) || undefined;
     const store = master.getStore();
     const chiefThread = getChiefThread(store, threadId);
     if (chiefThread) {
@@ -2728,7 +2734,13 @@ export async function handleV4Route(
       }
       const result = await master.chiefTools.execute(
         'thread_steer',
-        {threadId, action, instruction},
+        {
+          threadId,
+          action,
+          instruction,
+          ...(senderKind ? {senderKind} : {}),
+          ...(senderName ? {senderName} : {}),
+        },
         {
           composerRun,
           sourceSessionId,

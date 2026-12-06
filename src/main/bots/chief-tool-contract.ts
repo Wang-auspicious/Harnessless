@@ -176,8 +176,10 @@ export const chiefToolSchemas = {
       routing: dslOptional(routing),
       checkpointId: dslOptional(dslIdentifier),
       mode: dslOptional(mode),
+      senderKind: dslOptional(dslChoice('human', 'bot')),
+      senderName: dslOptional(dslString(120, 1)),
     },
-    ['checkpointId', 'mode', 'routing'],
+    ['checkpointId', 'mode', 'routing', 'senderKind', 'senderName'],
   ),
   thread_fanout_subagents: dslObject(
     {

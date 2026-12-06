@@ -538,7 +538,13 @@ function ThreadConversation({
       | {id: string; kind: 'native-prompt'; prompt: NativeProviderPrompt}
       | {id: string; kind: 'notice'; notice: TurnNoticeRecord}
       | {id: string; kind: 'summary'; text: string}
-      | {id: string; kind: 'user' | 'assistant'; text: string}
+      | {
+          id: string;
+          kind: 'user' | 'assistant';
+          text: string;
+          senderKind?: 'human' | 'bot';
+          senderName?: string;
+        }
       | {id: string; kind: 'files'; attachments: PostAttachment[]}
       | {id: string; kind: 'tools'; tools: StreamToolCallItem[]}
       | {
@@ -608,6 +614,10 @@ function ThreadConversation({
       id: string,
       kind: 'user' | 'assistant',
       rawText: string,
+      meta?: {
+        readonly senderKind?: 'human' | 'bot';
+        readonly senderName?: string;
+      },
     ): void => {
       let cleaned = rawText.trim();
       const thinkMatch = cleaned.match(/<think>([\s\S]*?)<\/think>/i);
@@ -635,7 +645,13 @@ function ThreadConversation({
       const normKey = id;
       if (seenMessageKeys.has(normKey)) return;
       seenMessageKeys.add(normKey);
-      conversationMessages.push({id, kind, text: cleaned});
+      conversationMessages.push({
+        id,
+        kind,
+        text: cleaned,
+        ...(meta?.senderKind ? {senderKind: meta.senderKind} : {}),
+        ...(meta?.senderName ? {senderName: meta.senderName} : {}),
+      });
       if (kind === 'user') turnKey = id;
     };
 
@@ -691,7 +707,16 @@ function ThreadConversation({
         continue;
       }
       if (ev.kind === 'instruction' && threadMessage(ev)) {
-        pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content);
+        pushUniqueMessage(String(ev.id), 'user', threadMessage(ev)!.content, {
+          senderKind:
+            ev.data.senderKind === 'bot' || ev.data.senderKind === 'human'
+              ? ev.data.senderKind
+              : undefined,
+          senderName:
+            typeof ev.data.senderName === 'string'
+              ? ev.data.senderName
+              : undefined,
+        });
         continue;
       }
       if (ev.kind === 'plan-updated') {
@@ -779,7 +804,17 @@ function ThreadConversation({
           });
       } else if (ev.kind === 'steer' || ev.kind === 'user_message') {
         const body = threadMessage(ev)?.content ?? '';
-        if (body) pushUniqueMessage(String(ev.id), 'user', body);
+        if (body)
+          pushUniqueMessage(String(ev.id), 'user', body, {
+            senderKind:
+              ev.data.senderKind === 'bot' || ev.data.senderKind === 'human'
+                ? ev.data.senderKind
+                : undefined,
+            senderName:
+              typeof ev.data.senderName === 'string'
+                ? ev.data.senderName
+                : undefined,
+          });
       } else if (isGenuineToolEvent(ev)) {
         finished.delete(turnKey);
         const cmd =
@@ -851,6 +886,17 @@ function ThreadConversation({
                 ? ev.data.fileEvidence
                 : undefined,
             fileRead: readFileOutput(ev.data.fileRead),
+            precedingThinking: Array.isArray(ev.data.precedingThinking)
+              ? ev.data.precedingThinking.filter(
+                  (line): line is string =>
+                    typeof line === 'string' && line.trim().length > 0,
+                )
+              : undefined,
+            batchLabel:
+              typeof ev.data.batchLabel === 'string' &&
+              ev.data.batchLabel.trim()
+                ? ev.data.batchLabel.trim()
+                : undefined,
             input:
               readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
               ((ev.data.toolInput ?? ev.data.input) &&
@@ -1055,6 +1101,7 @@ function ThreadConversation({
               href={archiveUrl}
               download
               referrerPolicy="no-referrer"
+              style={{whiteSpace: 'nowrap', flexShrink: 0}}
               title={t(
                 language,
                 '下载完整线程记录',
@@ -1164,7 +1211,33 @@ function ThreadConversation({
                       renderMessage(
                         messagesById.get(msg.id)!,
                         tailId,
-                        <MpMarkdown text={msg.text} />,
+                        <>
+                          {msg.kind === 'user' && msg.senderKind === 'bot' ? (
+                            <div
+                              className="mp-thread-bot-steer-badge"
+                              data-testid="thread-bot-decision-badge"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                marginBottom: 6,
+                                padding: '2px 8px',
+                                borderRadius: 999,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                background: 'var(--ws-surface-active)',
+                                color: 'var(--ws-ink-secondary)',
+                              }}
+                            >
+                              {t(
+                                language,
+                                `Bot 代决策 · ${msg.senderName || 'Harnessless Bot'}`,
+                                `Bot decision · ${msg.senderName || 'Harnessless Bot'}`,
+                              )}
+                            </div>
+                          ) : null}
+                          <MpMarkdown text={msg.text} />
+                        </>,
                         msg.kind === 'user'
                           ? 'live-thread-event-steer'
                           : 'live-thread-event-worker-end',

@@ -306,6 +306,7 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly fileEvidence?: 'archived-base' | 'archived-diff';
   readonly fileRead?: import('../../../../shared/conversation-files.ts').ConversationFileRead;
   readonly precedingThinking?: readonly string[];
+  readonly batchLabel?: string;
   readonly addedLines?: number;
   readonly removedLines?: number;
   readonly exitCode?: number;

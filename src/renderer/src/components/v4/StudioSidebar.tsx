@@ -1,5 +1,5 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
-import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
+import {useEffect, useRef, useState, type ReactElement} from 'react';
 import type {
   BotSidebarSummaryPayload,
   BotSidebarWorkerSummary,
@@ -337,16 +337,6 @@ export function StudioSidebar({
       return false;
     }
   });
-  const [hideBotWorkspaces, setHideBotWorkspaces] = useState<boolean>(() => {
-    try {
-      const saved = window.localStorage.getItem(
-        'harnessless.sidebar.hideBotWorkspaces',
-      );
-      return saved === '1';
-    } catch {
-      return false;
-    }
-  });
   const toggleBotsCollapsed = () => {
     setBotsCollapsed(prev => {
       const next = !prev;
@@ -375,24 +365,13 @@ export function StudioSidebar({
       return next;
     });
   };
-  const toggleHideBotWorkspaces = () => {
-    setHideBotWorkspaces(prev => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(
-          'harnessless.sidebar.hideBotWorkspaces',
-          next ? '1' : '0',
-        );
-      } catch {
-        // Storage may be unavailable in restricted contexts.
-      }
-      return next;
-    });
-  };
-  const registeredBotIds = useMemo(
-    () => new Set((botSidebarSummary?.bots ?? []).map(b => b.botId)),
-    [botSidebarSummary],
-  );
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem('harnessless.sidebar.hideBotWorkspaces');
+    } catch {
+      // Ignore storage restrictions.
+    }
+  }, []);
   const [threadViewMode, setThreadViewMode] = useState<'projects' | 'threads'>(
     'projects',
   );
@@ -496,8 +475,6 @@ export function StudioSidebar({
     catchupOnly,
     searchQuery,
     language,
-    hideBotWorkspaces,
-    registeredBotIds,
   });
   const needsYouCount = superagentOverview?.stats24h.totalNeedsYou ?? 0;
 
@@ -849,28 +826,6 @@ export function StudioSidebar({
               <div className="cds-pt-right">
                 <button
                   type="button"
-                  className={`mpw-workspace-action ${hideBotWorkspaces ? 'is-active' : ''}`}
-                  data-testid="sidebar-toggle-hide-bot-workspaces"
-                  aria-pressed={hideBotWorkspaces}
-                  title={
-                    hideBotWorkspaces
-                      ? t(
-                          language,
-                          '已隐藏 Bot 派发线程（点击在项目下显示全部）',
-                          'Bot workers hidden from Projects (click to show)',
-                        )
-                      : t(
-                          language,
-                          '隐藏项目树中的 Bot 派发线程',
-                          'Hide Bot workers from Projects',
-                        )
-                  }
-                  onClick={toggleHideBotWorkspaces}
-                >
-                  <CdsIcon name="Filter" size="xs" />
-                </button>
-                <button
-                  type="button"
                   className={`mpw-workspace-action ${threadViewMode === 'threads' ? 'is-active' : ''}`}
                   data-testid="sidebar-toggle-view-mode"
                   aria-pressed={threadViewMode === 'threads'}
@@ -1137,7 +1092,7 @@ export function StudioSidebar({
                       const defaultExpanded =
                         Boolean(searchQuery.trim()) ||
                         s.id === activeSessionId ||
-                        (node.totalWorkerCount === 1 && !hasForks);
+                        node.activeWorkerCount > 0;
                       const isExpanded =
                         expandedWorkflows[foldKey] ?? defaultExpanded;
                       const showAllWorkers =
