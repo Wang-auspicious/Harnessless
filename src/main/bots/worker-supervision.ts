@@ -297,9 +297,13 @@ export function readThreadIntermediateTrace(
                 ? data.text
                 : JSON.stringify(data);
 
+    const isPassedGate =
+      kind === 'gate' &&
+      (data.passed === true || status === 'completed' || status === 'passed');
     if (
-      (kind === 'tool-call' || kind === 'tool-result' || kind === 'gate') &&
-      TEST_CMD_PATTERN.test(rawCmd)
+      isPassedGate ||
+      ((kind === 'tool-call' || kind === 'tool-result' || kind === 'gate') &&
+        TEST_CMD_PATTERN.test(rawCmd))
     ) {
       const compact = rawCmd.replace(/\s+/g, ' ').trim().slice(0, 180);
       if (compact && !testCommandsRun.includes(compact)) {
@@ -382,7 +386,11 @@ export function inspectThreadWorktreeDiff(input: {
   const changedSet = new Set<string>();
   const untrackedFiles: string[] = [];
 
-  const statusOut = runGitSafe(input.worktreePath, ['status', '--porcelain']);
+  const statusOut = runGitSafe(input.worktreePath, [
+    'status',
+    '--porcelain',
+    '-uall',
+  ]);
   for (const rawLine of statusOut.split(/\r?\n/)) {
     if (!rawLine.trim()) continue;
     const code = rawLine.slice(0, 2);
@@ -416,9 +424,14 @@ export function inspectThreadWorktreeDiff(input: {
         )
       : [];
 
-  const frozenFilesTouched = changedFiles.filter(f =>
-    FROZEN_TEST_PATTERNS.some(re => re.test(f)),
-  );
+  const frozenFilesTouched = changedFiles.filter(f => {
+    const isFrozen = FROZEN_TEST_PATTERNS.some(re => re.test(f));
+    if (!isFrozen) return false;
+    const explicitlyAuthorized =
+      targetPatterns.length > 0 &&
+      (scopesOverlap([f], targetPatterns) || targetPatterns.includes(f));
+    return !explicitlyAuthorized;
+  });
 
   const diffRangeArgs =
     hasNewCommits && baseCommit ? [`${baseCommit}..HEAD`] : [];

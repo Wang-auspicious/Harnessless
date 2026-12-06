@@ -1306,9 +1306,10 @@ export class GitWorktreeManager implements IGitWorktreeManager {
           removeArgs.push(canonicalRoot);
           await this.runGit(input.repoPath, removeArgs);
 
-          if (existsSync(canonicalRoot)) {
+          let removed = !existsSync(canonicalRoot);
+          if (!removed) {
             let lastErr: unknown;
-            for (let attempt = 1; attempt <= 5; attempt += 1) {
+            for (let attempt = 1; attempt <= 6; attempt += 1) {
               try {
                 // Re-verify pinned marker before retrying recursive delete.
                 if (markerIdentity) {
@@ -1326,8 +1327,14 @@ export class GitWorktreeManager implements IGitWorktreeManager {
                     }
                   }
                 }
-                rmSync(canonicalRoot, {recursive: true, force: true});
+                rmSync(canonicalRoot, {
+                  recursive: true,
+                  force: true,
+                  maxRetries: 3,
+                  retryDelay: 120,
+                });
                 lastErr = null;
+                removed = true;
                 break;
               } catch (err) {
                 lastErr = err;
@@ -1339,11 +1346,21 @@ export class GitWorktreeManager implements IGitWorktreeManager {
                 ) {
                   throw err;
                 }
-                await new Promise(r => setTimeout(r, 80 * attempt));
+                await new Promise(r => setTimeout(r, 150 * attempt));
               }
             }
+            // On Windows, a lingering child/indexer handle can briefly return EPERM/EBUSY
+            // on the root directory even after git worktree files are gone. Always finish
+            // pruning git metadata and deleting the merged branch rather than aborting.
             if (lastErr && existsSync(canonicalRoot)) {
-              throw lastErr;
+              const code = (lastErr as NodeJS.ErrnoException)?.code;
+              if (
+                process.platform !== 'win32' ||
+                (code !== 'EPERM' && code !== 'EBUSY' && code !== 'ENOTEMPTY')
+              ) {
+                throw lastErr;
+              }
+              removed = false;
             }
           }
 
@@ -1364,7 +1381,7 @@ export class GitWorktreeManager implements IGitWorktreeManager {
           }
 
           return {
-            removed: !existsSync(canonicalRoot),
+            removed: removed || !existsSync(canonicalRoot),
             branchDeleted,
             pruned: pruneRes.exitCode === 0,
             markerIdentity,
