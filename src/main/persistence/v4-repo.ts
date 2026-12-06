@@ -761,17 +761,6 @@ export class V4Repository {
     return row ? mapPlan(row) : null;
   }
 
-  getLatestTaskPlanForSession(sessionId: string): TaskDecompositionPlan | null {
-    const row = this.ctx.db
-      .prepare(
-        `SELECT * FROM v4_task_plans
-         WHERE session_id = ?
-         ORDER BY updated_at DESC LIMIT 1`,
-      )
-      .get(sessionId) as SqlRow | undefined;
-    return row ? mapPlan(row) : null;
-  }
-
   recordTurnDiffSnapshot(input: {
     readonly sessionId: string;
     readonly taskId: string;

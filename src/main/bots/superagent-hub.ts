@@ -14,7 +14,6 @@ import {isAbsolute, relative, sep} from 'node:path';
 import {
   advanceTwinCheckpoint,
   buildSingleExecutorTwinGraph,
-  restoreTwinActions,
   rollbackTwinCheckpoint,
   toggleTwinPhaseCollapsed,
 } from '../core/twin-checkpoint-engine.ts';
@@ -188,24 +187,33 @@ export class SuperAgentHub {
       });
       return projectChiefTwinGraph(this.store, sessionId, base, threadId);
     }
-    const row = this.db
-      .prepare('SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?')
-      .get(sessionId) as {graph_json: string} | undefined;
     const session = this.store.v4.getSessionOrThrow(sessionId);
     const project =
       Boolean(session.workspacePath) &&
       this.store.getRepository(session.repoId)?.hubId === session.hubId;
     const source =
       project && session.sessionKind === 'demo' ? 'demo' : 'project';
+    if (source === 'demo') {
+      const row = this.db
+        .prepare('SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?')
+        .get(sessionId) as {graph_json: string} | undefined;
+      if (row) {
+        try {
+          const saved = JSON.parse(row.graph_json) as TwinWorkflowGraph;
+          if (Array.isArray(saved.nodes) && Array.isArray(saved.edges)) {
+            return {...saved, source: 'demo'};
+          }
+        } catch {
+          // Rebuild fresh demo graph when cached JSON is damaged.
+        }
+      }
+    }
     const activePlan =
       project && session.activePlanId
         ? this.store.v4.getTaskPlan(session.activePlanId)
         : null;
-    const plan = project
-      ? activePlan?.sessionId === sessionId
-        ? activePlan
-        : this.store.v4.getLatestTaskPlanForSession(sessionId)
-      : null;
+    const plan =
+      project && activePlan?.sessionId === sessionId ? activePlan : null;
     const candidateRoot = plan?.verifiedCandidate?.repositoryRoot;
     const fromCandidate =
       candidateRoot && isAbsolute(candidateRoot)
@@ -239,28 +247,13 @@ export class SuperAgentHub {
       language,
     });
     if (project && source === 'project') {
-      const projected = projectChiefTwinGraph(this.store, sessionId, graph);
-      if (!plan && projected !== graph) return projected;
-      graph = projected;
-    }
-    if (row && project) {
-      try {
-        const saved = JSON.parse(row.graph_json) as TwinWorkflowGraph;
-        if (
-          Array.isArray(saved.nodes) &&
-          Array.isArray(saved.edges) &&
-          Array.isArray(saved.rollbackHistory)
-        ) {
-          return restoreTwinActions(graph, saved);
-        }
-      } catch {
-        // A damaged cache cannot override persisted execution evidence.
-      }
+      graph = projectChiefTwinGraph(this.store, sessionId, graph);
     }
     return graph;
   }
 
   private saveTwinGraph(graph: TwinWorkflowGraph): void {
+    if (graph.source !== 'demo') return;
     this.db
       .prepare(
         `INSERT INTO v4_twin_graphs (session_id, graph_json, updated_at)

@@ -567,15 +567,25 @@ export type {
   UnifiedThreadStatus,
 } from '../../../shared/v4-types.ts';
 
+export type {
+  SessionPlanPhase,
+  SessionPlanSource,
+  SessionPlanTaskItem,
+  SessionPlanTaskStatus,
+  SessionPlanView,
+} from '../../../shared/session-plan-types.ts';
+
 export interface V4SseEnvelope {
   readonly type: string;
   readonly sessionId?: string;
+  readonly channelId?: string;
   readonly payload?: unknown;
   readonly status?: import('../../../shared/v4-types.ts').ChiefTurnLiveState;
   readonly event?:
     | import('../../../shared/v4-types.ts').ChiefToolLiveEvent
     | import('../../../shared/v4-types.ts').UnifiedThreadEventItem;
   readonly thread?: import('../../../shared/v4-types.ts').UnifiedThreadProjection;
+  readonly plan?: import('../../../shared/session-plan-types.ts').SessionPlanView;
 }
 
 export type ProviderPresetKind =

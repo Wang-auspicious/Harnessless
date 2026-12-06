@@ -56,6 +56,7 @@ import type {
   ScheduledTriggerRecord,
   SessionExecutionMode,
   SessionMode,
+  SessionPlanView,
   ShipReviewBundle,
   SpecIRContract,
   TaskDecompositionPlan,
@@ -1356,6 +1357,14 @@ export const v4Api = {
       method: 'PATCH',
       body: {trustMode},
     }),
+
+  getSessionPlan: (
+    sessionId: string,
+    channelId?: string,
+  ): Promise<{readonly plan: SessionPlanView}> => {
+    const qs = channelId ? `?channelId=${encodeURIComponent(channelId)}` : '';
+    return v4Fetch(`/api/sessions/${encodeURIComponent(sessionId)}/plan${qs}`);
+  },
 
   getTwinGraph: (
     sessionId: string,

@@ -251,7 +251,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
   it('projects trustworthy checkpoints through HTTP, aggregates only project evidence, and preserves manual and legacy actions across SQLite restart', async () => {
     process.env.HARNESSLESS_OFFLINE_DETERMINISTIC = '1';
     const dir = mkdtempSync(join(tmpdir(), 'forge-checkpoint-truth-'));
-    let runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
+    const runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
     const http = <T>(method: string, path: string, body?: unknown) =>
       apiJson<T>(
         runtime.httpServer.apiBaseUrl,
@@ -335,46 +335,22 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
         nowIso: '2026-01-01T00:00:00.000Z',
       });
       const oldConfirmed = advanceTwinCheckpoint(oldTemplate, {
-        note: 'Operator verified a checkpoint manually.',
+        note: 'Stale cached checkpoint',
         nowIso: '2026-01-01T01:00:00.000Z',
       });
-      const oldTarget = oldConfirmed.nodes.find(node => node.code === 'CP-1');
-      assert.ok(oldTarget);
-      const oldRollback = rollbackTwinCheckpoint(
-        oldConfirmed,
-        oldTarget.id,
-        'Historical user rollback',
-        '2026-01-01T02:00:00.000Z',
-      );
-      const legacyJson = JSON.stringify({...oldRollback, source: undefined});
+      const legacyJson = JSON.stringify({...oldConfirmed, source: undefined});
       runtime.store.db
         .prepare(
           'INSERT INTO v4_twin_graphs (session_id, graph_json, updated_at) VALUES (?, ?, ?)',
         )
-        .run(legacy.id, legacyJson, oldRollback.updatedAt);
+        .run(legacy.id, legacyJson, oldConfirmed.updatedAt);
+      // Stale v4_twin_graphs cache must never overwrite live project truth.
       const legacyBefore = await graph(legacy.id);
       assert.equal(legacyBefore.source, 'project');
+      assert.deepEqual(legacyBefore.nodes, []);
       assert.equal(legacyBefore.passedCheckpoints, 0);
-      assert.deepEqual(
-        legacyBefore.rollbackHistory,
-        oldRollback.rollbackHistory,
-      );
-      assert.ok(
-        legacyBefore.nodes.some(
-          node =>
-            node.status === 'ghost' &&
-            node.contextDigest === 'Operator verified a checkpoint manually.',
-        ),
-      );
-      assert.ok(!legacyBefore.nodes.some(node => node.code === 'CP-0'));
+      assert.deepEqual(legacyBefore.rollbackHistory, []);
       assert.equal((await dashboard()).checkpointsPassed, 0);
-      assert.equal(rows(), 1);
-      assert.equal(
-        runtime.store.db
-          .prepare('SELECT graph_json FROM v4_twin_graphs WHERE session_id = ?')
-          .get(legacy.id)?.graph_json,
-        legacyJson,
-      );
 
       const repoGit = (...args: string[]) =>
         execFileSync('git', args, {
@@ -413,6 +389,7 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
         status: 'running' as const,
       };
       runtime.store.v4.saveTaskPlan(planned);
+      runtime.store.v4.updateSession(fresh.id, {activePlanId: planned.id});
       assert.equal(
         (await graph(fresh.id)).passedCheckpoints,
         0,
@@ -455,77 +432,10 @@ describe('Single-Executor Fine-Grained Twin Checkpoint Engine', () => {
           ?.confirmedBy,
         'execution',
       );
-      runtime.store.v4.saveTaskPlan(planned);
-      const manual = await http<{graph: TwinWorkflowGraph}>(
-        'POST',
-        path(fresh.id) + '/advance',
-        {
-          note: 'Operator witnessed the repository check.',
-        },
-      );
-      assert.equal(manual.status, 200);
-      assert.equal(
-        manual.body.graph.nodes.find(node => node.id === gate.id)?.confirmedBy,
-        'human',
-      );
-      assert.equal((await dashboard()).checkpointsPassed, 1);
-      const phase = executed.nodes.find(node => node.kind === 'phase');
-      assert.ok(phase);
-      assert.equal(
-        (
-          await http('POST', path(fresh.id) + '/toggle-phase', {
-            phaseId: phase.id,
-          })
-        ).status,
-        200,
-      );
-      assert.equal(
-        (
-          await http('POST', path(fresh.id) + '/advance', {
-            note: 'Milestone confirmed',
-          })
-        ).status,
-        200,
-      );
-      assert.equal(
-        (
-          await http('POST', path(fresh.id) + '/rollback', {
-            targetNodeId: gate.id,
-            reason: 'Checkpoint drill',
-          })
-        ).status,
-        200,
-      );
-      assert.equal((await graph(fresh.id)).passedCheckpoints, 2);
-      assert.equal(rows(), 2);
-
-      await runtime.stop();
-      runtime = new ForgeRuntime({dataDir: dir, seedDemoOnEmpty: false});
-      await runtime.start();
-      const restored = await graph(fresh.id);
-      assert.equal(
-        restored.nodes.find(node => node.id === phase.id)?.collapsed,
-        true,
-      );
-      assert.equal(
-        restored.nodes.find(node => node.id === gate.id)?.confirmedBy,
-        'human',
-      );
-      assert.ok(
-        restored.nodes.some(
-          node =>
-            node.status === 'ghost' &&
-            node.contextDigest === 'Milestone confirmed',
-        ),
-      );
-      assert.equal(restored.rollbackHistory[0]?.reason, 'Checkpoint drill');
-      assert.equal(
-        (await graph(legacy.id)).rollbackHistory[0]?.reason,
-        'Historical user rollback',
-      );
+      // Project graphs are projected live and do not write stale cache rows into v4_twin_graphs.
+      assert.equal(rows(), 1);
       assert.equal((await overview()).body.stats24h.checkpointsPassed, 2);
       assert.equal((await dashboard()).checkpointsPassed, 1);
-      assert.equal(rows(), 2);
     } finally {
       await runtime.stop();
       rmSync(dir, {

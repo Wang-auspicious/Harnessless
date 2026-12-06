@@ -1,10 +1,11 @@
-import {useMemo, useRef, useState, type ReactElement} from 'react';
+import {useRef, useState, type ReactElement} from 'react';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
 import type {
-  TwinCheckpointNode,
-  TwinWorkflowGraph,
-} from '../../../../shared/twin-checkpoint-types.ts';
-import type {TaskDecompositionPlan} from '../../api/v4-types.ts';
+  SessionPlanPhase,
+  SessionPlanTaskItem,
+  SessionPlanTaskStatus,
+  SessionPlanView,
+} from '../../../../shared/session-plan-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import './center-edge-task-drawer.css';
@@ -22,21 +23,18 @@ export interface DrawerTaskItem {
 
 export interface CenterEdgeTaskDrawerProps {
   readonly sessionTitle: string;
-  readonly twinGraph: TwinWorkflowGraph | null;
-  readonly activePlan: TaskDecompositionPlan | null;
+  readonly plan: SessionPlanView | null;
   readonly activeTaskId?: string | null;
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onOpenTaskInFlow: (task: DrawerTaskItem) => void;
 }
 
-function cleanPhaseLabel(code: string, title: string): string {
-  const escaped = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const num = code.replace(/^P/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function cleanPhaseLabel(order: number, title: string): string {
   const stripped = title
     .replace(
       new RegExp(
-        `^(?:阶段\\s*(?:${escaped}|${num})|Phase\\s*(?:${escaped}|${num})|${escaped})\\s*[·:\\-]?\\s*`,
+        `^(?:阶段\\s*(?:P?${order})|Phase\\s*(?:P?${order})|P${order})\\s*[·:\\-：]?\\s*`,
         'i',
       ),
       '',
@@ -45,90 +43,40 @@ function cleanPhaseLabel(code: string, title: string): string {
   return stripped || title;
 }
 
-function buildTaskMarkdown(
-  node: TwinCheckpointNode,
-  phaseCode: string,
-  phaseTitle: string,
-  language: StudioLang,
-): string {
-  const code = node.code.replace(/^T/i, '');
-  const cleanPhase = cleanPhaseLabel(phaseCode, phaseTitle);
-  const sha = node.checkpointHash ? node.checkpointHash.slice(0, 10) : 'none';
-  const scopeList = node.fileScope?.length ? node.fileScope : [];
-  const frontmatter = [
-    '---',
-    `task: "${code}"`,
-    `title: "${node.title.replace(/"/g, '\\"')}"`,
-    `phase: "${phaseCode} · ${cleanPhase.replace(/"/g, '\\"')}"`,
-    `status: "${node.status}"`,
-    `commit: "${sha}"`,
-    ...(scopeList.length
-      ? [`file_scope: [${scopeList.map(f => `"${f}"`).join(', ')}]`]
-      : []),
-    ...(node.updatedAt ? [`updated_at: "${node.updatedAt}"`] : []),
-    '---',
-  ];
+function shortTaskCode(code: string): string {
+  const numeric = code.replace(/^(?:Task\s+|T)/i, '').trim();
+  return numeric ? `T${numeric}` : code;
+}
 
-  const lines = [
-    ...frontmatter,
-    '',
-    `# ${code} · ${node.title}`,
-    '',
-    `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
-    '| --- | --- |',
-    `| **${t(language, '阶段', 'Phase')}** | \`${phaseCode}\` ${cleanPhase} |`,
-    `| **${t(language, '状态', 'Status')}** | \`${node.status}\` |`,
-    `| **Commit** | ${node.checkpointHash ? `\`${sha}\`` : '—'} |`,
-  ];
+function toFlowStatus(status: SessionPlanTaskStatus): DrawerTaskItem['status'] {
+  if (status === 'completed') return 'passed';
+  if (status === 'in_progress') return 'active';
+  if (status === 'failed' || status === 'blocked') return 'failed';
+  return 'pending';
+}
 
-  if (scopeList.length) {
-    lines.push(
-      `| **${t(language, '文件域', 'File Scope')}** | ${scopeList.map(f => `\`${f}\``).join(', ')} |`,
-    );
-  }
-  if (typeof node.attempt === 'number' && node.attempt > 1) {
-    lines.push(
-      `| **${t(language, '尝试轮次', 'Attempt')}** | #${node.attempt} |`,
-    );
-  }
-
-  const desc = (node.description || '').trim();
-  const inputC = (node.inputContract || '').trim();
-  const outputC = (node.outputContract || '').trim();
-  if (desc || inputC || outputC) {
-    lines.push('', `## ${t(language, '规格与交付契约', 'Spec & Contract')}`);
-    if (desc) lines.push('', desc);
-    if (inputC) {
-      lines.push(
-        '',
-        `**${t(language, '输入前置', 'Input Contract')}**: ${inputC}`,
-      );
-    }
-    if (outputC && outputC !== desc) {
-      lines.push(
-        '',
-        `**${t(language, '交付输出', 'Output Contract')}**: ${outputC}`,
-      );
-    }
-  }
-
-  if (node.acceptanceChecks?.length) {
-    const checked = node.status === 'passed' ? 'x' : ' ';
-    lines.push(
-      '',
-      `## ${t(language, '验收检查项', 'Verification Checklist')}`,
-      '',
-      ...node.acceptanceChecks.map(c => `- [${checked}] ${c}`),
-    );
-  }
-
-  return lines.join('\n');
+function toDrawerTaskItem(
+  phase: SessionPlanPhase,
+  task: SessionPlanTaskItem,
+): DrawerTaskItem {
+  const phaseCode = `P${phase.order}`;
+  const status = toFlowStatus(task.status);
+  const codeNum = task.code.replace(/^Task\s+/i, '').trim() || task.code;
+  return {
+    id: task.id,
+    code: codeNum,
+    phaseCode,
+    phaseTitle: phase.title,
+    title: task.title,
+    status,
+    markdown: `# ${task.code}: ${task.title}\n\n- **Phase**: ${phase.title}\n- **Status**: \`${task.status}\``,
+    linkedTaskId: task.linkedThreadId ?? task.id,
+  };
 }
 
 export function CenterEdgeTaskDrawer({
   sessionTitle,
-  twinGraph,
-  activePlan,
+  plan,
   activeTaskId = null,
   language,
   onOpenTaskInFlow,
@@ -140,131 +88,11 @@ export function CenterEdgeTaskDrawer({
   );
   const leaveTimer = useRef<number | null>(null);
 
-  const groups = useMemo(() => {
-    const out: {
-      readonly code: string;
-      readonly title: string;
-      readonly tasks: DrawerTaskItem[];
-    }[] = [];
+  if (!plan || plan.totalCount === 0) return null;
 
-    if (twinGraph && twinGraph.nodes.length > 0) {
-      const liveNodes = twinGraph.nodes.filter(n => n.status !== 'ghost');
-      const phases = liveNodes.filter(n => n.kind === 'phase');
-      const tasks = liveNodes.filter(n => n.kind === 'task');
-      if (phases.length > 0 && tasks.length > 0) {
-        for (const p of phases) {
-          const pTasks = tasks
-            .filter(tk => tk.parentPhaseId === p.id)
-            .map(tk => ({
-              id: tk.id,
-              code: tk.code.replace(/^T/i, ''),
-              phaseCode: p.code,
-              phaseTitle: p.title,
-              title: tk.title,
-              status:
-                tk.status === 'passed'
-                  ? ('passed' as const)
-                  : tk.status === 'active'
-                    ? ('active' as const)
-                    : tk.status === 'failed'
-                      ? ('failed' as const)
-                      : ('pending' as const),
-              markdown: buildTaskMarkdown(tk, p.code, p.title, language),
-              linkedTaskId: tk.id,
-            }));
-          if (pTasks.length > 0) {
-            out.push({code: p.code, title: p.title, tasks: pTasks});
-          }
-        }
-      }
-    }
-
-    if (out.length === 0 && activePlan && activePlan.tasks.length > 0) {
-      const byWave = new Map<number, DrawerTaskItem[]>();
-      activePlan.tasks.forEach((tk, idx) => {
-        const wave =
-          typeof tk.waveIndex === 'number' && Number.isFinite(tk.waveIndex)
-            ? tk.waveIndex
-            : 0;
-        const arr = byWave.get(wave) ?? [];
-        const code = `${wave + 1}.${arr.length + 1}`;
-        const phaseCode = `P${wave + 1}`;
-        const phaseTitle = t(
-          language,
-          `阶段 P${wave + 1}`,
-          `Phase ${wave + 1}`,
-        );
-        const st =
-          tk.status === 'completed'
-            ? 'passed'
-            : tk.status === 'running'
-              ? 'active'
-              : tk.status === 'failed'
-                ? 'failed'
-                : 'pending';
-        const scope =
-          Array.isArray(tk.fileScope) && tk.fileScope.length
-            ? tk.fileScope.map(f => `\`${f}\``).join(', ')
-            : '—';
-        arr.push({
-          id: tk.id || `plan-t-${idx}`,
-          code,
-          phaseCode,
-          phaseTitle,
-          title: tk.title,
-          status: st,
-          markdown: [
-            '---',
-            `task: "${code}"`,
-            `title: "${tk.title.replace(/"/g, '\\"')}"`,
-            `phase: "${phaseCode}"`,
-            `status: "${st}"`,
-            ...(Array.isArray(tk.fileScope) && tk.fileScope.length
-              ? [`file_scope: [${tk.fileScope.map(f => `"${f}"`).join(', ')}]`]
-              : []),
-            '---',
-            '',
-            `# ${code} · ${tk.title}`,
-            '',
-            `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
-            '| --- | --- |',
-            `| **${t(language, '阶段', 'Phase')}** | \`${phaseCode}\` |`,
-            `| **${t(language, '状态', 'Status')}** | \`${st}\` |`,
-            ...(Array.isArray(tk.fileScope) && tk.fileScope.length
-              ? [`| **${t(language, '文件域', 'File Scope')}** | ${scope} |`]
-              : []),
-            ...(tk.description?.trim()
-              ? [
-                  '',
-                  `## ${t(language, '规格摘要', 'Spec Summary')}`,
-                  '',
-                  tk.description.trim(),
-                ]
-              : []),
-          ].join('\n'),
-          linkedTaskId: tk.id,
-        });
-        byWave.set(wave, arr);
-      });
-      for (const [w, tasks] of Array.from(byWave.entries()).sort(
-        (a, b) => a[0] - b[0],
-      )) {
-        out.push({
-          code: `P${w + 1}`,
-          title: t(language, `阶段 P${w + 1}`, `Phase ${w + 1}`),
-          tasks,
-        });
-      }
-    }
-
-    return out;
-  }, [twinGraph, activePlan, language]);
-
-  const allTasks = useMemo(() => groups.flatMap(g => g.tasks), [groups]);
-  if (allTasks.length === 0) return null;
-
-  const doneCount = allTasks.filter(tk => tk.status === 'passed').length;
-  const pct = Math.round((doneCount / Math.max(1, allTasks.length)) * 100);
+  const doneCount = plan.completedCount;
+  const totalCount = plan.totalCount;
+  const pct = plan.percent;
   const isOpen = hovered || pinned;
 
   const handleEnter = (): void => {
@@ -286,18 +114,19 @@ export function CenterEdgeTaskDrawer({
     <div
       className={`ced-root ${isOpen ? 'is-open' : ''}`}
       data-testid="center-edge-task-drawer"
+      data-plan-source={plan.source}
+      data-plan-revision={plan.revision}
       onMouseEnter={handleEnter}
       onMouseLeave={handleLeave}
     >
-      {/* Semi-hidden right-edge vertical progress tab */}
       <button
         type="button"
         className="ced-edge-handle"
         data-testid="center-edge-task-handle"
         aria-label={t(
           language,
-          `任务进度 ${doneCount}/${allTasks.length} (${pct}%)`,
-          `Task progress ${doneCount}/${allTasks.length} (${pct}%)`,
+          `任务进度 ${doneCount}/${totalCount} (${pct}%)`,
+          `Task progress ${doneCount}/${totalCount} (${pct}%)`,
         )}
         onClick={() => setPinned(p => !p)}
       >
@@ -309,15 +138,14 @@ export function CenterEdgeTaskDrawer({
           />
         </span>
         <span className="ced-edge-pct">
-          {doneCount}/{allTasks.length}
+          {doneCount}/{totalCount}
         </span>
       </button>
 
-      {/* Floating Hover Task Menu Drawer */}
       <aside
         className="ced-drawer"
         data-testid="center-edge-task-panel"
-        aria-label={t(language, '任务进度与规格抽屉', 'Task progress drawer')}
+        aria-label={t(language, '任务进度与计划抽屉', 'Task progress drawer')}
       >
         <header className="ced-head">
           <div className="ced-head-top">
@@ -341,12 +169,15 @@ export function CenterEdgeTaskDrawer({
             </div>
           </div>
 
-          <div className="ced-progress-meta">
+          <div
+            className="ced-progress-meta"
+            data-testid="center-edge-task-summary"
+          >
             <span>
               {t(
                 language,
-                `已完成 ${doneCount} / ${allTasks.length} 个任务`,
-                `${doneCount} / ${allTasks.length} tasks done`,
+                `已完成 ${doneCount} / ${totalCount} 个任务`,
+                `${doneCount} / ${totalCount} tasks done`,
               )}
             </span>
             <strong>{pct}%</strong>
@@ -357,19 +188,27 @@ export function CenterEdgeTaskDrawer({
         </header>
 
         <div className="ced-body">
-          {groups.map(grp => {
-            const folded = collapsedPhases.has(grp.code);
-            const gDone = grp.tasks.filter(tk => tk.status === 'passed').length;
+          {plan.phases.map(phase => {
+            const phaseCode = `P${phase.order}`;
+            const phaseLabel = cleanPhaseLabel(phase.order, phase.title);
+            const folded = collapsedPhases.has(phase.id);
+            const phasePct = Math.round(
+              (phase.completedCount / Math.max(1, phase.totalCount)) * 100,
+            );
             return (
-              <section key={grp.code} className="ced-phase-group">
+              <section
+                key={phase.id}
+                className="ced-phase-group"
+                data-testid={`ced-phase-${phase.order}`}
+              >
                 <button
                   type="button"
                   className="ced-phase-head"
                   onClick={() =>
                     setCollapsedPhases(prev => {
                       const next = new Set(prev);
-                      if (next.has(grp.code)) next.delete(grp.code);
-                      else next.add(grp.code);
+                      if (next.has(phase.id)) next.delete(phase.id);
+                      else next.add(phase.id);
                       return next;
                     })
                   }
@@ -379,27 +218,19 @@ export function CenterEdgeTaskDrawer({
                       name={folded ? 'CaretRight' : 'CaretDown'}
                       size="xs"
                     />
-                    <span className="ced-phase-code">{grp.code}</span>
-                    <span
-                      className="ced-phase-title"
-                      title={cleanPhaseLabel(grp.code, grp.title)}
-                    >
-                      {clampVisualName(
-                        cleanPhaseLabel(grp.code, grp.title),
-                        26,
-                      )}
+                    <span className="ced-phase-code">{phaseCode}</span>
+                    <span className="ced-phase-title" title={phaseLabel}>
+                      {clampVisualName(phaseLabel, 26)}
                     </span>
                   </div>
                   <span className="ced-phase-count">
-                    {gDone}/{grp.tasks.length} (
-                    {Math.round((gDone / Math.max(1, grp.tasks.length)) * 100)}
-                    %)
+                    {phase.completedCount}/{phase.totalCount} ({phasePct}%)
                   </span>
                 </button>
 
                 {!folded ? (
                   <div className="ced-task-list">
-                    {grp.tasks.map(task => (
+                    {phase.tasks.map(task => (
                       <div
                         key={task.id}
                         className={`ced-task-row ${activeTaskId === task.id ? 'is-active' : ''}`}
@@ -407,19 +238,25 @@ export function CenterEdgeTaskDrawer({
                         <button
                           type="button"
                           className="ced-task-main"
-                          data-testid={`ced-task-${task.code}`}
-                          title={`${task.code} · ${task.title}`}
+                          data-testid={`ced-task-${task.id}`}
+                          data-task-status={task.status}
+                          title={`${task.code}: ${task.title}`}
                           onClick={() => {
                             setPinned(false);
                             setHovered(false);
-                            onOpenTaskInFlow(task);
+                            onOpenTaskInFlow(toDrawerTaskItem(phase, task));
                           }}
                         >
-                          <span className={`ced-task-dot is-${task.status}`} />
+                          <span
+                            className={`ced-task-dot is-${task.status}`}
+                            aria-hidden="true"
+                          />
                           <span className="ced-task-name">
-                            {`Task ${task.code}: ${task.title}`}
+                            {`${task.code}: ${task.title}`}
                           </span>
-                          <span className="ced-task-code">{`T${task.code}`}</span>
+                          <span className="ced-task-code">
+                            {shortTaskCode(task.code)}
+                          </span>
                         </button>
                       </div>
                     ))}

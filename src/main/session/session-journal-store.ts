@@ -389,6 +389,51 @@ export class SessionJournalStore {
     return entryRow?.turn_id ? String(entryRow.turn_id) : null;
   }
 
+  getLatestPlanSnapshot(
+    sessionId: string,
+    channelId?: string,
+    options?: {readonly excludeTurnId?: string},
+  ): SessionJournalEntry | null {
+    const rows = channelId
+      ? (this.db
+          .prepare(
+            `SELECT *
+             FROM session_journal_entries
+             WHERE session_id = ? AND channel_id = ? AND kind = 'plan_snapshot'
+               AND superseded_by_attempt_id IS NULL
+             ORDER BY seq DESC
+             LIMIT 8`,
+          )
+          .all(sessionId, channelId) as SqlRow[])
+      : (this.db
+          .prepare(
+            `SELECT *
+             FROM session_journal_entries
+             WHERE session_id = ? AND kind = 'plan_snapshot'
+               AND superseded_by_attempt_id IS NULL
+             ORDER BY seq DESC
+             LIMIT 8`,
+          )
+          .all(sessionId) as SqlRow[]);
+    for (const row of rows) {
+      if (
+        options?.excludeTurnId &&
+        String(row.turn_id) === options.excludeTurnId
+      ) {
+        continue;
+      }
+      const entry = mapEntryRow(row);
+      const hasPhases =
+        Array.isArray(entry.payload.phases) && entry.payload.phases.length > 0;
+      const hasItems =
+        Array.isArray(entry.payload.items) && entry.payload.items.length > 0;
+      if (hasPhases || hasItems) {
+        return entry;
+      }
+    }
+    return null;
+  }
+
   getLatestPlan(
     sessionId: string,
     channelId: string,
@@ -397,36 +442,46 @@ export class SessionJournalStore {
       readonly excludeTurnId?: string;
     },
   ): readonly ConversationPlanItem[] | undefined {
-    const rows = this.db
-      .prepare(
-        `SELECT turn_id, payload_json
-         FROM session_journal_entries
-         WHERE session_id = ? AND channel_id = ? AND kind = 'plan_snapshot'
-           AND superseded_by_attempt_id IS NULL
-         ORDER BY seq DESC
-         LIMIT 8`,
-      )
-      .all(sessionId, channelId) as Array<{
-      turn_id?: string;
-      payload_json?: string;
-    }>;
-    for (const row of rows) {
-      if (options?.excludeTurnId && row.turn_id === options.excludeTurnId) {
-        continue;
+    const entry = this.getLatestPlanSnapshot(sessionId, channelId, {
+      excludeTurnId: options?.excludeTurnId,
+    });
+    if (!entry) return undefined;
+    const payload = entry.payload;
+    let items: ConversationPlanItem[] | null = Array.isArray(payload.items)
+      ? (payload.items as ConversationPlanItem[])
+      : null;
+    if ((!items || items.length === 0) && Array.isArray(payload.phases)) {
+      items = [];
+      for (const phase of payload.phases) {
+        if (!phase || typeof phase !== 'object') continue;
+        const pRec = phase as Record<string, unknown>;
+        const pTitle = typeof pRec.title === 'string' ? pRec.title.trim() : '';
+        const tasks = Array.isArray(pRec.tasks) ? pRec.tasks : [];
+        for (const task of tasks) {
+          if (!task || typeof task !== 'object') continue;
+          const tRec = task as Record<string, unknown>;
+          const text = String(tRec.title ?? tRec.content ?? '').trim();
+          const st =
+            tRec.status === 'completed'
+              ? 'completed'
+              : tRec.status === 'in_progress'
+                ? 'in_progress'
+                : 'pending';
+          if (!text) continue;
+          items.push({
+            content: pTitle ? `[${pTitle}] ${text}` : text,
+            status: st,
+          });
+        }
       }
-      const payload = parsePayload(row.payload_json);
-      const items = Array.isArray(payload.items)
-        ? (payload.items as ConversationPlanItem[])
-        : null;
-      if (!items || items.length === 0) continue;
-      if (options?.onlyIncomplete) {
-        return items.some(item => item.status !== 'completed')
-          ? items
-          : undefined;
-      }
-      return items;
     }
-    return undefined;
+    if (!items || items.length === 0) return undefined;
+    if (options?.onlyIncomplete) {
+      return items.some(item => item.status !== 'completed')
+        ? items
+        : undefined;
+    }
+    return items;
   }
 
   getTurn(turnId: string): SessionTurnSnapshot | null {

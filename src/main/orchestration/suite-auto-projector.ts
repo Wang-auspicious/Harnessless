@@ -15,6 +15,7 @@ import {
   BENCHMARK_PI_MODEL,
 } from '../providers/benchmark-model-lock.ts';
 import {validFileScope} from '../bots/scoped-bot-edit.ts';
+import {projectSessionPlan} from '../session/session-plan-projection.ts';
 
 const key = (kind: string, ...parts: string[]) =>
   'view-' + kind + '-' + sha256Canonical(parts).slice(0, 24);
@@ -80,9 +81,7 @@ export class SuiteAutoProjector {
   }
   replayAll() {
     const sessions = this.store.v4.listSessions();
-    for (const session of sessions)
-      if (session.activePlanId || this.record('plan/' + session.id))
-        this.syncPlan(session.id);
+    for (const session of sessions) this.syncPlan(session.id);
     for (const thread of listChiefThreads(this.store))
       this.syncThread(thread.id);
     for (const m of this.store.suite.listMeetings())
@@ -93,9 +92,20 @@ export class SuiteAutoProjector {
     if (!this.initialized) this.replayAll();
   }
   observe(event: V4SseEvent) {
-    if (event.type === 'v4.plan.updated' || event.type === 'v4.task.updated')
+    if (
+      event.type === 'session.plan.updated' ||
+      event.type === 'v4.plan.updated' ||
+      event.type === 'v4.task.updated' ||
+      event.type === 'v4.ship.ready'
+    ) {
       this.syncPlan(event.sessionId);
-    if (event.type === 'v4.ship.ready') this.syncPlan(event.sessionId);
+    }
+    if (
+      event.type === 'session.journal.entry' &&
+      event.entry.kind === 'plan_snapshot'
+    ) {
+      this.syncPlan(event.sessionId);
+    }
   }
 
   private writeCard(
@@ -154,76 +164,95 @@ export class SuiteAutoProjector {
     const project = this.project(sessionId);
     if (!project) return;
     const {session, repo} = project;
-    const plan = session.activePlanId
-      ? this.store.v4.getTaskPlan(session.activePlanId)
-      : null;
-    if (!plan || plan.sessionId !== sessionId) {
-      if (!session.activePlanId && this.record('plan/' + sessionId))
+    const source = 'plan/' + sessionId;
+
+    const planView = projectSessionPlan(this.store, sessionId);
+    const useSinglePlan =
+      (planView.source === 'journal_plan' ||
+        planView.source === 'spec_tasks') &&
+      planView.totalCount > 0;
+    const legacyPlan =
+      !useSinglePlan && session.activePlanId
+        ? this.store.v4.getTaskPlan(session.activePlanId)
+        : null;
+    const activeLegacy =
+      legacyPlan && legacyPlan.sessionId === sessionId ? legacyPlan : null;
+
+    const planKey = useSinglePlan
+      ? planView.source
+      : activeLegacy
+        ? activeLegacy.id
+        : null;
+    const nodes = useSinglePlan
+      ? planView.phases.flatMap(phase =>
+          phase.tasks.map(task => {
+            const owner = task.ownerLabel ?? 'master';
+            return {
+              id: task.id,
+              title: `${task.code}: ${task.title}`,
+              description: phase.title,
+              status: (task.status === 'completed'
+                ? 'done'
+                : task.status === 'blocked' || task.status === 'failed'
+                  ? 'blocked'
+                  : 'open') as EngineeringTaskStatus,
+              assigneeName: owner,
+              assigneeVendor:
+                owner === 'master'
+                  ? ('master' as VendorBrandId)
+                  : taskReceiptVendor(owner),
+              linkedEntityLabel: `${phase.title} · ${task.status}`,
+              proposedPaths: [] as string[],
+            };
+          }),
+        )
+      : activeLegacy
+        ? activeLegacy.tasks.map(node => ({
+            id: node.id,
+            title: node.title,
+            description: node.description,
+            status: (node.status === 'completed'
+              ? 'done'
+              : ['failed', 'paused'].includes(node.status)
+                ? 'blocked'
+                : 'open') as EngineeringTaskStatus,
+            assigneeName: node.assignedKernel,
+            assigneeVendor: (node.assignedKernel === 'gemini-cli'
+              ? 'gemini'
+              : node.assignedKernel) as VendorBrandId,
+            linkedEntityLabel: 'Wave ' + node.waveIndex + ' · ' + node.status,
+            proposedPaths: (Array.isArray(node.fileScope) ? node.fileScope : [])
+              .filter(path => validFileScope([path]))
+              .slice(0, 4),
+          }))
+        : [];
+
+    if (!planKey || nodes.length === 0) {
+      if (this.record(source)) {
         this.store.atomic(() => {
           this.store.db
             .prepare(
               "INSERT OR IGNORE INTO v4_suite_archived_tasks(task_id) SELECT record_id FROM v4_suite_projection_state WHERE session_id=? AND source_key LIKE 'wbs/%'",
             )
             .run(sessionId);
-          this.saved('plan/' + sessionId, sessionId, 'no-active-plan', '');
+          this.saved(source, sessionId, 'no-active-plan', '');
         });
+      }
       return;
     }
-    const revision = sha256Canonical([
-      plan.id,
-      plan.tasks.map(t => [
-        t.id,
-        t.title,
-        t.description,
-        t.status,
-        t.assignedKernel,
-        t.waveIndex,
-        t.fileScope,
-        t.executionKind,
-      ]),
-      repo.verifyCommand,
-    ]);
-    const source = 'plan/' + sessionId;
+
+    const revision = sha256Canonical([planKey, nodes, repo.verifyCommand]);
     if (this.record(source)?.revision === revision) return;
     this.store.atomic(() => {
       const keep = new Set<string>();
-      for (const node of plan.tasks) {
-        const current = key('plan', sessionId, plan.id, node.id);
-        // Adopt Phase 0's cards for this WBS node. Keep user-created and Chief thread tasks separate.
-        const legacy = this.store.db
-          .prepare(
-            `SELECT t.id FROM v4_engineering_tasks t WHERE t.session_id=? AND t.linked_entity_type='plan'
-          AND t.linked_entity_id=? AND t.linked_entity_label LIKE 'Wave %' AND t.title=? AND t.description=?
-          AND t.id NOT IN (SELECT task_id FROM v4_suite_archived_tasks)
-          AND t.id NOT IN (SELECT record_id FROM v4_suite_projection_state) ORDER BY t.created_at DESC LIMIT 1`,
-          )
-          .get(sessionId, node.id, node.title, node.description);
-        const nodeSource = 'wbs/' + sessionId + '/' + plan.id + '/' + node.id;
+      for (const node of nodes) {
+        const nodeSource = `wbs/${sessionId}/${planKey}/${node.id}`;
         const prior = this.record(nodeSource);
-        const id = String(prior?.record_id ?? legacy?.id ?? current);
-        const status: EngineeringTaskStatus =
-          node.status === 'completed'
-            ? 'done'
-            : ['failed', 'paused'].includes(node.status)
-              ? 'blocked'
-              : 'open';
-        const vendor =
-          node.assignedKernel === 'gemini-cli' ? 'gemini' : node.assignedKernel;
-        const proposedPaths = (
-          Array.isArray(node.fileScope) ? node.fileScope : []
-        )
-          .filter(path => validFileScope([path]))
-          .slice(0, 4);
-        const nodeRevision = sha256Canonical([
-          node.title,
-          node.description,
-          node.status,
-          node.assignedKernel,
-          node.waveIndex,
-          proposedPaths,
-          repo.verifyCommand,
-        ]);
-        if (prior?.revision !== nodeRevision)
+        const id = String(
+          prior?.record_id ?? key('plan', sessionId, planKey, node.id),
+        );
+        const nodeRevision = sha256Canonical([node, repo.verifyCommand]);
+        if (prior?.revision !== nodeRevision) {
           this.writeCard(
             id,
             sessionId,
@@ -232,19 +261,20 @@ export class SuiteAutoProjector {
             basename(repo.localPath),
             {
               repoPath: repo.localPath,
-              proposedPaths,
+              proposedPaths: node.proposedPaths,
               authorizedPaths: [],
               verifyCommand: repo.verifyCommand,
             },
             {
               title: node.title,
               description: node.description,
-              status,
-              assigneeName: node.assignedKernel,
-              assigneeVendor: vendor,
-              linkedEntityLabel: 'Wave ' + node.waveIndex + ' · ' + node.status,
+              status: node.status,
+              assigneeName: node.assigneeName,
+              assigneeVendor: node.assigneeVendor,
+              linkedEntityLabel: node.linkedEntityLabel,
             },
           );
+        }
         this.store.db
           .prepare('DELETE FROM v4_suite_archived_tasks WHERE task_id=?')
           .run(id);
@@ -253,18 +283,19 @@ export class SuiteAutoProjector {
       }
       const owned = this.store.db
         .prepare(
-          `SELECT DISTINCT t.id FROM v4_engineering_tasks t WHERE t.session_id=? AND t.linked_entity_type='plan' AND
-        (EXISTS(SELECT 1 FROM v4_suite_projection_state p WHERE p.record_id=t.id AND p.session_id=? AND p.source_key LIKE 'wbs/%') OR
-         (t.linked_entity_label LIKE 'Wave %' AND EXISTS (SELECT 1 FROM v4_task_plans old,json_each(old.tasks_json) n WHERE old.session_id=t.session_id
-           AND json_extract(n.value,'$.id')=t.linked_entity_id AND json_extract(n.value,'$.title')=t.title)))`,
+          `SELECT DISTINCT record_id AS id FROM v4_suite_projection_state
+           WHERE session_id=? AND source_key LIKE 'wbs/%'`,
         )
-        .all(sessionId, sessionId);
-      for (const item of owned)
-        if (!keep.has(String(item.id)))
+        .all(sessionId);
+      for (const item of owned) {
+        const itemId = String(item.id);
+        if (itemId && !keep.has(itemId)) {
           this.store.db
             .prepare('INSERT OR IGNORE INTO v4_suite_archived_tasks VALUES (?)')
-            .run(String(item.id));
-      this.saved(source, sessionId, revision, plan.id);
+            .run(itemId);
+        }
+      }
+      this.saved(source, sessionId, revision, planKey);
     });
   }
 
@@ -438,18 +469,21 @@ export class SuiteAutoProjector {
       const routeBlocked = routing?.kind === 'route-blocked';
       const failed =
         thread.status === 'failed' ||
-        routeBlocked ||
-        checkpoint?.kind === 'failed-checkpoint' ||
-        gate?.data.passed === false ||
-        active.at(-1)?.kind === 'worker-failed';
+        (thread.status !== 'done' &&
+          (routeBlocked ||
+            checkpoint?.kind === 'failed-checkpoint' ||
+            gate?.data.passed === false ||
+            active.at(-1)?.kind === 'worker-failed'));
       const status: EngineeringTaskStatus = failed
         ? 'blocked'
-        : gate?.data.passed === true ||
-            (Boolean(worker) && thread.status === 'ready')
-          ? 'in_review'
-          : thread.status === 'paused'
-            ? 'blocked'
-            : 'open';
+        : thread.status === 'done'
+          ? 'done'
+          : gate?.data.passed === true ||
+              (Boolean(worker) && thread.status === 'ready')
+            ? 'in_review'
+            : thread.status === 'paused' || thread.status === 'awaiting_human'
+              ? 'blocked'
+              : 'open';
       const id = key('thread', threadId);
       const repo = project.repo;
       const title = thread.title;

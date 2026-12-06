@@ -52,6 +52,7 @@ import {
   listUnifiedThreads,
 } from '../bots/thread-projection.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
+import {projectSessionPlan} from '../session/session-plan-projection.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
   isQuickChatPage,
@@ -1353,6 +1354,18 @@ export async function handleV4Route(
 
   if (method === 'POST' && path === '/api/v4/gateway/sync') {
     helpers.sendJson(res, 200, await master.gateway.syncLocalGateway());
+    return true;
+  }
+
+  const sessionPlanMatch = /^\/api\/sessions\/([^/]+)\/plan$/.exec(path);
+  if (method === 'GET' && sessionPlanMatch) {
+    const sessionId = decodeURIComponent(sessionPlanMatch[1]!);
+    const channelId = url.searchParams.get('channelId') ?? undefined;
+    const plan = projectSessionPlan(master.getStore(), sessionId, {
+      channelId,
+      journalStore: master.sessionRunner.journalStore,
+    });
+    helpers.sendJson(res, 200, {plan});
     return true;
   }
 

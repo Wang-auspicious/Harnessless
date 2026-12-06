@@ -16,6 +16,12 @@ import {
 } from '../providers/host-control-plane-bridge.ts';
 import type {LocalCliId} from '../providers/local-cli-discovery.ts';
 import type {ConversationPlanItem} from '../../shared/v4-types.ts';
+import {
+  normalizePlanUpdatePayload,
+  type NormalizedPlanUpdatePayload,
+} from './session-plan-projection.ts';
+
+export {normalizePlanUpdatePayload, type NormalizedPlanUpdatePayload};
 
 const BRIDGE_HEADER = 'x-harnessless-bridge-token';
 
@@ -39,10 +45,51 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'plan_update',
     description:
-      'Publish or update the full multi-phase execution plan for the current session so the operator sees every phase and task status in real time.',
+      'Publish or update the full multi-phase execution plan for the current session upfront in Step 1 (with all phases and concrete sub-tasks), then update statuses in-place as each task starts, completes, blocks, or fails.',
     inputSchema: {
       type: 'object',
       properties: {
+        phases: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 12,
+          items: {
+            type: 'object',
+            properties: {
+              id: {type: 'string'},
+              title: {type: 'string'},
+              order: {type: 'number'},
+              tasks: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 24,
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: {type: 'string'},
+                    code: {type: 'string'},
+                    title: {type: 'string'},
+                    content: {type: 'string'},
+                    status: {
+                      type: 'string',
+                      enum: [
+                        'pending',
+                        'in_progress',
+                        'completed',
+                        'blocked',
+                        'failed',
+                      ],
+                    },
+                    ownerLabel: {type: 'string'},
+                    linkedThreadId: {type: 'string'},
+                  },
+                  required: ['status'],
+                },
+              },
+            },
+            required: ['title', 'tasks'],
+          },
+        },
         items: {
           type: 'array',
           minItems: 1,
@@ -51,18 +98,29 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
             type: 'object',
             properties: {
               id: {type: 'string'},
+              code: {type: 'string'},
               phase: {type: 'string'},
+              phaseId: {type: 'string'},
+              phaseTitle: {type: 'string'},
+              title: {type: 'string'},
               content: {type: 'string'},
               status: {
                 type: 'string',
-                enum: ['pending', 'in_progress', 'completed'],
+                enum: [
+                  'pending',
+                  'in_progress',
+                  'completed',
+                  'blocked',
+                  'failed',
+                ],
               },
+              ownerLabel: {type: 'string'},
+              linkedThreadId: {type: 'string'},
             },
-            required: ['content', 'status'],
+            required: ['status'],
           },
         },
       },
-      required: ['items'],
     },
   },
   {
@@ -126,30 +184,8 @@ export function buildHostToolDefinitions(
 export function normalizePlanUpdateItems(
   raw: unknown,
 ): readonly ConversationPlanItem[] | null {
-  if (!Array.isArray(raw) || raw.length === 0) return null;
-  const items: ConversationPlanItem[] = [];
-  for (const entry of raw.slice(0, 48)) {
-    if (!entry || typeof entry !== 'object') return null;
-    const record = entry as Record<string, unknown>;
-    const rawContent =
-      typeof record.content === 'string' ? record.content.trim() : '';
-    const phase = typeof record.phase === 'string' ? record.phase.trim() : '';
-    const status = record.status;
-    if (
-      !rawContent ||
-      (status !== 'pending' &&
-        status !== 'in_progress' &&
-        status !== 'completed')
-    ) {
-      return null;
-    }
-    const content =
-      phase && !rawContent.startsWith(`[${phase}]`)
-        ? `[${phase}] ${rawContent}`
-        : rawContent;
-    items.push({content: content.slice(0, 240), status});
-  }
-  return items.length > 0 ? items : null;
+  const normalized = normalizePlanUpdatePayload({items: raw});
+  return normalized ? normalized.items : null;
 }
 
 const PI_BRIDGE_EXTENSION_SOURCE = `import {readFileSync} from 'node:fs';

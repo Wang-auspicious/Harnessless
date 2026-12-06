@@ -8,6 +8,7 @@ import type {
   ConversationRunOptions,
   TurnWrapUpOption,
 } from '../../../shared/v4-types.ts';
+import type {SessionPlanView} from '../../../shared/session-plan-types.ts';
 import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
 import {BackgroundTasksDrawer} from '../components/v4/BackgroundTasksDrawer.tsx';
 import {SplitWorkspaceLayout} from '../components/v4/SplitWorkspaceLayout.tsx';
@@ -617,6 +618,7 @@ export function ForgeStudioApp({
     useState<DecisionLedgerItem | null>(null);
   const lastDecisionReplyFocus = useRef<string | null>(null);
   const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
+  const [sessionPlan, setSessionPlan] = useState<SessionPlanView | null>(null);
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -696,6 +698,7 @@ export function ForgeStudioApp({
     setPendingCommandApprovals([]);
     setSwarmSnapshot(null);
     setTwinGraph(null);
+    setSessionPlan(null);
     setSessionLoadError(null);
     setErrorText(null);
     setActiveThreadRootId(null);
@@ -823,19 +826,21 @@ export function ForgeStudioApp({
       const request = ++detailRequest.current;
       try {
         const isInbox = sessionId === BOT_INBOX_SESSION_ID;
-        const [next, appr, swarm, twinRes] = await Promise.all([
+        const [next, appr, swarm, twinRes, planRes] = await Promise.all([
           isInbox
             ? v4Api.openBotInbox(preferences.language)
             : v4Api.getSession(sessionId),
           v4Api.listCommandApprovals(sessionId).catch(() => null),
           v4Api.getSwarmSnapshot(sessionId).catch(() => null),
           isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
+          isInbox ? null : v4Api.getSessionPlan(sessionId).catch(() => null),
         ]);
         if (request !== detailRequest.current) return;
         setDetail(next);
         if (appr) setPendingCommandApprovals(appr.approvals);
         setSwarmSnapshot(swarm);
         setTwinGraph(twinRes?.graph ?? null);
+        setSessionPlan(planRes?.plan ?? null);
         setPreferredMode(next.session.mode);
         setSessionLoadError(null);
       } catch (err) {
@@ -1240,7 +1245,24 @@ export function ForgeStudioApp({
       }
     };
     const unsubscribe = v4Api.subscribeEvents(ev => {
-      if (!ev.type.startsWith('v4.')) return;
+      if (!ev.type.startsWith('v4.') && !ev.type.startsWith('session.')) return;
+      if (ev.type === 'session.plan.updated' && ev.plan) {
+        const nextPlan = ev.plan;
+        if (
+          activeSessionId &&
+          (!ev.sessionId || ev.sessionId === activeSessionId)
+        ) {
+          setSessionPlan(prev =>
+            !prev ||
+            prev.sessionId !== nextPlan.sessionId ||
+            nextPlan.revision >= prev.revision
+              ? nextPlan
+              : prev,
+          );
+        }
+        return;
+      }
+      if (ev.type.startsWith('session.')) return;
       if (ev.type === 'v4.chief.status' && ev.status) {
         const nextStatus = ev.status;
         setLiveTurns(prev => {
@@ -4248,8 +4270,7 @@ export function ForgeStudioApp({
         {activeNav === 'chat' && detail ? (
           <CenterEdgeTaskDrawer
             sessionTitle={detail.session.title}
-            twinGraph={twinGraph}
-            activePlan={detail.activePlan}
+            plan={sessionPlan}
             activeTaskId={focusedFlowTask?.id ?? null}
             language={language}
             theme={theme}
