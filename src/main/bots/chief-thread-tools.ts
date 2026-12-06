@@ -7,6 +7,10 @@ import {
   toolBatchCall,
 } from '../providers/tool-batch-labeler.ts';
 import {
+  parseThreadModelLabel,
+  resolveFlexibleCliModel,
+} from '../providers/flexible-model-resolver.ts';
+import {
   toolBatchGroups,
   withBatchLabels,
 } from '../../shared/tool-batch-label.ts';
@@ -2236,15 +2240,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     sender?: TurnSenderMeta,
   ) {
     const bot = resolveBotIdentity(thread.botId);
+    const parsedThreadRoute = parseThreadModelLabel(thread.modelLabel);
     const composerRun =
       thread.botId === (source.botId ?? 'chief-supervisor')
         ? source.composerRun
         : undefined;
     const targetCli = benchmarkModelLocked()
       ? 'pi'
-      : (composerRun?.cliId ?? bot.primaryCli);
+      : (composerRun?.cliId ?? parsedThreadRoute?.cliId ?? bot.primaryCli);
     const providerRoute =
-      !benchmarkModelLocked() && !composerRun?.cliId && !composerRun?.providerId
+      !benchmarkModelLocked() &&
+      !composerRun?.cliId &&
+      !composerRun?.providerId &&
+      !parsedThreadRoute?.cliId
         ? bot.providerRoute
         : null;
     const providerKey = providerRoute
@@ -2275,6 +2283,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       ? BENCHMARK_PI_MODEL
       : (providerRoute?.model ??
         composerRun?.model ??
+        parsedThreadRoute?.model ??
         (targetCli === bot.primaryCli ? bot.model : ''));
     const providerLabel = providerRoute ? 'DeepSeek' : targetCli;
     const ts = now();
@@ -2562,9 +2571,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             cliOverride: targetCli,
             modelOverride: benchmarkModelLocked()
               ? BENCHMARK_PI_MODEL
-              : targetCli === bot.primaryCli
-                ? bot.model.trim() || undefined
-                : undefined,
+              : requestedModel.trim() || undefined,
             cwd,
             enableTools: !benchmarkModelLocked(),
             readOnly: isReadOnly,
@@ -3159,7 +3166,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const effectiveMode = input.mode ?? 'single_worker';
       const requestedKind =
         input.threadKind ??
-        (isPlanningBot(input.botId) && !scope.length ? 'bot_task' : undefined);
+        ((isPlanningBot(input.botId) || Boolean(input.cliId || input.model)) &&
+        !scope.length
+          ? 'bot_task'
+          : undefined);
       const lightweight =
         !input.repoId ||
         ((requestedKind === 'bot_task' ||
@@ -3170,8 +3180,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (lightweight) {
         access(input.repoId ?? '', true);
         const bot = resolveBotIdentity(input.botId);
+        const hasExplicitRuntime = Boolean(
+          input.cliId?.trim() || input.model?.trim(),
+        );
+        const resolvedRuntime =
+          hasExplicitRuntime && !benchmarkModelLocked()
+            ? resolveFlexibleCliModel({
+                cliId: input.cliId,
+                model: input.model,
+                fallbackCliId: bot.primaryCli,
+                fallbackModel: bot.model,
+              })
+            : null;
         let sess = input.sessionId
-          ? store.v4.getSessionOrThrow(input.sessionId)
+          ? store.v4.getSession(input.sessionId)
           : store.v4.getSession(source.sourceSessionId);
         if (input.repoId) {
           const sessions = benchmarkModelLocked()
@@ -3191,6 +3213,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 source.sourcePostId,
                 input.repoId ?? sess.id,
                 bot.botId,
+                resolvedRuntime?.cliId ?? '',
+                resolvedRuntime?.model ?? '',
                 input.title,
                 input.goal,
                 effectiveMode,
@@ -3202,14 +3226,32 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .slice(0, 20);
         const existing = getChiefThread(store, id);
         if (existing) {
+          if (
+            resolvedRuntime &&
+            existing.modelLabel !== resolvedRuntime.modelLabel
+          ) {
+            sql
+              .prepare(
+                'UPDATE chief_threads SET model_label=?, updated_at=? WHERE id=?',
+              )
+              .run(resolvedRuntime.modelLabel, now(), id);
+            publishThreadSnapshot(store, master, id);
+          }
           if (existing.status === 'done' || existing.status === 'ready') {
-            return existing;
+            return get(id);
           }
           if (existing.status === 'running' || existing.status === 'starting') {
-            return existing;
+            return get(id);
           }
         } else {
           const createdAt = now();
+          const initialModelLabel = resolvedRuntime
+            ? resolvedRuntime.modelLabel
+            : bot.providerRoute && !benchmarkModelLocked()
+              ? `DeepSeek / ${bot.providerRoute.model}`
+              : bot.model
+                ? `${bot.primaryCli} · ${bot.model}`
+                : bot.primaryCli;
           sql
             .prepare(
               `INSERT INTO chief_threads(
@@ -3227,11 +3269,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
               bot.botId,
               threadKind,
               slot,
-              bot.providerRoute && !benchmarkModelLocked()
-                ? `DeepSeek / ${bot.providerRoute.model}`
-                : bot.model
-                  ? `${bot.primaryCli} · ${bot.model}`
-                  : bot.primaryCli,
+              initialModelLabel,
               input.goal.slice(0, 240),
               input.title,
               input.goal,
@@ -3481,10 +3519,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         });
     },
     async thread_steer(input: ChiefToolInput<'thread_steer'>) {
-      const thread = get(input.threadId);
+      let thread = get(input.threadId);
       event(thread.id, 'instruction', input);
-      const nextModelLabel =
-        source.composerRun?.cliId || source.composerRun?.model
+      const explicitSteerRuntime =
+        (input.cliId?.trim() || input.model?.trim()) && !benchmarkModelLocked()
+          ? resolveFlexibleCliModel({
+              cliId: input.cliId,
+              model: input.model,
+              fallbackCliId: parseThreadModelLabel(thread.modelLabel)?.cliId,
+              fallbackModel: parseThreadModelLabel(thread.modelLabel)?.model,
+            })
+          : null;
+      const nextModelLabel = explicitSteerRuntime
+        ? explicitSteerRuntime.modelLabel
+        : source.composerRun?.cliId || source.composerRun?.model
           ? [source.composerRun.cliId, source.composerRun.model]
               .filter(Boolean)
               .join(' · ')
@@ -3497,6 +3545,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           )
           .run(nextModelLabel, ts, thread.id);
         publishThreadSnapshot(store, master, thread.id);
+        thread = get(thread.id);
       }
       if (input.action === 'pause') {
         stopPersistentPi(store, thread.id);

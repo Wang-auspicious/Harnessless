@@ -63,6 +63,7 @@ export interface SidebarProjectGroup {
   readonly repoIds: readonly string[];
   readonly isActiveProject: boolean;
   readonly isCrossRepoBucket: boolean;
+  readonly directWorkers: readonly SidebarWorkerNode[];
   readonly sessions: readonly SidebarSessionNode[];
   readonly totalSessionCount: number;
   readonly totalWorkerCount: number;
@@ -482,9 +483,32 @@ export function buildSidebarProjectTree(
   }
 
   const visibleThreads = filteredThreads;
+  const sessionIdToProjectKey = new Map<string, string>();
+  for (const [key, bucket] of projectBuckets.entries()) {
+    for (const s of bucket.sessions) {
+      sessionIdToProjectKey.set(s.id, key);
+    }
+  }
   const workersBySessionId = new Map<string, UnifiedThreadProjection[]>();
+  const directWorkersByProject = new Map<string, UnifiedThreadProjection[]>();
   const inboxByProject = new Map<string, UnifiedThreadProjection[]>();
   for (const th of visibleThreads) {
+    const dispatchedFromMainBot =
+      th.sourceSessionId === BOT_INBOX_SESSION_ID ||
+      (Boolean(th.sourceSessionId) && th.sourceSessionId !== th.sessionId);
+    if (dispatchedFromMainBot) {
+      const projectKey =
+        (th.repoId ? repoIdToProjectKey.get(th.repoId) : undefined) ??
+        sessionIdToProjectKey.get(th.sessionId) ??
+        folderNameToProjectKey.get(th.repoLabel.toLowerCase()) ??
+        undefined;
+      if (projectKey && projectBuckets.has(projectKey)) {
+        const list = directWorkersByProject.get(projectKey) ?? [];
+        list.push(th);
+        directWorkersByProject.set(projectKey, list);
+        continue;
+      }
+    }
     const sessionId = workspaceSessionIdSet.has(th.sessionId)
       ? th.sessionId
       : workspaceSessionIdSet.has(th.sourceSessionId)
@@ -655,13 +679,6 @@ export function buildSidebarProjectTree(
         (s.id === BOT_INBOX_SESSION_ID
           ? inboxByProject.get(bucket.key)
           : workersBySessionId.get(s.id)) ?? [];
-      const latest = workers
-        .filter(th => !th.archived)
-        .sort(
-          (a, b) =>
-            b.createdAt.localeCompare(a.createdAt) ||
-            b.threadId.localeCompare(a.threadId),
-        )[0];
       const latestSucceededByTitle = new Map<string, string>();
       for (const th of workers) {
         if (
@@ -686,12 +703,7 @@ export function buildSidebarProjectTree(
         return Boolean(newerSuccess && newerSuccess > th.createdAt);
       };
       const isCurrent = (th: UnifiedThreadProjection) =>
-        Boolean(normalizedQuery) ||
-        (!th.archived &&
-          !isSupersededFailure(th) &&
-          (isWorkerThreadActive(th.status) ||
-            (th.sourcePostId || th.threadId) ===
-              (latest?.sourcePostId || latest?.threadId)));
+        Boolean(normalizedQuery) || (!th.archived && !isSupersededFailure(th));
       const workerNodes = buildWorkerTree(workers.filter(isCurrent));
       const historyNodes = buildWorkerTree(
         workers.filter(th => !isCurrent(th)),
@@ -771,34 +783,48 @@ export function buildSidebarProjectTree(
         );
       });
 
-    if (rootSessions.length === 0) continue;
+    const rawDirectWorkers = (
+      directWorkersByProject.get(bucket.key) ?? []
+    ).filter(th => Boolean(normalizedQuery) || !th.archived);
+    const directWorkers = buildWorkerTree(rawDirectWorkers);
+    const directCounts = countWorkerSubtree(directWorkers);
+
+    if (rootSessions.length === 0 && directWorkers.length === 0) continue;
 
     const countSessions = (nodes: readonly SidebarSessionNode[]): number =>
       nodes.reduce((acc, n) => acc + 1 + countSessions(n.forkChildren), 0);
 
+    const hasActiveWorkerInSubtree = (
+      nodes: readonly SidebarWorkerNode[],
+    ): boolean =>
+      nodes.some(
+        w =>
+          w.thread.threadId === input.activeLiveThreadId ||
+          hasActiveWorkerInSubtree(w.children),
+      );
+
     const hasActiveSession = (nodes: readonly SidebarSessionNode[]): boolean =>
+      hasActiveWorkerInSubtree(directWorkers) ||
       nodes.some(
         n =>
           (n.session.id !== BOT_INBOX_SESSION_ID &&
             n.session.id === input.activeSessionId) ||
           hasActiveSession(n.forkChildren) ||
-          n.workerNodes.some(
-            w => w.thread.threadId === input.activeLiveThreadId,
-          ),
+          hasActiveWorkerInSubtree(n.workerNodes),
       );
 
-    const totalWorkerCount = rootSessions.reduce(
-      (acc, n) => acc + n.totalWorkerCount,
-      0,
-    );
-    const activeWorkerCount = rootSessions.reduce(
-      (acc, n) => acc + n.activeWorkerCount,
-      0,
-    );
-    const attentionCount = rootSessions.reduce(
-      (acc, n) => acc + n.needsYouCount + n.attentionWorkerCount,
-      0,
-    );
+    const totalWorkerCount =
+      directCounts.total +
+      rootSessions.reduce((acc, n) => acc + n.totalWorkerCount, 0);
+    const activeWorkerCount =
+      directCounts.active +
+      rootSessions.reduce((acc, n) => acc + n.activeWorkerCount, 0);
+    const attentionCount =
+      directCounts.attention +
+      rootSessions.reduce(
+        (acc, n) => acc + n.needsYouCount + n.attentionWorkerCount,
+        0,
+      );
 
     const botPresenceMap = new Map<
       string,
@@ -834,6 +860,7 @@ export function buildSidebarProjectTree(
         if (n.forkChildren.length > 0) collectSessionBots(n.forkChildren);
       }
     };
+    collectWorkerBots(directWorkers);
     collectSessionBots(rootSessions);
     if (botPresenceMap.size === 0) {
       botPresenceMap.set('chief-supervisor', {
@@ -859,6 +886,7 @@ export function buildSidebarProjectTree(
       repoIds: [...bucket.repoIds],
       isActiveProject: hasActiveSession(rootSessions),
       isCrossRepoBucket: bucket.isCrossRepoBucket,
+      directWorkers,
       sessions: rootSessions,
       totalSessionCount: countSessions(rootSessions),
       totalWorkerCount,
@@ -872,6 +900,10 @@ export function buildSidebarProjectTree(
   // keeping cross-repo fallback last unless it is the only active one.
   const latestProjectUpdatedMs = (p: SidebarProjectGroup): number => {
     let best = 0;
+    for (const w of p.directWorkers) {
+      const wMs = Date.parse(w.thread.updatedAt);
+      if (Number.isFinite(wMs) && wMs > best) best = wMs;
+    }
     for (const s of p.sessions) {
       const sMs = Date.parse(s.session.updatedAt);
       if (Number.isFinite(sMs) && sMs > best) best = sMs;

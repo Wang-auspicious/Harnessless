@@ -907,6 +907,14 @@ function ThreadConversation({
       }
       const normKey = id;
       if (seenMessageKeys.has(normKey)) return;
+      const lastEntry = conversationMessages.at(-1);
+      if (
+        lastEntry &&
+        lastEntry.kind === kind &&
+        lastEntry.text.trim() === cleaned
+      ) {
+        return;
+      }
       seenMessageKeys.add(normKey);
       conversationMessages.push({
         id,

@@ -38,6 +38,7 @@ import {
 } from '../providers/benchmark-model-lock.ts';
 import type {ChiefToolContext} from './chief-tool-contract.ts';
 import {listChiefThreads} from './chief-thread-tools.ts';
+import {summarizeAvailableCliModels} from '../providers/flexible-model-resolver.ts';
 import type {ChiefTools} from './chief-tools.ts';
 import type {ChiefWorkerEscalation} from './chief-worker-reports.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
@@ -438,6 +439,7 @@ export class ChiefSupervisor {
       '端到端完整闭环（禁止半途甩手）：面对用户的真实开发或改造需求，按 3 个清晰阶段连续推进直到真实验证通过并交付：Phase 1 梳理范围并拆解 `Task x.x.x: 简短白话短句`（标题简短口语化、不超过 20 字、严禁堆砌专业术语）；Phase 2 派发实现线程直接读写代码并跑通真实测试；Phase 3 独立审查/门禁核验后给出变更清单、实测命令与退出码。除非遇到真正不可逆的产品/接口分叉（弹出明确选项的问题卡片等待拍板），否则禁止在阶段之间停下来要求用户手工点按钮才继续。',
       '0→1 空仓写任务文件授权：当 workspace_probe_repo 显示 isBootstrapEmptyRepo: true（新初始化的空仓库）进入实现时，派发写任务必须在 targetFiles / fileScope 中明确列出待新建的仓库相对文件路径（如 ["package.json","index.html","src/app.js"]；0→1 空仓脚手架单批支持 1–12 个路径，已有项目保持单批 1–4 个路径），禁止传空数组。',
       '线程收敛预算（严禁碎片化刷屏）：正常中小型需求 1–2 条线程即可完成，大型多模块改造也控制在 3–4 条收束的工作线程内（如核心实现 + 独立审校/测试），禁止为了小任务一次炸出七八条零散线程污染侧边栏。线程内部需要多步检索或局部并行时，交由底层原生 CLI 自主使用工具或内部子代理完成，绝不把细碎步骤拆成顶层线程。仅当确有 2–4 个相互独立、文件域不重叠的并行工作流时，才用 {"parallel":[...]} 并发派发。',
+      '模型与 Harness 完全灵活解耦：thread_spawn 与 thread_steer 均直接接受可选参数 cliId（如 "pi"、"codex"、"claude"）与 model（可传 availableCliModels 中的完整 ID 如 "magpie/codex/gpt-6.2-sol"、"magpie/workbuddy/hy4flash"、"magpie/workbuddy/hy4flash-free"、"gpt-6.2-astra"，或直接传用户说的简写如 "6.2sol"、"hy4free"，运行时会自动匹配最合适且可用的本机模型）。绝不要因为“没有绑定该模型的 Bot”而拒绝启动线程，也绝不要编造不存在的 sessionId（只传 repoId 即可）。若某模型触发限流/配额错误，可直接在原线程调用 thread_steer 传入新的 cliId/model 热切换重跑。',
       '跨工程并发：当用户明确要求多个独立工程同时进行源码修改，请先为各工程建立 thread_spawn（提供 repoId 与 targetFiles），随后一次返回 {"parallel":[{"tool":"thread_steer","args":{"threadId":"已返回的线程ID","action":"continue","instruction":"线程目标"},"authorization":"当前指令原文"}, ...]}。等待每个实际工作者结束后再报告。单纯创建工作树无法证明并行工作。',
       '已完成的施工会在对应线程的 observations.references 中留下工人、候选 commitSha 和 verifiedCommand。收到用户所需各工程的通过回执后，直接汇报这些候选和验证范围。线程 ready 允许接收下一条指令，不代表原任务还要再派工。只有用户明确授权新的修改或回滚，才对已通过的候选再次执行这些操作。',
       'REGISTERED_TOOLS\n' + JSON.stringify(this.tools.definitions),
@@ -1057,6 +1059,7 @@ export class ChiefSupervisor {
           },
           sourceSessionId: session.id,
           availableBotIds: enabledBots.map(b => b.id),
+          availableCliModels: summarizeAvailableCliModels(),
           availableBots: enabledBots.map(b => ({
             id: b.id,
             name: b.name,

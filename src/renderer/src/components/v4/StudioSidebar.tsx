@@ -923,10 +923,27 @@ export function StudioSidebar({
                       const displayTitle = cleanSidebarDisplayTitle(
                         localizeThreadTitle(th.title, language, displayBot),
                       );
+                      const shortModelTag = th.modelLabel
+                        ? th.modelLabel
+                            .split('·')
+                            .at(-1)
+                            ?.trim()
+                            .split('/')
+                            .at(-1)
+                            ?.trim() || ''
+                        : '';
                       const metaParts: string[] = [];
                       if (workspaceName) metaParts.push(workspaceName);
                       if (node.statusTag) metaParts.push(node.statusTag);
-                      else if (displayBot) metaParts.push(displayBot);
+                      if (
+                        shortModelTag &&
+                        shortModelTag !== 'CLI default' &&
+                        shortModelTag !== 'chief'
+                      ) {
+                        metaParts.push(shortModelTag);
+                      } else if (!node.statusTag && displayBot) {
+                        metaParts.push(displayBot);
+                      }
                       const branchText = node.branchLabel || '';
                       const hasMetaLine =
                         metaParts.length > 0 || Boolean(branchText);
@@ -1459,6 +1476,19 @@ export function StudioSidebar({
                         }
                       };
                       for (const proj of projectTree.projects) {
+                        for (const w of proj.directWorkers) {
+                          flatItems.push({
+                            kind: 'worker',
+                            group: w.isNeedsAttention
+                              ? 'attention'
+                              : w.isSpinning || w.isActive
+                                ? 'active'
+                                : 'recent',
+                            projectName: proj.folderName,
+                            parentSessionId: w.thread.sessionId,
+                            node: w,
+                          });
+                        }
                         for (const sn of proj.sessions) {
                           collectFlat(proj.folderName, sn);
                         }
@@ -1539,6 +1569,8 @@ export function StudioSidebar({
                       const folderExpanded =
                         expandedWorkflows[`ws:${project.key}`] ??
                         (project.isActiveProject ||
+                          project.activeWorkerCount > 0 ||
+                          project.directWorkers.length > 0 ||
                           Boolean(searchQuery.trim()));
 
                       return (
@@ -1645,7 +1677,19 @@ export function StudioSidebar({
                           </div>
 
                           {folderExpanded ? (
-                            <div className="csb-project-body">
+                            <div
+                              className="csb-project-body"
+                              data-testid={`sidebar-project-body-${project.folderName}`}
+                            >
+                              {project.directWorkers.map(worker =>
+                                renderWorkerNode(
+                                  worker,
+                                  worker.thread.sessionId,
+                                  1,
+                                  undefined,
+                                  false,
+                                ),
+                              )}
                               {project.sessions.map(sessionNode =>
                                 renderSessionNode(
                                   sessionNode,

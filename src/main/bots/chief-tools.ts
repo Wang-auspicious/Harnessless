@@ -227,12 +227,15 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             ),
         ];
         const threads = listChiefThreads(store);
+        const sessionRepoIds = new Set(sessions.map(s => s.repoId));
         const visible = store
           .listRepositories()
           .filter(
             r =>
               ctx.authorizedRepoIds.includes(r.id) &&
-              !isDemoWorkspacePath(r.localPath),
+              !isDemoWorkspacePath(r.localPath) &&
+              (sessionRepoIds.has(r.id) ||
+                master.chiefBenchmarkRepoIds.has(r.id)),
           );
         return (
           await Promise.all(
