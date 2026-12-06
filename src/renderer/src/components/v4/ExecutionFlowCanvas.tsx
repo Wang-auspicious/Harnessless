@@ -1,4 +1,11 @@
-import {useEffect, useMemo, useState, type ReactElement} from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from 'react';
 import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
@@ -14,7 +21,10 @@ import {AgentBrandIcon} from './AgentAvatar.tsx';
 import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {WorkspaceSource} from './WorkspaceSource.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './workspace-file-browser.css';
+import './workspace-file-wrap.css';
 import './execution-flow-canvas.css';
 
 export interface ExecutionFlowCanvasProps {
@@ -314,6 +324,30 @@ function buildFocusedTaskHorizontalLevel(
   };
 }
 
+const SPLIT_RATIO_STORAGE_KEY = 'harnessless.eflow.dagRatio';
+
+function parseFrontmatter(markdown: string): {
+  readonly fields: readonly {readonly key: string; readonly value: string}[];
+  readonly body: string;
+} {
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match) return {fields: [], body: markdown};
+  const fields: {readonly key: string; readonly value: string}[] = [];
+  for (const line of match[1]!.split(/\r?\n/)) {
+    const idx = line.indexOf(':');
+    if (idx <= 0) continue;
+    const key = line.slice(0, idx).trim();
+    const rawVal = line
+      .slice(idx + 1)
+      .trim()
+      .replace(/^["']|["']$/g, '');
+    if (key && rawVal && rawVal !== 'none') {
+      fields.push({key, value: rawVal});
+    }
+  }
+  return {fields, body: match[2]!.trimStart()};
+}
+
 function buildNodeMarkdownSummary(
   node: FlowCardNode | null,
   focusedTask: DrawerTaskItem | null,
@@ -328,15 +362,44 @@ function buildNodeMarkdownSummary(
     );
   }
   const lines = [
-    `### ${node.title}`,
+    '---',
+    `node: "${node.id}"`,
+    `stage: "${node.stageLabel.replace(/"/g, '\\"')}"`,
+    `status: "${node.status}"`,
+    `duration: "${node.durationLabel.replace(/"/g, '\\"')}"`,
+    ...(node.subtitle
+      ? [`executor: "${node.subtitle.replace(/"/g, '\\"')}"`]
+      : []),
+    '---',
     '',
-    `- **${t(language, '阶段', 'Stage')}**: \`${node.stageLabel}\` · **${t(language, '状态', 'Status')}**: \`${node.status}\` · **${t(language, '耗时', 'Duration')}**: ${node.durationLabel}`,
+    `# ${node.title}`,
     '',
-    node.description || '',
+    `| ${t(language, '字段', 'Field')} | ${t(language, '内容', 'Value')} |`,
+    '| --- | --- |',
+    `| **${t(language, '阶段', 'Stage')}** | \`${node.stageLabel}\` |`,
+    `| **${t(language, '状态', 'Status')}** | \`${node.status}\` |`,
+    `| **${t(language, '耗时', 'Duration')}** | ${node.durationLabel} |`,
+    ...(node.subtitle
+      ? [`| **${t(language, '执行体', 'Executor')}** | \`${node.subtitle}\` |`]
+      : []),
   ];
+  if (node.description?.trim()) {
+    lines.push(
+      '',
+      `## ${t(language, '任务说明', 'Description')}`,
+      '',
+      node.description.trim(),
+    );
+  }
+  if (node.inputRows.length > 0) {
+    lines.push('', `## ${t(language, '输入契约', 'Inputs')}`, '');
+    for (const r of node.inputRows.slice(0, 6)) {
+      lines.push(`- **${r.key}**: ${r.value}`);
+    }
+  }
   if (node.outputRows.length > 0) {
-    lines.push('', `#### ${t(language, '交付摘要', 'Output Summary')}`);
-    for (const r of node.outputRows.slice(0, 5)) {
+    lines.push('', `## ${t(language, '交付摘要', 'Output Summary')}`, '');
+    for (const r of node.outputRows.slice(0, 6)) {
       lines.push(`- **${r.key}**: ${r.value}`);
     }
   }
@@ -368,9 +431,52 @@ export function ExecutionFlowCanvas({
   const [inspectorTab, setInspectorTab] = useState<
     'summary' | 'input' | 'output' | 'diff'
   >('summary');
+  const [mdViewMode, setMdViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [inspectorMaximized, setInspectorMaximized] = useState(false);
+  const [copiedMd, setCopiedMd] = useState(false);
+  const [dagRatio, setDagRatio] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(SPLIT_RATIO_STORAGE_KEY));
+      if (Number.isFinite(saved) && saved >= 0.2 && saved <= 0.72) {
+        return saved;
+      }
+    } catch {
+      // ignore storage failure
+    }
+    return 0.36;
+  });
+  const rootRef = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(0.88);
   const [rollbackNotice, setRollbackNotice] = useState<string | null>(null);
+
+  const handleSplitterMouseDown = (
+    e: ReactMouseEvent<HTMLDivElement>,
+  ): void => {
+    e.preventDefault();
+    const rootEl = rootRef.current;
+    if (!rootEl) return;
+    const rect = rootEl.getBoundingClientRect();
+    const usableHeight = Math.max(240, rect.height - 44);
+    const onMove = (ev: MouseEvent) => {
+      const y = ev.clientY - rect.top - 44;
+      const ratio = Math.min(0.72, Math.max(0.2, y / usableHeight));
+      setDagRatio(ratio);
+      setInspectorMaximized(false);
+      setInspectorCollapsed(false);
+      try {
+        localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, ratio.toFixed(3));
+      } catch {
+        // ignore
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
 
   useEffect(() => {
     if (focusedTask) {
@@ -459,6 +565,28 @@ export function ExecutionFlowCanvas({
     [selectedNode, focusedTask, language],
   );
 
+  const parsedSummary = useMemo(
+    () => parseFrontmatter(summaryMarkdown),
+    [summaryMarkdown],
+  );
+
+  const taskVirtualPath = useMemo(() => {
+    const slug = (focusedTask?.code || selectedNode?.id || 'task')
+      .replace(/[^a-zA-Z0-9._-]+/g, '-')
+      .toLowerCase();
+    return `tasks/${slug}.md`;
+  }, [focusedTask?.code, selectedNode?.id]);
+
+  const handleCopySummary = (): void => {
+    void navigator.clipboard.writeText(summaryMarkdown).then(
+      () => {
+        setCopiedMd(true);
+        window.setTimeout(() => setCopiedMd(false), 1400);
+      },
+      () => {},
+    );
+  };
+
   const handleOpenLinkedThread = (node: FlowCardNode): void => {
     if (!node.linkedThreadId || !onSelectLiveThread) return;
     const found = liveThreads.find(th => th.threadId === node.linkedThreadId);
@@ -481,7 +609,11 @@ export function ExecutionFlowCanvas({
   };
 
   return (
-    <div className="eflow-root" data-testid="execution-flow-canvas">
+    <div
+      className="eflow-root"
+      ref={rootRef}
+      data-testid="execution-flow-canvas"
+    >
       {/* Top Canvas Header: Multi-level Breadcrumb + Spec Consistency + Needs You */}
       <div className="eflow-topbar">
         <div className="eflow-crumb-pill" data-testid="flow-level-breadcrumb">
@@ -547,7 +679,16 @@ export function ExecutionFlowCanvas({
       </div>
 
       {/* Main Clean Flat Horizontal Multi-Level DAG Canvas */}
-      <div className="eflow-viewport">
+      <div
+        className={`eflow-viewport ${inspectorMaximized ? 'is-minimized' : ''}`}
+        style={
+          inspectorCollapsed
+            ? {flex: '1 1 auto'}
+            : inspectorMaximized
+              ? {flex: '0 0 0px', minHeight: 0, overflow: 'hidden'}
+              : {flex: `0 0 ${Math.round(dagRatio * 100)}%`}
+        }
+      >
         {activeLevel.nodes.length === 0 ? (
           <div className="eflow-empty">
             <CdsIcon name="Tasks" size="small" />
@@ -775,9 +916,26 @@ export function ExecutionFlowCanvas({
         </div>
       </div>
 
-      {/* Bottom Clean Full-Width Task Markdown Summary & I/O Inspector */}
+      {!inspectorCollapsed && !inspectorMaximized ? (
+        <div
+          className="eflow-splitter"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label={t(
+            language,
+            '拖拽调整任务文档区域高度',
+            'Resize task inspector height',
+          )}
+          data-testid="flow-inspector-splitter"
+          onMouseDown={handleSplitterMouseDown}
+        >
+          <span className="eflow-splitter-grip" />
+        </div>
+      ) : null}
+
+      {/* Bottom Spacious Task Markdown (WorkspaceFileBrowser Parity) & I/O Inspector */}
       <div
-        className={`eflow-inspector is-single-pane ${inspectorCollapsed ? 'is-collapsed' : ''}`}
+        className={`eflow-inspector is-single-pane ${inspectorCollapsed ? 'is-collapsed' : ''} ${inspectorMaximized ? 'is-maximized' : ''}`}
         data-testid="flow-bottom-inspector"
       >
         <div className="eflow-inspector-right">
@@ -786,7 +944,10 @@ export function ExecutionFlowCanvas({
               <button
                 type="button"
                 className="eflow-logs-toggle"
-                onClick={() => setInspectorCollapsed(prev => !prev)}
+                onClick={() => {
+                  setInspectorCollapsed(prev => !prev);
+                  if (!inspectorCollapsed) setInspectorMaximized(false);
+                }}
               >
                 <CdsIcon
                   name={inspectorCollapsed ? 'CaretRight' : 'CaretDown'}
@@ -819,40 +980,135 @@ export function ExecutionFlowCanvas({
               ) : null}
             </div>
 
-            <div className="eflow-io-tabs" role="tablist">
-              {(['summary', 'input', 'output', 'diff'] as const).map(tab => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={inspectorTab === tab}
-                  className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setInspectorTab(tab);
-                    if (inspectorCollapsed) setInspectorCollapsed(false);
-                  }}
+            <div className="eflow-inspector-controls">
+              {inspectorTab === 'summary' && !inspectorCollapsed ? (
+                <div
+                  className="eflow-md-mode-group"
+                  role="group"
+                  aria-label={t(
+                    language,
+                    'Markdown 视图切换',
+                    'Markdown view mode',
+                  )}
                 >
-                  {tab === 'summary'
-                    ? t(language, '摘要', 'Summary')
-                    : tab === 'input'
-                      ? 'Input'
-                      : tab === 'output'
-                        ? 'Output'
-                        : 'Diff'}
+                  <button
+                    type="button"
+                    data-testid="flow-md-mode-rendered"
+                    className={`eflow-io-tab ${mdViewMode === 'rendered' ? 'is-active' : ''}`}
+                    onClick={() => setMdViewMode('rendered')}
+                  >
+                    {t(language, '渲染', 'Rendered')}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="flow-md-mode-raw"
+                    className={`eflow-io-tab ${mdViewMode === 'raw' ? 'is-active' : ''}`}
+                    onClick={() => setMdViewMode('raw')}
+                  >
+                    {t(language, '源码', 'Raw')}
+                  </button>
+                </div>
+              ) : null}
+
+              <div className="eflow-io-tabs" role="tablist">
+                {(['summary', 'input', 'output', 'diff'] as const).map(tab => (
+                  <button
+                    key={tab}
+                    type="button"
+                    role="tab"
+                    aria-selected={inspectorTab === tab}
+                    className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setInspectorTab(tab);
+                      if (inspectorCollapsed) setInspectorCollapsed(false);
+                    }}
+                  >
+                    {tab === 'summary'
+                      ? t(language, '规格', 'Spec')
+                      : tab === 'input'
+                        ? 'Input'
+                        : tab === 'output'
+                          ? 'Output'
+                          : 'Diff'}
+                  </button>
+                ))}
+              </div>
+
+              {inspectorTab === 'summary' && !inspectorCollapsed ? (
+                <button
+                  type="button"
+                  className="eflow-icon-btn"
+                  title={t(language, '复制 Markdown', 'Copy Markdown')}
+                  onClick={handleCopySummary}
+                >
+                  {copiedMd
+                    ? t(language, '已复制', 'Copied')
+                    : t(language, '复制', 'Copy')}
                 </button>
-              ))}
+              ) : null}
+
+              <button
+                type="button"
+                className="eflow-icon-btn"
+                data-testid="flow-inspector-maximize"
+                title={
+                  inspectorMaximized
+                    ? t(language, '恢复上下分屏', 'Restore split view')
+                    : t(language, '全屏阅读任务文档', 'Expand task document')
+                }
+                onClick={() => {
+                  setInspectorCollapsed(false);
+                  setInspectorMaximized(prev => !prev);
+                }}
+              >
+                {inspectorMaximized
+                  ? t(language, '分屏', 'Split')
+                  : t(language, '放大', 'Expand')}
+              </button>
             </div>
           </div>
 
           {!inspectorCollapsed ? (
-            <div className="eflow-io-body" data-testid="flow-inspector-io">
+            <div
+              className={`eflow-io-body ${inspectorTab === 'summary' ? 'is-doc-mode' : ''}`}
+              data-testid="flow-inspector-io"
+            >
               {inspectorTab === 'summary' ? (
-                <div
-                  className="eflow-md-summary"
-                  data-testid="flow-task-md-summary"
-                >
-                  <MpMarkdown text={summaryMarkdown} />
-                </div>
+                mdViewMode === 'raw' ? (
+                  <div
+                    className="eflow-md-raw-wrap wf-browser"
+                    data-testid="flow-task-md-raw"
+                  >
+                    <WorkspaceSource
+                      content={summaryMarkdown}
+                      path={taskVirtualPath}
+                      dark={theme === 'dark'}
+                      wordWrap={true}
+                      scrollKey={`eflow-raw:${taskVirtualPath}`}
+                    />
+                  </div>
+                ) : (
+                  <div
+                    className="wf-markdown eflow-wf-markdown"
+                    data-word-wrap="true"
+                    data-testid="flow-task-md-summary"
+                  >
+                    {parsedSummary.fields.length > 0 ? (
+                      <div
+                        className="eflow-frontmatter-strip"
+                        data-testid="flow-task-frontmatter"
+                      >
+                        {parsedSummary.fields.map(field => (
+                          <span key={field.key} className="eflow-fm-chip">
+                            <span className="eflow-fm-key">{field.key}</span>
+                            <span className="eflow-fm-val">{field.value}</span>
+                          </span>
+                        ))}
+                      </div>
+                    ) : null}
+                    <MpMarkdown text={parsedSummary.body} />
+                  </div>
+                )
               ) : inspectorTab === 'diff' ? (
                 <pre className="eflow-diff-pre">
                   {selectedNode?.diffSummary ||
