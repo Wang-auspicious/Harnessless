@@ -27,6 +27,7 @@ import {
   ClipboardItem,
   dialog,
   ipcMain,
+  nativeImage,
   safeStorage,
   session,
   shell,
@@ -347,6 +348,82 @@ async function bootstrapDesktop(): Promise<void> {
             : undefined,
         actor: {id: 'human', kind: 'human', name: 'Human Lead'},
       });
+    },
+  );
+
+  ipcMain.handle(
+    'harnessless:resolve-quality-acceptance',
+    async (ev, raw: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+      )
+        throw new Error('Untrusted acceptance caller.');
+      const input = asRecord(raw);
+      const sessionId = reqString(input, 'sessionId', 160);
+      const taskId = reqString(input, 'taskId', 160);
+      const result = await runtime.master.runAcceptance.decide(
+        sessionId,
+        taskId,
+        reqString(input, 'evidenceId', 160),
+        reqEnum(input, 'action', ['approve', 'return'] as const),
+        typeof input.note === 'string' ? input.note.trim().slice(0, 1000) : '',
+      );
+      if (result.action === 'return') {
+        void runtime.master.collab
+          .postToChannel(sessionId, {
+            requestId: `quality-return-${result.evidenceId}`,
+            content: `我退回验收任务 ${taskId}（证据 ${result.evidenceId}）。请协调对应 Bot 按反馈修订，在新候选上重新运行相关门禁并提交验收。\n\n${result.note}`,
+          })
+          .catch(error =>
+            console.warn(
+              'Could not post acceptance feedback to chat:',
+              error instanceof Error ? error.message : String(error),
+            ),
+          );
+      }
+      return result;
+    },
+  );
+
+  ipcMain.handle(
+    'harnessless:copy-quality-evidence-image',
+    async (ev, raw: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+      )
+        throw new Error('Untrusted image caller.');
+      const input = asRecord(raw);
+      const index = input.index;
+      if (
+        typeof index !== 'number' ||
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        index >= 16
+      )
+        throw new Error('Invalid evidence image index.');
+      const {file, bytes} = runtime.master.runAcceptance.readFile(
+        reqString(input, 'sessionId', 160),
+        reqString(input, 'evidenceId', 160),
+        index,
+      );
+      if (file.mediaType !== 'image/png')
+        throw new Error('Evidence is not a PNG image.');
+      const image = nativeImage.createFromBuffer(Buffer.from(bytes));
+      if (image.isEmpty())
+        throw new Error('Evidence image could not be decoded.');
+      await clipboard.write([
+        new ClipboardItem({
+          'image/png': new Blob([new Uint8Array(image.toPNG())], {
+            type: 'image/png',
+          }),
+        }),
+      ]);
     },
   );
 

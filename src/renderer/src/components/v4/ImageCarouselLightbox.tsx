@@ -22,6 +22,8 @@ export interface ImageCarouselLightboxProps {
   readonly language?: StudioLang;
   readonly onChangeIndex: (nextIndex: number) => void;
   readonly onClose: () => void;
+  readonly onCopy?: (image: LightboxImageItem) => void;
+  readonly onSave?: (image: LightboxImageItem) => void;
 }
 
 export function ImageCarouselLightbox({
@@ -30,6 +32,8 @@ export function ImageCarouselLightbox({
   language = 'zh-CN',
   onChangeIndex,
   onClose,
+  onCopy,
+  onSave,
 }: ImageCarouselLightboxProps): ReactElement | null {
   const total = images.length;
   const safeIndex = Math.max(0, Math.min(activeIndex, total - 1));
@@ -205,7 +209,30 @@ export function ImageCarouselLightbox({
             </button>
           </div>
         ) : null}
-        <span className="cds-carousel-footer-spacer" aria-hidden="true" />
+        {onCopy || onSave ? (
+          <div className="quality-acceptance-actions">
+            {onCopy && (
+              <button
+                className="cds-carousel-nav-btn"
+                type="button"
+                onClick={() => onCopy(current)}
+              >
+                {t(language, '复制图片', 'Copy image')}
+              </button>
+            )}
+            {onSave && (
+              <button
+                className="cds-carousel-nav-btn"
+                type="button"
+                onClick={() => onSave(current)}
+              >
+                {t(language, '保存图片', 'Save image')}
+              </button>
+            )}
+          </div>
+        ) : (
+          <span className="cds-carousel-footer-spacer" aria-hidden="true" />
+        )}
       </div>
     </div>
   );

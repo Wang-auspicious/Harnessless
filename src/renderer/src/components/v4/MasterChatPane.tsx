@@ -126,6 +126,7 @@ import {
   type OutputStylePreset,
 } from './ClaudeUiPrimitives.tsx';
 import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
+import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
 import {
   PlanStreamCard,
@@ -3957,6 +3958,16 @@ function MasterChatContent({
             String(session?.id) + ':' + currentChannel?.id + ':' + hasContent
           }
         />
+        {session?.sessionKind === 'workspace' &&
+          !workspaceBot &&
+          currentChannel?.id === displayChannels[0]?.id && (
+            <ProjectAcceptanceCards
+              key={session.id}
+              sessionId={session.id}
+              language={language}
+              onOpenThread={id => onOpenTab('thread', {threadId: id})}
+            />
+          )}
         {composerSeat}
         {!hasContent && !workspaceBot ? (
           <div className="sd-home-quiet-hint">

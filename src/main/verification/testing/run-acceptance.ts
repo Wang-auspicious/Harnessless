@@ -1,0 +1,815 @@
+import {randomUUID} from 'node:crypto';
+import {realpathSync} from 'node:fs';
+import {sha256Canonical} from '../../core/canonical-json.ts';
+import {TaskGitCandidate} from '../../git/task-git-candidate.ts';
+import {scopesOverlap} from '../../core/glob-scope.ts';
+import type {OrchestrationStore} from '../../orchestration/store.ts';
+import type {OrchTaskRecord} from '../../orchestration/types.ts';
+import type {ForgeStore} from '../../persistence/database.ts';
+import type {SpecWorkflowService} from '../../spec-workflow/spec-workflow-service.ts';
+import {readProjectDoc} from '../../spec-workflow/project-docs-workspace.ts';
+import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
+import {
+  runCandidateTestSuite,
+  TestPilotCandidate,
+} from '../testpilot-candidate.ts';
+import {ForgeError} from '../../../shared/errors.ts';
+import type {VerifiedEngineeringEdit} from '../../../shared/workspace-suite-types.ts';
+import type {
+  QualityAcceptanceCard,
+  QualityExecution,
+  QualityHumanDecision,
+  QualityTaskBinding,
+} from '../../../shared/quality-acceptance.ts';
+import {readAcceptancePlan} from './acceptance-plan.ts';
+
+const conflict = (message: string): never => {
+  throw new ForgeError('CONFLICT', message, 409);
+};
+
+const rootKey = (path: string) => {
+  const resolved = realpathSync(path);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
+
+const redact = (value: string) =>
+  value
+    .replace(
+      /\b(?:Bearer\s+\S+|(?:sk|ghp|github_pat)[_-][A-Za-z0-9_-]{10,})/gi,
+      '[redacted]',
+    )
+    .replace(
+      /\b((?:api[_ -]?key|authorization|token|password|secret)\s*[:=]\s*)[^\s,;]+/gi,
+      '$1[redacted]',
+    );
+
+export class RunAcceptance {
+  private readonly git: TaskGitCandidate;
+  private readonly testPilot: TestPilotCandidate;
+  private readonly store: ForgeStore;
+  private readonly orch: OrchestrationStore;
+  private readonly specs: SpecWorkflowService;
+  private readonly runner: ISandboxProcessRunner;
+  private readonly worktreesRoot: string;
+
+  constructor(
+    store: ForgeStore,
+    orch: OrchestrationStore,
+    specs: SpecWorkflowService,
+    runner: ISandboxProcessRunner,
+    worktreesRoot: string,
+  ) {
+    this.store = store;
+    this.orch = orch;
+    this.specs = specs;
+    this.runner = runner;
+    this.worktreesRoot = worktreesRoot;
+    this.git = new TaskGitCandidate(runner);
+    this.testPilot = new TestPilotCandidate(runner);
+  }
+
+  private plan(task: OrchTaskRecord, binding: QualityTaskBinding) {
+    const run = this.orch.getRun(task.runId);
+    const session = run?.sessionId
+      ? this.store.v4.getSession(run.sessionId)
+      : null;
+    const workflow = this.specs.getWorkflow(binding.workflowId);
+    if (
+      !session ||
+      session.sessionKind !== 'workspace' ||
+      !session.workspacePath ||
+      rootKey(session.workspacePath) !== rootKey(workflow.workspacePath)
+    )
+      return conflict(
+        'The Run and frozen QA plan must belong to the same workspace.',
+      );
+    const plan = readAcceptancePlan(
+      workflow.acceptancePlan,
+      workflow.requirements.map(item => item.reqId),
+    );
+    return {workflow, plan, session};
+  }
+
+  admit(task: OrchTaskRecord, binding: QualityTaskBinding) {
+    const context = this.plan(task, binding);
+    const {workflow, plan} = context;
+    if (!workflow.freezeManifest || !workflow.integrity?.ok)
+      return conflict('G0 requires an intact frozen acceptance plan.');
+    const dependencies = task.deps.map(id => this.orch.getTaskQuality(id));
+    if (dependencies.some(dep => dep?.stage === 'system'))
+      return conflict('System acceptance is the terminal delivery task.');
+    const matching = dependencies.filter(
+      dep => dep?.workflowId === binding.workflowId,
+    );
+    const suite = binding.suite && plan.suites.get(binding.suite);
+    if (
+      binding.stage === 'module' &&
+      (!suite || suite.level !== 'unit' || !task.deps.length)
+    )
+      return conflict(
+        'G1 requires an approved unit suite and an implementation dependency.',
+      );
+    if (binding.stage === 'integration') {
+      const group = plan.policy.groups.find(
+        item => `@integration/${item.id}` === binding.suite,
+      );
+      if (
+        !group ||
+        !group.tasks.every(key =>
+          matching.some(dep => dep?.stage === 'module' && dep.suite === key),
+        ) ||
+        !group.dependsOn.every(id =>
+          matching.some(
+            dep =>
+              dep?.stage === 'integration' &&
+              dep.suite === `@integration/${id}`,
+          ),
+        )
+      )
+        return conflict(
+          'G2 requires all module and upstream integration gate dependencies.',
+        );
+    }
+    if (binding.stage === 'system') {
+      const intermediate = [...plan.suites].filter(
+        ([key, suite]) =>
+          suite.level === 'unit' || key.startsWith('@integration/'),
+      );
+      if (
+        !matching.some(dep => dep?.stage === 'review') ||
+        !intermediate.every(([key]) => matching.some(dep => dep?.suite === key))
+      )
+        return conflict(
+          'G3 requires independent code review and all planned module and integration gates.',
+        );
+    }
+    return {
+      ...context,
+      specDigest: sha256Canonical({
+        version: 1,
+        frozenAt: workflow.freezeManifest.frozenAt,
+        plan: workflow.acceptancePlan,
+        files: workflow.freezeManifest.files.filter(
+          file => !/\/(?:tasks|evidence)\.md$/.test(file.relPath),
+        ),
+      }),
+    };
+  }
+
+  private async identity(
+    root: string,
+    sessionId: string,
+    binding: QualityTaskBinding,
+  ) {
+    if (rootKey(await this.git.root(root)) !== rootKey(root))
+      return conflict(
+        'Register the candidate Git root as the project workspace.',
+      );
+    if (binding.candidateThreadId) {
+      const thread = this.store.db
+        .prepare('SELECT session_id, status FROM chief_threads WHERE id=?')
+        .get(binding.candidateThreadId);
+      const row = this.store.db
+        .prepare(
+          "SELECT json_extract(data_json, '$.artifact') AS artifact FROM chief_thread_events WHERE thread_id=? AND kind='worker-end' AND json_type(data_json, '$.artifact')='object' ORDER BY id DESC LIMIT 1",
+        )
+        .get(binding.candidateThreadId);
+      const candidate =
+        typeof row?.artifact === 'string'
+          ? (JSON.parse(row.artifact) as VerifiedEngineeringEdit)
+          : this.store.v4.getScopedEditArtifact(binding.candidateThreadId);
+      if (
+        thread?.session_id !== sessionId ||
+        thread?.status === 'running' ||
+        !candidate?.treeSha ||
+        candidate.verification.exitCode !== 0
+      )
+        return conflict(
+          'A verified candidate from this project thread is required.',
+        );
+      const revision = candidate.commitSha;
+      const tree = (
+        await this.git.git(root, ['rev-parse', `${revision}^{tree}`])
+      ).trim();
+      if (tree !== candidate.treeSha)
+        return conflict('The recorded candidate tree is unavailable.');
+      return {revision, tree};
+    }
+    const revision = (await this.git.git(root, ['rev-parse', 'HEAD'])).trim();
+    const tree = (
+      await this.git.git(root, ['rev-parse', `${revision}^{tree}`])
+    ).trim();
+    const dirty = await this.git.git(root, [
+      'status',
+      '--porcelain=v1',
+      '--untracked-files=all',
+    ]);
+    if (dirty)
+      return conflict('Candidate has staged, unstaged or untracked changes.');
+    return {revision, tree};
+  }
+
+  admitCodingScope(
+    task: OrchTaskRecord,
+    binding: QualityTaskBinding,
+    scope: readonly string[],
+  ) {
+    const {plan} = this.admit(task, binding);
+    const tests = [...plan.suites.values()].flatMap(suite => suite.files);
+    if (
+      binding.stage !== 'coding' ||
+      !scope.length ||
+      scopesOverlap(scope, tests) ||
+      scope.some(path =>
+        /(?:^|\/)(?:tests?|__tests__|e2e|(?:vitest|vite|jest|playwright)\.config\.[^/]+|pytest\.ini|conftest\.py|setup\.cfg|\.coveragerc)(?:\/|$)/i.test(
+          path,
+        ),
+      )
+    )
+      return conflict(
+        'Coding tasks require a production file scope outside independent tests and their configuration.',
+      );
+  }
+
+  admitDispatch(task: OrchTaskRecord, binding: QualityTaskBinding) {
+    const {plan} = this.admit(task, binding);
+    const group = plan.policy.groups.find(
+      item => `@integration/${item.id}` === binding.suite,
+    );
+    const latestPass = this.attempts(task.id).find(
+      item => item.decision === 'PASS',
+    );
+    const accepted =
+      latestPass && this.orch.getDispatch(latestPass.dispatchId)?.attemptNumber;
+    const last =
+      this.orch.getLatestDispatchForTask(task.id)?.attemptNumber ?? 0;
+    if (last - (accepted || 0) >= (group?.maxAttempts ?? 3))
+      return conflict(
+        'The retry budget has been reached. Review the retained failure evidence before starting a new attempt.',
+      );
+  }
+
+  async execute(taskId: string, dispatchId: string, signal?: AbortSignal) {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    if (
+      !task ||
+      !binding ||
+      binding.stage === 'coding' ||
+      binding.stage === 'review'
+    )
+      return null;
+    const {workflow, specDigest, plan, session} = this.admit(task, binding);
+    const startedAt = new Date().toISOString();
+    const previous = this.attempts(taskId).find(
+      item => item.specDigest === specDigest && item.reports.length,
+    );
+    const id = `qa-${randomUUID()}`;
+    const reports: Array<QualityExecution['reports'][number]> = [];
+    const files: Array<QualityExecution['files'][number]> = [];
+    const bytes: Buffer[] = [];
+    let revision = '';
+    let tree = '';
+    let decision: QualityExecution['decision'] = 'BLOCKED';
+    let reason = '';
+    try {
+      ({revision, tree} = await this.identity(
+        workflow.workspacePath,
+        session.id,
+        binding,
+      ));
+      if (binding.stage === 'system') {
+        const currentReview = task.deps.some(dep => {
+          if (this.orch.getTaskQuality(dep)?.stage !== 'review') return false;
+          const review = this.attempts(dep)[0];
+          return (
+            review?.decision === 'PASS' &&
+            review.revision === revision &&
+            review.tree === tree &&
+            review.specDigest === specDigest
+          );
+        });
+        if (!currentReview)
+          return conflict(
+            'Independent code review must pass for the exact candidate and plan.',
+          );
+      }
+      const group = plan.policy.groups.find(
+        item => `@integration/${item.id}` === binding.suite,
+      );
+      const keys =
+        binding.stage === 'system'
+          ? [...plan.suites.keys()]
+          : [binding.suite!, ...(group?.tasks ?? [])];
+      const checked = await this.git.verifyTree(
+        workflow.workspacePath,
+        this.worktreesRoot,
+        revision,
+        tree,
+        async checkout => {
+          for (const key of keys) {
+            signal?.throwIfAborted();
+            const suite = plan.suites.get(key);
+            if (!suite) return conflict(`Missing regression suite ${key}.`);
+            const digest = await this.testPilot.suiteDigest(
+              checkout,
+              suite.files,
+            );
+            if (!digest)
+              return conflict(
+                `Test suite ${key} must contain tracked regular files.`,
+              );
+            const previousDigest = previous?.reports.find(
+              item => item.key === key,
+            )?.testDigest;
+            if (previousDigest && previousDigest !== digest)
+              return conflict(
+                `Independent test files changed for ${key}. Review and freeze the revised plan before retrying.`,
+              );
+            const {artifacts, ...report} = await runCandidateTestSuite({
+              runner: this.runner,
+              cwd: checkout,
+              plan: suite,
+              signal,
+              blockedCommandPatterns: [],
+            });
+            const safeReport = {
+              ...report,
+              log: redact(report.log),
+              cases: report.cases.map(item => ({
+                ...item,
+                name: redact(item.name),
+              })),
+              defect: report.defect && {
+                ...report.defect,
+                summary: redact(report.defect.summary),
+              },
+              browserDiagnostics: report.browserDiagnostics && {
+                consoleErrors:
+                  report.browserDiagnostics.consoleErrors.map(redact),
+                networkErrors:
+                  report.browserDiagnostics.networkErrors.map(redact),
+              },
+            };
+            reports.push({key, testDigest: digest, report: safeReport});
+            for (const artifact of artifacts ?? []) {
+              if (files.length >= 16) break;
+              files.push({
+                index: files.length,
+                name: redact(artifact.name),
+                mediaType: artifact.mediaType,
+                sha256: artifact.sha256,
+                suite: key,
+                criteria: Object.keys(suite.acceptanceCases),
+              });
+              bytes.push(Buffer.from(artifact.base64, 'base64'));
+            }
+          }
+        },
+      );
+      const current = await this.identity(
+        workflow.workspacePath,
+        session.id,
+        binding,
+      );
+      if (
+        checked.inputsChanged ||
+        current.revision !== revision ||
+        current.tree !== tree ||
+        this.admit(task, binding).specDigest !== specDigest
+      )
+        return this.save(
+          {
+            id,
+            taskId,
+            dispatchId,
+            revision,
+            tree,
+            specDigest,
+            startedAt,
+            decision: 'BLOCKED',
+            reason: 'Candidate or frozen plan changed during execution.',
+            reports,
+            files,
+          },
+          bytes,
+        );
+      const failure = reports.find(({report}) => !report.passed);
+      if (failure) {
+        decision =
+          failure.report.decision === 'SKIPPED'
+            ? 'BLOCKED'
+            : failure.report.decision;
+        reason =
+          failure.report.defect?.summary ?? 'A required suite did not pass.';
+      } else if (
+        binding.stage === 'system' &&
+        keys.some(
+          key =>
+            plan.suites.get(key)?.framework === 'playwright' &&
+            !files.some(
+              file => file.suite === key && file.mediaType === 'image/png',
+            ),
+        )
+      ) {
+        reason = 'Required Playwright screenshots are missing.';
+      } else {
+        decision = 'PASS';
+        reason = 'Required suites and mapped objective criteria passed.';
+      }
+    } catch (error) {
+      reason = redact(error instanceof Error ? error.message : String(error));
+    }
+    return this.save(
+      {
+        id,
+        taskId,
+        dispatchId,
+        revision,
+        tree,
+        specDigest,
+        startedAt,
+        decision,
+        reason,
+        reports,
+        files,
+      },
+      bytes,
+    );
+  }
+
+  async reviewInput(taskId: string) {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    if (!task || binding?.stage !== 'review') return null;
+    const {workflow, session, specDigest, plan} = this.admit(task, binding);
+    const {revision, tree} = await this.identity(
+      workflow.workspacePath,
+      session.id,
+      binding,
+    );
+    const base = workflow.grounding.probes.testsAndVcs.headSha;
+    if (!base || !/^[\da-f]{7,64}$/i.test(base))
+      return conflict('The frozen spec has no reviewable Git baseline.');
+    const baseline = (
+      await this.git.git(workflow.workspacePath, [
+        'rev-parse',
+        '--verify',
+        '--end-of-options',
+        `${base}^{commit}`,
+      ])
+    ).trim();
+    const diff = await this.git.git(workflow.workspacePath, [
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      baseline,
+      revision,
+    ]);
+    if (!diff.trim() || diff.length > 30_000 || /output truncated/i.test(diff))
+      return conflict(
+        'The candidate requires a nonempty, bounded independent review diff.',
+      );
+    return {
+      revision,
+      tree,
+      specDigest,
+      diff: redact(diff),
+      criteria: plan.criteria,
+    };
+  }
+
+  async recordReview(
+    taskId: string,
+    dispatchId: string,
+    input: NonNullable<Awaited<ReturnType<RunAcceptance['reviewInput']>>>,
+    response: string,
+    startedAt: string,
+  ) {
+    const current = await this.reviewInput(taskId);
+    let result: {
+      approved?: unknown;
+      revision?: unknown;
+      findings?: unknown;
+    } | null = null;
+    try {
+      result = JSON.parse(response.trim());
+    } catch {
+      /* An invalid response is review-required. */
+    }
+    const approved =
+      current?.revision === input.revision &&
+      current?.tree === input.tree &&
+      current?.specDigest === input.specDigest &&
+      result?.approved === true &&
+      result.revision === input.revision &&
+      Array.isArray(result.findings) &&
+      !result.findings.length;
+    return this.save(
+      {
+        id: `qa-${randomUUID()}`,
+        taskId,
+        dispatchId,
+        revision: input.revision,
+        tree: input.tree,
+        specDigest: input.specDigest,
+        startedAt,
+        decision: approved ? 'PASS' : 'REVIEW_REQUIRED',
+        reason: approved
+          ? 'Independent reviewer approved the candidate diff.'
+          : 'Independent review requires follow-up.',
+        reports: [],
+        files: [],
+      },
+      [],
+    );
+  }
+
+  private save(
+    report: Omit<QualityExecution, 'finishedAt' | 'environment'>,
+    files: readonly Buffer[],
+  ) {
+    const evidence: QualityExecution = {
+      ...report,
+      finishedAt: new Date().toISOString(),
+      environment: `${process.platform}/${process.arch} Node ${process.versions.node}`,
+    };
+    this.store.atomic(() => {
+      this.store.db
+        .prepare('INSERT INTO orch_quality_attempts VALUES (?, ?, ?, ?, ?)')
+        .run(
+          evidence.id,
+          evidence.taskId,
+          evidence.dispatchId,
+          evidence.decision,
+          JSON.stringify(evidence),
+        );
+      const insert = this.store.db.prepare(
+        'INSERT INTO orch_quality_files VALUES (?, ?, ?)',
+      );
+      files.forEach((bytes, index) => insert.run(evidence.id, index, bytes));
+    });
+    return evidence;
+  }
+
+  private attempts(taskId: string): QualityExecution[] {
+    return this.store.db
+      .prepare(
+        'SELECT report_json FROM orch_quality_attempts WHERE task_id=? ORDER BY rowid DESC',
+      )
+      .all(taskId)
+      .map(row => JSON.parse(String(row.report_json)) as QualityExecution);
+  }
+
+  async card(
+    sessionId: string,
+    taskId: string,
+  ): Promise<QualityAcceptanceCard> {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    if (
+      !task ||
+      binding?.stage !== 'system' ||
+      this.orch.getRun(task.runId)?.sessionId !== sessionId
+    )
+      throw new ForgeError(
+        'NOT_FOUND',
+        'No acceptance task in this project.',
+        404,
+      );
+    const {workflow, plan} = this.plan(task, binding);
+    const attempts = this.attempts(taskId);
+    const history = attempts.flatMap(item => {
+      const row = this.store.db
+        .prepare(
+          'SELECT decision_json FROM orch_quality_decisions WHERE evidence_id=?',
+        )
+        .get(item.id);
+      return row
+        ? [JSON.parse(String(row.decision_json)) as QualityHumanDecision]
+        : [];
+    });
+    const evidence = attempts[0] ?? null;
+    let status: QualityAcceptanceCard['status'] =
+      evidence?.decision === 'REVIEW_REQUIRED'
+        ? evidence.reports.some(item =>
+            item.report.cases.some(test => test.status === 'failed'),
+          )
+          ? 'FAIL'
+          : 'BLOCKED'
+        : (evidence?.decision ?? 'NOT_RUN');
+    if (evidence?.decision === 'PASS') {
+      try {
+        const spec = this.admit(task, binding);
+        const candidate = await this.identity(
+          workflow.workspacePath,
+          sessionId,
+          binding,
+        );
+        status =
+          candidate.revision !== evidence.revision ||
+          candidate.tree !== evidence.tree ||
+          spec.specDigest !== evidence.specDigest
+            ? 'STALE'
+            : 'REVIEW_REQUIRED';
+      } catch {
+        status = 'STALE';
+      }
+      if (status === 'REVIEW_REQUIRED') {
+        const decision = history.find(item => item.evidenceId === evidence.id);
+        if (decision)
+          status = decision.action === 'approve' ? 'APPROVED' : 'RETURNED';
+        else if (task.status !== 'completed') status = 'BLOCKED';
+      }
+    }
+    const worker =
+      evidence &&
+      this.store.db
+        .prepare('SELECT id FROM chief_threads WHERE dispatch_id=?')
+        .get(evidence.dispatchId);
+    return {
+      workflowId: binding.workflowId,
+      project: workflow.projectName,
+      changeId: workflow.changeId,
+      taskId,
+      runId: task.runId,
+      criteria: plan.criteria,
+      visualNotApplicable: plan.visualNotApplicable,
+      status,
+      evidence,
+      history,
+      threadId: worker ? String(worker.id) : null,
+      attempts: attempts.map(({id, decision, revision, finishedAt}) => ({
+        id,
+        decision,
+        revision,
+        finishedAt,
+      })),
+    };
+  }
+
+  async list(sessionId: string) {
+    const tasks = this.store.db
+      .prepare(
+        `SELECT t.id FROM orch_tasks t JOIN orch_runs r ON t.run_id=r.id
+      JOIN orch_task_quality q ON q.task_id=t.id WHERE r.session_id=? AND json_extract(q.binding_json, '$.stage')='system' ORDER BY t.rowid DESC LIMIT 20`,
+      )
+      .all(sessionId);
+    return Promise.all(
+      tasks.map(task => this.card(sessionId, String(task.id))),
+    );
+  }
+
+  async prepareRetry(sessionId: string, taskId: string) {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    if (task?.status !== 'completed' || !binding || binding.stage === 'coding')
+      return;
+    const evidence = this.attempts(taskId)[0];
+    if (!evidence) return;
+    const {workflow, specDigest} = this.admit(task, binding);
+    const candidate = await this.identity(
+      workflow.workspacePath,
+      sessionId,
+      binding,
+    );
+    if (
+      (candidate.revision !== evidence.revision ||
+        candidate.tree !== evidence.tree ||
+        specDigest !== evidence.specDigest) &&
+      evidence.dispatchId === this.orch.getLatestDispatchForTask(taskId)?.id
+    )
+      this.store.db
+        .prepare(
+          "UPDATE orch_tasks SET status='failed' WHERE id=? AND status='completed'",
+        )
+        .run(taskId);
+  }
+
+  async decide(
+    sessionId: string,
+    taskId: string,
+    evidenceId: string,
+    action: QualityHumanDecision['action'],
+    note: string,
+  ) {
+    const card = await this.card(sessionId, taskId);
+    if (
+      card.status !== 'REVIEW_REQUIRED' ||
+      card.evidence?.decision !== 'PASS' ||
+      card.evidence?.id !== evidenceId ||
+      (action === 'return' && !note.trim())
+    )
+      return conflict(
+        'The current objective evidence and a valid human decision are required.',
+      );
+    const decision: QualityHumanDecision = {
+      action,
+      note,
+      evidenceId,
+      at: new Date().toISOString(),
+    };
+    this.store.atomic(() => {
+      const current = this.orch.getLatestDispatchForTask(taskId);
+      if (
+        current?.id !== card.evidence?.dispatchId ||
+        this.orch.getTask(taskId)?.status !== 'completed'
+      )
+        return conflict('The acceptance attempt was superseded.');
+      const inserted = this.store.db
+        .prepare('INSERT OR IGNORE INTO orch_quality_decisions VALUES (?, ?)')
+        .run(evidenceId, JSON.stringify(decision));
+      if (!inserted.changes)
+        return conflict('This evidence has already been reviewed.');
+      if (action === 'return')
+        this.store.db
+          .prepare(
+            "UPDATE orch_tasks SET status='failed' WHERE id=? AND status='completed'",
+          )
+          .run(taskId);
+    });
+    if (action === 'return')
+      this.orch.sendMessage({
+        runId: card.runId,
+        fromHandle: 'human',
+        type: 'decision_gate',
+        subject: '验收退回修改',
+        body: note,
+        payload: {taskId, evidenceId, action},
+      });
+    return decision;
+  }
+
+  readDocument(
+    sessionId: string,
+    taskId: string,
+    file: 'test.md' | 'evidence.md',
+  ) {
+    const task = this.orch.getTask(taskId);
+    const binding = this.orch.getTaskQuality(taskId);
+    if (
+      !task ||
+      binding?.stage !== 'system' ||
+      this.orch.getRun(task.runId)?.sessionId !== sessionId
+    )
+      throw new ForgeError(
+        'NOT_FOUND',
+        'No acceptance task in this project.',
+        404,
+      );
+    const {workflow} = this.plan(task, binding);
+    const document = readProjectDoc(
+      workflow.workspacePath,
+      `docs/changes/${workflow.changeId}/${file}`,
+    ).content;
+    if (file === 'test.md') return document;
+    const attempts = this.attempts(taskId);
+    const rows = attempts.map(
+      item =>
+        `| ${item.id} | ${item.revision || '—'} | ${item.decision} | ${item.finishedAt} | ${item.files.length} |`,
+    );
+    return [
+      document,
+      '## TestPilot execution index',
+      '',
+      '| Evidence | Candidate | Outcome | Finished | Files |',
+      '| --- | --- | --- | --- | --- |',
+      ...rows,
+    ].join('\n');
+  }
+
+  readFile(sessionId: string, evidenceId: string, index: number) {
+    const row = this.store.db
+      .prepare(
+        `SELECT a.report_json, f.bytes FROM orch_quality_files f
+      JOIN orch_quality_attempts a ON a.id=f.evidence_id JOIN orch_tasks t ON t.id=a.task_id
+      JOIN orch_runs r ON r.id=t.run_id WHERE r.session_id=? AND f.evidence_id=? AND f.file_index=?`,
+      )
+      .get(sessionId, evidenceId, index);
+    if (!row)
+      throw new ForgeError(
+        'NOT_FOUND',
+        'Evidence file not found in this project.',
+        404,
+      );
+    const {files} = JSON.parse(String(row.report_json)) as QualityExecution;
+    return {file: files[index]!, bytes: row.bytes as Uint8Array};
+  }
+
+  readReport(sessionId: string, evidenceId: string): QualityExecution {
+    const row = this.store.db
+      .prepare(
+        `SELECT a.report_json FROM orch_quality_attempts a
+      JOIN orch_tasks t ON t.id=a.task_id JOIN orch_runs r ON r.id=t.run_id
+      WHERE r.session_id=? AND a.id=?`,
+      )
+      .get(sessionId, evidenceId);
+    if (!row)
+      throw new ForgeError(
+        'NOT_FOUND',
+        'Evidence report not found in this project.',
+        404,
+      );
+    return JSON.parse(String(row.report_json)) as QualityExecution;
+  }
+}

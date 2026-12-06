@@ -104,6 +104,7 @@ export interface SpecReviewRound {
   readonly outcome: 'approved' | 'changes_requested' | 'partial';
   readonly blockingCount: number;
   readonly advisoryCount: number;
+  readonly acceptanceDigest?: string;
   readonly replies: readonly {
     readonly botId: string;
     readonly botName: string;
@@ -148,6 +149,7 @@ export interface RequirementSpecWorkflow {
   readonly status: SpecWorkflowStatus;
   readonly grounding: CodebaseGroundingReport;
   readonly requirements: readonly ReqRequirementSpec[];
+  readonly acceptancePlan?: unknown;
   readonly runtimeEnvSetup: string;
   readonly nonGoals: readonly string[];
   readonly openQuestions: readonly ReqOpenQuestion[];

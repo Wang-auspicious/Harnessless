@@ -1,0 +1,65 @@
+.quality-acceptance-stack {
+  flex: 0 0 auto;
+  width: min(100%, 680px);
+  max-height: min(42vh, 28rem);
+  margin-inline: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.quality-acceptance-card {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  margin-block: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.5);
+  color: var(--card-foreground);
+  background: var(--card);
+  overflow-wrap: anywhere;
+}
+
+.quality-acceptance-card > header,
+.quality-acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.quality-acceptance-card > header {
+  justify-content: space-between;
+}
+
+.quality-acceptance-card > p {
+  margin: 0;
+}
+.quality-acceptance-card > details {
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 0.5rem;
+}
+.quality-acceptance-card summary {
+  cursor: pointer;
+}
+.quality-acceptance-card code,
+.quality-acceptance-card pre {
+  font-family: var(--font-mono);
+}
+.quality-acceptance-card pre {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.quality-acceptance-card textarea {
+  display: block;
+  width: 100%;
+  color: var(--foreground);
+  background: var(--input);
+}
+
+.cds-carousel-footer > .quality-acceptance-actions > .cds-carousel-nav-btn {
+  width: auto;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
