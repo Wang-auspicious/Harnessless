@@ -688,7 +688,7 @@ export class NativeSessionRunner {
       '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, etc.).',
       '- Use native tools directly when reading, searching, editing, or running verification commands in the workspace.',
       '- For multi-step engineering tasks, call plan_update in Step 1 with the COMPLETE multi-phase plan upfront (using `phases` containing every phase and all of its concrete sub-tasks), then update each task status in-place (`pending` -> `in_progress` -> `completed` / `blocked` / `failed`) as work progresses. Never drip-feed tasks one by one as child threads are dispatched.',
-      '- When delegating parallel or specialist work, use thread_spawn / thread_steer (asynchronous dispatch; do not block waiting). Inspect worker results with thread_inspect_diff / thread_inspect_trace / thread_audit_turn when needed.',
+      '- When delegating parallel or specialist work, use thread_spawn / thread_steer. Child threads run asynchronously in the background: NEVER run `sleep`, polling loops, or wait commands in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with the full child report once all child threads finish. Inspect worker results with thread_inspect_diff / thread_inspect_trace / thread_audit_turn when needed.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
         : '',
@@ -951,45 +951,72 @@ export class NativeSessionRunner {
       });
     };
 
+    let thinkingSegmentIndex = 0;
+    let activeThinkingSegment = '';
+    const sealedThinkingSegments: string[] = [];
     let lastThinkingFlushMs = 0;
     const upsertThinking = (
       text: string,
       status: 'streaming' | 'completed',
+      force = false,
     ) => {
       if (!isCurrent() || !text.trim()) return;
       const nowMs = Date.now();
-      if (status === 'streaming' && nowMs - lastThinkingFlushMs < 200) return;
+      if (!force && status === 'streaming' && nowMs - lastThinkingFlushMs < 200)
+        return;
       lastThinkingFlushMs = nowMs;
+      const itemKey =
+        thinkingSegmentIndex === 0
+          ? buildJournalItemKey('thinking', turnId, attemptId)
+          : buildJournalItemKey(
+              'thinking',
+              turnId,
+              attemptId,
+              thinkingSegmentIndex,
+            );
       const entry = this.journalStore.upsertStreamItem({
         sessionId: session.id,
         channelId: post.channelId,
         turnId,
         attemptId,
         kind: 'thinking',
-        itemKey: buildJournalItemKey('thinking', turnId, attemptId),
+        itemKey,
         status,
         payload: {text},
       });
       emitEntry(entry);
     };
 
+    let assistantSegmentIndex = 0;
+    let activeAssistantSegment = '';
     let lastTextFlushMs = 0;
     const upsertAssistantText = (
       text: string,
       status: 'streaming' | 'completed',
       extra?: {readonly modelLabel?: string},
+      force = false,
     ) => {
       if (!isCurrent() || !text.trim()) return;
       const nowMs = Date.now();
-      if (status === 'streaming' && nowMs - lastTextFlushMs < 200) return;
+      if (!force && status === 'streaming' && nowMs - lastTextFlushMs < 200)
+        return;
       lastTextFlushMs = nowMs;
+      const itemKey =
+        assistantSegmentIndex === 0
+          ? buildJournalItemKey('assistant_text', turnId, attemptId)
+          : buildJournalItemKey(
+              'assistant_text',
+              turnId,
+              attemptId,
+              assistantSegmentIndex,
+            );
       const entry = this.journalStore.upsertStreamItem({
         sessionId: session.id,
         channelId: post.channelId,
         turnId,
         attemptId,
         kind: 'assistant_text',
-        itemKey: buildJournalItemKey('assistant_text', turnId, attemptId),
+        itemKey,
         status,
         payload: {
           text,
@@ -999,10 +1026,35 @@ export class NativeSessionRunner {
       emitEntry(entry);
     };
 
+    const sealActiveStreamingSegments = () => {
+      if (activeThinkingSegment.trim()) {
+        const trimmed = activeThinkingSegment.trim();
+        upsertThinking(trimmed, 'completed', true);
+        sealedThinkingSegments.push(trimmed);
+        activeThinkingSegment = '';
+        lastThinkingFlushMs = 0;
+        thinkingSegmentIndex += 1;
+      }
+      if (activeAssistantSegment.trim()) {
+        upsertAssistantText(
+          activeAssistantSegment.trim(),
+          'completed',
+          undefined,
+          true,
+        );
+        activeAssistantSegment = '';
+        lastTextFlushMs = 0;
+        assistantSegmentIndex += 1;
+      }
+    };
+
     const emitTool = (
       ev: Omit<ChiefToolLiveEvent, 'sessionId' | 'postId' | 'timestamp'>,
     ) => {
       if (!isCurrent()) return;
+      if (ev.status === 'started') {
+        sealActiveStreamingSegments();
+      }
       recordActivity({
         kind: 'tool',
         id: ev.callId,
@@ -1406,11 +1458,13 @@ export class NativeSessionRunner {
             });
           },
           onThinkingText: thinking => {
+            activeThinkingSegment = thinking;
             finalThinking = thinking;
             upsertThinking(thinking, 'streaming');
             emitStatus({phase: 'thinking', summary: thinking});
           },
           onResponseText: text => {
+            activeAssistantSegment = text;
             finalText = text;
             upsertAssistantText(text, 'streaming');
             emitStatus({responseText: text});
@@ -1463,13 +1517,20 @@ export class NativeSessionRunner {
 
         const handleProgress = (kind: 'summary' | 'text', delta: string) => {
           if (kind === 'summary') {
-            streamedThinking += delta;
-            upsertThinking(streamedThinking, 'streaming');
+            activeThinkingSegment += delta;
+            streamedThinking = [
+              ...sealedThinkingSegments,
+              activeThinkingSegment.trim(),
+            ]
+              .filter(Boolean)
+              .join('\n\n');
+            upsertThinking(activeThinkingSegment, 'streaming');
             emitStatus({phase: 'thinking', summary: streamedThinking});
           } else {
-            streamedText += delta;
-            upsertAssistantText(streamedText, 'streaming');
-            emitStatus({responseText: streamedText});
+            activeAssistantSegment += delta;
+            streamedText = activeAssistantSegment;
+            upsertAssistantText(activeAssistantSegment, 'streaming');
+            emitStatus({responseText: activeAssistantSegment});
           }
         };
 
@@ -1686,8 +1747,16 @@ export class NativeSessionRunner {
           );
         }
 
-        finalText = reply.text.trim() || streamedText.trim();
-        finalThinking = reply.thinking?.trim() || streamedThinking.trim();
+        finalText =
+          activeAssistantSegment.trim() ||
+          reply.text.trim() ||
+          streamedText.trim();
+        finalThinking =
+          [...sealedThinkingSegments, activeThinkingSegment.trim()]
+            .filter(Boolean)
+            .join('\n\n') ||
+          reply.thinking?.trim() ||
+          streamedThinking.trim();
         modelLabel = [reply.cliId, reply.attestedModel || reply.model]
           .filter(Boolean)
           .join(' · ');
@@ -1708,12 +1777,25 @@ export class NativeSessionRunner {
         throw new SessionTurnSuperseded();
       }
 
-      if (finalThinking) {
-        upsertThinking(finalThinking, 'completed');
+      if (activeThinkingSegment.trim()) {
+        upsertThinking(activeThinkingSegment.trim(), 'completed', true);
+        sealedThinkingSegments.push(activeThinkingSegment.trim());
+        activeThinkingSegment = '';
+      } else if (thinkingSegmentIndex === 0 && finalThinking) {
+        upsertThinking(finalThinking, 'completed', true);
       }
 
       const activeBatch = !locked ? this.queryActiveBatch(post.id) : null;
       if (activeBatch) {
+        if (activeAssistantSegment.trim()) {
+          upsertAssistantText(
+            activeAssistantSegment.trim(),
+            'completed',
+            {modelLabel: modelLabel || 'Harnessless'},
+            true,
+          );
+          activeAssistantSegment = '';
+        }
         const dispatchContent =
           finalText ||
           (language === 'en'
@@ -1776,9 +1858,12 @@ export class NativeSessionRunner {
           ? 'Completed requested actions.'
           : '已完成请求的操作。');
       const resolvedModelLabel = modelLabel || cliId;
-      upsertAssistantText(resolvedContent, 'completed', {
-        modelLabel: resolvedModelLabel,
-      });
+      upsertAssistantText(
+        resolvedContent,
+        'completed',
+        {modelLabel: resolvedModelLabel},
+        true,
+      );
       if (managedLocally) {
         this.turnMachine.completeTurn(turnId, attemptId, {
           modelLabel: resolvedModelLabel,

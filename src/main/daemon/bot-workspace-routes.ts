@@ -1439,7 +1439,20 @@ export async function handleBotGroupRoute(
     const turnId =
       (typeof b.turnId === 'string' && b.turnId.trim()) ||
       reqString(b, 'operationId', 200);
-    const outcome = await master.botGroups.retryTurn(groupId, turnId);
+    const composerRun = parseComposerRun(b.composerRun);
+    const rawThinking = b.thinkingLevel;
+    const thinkingLevel =
+      rawThinking === 'low' ||
+      rawThinking === 'medium' ||
+      rawThinking === 'high' ||
+      rawThinking === 'xhigh' ||
+      rawThinking === 'max'
+        ? rawThinking
+        : undefined;
+    const outcome = await master.botGroups.retryTurn(groupId, turnId, {
+      composerRun,
+      thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
+    });
     return send(outcome);
   }
   if (groupId && action === 'rewind' && req.method === 'POST') {

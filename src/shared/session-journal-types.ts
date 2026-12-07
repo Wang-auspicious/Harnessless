@@ -11,6 +11,7 @@ export type TurnState = (typeof TURN_STATES)[number];
 
 export const TURN_FAILURE_REASON_KINDS = [
   'user_stopped',
+  'runtime_restarted',
   'idle_timeout',
   'transient_error',
   'usage_limit',

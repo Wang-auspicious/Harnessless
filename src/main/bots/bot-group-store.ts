@@ -959,6 +959,9 @@ export class BotGroupStore {
   requeueOperationForRetry(
     groupId: string,
     turnIdOrOperationId: string,
+    options?: {
+      readonly composerRun?: BotGroupTurn['composerRun'];
+    },
   ): {
     readonly delivery: PendingGroupDelivery;
     readonly message: BotGroupMessage;
@@ -985,6 +988,15 @@ export class BotGroupStore {
       if (!opRow) return null;
       const message = this.getMessage(opRow.message_id);
       if (!message) return null;
+      const existingTurn = message.turns.find(
+        t => t.operationId === opRow.operation_id,
+      );
+      const nextComposerRun =
+        options?.composerRun ?? existingTurn?.composerRun ?? undefined;
+      const nextModelLabel =
+        nextComposerRun?.model ||
+        nextComposerRun?.cliId ||
+        existingTurn?.modelLabel;
       const now = nowIso();
       this.db
         .prepare(
@@ -997,6 +1009,8 @@ export class BotGroupStore {
           error: undefined,
           completedAt: undefined,
           reply: null,
+          ...(nextComposerRun ? {composerRun: nextComposerRun} : {}),
+          ...(nextModelLabel ? {modelLabel: nextModelLabel} : {}),
         }) ?? message;
       // Clear member stop marker if it covered this root sequence so retry executes cleanly.
       const memberIdx = group.members.findIndex(m => m.botId === opRow.bot_id);

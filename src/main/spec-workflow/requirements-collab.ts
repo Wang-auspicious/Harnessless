@@ -118,6 +118,7 @@ import {
   type NativeSessionRunner,
 } from '../session/native-session-runner.ts';
 import type {ListJournalTimelineOptions} from '../session/session-journal-store.ts';
+import {normalizeSessionChannelId} from '../session/session-plan-projection.ts';
 import {extractTurnAbortReason} from '../session/turn-state-machine.ts';
 import {
   describeWorkspaceProjects,
@@ -1015,14 +1016,28 @@ export class RequirementsCollabEngine {
     channelId?: string,
     options?: ListJournalTimelineOptions,
   ): SessionJournalEntry[] {
-    return this.chief.journalStore.listTimeline(sessionId, channelId, options);
+    const resolvedChannelId = normalizeSessionChannelId(
+      this.store,
+      sessionId,
+      channelId,
+    );
+    return this.chief.journalStore.listTimeline(
+      sessionId,
+      resolvedChannelId,
+      options,
+    );
   }
 
   getActiveTurn(
     sessionId: string,
     channelId?: string,
   ): SessionTurnSnapshot | null {
-    return this.chief.turnMachine.getActiveTurn(sessionId, channelId);
+    const resolvedChannelId = normalizeSessionChannelId(
+      this.store,
+      sessionId,
+      channelId,
+    );
+    return this.chief.turnMachine.getActiveTurn(sessionId, resolvedChannelId);
   }
 
   interruptSessionTurn(sessionId: string): {
@@ -1031,10 +1046,31 @@ export class RequirementsCollabEngine {
   } {
     const isEn = this.isSessionEnglish(sessionId);
     void this.chief.interruptSession(sessionId);
-    return this.chief.turnMachine.interruptSession(
+    const outcome = this.chief.turnMachine.interruptSession(
       sessionId,
       isEn ? 'Session was interrupted by user' : '用户主动中断会话',
     );
+    if (outcome.interruptedWaitingRunIds.length > 0) {
+      const ts = nowIso();
+      this.store.atomic(() => {
+        for (const runId of outcome.interruptedWaitingRunIds) {
+          this.db
+            .prepare(
+              "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=? AND phase IN ('collecting', 'waiting', 'resuming')",
+            )
+            .run(runId);
+          this.db
+            .prepare(
+              "UPDATE orch_runs SET status='completed', updated_at=? WHERE id=? AND status='active'",
+            )
+            .run(ts, runId);
+        }
+      });
+    }
+    return {
+      interrupted: outcome.interrupted,
+      turnIds: outcome.turnIds,
+    };
   }
 
   async waitForPendingRetries(): Promise<void> {
@@ -1195,6 +1231,16 @@ export class RequirementsCollabEngine {
       provider:
         input.composerRun?.cliId ?? input.composerRun?.providerId ?? null,
     });
+
+    if (retried.deduplicated) {
+      return {
+        retried: true,
+        turnId: resolved.turnId,
+        sourcePostId: resolved.sourcePostId,
+        attemptId: retried.nextAttemptId,
+        turn: retried.turn,
+      };
+    }
 
     this.publish({
       type: 'v4.chief.status',
@@ -2996,16 +3042,21 @@ export class RequirementsCollabEngine {
     input: ChannelPostRequest,
   ): Promise<ChannelPostResult> {
     const session = this.store.v4.getSessionOrThrow(sessionId);
+    const hasCjkInPost = /[\u4e00-\u9fff]/.test(input.content);
     const initialLang =
       input.language ??
-      (/[\u4e00-\u9fff]/.test(session.title) ? 'zh-CN' : 'en');
+      (hasCjkInPost || /[\u4e00-\u9fff]/.test(session.title) ? 'zh-CN' : 'en');
     this.ensureSessionInitialized(
       sessionId,
       session.title,
       session.workspacePath,
       initialLang,
     );
-    const isEn = this.isSessionEnglish(sessionId, input.language);
+    const isEn = this.isSessionEnglish(
+      sessionId,
+      input.language,
+      input.content,
+    );
     const channels = this.listChannels(sessionId);
     const channelId =
       input.channelId && channels.some(c => c.id === input.channelId)
@@ -3503,9 +3554,19 @@ export class RequirementsCollabEngine {
   private isSessionEnglish(
     sessionId: string,
     explicitLang?: 'en' | 'zh-CN',
+    messageText?: string,
   ): boolean {
     if (explicitLang === 'en') return true;
     if (explicitLang === 'zh-CN') return false;
+    if (messageText && /[\u4e00-\u9fff]/.test(messageText)) return false;
+    const latestHuman = this.db
+      .prepare(
+        "SELECT content FROM v4_collab_posts WHERE session_id = ? AND author_kind = 'human' ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(sessionId) as SqlRow | undefined;
+    if (latestHuman && /[\u4e00-\u9fff]/.test(str(latestHuman, 'content'))) {
+      return false;
+    }
     const row = this.db
       .prepare(
         "SELECT title FROM v4_collab_docs WHERE session_id = ? AND doc_kind = 'prd' LIMIT 1",
@@ -4188,6 +4249,53 @@ export class RequirementsCollabEngine {
                 "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
               )
               .run(nowIso(), String(resuming.run_id));
+          } else {
+            // Handle fast children that completed while the parent turn was still in 'collecting':
+            // either arm wakeup for undelivered worker reports or close the batch so it never lingers.
+            const collectingBatch = this.db
+              .prepare(
+                "SELECT run_id FROM orch_chief_batches WHERE post_id=? AND phase='collecting'",
+              )
+              .get(post.id) as {run_id?: unknown} | undefined;
+            if (collectingBatch?.run_id) {
+              const collectingRunId = String(collectingBatch.run_id);
+              const pendingDispatches = Number(
+                (
+                  this.db
+                    .prepare(
+                      "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
+                    )
+                    .get(collectingRunId) as {cnt?: number} | undefined
+                )?.cnt ?? 0,
+              );
+              const unreadReports = Number(
+                (
+                  this.db
+                    .prepare(
+                      "SELECT COUNT(*) AS cnt FROM orch_messages WHERE run_id=? AND delivered_at IS NULL AND type IN ('report','escalation','blocker','question')",
+                    )
+                    .get(collectingRunId) as {cnt?: number} | undefined
+                )?.cnt ?? 0,
+              );
+              if (pendingDispatches > 0 || unreadReports > 0) {
+                this.db
+                  .prepare(
+                    "UPDATE orch_chief_batches SET phase='waiting' WHERE run_id=?",
+                  )
+                  .run(collectingRunId);
+              } else {
+                this.db
+                  .prepare(
+                    "UPDATE orch_chief_batches SET phase='finished' WHERE run_id=?",
+                  )
+                  .run(collectingRunId);
+                this.db
+                  .prepare(
+                    "UPDATE orch_runs SET status='completed',updated_at=? WHERE id=?",
+                  )
+                  .run(nowIso(), collectingRunId);
+              }
+            }
           }
         }
         this.db
@@ -4197,22 +4305,37 @@ export class RequirementsCollabEngine {
           .run(nowIso(), queueId);
       });
 
-      if (waitingRun) {
+      const effectiveWaitingRun =
+        waitingRun ||
+        (
+          this.db
+            .prepare(
+              "SELECT run_id FROM orch_chief_batches WHERE post_id=? AND phase='waiting'",
+            )
+            .get(post.id) as {run_id?: unknown} | undefined
+        )?.run_id?.toString() ||
+        null;
+
+      if (effectiveWaitingRun) {
         const waitingWorkers = Number(
           (
             this.db
               .prepare(
                 "SELECT COUNT(*) AS cnt FROM orch_dispatches WHERE run_id=? AND status IN ('pending','dispatched')",
               )
-              .get(waitingRun) as {cnt?: number} | undefined
-          )?.cnt ?? 1,
+              .get(effectiveWaitingRun) as {cnt?: number} | undefined
+          )?.cnt ?? 0,
         );
         this.chief.turnMachine.markWaitingChildren(
           turnId,
           attemptId,
-          waitingRun,
+          effectiveWaitingRun,
           Math.max(1, waitingWorkers),
         );
+        // Trigger wakeup strictly AFTER markWaitingChildren so turn state is waiting_children.
+        if (waitingWorkers === 0) {
+          this.onChiefBatchReady?.(effectiveWaitingRun);
+        }
       } else if (resuming && stillRunningAfterResume > 0) {
         this.chief.turnMachine.markWaitingChildren(
           turnId,

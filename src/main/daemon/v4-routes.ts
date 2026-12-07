@@ -53,7 +53,10 @@ import {
   listUnifiedThreads,
 } from '../bots/thread-projection.ts';
 import {handleWorkspaceSuiteRoute} from './workspace-suite-routes.ts';
-import {projectSessionPlan} from '../session/session-plan-projection.ts';
+import {
+  normalizeSessionChannelId,
+  projectSessionPlan,
+} from '../session/session-plan-projection.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {
   isQuickChatPage,
@@ -1373,7 +1376,12 @@ export async function handleV4Route(
   const sessionJournalMatch = /^\/api\/sessions\/([^/]+)\/journal$/.exec(path);
   if (method === 'GET' && sessionJournalMatch) {
     const sessionId = decodeURIComponent(sessionJournalMatch[1]!);
-    const channelId = url.searchParams.get('channelId') ?? undefined;
+    const rawChannelId = url.searchParams.get('channelId') ?? undefined;
+    const channelId = normalizeSessionChannelId(
+      master.getStore(),
+      sessionId,
+      rawChannelId,
+    );
     const botRoomGroupId = parseBotRoomSessionId(sessionId);
     if (botRoomGroupId) {
       master.botGroups.backfillJournalIfEmpty(
@@ -1388,9 +1396,15 @@ export async function handleV4Route(
       rawAfterSeq !== null && /^\d+$/.test(rawAfterSeq)
         ? Number(rawAfterSeq)
         : undefined;
+    const rawLimit = url.searchParams.get('limit');
+    const limit =
+      rawLimit !== null && /^\d+$/.test(rawLimit) && Number(rawLimit) > 0
+        ? Math.min(Number(rawLimit), 2000)
+        : undefined;
     const entries = master.collab.listJournal(sessionId, channelId, {
       includeSuperseded,
       afterSeq,
+      limit,
     });
     const activeTurn = master.collab.getActiveTurn(sessionId, channelId);
     const latestTurn = master.sessionRunner.journalStore.getLatestTurn(
@@ -1414,29 +1428,68 @@ export async function handleV4Route(
     const sessionId = decodeURIComponent(resolveDecisionMatch[1]!);
     const entryId = decodeURIComponent(resolveDecisionMatch[2]!);
     const body = asRecord(await helpers.readJsonBody(req));
-    const label = reqString(body, 'label', 400);
+    const rawLabel = optString(body, 'label', '', 400) || undefined;
     const optionId = optString(body, 'optionId', '', 120) || undefined;
+    if (!rawLabel && !optionId) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Decision resolution requires label or optionId',
+        400,
+      );
+    }
     const rationale = optString(body, 'rationale', '', 2000) || undefined;
+    const thinkingLevel = optEnum(body, 'thinkingLevel', [
+      'low',
+      'medium',
+      'high',
+      'xhigh',
+      'max',
+    ] as const);
+    const parsedRun = parseComposerRun(body.composerRun);
+    const composerRun =
+      parsedRun || thinkingLevel
+        ? {
+            ...(parsedRun ?? {}),
+            ...(parsedRun?.thinkingLevel || thinkingLevel
+              ? {thinkingLevel: parsedRun?.thinkingLevel ?? thinkingLevel}
+              : {}),
+          }
+        : undefined;
     const resolved = master.sessionRunner.journalStore.resolveDecisionEntry(
       sessionId,
       entryId,
-      {optionId, label, rationale, decidedBy: 'user'},
+      {optionId, label: rawLabel, rationale, decidedBy: 'user'},
     );
     if (!resolved) {
       throw new ForgeError('NOT_FOUND', 'Decision prompt not found', 404);
     }
+    const {alreadyResolved, ...resolvedEntry} = resolved;
+    if (alreadyResolved) {
+      helpers.sendJson(res, 200, {
+        ok: true,
+        entry: resolvedEntry,
+        alreadyResolved: true,
+        continued: false,
+      });
+      return true;
+    }
     master.publish({
       type: 'session.journal.entry',
       sessionId,
-      entry: resolved,
+      entry: resolvedEntry,
     });
+    const resolvedLabel =
+      typeof resolvedEntry.payload['chosenLabel'] === 'string' &&
+      resolvedEntry.payload['chosenLabel'].trim()
+        ? resolvedEntry.payload['chosenLabel'].trim()
+        : (rawLabel ?? optionId ?? '');
     const continueSession = body['continueSession'] !== false;
     const question =
-      typeof resolved.payload['question'] === 'string'
-        ? resolved.payload['question']
+      typeof resolvedEntry.payload['question'] === 'string'
+        ? resolvedEntry.payload['question']
         : '';
     const decisionText = [
-      `决策确认：${label}`,
+      `决策确认：${resolvedLabel}`,
       question ? `问题：${question}` : '',
       rationale ? `补充说明：${rationale}` : '',
     ]
@@ -1445,16 +1498,29 @@ export async function handleV4Route(
     const botRoomGroupId = parseBotRoomSessionId(sessionId);
     if (continueSession) {
       if (botRoomGroupId) {
-        void master.botGroups.sendMessage({
-          groupId: botRoomGroupId,
-          text: decisionText,
-        });
+        const botComposerRun =
+          composerRun && !composerRun.providerId && composerRun.mode !== 'local'
+            ? composerRun
+            : undefined;
+        void master.botGroups
+          .sendMessage({
+            groupId: botRoomGroupId,
+            threadId:
+              resolvedEntry.channelId && resolvedEntry.channelId !== 'main'
+                ? resolvedEntry.channelId
+                : undefined,
+            text: decisionText,
+            composerRun: botComposerRun,
+          })
+          .catch(() => undefined);
       } else {
         void master.collab
           .postToChannel(sessionId, {
-            channelId: resolved.channelId || undefined,
+            channelId: resolvedEntry.channelId || undefined,
             authorName: 'You',
             content: decisionText,
+            composerRun,
+            thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
             language: resolveRequestLanguage(req, body),
           })
           .catch(() => undefined);
@@ -1462,7 +1528,8 @@ export async function handleV4Route(
     }
     helpers.sendJson(res, 200, {
       ok: true,
-      entry: resolved,
+      entry: resolvedEntry,
+      alreadyResolved: false,
       continued: continueSession,
     });
     return true;
@@ -1491,15 +1558,6 @@ export async function handleV4Route(
     const noticePostId =
       optString(body, 'noticePostId', '', 200) ||
       reqString(body, 'turnId', 200);
-    const botRoomGroupId = parseBotRoomSessionId(sessionId);
-    if (botRoomGroupId) {
-      const retried = await master.botGroups.retryTurn(
-        botRoomGroupId,
-        noticePostId,
-      );
-      helpers.sendJson(res, 200, retried);
-      return true;
-    }
     const thinkingLevel = optEnum(body, 'thinkingLevel', [
       'low',
       'medium',
@@ -1508,10 +1566,24 @@ export async function handleV4Route(
       'max',
     ] as const);
     const composerRun = parseComposerRun(body.composerRun);
+    const effectiveThinkingLevel = composerRun?.thinkingLevel ?? thinkingLevel;
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    if (botRoomGroupId) {
+      const retried = await master.botGroups.retryTurn(
+        botRoomGroupId,
+        noticePostId,
+        {
+          composerRun,
+          thinkingLevel: effectiveThinkingLevel,
+        },
+      );
+      helpers.sendJson(res, 200, retried);
+      return true;
+    }
     const retryResult = master.collab.retrySessionTurn(sessionId, {
       noticePostId,
       composerRun,
-      thinkingLevel: composerRun?.thinkingLevel ?? thinkingLevel,
+      thinkingLevel: effectiveThinkingLevel,
     });
     helpers.sendJson(res, 200, retryResult);
     return true;
@@ -1960,10 +2032,24 @@ export async function handleV4Route(
         }
       } catch (error) {
         if (!res.headersSent) throw error;
-        res.destroy();
+        if (!res.destroyed && !res.writableEnded) {
+          const errCode =
+            error instanceof ForgeError ? error.code : 'INTERNAL_ERROR';
+          const errMessage =
+            error instanceof Error ? error.message : String(error);
+          res.end(
+            JSON.stringify({
+              ok: false,
+              error: errMessage,
+              code: errCode,
+            }),
+          );
+        }
       } finally {
         stopKeepAlive();
+        req.off('close', stopKeepAlive);
         res.off('close', stopKeepAlive);
+        res.off('error', stopKeepAlive);
       }
       return true;
     }
