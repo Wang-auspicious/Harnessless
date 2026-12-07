@@ -717,16 +717,22 @@ export class NativeSessionRunner {
       'Execution rules:',
       '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
       '- Triage by blast radius first (T0 vs T1/T2/T3):',
-      '  * T0 (read-only questions, quick inspections, or single-file trivial fixes with no interface/data-model change): answer or fix directly using native tools without creating a heavy spec package.',
-      '  * T1/T2/T3 (new 0-to-1 apps, multi-module features, UI overhauls, or architecture/contract changes): act as the Engineering Coordinator and orchestrate the genuine phased OpenSpec + specialist Bot pipeline below. NEVER dump all 7 files yourself in one shot and NEVER write the entire multi-module codebase inline in the main thread when specialist Bots are available.',
-      '- Phased OpenSpec & Multi-Bot Pipeline for T1/T2/T3:',
+      '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer or fix directly using native tools.',
+      '  * T1/T2/T3 (ANY 0-to-1 app OR daily incremental feature/bugfix/refactor touching contracts, retrieval, UI behavior, or >=2 modules): orchestrate the phased OpenSpec + specialist Bot pipeline below. NEVER dump all 7 files yourself in one shot and NEVER write multi-module code inline in the main thread when specialist Bots are available.',
+      '- Phased OpenSpec & Weak-Model Strong-Normative Writing Rules (apply to BOTH 0-to-1 and incremental changes):',
+      '  * Language consistency: keep ALL OpenSpec files (proposal.md, prd.md, design.md, specs/*/spec.md, tasks.md, tasks/Task-*.md, test.md) in the SAME language as the user (concise Chinese for Chinese requests; keep code symbols, file paths, REQ-IDs, and SHALL/MUST/GIVEN/WHEN/THEN exact).',
+      '  * Read real code first: ground Why and Design in exact file paths, line numbers, and real schemas—zero invented requirements.',
       '  1. Ground: call spec_workflow_run(action="ground", changeId, rawRequest) to run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
-      '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors docs/changes/<change-id>/proposal.md + prd.md (EARS + GIVEN/WHEN/THEN), and architect-lead authors design.md + modular docs/changes/<change-id>/specs/<capability>/spec.md (ADDED/MODIFIED/REMOVED). Wait for their reports.',
-      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect the actual files on disk in the fixed review council. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review until clean convergence. If VETO or product tradeoff arises, ask the user via decision_ask.',
-      '  4. Post-Spec Task & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author (a) docs/changes/<change-id>/tasks.md with Wave/Phase structure and metadata comments (<!-- id:1.1 deps:- owner:core-builder scope:src/... req:REQ-01 spec:tasks/T1.1-xxx.md verify:node --test ... -->), (b) per-task specification files docs/changes/<change-id>/tasks/T1.1-<slug>.md (each specifying goal, fileScope, REQ-IDs, implementation contract, AC, and per-task test command), and (c) docs/changes/<change-id>/test.md with executable per-task & system acceptance suites. Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
-      '  5. Delegated Wave Execution: dispatch coding tasks to core-builder via thread_spawn (passing each task its exact tasks/T*.md path, disjoint fileScope, and per-task test command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace when needed. If mid-flight implementation reveals a spec flaw, update the spec via spec_workflow_run(action="revise", workflowId, bumpVersion=true) instead of hacking around it.',
-      '  6. Phase 3 Verification: after implementation tasks pass their per-task checks and are cleanly committed, dispatch qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent real-environment unit/integration/visual verification so the collapsible QualityAcceptanceCard renders for human approval.',
-      '- Call plan_update to mirror the active change phases and task statuses; include accurate task codes matching tasks.md so the Task Drawer and Twin DAG stay synchronized.',
+      '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors concise proposal.md (Why with code evidence, What Changes, Capabilities, Non-Goals) + tabular prd.md (4 crisp Markdown tables: metrics, EARS REQ-IDs, GIVEN/WHEN/THEN scenarios, non-functional bounds); architect-lead authors concise design.md (module boundaries, dataflow, rejected alternatives, rollback) + modular Delta Specs docs/changes/<change-id>/specs/<capability>/spec.md (only ADDED/MODIFIED/REMOVED deltas relative to docs/specs/<capability>/spec.md).',
+      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review until clean convergence. If VETO or product tradeoff arises, ask the user via decision_ask.',
+      '  4. Post-Spec Task, Checkpoint & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
+      '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
+      '     (b) Per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, 具体任务内容编号清单, 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
+      '     (c) docs/changes/<change-id>/test.md with executable commands (`exit code 0`) and REQ-ID black-box probe matrix (read-only for builders).',
+      '     Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
+      '  5. Delegated Wave Execution: dispatch Wave 0 foundation first until CP-1 passes, then fan out disjoint-fileScope workers to core-builder via thread_spawn (passing each task its exact tasks/Task-x.x.x.md path, exact reference files, forbiddenScope/Non-Goals, and per-task verify command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace. If mid-flight code reveals a spec flaw, revise via spec_workflow_run(action="revise", workflowId, bumpVersion=true) and only roll back the affected task branch to its upstream CP-x checkpoint.',
+      '  6. Phase 3 Verification: after implementation tasks pass their per-task checks, dispatch zero-history qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent black-box verification + redline diff audit so the collapsible QualityAcceptanceCard renders for human sign-off.',
+      '- Plan discipline (plan_update): ALWAYS preserve full `Task x.x.x` codes and short immutable titles (<= 22 Chinese chars / <= 56 chars). NEVER copy long prompts into titles and NEVER overwrite a task title with completion stats (file sizes/scenario counts belong in your reply or Output, never in the task title). Use `mode: "append_phase"` for follow-up phases or `mode: "amend"` when revising a single task mid-flight.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
         : '',
@@ -1194,7 +1200,117 @@ export class NativeSessionRunner {
                 'plan_update requires a non-empty phases array (title + tasks[]) or items array with content/title and valid status (pending|in_progress|completed|blocked|failed).',
               );
             }
-            planItems = normalized.items;
+            const updateMode =
+              args.mode === 'append_phase' || args.mode === 'amend'
+                ? args.mode
+                : 'replace';
+            const priorSnapshot = this.journalStore.getLatestPlanSnapshot(
+              session.id,
+              post.channelId,
+            );
+            const priorPhases = Array.isArray(priorSnapshot?.payload?.phases)
+              ? (priorSnapshot!.payload.phases as typeof normalized.phases)
+              : [];
+            let effectivePhases = normalized.phases;
+            if (updateMode === 'append_phase' && priorPhases.length > 0) {
+              const baseOrder = priorPhases.reduce(
+                (max, p) => Math.max(max, p.order ?? 0),
+                priorPhases.length,
+              );
+              const existingIds = new Set(priorPhases.map(p => p.id));
+              const appended = normalized.phases
+                .filter(p => !existingIds.has(p.id))
+                .map((p, idx) => ({
+                  ...p,
+                  order: baseOrder + idx + 1,
+                }));
+              effectivePhases = [...priorPhases, ...appended];
+            } else if (priorPhases.length > 0) {
+              // Lock immutable titles for existing tasks unless explicitly amended,
+              // and propagate stale=true to downstream dependents on amend.
+              const priorTaskById = new Map<
+                string,
+                (typeof normalized.phases)[number]['tasks'][number]
+              >();
+              for (const pp of priorPhases) {
+                for (const pt of pp.tasks) {
+                  if (pt.id) priorTaskById.set(pt.id.toLowerCase(), pt);
+                  if (pt.code) priorTaskById.set(pt.code.toLowerCase(), pt);
+                }
+              }
+              const amendedIds = new Set<string>();
+              if (updateMode === 'amend') {
+                const incomingById = new Map<
+                  string,
+                  (typeof normalized.phases)[number]['tasks'][number]
+                >();
+                for (const np of normalized.phases) {
+                  for (const nt of np.tasks) {
+                    const key = (nt.id || nt.code || '').toLowerCase();
+                    if (key) {
+                      incomingById.set(key, nt);
+                      amendedIds.add(key);
+                    }
+                  }
+                }
+                effectivePhases = priorPhases.map(pp => ({
+                  ...pp,
+                  tasks: pp.tasks.map(pt => {
+                    const idKey = (pt.id || '').toLowerCase();
+                    const codeKey = (pt.code || '').toLowerCase();
+                    const patch =
+                      incomingById.get(idKey) ?? incomingById.get(codeKey);
+                    if (patch) {
+                      return {
+                        ...pt,
+                        ...patch,
+                        title:
+                          patch.amend && patch.title
+                            ? patch.title
+                            : pt.title || patch.title,
+                        stale: false,
+                      };
+                    }
+                    const dependsOnAmended = (pt.deps ?? []).some(d =>
+                      amendedIds.has(d.toLowerCase()),
+                    );
+                    return dependsOnAmended ? {...pt, stale: true} : pt;
+                  }),
+                }));
+              } else {
+                effectivePhases = normalized.phases.map(np => ({
+                  ...np,
+                  tasks: np.tasks.map(nt => {
+                    const prev =
+                      (nt.id && priorTaskById.get(nt.id.toLowerCase())) ||
+                      (nt.code && priorTaskById.get(nt.code.toLowerCase()));
+                    if (!prev || nt.amend) return nt;
+                    return {
+                      ...prev,
+                      ...nt,
+                      title: prev.title || nt.title,
+                      content: prev.title || nt.content,
+                    };
+                  }),
+                }));
+              }
+            }
+            const effectiveItems = effectivePhases.flatMap(phase =>
+              phase.tasks.map(task => ({
+                content:
+                  `[${phase.title}] ${task.title ?? task.content ?? ''}`.slice(
+                    0,
+                    240,
+                  ),
+                status:
+                  task.status === 'completed'
+                    ? ('completed' as const)
+                    : task.status === 'in_progress'
+                      ? ('in_progress' as const)
+                      : ('pending' as const),
+              })),
+            );
+            planItems = effectiveItems;
             let projectedPlan = null;
             if (isCurrent()) {
               const planEntry = this.journalStore.upsertStreamItem({
@@ -1210,8 +1326,8 @@ export class NativeSessionRunner {
                 ),
                 status: 'completed',
                 payload: {
-                  phases: normalized.phases,
-                  items: normalized.items,
+                  phases: effectivePhases,
+                  items: effectiveItems,
                 },
               });
               emitEntry(planEntry);
@@ -1229,11 +1345,12 @@ export class NativeSessionRunner {
             }
             result = {
               ok: true,
-              phases: normalized.phases.length,
-              count: normalized.items.length,
+              mode: updateMode,
+              phases: effectivePhases.length,
+              count: effectiveItems.length,
               completedCount: projectedPlan?.completedCount ?? 0,
-              totalCount: projectedPlan?.totalCount ?? normalized.items.length,
-              items: normalized.items,
+              totalCount: projectedPlan?.totalCount ?? effectiveItems.length,
+              items: effectiveItems,
             };
           } else if (toolName === 'decision_ask') {
             const question =

@@ -31,6 +31,7 @@ import {
 } from '../../shared/bot-quiet-result.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
+import type {HostControlToolDefinition} from '../providers/host-control-plane-bridge.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {CliLiveToolEvent} from '../providers/local-cli-discovery.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
@@ -93,6 +94,15 @@ export interface BotGroupRuntimeOptions {
   readonly turnMachine?: TurnStateMachine;
   readonly persistentPool?: PersistentCliPool;
   readonly publish?: (event: unknown) => void;
+  readonly getBotActiveWorkSummary?: (botId: string) => string;
+  readonly homeHostTools?: readonly HostControlToolDefinition[];
+  readonly executeHomeHostTool?: (input: {
+    readonly botId: string;
+    readonly groupId: string;
+    readonly messageId: string;
+    readonly toolName: string;
+    readonly args: Record<string, unknown>;
+  }) => Promise<unknown>;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
   ) => Promise<GroupMemberInvokeResult>;
@@ -107,6 +117,9 @@ export class BotGroupRuntime {
   private readonly turnMachine?: TurnStateMachine;
   private readonly persistentPool?: PersistentCliPool;
   private readonly publish?: (event: unknown) => void;
+  private readonly getBotActiveWorkSummary?: (botId: string) => string;
+  private readonly homeHostTools: readonly HostControlToolDefinition[];
+  private readonly executeHomeHostTool?: BotGroupRuntimeOptions['executeHomeHostTool'];
   private readonly customInvoke?: BotGroupRuntimeOptions['invokeMember'];
   private readonly queues = new Map<string, Promise<unknown>>();
   private readonly activeTurns = new Map<
@@ -125,6 +138,7 @@ export class BotGroupRuntime {
   private readonly inflightTasks = new Set<Promise<void>>();
   private runningTurnSlots = 0;
   private readonly turnSlotWaiters: Array<() => void> = [];
+  private readonly recordedReceiptKeys = new Set<string>();
 
   constructor(options: BotGroupRuntimeOptions) {
     this.store = new BotGroupStore(options.db);
@@ -135,6 +149,9 @@ export class BotGroupRuntime {
     this.turnMachine = options.turnMachine;
     this.persistentPool = options.persistentPool;
     this.publish = options.publish;
+    this.getBotActiveWorkSummary = options.getBotActiveWorkSummary;
+    this.homeHostTools = options.homeHostTools ?? [];
+    this.executeHomeHostTool = options.executeHomeHostTool;
     this.customInvoke = options.invokeMember;
   }
 
@@ -355,11 +372,145 @@ export class BotGroupRuntime {
 
   openHome(botId: string): BotGroup {
     const bot = this.botWorkspaces.get(botId);
-    return this.store.openHome(
+    const group = this.store.openHome(
       bot.id,
       bot.name,
       this.botWorkspaces.botDirectory(bot.id),
     );
+    try {
+      const runtimeLabel = bot.model
+        ? `${bot.primaryCli} · ${bot.model}`
+        : bot.primaryCli;
+      const activeSummary = this.getBotActiveWorkSummary?.(bot.id)?.trim();
+      const introText = [
+        `**${bot.name}** 已就绪（\`${runtimeLabel}\`）。`,
+        '你可以直接在这里发跨项目指令，我会查看项目上下文并协调隔离工程线程，完工后将回执汇总回本主聊。',
+        ...(activeSummary ? ['', activeSummary] : []),
+      ].join('\n');
+      const existing = this.store.listMessages(group.id, '', {limit: 1});
+      if (existing.length === 0) {
+        const welcome = this.store.appendMessageWithPending({
+          id: `home-welcome-${bot.id}`,
+          groupId: group.id,
+          author: {kind: 'bot', id: bot.id, name: bot.name},
+          text: introText,
+          turns: [],
+          pendingContexts: new Map(),
+        });
+        this.emit('v4.bot_group.message', {
+          groupId: group.id,
+          message: welcome.message,
+        });
+      }
+      if (this.journalStore) {
+        const roomSessionId = botRoomSessionId(group.id);
+        const channelId = this.journalChannelId('');
+        const turnId = `home-welcome-${bot.id}`;
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: roomSessionId,
+          channelId,
+          turnId,
+          attemptId: 1,
+          kind: 'assistant_text',
+          itemKey: buildJournalItemKey('assistant_text', turnId),
+          status: 'completed',
+          payload: {
+            postId: turnId,
+            text: introText,
+            modelLabel: runtimeLabel,
+            authorName: bot.name,
+            botId: bot.id,
+            avatar: bot.avatar ?? null,
+            avatarColor: bot.avatarColor ?? null,
+            avatarOutfit: bot.avatarOutfit ?? null,
+            isGroupRoom: false,
+          },
+        });
+        this.emitJournalEntry(entry);
+      }
+    } catch {
+      // Non-fatal welcome seed failure.
+    }
+    return group;
+  }
+
+  recordWorkerReceipt(input: {
+    readonly botId: string;
+    readonly threadId: string;
+    readonly title: string;
+    readonly status: 'done' | 'failed' | 'awaiting_human';
+    readonly projectName?: string;
+    readonly modelLabel?: string;
+    readonly summary?: string;
+    readonly error?: string | null;
+  }): void {
+    const receiptKey = `${input.botId}:${input.threadId}:${input.status}`;
+    if (this.recordedReceiptKeys.has(receiptKey)) return;
+    this.recordedReceiptKeys.add(receiptKey);
+    if (this.recordedReceiptKeys.size > 500) {
+      this.recordedReceiptKeys.clear();
+    }
+    try {
+      const bot = this.botWorkspaces.get(input.botId);
+      const group = this.store.openHome(
+        bot.id,
+        bot.name,
+        this.botWorkspaces.botDirectory(bot.id),
+      );
+      const statusBadge =
+        input.status === 'done'
+          ? '已完成'
+          : input.status === 'awaiting_human'
+            ? '等待人工拍板'
+            : '执行失败';
+      const meta = [input.projectName, input.modelLabel]
+        .filter(Boolean)
+        .join(' · ');
+      const detail = input.error?.trim() || input.summary?.trim() || '';
+      const receiptText = [
+        `**[工作线程回执 · ${statusBadge}]** ${input.title}${meta ? `（\`${meta}\`）` : ''}`,
+        ...(detail ? [detail.slice(0, 420)] : []),
+      ].join('\n');
+      const appended = this.store.appendMessageWithPending({
+        groupId: group.id,
+        author: {kind: 'system', name: 'Worktree Mailbox'},
+        text: receiptText,
+        turns: [],
+        pendingContexts: new Map(),
+      });
+      this.emit('v4.bot_group.message', {
+        groupId: group.id,
+        message: appended.message,
+      });
+      if (this.journalStore) {
+        const roomSessionId = botRoomSessionId(group.id);
+        const channelId = this.journalChannelId('');
+        const turnId = `worker-receipt-${input.threadId}-${input.status}`;
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: roomSessionId,
+          channelId,
+          turnId,
+          attemptId: 1,
+          kind: 'assistant_text',
+          itemKey: buildJournalItemKey('assistant_text', turnId),
+          status: 'completed',
+          payload: {
+            postId: turnId,
+            text: receiptText,
+            modelLabel: input.modelLabel || bot.model || bot.primaryCli,
+            authorName: bot.name,
+            botId: bot.id,
+            avatar: bot.avatar ?? null,
+            avatarColor: bot.avatarColor ?? null,
+            avatarOutfit: bot.avatarOutfit ?? null,
+            isGroupRoom: false,
+          },
+        });
+        this.emitJournalEntry(entry);
+      }
+    } catch {
+      // Ignore receipt failures for unknown bots.
+    }
   }
 
   getGroup(groupId: string): BotGroup {
@@ -1032,13 +1183,19 @@ export class BotGroupRuntime {
         .filter(m => m.botId !== bot.id)
         .map(m => this.botWorkspaces.list().find(b => b.id === m.botId)?.name)
         .filter((name): name is string => Boolean(name));
-      const systemPrompt = buildBotIdentitySystemPrompt({
+      const baseSystemPrompt = buildBotIdentitySystemPrompt({
         botWorkspaces: this.botWorkspaces,
         bot,
         roomName: group.name,
         isHomeRoom: home,
         peerNames,
       });
+      const liveWorkSection = home
+        ? this.getBotActiveWorkSummary?.(bot.id)?.trim()
+        : '';
+      const systemPrompt = liveWorkSection
+        ? `${baseSystemPrompt}\n\n${liveWorkSection}`
+        : baseSystemPrompt;
 
       const recordedToolKeys = new Set<string>();
       const botMeta = {
@@ -1625,6 +1782,22 @@ export class BotGroupRuntime {
       let textBuf = '';
       const collectedTools: BotGroupToolTrace[] = [];
       try {
+        const isHomeRoom = isBotHomeRoom(input.group.id);
+        const homeTools =
+          isHomeRoom && this.executeHomeHostTool
+            ? input.bot.id === 'chief-supervisor'
+              ? this.homeHostTools
+              : this.homeHostTools.filter(t =>
+                  [
+                    'workspace_list_projects',
+                    'workspace_probe_repo',
+                    'thread_list_status',
+                    'thread_inspect_trace',
+                    'thread_inspect_diff',
+                    'doc_annotation_gate_check',
+                  ].includes(t.name),
+                )
+            : [];
         const acquired = await this.persistentPool.acquire({
           spec: {
             key: poolKey,
@@ -1643,8 +1816,18 @@ export class BotGroupRuntime {
           },
           dataDir: this.dataDir,
           sessionId: botRoomSessionId(input.group.id),
-          hostTools: [],
-          onToolCall: async () => null,
+          hostTools: homeTools,
+          onToolCall:
+            isHomeRoom && this.executeHomeHostTool
+              ? async (toolName, args) =>
+                  this.executeHomeHostTool!({
+                    botId: input.bot.id,
+                    groupId: input.group.id,
+                    messageId: input.messageId,
+                    toolName,
+                    args,
+                  })
+              : async () => null,
         });
         try {
           const reply = await acquired.handle.runTurn({

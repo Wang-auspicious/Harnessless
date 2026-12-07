@@ -178,13 +178,6 @@ const EngineeringNotesDocsView = lazyWithRetry(
     })),
   {reloadKey: 'EngineeringNotesDocsView'},
 );
-const RequirementSpecWorkbenchView = lazyWithRetry(
-  () =>
-    import('../components/v4/RequirementSpecWorkbenchView.tsx').then(m => ({
-      default: m.RequirementSpecWorkbenchView,
-    })),
-  {reloadKey: 'RequirementSpecWorkbenchView'},
-);
 const EngineeringTasksView = lazyWithRetry(
   () =>
     import('../components/v4/EngineeringTasksView.tsx').then(m => ({
@@ -4016,29 +4009,6 @@ export function ForgeStudioApp(): ReactElement {
                   suiteRecord?.page === 'notes' ? suiteRecord.id : undefined
                 }
                 onOpenMeeting={id => openSuiteRecord('meetings', id)}
-                onBackToChat={() => setActiveNav('chat')}
-              />
-            ) : activeNav === 'documents' ? (
-              <RequirementSpecWorkbenchView
-                language={language}
-                theme={theme}
-                activeWorkspacePath={detail?.session.workspacePath ?? ''}
-                activeSessionId={activeSessionId}
-                workspaceOptions={sessions
-                  .filter(s => Boolean(s.workspacePath))
-                  .map(s => ({
-                    label:
-                      s.workspacePath.split(/[\\/]/).filter(Boolean).at(-1) ||
-                      s.title,
-                    workspacePath: s.workspacePath,
-                    sessionId: s.id,
-                  }))}
-                onOpenBotGroup={groupId => {
-                  setActiveBotGroupId(groupId);
-                  void refreshBotSidebarSummary();
-                  setActiveNav('bot-group');
-                }}
-                onOpenTasks={() => setActiveNav('tasks')}
                 onBackToChat={() => setActiveNav('chat')}
               />
             ) : activeNav === 'whiteboards' ? (

@@ -22,6 +22,21 @@ import {
 } from '../core/openspec-manager.ts';
 import {runDeployedRuntimeVerification} from '../verification/e2e-runtime-verifier.ts';
 import {
+  buildAcceptanceDigest,
+  runLiveAcceptanceProbe,
+} from '../verification/change-digest-builder.ts';
+import {
+  createDocAnnotation,
+  listDocAnnotations,
+  resolveDocAnnotation,
+  voteOnDocAnnotation,
+} from '../spec-workflow/doc-review-annotations.ts';
+import type {
+  DocAnnotationRole,
+  DocAnnotationSeverity,
+  DocAnnotationStance,
+} from '../../shared/doc-review-annotations.ts';
+import {
   listDeliveryArchives,
   readDeliveryArchive,
 } from './delivery-archives.ts';
@@ -2645,6 +2660,114 @@ export async function handleV4Route(
       decisions: master.commands.listDecisions(sessionId, packetId),
     });
     return true;
+  }
+
+  const docAnnMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/doc-annotations(?:\/([^/]+)\/(vote|resolve))?$/.exec(
+      path,
+    );
+  if (docAnnMatch) {
+    const sessionId = decodeURIComponent(docAnnMatch[1]!);
+    const annId = docAnnMatch[2] ? decodeURIComponent(docAnnMatch[2]) : '';
+    const action = docAnnMatch[3] ?? '';
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (!ws) {
+      helpers.sendJson(res, 200, {
+        annotations: [],
+        gate: {
+          ok: true,
+          openBlockingCount: 0,
+          openVetoCount: 0,
+          openAdvisoryCount: 0,
+          missingConsensusRoles: {},
+          blockingIds: [],
+        },
+      });
+      return true;
+    }
+    if (method === 'GET' && !annId) {
+      const fileParam = url.searchParams.get('file') ?? undefined;
+      helpers.sendJson(res, 200, listDocAnnotations(ws, fileParam));
+      return true;
+    }
+    if (method === 'POST' && !annId) {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const created = createDocAnnotation(ws, {
+        filePath: String(body.filePath ?? ''),
+        lineStart:
+          typeof body.lineStart === 'number' ? body.lineStart : undefined,
+        lineEnd: typeof body.lineEnd === 'number' ? body.lineEnd : undefined,
+        sectionHeading:
+          typeof body.sectionHeading === 'string'
+            ? body.sectionHeading
+            : undefined,
+        severity: String(body.severity ?? 'blocking') as DocAnnotationSeverity,
+        raisedById: String(body.raisedById ?? 'human'),
+        raisedByName: String(body.raisedByName ?? 'Reviewer'),
+        claim: String(body.claim ?? ''),
+        proposedFix:
+          typeof body.proposedFix === 'string' ? body.proposedFix : undefined,
+        requiredRoles: Array.isArray(body.requiredRoles)
+          ? (body.requiredRoles.map(String) as DocAnnotationRole[])
+          : undefined,
+      });
+      helpers.sendJson(res, 201, {annotation: created});
+      return true;
+    }
+    if (method === 'POST' && annId && action === 'vote') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const updated = voteOnDocAnnotation(ws, annId, {
+        actorId: String(body.actorId ?? 'human'),
+        actorName: String(body.actorName ?? 'Reviewer'),
+        role: String(body.role ?? 'human') as DocAnnotationRole,
+        stance: String(body.stance ?? 'agree') as DocAnnotationStance,
+        note: typeof body.note === 'string' ? body.note : undefined,
+      });
+      helpers.sendJson(res, 200, {annotation: updated});
+      return true;
+    }
+    if (method === 'POST' && annId && action === 'resolve') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const updated = resolveDocAnnotation(ws, annId, {
+        status: String(body.status ?? 'resolved') as
+          'resolved' | 'rejected' | 'open',
+        resolvedBy: String(body.resolvedBy ?? 'Human Owner'),
+        actorRole: String(body.actorRole ?? 'human') as DocAnnotationRole,
+        resolutionNote: String(body.resolutionNote ?? ''),
+      });
+      helpers.sendJson(res, 200, {annotation: updated});
+      return true;
+    }
+  }
+
+  const acceptanceDigestMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe))?$/.exec(
+      path,
+    );
+  if (acceptanceDigestMatch) {
+    const sessionId = decodeURIComponent(acceptanceDigestMatch[1]!);
+    const subAction = acceptanceDigestMatch[2] ?? '';
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (!ws) {
+      helpers.sendJson(res, 404, {
+        error: 'Workspace path is unavailable for this session.',
+      });
+      return true;
+    }
+    if (method === 'GET' && !subAction) {
+      const digest = await buildAcceptanceDigest(ws);
+      helpers.sendJson(res, 200, digest);
+      return true;
+    }
+    if (method === 'POST' && subAction === 'run-probe') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const probeId = String(body.probeId ?? '').trim();
+      const result = await runLiveAcceptanceProbe(ws, probeId);
+      helpers.sendJson(res, 200, {result});
+      return true;
+    }
   }
 
   const acceptanceMatch =

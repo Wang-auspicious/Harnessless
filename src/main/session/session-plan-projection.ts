@@ -132,6 +132,14 @@ function normalizeTaskCode(
   return /^\d+(?:\.\d+)*$/.test(s) ? `Task ${s}` : s;
 }
 
+function toStringList(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const cleaned = value
+    .map(v => trimStr(v))
+    .filter((v): v is string => Boolean(v));
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 function buildTaskSeed(
   rec: Record<string, unknown>,
   body: string,
@@ -143,10 +151,25 @@ function buildTaskSeed(
   if (!title) return null;
   const linkedThreadId = trimStr(rec.linkedThreadId);
   const ownerLabel = trimStr(rec.ownerLabel);
+  const description = trimStr(rec.description);
+  const specFile = trimStr(rec.specFile);
+  const checkpointId = trimStr(rec.checkpointId);
+  const verifyCommand = trimStr(rec.verifyCommand);
+  const reqIds = toStringList(rec.reqIds);
+  const fileScope = toStringList(rec.fileScope);
+  const deps = toStringList(rec.deps);
   return {
     id: trimStr(rec.id) || `${phase.id}-task-${taskIdx}`,
     code: normalizeTaskCode(rec.code ?? explicitCode, phase.order, taskIdx),
     title,
+    ...(description ? {description} : {}),
+    ...(specFile ? {specFile} : {}),
+    ...(checkpointId ? {checkpointId} : {}),
+    ...(rec.stale === true ? {stale: true} : {}),
+    ...(reqIds ? {reqIds} : {}),
+    ...(fileScope ? {fileScope} : {}),
+    ...(verifyCommand ? {verifyCommand} : {}),
+    ...(deps ? {deps} : {}),
     phaseId: phase.id,
     phaseTitle: phase.title,
     status: normalizePlanTaskStatus(rec.status) ?? 'pending',
@@ -288,6 +311,14 @@ export function normalizePlanUpdatePayload(
       code: task.code,
       title: task.title,
       content: task.title,
+      ...(task.description ? {description: task.description} : {}),
+      ...(task.specFile ? {specFile: task.specFile} : {}),
+      ...(task.checkpointId ? {checkpointId: task.checkpointId} : {}),
+      ...(task.stale ? {stale: true} : {}),
+      ...(task.reqIds ? {reqIds: task.reqIds} : {}),
+      ...(task.fileScope ? {fileScope: task.fileScope} : {}),
+      ...(task.verifyCommand ? {verifyCommand: task.verifyCommand} : {}),
+      ...(task.deps ? {deps: task.deps} : {}),
       status: task.status,
       ...(task.ownerLabel ? {ownerLabel: task.ownerLabel} : {}),
       ...(task.linkedThreadId ? {linkedThreadId: task.linkedThreadId} : {}),
@@ -389,14 +420,19 @@ function readTaskSpecMarkdown(
     try {
       const files = readdirSync(tasksSubDir);
       const lowerId = cleanId.toLowerCase();
+      const numericOnly = lowerId.replace(/^(?:task[-_]?|t)/i, '');
       for (const f of files) {
         if (!f.toLowerCase().endsWith('.md')) continue;
         const fl = f.toLowerCase();
         if (
           fl === `${lowerId}.md` ||
           fl === `t${lowerId}.md` ||
+          fl === `task-${numericOnly}.md` ||
+          fl === `task_${numericOnly}.md` ||
+          fl === `task-${lowerId}.md` ||
           fl.startsWith(`${lowerId}-`) ||
           fl.startsWith(`t${lowerId}-`) ||
+          fl.startsWith(`task-${numericOnly}-`) ||
           fl.startsWith(`${lowerId}_`) ||
           fl.startsWith(`t${lowerId}_`)
         ) {
@@ -473,6 +509,7 @@ function parseSpecTasksMarkdown(
         phaseTitle: phase.title,
         status: item.checked ? 'completed' : 'pending',
         ...(item.owner ? {ownerLabel: item.owner} : {}),
+        ...(item.checkpointId ? {checkpointId: item.checkpointId} : {}),
         ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
         ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
         ...(item.deps.length > 0 ? {deps: item.deps} : {}),
@@ -826,11 +863,16 @@ function enrichPhasesWithSpecTasks(
           st => normalizeMatchText(st.title) === normalizeMatchText(task.title),
         );
       if (!matched) return task;
+      // Preserve canonical immutable title from tasks.md so post-completion telemetry
+      // passed via plan_update never overwrites a clean Task x.x.x title.
       return {
         ...task,
+        code: matched.code || task.code,
+        title: matched.title || task.title,
         description: task.description ?? matched.description,
         specFile: task.specFile ?? matched.specFile,
         markdown: task.markdown ?? matched.markdown,
+        checkpointId: task.checkpointId ?? matched.checkpointId,
         reqIds: task.reqIds ?? matched.reqIds,
         fileScope: task.fileScope ?? matched.fileScope,
         verifyCommand: task.verifyCommand ?? matched.verifyCommand,

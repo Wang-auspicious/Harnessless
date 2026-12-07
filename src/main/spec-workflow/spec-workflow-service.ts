@@ -32,6 +32,11 @@ import type {
   VendorBrandId,
 } from '../../shared/workspace-suite-types.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
+import {
+  checkDocAnnotationGate,
+  createDocAnnotation,
+  extractLineRangeFromAnchor,
+} from './doc-review-annotations.ts';
 import type {BotGroupRuntime} from '../bots/bot-group-runtime.ts';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
 import {
@@ -499,12 +504,11 @@ export class SpecWorkflowService {
     }
 
     if (!groupId) {
+      // Single global fixed Review Council (never spawn disposable per-project spam groups)
       const reusable = this.botGroups
         .listGroups()
         .find(
-          g =>
-            g.projectPath === existing.workspacePath &&
-            /^(?:需求评审组|Spec\s*评审)/i.test(g.name),
+          g => !g.id.startsWith('home:') && /^需求评审组$/.test(g.name.trim()),
         );
       if (reusable) {
         const existingIds = new Set(reusable.members.map(m => m.botId));
@@ -515,10 +519,10 @@ export class SpecWorkflowService {
         groupId = reusable.id;
       } else {
         const created = this.botGroups.createGroup({
-          name: `需求评审组 · ${existing.projectName || existing.changeId}`,
+          name: '需求评审组',
           memberBotIds: memberIds,
           replyMode: 'mentions_only',
-          projectPath: existing.workspacePath,
+          projectPath: '',
         });
         groupId = created.id;
       }
@@ -604,6 +608,38 @@ export class SpecWorkflowService {
           }),
         );
       }
+    }
+
+    for (const finding of roundFindings) {
+      const rawTarget = (finding.targetDoc || 'prd.md').trim();
+      const relFile = rawTarget.startsWith('docs/')
+        ? rawTarget.split('#')[0]!
+        : `docs/changes/${existing.changeId}/${rawTarget.split('#')[0]!}`;
+      const {lineStart, lineEnd} = extractLineRangeFromAnchor(
+        `${rawTarget} ${finding.citation ?? ''}`,
+      );
+      const severity =
+        finding.severity === 'blocking'
+          ? /\bVETO\b/i.test(finding.summary)
+            ? 'veto'
+            : 'blocking'
+          : 'advisory';
+      createDocAnnotation(existing.workspacePath, {
+        filePath: relFile,
+        lineStart,
+        lineEnd,
+        severity,
+        raisedById: finding.authorBotId,
+        raisedByName: finding.authorBotName,
+        claim: finding.summary,
+        proposedFix: finding.resolution ?? '',
+        requiredRoles:
+          severity === 'veto'
+            ? ['pm', 'architect', 'critic', 'human']
+            : severity === 'blocking'
+              ? ['pm', 'architect', 'critic']
+              : ['pm'],
+      });
     }
 
     const blockingCount = roundFindings.filter(
@@ -784,6 +820,18 @@ export class SpecWorkflowService {
       throw new ForgeError(
         'CONFLICT',
         `Cannot freeze: unresolved human question(s): ${openHuman.map(q => q.id).join(', ')}`,
+        409,
+      );
+    }
+
+    const docGate = checkDocAnnotationGate(
+      existing.workspacePath,
+      `docs/changes/${existing.changeId}`,
+    );
+    if (!docGate.ok) {
+      throw new ForgeError(
+        'CONFLICT',
+        `无法冻结规格包：仍有 ${docGate.openVetoCount + docGate.openBlockingCount} 条阻塞级文档批注未完成全员决议（${docGate.blockingIds.join(', ')}）。`,
         409,
       );
     }
@@ -1608,16 +1656,20 @@ export class SpecWorkflowService {
         ? `\n## Additional Focus\n${extraGuidance.trim()}`
         : '',
       '',
-      '## Evidence-Based Convergence Protocol (HAMA-Loop)',
+      '## Evidence-Based Convergence Protocol (Orthogonal Perspectives)',
       stageFocus,
-      '1. Inspect the ACTUAL files on disk in the target repository using read-only tools (read / bash read commands) before judging. Never speculate from memory when a file exists on disk.',
-      '2. Evaluate rigorously from your specialist lens: Pre-Mortem failure modes, FMEA boundary conditions (empty, overflow, timeout, partial write, race conditions), EARS testability, architecture boundaries, and real black-box verifiability.',
-      '3. Do NOT edit workspace files during review, do NOT @mention other bots (prevents ping-pong loops), and do NOT comment on style/formatting or draft frontmatter.',
-      '4. Report ONLY verifiable defects with concrete file/line or REQ-ID citations, a counterexample or failure mode, and a minimal actionable fix, using one of these exact line prefixes:',
-      '[VETO] [<doc>#<REQ-ID>] <path:line or counterexample> | <irreversible scope/safety/cost defect requiring human sign-off> | <minimal fix>',
-      '[BLOCKING] [<doc>#<REQ-ID>] <path:line or counterexample> | <defect> | <minimal fix>',
-      '[ADVISORY] [<doc>#<REQ-ID>] <path:line or counterexample> | <non-blocking suggestion> | <minimal fix>',
-      '5. Convergence by state transition: if you found zero real blocking defects in your domain after inspecting the files, reply APPROVE (or NO_REPLY if another reviewer already covered the same ground). Zero filler or pleasantries.',
+      '## Strict Role-Orthogonal Lenses (NEVER repeat another role or write polite praise):',
+      '- PM 需求 Bot: hunt ONLY user workflow gaps, Non-Goals scope creep, cognitive overload, and unquantifiable EARS criteria.',
+      '- 架构与规格 Bot: hunt ONLY data-shape invariants, coupling/write-lock fileScope conflicts, rollback gaps, and Windows/POSIX pitfalls.',
+      '- 独立审校 Bot: hunt ONLY Pre-Mortem production root causes, FMEA boundaries (N=0, N=1, race, timeout, partial write), cross-doc contradictions, and STRIDE security flaws.',
+      '- QA 验收 Bot: hunt ONLY live-runtime verifiability gaps (how to boot the real app/agent/server in an isolated environment and prove behavior end-to-end).',
+      '1. Inspect the ACTUAL files on disk in the target repository using read-only tools before judging. Never speculate from memory.',
+      '2. Do NOT edit workspace files during review, do NOT @mention other bots (prevents ping-pong loops), and do NOT output compliments or formatting nitpicks.',
+      '3. Anchor EVERY real defect to the exact relative markdown file and line range so it mounts as a blocking resolution marker:',
+      '[VETO] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <irreversible scope/safety/cost defect requiring human sign-off> | <minimal fix>',
+      '[BLOCKING] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <defect> | <minimal fix>',
+      '[ADVISORY] [<relative-file>#L<start>-L<end>] <path:line or counterexample> | <non-blocking suggestion> | <minimal fix>',
+      '4. Convergence by state transition: if you found zero real blocking defects in your specific role lens after inspecting the files, reply ONLY APPROVE or NO_REPLY.',
     ]
       .filter(line => line !== '')
       .join('\n');

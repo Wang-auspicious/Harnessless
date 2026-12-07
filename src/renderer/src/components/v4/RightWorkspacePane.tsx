@@ -1,6 +1,9 @@
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {WorkspaceFileBrowser} from './WorkspaceFileBrowser.tsx';
-import type {WorkspaceFileRequest} from './workspace-file-navigation.ts';
+import {
+  openWorkspaceFile,
+  type WorkspaceFileRequest,
+} from './workspace-file-navigation.ts';
 import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
 import type {DiscoveredLocalCli} from '../../../../main/providers/local-cli-discovery.ts';
 import type {ChatDrafts} from './chat-drafts.ts';
@@ -324,6 +327,24 @@ export function RightWorkspacePane({
       c.id === rootPost?.channelId,
   );
 
+  const openWorkspaceFileAtLine = (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => {
+    const sid = fileSessionId ?? detail?.session.id;
+    if (sid) {
+      openWorkspaceFile({
+        sessionId: sid,
+        threadId: fileThreadId,
+        path: filePath,
+        line: lineStart,
+        endLine: lineEnd,
+      });
+    }
+    onSelectTab('doc');
+  };
+
   const tabs: readonly {
     readonly id: WorkspaceTabId;
     readonly label: string;
@@ -332,6 +353,10 @@ export function RightWorkspacePane({
     {
       id: 'doc',
       label: t(language, '文件', 'Files'),
+    },
+    {
+      id: 'verify',
+      label: t(language, '验收', 'Verify'),
     },
     {
       id: 'board',
@@ -722,10 +747,19 @@ export function RightWorkspacePane({
             {activeTab === 'verify' ? (
               <VerifyHtmlTab
                 latestShip={detail?.latestShip ?? null}
+                sessionId={detail?.session.id}
                 verificationSessionId={
                   detail?.session.repoId ? detail.session.id : undefined
                 }
                 verifiedCandidate={detail?.activePlan?.verifiedCandidate}
+                onOpenFileAtLine={openWorkspaceFileAtLine}
+                onOpenThread={id => {
+                  const matched = liveThreads.find(th => th.threadId === id);
+                  if (matched && onSelectLiveThread) {
+                    onSelectLiveThread(matched);
+                    onSelectTab('thread');
+                  }
+                }}
                 coderKernel={primaryCoderKernel}
                 theme={theme}
                 language={language}

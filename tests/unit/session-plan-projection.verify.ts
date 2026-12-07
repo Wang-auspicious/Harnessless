@@ -6,6 +6,10 @@ import test from 'node:test';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {SessionJournalStore} from '../../src/main/session/session-journal-store.ts';
 import {
+  buildOverviewExecutionFlow,
+  parseTasksMarkdown,
+} from '../../src/main/orchestration/spec-task-graph.ts';
+import {
   mapThreadStatusToPlanStatus,
   normalizePlanUpdatePayload,
   projectSessionPlan,
@@ -429,6 +433,91 @@ test('preserves previousPlans across turns and loads per-task tasks/T*.md specs 
     assert.equal(
       view.previousPlans![0]!.phases[0]!.tasks[0]!.verifyCommand,
       'node --test tests/engine.test.mjs',
+    );
+  } finally {
+    env.cleanup();
+  }
+});
+
+test('preserves Task x.x.x verbatim, locks immutable titles against completion telemetry, and emits CP-x DAG checkpoints', () => {
+  const env = createTempStore();
+  try {
+    const changeDir = join(
+      env.workspaceDir,
+      'docs',
+      'changes',
+      'chg-vislexicon-mcp',
+    );
+    mkdirSync(join(changeDir, 'tasks'), {recursive: true});
+    const tasksMd = [
+      '<!-- stage: P1 | name: 栈感知精准检索 | gate: inner-loop -->',
+      '- [ ] **Task 1.1.1** 扩展组件索引元数据并修复倒排交集 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:frontend/mcp/component-index.mjs req:REQ-MCP-01 cp:cp-1.1.1 -->',
+      '<!-- stage: P2 | name: 依赖闭合与作品落地包 | gate: verification -->',
+      '- [ ] **Task 2.1.1** 升级组件详情裁剪与静态导入解析器 <!-- id:2.1.1 parent:- deps:1.1.1 owner:core-builder scope:frontend/mcp/apply-bundle.mjs req:REQ-MCP-04 cp:cp-2.1.1 -->',
+    ].join('\n');
+    writeFileSync(join(changeDir, 'tasks.md'), tasksMd, 'utf8');
+    writeFileSync(
+      join(changeDir, 'tasks', 'Task-1.1.1.md'),
+      '# Task 1.1.1: 扩展组件索引元数据并修复倒排交集\n\n- 目标文件：frontend/mcp/component-index.mjs\n',
+      'utf8',
+    );
+
+    const parsed = parseTasksMarkdown(tasksMd);
+    assert.equal(parsed.errors.length, 0);
+    assert.equal(parsed.tasks[0]!.id, '1.1.1');
+    assert.equal(parsed.tasks[0]!.title, '扩展组件索引元数据并修复倒排交集');
+    assert.equal(parsed.tasks[0]!.checkpointId, 'cp-1.1.1');
+
+    const flow = buildOverviewExecutionFlow({
+      sessionTitle: 'vislexicon-mcp-showcase',
+      liveThreads: [],
+      parsedTasksMd: parsed,
+      language: 'zh-CN',
+    });
+    const cpNodes = flow.nodes.filter(n => n.id.startsWith('cp:stage-'));
+    assert.equal(cpNodes.length, 2);
+    assert.equal(cpNodes[0]!.checkpointId, 'CP-1');
+    assert.equal(cpNodes[1]!.checkpointId, 'CP-2');
+    assert.ok(flow.nodes.some(n => n.title.startsWith('Task 1.1.1 ')));
+
+    // Simulate a completion plan_update attempting to overwrite the concise title with telemetry
+    const chId = `ch-${env.session.id}-requirements`;
+    env.journal.upsertStreamItem({
+      sessionId: env.session.id,
+      channelId: chId,
+      turnId: 'turn-1',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: 'plan_snapshot:turn-1',
+      status: 'completed',
+      payload: {
+        phases: [
+          {
+            id: 'p1',
+            title: 'Phase 1: 栈感知精准检索',
+            order: 1,
+            tasks: [
+              {
+                id: '1.1.1',
+                code: 'Task 1.1.1',
+                title: 'architect-lead: 35KB + 4 个 capability spec（已完成）',
+                status: 'completed',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const view = projectSessionPlan(env.store, env.session.id, {
+      channelId: chId,
+      journalStore: env.journal,
+    });
+    const t1 = view.phases[0]!.tasks[0]!;
+    assert.equal(t1.code, 'Task 1.1.1');
+    assert.equal(t1.title, '扩展组件索引元数据并修复倒排交集');
+    assert.equal(t1.checkpointId, 'cp-1.1.1');
+    assert.ok(
+      t1.markdown?.includes('目标文件：frontend/mcp/component-index.mjs'),
     );
   } finally {
     env.cleanup();

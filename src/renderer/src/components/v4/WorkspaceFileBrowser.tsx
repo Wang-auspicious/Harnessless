@@ -14,6 +14,7 @@ import {
   usePreviewScroll,
 } from './workspace-preview-scroll.ts';
 import {MpMarkdown} from './MpMarkdown.tsx';
+import {DocAnnotationsBanner} from './DocAnnotationsBanner.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 import {WorkspaceFileToolbar} from './WorkspaceFileToolbar.tsx';
 import {WorkspaceFileTabs} from './WorkspaceFileTabs.tsx';
@@ -350,6 +351,13 @@ function Preview({
             data-word-wrap={wordWrap}
             ref={bodyScroll}
           >
+            {sessionId ? (
+              <DocAnnotationsBanner
+                sessionId={sessionId}
+                filePath={tab.path}
+                language={language}
+              />
+            ) : null}
             <MpMarkdown text={body} />
           </div>
         ) : save ? (
@@ -363,16 +371,27 @@ function Preview({
             onChange={e => onDraft({draft: e.target.value})}
           />
         ) : (
-          <WorkspaceSource
-            scrollKey={scrollKey}
-            wordWrap={wordWrap}
-            content={body}
-            path={tab.path}
-            line={tab.line}
-            endLine={tab.endLine}
-            reveal={tab.reveal}
-            dark={dark}
-          />
+          <>
+            {isMd && sessionId ? (
+              <div style={{padding: '10px 14px 0'}}>
+                <DocAnnotationsBanner
+                  sessionId={sessionId}
+                  filePath={tab.path}
+                  language={language}
+                />
+              </div>
+            ) : null}
+            <WorkspaceSource
+              scrollKey={scrollKey}
+              wordWrap={wordWrap}
+              content={body}
+              path={tab.path}
+              line={tab.line}
+              endLine={tab.endLine}
+              reveal={tab.reveal}
+              dark={dark}
+            />
+          </>
         ))}
     </section>
   );

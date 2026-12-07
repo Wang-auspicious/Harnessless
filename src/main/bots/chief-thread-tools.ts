@@ -36,7 +36,14 @@ import {
   parkIdlePersistentPi,
 } from '../daemon/persistent-pi-worker.ts';
 import {createHash} from 'node:crypto';
-import {appendFileSync, existsSync, mkdirSync, realpathSync} from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
 import {isAbsolute, join, relative, sep} from 'node:path';
 import {rollbackTwinCheckpoint} from '../core/twin-checkpoint-engine.ts';
 import type {
@@ -815,6 +822,29 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       void resumeChiefThreadQueue(ctx).catch(() => undefined);
     master.suiteProjector.syncThread(id);
     publishThreadSnapshot(store, master, id);
+    if (value === 'done' || value === 'failed' || value === 'awaiting_human') {
+      try {
+        const settled = getChiefThread(store, id);
+        if (settled?.botId) {
+          const projectName =
+            settled.worktreePath?.split(/[\\/]/).filter(Boolean).at(-1) ||
+            settled.repoId ||
+            undefined;
+          master.botGroups.recordWorkerReceipt({
+            botId: settled.botId,
+            threadId: settled.id,
+            title: settled.title,
+            status: value,
+            projectName,
+            modelLabel: settled.modelLabel || undefined,
+            summary: settled.goal || undefined,
+            error,
+          });
+        }
+      } catch {
+        // Non-fatal bot home receipt delivery.
+      }
+    }
   }
   async function ensureTerminal(thread: Thread): Promise<void> {
     await checkout(thread);
@@ -2239,6 +2269,103 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     const discoveredPointers = input.cwd
       ? pointerCandidates.filter(rel => existsSync(join(input.cwd!, rel)))
       : [];
+
+    // 4-Part Deterministic Handoff Envelope: auto-hydrate matched Task x.x.x spec + Non-Goals + concurrent fileScope overlap guard
+    let matchedTaskSpecBlock = '';
+    let nonGoalsBlock = '';
+    if (input.cwd) {
+      const changesRoot = join(input.cwd, 'docs', 'changes');
+      if (existsSync(changesRoot)) {
+        try {
+          const changeDirs = readdirSync(changesRoot)
+            .filter(name => !name.startsWith('.') && name !== 'archive')
+            .map(name => ({
+              name,
+              dir: join(changesRoot, name),
+            }))
+            .filter(entry => existsSync(join(entry.dir, 'tasks.md')));
+          const activeChange = changeDirs[0];
+          if (activeChange) {
+            const taskMatch = `${input.thread.title} ${cleanInstruction}`.match(
+              /\b(?:Task\s+|T)(\d+(?:\.\d+)*)\b/i,
+            );
+            const tasksDir = join(activeChange.dir, 'tasks');
+            if (taskMatch && existsSync(tasksDir)) {
+              const num = taskMatch[1]!.toLowerCase();
+              const specFile = readdirSync(tasksDir).find(f => {
+                const fl = f.toLowerCase();
+                return (
+                  fl === `task-${num}.md` ||
+                  fl === `t${num}.md` ||
+                  fl.startsWith(`task-${num}-`) ||
+                  fl.startsWith(`t${num}-`)
+                );
+              });
+              if (specFile) {
+                const rawSpec = readFileSync(
+                  join(tasksDir, specFile),
+                  'utf8',
+                ).trim();
+                if (rawSpec) {
+                  matchedTaskSpecBlock = [
+                    `## 对应任务规格单（\`docs/changes/${activeChange.name}/tasks/${specFile}\`）`,
+                    rawSpec.slice(0, 2400),
+                  ].join('\n');
+                }
+              }
+            }
+            const proposalPath = join(activeChange.dir, 'proposal.md');
+            if (existsSync(proposalPath)) {
+              const rawProposal = readFileSync(proposalPath, 'utf8');
+              const ngMatch = rawProposal.match(
+                /##\s*Non-Goals[^\r\n]*\r?\n([\s\S]*?)(?:\r?\n##\s|$)/i,
+              );
+              if (ngMatch?.[1]?.trim()) {
+                nonGoalsBlock = ngMatch[1]!.trim().slice(0, 800);
+              }
+            }
+          }
+        } catch {
+          // Best-effort workspace context hydration.
+        }
+      }
+    }
+
+    const activeOverlapWarnings: string[] = [];
+    if (!input.isReadOnly && input.thread.targetFiles.length > 0) {
+      try {
+        const runningPeers = sql
+          .prepare(
+            "SELECT id, title, target_files_json FROM chief_threads WHERE id != ? AND status IN ('running', 'queued')",
+          )
+          .all(input.thread.id) as Array<{
+          id: string;
+          title: string;
+          target_files_json: string | null;
+        }>;
+        const myFiles = new Set(
+          input.thread.targetFiles.map(f =>
+            f.replace(/\\/g, '/').toLowerCase(),
+          ),
+        );
+        for (const peer of runningPeers) {
+          const peerFiles: string[] = peer.target_files_json
+            ? (JSON.parse(peer.target_files_json) as string[])
+            : [];
+          const shared = peerFiles.filter(f =>
+            myFiles.has(f.replace(/\\/g, '/').toLowerCase()),
+          );
+          if (shared.length > 0) {
+            activeOverlapWarnings.push(
+              `并行线程「${peer.title}」正在修改共享文件 ${shared.join(', ')}：严禁与其争写同一处，若必须接线请只产出独立模块并在回执里标注待 CP 合流接线。`,
+            );
+          }
+        }
+      } catch {
+        // Ignore overlap probe errors.
+      }
+    }
+
     const scopeLine =
       input.thread.targetFiles.length > 0
         ? input.isReadOnly
@@ -2249,7 +2376,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           : '当前工作区（按任务目标最小范围修改）';
     const verificationContract = input.isReadOnly
       ? '- 先用真实工具读取相关文件，可使用只读验证命令（如 `git diff`、`git status`、`npm test`、`node -e`）核查代码与测试，严禁修改/写入任何工作区文件或执行 `git commit`；每条发现必须引用真实 `path:line` 与实际输出，禁止臆测。'
-      : '- 修改代码前先读取相关规格与源码；完成后必须运行项目真实校验/测试命令（如 `npm test` / `npm run typecheck`），在交付总结里给出修改文件清单、实测命令与退出码。';
+      : '- 修改代码前先读取相关规格与源码，严禁修改 `test.md` 既有验收红线；完成后必须运行项目真实校验/测试命令（如 `npm test` / `npm run typecheck`），在交付总结里固定回传 4 项：① 修改文件清单；② 实测命令与退出码；③ 核心产出摘要；④ 给下一棒/合流检查点的交接注意点。';
 
     const sections = [
       '## 任务上下文',
@@ -2262,13 +2389,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             `- 仓库上下文指针（优先按需 \`read\`）：${discoveredPointers.join(', ')}`,
           ]
         : []),
+      ...(matchedTaskSpecBlock ? ['', matchedTaskSpecBlock] : []),
+      ...(nonGoalsBlock
+        ? ['', '## 本期禁止事项（Non-Goals 红线，严禁越界）', nonGoalsBlock]
+        : []),
+      ...(activeOverlapWarnings.length > 0
+        ? [
+            '',
+            '## 共享文件并发避让警告',
+            ...activeOverlapWarnings.map(w => `- ${w}`),
+          ]
+        : []),
       '',
       '## 具体目标',
       cleanInstruction,
       '',
       '## 执行与交付标准',
       verificationContract,
-      '- 若遇到真正需要拍板的产品/接口/实现方案分叉（存在 2 个及以上合理方案且影响后续修改），不要擅自猜选或草草结束：先简要说明发现的事实，然后在回复末尾输出一个结构化问题卡片标签，线程将自动暂停等待人类或主管 Bot 拍板后继续执行：',
+      '- 若遇到真实代码约束导致原规格跑不通，严禁私自写绕过补丁：说明冲突的文件行号并回报 `PatchProposal` 挂起等待局部升版；若遇到需要拍板的产品/架构分叉，在回复末尾输出结构化问题卡片：',
       '  `<harnessless_decision>{"question":"简明问题","context":"关键事实与权衡","options":[{"id":"a","label":"方案A（简短白话）","summary":"影响与优点"},{"id":"b","label":"方案B（简短白话）","summary":"影响与优点"}],"recommendedOptionId":"a"}</harnessless_decision>`',
     ];
     return sections.join('\n');

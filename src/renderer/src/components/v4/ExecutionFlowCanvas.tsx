@@ -101,7 +101,7 @@ function sessionPlanToParsedTasksMd(
   const tasks = plan.phases.flatMap((phase, phaseIdx) =>
     phase.tasks.map((task, taskIdx) => ({
       id: task.id,
-      title: `${task.code}: ${task.title}`,
+      title: `${task.code} ${task.title}`,
       checked: task.status === 'completed',
       stageId: `P${phase.order}`,
       stageName: phase.title,
@@ -119,7 +119,7 @@ function sessionPlanToParsedTasksMd(
               ]
             : [],
       owner: task.ownerLabel || 'pi',
-      checkpointId: null,
+      checkpointId: task.checkpointId ?? null,
       reqIds: task.reqIds ? [...task.reqIds] : [],
       ...(task.fileScope ? {scope: [...task.fileScope]} : {}),
       ...(task.specFile ? {specFile: task.specFile} : {}),
