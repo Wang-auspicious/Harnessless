@@ -97,6 +97,11 @@ export type SessionTimelineBlock =
       readonly attemptId: number;
       readonly text: string;
       readonly isStreaming: boolean;
+      readonly authorName?: string;
+      readonly botId?: string;
+      readonly modelLabel?: string;
+      readonly isGroupRoom?: boolean;
+      readonly hideAuthorHeader?: boolean;
       readonly createdAt: string;
     }
   | {
@@ -105,6 +110,11 @@ export type SessionTimelineBlock =
       readonly seq: number;
       readonly turnId: string;
       readonly attemptId: number;
+      readonly authorName?: string;
+      readonly botId?: string;
+      readonly modelLabel?: string;
+      readonly isGroupRoom?: boolean;
+      readonly hideAuthorHeader?: boolean;
       readonly items: readonly TimelineToolItem[];
     }
   | {
@@ -120,6 +130,7 @@ export type SessionTimelineBlock =
       readonly authorName?: string;
       readonly botId?: string;
       readonly isGroupRoom?: boolean;
+      readonly hideAuthorHeader?: boolean;
       readonly postId?: string;
       readonly createdAt: string;
       readonly post?: CollabPostRecord;
@@ -682,6 +693,9 @@ export function projectSessionTimeline(input: {
         attemptId: entry.attemptId,
         text,
         isStreaming,
+        authorName: asString(payload.authorName) || undefined,
+        botId: asString(payload.botId) || undefined,
+        isGroupRoom: payload.isGroupRoom === true,
         createdAt: entry.createdAt,
       });
       continue;
@@ -715,6 +729,9 @@ export function projectSessionTimeline(input: {
           seq: entry.seq,
           turnId: entry.turnId,
           attemptId: entry.attemptId,
+          authorName: asString(payload.authorName) || undefined,
+          botId: asString(payload.botId) || undefined,
+          isGroupRoom: payload.isGroupRoom === true,
           items: [toolItem],
         });
       }
@@ -1059,7 +1076,95 @@ export function projectSessionTimeline(input: {
     }
   }
 
-  return blocks;
+  return clusterParallelGroupRoomBlocks(blocks);
+}
+
+function clusterParallelGroupRoomBlocks(
+  blocks: readonly SessionTimelineBlock[],
+): SessionTimelineBlock[] {
+  const hasGroupBlocks = blocks.some(
+    b =>
+      (b.kind === 'thinking' ||
+        b.kind === 'tool_batch' ||
+        b.kind === 'assistant_text') &&
+      b.isGroupRoom === true,
+  );
+  if (!hasGroupBlocks) return [...blocks];
+
+  const out: SessionTimelineBlock[] = [];
+  let segStart = 0;
+
+  const flushSegment = (endIdx: number) => {
+    if (endIdx <= segStart) return;
+    const seg = blocks.slice(segStart, endIdx);
+    const byTurn = new Map<string, SessionTimelineBlock[]>();
+    const order: string[] = [];
+    for (const b of seg) {
+      const key =
+        'turnId' in b && typeof b.turnId === 'string' && b.turnId
+          ? b.turnId
+          : b.key;
+      let list = byTurn.get(key);
+      if (!list) {
+        list = [];
+        byTurn.set(key, list);
+        order.push(key);
+      }
+      list.push(b);
+    }
+    // Order turns by completion (assistant_text seq) if present, else first-seen order.
+    order.sort((a, b) => {
+      const aList = byTurn.get(a)!;
+      const bList = byTurn.get(b)!;
+      const aDone =
+        aList.find(x => x.kind === 'assistant_text')?.seq ?? Infinity;
+      const bDone =
+        bList.find(x => x.kind === 'assistant_text')?.seq ?? Infinity;
+      if (aDone !== bDone) return aDone - bDone;
+      return (aList[0]?.seq ?? 0) - (bList[0]?.seq ?? 0);
+    });
+    for (const key of order) {
+      const turnBlocks = byTurn.get(key)!;
+      const turnModelLabel = turnBlocks.find(
+        (x): x is Extract<SessionTimelineBlock, {kind: 'assistant_text'}> =>
+          x.kind === 'assistant_text' && Boolean(x.modelLabel),
+      )?.modelLabel;
+      let authorShown = false;
+      for (const b of turnBlocks) {
+        if (
+          (b.kind === 'thinking' ||
+            b.kind === 'tool_batch' ||
+            (b.kind === 'assistant_text' && !b.intermediate)) &&
+          b.isGroupRoom &&
+          b.authorName
+        ) {
+          if (authorShown) {
+            out.push({...b, hideAuthorHeader: true});
+          } else {
+            authorShown = true;
+            out.push({
+              ...b,
+              modelLabel: b.modelLabel ?? turnModelLabel,
+              hideAuthorHeader: false,
+            });
+          }
+        } else {
+          out.push(b);
+        }
+      }
+    }
+  };
+
+  for (let i = 0; i < blocks.length; i += 1) {
+    const b = blocks[i]!;
+    if (b.kind === 'user_message' || b.kind === 'legacy_post') {
+      flushSegment(i);
+      out.push(b);
+      segStart = i + 1;
+    }
+  }
+  flushSegment(blocks.length);
+  return out;
 }
 
 function isThinkingThreadEvent(ev: UnifiedThreadEventItem): boolean {
@@ -1244,8 +1349,12 @@ export function projectThreadEventsToTimeline(input: {
         last?.kind === 'user_message' &&
         last.content.trim() === cleaned) ||
       (role === 'assistant' &&
-        last?.kind === 'assistant_text' &&
-        last.text.trim() === cleaned)
+        blocks.some(
+          b =>
+            b.kind === 'assistant_text' &&
+            !b.intermediate &&
+            b.text.trim() === cleaned,
+        ))
     ) {
       return;
     }
@@ -1425,7 +1534,10 @@ export function projectThreadEventsToTimeline(input: {
         asString(ev.data.text).trim() ||
         asString(ev.data.reply).trim() ||
         ev.summary.trim();
-      if (thought) {
+      if (
+        thought &&
+        !blocks.some(b => b.kind === 'thinking' && b.text.trim() === thought)
+      ) {
         blocks.push({
           kind: 'thinking',
           key: `thread-think-${id}`,

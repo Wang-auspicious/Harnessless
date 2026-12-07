@@ -11,13 +11,51 @@
   display: grid;
   gap: 0.5rem;
   min-width: 0;
-  margin-block: 0.75rem;
-  padding: 0.75rem;
+  margin-block: 0.5rem;
+  padding: 0.65rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) * 1.5);
   color: var(--card-foreground);
   background: var(--card);
   overflow-wrap: anywhere;
+}
+
+.quality-acceptance-card.is-collapsed {
+  padding-block: 0.4rem;
+}
+
+.quality-acceptance-title-group,
+.quality-acceptance-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.quality-acceptance-compact-rev {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+}
+
+.quality-acceptance-collapse-btn,
+.quality-acceptance-older-toggle {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+  padding: 0.15rem 0.45rem;
+  cursor: pointer;
+}
+
+.quality-acceptance-collapse-btn:hover,
+.quality-acceptance-older-toggle:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+
+.quality-acceptance-older {
+  margin-block: 0.25rem 0.5rem;
 }
 
 .quality-acceptance-card > header,

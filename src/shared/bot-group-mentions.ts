@@ -84,20 +84,29 @@ export function botGroupMentions(
     const leading: boolean =
       leadingEnd !== null && LEADING_GAP.test(text.slice(leadingEnd, start));
 
-    const matched = members.filter(bot => {
-      if (!bot.name.trim()) return false;
-      const head = rest.slice(1, 1 + bot.name.length);
-      if (head.toLocaleLowerCase() !== bot.name.toLocaleLowerCase()) {
-        return false;
-      }
-      return isBoundaryAfterName(
-        bot.name,
-        rest.slice(1 + bot.name.length),
-        mode,
+    const matchedWithLen: Array<{
+      readonly bot: BotMentionCandidate;
+      readonly len: number;
+    }> = [];
+    for (const bot of members) {
+      const labels = [bot.name, bot.id].filter(
+        (v, idx, arr) => v.trim().length > 0 && arr.indexOf(v) === idx,
       );
-    });
-    const longest = Math.max(0, ...matched.map(bot => bot.name.length));
-    const best = matched.filter(bot => bot.name.length === longest);
+      let bestLabelLen = 0;
+      for (const label of labels) {
+        const head = rest.slice(1, 1 + label.length);
+        if (head.toLocaleLowerCase() !== label.toLocaleLowerCase()) continue;
+        if (!isBoundaryAfterName(label, rest.slice(1 + label.length), mode)) {
+          continue;
+        }
+        if (label.length > bestLabelLen) bestLabelLen = label.length;
+      }
+      if (bestLabelLen > 0) {
+        matchedWithLen.push({bot, len: bestLabelLen});
+      }
+    }
+    const longest = Math.max(0, ...matchedWithLen.map(m => m.len));
+    const best = matchedWithLen.filter(m => m.len === longest).map(m => m.bot);
     const broadcast =
       /^@everyone/iu.test(rest) &&
       isBoundaryAfterName('everyone', rest.slice(EVERYONE.length), mode);

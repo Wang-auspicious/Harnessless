@@ -128,15 +128,19 @@ function classifyDoc(relPath: string): {
         ? 'proposal'
         : sub === 'prd.md'
           ? 'prd'
-          : sub === 'spec.md' || sub.startsWith('specs/')
-            ? 'spec'
-            : sub === 'tasks.md' || sub.endsWith('.tasks.md')
-              ? 'tasks'
-              : sub === 'test.md'
-                ? 'test'
-                : sub === 'evidence.md'
-                  ? 'evidence'
-                  : 'other';
+          : sub === 'design.md'
+            ? 'design'
+            : sub === 'spec.md' || sub.startsWith('specs/')
+              ? 'spec'
+              : sub === 'tasks.md' ||
+                  sub.endsWith('.tasks.md') ||
+                  sub.startsWith('tasks/')
+                ? 'tasks'
+                : sub === 'test.md'
+                  ? 'test'
+                  : sub === 'evidence.md'
+                    ? 'evidence'
+                    : 'other';
     return {group: 'changes', changeId, docType, isBoard: false};
   }
   return {
@@ -153,7 +157,7 @@ function walkDocs(
   depth: number,
   out: string[],
 ): void {
-  if (depth > 4 || !existsSync(dir)) return;
+  if (depth > 6 || !existsSync(dir)) return;
   let entries: string[];
   try {
     entries = readdirSync(dir);

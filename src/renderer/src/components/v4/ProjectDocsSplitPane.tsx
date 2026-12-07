@@ -93,6 +93,9 @@ export function ProjectDocsSplitPane({
   const [showGateDrawer, setShowGateDrawer] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [collapsedChangeIds, setCollapsedChangeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const loadTree =
     useCallback(async (): Promise<ProjectDocsTreePayload | null> => {
@@ -259,6 +262,45 @@ export function ProjectDocsSplitPane({
     return map;
   }, [tree, filterText]);
 
+  const changeFolders = useMemo(() => {
+    const changes = groupedDocs.get('changes') ?? [];
+    const byChange = new Map<
+      string,
+      {
+        readonly changeId: string;
+        readonly docs: ProjectDocEntry[];
+        readonly latestUpdatedAt: string;
+        readonly hasStale: boolean;
+      }
+    >();
+    for (const doc of changes) {
+      const cid = doc.changeId || 'default';
+      const existing = byChange.get(cid);
+      if (!existing) {
+        byChange.set(cid, {
+          changeId: cid,
+          docs: [doc],
+          latestUpdatedAt: doc.updatedAt,
+          hasStale: doc.isStale,
+        });
+      } else {
+        existing.docs.push(doc);
+        if (doc.updatedAt > existing.latestUpdatedAt) {
+          byChange.set(cid, {
+            ...existing,
+            latestUpdatedAt: doc.updatedAt,
+            hasStale: existing.hasStale || doc.isStale,
+          });
+        } else if (doc.isStale && !existing.hasStale) {
+          byChange.set(cid, {...existing, hasStale: true});
+        }
+      }
+    }
+    return [...byChange.values()].sort((a, b) =>
+      b.latestUpdatedAt.localeCompare(a.latestUpdatedAt),
+    );
+  }, [groupedDocs]);
+
   const activeBoard = useMemo(() => {
     if (!activeDoc?.isBoard) return null;
     return parseBoardJson(draftContent, activeDoc.name);
@@ -322,6 +364,22 @@ export function ProjectDocsSplitPane({
             </span>
           </button>
           {notice ? <span className="pdocs-notice">{notice}</span> : null}
+          {workspacePath ? (
+            <span
+              className="pdocs-workspace-path"
+              title={workspacePath}
+              style={{
+                fontSize: '0.75rem',
+                color: 'var(--muted-foreground)',
+                maxWidth: '28rem',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+              }}
+            >
+              {workspacePath}
+            </span>
+          ) : null}
         </div>
 
         <div className="pdocs-topbar-right">
@@ -459,24 +517,116 @@ export function ProjectDocsSplitPane({
                     <span>{t(language, group.zh, group.en)}</span>
                     <small>{list.length}</small>
                   </div>
-                  {list.map(doc => (
-                    <button
-                      key={doc.path}
-                      type="button"
-                      className={`pdocs-tree-item ${selectedPath === doc.path ? 'is-active' : ''}`}
-                      data-testid={`project-doc-item-${doc.name}`}
-                      title={doc.path}
-                      onClick={() => void openFile(doc.path)}
-                    >
-                      <CdsIcon name={doc.isBoard ? 'Edit' : 'File'} size="xs" />
-                      <span className="pdocs-tree-name">{doc.name}</span>
-                      {doc.isStale ? (
-                        <span className="pdocs-stale-tag">STALE</span>
-                      ) : doc.version ? (
-                        <span className="pdocs-ver-tag">v{doc.version}</span>
-                      ) : null}
-                    </button>
-                  ))}
+                  {group.id === 'changes'
+                    ? changeFolders.map((folder, folderIdx) => {
+                        const isCollapsed = collapsedChangeIds.has(
+                          folder.changeId,
+                        );
+                        return (
+                          <div
+                            key={folder.changeId}
+                            className="pdocs-change-folder"
+                            data-testid={`project-change-folder-${folder.changeId}`}
+                          >
+                            <button
+                              type="button"
+                              className="pdocs-tree-item"
+                              style={{
+                                fontWeight: 600,
+                                background:
+                                  folderIdx === 0
+                                    ? 'color-mix(in srgb, var(--accent) 45%, transparent)'
+                                    : undefined,
+                              }}
+                              title={`docs/changes/${folder.changeId}/`}
+                              onClick={() =>
+                                setCollapsedChangeIds(prev => {
+                                  const next = new Set(prev);
+                                  if (next.has(folder.changeId)) {
+                                    next.delete(folder.changeId);
+                                  } else {
+                                    next.add(folder.changeId);
+                                  }
+                                  return next;
+                                })
+                              }
+                            >
+                              <CdsIcon
+                                name={isCollapsed ? 'CaretRight' : 'CaretDown'}
+                                size="xs"
+                              />
+                              <span className="pdocs-tree-name">
+                                {folder.changeId}
+                              </span>
+                              <span className="pdocs-ver-tag">
+                                {folder.docs.length}
+                              </span>
+                            </button>
+                            {!isCollapsed
+                              ? folder.docs.map(doc => {
+                                  const relSub = doc.path.replace(
+                                    new RegExp(
+                                      `^.*changes/${folder.changeId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`,
+                                      'i',
+                                    ),
+                                    '',
+                                  );
+                                  return (
+                                    <button
+                                      key={doc.path}
+                                      type="button"
+                                      className={`pdocs-tree-item ${selectedPath === doc.path ? 'is-active' : ''}`}
+                                      style={{paddingLeft: '1.35rem'}}
+                                      data-testid={`project-doc-item-${doc.name}`}
+                                      title={doc.path}
+                                      onClick={() => void openFile(doc.path)}
+                                    >
+                                      <CdsIcon
+                                        name={doc.isBoard ? 'Edit' : 'File'}
+                                        size="xs"
+                                      />
+                                      <span className="pdocs-tree-name">
+                                        {relSub || doc.name}
+                                      </span>
+                                      {doc.isStale ? (
+                                        <span className="pdocs-stale-tag">
+                                          STALE
+                                        </span>
+                                      ) : doc.version ? (
+                                        <span className="pdocs-ver-tag">
+                                          v{doc.version}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  );
+                                })
+                              : null}
+                          </div>
+                        );
+                      })
+                    : list.map(doc => (
+                        <button
+                          key={doc.path}
+                          type="button"
+                          className={`pdocs-tree-item ${selectedPath === doc.path ? 'is-active' : ''}`}
+                          data-testid={`project-doc-item-${doc.name}`}
+                          title={doc.path}
+                          onClick={() => void openFile(doc.path)}
+                        >
+                          <CdsIcon
+                            name={doc.isBoard ? 'Edit' : 'File'}
+                            size="xs"
+                          />
+                          <span className="pdocs-tree-name">{doc.name}</span>
+                          {doc.isStale ? (
+                            <span className="pdocs-stale-tag">STALE</span>
+                          ) : doc.version ? (
+                            <span className="pdocs-ver-tag">
+                              v{doc.version}
+                            </span>
+                          ) : null}
+                        </button>
+                      ))}
                 </div>
               );
             })}

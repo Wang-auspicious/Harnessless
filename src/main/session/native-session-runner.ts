@@ -716,9 +716,17 @@ export class NativeSessionRunner {
       langInstruction,
       'Execution rules:',
       '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
-      '- Use native tools directly when reading, searching, editing, or running verification commands in the workspace.',
-      '- For multi-step software engineering tasks (new apps, features, or change requests), follow the clean 4-stage OpenSpec engineering loop without spawning excessive threads: (1) Call plan_update upfront with the full phased plan; (2) Call spec_workflow_run (action="start" with concrete requirements & acceptancePlan -> action="review" for real PM/Architect/Critic/QA multi-bot group review -> action="freeze") so real 7-file OpenSpec docs (proposal.md, prd.md, design.md, spec.md, tasks.md, test.md, evidence.md) exist in docs/changes/<change-id>/; (3) Implement cleanly (either directly or via 1-2 focused specialist thread_spawn calls) and commit changes in Git so Changes/Diff clearly show every delta; (4) Run real tests and call qa_acceptance_run(workflowId) so the interactive QualityAcceptanceCard (with test reports, screenshots, and Approve/Return controls) renders directly in Project Chat.',
-      '- When delegating parallel or specialist work, use thread_spawn / thread_steer. Child threads run asynchronously in the background: NEVER run `sleep`, polling loops, or wait commands in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with the full child report once all child threads finish. Inspect worker results with thread_inspect_diff / thread_inspect_trace / thread_audit_turn when needed.',
+      '- Triage by blast radius first (T0 vs T1/T2/T3):',
+      '  * T0 (read-only questions, quick inspections, or single-file trivial fixes with no interface/data-model change): answer or fix directly using native tools without creating a heavy spec package.',
+      '  * T1/T2/T3 (new 0-to-1 apps, multi-module features, UI overhauls, or architecture/contract changes): act as the Engineering Coordinator and orchestrate the genuine phased OpenSpec + specialist Bot pipeline below. NEVER dump all 7 files yourself in one shot and NEVER write the entire multi-module codebase inline in the main thread when specialist Bots are available.',
+      '- Phased OpenSpec & Multi-Bot Pipeline for T1/T2/T3:',
+      '  1. Ground: call spec_workflow_run(action="ground", changeId, rawRequest) to run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
+      '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors docs/changes/<change-id>/proposal.md + prd.md (EARS + GIVEN/WHEN/THEN), and architect-lead authors design.md + modular docs/changes/<change-id>/specs/<capability>/spec.md (ADDED/MODIFIED/REMOVED). Wait for their reports.',
+      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect the actual files on disk in the fixed review council. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review until clean convergence. If VETO or product tradeoff arises, ask the user via decision_ask.',
+      '  4. Post-Spec Task & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author (a) docs/changes/<change-id>/tasks.md with Wave/Phase structure and metadata comments (<!-- id:1.1 deps:- owner:core-builder scope:src/... req:REQ-01 spec:tasks/T1.1-xxx.md verify:node --test ... -->), (b) per-task specification files docs/changes/<change-id>/tasks/T1.1-<slug>.md (each specifying goal, fileScope, REQ-IDs, implementation contract, AC, and per-task test command), and (c) docs/changes/<change-id>/test.md with executable per-task & system acceptance suites. Then review with spec_workflow_run(action="review", workflowId, reviewStage="tasks_and_test") and freeze with spec_workflow_run(action="freeze", workflowId).',
+      '  5. Delegated Wave Execution: dispatch coding tasks to core-builder via thread_spawn (passing each task its exact tasks/T*.md path, disjoint fileScope, and per-task test command). Child threads run asynchronously in the background: NEVER run `sleep` or polling loops in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with full child reports once all child threads finish. Inspect results with thread_inspect_diff / thread_inspect_trace when needed. If mid-flight implementation reveals a spec flaw, update the spec via spec_workflow_run(action="revise", workflowId, bumpVersion=true) instead of hacking around it.',
+      '  6. Phase 3 Verification: after implementation tasks pass their per-task checks and are cleanly committed, dispatch qa-visual-verifier (and/or call qa_acceptance_run(workflowId)) for independent real-environment unit/integration/visual verification so the collapsible QualityAcceptanceCard renders for human approval.',
+      '- Call plan_update to mirror the active change phases and task statuses; include accurate task codes matching tasks.md so the Task Drawer and Twin DAG stay synchronized.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
         : '',
@@ -1297,21 +1305,33 @@ export class NativeSessionRunner {
                   status: wf.status,
                   reviewGroupId: wf.reviewGroupId,
                   generatedFiles: wf.generatedFiles,
+                  consistencyOk: wf.consistencyReport?.ok ?? null,
+                  consistencySummary: wf.consistencyReport?.summary ?? null,
+                  consistencyErrors: (wf.consistencyReport?.issues ?? [])
+                    .filter(i => i.severity === 'error')
+                    .slice(0, 12)
+                    .map(i => ({
+                      code: i.code,
+                      file: i.file,
+                      message: i.message,
+                      fixHint: i.fixHint,
+                    })),
                 })),
               };
-            } else if (action === 'start') {
+            } else if (action === 'ground' || action === 'start') {
+              const staged = action === 'ground';
               const requestedChangeId =
                 typeof args.changeId === 'string' && args.changeId.trim()
                   ? args.changeId.trim()
                   : undefined;
               const existingSame = specWorkflows
                 .listWorkflows(cwd)
-                .find(
-                  w =>
-                    !requestedChangeId ||
-                    w.changeId === requestedChangeId ||
-                    w.status === 'reviewing' ||
-                    w.status === 'changes_requested',
+                .find(w =>
+                  requestedChangeId
+                    ? w.changeId === requestedChangeId
+                    : w.status === 'drafting' ||
+                      w.status === 'reviewing' ||
+                      w.status === 'changes_requested',
                 );
               if (existingSame) {
                 result = {
@@ -1320,8 +1340,11 @@ export class NativeSessionRunner {
                   workflowId: existingSame.id,
                   changeId: existingSame.changeId,
                   status: existingSame.status,
+                  generatedFiles: existingSame.generatedFiles,
                   nextStep:
-                    'Do NOT call action="start" again. Call spec_workflow_run(action="freeze", workflowId) now to resolve findings, freeze the OpenSpec package, and start coding immediately.',
+                    existingSame.status === 'changes_requested'
+                      ? 'Address open BLOCKING findings on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), then re-run review.'
+                      : 'Reuse this existing changeId instead of creating duplicates. Proceed with specialist authoring, review, revise, or freeze.',
                 };
               } else {
                 const rawRequest =
@@ -1358,6 +1381,7 @@ export class NativeSessionRunner {
                       ? args.runtimeEnvSetup
                       : undefined,
                   bypassWipCap: true,
+                  staged,
                 });
                 if (this.publish) {
                   publishSessionPlanUpdate(
@@ -1374,11 +1398,16 @@ export class NativeSessionRunner {
                   ok: true,
                   workflowId: wf.id,
                   changeId: wf.changeId,
+                  changeDir: `docs/changes/${wf.changeId}`,
                   status: wf.status,
+                  staged,
                   generatedFiles: wf.generatedFiles,
-                  requirementsCount: wf.requirements.length,
-                  nextStep:
-                    'Call spec_workflow_run(action="review", workflowId) ONCE for multi-bot review, then call action="freeze" and start coding.',
+                  groundingSummary: wf.grounding.evidenceItems.map(
+                    e => `${e.id}: ${e.summary}`,
+                  ),
+                  nextStep: staged
+                    ? `Dispatch pm-analyst to write docs/changes/${wf.changeId}/proposal.md and prd.md, and architect-lead to write design.md and modular docs/changes/${wf.changeId}/specs/<capability>/spec.md. Then call spec_workflow_run(action="review", workflowId="${wf.id}", reviewStage="spec").`
+                    : 'Call spec_workflow_run(action="review", workflowId) for evidence-based multi-bot review.',
                 };
               }
             } else if (action === 'review') {
@@ -1389,22 +1418,110 @@ export class NativeSessionRunner {
               if (!wfId) {
                 throw new Error('No OpenSpec workflow found to review.');
               }
-              const reviewed = await specWorkflows.runBotGroupReview(wfId);
+              const reviewStage =
+                args.reviewStage === 'spec' ||
+                args.reviewStage === 'tasks_and_test' ||
+                args.reviewStage === 'full'
+                  ? args.reviewStage
+                  : 'full';
+              const reviewed = await specWorkflows.runBotGroupReview(wfId, {
+                reviewStage,
+                extraGuidance:
+                  typeof args.extraGuidance === 'string'
+                    ? args.extraGuidance
+                    : undefined,
+              });
+              const openBlocking = reviewed.critiqueFindings.filter(
+                f => f.severity === 'blocking' && f.status === 'open',
+              );
               result = {
                 ok: true,
                 workflowId: reviewed.id,
                 changeId: reviewed.changeId,
+                reviewStage,
                 status: reviewed.status,
                 reviewGroupId: reviewed.reviewGroupId,
                 rounds: reviewed.reviewRounds.length,
+                openBlockingCount: openBlocking.length,
                 findings: reviewed.critiqueFindings.map(f => ({
+                  id: f.id,
                   bot: f.authorBotName,
                   severity: f.severity,
+                  status: f.status,
                   doc: f.targetDoc,
                   summary: f.summary,
                 })),
                 nextStep:
-                  'Multi-bot review round complete. Now call spec_workflow_run(action="freeze", workflowId) directly (it records finding resolutions and freezes the OpenSpec package), then implement the code and tests immediately.',
+                  openBlocking.length > 0
+                    ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                    : reviewStage === 'spec'
+                      ? `Spec review converged with 0 blocking defects. Now delegate post-spec task & test decomposition (tasks.md + per-task docs/changes/${reviewed.changeId}/tasks/T*.md + test.md), then run reviewStage="tasks_and_test" and freeze.`
+                      : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+              };
+            } else if (action === 'revise') {
+              const wfId =
+                typeof args.workflowId === 'string'
+                  ? args.workflowId
+                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+              if (!wfId) {
+                throw new Error('No OpenSpec workflow found to revise.');
+              }
+              const rawResolve =
+                args.resolveFindings && typeof args.resolveFindings === 'object'
+                  ? Object.fromEntries(
+                      Object.entries(
+                        args.resolveFindings as Record<string, unknown>,
+                      )
+                        .filter(([, v]) => typeof v === 'string' && v.trim())
+                        .map(([k, v]) => [k, String(v).trim()]),
+                    )
+                  : undefined;
+              const rawPlan =
+                args.acceptancePlan && typeof args.acceptancePlan === 'object'
+                  ? (args.acceptancePlan as Record<string, unknown>)
+                  : undefined;
+              const validAcceptancePlan =
+                rawPlan &&
+                Array.isArray(rawPlan.criteria) &&
+                rawPlan.policy &&
+                typeof rawPlan.policy === 'object'
+                  ? rawPlan
+                  : undefined;
+              const revised = specWorkflows.reviseWorkflow(wfId, {
+                resolveFindings: rawResolve,
+                bumpVersion: args.bumpVersion === true,
+                confirmSpec:
+                  typeof args.confirmSpec === 'boolean'
+                    ? args.confirmSpec
+                    : undefined,
+                acceptancePlan: validAcceptancePlan,
+              });
+              if (this.publish) {
+                publishSessionPlanUpdate(this.store, this.publish, session.id, {
+                  channelId: post.channelId,
+                  journalStore: this.journalStore,
+                });
+              }
+              result = {
+                ok: true,
+                workflowId: revised.id,
+                changeId: revised.changeId,
+                status: revised.status,
+                generatedFiles: revised.generatedFiles,
+                consistencyOk: revised.consistencyReport?.ok ?? null,
+                consistencySummary: revised.consistencyReport?.summary ?? null,
+                consistencyErrors: (revised.consistencyReport?.issues ?? [])
+                  .filter(i => i.severity === 'error')
+                  .slice(0, 12)
+                  .map(i => ({
+                    code: i.code,
+                    file: i.file,
+                    message: i.message,
+                    fixHint: i.fixHint,
+                  })),
+                openBlockingCount: revised.critiqueFindings.filter(
+                  f => f.severity === 'blocking' && f.status === 'open',
+                ).length,
               };
             } else if (action === 'freeze') {
               const wfId =
@@ -1415,39 +1532,55 @@ export class NativeSessionRunner {
                 throw new Error('No OpenSpec workflow found to freeze.');
               }
               const currentWf = specWorkflows.getWorkflow(wfId);
-              const openFindings: Record<string, string> = Object.fromEntries(
-                currentWf.critiqueFindings
-                  .filter(f => f.status === 'open')
-                  .map(f => [
-                    f.id,
-                    'Addressed in frozen OpenSpec requirements and verification matrix.',
-                  ]),
+              const openBlocking = currentWf.critiqueFindings.filter(
+                f => f.severity === 'blocking' && f.status === 'open',
               );
-              specWorkflows.submitDecision(wfId, {
-                confirmSpec: true,
-                resolveFindings: openFindings,
-              });
-              const frozen = specWorkflows.freezeWorkflow(wfId);
-              const taskAdapter = this.getTaskAdapter?.();
-              const handedOff = taskAdapter
-                ? specWorkflows.handoffToTasks(wfId, taskAdapter, {
-                    sessionId: session.id,
-                  })
-                : null;
-              if (this.publish) {
-                publishSessionPlanUpdate(this.store, this.publish, session.id, {
-                  channelId: post.channelId,
-                  journalStore: this.journalStore,
-                });
+              if (openBlocking.length > 0) {
+                result = {
+                  ok: false,
+                  workflowId: currentWf.id,
+                  changeId: currentWf.changeId,
+                  status: currentWf.status,
+                  error: `Cannot freeze while ${openBlocking.length} BLOCKING critique finding(s) remain unresolved. Fix the affected files on disk and call spec_workflow_run(action="revise", workflowId="${currentWf.id}", resolveFindings={...}) first.`,
+                  openBlockingFindings: openBlocking.map(f => ({
+                    id: f.id,
+                    doc: f.targetDoc,
+                    bot: f.authorBotName,
+                    summary: f.summary,
+                  })),
+                };
+              } else {
+                if (!currentWf.humanConfirmed) {
+                  specWorkflows.submitDecision(wfId, {confirmSpec: true});
+                }
+                const frozen = specWorkflows.freezeWorkflow(wfId);
+                const taskAdapter = this.getTaskAdapter?.();
+                const handedOff = taskAdapter
+                  ? specWorkflows.handoffToTasks(wfId, taskAdapter, {
+                      sessionId: session.id,
+                    })
+                  : null;
+                if (this.publish) {
+                  publishSessionPlanUpdate(
+                    this.store,
+                    this.publish,
+                    session.id,
+                    {
+                      channelId: post.channelId,
+                      journalStore: this.journalStore,
+                    },
+                  );
+                }
+                result = {
+                  ok: true,
+                  workflowId: (handedOff?.workflow ?? frozen).id,
+                  changeId: frozen.changeId,
+                  status: (handedOff?.workflow ?? frozen).status,
+                  handedOffTaskCount: handedOff?.createdCount ?? 0,
+                  generatedFiles: (handedOff?.workflow ?? frozen)
+                    .generatedFiles,
+                };
               }
-              result = {
-                ok: true,
-                workflowId: (handedOff?.workflow ?? frozen).id,
-                changeId: frozen.changeId,
-                status: (handedOff?.workflow ?? frozen).status,
-                handedOffTaskCount: handedOff?.createdCount ?? 0,
-                generatedFiles: (handedOff?.workflow ?? frozen).generatedFiles,
-              };
             } else {
               throw new Error(
                 `Unsupported spec_workflow_run action: ${action}`,

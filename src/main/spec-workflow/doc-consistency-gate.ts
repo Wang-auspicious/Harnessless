@@ -156,13 +156,19 @@ export function parseDocFrontmatter(markdown: string): {
 }
 
 function inferDocTypeFromFilename(relPath: string): ManagedDocType {
-  const name = basename(relPath).toLowerCase();
+  const norm = relPath.replace(/\\/g, '/').toLowerCase();
+  const name = basename(norm);
   if (name === 'proposal.md') return 'proposal';
   if (name === 'prd.md') return 'prd';
   if (name === 'design.md') return 'design';
-  if (name === 'spec.md' || relPath.toLowerCase().includes('/specs/'))
+  if (
+    name === 'spec.md' ||
+    norm.includes('/specs/') ||
+    norm.startsWith('specs/')
+  )
     return 'spec';
   if (name === 'tasks.md' || name.endsWith('.tasks.md')) return 'tasks';
+  if (norm.includes('/tasks/') || norm.startsWith('tasks/')) return 'other';
   if (name === 'test.md' || name.endsWith('.test.md')) return 'test';
   if (name === 'evidence.md') return 'evidence';
   if (name === 'constraints.md' || name === 'rules.md') return 'constraints';
@@ -312,15 +318,19 @@ export function runConsistencyGate(
     }
   }
 
-  // 2. Requirement Traceability (Specs -> Tasks -> Tests)
+  // 2. Requirement Traceability (Specs -> Tasks & Per-Task Specs -> Tests)
   const specDocs = docs.filter(d => d.type === 'spec');
   const taskDocs = docs.filter(d => d.type === 'tasks');
+  const taskSpecDocs = docs.filter(d => {
+    const norm = d.relPath.replace(/\\/g, '/').toLowerCase();
+    return norm.startsWith('tasks/') || norm.includes('/tasks/');
+  });
   const testDocs = docs.filter(d => d.type === 'test');
 
   const specReqIds = [
     ...new Set(specDocs.flatMap(d => extractReqIds(d.body))),
   ].sort();
-  const taskText = taskDocs.map(d => d.raw).join('\n');
+  const taskText = [...taskDocs, ...taskSpecDocs].map(d => d.raw).join('\n');
   const testText = testDocs.map(d => d.raw).join('\n');
   const coveredInTasks = specReqIds.filter(req => taskText.includes(req));
   const coveredInTests = specReqIds.filter(req => testText.includes(req));
@@ -374,7 +384,7 @@ export function runConsistencyGate(
         testDoc.body,
       );
     const hasRealExecCheck =
-      /(?:```|命令|command|curl|http|exit\s*0|真实|e2e|黑盒|发消息|数据库|verify)/i.test(
+      /(?:```|命令|command|curl|http|exit\s*(?:code\s*)?0|真实|e2e|黑盒|发消息|数据库|verify|npm\s+test|node\s+--test)/i.test(
         testDoc.body,
       );
     const isCodeReviewOnly =

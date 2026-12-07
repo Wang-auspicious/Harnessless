@@ -340,3 +340,97 @@ test('falls back to active change tasks.md, overlays thread statuses, and guards
     env.cleanup();
   }
 });
+
+test('preserves previousPlans across turns and loads per-task tasks/T*.md specs verbatim', () => {
+  const env = createTempStore();
+  try {
+    const changeDir = join(env.workspaceDir, 'docs', 'changes', 'chg-modular');
+    mkdirSync(join(changeDir, 'tasks'), {recursive: true});
+    writeFileSync(
+      join(changeDir, 'tasks.md'),
+      [
+        '<!-- stage: P1 | name: 核心能力 -->',
+        '- [ ] **T1** 实现引擎核心 <!-- id:T1 deps:- owner:core-builder scope:src/engine.ts req:REQ-01 spec:tasks/T1-engine.md verify:node --test tests/engine.test.mjs -->',
+      ].join('\n'),
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'tasks', 'T1-engine.md'),
+      '# T1: 实现引擎核心\n\n详细契约：实现零依赖解析器并通过边界测试。\n',
+      'utf8',
+    );
+
+    const chId = 'ch-req-room';
+    env.journal.upsertStreamItem({
+      sessionId: env.session.id,
+      channelId: chId,
+      turnId: 'turn-1',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: 'plan_snapshot:turn-1',
+      status: 'completed',
+      payload: {
+        phases: [
+          {
+            id: 'p1',
+            title: 'Phase 1: 初版实现',
+            order: 1,
+            tasks: [
+              {
+                id: 'T1',
+                code: 'T1',
+                title: '实现引擎核心',
+                status: 'completed',
+              },
+            ],
+          },
+        ],
+      },
+    });
+    env.journal.upsertStreamItem({
+      sessionId: env.session.id,
+      channelId: chId,
+      turnId: 'turn-2',
+      attemptId: 1,
+      kind: 'plan_snapshot',
+      itemKey: 'plan_snapshot:turn-2',
+      status: 'completed',
+      payload: {
+        phases: [
+          {
+            id: 'p2',
+            title: 'Phase 1: UI 升级',
+            order: 1,
+            tasks: [
+              {
+                id: 'UI-1',
+                code: 'UI-1',
+                title: '优化视觉布局',
+                status: 'in_progress',
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const view = projectSessionPlan(env.store, env.session.id, {
+      channelId: chId,
+      journalStore: env.journal,
+    });
+    assert.equal(view.phases[0]!.tasks[0]!.id, 'UI-1');
+    assert.equal(view.previousPlans?.length, 1);
+    assert.equal(view.previousPlans![0]!.phases[0]!.tasks[0]!.id, 'T1');
+    assert.ok(
+      view.previousPlans![0]!.phases[0]!.tasks[0]!.markdown?.includes(
+        '详细契约：实现零依赖解析器',
+      ),
+    );
+    assert.equal(
+      view.previousPlans![0]!.phases[0]!.tasks[0]!.verifyCommand,
+      'node --test tests/engine.test.mjs',
+    );
+  } finally {
+    env.cleanup();
+  }
+});

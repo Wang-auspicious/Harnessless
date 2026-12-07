@@ -14,6 +14,13 @@ export interface SessionPlanTaskItem {
   readonly id: string;
   readonly code: string;
   readonly title: string;
+  readonly description?: string;
+  readonly specFile?: string;
+  readonly markdown?: string;
+  readonly reqIds?: readonly string[];
+  readonly fileScope?: readonly string[];
+  readonly verifyCommand?: string;
+  readonly deps?: readonly string[];
   readonly phaseId: string;
   readonly phaseTitle: string;
   readonly status: SessionPlanTaskStatus;
@@ -31,12 +38,25 @@ export interface SessionPlanPhase {
   readonly totalCount: number;
 }
 
+export interface SessionPlanHistoryEntry {
+  readonly id: string;
+  readonly turnId: string;
+  readonly label: string;
+  readonly phases: readonly SessionPlanPhase[];
+  readonly totalCount: number;
+  readonly completedCount: number;
+  readonly percent: number;
+  readonly updatedAt: string;
+}
+
 export interface SessionPlanView {
   readonly sessionId: string;
   readonly channelId: string;
   readonly revision: number;
   readonly source: SessionPlanSource;
+  readonly changeId?: string;
   readonly phases: readonly SessionPlanPhase[];
+  readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly totalCount: number;
   readonly completedCount: number;
   readonly inProgressCount: number;
@@ -132,10 +152,12 @@ export function summarizeSessionPlan(input: {
   readonly channelId: string;
   readonly revision: number;
   readonly source: SessionPlanSource;
+  readonly changeId?: string;
   readonly phases: readonly Omit<
     SessionPlanPhase,
     'completedCount' | 'totalCount'
   >[];
+  readonly previousPlans?: readonly SessionPlanHistoryEntry[];
   readonly updatedAt: string;
 }): SessionPlanView {
   let totalCount = 0;
@@ -174,7 +196,11 @@ export function summarizeSessionPlan(input: {
     channelId: input.channelId,
     revision: input.revision,
     source: input.source,
+    ...(input.changeId ? {changeId: input.changeId} : {}),
     phases,
+    ...(input.previousPlans && input.previousPlans.length > 0
+      ? {previousPlans: input.previousPlans}
+      : {}),
     totalCount,
     completedCount,
     inProgressCount,

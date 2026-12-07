@@ -204,6 +204,8 @@ export interface RightWorkspacePaneProps {
     readonly content: string;
   }) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
+  readonly sessionPlan?:
+    import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
   readonly onRollbackTwin?: (nodeId: string, reason: string) => Promise<void>;
   readonly onOpenFullTwinGraph?: () => void;
   readonly focusedFlowTask?: DrawerTaskItem | null;
@@ -276,6 +278,7 @@ export function RightWorkspacePane({
   onUpdateRouting,
   onPostCollab,
   twinGraph = null,
+  sessionPlan = null,
   onRollbackTwin,
   focusedFlowTask = null,
   onClearFocusedFlowTask,
@@ -764,6 +767,7 @@ export function RightWorkspacePane({
                     (th.sessionId === detail.session.id ||
                       th.sourceSessionId === detail.session.id),
                 )}
+                sessionPlan={sessionPlan}
                 activePlan={detail?.activePlan ?? null}
                 twinGraph={twinGraph}
                 focusedTask={focusedFlowTask}

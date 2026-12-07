@@ -563,6 +563,47 @@ export class SessionJournalStore {
     return null;
   }
 
+  listDistinctTurnPlanSnapshots(
+    sessionId: string,
+    channelId?: string,
+    limit = 6,
+  ): readonly SessionJournalEntry[] {
+    const clauses = [
+      'session_id = ?',
+      "kind = 'plan_snapshot'",
+      'superseded_by_attempt_id IS NULL',
+    ];
+    const params: (string | number)[] = [sessionId];
+    if (channelId) {
+      clauses.push('channel_id = ?');
+      params.push(channelId);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT *
+         FROM session_journal_entries
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY seq DESC
+         LIMIT 64`,
+      )
+      .all(...params) as SqlRow[];
+    const seenTurns = new Set<string>();
+    const out: SessionJournalEntry[] = [];
+    for (const row of rows) {
+      const entry = mapEntryRow(row);
+      if (seenTurns.has(entry.turnId)) continue;
+      const hasPhases =
+        Array.isArray(entry.payload.phases) && entry.payload.phases.length > 0;
+      const hasItems =
+        Array.isArray(entry.payload.items) && entry.payload.items.length > 0;
+      if (!hasPhases && !hasItems) continue;
+      seenTurns.add(entry.turnId);
+      out.push(entry);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   getLatestPlan(
     sessionId: string,
     channelId: string,

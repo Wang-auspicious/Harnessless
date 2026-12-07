@@ -173,19 +173,32 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'spec_workflow_run',
     description:
-      'Drive the official 7-file OpenSpec workflow (proposal.md, prd.md, design.md, spec.md, tasks.md, test.md, evidence.md) and Multi-Bot Spec Review Group in the active workspace. Use action="start" to create concrete OpenSpec docs with structured requirements & acceptancePlan, action="review" to run PM/Architect/Critic/QA multi-bot group review, action="freeze" to confirm, freeze, and hand off tasks, or action="status" to inspect existing workflows.',
+      'Drive the staged OpenSpec workflow and fixed Multi-Bot Spec Review Group in the active workspace. Phased lifecycle: (1) action="ground" initializes baseline docs and change directories (docs/changes/<change-id>/specs/ & tasks/) WITHOUT dumping stub templates; (2) specialist bots (pm-analyst, architect-lead) author proposal.md, prd.md, design.md, and modular specs/<capability>/spec.md; (3) action="review" with reviewStage="spec" runs evidence-based HAMA-Loop review in the fixed council group; (4) action="revise" records genuine finding resolutions after specialists patch files on disk (also supports living mid-flight spec/task version bumps); (5) AFTER spec convergence, specialists decompose tasks into tasks.md + per-task tasks/T*.md + test.md, then reviewStage="tasks_and_test" verifies them; (6) action="freeze" validates consistency & zero open BLOCKING findings, promotes frontmatter to frozen without overwriting specialist Markdown, writes SHA-256 evidence.md, and hands off tasks.',
     inputSchema: {
       type: 'object',
       properties: {
         action: {
           type: 'string',
-          enum: ['start', 'review', 'freeze', 'status'],
+          enum: ['ground', 'start', 'review', 'revise', 'freeze', 'status'],
         },
         workflowId: {type: 'string'},
         changeId: {type: 'string'},
         rawRequest: {type: 'string'},
         runtimeEnvSetup: {type: 'string'},
         nonGoals: {type: 'array', items: {type: 'string'}},
+        reviewStage: {
+          type: 'string',
+          enum: ['spec', 'tasks_and_test', 'full'],
+        },
+        extraGuidance: {type: 'string'},
+        bumpVersion: {type: 'boolean'},
+        confirmSpec: {type: 'boolean'},
+        resolveFindings: {
+          type: 'object',
+          additionalProperties: {type: 'string'},
+          description:
+            'Map of finding ID (e.g. CRIT-R1-1) to concrete resolution describing the exact file edit made on disk.',
+        },
         requirements: {
           type: 'array',
           items: {
@@ -215,7 +228,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         acceptancePlan: {
           type: 'object',
           description:
-            'Optional QA acceptance plan. Omit during initial drafting if test files do not exist yet; when provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+            'Optional QA acceptance plan. When provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
         },
       },
       required: ['action'],
