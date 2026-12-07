@@ -1,14 +1,13 @@
-import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
+import {useMemo, useState, type ReactElement} from 'react';
 import {
   botHomeRoomId,
-  parseBotRoomSessionId,
   rankBotsBySignal,
   type BotSidebarBotSummary,
   type BotSidebarGroupSummary,
   type BotSidebarSummaryPayload,
   type BotSidebarWorkerSummary,
 } from '../../../../../shared/bot-group.ts';
-import {v4Api} from '../../../api/v4-client.ts';
+import {useSessionStoreSelector} from '../../../store/session-store.ts';
 import {CdsIcon} from '../CdsIcon.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
@@ -32,13 +31,6 @@ export interface SidebarBotsSectionProps {
   readonly onOpenWorker: (worker: BotSidebarWorkerSummary) => void;
   readonly onOpenCreateGroup: () => void;
   readonly onOpenBotManager: () => void;
-}
-
-function sanitizeActivity(raw: string): string {
-  const clean = raw.replace(/\s+/g, ' ').trim();
-  if (!clean) return '';
-  if (/-EncodedCommand\b/i.test(clean)) return '初始化中…';
-  return clean.length > 48 ? `${clean.slice(0, 48)}…` : clean;
 }
 
 function resolveBotSignalTone(
@@ -122,95 +114,7 @@ export function SidebarBotsSection({
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
-  const [liveBotActivity, setLiveBotActivity] = useState<
-    Readonly<Record<string, string>>
-  >({});
-  const groupsRef = useRef<readonly BotSidebarGroupSummary[]>(
-    summary?.groups ?? [],
-  );
-  groupsRef.current = summary?.groups ?? [];
-
-  useEffect(() => {
-    return v4Api.subscribeEvents(ev => {
-      const data = ev as unknown as Record<string, unknown>;
-      if (ev.type === 'session.turn.state' && ev.turn && ev.sessionId) {
-        const turn = ev.turn;
-        const roomGroupId = parseBotRoomSessionId(ev.sessionId);
-        if (roomGroupId && roomGroupId.startsWith('home-')) {
-          const botId = roomGroupId.slice('home-'.length);
-          const running =
-            turn.state === 'running' || turn.state === 'waiting_children';
-          setLiveBotActivity(prev => {
-            if (running) {
-              const label = turn.activeToolName
-                ? sanitizeActivity(turn.activeToolName)
-                : '处理中…';
-              return prev[botId] === label ? prev : {...prev, [botId]: label};
-            }
-            if (!(botId in prev)) return prev;
-            const next = {...prev};
-            delete next[botId];
-            return next;
-          });
-        }
-        return;
-      }
-      if (ev.type === 'v4.bot_group.turn_stream') {
-        const botId = typeof data['botId'] === 'string' ? data['botId'] : '';
-        const rawActivity =
-          typeof data['liveCommand'] === 'string' && data['liveCommand'].trim()
-            ? data['liveCommand'].trim()
-            : typeof data['activity'] === 'string'
-              ? data['activity']
-              : '';
-        if (!botId || !rawActivity) return;
-        const clean = sanitizeActivity(rawActivity);
-        if (!clean) return;
-        setLiveBotActivity(prev =>
-          prev[botId] === clean ? prev : {...prev, [botId]: clean},
-        );
-        return;
-      }
-      if (
-        ev.type === 'v4.bot_group.message' ||
-        ev.type === 'v4.bot_group.stopped'
-      ) {
-        const msg = data['message'] as
-          | {
-              readonly turns?: readonly {
-                readonly botId?: string;
-                readonly status?: string;
-              }[];
-            }
-          | undefined;
-        if (ev.type === 'v4.bot_group.stopped') {
-          setLiveBotActivity(prev =>
-            clearStoppedGroupBotActivity(prev, data, groupsRef.current),
-          );
-          return;
-        }
-        if (msg?.turns?.length) {
-          setLiveBotActivity(prev => {
-            let changed = false;
-            const next = {...prev};
-            for (const turn of msg.turns!) {
-              if (
-                turn.botId &&
-                turn.status &&
-                turn.status !== 'running' &&
-                turn.status !== 'queued' &&
-                turn.botId in next
-              ) {
-                delete next[turn.botId];
-                changed = true;
-              }
-            }
-            return changed ? next : prev;
-          });
-        }
-      }
-    });
-  }, []);
+  const liveBotActivity = useSessionStoreSelector(s => s.liveBotActivity);
 
   const [showSearch, setShowSearch] = useState(false);
   const [query, setQuery] = useState('');

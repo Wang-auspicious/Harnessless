@@ -1,4 +1,3 @@
-import {forgeApi} from '../../api/client.ts';
 import {
   createContext,
   useCallback,
@@ -186,7 +185,7 @@ export function ConversationFiles({
   const openReceipt = useCallback(
     (item: FileReceipt, save?: SaveAttachment) => {
       if (item.url) {
-        void forgeApi.openExternal(item.url);
+        void v4Api.openExternal(item.url);
       } else if (item.path) {
         openFile({path: item.path});
       } else if (sessionId && item.content !== undefined) {

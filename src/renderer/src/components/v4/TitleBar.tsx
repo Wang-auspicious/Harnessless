@@ -29,7 +29,6 @@ export interface TitleBarProps {
   readonly onToggleTheme: () => void;
   readonly language: StudioLang;
   readonly onOpenSettings: () => void;
-  readonly onSwitchToLegacy: () => void;
   readonly hasNativeOverlay: boolean;
   readonly openTabs?: readonly CenterWorkspaceTab[];
   readonly activeCenterTabId?: string | null;
@@ -62,7 +61,6 @@ export function TitleBar({
   onToggleTheme,
   language,
   onOpenSettings,
-  onSwitchToLegacy,
   hasNativeOverlay,
   openTabs = [],
   activeCenterTabId = null,
@@ -280,19 +278,6 @@ export function TitleBar({
             >
               <span>{t(language, '设置', 'Settings')}</span>
               <kbd>Ctrl+,</kbd>
-            </button>
-            <hr />
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onSwitchToLegacy();
-              }}
-            >
-              <span>
-                {t(language, '切换至专家控制面板', 'Legacy Expert Console')}
-              </span>
-              <kbd />
             </button>
           </div>
         ) : null}

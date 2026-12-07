@@ -22,7 +22,7 @@ import {
   popupPosToStyle,
   type AnchoredPopupPos,
 } from './composer-popup.ts';
-import {forgeApi} from '../../api/client.ts';
+import {v4Api} from '../../api/v4-client.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {SessionActionButton} from '../session/SessionComposer.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
@@ -286,7 +286,7 @@ export function ThreadComposer({
               }}
               onFolder={() => {
                 setPopup(null);
-                void forgeApi.pickDirectory().then(path => {
+                void v4Api.pickDirectory().then(path => {
                   if (path)
                     setValue([latest.current, path].filter(Boolean).join(' '));
                 });

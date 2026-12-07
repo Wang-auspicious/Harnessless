@@ -38,10 +38,7 @@ import {
   type SessionJournalEntry,
 } from '../../shared/session-journal-types.ts';
 import type {
-  ChiefToolLiveEvent,
-  ChiefTurnLiveState,
   CollabPostRecord,
-  ConversationActivity,
   ConversationPlanItem,
   MasterSession,
   TurnRetryState,
@@ -162,7 +159,6 @@ export interface NativeSessionTurnReply {
   readonly content: string;
   readonly summary?: string;
   readonly tools: readonly TurnToolObservation[];
-  readonly activity?: readonly ConversationActivity[];
   readonly planItems?: readonly ConversationPlanItem[];
   readonly transcriptPath?: string | null;
   readonly providerSessionId?: string | null;
@@ -908,48 +904,8 @@ export class NativeSessionRunner {
       }
     }
 
-    const startedAt = Date.now();
     // Per-attempt local audit buffers: never reprint prior attempt tool cards.
     const notes: TurnToolObservation[] = [];
-    const activity: ConversationActivity[] = [];
-
-    let liveStatus: Omit<ChiefTurnLiveState, 'elapsedMs' | 'heartbeatAt'> = {
-      sessionId: session.id,
-      postId: post.id,
-      channelId: post.channelId,
-      phase: 'planning',
-      planItems,
-      step: 1,
-      maxSteps: 1,
-      activeTool: null,
-      toolSummary: null,
-      activeWorkers: 0,
-      completedTools: 0,
-      message:
-        language === 'en' ? 'Starting native session' : '正在启动原生会话',
-    };
-
-    const recordActivity = (entry: ConversationActivity) => {
-      const idx = activity.findIndex(block => block.id === entry.id);
-      if (idx < 0) activity.push(entry);
-      else activity[idx] = entry;
-    };
-
-    const emitStatus = (patch?: Partial<typeof liveStatus>) => {
-      if (!isCurrent()) return;
-      if (patch) liveStatus = {...liveStatus, ...patch};
-      const nowMs = Date.now();
-      this.publish?.({
-        type: 'v4.chief.status',
-        sessionId: session.id,
-        status: {
-          ...liveStatus,
-          activity: activity.slice(),
-          elapsedMs: Math.max(0, nowMs - startedAt),
-          heartbeatAt: new Date(nowMs).toISOString(),
-        },
-      });
-    };
 
     let thinkingSegmentIndex = 0;
     let activeThinkingSegment = '';
@@ -1048,21 +1004,20 @@ export class NativeSessionRunner {
       }
     };
 
-    const emitTool = (
-      ev: Omit<ChiefToolLiveEvent, 'sessionId' | 'postId' | 'timestamp'>,
-    ) => {
+    const emitTool = (ev: {
+      readonly callId: string;
+      readonly tool: string;
+      readonly status: 'started' | 'completed' | 'failed';
+      readonly target?: string;
+      readonly output?: string;
+      readonly summary?: string;
+      readonly durationMs?: number;
+      readonly ok?: boolean;
+    }) => {
       if (!isCurrent()) return;
       if (ev.status === 'started') {
         sealActiveStreamingSegments();
       }
-      recordActivity({
-        kind: 'tool',
-        id: ev.callId,
-        tool: ev.tool,
-        status: ev.status,
-        target: ev.target,
-        detail: ev.output,
-      });
       const journalStatus =
         ev.status === 'started'
           ? 'running'
@@ -1093,21 +1048,7 @@ export class NativeSessionRunner {
       } else {
         this.turnMachine.recordToolEnd(turnId, attemptId, ev.ok !== false);
       }
-      this.publish?.({
-        type: 'v4.chief.tool',
-        sessionId: session.id,
-        event: {
-          sessionId: session.id,
-          postId: post.id,
-          timestamp: new Date().toISOString(),
-          ...ev,
-        },
-      });
     };
-
-    emitStatus();
-    const heartbeatTimer = setInterval(() => emitStatus(), 5_000);
-    heartbeatTimer.unref();
 
     const activeCallStarts = new Map<
       string,
@@ -1138,13 +1079,6 @@ export class NativeSessionRunner {
           target,
           summary: label,
         });
-        emitStatus({
-          phase: 'tool_running',
-          activeTool: ev.toolName,
-          toolSummary: label,
-          message:
-            language === 'en' ? `Running ${label}…` : `正在执行 ${label}…`,
-        });
       } else {
         const started = activeCallStarts.get(ev.callId);
         activeCallStarts.delete(ev.callId);
@@ -1170,14 +1104,6 @@ export class NativeSessionRunner {
           summary: target ? `${toolName} · ${target}` : toolName,
           durationMs,
           ok,
-        });
-        emitStatus({
-          phase: 'thinking',
-          activeTool: null,
-          toolSummary: null,
-          completedTools: notes.filter(n => n.ok).length,
-          message:
-            language === 'en' ? 'Processing tool result' : '正在整理工具结果',
         });
       }
     };
@@ -1215,13 +1141,6 @@ export class NativeSessionRunner {
           status: 'started',
           target,
           summary: label,
-        });
-        emitStatus({
-          phase: 'tool_running',
-          activeTool: toolName,
-          toolSummary: label,
-          message:
-            language === 'en' ? `Running ${label}…` : `正在执行 ${label}…`,
         });
 
         try {
@@ -1266,7 +1185,6 @@ export class NativeSessionRunner {
                 );
               }
             }
-            emitStatus({planItems: normalized.items});
             result = {
               ok: true,
               phases: normalized.phases.length,
@@ -1384,12 +1302,6 @@ export class NativeSessionRunner {
             durationMs: Date.now() - toolStartedAt,
             ok: true,
           });
-          emitStatus({
-            phase: 'thinking',
-            activeTool: null,
-            toolSummary: null,
-            completedTools: notes.filter(n => n.ok).length,
-          });
           return result;
         } catch (error) {
           const errMessage =
@@ -1411,11 +1323,6 @@ export class NativeSessionRunner {
             durationMs: Date.now() - toolStartedAt,
             ok: false,
           });
-          emitStatus({
-            phase: 'thinking',
-            activeTool: null,
-            toolSummary: null,
-          });
           throw error;
         }
       };
@@ -1436,10 +1343,6 @@ export class NativeSessionRunner {
 
       if (binding?.kind === 'provider') {
         const userPrompt = this.buildTurnPrompt(turn, false, planItems);
-        emitStatus({
-          phase: 'thinking',
-          message: language === 'en' ? 'Waiting for model' : '等待模型响应',
-        });
         const providerReply = await binding.invokeWithTools({
           systemPrompt,
           userPrompt,
@@ -1447,27 +1350,15 @@ export class NativeSessionRunner {
           executeTool: (name, args, callId) =>
             executeHostTool(name, args, callId),
           signal,
-          onRetry: retry => {
-            emitStatus({
-              phase: 'retrying',
-              retry,
-              message:
-                language === 'en'
-                  ? `Transient error, retrying (${retry.attempt}/${retry.maxRetries})…`
-                  : `网络波动，正在自动重试 (${retry.attempt}/${retry.maxRetries})…`,
-            });
-          },
           onThinkingText: thinking => {
             activeThinkingSegment = thinking;
             finalThinking = thinking;
             upsertThinking(thinking, 'streaming');
-            emitStatus({phase: 'thinking', summary: thinking});
           },
           onResponseText: text => {
             activeAssistantSegment = text;
             finalText = text;
             upsertAssistantText(text, 'streaming');
-            emitStatus({responseText: text});
           },
           onToolEvent: handleLiveToolEvent,
         });
@@ -1525,12 +1416,10 @@ export class NativeSessionRunner {
               .filter(Boolean)
               .join('\n\n');
             upsertThinking(activeThinkingSegment, 'streaming');
-            emitStatus({phase: 'thinking', summary: streamedThinking});
           } else {
             activeAssistantSegment += delta;
             streamedText = activeAssistantSegment;
             upsertAssistantText(activeAssistantSegment, 'streaming');
-            emitStatus({responseText: activeAssistantSegment});
           }
         };
 
@@ -1559,7 +1448,6 @@ export class NativeSessionRunner {
               });
             }
           }
-          emitStatus({planItems: nextItems});
         };
 
         const handleNativePrompt = (
@@ -1593,13 +1481,6 @@ export class NativeSessionRunner {
         let reply: LocalCliInvokeResult | null = null;
 
         if (usePersistentCli) {
-          emitStatus({
-            phase: 'thinking',
-            message:
-              language === 'en'
-                ? `Running persistent native ${cliId} session`
-                : `正在运行常驻原生 ${cliId} 会话`,
-          });
           try {
             const acquired = await this.persistentPool.acquire({
               spec: {
@@ -1670,14 +1551,6 @@ export class NativeSessionRunner {
           });
 
           try {
-            emitStatus({
-              phase: 'thinking',
-              message:
-                language === 'en'
-                  ? `Running native ${cliId} session`
-                  : `正在运行原生 ${cliId} 会话`,
-            });
-
             const invokeRequest: LocalCliInvokeRequest = {
               cliId,
               model: model || undefined,
@@ -1699,16 +1572,6 @@ export class NativeSessionRunner {
               onToolEvent: handleLiveToolEvent,
               onPlan: handlePlanUpdate,
               onNativePrompt: handleNativePrompt,
-              onRetry: retry => {
-                emitStatus({
-                  phase: 'retrying',
-                  retry,
-                  message:
-                    language === 'en'
-                      ? `Transient error, retrying (${retry.attempt}/${retry.maxRetries})…`
-                      : `网络波动，正在自动重试 (${retry.attempt}/${retry.maxRetries})…`,
-                });
-              },
               ...(locked ? {requirePinnedPi: true as const} : {}),
             };
 
@@ -1829,14 +1692,6 @@ export class NativeSessionRunner {
             activeBatch.workers,
           );
         }
-        emitStatus({
-          phase: 'done',
-          activeTool: null,
-          activeWorkers: activeBatch.workers,
-          summary: finalThinking || undefined,
-          responseText: dispatchContent,
-          message: dispatchContent,
-        });
         return {
           turnId,
           attemptId,
@@ -1845,7 +1700,6 @@ export class NativeSessionRunner {
           summary: finalThinking || undefined,
           modelLabel: modelLabel || 'Harnessless',
           tools: notes,
-          activity,
           planItems,
           transcriptPath,
           providerSessionId,
@@ -1870,14 +1724,6 @@ export class NativeSessionRunner {
           summary: finalThinking || undefined,
         });
       }
-      emitStatus({
-        phase: 'done',
-        activeTool: null,
-        activeWorkers: 0,
-        summary: finalThinking || undefined,
-        responseText: resolvedContent,
-        message: language === 'en' ? 'Completed' : '已完成',
-      });
       return {
         turnId,
         attemptId,
@@ -1885,7 +1731,6 @@ export class NativeSessionRunner {
         content: resolvedContent,
         summary: finalThinking || undefined,
         tools: notes,
-        activity,
         planItems,
         transcriptPath,
         providerSessionId,
@@ -1917,19 +1762,11 @@ export class NativeSessionRunner {
           retryable: !userStopped,
         });
       }
-      emitStatus({
-        phase: 'failed',
-        activeTool: null,
-        activeWorkers: 0,
-        message: reason,
-        error: reason,
-      });
       if (userStopped && !(error instanceof SessionTurnStopped)) {
         throw new SessionTurnStopped(reason);
       }
       throw error;
     } finally {
-      clearInterval(heartbeatTimer);
       if (managedLocally) {
         this.turnMachine.releaseAttempt(turnId, attemptId);
       }

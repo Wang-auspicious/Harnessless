@@ -719,11 +719,6 @@ export type V4SseEvent =
       readonly commandId: string;
     }
   | {
-      readonly type: 'v4.chief.status';
-      readonly sessionId: string;
-      readonly status: ChiefTurnLiveState;
-    }
-  | {
       readonly type: 'session.journal.entry';
       readonly sessionId: string;
       readonly entry: SessionJournalEntry;
@@ -737,11 +732,6 @@ export type V4SseEvent =
       readonly type: 'session.journal.superseded';
     } & SessionJournalSupersededEvent)
   | SessionPlanUpdatedEvent
-  | {
-      readonly type: 'v4.chief.tool';
-      readonly sessionId: string;
-      readonly event: ChiefToolLiveEvent;
-    }
   | {
       readonly type: 'v4.thread.updated';
       readonly sessionId: string;
@@ -922,51 +912,6 @@ export interface TurnRetryState {
   readonly nextAttemptAt?: string;
   readonly statusCode?: number;
   readonly reason?: string;
-}
-
-export interface ChiefTurnLiveState {
-  readonly activity?: readonly ConversationActivity[];
-  readonly planItems?: readonly ConversationPlanItem[];
-  readonly summary?: string;
-  readonly responseText?: string;
-  readonly sessionId: string;
-  readonly postId: string;
-  readonly channelId: string;
-  readonly phase:
-    | 'planning'
-    | 'thinking'
-    | 'tool_running'
-    | 'waiting_workers'
-    | 'retrying'
-    | 'stalled'
-    | 'done'
-    | 'failed';
-  readonly step: number;
-  readonly maxSteps: number;
-  readonly activeTool: string | null;
-  readonly toolSummary: string | null;
-  readonly activeWorkers: number;
-  readonly completedTools: number;
-  readonly elapsedMs: number;
-  readonly heartbeatAt: string;
-  readonly message: string;
-  readonly retry?: TurnRetryState;
-  readonly error?: string;
-}
-
-export interface ChiefToolLiveEvent {
-  readonly target?: string;
-  readonly output?: string;
-  readonly sessionId: string;
-  readonly postId: string;
-  readonly callId: string;
-  readonly tool: string;
-  readonly status: 'started' | 'completed' | 'failed';
-  readonly summary: string;
-  readonly durationMs?: number;
-  readonly threadIds?: readonly string[];
-  readonly ok?: boolean;
-  readonly timestamp: string;
 }
 
 // ============================================================================

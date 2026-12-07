@@ -32,8 +32,15 @@ import {
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
+import type {CliLiveToolEvent} from '../providers/local-cli-discovery.ts';
+import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
 import type {SessionJournalStore} from '../session/session-journal-store.ts';
 import type {TurnStateMachine} from '../session/turn-state-machine.ts';
+import {
+  isPersistentCliId,
+  type PersistentCliPool,
+} from '../session/persistent-cli/persistent-cli-pool.ts';
+import {PersistentCliUnsupportedError} from '../session/persistent-cli/codex-persistent-session.ts';
 import {buildBotIdentitySystemPrompt} from './bot-identity-prompt.ts';
 import {
   BotGroupStore,
@@ -78,11 +85,13 @@ export interface GroupMemberInvokeResult {
 
 export interface BotGroupRuntimeOptions {
   readonly db: DatabaseSync;
+  readonly dataDir?: string;
   readonly botWorkspaces: BotWorkspaceStore;
   readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'> &
     Partial<Pick<ModelGatewayEngine, 'invokeBotProvider'>>;
   readonly journalStore?: SessionJournalStore;
   readonly turnMachine?: TurnStateMachine;
+  readonly persistentPool?: PersistentCliPool;
   readonly publish?: (event: unknown) => void;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
@@ -91,10 +100,12 @@ export interface BotGroupRuntimeOptions {
 
 export class BotGroupRuntime {
   readonly store: BotGroupStore;
+  private readonly dataDir: string;
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly gateway: BotGroupRuntimeOptions['gateway'];
   private readonly journalStore?: SessionJournalStore;
   private readonly turnMachine?: TurnStateMachine;
+  private readonly persistentPool?: PersistentCliPool;
   private readonly publish?: (event: unknown) => void;
   private readonly customInvoke?: BotGroupRuntimeOptions['invokeMember'];
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -117,12 +128,22 @@ export class BotGroupRuntime {
 
   constructor(options: BotGroupRuntimeOptions) {
     this.store = new BotGroupStore(options.db);
+    this.dataDir = options.dataDir ?? process.cwd();
     this.botWorkspaces = options.botWorkspaces;
     this.gateway = options.gateway;
     this.journalStore = options.journalStore;
     this.turnMachine = options.turnMachine;
+    this.persistentPool = options.persistentPool;
     this.publish = options.publish;
     this.customInvoke = options.invokeMember;
+  }
+
+  static persistentKey(
+    groupId: string,
+    channelId: string,
+    botId: string,
+  ): string {
+    return `${botRoomSessionId(groupId)}::${channelId}::${botId}`;
   }
 
   private emitJournalEntry(
@@ -515,6 +536,59 @@ export class BotGroupRuntime {
       throw new ForgeError('VALIDATION_ERROR', 'Message text is required', 400);
     }
     const threadId = input.threadId ?? '';
+    if (isBotHomeRoom(input.groupId) && !threadId && this.persistentPool) {
+      const channelId = this.journalChannelId(threadId);
+      const runningHomeTurn = [...this.activeTurns.values()].find(
+        entry => entry.groupId === input.groupId,
+      );
+      if (runningHomeTurn) {
+        const poolKey = BotGroupRuntime.persistentKey(
+          input.groupId,
+          channelId,
+          runningHomeTurn.botId,
+        );
+        const steered = await this.persistentPool.steer(poolKey, text);
+        if (steered) {
+          const steerMsgId = input.clientMessageId || `gmsg-${randomUUID()}`;
+          const appended = await this.enqueue(input.groupId, async () =>
+            this.store.appendMessageWithPending({
+              id: steerMsgId,
+              groupId: input.groupId,
+              threadId,
+              author: {kind: 'owner', name: input.authorName?.trim() || 'You'},
+              text,
+              handoffDepth: 0,
+              turns: [],
+              pendingContexts: new Map(),
+            }),
+          );
+          if (this.journalStore) {
+            const entry = this.journalStore.upsertStreamItem({
+              sessionId: botRoomSessionId(input.groupId),
+              channelId,
+              turnId: appended.message.id,
+              attemptId: 1,
+              kind: 'user_message',
+              itemKey: buildJournalItemKey('user_message', appended.message.id),
+              status: 'completed',
+              payload: {
+                postId: appended.message.id,
+                content: appended.message.text,
+                senderName: appended.message.author.name,
+                senderKind: 'human',
+                steered: true,
+              },
+            });
+            this.emitJournalEntry(entry);
+          }
+          return {
+            message: appended.message,
+            deduplicated: false,
+            wokenBotIds: [runningHomeTurn.botId],
+          };
+        }
+      }
+    }
     const result = await this.enqueue(input.groupId, async () => {
       const group = this.store.requireGroup(input.groupId);
       const bots = this.botWorkspaces.list();
@@ -619,11 +693,16 @@ export class BotGroupRuntime {
     readonly stoppedThroughSequence: number;
     readonly stoppedOperationIds: readonly string[];
   }> {
+    await this.persistentPool
+      ?.interruptBySessionPrefix(botRoomSessionId(groupId))
+      .catch(() => {});
     return this.enqueue(groupId, async () => {
       const outcome = this.store.stopGroup(groupId);
+      const stoppedBotIds = new Set<string>();
       for (const opId of outcome.stoppedOperationIds) {
         const active = this.activeTurns.get(opId);
         if (active) {
+          stoppedBotIds.add(active.botId);
           active.controller.abort();
           this.activeTurns.delete(opId);
           this.turnMachine?.failTurn(opId, active.attemptId, {
@@ -634,8 +713,13 @@ export class BotGroupRuntime {
           });
         }
       }
+      const group = this.store.getGroup(groupId);
+      if (group) {
+        for (const member of group.members) stoppedBotIds.add(member.botId);
+      }
       this.emit('v4.bot_group.stopped', {
         groupId,
+        botIds: [...stoppedBotIds],
         stoppedThroughSequence: outcome.stoppedThroughSequence,
       });
       return outcome;
@@ -966,6 +1050,169 @@ export class BotGroupRuntime {
         isGroupRoom: !home,
       };
 
+      let thinkingSegIdx = 0;
+      let activeThinkingText = '';
+      let textSegIdx = 0;
+      let activeAssistantText = '';
+      let streamedStructuredTools = false;
+
+      const upsertBotThinking = (
+        text: string,
+        status: 'streaming' | 'completed',
+      ) => {
+        if (!this.journalStore || !isCurrentAttempt() || !text.trim()) return;
+        const itemKey =
+          thinkingSegIdx === 0
+            ? buildJournalItemKey('thinking', delivery.operationId)
+            : buildJournalItemKey(
+                'thinking',
+                delivery.operationId,
+                thinkingSegIdx,
+              );
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: roomSessionId,
+          channelId,
+          turnId: delivery.operationId,
+          attemptId,
+          kind: 'thinking',
+          itemKey,
+          status,
+          payload: {text: text.trim(), ...botMeta},
+        });
+        this.emitJournalEntry(entry);
+      };
+
+      const upsertBotAssistantText = (
+        text: string,
+        status: 'streaming' | 'completed',
+        modelLabelOverride?: string,
+        extra?: {readonly durationMs?: number},
+      ) => {
+        if (!this.journalStore || !isCurrentAttempt() || !text.trim()) return;
+        const itemKey =
+          textSegIdx === 0
+            ? buildJournalItemKey('assistant_text', delivery.operationId)
+            : buildJournalItemKey(
+                'assistant_text',
+                delivery.operationId,
+                textSegIdx,
+              );
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: roomSessionId,
+          channelId,
+          turnId: delivery.operationId,
+          attemptId,
+          kind: 'assistant_text',
+          itemKey,
+          status,
+          payload: {
+            postId: delivery.operationId,
+            text,
+            modelLabel: modelLabelOverride || activeModelLabel,
+            ...(extra?.durationMs !== undefined
+              ? {durationMs: extra.durationMs}
+              : {}),
+            ...botMeta,
+          },
+        });
+        this.emitJournalEntry(entry);
+      };
+
+      const sealBotSegmentsOnToolStart = () => {
+        if (activeThinkingText.trim()) {
+          upsertBotThinking(activeThinkingText, 'completed');
+          activeThinkingText = '';
+          thinkingSegIdx += 1;
+        }
+        if (activeAssistantText.trim()) {
+          upsertBotAssistantText(activeAssistantText, 'completed');
+          activeAssistantText = '';
+          textSegIdx += 1;
+        }
+      };
+
+      const handleBotNativePrompt = (prompt: NativeProviderPrompt) => {
+        if (!this.journalStore || !isCurrentAttempt()) return;
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: roomSessionId,
+          channelId,
+          turnId: delivery.operationId,
+          attemptId,
+          kind: 'native_prompt',
+          itemKey: buildJournalItemKey('native_prompt', prompt.id),
+          status: prompt.status === 'pending' ? 'running' : 'completed',
+          payload: {prompt},
+        });
+        this.emitJournalEntry(entry);
+      };
+
+      const handleBotLiveToolEvent = (ev: CliLiveToolEvent) => {
+        if (!this.journalStore || !isCurrentAttempt()) return;
+        streamedStructuredTools = true;
+        const callId = ev.callId || `${delivery.operationId}-live-tool`;
+        const itemKey = buildJournalItemKey('tool_call', callId);
+        if (ev.phase === 'start') {
+          sealBotSegmentsOnToolStart();
+          if (!recordedToolKeys.has(itemKey)) {
+            recordedToolKeys.add(itemKey);
+            this.turnMachine?.recordToolStart(
+              delivery.operationId,
+              attemptId,
+              ev.toolName,
+            );
+          }
+          const argSummary =
+            (typeof ev.args?.['command'] === 'string' &&
+              ev.args['command'].trim()) ||
+            (typeof ev.args?.['path'] === 'string' && ev.args['path'].trim()) ||
+            ev.summary ||
+            ev.toolName;
+          activeEntry.activity = `${ev.toolName}: ${argSummary}`.slice(0, 120);
+          const entry = this.journalStore.upsertStreamItem({
+            sessionId: roomSessionId,
+            channelId,
+            turnId: delivery.operationId,
+            attemptId,
+            kind: 'tool_call',
+            itemKey,
+            status: 'running',
+            payload: {
+              callId,
+              name: ev.toolName,
+              state: 'busy',
+              summary: argSummary,
+              command:
+                typeof ev.args?.['command'] === 'string'
+                  ? ev.args['command']
+                  : undefined,
+              ...botMeta,
+            },
+          });
+          this.emitJournalEntry(entry);
+        } else {
+          const ok = ev.ok !== false;
+          this.turnMachine?.recordToolEnd(delivery.operationId, attemptId, ok);
+          const entry = this.journalStore.upsertStreamItem({
+            sessionId: roomSessionId,
+            channelId,
+            turnId: delivery.operationId,
+            attemptId,
+            kind: 'tool_call',
+            itemKey,
+            status: ok ? 'completed' : 'failed',
+            payload: {
+              callId,
+              name: ev.toolName,
+              state: ok ? 'ok' : 'err',
+              summary: ev.summary || ev.toolName,
+              output: ev.summary?.slice(0, 1200) || undefined,
+              ...botMeta,
+            },
+          });
+          this.emitJournalEntry(entry);
+        }
+      };
+
       const invokeInput: GroupMemberInvokeInput = {
         group,
         member: {
@@ -1018,41 +1265,12 @@ export class BotGroupRuntime {
         onStream: patch => {
           if (this.journalStore && isCurrentAttempt()) {
             if (patch.liveThinking?.trim()) {
-              const entry = this.journalStore.upsertStreamItem({
-                sessionId: roomSessionId,
-                channelId,
-                turnId: delivery.operationId,
-                attemptId,
-                kind: 'thinking',
-                itemKey: buildJournalItemKey('thinking', delivery.operationId),
-                status: 'streaming',
-                payload: {
-                  text: patch.liveThinking.trim(),
-                  ...botMeta,
-                },
-              });
-              this.emitJournalEntry(entry);
+              activeThinkingText = patch.liveThinking;
+              upsertBotThinking(activeThinkingText, 'streaming');
             }
             if (patch.liveText?.trim()) {
-              const entry = this.journalStore.upsertStreamItem({
-                sessionId: roomSessionId,
-                channelId,
-                turnId: delivery.operationId,
-                attemptId,
-                kind: 'assistant_text',
-                itemKey: buildJournalItemKey(
-                  'assistant_text',
-                  delivery.operationId,
-                ),
-                status: 'streaming',
-                payload: {
-                  postId: delivery.operationId,
-                  text: patch.liveText,
-                  modelLabel: activeModelLabel,
-                  ...botMeta,
-                },
-              });
-              this.emitJournalEntry(entry);
+              activeAssistantText = patch.liveText;
+              upsertBotAssistantText(activeAssistantText, 'streaming');
             }
           }
           this.emit('v4.bot_group.turn_stream', {
@@ -1070,51 +1288,60 @@ export class BotGroupRuntime {
       };
       const outcome = this.customInvoke
         ? await this.customInvoke(invokeInput)
-        : await this.defaultInvokeMember(invokeInput, calls => {
-            if (!this.journalStore || !isCurrentAttempt()) return;
-            for (let idx = 0; idx < calls.length; idx += 1) {
-              const call = calls[idx]!;
-              const callId =
-                call.callId || `${delivery.operationId}-tool-${idx}`;
-              const itemKey = buildJournalItemKey('tool_call', callId);
-              const cmd =
-                call.shell.command?.trim() ||
-                call.shell.description?.trim() ||
-                call.toolName;
-              const finished =
-                call.shell.exitCode !== undefined &&
-                call.shell.exitCode !== null;
-              const ok = finished ? call.shell.exitCode === 0 : true;
-              if (!recordedToolKeys.has(itemKey)) {
-                recordedToolKeys.add(itemKey);
-                this.turnMachine?.recordToolStart(
-                  delivery.operationId,
+        : await this.defaultInvokeMember(
+            invokeInput,
+            calls => {
+              if (!this.journalStore || !isCurrentAttempt()) return;
+              for (let idx = 0; idx < calls.length; idx += 1) {
+                const call = calls[idx]!;
+                const callId =
+                  call.callId || `${delivery.operationId}-tool-${idx}`;
+                const itemKey = buildJournalItemKey('tool_call', callId);
+                const cmd =
+                  call.shell.command?.trim() ||
+                  call.shell.description?.trim() ||
+                  call.toolName;
+                const finished =
+                  call.shell.exitCode !== undefined &&
+                  call.shell.exitCode !== null;
+                const ok = finished ? call.shell.exitCode === 0 : true;
+                if (!recordedToolKeys.has(itemKey)) {
+                  sealBotSegmentsOnToolStart();
+                  recordedToolKeys.add(itemKey);
+                  this.turnMachine?.recordToolStart(
+                    delivery.operationId,
+                    attemptId,
+                    call.toolName,
+                  );
+                }
+                const entry = this.journalStore.upsertStreamItem({
+                  sessionId: roomSessionId,
+                  channelId,
+                  turnId: delivery.operationId,
                   attemptId,
-                  call.toolName,
-                );
+                  kind: 'tool_call',
+                  itemKey,
+                  status: finished ? (ok ? 'completed' : 'failed') : 'running',
+                  payload: {
+                    callId,
+                    name: call.toolName,
+                    state: finished ? (ok ? 'ok' : 'err') : 'busy',
+                    summary: cmd,
+                    command: call.shell.command?.trim() || undefined,
+                    output: call.shell.output?.trim() || undefined,
+                    exitCode: call.shell.exitCode ?? undefined,
+                    ...botMeta,
+                  },
+                });
+                this.emitJournalEntry(entry);
               }
-              const entry = this.journalStore.upsertStreamItem({
-                sessionId: roomSessionId,
-                channelId,
-                turnId: delivery.operationId,
-                attemptId,
-                kind: 'tool_call',
-                itemKey,
-                status: finished ? (ok ? 'completed' : 'failed') : 'running',
-                payload: {
-                  callId,
-                  name: call.toolName,
-                  state: finished ? (ok ? 'ok' : 'err') : 'busy',
-                  summary: cmd,
-                  command: call.shell.command?.trim() || undefined,
-                  output: call.shell.output?.trim() || undefined,
-                  exitCode: call.shell.exitCode ?? undefined,
-                  ...botMeta,
-                },
-              });
-              this.emitJournalEntry(entry);
-            }
-          });
+            },
+            {
+              channelId,
+              onLiveToolEvent: handleBotLiveToolEvent,
+              onNativePrompt: handleBotNativePrompt,
+            },
+          );
       const durationMs =
         outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
@@ -1194,23 +1421,13 @@ export class BotGroupRuntime {
       }
 
       if (this.journalStore && isCurrentAttempt()) {
-        if (outcome.thinking?.trim()) {
-          const thinkEntry = this.journalStore.upsertStreamItem({
-            sessionId: roomSessionId,
-            channelId,
-            turnId: delivery.operationId,
-            attemptId,
-            kind: 'thinking',
-            itemKey: buildJournalItemKey('thinking', delivery.operationId),
-            status: 'completed',
-            payload: {
-              text: outcome.thinking.trim(),
-              ...botMeta,
-            },
-          });
-          this.emitJournalEntry(thinkEntry);
+        if (activeThinkingText.trim()) {
+          upsertBotThinking(activeThinkingText, 'completed');
+          activeThinkingText = '';
+        } else if (thinkingSegIdx === 0 && outcome.thinking?.trim()) {
+          upsertBotThinking(outcome.thinking.trim(), 'completed');
         }
-        if (outcome.toolTraces?.length) {
+        if (!streamedStructuredTools && outcome.toolTraces?.length) {
           for (let i = 0; i < outcome.toolTraces.length; i += 1) {
             const trace = outcome.toolTraces[i]!;
             const traceKey = buildJournalItemKey(
@@ -1292,27 +1509,15 @@ export class BotGroupRuntime {
         },
       );
       if (this.journalStore && isCurrentAttempt()) {
-        if (cleanedReply) {
-          const textEntry = this.journalStore.upsertStreamItem({
-            sessionId: roomSessionId,
-            channelId,
-            turnId: delivery.operationId,
-            attemptId,
-            kind: 'assistant_text',
-            itemKey: buildJournalItemKey(
-              'assistant_text',
-              delivery.operationId,
-            ),
-            status: 'completed',
-            payload: {
-              postId: delivery.operationId,
-              text: cleanedReply,
-              modelLabel: outcome.modelLabel,
-              durationMs,
-              ...botMeta,
-            },
-          });
-          this.emitJournalEntry(textEntry);
+        const finalSegmentText = activeAssistantText.trim() || cleanedReply;
+        if (finalSegmentText) {
+          upsertBotAssistantText(
+            finalSegmentText,
+            'completed',
+            outcome.modelLabel,
+            {durationMs},
+          );
+          activeAssistantText = '';
         }
         this.turnMachine?.completeTurn(delivery.operationId, attemptId, {
           modelLabel: outcome.modelLabel,
@@ -1383,6 +1588,11 @@ export class BotGroupRuntime {
         };
       }[],
     ) => void,
+    persistentHooks?: {
+      readonly channelId: string;
+      readonly onLiveToolEvent: (ev: CliLiveToolEvent) => void;
+      readonly onNativePrompt: (prompt: NativeProviderPrompt) => void;
+    },
   ): Promise<GroupMemberInvokeResult> {
     const offlineDeterministic =
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
@@ -1391,6 +1601,110 @@ export class BotGroupRuntime {
     const route = input.bot.providerRoute;
     if (route && (offlineDeterministic || !this.gateway.invokeBotProvider))
       throw new Error('Native API invocation is unavailable in this session.');
+
+    const cwd =
+      input.group.projectPath || this.botWorkspaces.botDirectory(input.bot.id);
+    const cliId = input.bot.primaryCli;
+    const canUsePersistent =
+      !route &&
+      !offlineDeterministic &&
+      !process.env['NODE_TEST_CONTEXT'] &&
+      Boolean(this.persistentPool) &&
+      Boolean(persistentHooks) &&
+      isPersistentCliId(cliId) &&
+      !this.persistentPool!.isProtocolUnsupported(cliId) &&
+      process.env['HARNESSLESS_DISABLE_PERSISTENT_CLI'] !== '1';
+
+    if (canUsePersistent && this.persistentPool && persistentHooks) {
+      const poolKey = BotGroupRuntime.persistentKey(
+        input.group.id,
+        persistentHooks.channelId,
+        input.bot.id,
+      );
+      let thinkingBuf = '';
+      let textBuf = '';
+      const collectedTools: BotGroupToolTrace[] = [];
+      try {
+        const acquired = await this.persistentPool.acquire({
+          spec: {
+            key: poolKey,
+            cliId,
+            cwd,
+            model: input.bot.model || undefined,
+            thinkingLevel: input.thinkingLevel,
+            systemPrompt: input.systemPrompt,
+            readOnly: false,
+            sessionFile: cliId === 'pi' ? input.sessionFile : undefined,
+            resumeSessionId:
+              cliId === 'codex' || cliId === 'claude'
+                ? input.member.providerSessionId
+                : undefined,
+            persistSession: true,
+          },
+          dataDir: this.dataDir,
+          sessionId: botRoomSessionId(input.group.id),
+          hostTools: [],
+          onToolCall: async () => null,
+        });
+        try {
+          const reply = await acquired.handle.runTurn({
+            prompt: input.userPrompt,
+            model: input.bot.model || undefined,
+            thinkingLevel: input.thinkingLevel,
+            signal: input.signal,
+            onProgress: (kind, delta) => {
+              if (kind === 'summary') {
+                thinkingBuf += delta;
+                input.onStream?.({liveThinking: thinkingBuf});
+              } else {
+                textBuf += delta;
+                input.onStream?.({liveText: textBuf});
+              }
+            },
+            onToolEvent: ev => {
+              if (ev.phase === 'start') {
+                thinkingBuf = '';
+                textBuf = '';
+              } else {
+                collectedTools.push({
+                  toolName: ev.toolName,
+                  summary: ev.summary || ev.toolName,
+                  ok: ev.ok !== false,
+                });
+              }
+              persistentHooks.onLiveToolEvent(ev);
+            },
+            onNativePrompt: persistentHooks.onNativePrompt,
+          });
+          return {
+            text: reply.text || textBuf,
+            modelLabel: [reply.cliId, reply.attestedModel || reply.model]
+              .filter(Boolean)
+              .join(' · '),
+            error: reply.ok
+              ? undefined
+              : reply.stderr || 'Persistent CLI error',
+            thinking: reply.thinking?.trim() || thinkingBuf.trim() || undefined,
+            toolTraces: collectedTools.length ? collectedTools : undefined,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            transcriptPath: reply.transcriptPath || input.sessionFile,
+            providerSessionId: reply.providerSessionId,
+          };
+        } finally {
+          if (!acquired.handle.isAlive) {
+            await this.persistentPool.invalidate(poolKey);
+          }
+        }
+      } catch (error) {
+        await this.persistentPool.invalidate(poolKey);
+        if (error instanceof PersistentCliUnsupportedError) {
+          this.persistentPool.markProtocolUnsupported(cliId);
+        } else {
+          throw error;
+        }
+      }
+    }
+
     const res = route
       ? await this.gateway.invokeBotProvider!({
           route,
@@ -1411,9 +1725,7 @@ export class BotGroupRuntime {
           cliOverride: input.bot.primaryCli,
           modelOverride: input.bot.model || undefined,
           thinkingLevel: input.thinkingLevel,
-          cwd:
-            input.group.projectPath ||
-            this.botWorkspaces.botDirectory(input.bot.id),
+          cwd,
           sessionFile: input.sessionFile,
           persistSession: true,
           resumeSessionId: input.member.providerSessionId,

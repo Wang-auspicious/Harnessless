@@ -59,13 +59,13 @@ it('keeps a failed reply pending and retries only its original thread and prompt
     failing = true;
     const failed = await send(longPrompt, parent.post.id);
     assert.equal(failed.spawnedCount, 0);
-    const elapsed = broadcasts.mock.calls
+    const turnStates = broadcasts.mock.calls
       .map(call => call.arguments[0])
-      .filter(ev => ev.type === 'v4.chief.status')
-      .map(ev => ev.status)
-      .filter(status => status.postId === failed.post.id);
-    assert.equal(elapsed.at(-1)?.phase, 'failed');
-    assert.equal(elapsed.filter(status => status.phase === 'failed').length, 1);
+      .filter(ev => ev.type === 'session.turn.state')
+      .map(ev => ev.turn)
+      .filter(turn => turn.sourcePostId === failed.post.id);
+    assert.equal(turnStates.at(-1)?.state, 'failed');
+    assert.equal(turnStates.filter(turn => turn.state === 'failed').length, 1);
     assert.equal(
       collab.listUnreadQueue(session.id).find(q => q.postId === failed.post.id)
         ?.status,

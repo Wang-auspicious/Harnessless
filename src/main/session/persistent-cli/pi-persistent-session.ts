@@ -59,7 +59,8 @@ interface ActivePiTurn {
   settled: boolean;
 }
 
-const PI_RPC_COMMAND_TIMEOUT_MS = 20_000;
+const PI_RPC_COMMAND_TIMEOUT_MS = 30_000;
+const PI_RPC_PROMPT_TIMEOUT_MS = 60_000;
 const PI_READ_ONLY_TOOLS = 'read,grep,find,ls';
 
 function splitProviderAndModel(model: string): {
@@ -497,10 +498,15 @@ export class PiPersistentSession implements PersistentCliHandle {
         },
       });
 
-      void this.sendCommand('prompt', {
-        message: req.prompt,
-        ...(images.length > 0 ? {images} : {}),
-      }).catch(err => {
+      void this.sendCommand(
+        'prompt',
+        {
+          message: req.prompt,
+          ...(images.length > 0 ? {images} : {}),
+        },
+        PI_RPC_PROMPT_TIMEOUT_MS,
+      ).catch(err => {
+        if (this.activeTurn?.started) return;
         const message = err instanceof Error ? err.message : String(err);
         finishTurn({ok: false, error: message});
       });
@@ -622,6 +628,13 @@ export class PiPersistentSession implements PersistentCliHandle {
       type === 'message_start'
     ) {
       turn.started = true;
+      for (const [id, pending] of this.pendingReplies) {
+        if (pending.command === 'prompt') {
+          this.pendingReplies.delete(id);
+          clearTimeout(pending.timer);
+          pending.resolve({type: 'response', id, success: true});
+        }
+      }
       return;
     }
 

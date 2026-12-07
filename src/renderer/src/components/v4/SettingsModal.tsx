@@ -162,7 +162,6 @@ export interface SettingsModalProps {
   readonly sessions: readonly MasterSession[];
   readonly hostedApps: readonly HostedAppCard[];
   readonly onOpenFolder: () => Promise<void>;
-  readonly onSwitchToLegacy: () => void;
   readonly busy: boolean;
 }
 
@@ -379,7 +378,6 @@ export function SettingsModal({
   sessions,
   hostedApps,
   onOpenFolder,
-  onSwitchToLegacy,
   busy,
 }: SettingsModalProps): ReactElement {
   const [query, setQuery] = useState('');
@@ -498,20 +496,6 @@ export function SettingsModal({
                 );
               })}
             </nav>
-
-            <button
-              type="button"
-              className="mp-customize-directory"
-              onClick={() => {
-                onClose();
-                onSwitchToLegacy();
-              }}
-            >
-              <CdsIcon name="Code" size="small" />
-              <span>
-                {t(language, '切换专家控制面板', 'Switch to Expert Console')}
-              </span>
-            </button>
           </aside>
 
           <div className="mpw-settings-content">

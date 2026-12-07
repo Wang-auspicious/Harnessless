@@ -8,7 +8,6 @@ import type {
   ConversationRunOptions,
   TurnWrapUpOption,
 } from '../../../shared/v4-types.ts';
-import type {SessionPlanView} from '../../../shared/session-plan-types.ts';
 import {ThreadDrawerTab} from '../components/v4/ThreadDrawerTab.tsx';
 import {BackgroundTasksDrawer} from '../components/v4/BackgroundTasksDrawer.tsx';
 import {SplitWorkspaceLayout} from '../components/v4/SplitWorkspaceLayout.tsx';
@@ -45,9 +44,7 @@ import type {
   PostAttachment,
   ProviderPresetKind,
   RoutingStrategy,
-  SessionJournalEntry,
   SessionMode,
-  SessionTurnSnapshot,
   ShipReviewFinding,
   TaskMutation,
   TaskNodeRole,
@@ -57,14 +54,11 @@ import type {
   WorkspaceTabId,
 } from '../api/v4-types.ts';
 import {
-  applySupersededAttempt,
-  createOptimisticRetryState,
-  isActiveTurnState,
   isTerminalTurnState,
-  shouldAcceptJournalEntry,
-  shouldAcceptTurnStateUpdate,
-  upsertSessionJournalEntry,
-} from '../components/session/session-timeline-projection.ts';
+  sessionStore,
+  useSessionChannelState,
+  useSessionStoreSelector,
+} from '../store/session-store.ts';
 import type {DiscoveredLocalCli} from '../../../main/providers/local-cli-discovery.ts';
 import type {WorkspaceProjectReference} from '../../../shared/v4-types.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../shared/bot-chat.ts';
@@ -255,10 +249,6 @@ const TwinGraphView = lazyWithRetry(
   {reloadKey: 'TwinGraphView'},
 );
 
-export interface ForgeStudioAppProps {
-  readonly onSwitchToLegacy: () => void;
-}
-
 const DEFAULT_ROUTING: Record<TaskNodeRole, KernelId> = {
   architect: 'claude-code',
   coder: 'codex',
@@ -423,9 +413,7 @@ function readQuickChatPageLink(): QuickChatPage | null {
   return isQuickChatPage(page) ? page : null;
 }
 
-export function ForgeStudioApp({
-  onSwitchToLegacy,
-}: ForgeStudioAppProps): ReactElement {
+export function ForgeStudioApp(): ReactElement {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
   const [preferences, setPreferences] =
     useState<StudioPreferences>(readPreferences);
@@ -616,7 +604,6 @@ export function ForgeStudioApp({
     useState<DecisionLedgerItem | null>(null);
   const lastDecisionReplyFocus = useRef<string | null>(null);
   const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
-  const [sessionPlan, setSessionPlan] = useState<SessionPlanView | null>(null);
   const [taskDrawerPinned, setTaskDrawerPinned] = useState(false);
   const planRequestRef = useRef(0);
   const [triageTopics, setTriageTopics] =
@@ -637,32 +624,15 @@ export function ForgeStudioApp({
   const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(
     null,
   );
-  const [liveThreads, setLiveThreads] = useState<
-    readonly UnifiedThreadProjection[]
-  >([]);
   const [sidebarThread, setSidebarThread] = useState(false);
-  const [focusedLiveThreadId, setFocusedLiveThreadId] = useState<string | null>(
-    null,
+  const liveThreads = useSessionStoreSelector(s => s.liveThreads);
+  const focusedLiveThreadId = useSessionStoreSelector(s => s.focusedThreadId);
+  const focusedThreadEvents = useSessionStoreSelector(
+    s => s.focusedThreadEvents,
   );
-  const focusedLiveThreadIdRef = useRef<string | null>(null);
-  focusedLiveThreadIdRef.current = focusedLiveThreadId;
-  const [focusedThreadEvents, setFocusedThreadEvents] = useState<
-    readonly UnifiedThreadEventItem[]
-  >([]);
-  const [sessionJournalEntries, setSessionJournalEntries] = useState<
-    readonly SessionJournalEntry[]
-  >([]);
-  const [activeTurnsBySession, setActiveTurnsBySession] = useState<
-    Record<string, SessionTurnSnapshot>
-  >({});
-  const [activeTurnsByChannel, setActiveTurnsByChannel] = useState<
-    Record<string, SessionTurnSnapshot>
-  >({});
-  const [latestSessionTurn, setLatestSessionTurn] =
-    useState<SessionTurnSnapshot | null>(null);
-  const [supersededByTurn, setSupersededByTurn] = useState<
-    ReadonlyMap<string, number>
-  >(() => new Map());
+  const activeTurnsBySession = useSessionStoreSelector(
+    s => s.activeTurnsBySession,
+  );
   const detailChannelsRef = useRef<
     readonly {readonly id: string; readonly slug: string}[]
   >(detail?.channels ?? []);
@@ -676,30 +646,15 @@ export function ForgeStudioApp({
     );
     return matched?.id ?? channels[0]?.id ?? activeChannel;
   })();
-  const activeSessionTurn = activeSessionId
-    ? (activeTurnsByChannel[`${activeSessionId}:${resolvedActiveChannelId}`] ??
-      activeTurnsBySession[activeSessionId] ??
-      null)
-    : null;
-  const activeSessionTurnRef = useRef<SessionTurnSnapshot | null>(null);
-  activeSessionTurnRef.current = activeSessionTurn;
-  const sessionJournalEntriesRef = useRef<readonly SessionJournalEntry[]>(
-    sessionJournalEntries,
+  const activeChannelState = useSessionChannelState(
+    activeSessionId,
+    resolvedActiveChannelId,
   );
-  sessionJournalEntriesRef.current = sessionJournalEntries;
-  const activeTurnsBySessionRef =
-    useRef<Record<string, SessionTurnSnapshot>>(activeTurnsBySession);
-  activeTurnsBySessionRef.current = activeTurnsBySession;
-  const activeTurnsByChannelRef =
-    useRef<Record<string, SessionTurnSnapshot>>(activeTurnsByChannel);
-  activeTurnsByChannelRef.current = activeTurnsByChannel;
-  const latestSessionTurnRef = useRef<SessionTurnSnapshot | null>(
-    latestSessionTurn,
-  );
-  latestSessionTurnRef.current = latestSessionTurn;
-  const supersededByTurnRef =
-    useRef<ReadonlyMap<string, number>>(supersededByTurn);
-  supersededByTurnRef.current = supersededByTurn;
+  const sessionJournalEntries = activeChannelState.entries;
+  const activeSessionTurn = activeChannelState.activeTurn;
+  const latestSessionTurn = activeChannelState.latestTurn;
+  const supersededByTurn = activeChannelState.supersededByTurn;
+  const sessionPlan = activeChannelState.plan;
   const [focusedDocBlockId, setFocusedDocBlockId] = useState<string | null>(
     null,
   );
@@ -734,16 +689,10 @@ export function ForgeStudioApp({
     if (selectedSession.current === id) return;
     selectedSession.current = id;
     setDetail(null);
-    focusedLiveThreadIdRef.current = null;
-    setFocusedLiveThreadId(null);
-    setFocusedThreadEvents([]);
+    sessionStore.focusThread(null);
     detailRequest.current++;
     setPendingCommandApprovals([]);
-    setSessionJournalEntries([]);
-    setLatestSessionTurn(null);
-    setSupersededByTurn(new Map());
     setTwinGraph(null);
-    setSessionPlan(null);
     setTaskDrawerPinned(false);
     setSessionLoadError(null);
     setErrorText(null);
@@ -887,48 +836,32 @@ export function ForgeStudioApp({
         ]);
         if (request !== detailRequest.current) return;
         setDetail(next);
+        sessionStore.setSessionChannels(
+          sessionId,
+          (next.channels ?? []).map(c => ({id: c.id, slug: c.slug})),
+        );
         if (appr) setPendingCommandApprovals(appr.approvals);
+        const targetChan = sessionStore.resolveChannelId(
+          sessionId,
+          activeChannelRef.current,
+        );
         if (journalRes) {
-          setSessionJournalEntries(journalRes.entries);
-          setLatestSessionTurn(journalRes.latestTurn ?? journalRes.activeTurn);
-          const incoming = journalRes.activeTurn ?? journalRes.latestTurn;
-          if (incoming) {
-            const chanKey = `${sessionId}:${incoming.channelId || 'main'}`;
-            setActiveTurnsByChannel(prev => {
-              const current = prev[chanKey] ?? null;
-              if (current && !shouldAcceptTurnStateUpdate(current, incoming)) {
-                return prev;
-              }
-              if (isActiveTurnState(incoming.state)) {
-                return {...prev, [chanKey]: incoming};
-              }
-              if (!current) return prev;
-              const copy = {...prev};
-              delete copy[chanKey];
-              return copy;
-            });
-          }
-          setActiveTurnsBySession(prev => {
-            const current = prev[sessionId] ?? null;
-            if (!incoming) {
-              if (!current) return prev;
-              const copy = {...prev};
-              delete copy[sessionId];
-              return copy;
-            }
-            if (current && !shouldAcceptTurnStateUpdate(current, incoming)) {
-              return prev;
-            }
-            if (isActiveTurnState(incoming.state)) {
-              return {...prev, [sessionId]: incoming};
-            }
-            const copy = {...prev};
-            delete copy[sessionId];
-            return copy;
+          sessionStore.hydrateChannel({
+            sessionId,
+            channelId: targetChan,
+            entries: journalRes.entries,
+            activeTurn: journalRes.activeTurn ?? null,
+            latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
+            plan: planRes?.plan ?? null,
           });
+        } else {
+          sessionStore.hydratePlan(
+            sessionId,
+            targetChan,
+            planRes?.plan ?? null,
+          );
         }
         setTwinGraph(twinRes?.graph ?? null);
-        setSessionPlan(planRes?.plan ?? null);
         setPreferredMode(next.session.mode);
         setSessionLoadError(null);
       } catch (err) {
@@ -957,7 +890,7 @@ export function ForgeStudioApp({
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
       if (ov) setSuperagentOverview(ov);
-      if (threadList) setLiveThreads(threadList.threads);
+      if (threadList) sessionStore.setLiveThreads(threadList.threads);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
         const requested = /^#chat\/([a-z0-9_-]+)$/i.exec(
           window.location.hash,
@@ -1265,212 +1198,26 @@ export function ForgeStudioApp({
         refreshing = false;
       }
     };
-    const threadSortRank = (
-      status: UnifiedThreadProjection['status'],
-    ): number => {
-      switch (status) {
-        case 'awaiting_human':
-        case 'waiting':
-          return 0;
-        case 'stalled':
-          return 1;
-        case 'failed':
-          return 2;
-        case 'running':
-        case 'starting':
-        case 'monitoring':
-          return 3;
-        case 'queued':
-        case 'paused':
-          return 4;
-        default:
-          return 5;
-      }
-    };
-    const matchesActiveChannel = (candidateChannelId?: string): boolean => {
-      if (!candidateChannelId) return true;
-      const currentChannel = activeChannelRef.current;
-      const channels = detailChannelsRef.current;
-      const matched = channels.find(
-        c => c.id === currentChannel || c.slug === currentChannel,
-      );
-      if (
-        candidateChannelId === currentChannel ||
-        (matched &&
-          (candidateChannelId === matched.id ||
-            candidateChannelId === matched.slug))
-      ) {
-        return true;
-      }
-      if (
-        candidateChannelId === 'main' &&
-        (channels.length === 0 || !matched || matched.id === channels[0]?.id)
-      ) {
-        return true;
-      }
-      return false;
-    };
-    const unsubscribe = v4Api.subscribeEvents(ev => {
+    const releaseSse = sessionStore.connectSse();
+    const unsubscribe = sessionStore.subscribeRawEvents(ev => {
       if (!ev.type.startsWith('v4.') && !ev.type.startsWith('session.')) return;
-      if (ev.type === 'session.plan.updated' && ev.plan) {
-        const nextPlan = ev.plan;
-        if (
-          activeSessionId &&
-          nextPlan.sessionId === activeSessionId &&
-          (!ev.sessionId || ev.sessionId === activeSessionId) &&
-          matchesActiveChannel(nextPlan.channelId || ev.channelId)
-        ) {
-          setSessionPlan(prev =>
-            !prev ||
-            prev.sessionId !== nextPlan.sessionId ||
-            prev.channelId !== nextPlan.channelId ||
-            nextPlan.revision >= prev.revision
-              ? nextPlan
-              : prev,
-          );
-        }
-        return;
-      }
       if (ev.type === 'session.turn.state' && ev.turn) {
-        const nextTurn = ev.turn;
-        const chanKey = `${nextTurn.sessionId}:${nextTurn.channelId || 'main'}`;
-        setActiveTurnsByChannel(prev => {
-          const current = prev[chanKey] ?? null;
-          if (!shouldAcceptTurnStateUpdate(current, nextTurn)) return prev;
-          if (isActiveTurnState(nextTurn.state)) {
-            return {...prev, [chanKey]: nextTurn};
-          }
-          if (!current) return prev;
-          const copy = {...prev};
-          delete copy[chanKey];
-          return copy;
-        });
-        setActiveTurnsBySession(prev => {
-          const current = prev[nextTurn.sessionId] ?? null;
-          if (!shouldAcceptTurnStateUpdate(current, nextTurn)) return prev;
-          if (isActiveTurnState(nextTurn.state)) {
-            return {...prev, [nextTurn.sessionId]: nextTurn};
-          }
-          if (!current) return prev;
-          const copy = {...prev};
-          delete copy[nextTurn.sessionId];
-          return copy;
-        });
         if (
           activeSessionId &&
-          nextTurn.sessionId === activeSessionId &&
-          matchesActiveChannel(nextTurn.channelId)
+          ev.turn.sessionId === activeSessionId &&
+          isTerminalTurnState(ev.turn.state)
         ) {
-          setLatestSessionTurn(prev =>
-            shouldAcceptTurnStateUpdate(prev, nextTurn) ? nextTurn : prev,
-          );
-          if (isTerminalTurnState(nextTurn.state)) {
-            queued = true;
-            needsDetail = true;
-            void refresh();
-          }
+          queued = true;
+          needsDetail = true;
+          void refresh();
         }
         return;
       }
       if (
-        ev.type === 'session.journal.superseded' &&
-        ev.turnId &&
-        typeof ev.supersededAttemptId === 'number' &&
-        typeof ev.nextAttemptId === 'number'
+        ev.type.startsWith('session.') ||
+        ev.type === 'v4.thread.updated' ||
+        ev.type === 'v4.thread.event'
       ) {
-        if (
-          activeSessionId &&
-          ev.sessionId === activeSessionId &&
-          matchesActiveChannel(ev.channelId)
-        ) {
-          const supersededEvent = {
-            sessionId: ev.sessionId,
-            channelId: ev.channelId ?? '',
-            turnId: ev.turnId,
-            supersededAttemptId: ev.supersededAttemptId,
-            nextAttemptId: ev.nextAttemptId,
-          };
-          setSupersededByTurn(prev => {
-            const next = new Map(prev);
-            const cur = next.get(supersededEvent.turnId) ?? 0;
-            if (supersededEvent.supersededAttemptId > cur) {
-              next.set(
-                supersededEvent.turnId,
-                supersededEvent.supersededAttemptId,
-              );
-            }
-            return next;
-          });
-          setSessionJournalEntries(prev =>
-            applySupersededAttempt(prev, supersededEvent),
-          );
-        }
-        return;
-      }
-      if (ev.type === 'session.journal.entry' && ev.entry) {
-        const entry = ev.entry;
-        if (
-          activeSessionId &&
-          entry.sessionId === activeSessionId &&
-          matchesActiveChannel(entry.channelId)
-        ) {
-          if (
-            shouldAcceptJournalEntry(
-              activeSessionTurnRef.current,
-              entry,
-              supersededByTurnRef.current,
-            )
-          ) {
-            setSessionJournalEntries(prev =>
-              upsertSessionJournalEntry(prev, entry),
-            );
-          }
-        }
-        return;
-      }
-      if (ev.type.startsWith('session.')) return;
-      if (ev.type === 'v4.chief.status' || ev.type === 'v4.chief.tool') return;
-      if (ev.type === 'v4.thread.updated' && ev.thread) {
-        const updated = ev.thread;
-        setLiveThreads(prev => {
-          const next = prev.slice();
-          const idx = next.findIndex(
-            item => item.threadId === updated.threadId,
-          );
-          if (idx >= 0) next[idx] = updated;
-          else next.unshift(updated);
-          next.sort(
-            (a, b) =>
-              threadSortRank(a.status) - threadSortRank(b.status) ||
-              b.updatedAt.localeCompare(a.updatedAt),
-          );
-          return next;
-        });
-        return;
-      }
-      if (ev.type === 'v4.thread.event' && ev.event && 'threadId' in ev.event) {
-        const threadEv = ev.event;
-        if (focusedLiveThreadIdRef.current === threadEv.threadId) {
-          setFocusedThreadEvents(prev => {
-            const index = prev.findIndex(
-              item =>
-                item.threadId === threadEv.threadId &&
-                String(item.id) === String(threadEv.id),
-            );
-            if (index < 0) return [...prev, threadEv];
-            if (
-              ![
-                'plan-updated',
-                'tool-call',
-                'assistant-message',
-                'native-prompt',
-              ].includes(threadEv.kind) ||
-              prev[index]!.createdAt > threadEv.createdAt
-            )
-              return prev;
-            return prev.map((item, i) => (i === index ? threadEv : item));
-          });
-        }
         return;
       }
       queued = true;
@@ -1482,6 +1229,7 @@ export function ForgeStudioApp({
     return () => {
       disposed = true;
       unsubscribe();
+      releaseSse();
     };
   }, [activeSessionId, loadBootstrap, loadSessionDetail]);
 
@@ -1616,59 +1364,57 @@ export function ForgeStudioApp({
     try {
       const res = await v4Api.getThreadEvents(threadId);
       if (request !== threadEventsRequest.current) return;
-      if (focusedLiveThreadIdRef.current === threadId) {
-        setFocusedThreadEvents(live => {
-          const history = new Map(
-            res.events.map(event => [String(event.id), event]),
-          );
-          for (const event of live) {
-            if (
-              event.threadId !== threadId ||
-              res.hiddenEventIds?.includes(String(event.id))
-            )
-              continue;
-            const stored = history.get(String(event.id));
-            const livePromptStatus = (
-              event.data as {prompt?: {status?: unknown}} | undefined
-            )?.prompt?.status;
-            const storedPromptStatus = (
-              stored?.data as {prompt?: {status?: unknown}} | undefined
-            )?.prompt?.status;
-            if (
-              event.kind === 'native-prompt' &&
-              livePromptStatus === 'pending' &&
-              storedPromptStatus &&
-              storedPromptStatus !== 'pending'
-            )
-              continue;
-            if (
-              !stored ||
-              ([
-                'plan-updated',
-                'tool-call',
-                'assistant-message',
-                'native-prompt',
-              ].includes(event.kind) &&
-                (event.createdAt > stored.createdAt ||
-                  (event.createdAt === stored.createdAt &&
-                    stored.data.partial === true &&
-                    event.data.partial !== true)))
-            ) {
-              history.set(String(event.id), event);
-            }
-          }
-          return [...history.values()];
-        });
-      }
-      setLiveThreads(prev => {
-        const next = prev.slice();
-        const idx = next.findIndex(
-          item => item.threadId === res.thread.threadId,
+      if (sessionStore.getState().focusedThreadId === threadId) {
+        const live = sessionStore.getState().focusedThreadEvents;
+        const history = new Map(
+          res.events.map(event => [String(event.id), event]),
         );
-        if (idx >= 0) next[idx] = res.thread;
-        else next.unshift(res.thread);
-        return next;
-      });
+        for (const event of live) {
+          if (
+            event.threadId !== threadId ||
+            res.hiddenEventIds?.includes(String(event.id))
+          )
+            continue;
+          const stored = history.get(String(event.id));
+          const livePromptStatus = (
+            event.data as {prompt?: {status?: unknown}} | undefined
+          )?.prompt?.status;
+          const storedPromptStatus = (
+            stored?.data as {prompt?: {status?: unknown}} | undefined
+          )?.prompt?.status;
+          if (
+            event.kind === 'native-prompt' &&
+            livePromptStatus === 'pending' &&
+            storedPromptStatus &&
+            storedPromptStatus !== 'pending'
+          )
+            continue;
+          if (
+            !stored ||
+            ([
+              'plan-updated',
+              'tool-call',
+              'assistant-message',
+              'native-prompt',
+            ].includes(event.kind) &&
+              (event.createdAt > stored.createdAt ||
+                (event.createdAt === stored.createdAt &&
+                  stored.data.partial === true &&
+                  event.data.partial !== true)))
+          ) {
+            history.set(String(event.id), event);
+          }
+        }
+        sessionStore.setFocusedThreadEvents(threadId, [...history.values()]);
+      }
+      const prevThreads = sessionStore.getState().liveThreads;
+      const nextThreads = prevThreads.slice();
+      const idx = nextThreads.findIndex(
+        item => item.threadId === res.thread.threadId,
+      );
+      if (idx >= 0) nextThreads[idx] = res.thread;
+      else nextThreads.unshift(res.thread);
+      sessionStore.setLiveThreads(nextThreads);
     } catch {
       // Ignore transient errors while thread is initializing.
     }
@@ -1677,9 +1423,7 @@ export function ForgeStudioApp({
   const handleOpenLiveThread = useCallback(
     (thread: UnifiedThreadProjection) => {
       setActiveThreadRootId(thread.rootPostId ?? null);
-      focusedLiveThreadIdRef.current = thread.threadId;
-      setFocusedLiveThreadId(thread.threadId);
-      setFocusedThreadEvents([]);
+      sessionStore.focusThread(thread.threadId);
       setActiveNav('chat');
       setActiveTab('thread');
       setInspectorOpen(true);
@@ -1723,15 +1467,11 @@ export function ForgeStudioApp({
       });
       if (res.thread) {
         const updated = res.thread;
-        setLiveThreads(prev => {
-          const next = prev.slice();
-          const idx = next.findIndex(
-            item => item.threadId === updated.threadId,
-          );
-          if (idx >= 0) next[idx] = updated;
-          else next.unshift(updated);
-          return next;
-        });
+        const next = sessionStore.getState().liveThreads.slice();
+        const idx = next.findIndex(item => item.threadId === updated.threadId);
+        if (idx >= 0) next[idx] = updated;
+        else next.unshift(updated);
+        sessionStore.setLiveThreads(next);
       }
       await loadFocusedThreadEvents(threadId);
       if (activeSessionId) {
@@ -1890,7 +1630,7 @@ export function ForgeStudioApp({
       const refreshAllThreads = async () => {
         try {
           const list = await v4Api.listThreads();
-          setLiveThreads(list.threads);
+          sessionStore.setLiveThreads(list.threads);
         } catch {
           // Ignore refresh error.
         }
@@ -2004,13 +1744,10 @@ export function ForgeStudioApp({
           th.threadId === extra.threadId || th.rootPostId === extra.threadId,
       );
       if (matchingLive) {
-        if (focusedLiveThreadIdRef.current !== matchingLive.threadId)
-          setFocusedThreadEvents([]);
-        focusedLiveThreadIdRef.current = matchingLive.threadId;
-        setFocusedLiveThreadId(matchingLive.threadId);
+        sessionStore.focusThread(matchingLive.threadId);
         void loadFocusedThreadEvents(matchingLive.threadId);
       } else {
-        setFocusedLiveThreadId(null);
+        sessionStore.focusThread(null);
       }
     }
     if (extra?.memberId) {
@@ -2036,32 +1773,32 @@ export function ForgeStudioApp({
     setActiveNav('chat');
     const sid = selectedSession.current ?? activeSessionId;
     if (!sid || sid === BOT_INBOX_SESSION_ID) return;
-    const channels = detailChannelsRef.current;
-    const matched = channels.find(c => c.id === ch || c.slug === ch);
-    const nextChannelId = matched?.id ?? ch;
-    setSessionPlan(prev =>
-      prev &&
-      prev.sessionId === sid &&
-      (prev.channelId === nextChannelId ||
-        prev.channelId === ch ||
-        (matched && prev.channelId === matched.slug))
-        ? prev
-        : null,
-    );
+    const nextChannelId = sessionStore.resolveChannelId(sid, ch);
     const reqId = ++planRequestRef.current;
-    void v4Api
-      .getSessionPlan(sid, nextChannelId)
-      .then(planRes => {
-        if (
-          planRequestRef.current !== reqId ||
-          selectedSession.current !== sid ||
-          activeChannelRef.current !== ch
-        ) {
-          return;
-        }
-        setSessionPlan(planRes.plan ?? null);
-      })
-      .catch(() => undefined);
+    void Promise.all([
+      v4Api.getSessionJournal(sid, nextChannelId).catch(() => null),
+      v4Api.getSessionPlan(sid, nextChannelId).catch(() => null),
+    ]).then(([journalRes, planRes]) => {
+      if (
+        planRequestRef.current !== reqId ||
+        selectedSession.current !== sid ||
+        activeChannelRef.current !== ch
+      ) {
+        return;
+      }
+      if (journalRes) {
+        sessionStore.hydrateChannel({
+          sessionId: sid,
+          channelId: nextChannelId,
+          entries: journalRes.entries,
+          activeTurn: journalRes.activeTurn ?? null,
+          latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
+          plan: planRes?.plan ?? null,
+        });
+      } else if (planRes) {
+        sessionStore.hydratePlan(sid, nextChannelId, planRes.plan ?? null);
+      }
+    });
   };
 
   const handleMentionHandle = (handle: string): void => {
@@ -2913,7 +2650,7 @@ export function ForgeStudioApp({
         } else {
           if (selectedSession.current === sessionId)
             applySessionDetail(result.detail);
-          if (focusedLiveThreadIdRef.current === threadId)
+          if (sessionStore.getState().focusedThreadId === threadId)
             await loadFocusedThreadEvents(threadId);
         }
       },
@@ -3244,94 +2981,25 @@ export function ForgeStudioApp({
     if (!sid) return false;
     const targetTurnId =
       input.turnId ?? input.sourcePostId ?? input.noticePostId;
-    const matchedChannel = detail?.channels?.find(
-      c => c.id === activeChannel || c.slug === activeChannel,
-    );
-    const channelId =
-      matchedChannel?.id ?? detail?.channels?.[0]?.id ?? activeChannel;
-    const chanKey = `${sid}:${channelId || 'main'}`;
-
-    const prevSuperseded = new Map(supersededByTurnRef.current);
-    const prevJournalEntries = sessionJournalEntriesRef.current;
-    const prevSessionTurn = activeTurnsBySessionRef.current[sid] ?? null;
-    const prevChannelTurn = activeTurnsByChannelRef.current[chanKey] ?? null;
-    const prevLatestTurn = latestSessionTurnRef.current;
-
-    const rollbackOptimistic = (): void => {
-      supersededByTurnRef.current = prevSuperseded;
-      setSupersededByTurn(prevSuperseded);
-      setSessionJournalEntries(prevJournalEntries);
-      setActiveTurnsBySession(prev => {
-        if (prevSessionTurn) return {...prev, [sid]: prevSessionTurn};
-        if (!(sid in prev)) return prev;
-        const copy = {...prev};
-        delete copy[sid];
-        return copy;
-      });
-      setActiveTurnsByChannel(prev => {
-        if (prevChannelTurn) return {...prev, [chanKey]: prevChannelTurn};
-        if (!(chanKey in prev)) return prev;
-        const copy = {...prev};
-        delete copy[chanKey];
-        return copy;
-      });
-      setLatestSessionTurn(prevLatestTurn);
-    };
-
-    const optimistic = createOptimisticRetryState({
-      currentTurn: activeSessionTurnRef.current ?? latestSessionTurn,
-      sessionId: sid,
-      channelId,
-      turnId: targetTurnId,
-      sourcePostId: input.sourcePostId ?? targetTurnId,
-      failedAttemptId: input.failedAttemptId,
-      modelLabel: input.composerRun?.model ?? null,
-    });
-    // Immediately supersede old failure card and illuminate the Stop button before HTTP resolves.
-    setSupersededByTurn(prev => {
-      const next = new Map(prev);
-      const prevMax = next.get(targetTurnId) ?? 0;
-      next.set(
-        targetTurnId,
-        Math.max(prevMax, optimistic.supersededEvent.supersededAttemptId),
-      );
-      supersededByTurnRef.current = next;
-      return next;
-    });
-    setSessionJournalEntries(prev =>
-      applySupersededAttempt(prev, optimistic.supersededEvent),
-    );
-    setActiveTurnsByChannel(prev => ({...prev, [chanKey]: optimistic.turn}));
-    setActiveTurnsBySession(prev => ({...prev, [sid]: optimistic.turn}));
-    setLatestSessionTurn(optimistic.turn);
-
+    const channelId = sessionStore.resolveChannelId(sid, activeChannel);
     try {
-      const res = await v4Api.retrySessionTurn(sid, {
+      const res = await sessionStore.retryTurn({
+        sessionId: sid,
+        channelId,
+        turnId: targetTurnId,
         noticePostId: input.noticePostId,
-        turnId: input.turnId,
+        sourcePostId: input.sourcePostId ?? targetTurnId,
+        failedAttemptId: input.failedAttemptId,
+        modelLabel: input.composerRun?.model ?? null,
         composerRun: input.composerRun,
         thinkingLevel: input.thinkingLevel,
       });
-      if (res.session) applySessionDetail(res.session);
+      if (res.detail) applySessionDetail(res.detail);
       if (!res.retried) {
-        rollbackOptimistic();
         void loadSessionDetail(sid);
-        return false;
-      }
-      if (typeof res.attemptId === 'number') {
-        const syncedTurn: SessionTurnSnapshot = {
-          ...optimistic.turn,
-          turnId: res.turnId ?? optimistic.turn.turnId,
-          sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
-          attemptId: res.attemptId,
-        };
-        setActiveTurnsByChannel(prev => ({...prev, [chanKey]: syncedTurn}));
-        setActiveTurnsBySession(prev => ({...prev, [sid]: syncedTurn}));
-        setLatestSessionTurn(syncedTurn);
       }
       return res.retried;
     } catch (err) {
-      rollbackOptimistic();
       setErrorText(err instanceof Error ? err.message : String(err));
       void loadSessionDetail(sid);
       return false;
@@ -3442,7 +3110,7 @@ export function ForgeStudioApp({
   const handleSelectSession = (sessionId: string): void => {
     setActiveNav('chat');
     setSidebarThread(false);
-    setFocusedLiveThreadId(null);
+    sessionStore.focusThread(null);
     setActiveThreadRootId(null);
     setActiveSessionId(sessionId);
     pushHistory({nav: 'chat', sessionId});
@@ -3782,7 +3450,6 @@ export function ForgeStudioApp({
         onToggleTheme={toggleTheme}
         language={language}
         onOpenSettings={() => openSettings('general')}
-        onSwitchToLegacy={onSwitchToLegacy}
         hasNativeOverlay={Boolean(window.harnessless?.hasNativeTitlebarOverlay)}
         openTabs={openTabs}
         activeCenterTabId={activeNav === 'chat' ? activeCenterTabId : null}
@@ -3791,7 +3458,7 @@ export function ForgeStudioApp({
         onCloseCenterTab={handleCloseCenterTab}
         onOpenInspectorTab={tab => {
           if (tab === 'thread') {
-            setFocusedLiveThreadId(null);
+            sessionStore.focusThread(null);
           }
           openInspectorTab(tab);
         }}
@@ -3864,7 +3531,6 @@ export function ForgeStudioApp({
         onOpenSettings={openSettings}
         onOpenThemes={() => setThemesOpen(true)}
         onOpenInfoDialog={kind => setInfoDialog(kind)}
-        onSwitchToLegacy={onSwitchToLegacy}
         busy={busy}
         superagentOverview={superagentOverview}
         onOpenSearch={() => setSearchOpen(true)}
@@ -3893,10 +3559,7 @@ export function ForgeStudioApp({
           void v4Api
             .getThreadEvents(worker.threadId)
             .then(({thread}) => {
-              setLiveThreads(prev => [
-                ...prev.filter(th => th.threadId !== thread.threadId),
-                thread,
-              ]);
+              sessionStore.upsertLiveThread(thread);
               openThreadInCenter(thread);
             })
             .catch(err => setErrorText(String(err)));
@@ -4009,7 +3672,7 @@ export function ForgeStudioApp({
                   activeTab,
                   onBackToParent: () => {
                     setSidebarThread(false);
-                    setFocusedLiveThreadId(null);
+                    sessionStore.focusThread(null);
                     setActiveThreadRootId(null);
                   },
                   onToggleFlow: () => {
@@ -4523,7 +4186,6 @@ export function ForgeStudioApp({
                 onControlApp={handleControlApp}
                 onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
                 onOpenSettings={openSettings}
-                onSwitchToLegacy={onSwitchToLegacy}
                 onReportFinding={handleSendFindingToTriage}
               />
             )}
@@ -4640,7 +4302,7 @@ export function ForgeStudioApp({
               focusedThreadEvents={focusedThreadEvents}
               onSelectLiveThread={handleOpenLiveThread}
               onClearFocusedLiveThread={() => {
-                setFocusedLiveThreadId(null);
+                sessionStore.focusThread(null);
                 setActiveThreadRootId(null);
               }}
               onSteerLiveThread={handleSteerLiveThread}
@@ -4798,7 +4460,6 @@ export function ForgeStudioApp({
         sessions={sessions}
         hostedApps={hostedApps}
         onOpenFolder={handleOpenFolderPrompt}
-        onSwitchToLegacy={onSwitchToLegacy}
         busy={busy}
       />
 
