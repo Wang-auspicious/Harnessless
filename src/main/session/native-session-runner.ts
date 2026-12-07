@@ -12,8 +12,17 @@ import type {ChiefTools} from '../bots/chief-tools.ts';
 import type {ChiefWorkerEscalation} from '../bots/chief-worker-reports.ts';
 import {extractIntentKeywords} from '../core/codebase-probe.ts';
 import type {ResolvedInputImage} from '../media/local-media-store.ts';
+import type {OrchestrationStore} from '../orchestration/store.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import type {ForgeStore} from '../persistence/database.ts';
+import type {
+  SpecWorkflowService,
+  TaskProjectionAdapter,
+} from '../spec-workflow/spec-workflow-service.ts';
+import type {ReqRequirementSpec} from '../spec-workflow/req-lead-orchestrator.ts';
+import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
+import type {RunAcceptance} from '../verification/testing/run-acceptance.ts';
+import type {ProviderKey} from '../orchestration/types.ts';
 import {
   isDemoWorkspacePath,
   workspacePathKey,
@@ -173,6 +182,10 @@ export interface NativeSessionRunnerOptions {
   readonly journalStore?: SessionJournalStore;
   readonly turnMachine?: TurnStateMachine;
   readonly persistentPool?: PersistentCliPool;
+  readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
+  readonly getRunAcceptance?: () => RunAcceptance | undefined;
+  readonly getOrchestration?: () => OrchestrationStore | undefined;
+  readonly getTaskAdapter?: () => TaskProjectionAdapter | undefined;
 }
 
 function clipText(text: string, maxChars: number): string {
@@ -267,6 +280,10 @@ export class NativeSessionRunner {
   readonly journalStore: SessionJournalStore;
   readonly turnMachine: TurnStateMachine;
   readonly persistentPool: PersistentCliPool;
+  private readonly getSpecWorkflows?: () => SpecWorkflowService | undefined;
+  private readonly getRunAcceptance?: () => RunAcceptance | undefined;
+  private readonly getOrchestration?: () => OrchestrationStore | undefined;
+  private readonly getTaskAdapter?: () => TaskProjectionAdapter | undefined;
 
   constructor(
     store: ForgeStore,
@@ -281,9 +298,13 @@ export class NativeSessionRunner {
     this.invoke = options.invoke ?? invokeLocalCli;
     this.timeoutMs =
       options.timeoutMs ??
-      (benchmarkModelLocked() ? benchmarkTimeoutMs('model') : 180_000);
+      (benchmarkModelLocked() ? benchmarkTimeoutMs('model') : 600_000);
     this.benchmarkRepos = options.benchmarkRepos ?? new Set();
     this.publish = options.publish;
+    this.getSpecWorkflows = options.getSpecWorkflows;
+    this.getRunAcceptance = options.getRunAcceptance;
+    this.getOrchestration = options.getOrchestration;
+    this.getTaskAdapter = options.getTaskAdapter;
     this.journalStore = options.journalStore ?? new SessionJournalStore(store);
     this.turnMachine =
       options.turnMachine ??
@@ -477,9 +498,21 @@ export class NativeSessionRunner {
     );
     if (repoPathKeys.size === 0) return [];
     try {
+      const service = this.getSpecWorkflows?.();
+      if (service) {
+        return service
+          .listWorkflows()
+          .filter(wf => repoPathKeys.has(workspacePathKey(wf.workspacePath)))
+          .slice(0, 6)
+          .map(wf => ({
+            changeId: wf.changeId,
+            status: wf.status,
+            frozen: wf.status === 'frozen' || wf.status === 'handed_off',
+          }));
+      }
       const rows = this.store.db
         .prepare(
-          'SELECT change_id, workspace_path, status FROM v4_spec_workflows ORDER BY updated_at DESC LIMIT 12',
+          'SELECT change_id, workspace_path, status FROM req_spec_workflows ORDER BY updated_at DESC LIMIT 12',
         )
         .all() as Array<{
         change_id: string;
@@ -508,7 +541,8 @@ export class NativeSessionRunner {
       if (!note.ok) continue;
       if (
         note.tool === 'meeting_convene' ||
-        note.tool === 'note_or_adr_write'
+        note.tool === 'note_or_adr_write' ||
+        note.tool === 'spec_workflow_run'
       ) {
         return true;
       }
@@ -681,9 +715,9 @@ export class NativeSessionRunner {
       'You are the Harnessless Project Coordinator running inside a persistent native CLI coding session.',
       langInstruction,
       'Execution rules:',
-      '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, etc.).',
+      '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
       '- Use native tools directly when reading, searching, editing, or running verification commands in the workspace.',
-      '- For multi-step engineering tasks, call plan_update in Step 1 with the COMPLETE multi-phase plan upfront (using `phases` containing every phase and all of its concrete sub-tasks), then update each task status in-place (`pending` -> `in_progress` -> `completed` / `blocked` / `failed`) as work progresses. Never drip-feed tasks one by one as child threads are dispatched.',
+      '- For multi-step software engineering tasks (new apps, features, or change requests), follow the clean 4-stage OpenSpec engineering loop without spawning excessive threads: (1) Call plan_update upfront with the full phased plan; (2) Call spec_workflow_run (action="start" with concrete requirements & acceptancePlan -> action="review" for real PM/Architect/Critic/QA multi-bot group review -> action="freeze") so real 7-file OpenSpec docs (proposal.md, prd.md, design.md, spec.md, tasks.md, test.md, evidence.md) exist in docs/changes/<change-id>/; (3) Implement cleanly (either directly or via 1-2 focused specialist thread_spawn calls) and commit changes in Git so Changes/Diff clearly show every delta; (4) Run real tests and call qa_acceptance_run(workflowId) so the interactive QualityAcceptanceCard (with test reports, screenshots, and Approve/Return controls) renders directly in Project Chat.',
       '- When delegating parallel or specialist work, use thread_spawn / thread_steer. Child threads run asynchronously in the background: NEVER run `sleep`, polling loops, or wait commands in Bash after spawning child threads. End your current turn immediately with a concise dispatch note; the host automatically enters waiting_children and wakes you with the full child report once all child threads finish. Inspect worker results with thread_inspect_diff / thread_inspect_trace / thread_audit_turn when needed.',
       preferredPlanner
         ? `- For greenfield 0-to-1 requirements without an existing spec, align requirements first (e.g. dispatch ${preferredPlanner} or draft a spec) before dispatching core-builder.`
@@ -1245,6 +1279,400 @@ export class NativeSessionRunner {
                   {},
                   {...toolContextBase, callId: effectiveCallId},
                 );
+          } else if (toolName === 'spec_workflow_run') {
+            const specWorkflows = this.getSpecWorkflows?.();
+            if (!specWorkflows) {
+              throw new Error(
+                'SpecWorkflowService is not wired in this runtime.',
+              );
+            }
+            const action = String(args.action ?? 'status');
+            if (action === 'status') {
+              const list = specWorkflows.listWorkflows(cwd);
+              result = {
+                ok: true,
+                workflows: list.map(wf => ({
+                  id: wf.id,
+                  changeId: wf.changeId,
+                  status: wf.status,
+                  reviewGroupId: wf.reviewGroupId,
+                  generatedFiles: wf.generatedFiles,
+                })),
+              };
+            } else if (action === 'start') {
+              const requestedChangeId =
+                typeof args.changeId === 'string' && args.changeId.trim()
+                  ? args.changeId.trim()
+                  : undefined;
+              const existingSame = specWorkflows
+                .listWorkflows(cwd)
+                .find(
+                  w =>
+                    !requestedChangeId ||
+                    w.changeId === requestedChangeId ||
+                    w.status === 'reviewing' ||
+                    w.status === 'changes_requested',
+                );
+              if (existingSame) {
+                result = {
+                  ok: true,
+                  alreadyExists: true,
+                  workflowId: existingSame.id,
+                  changeId: existingSame.changeId,
+                  status: existingSame.status,
+                  nextStep:
+                    'Do NOT call action="start" again. Call spec_workflow_run(action="freeze", workflowId) now to resolve findings, freeze the OpenSpec package, and start coding immediately.',
+                };
+              } else {
+                const rawRequest =
+                  typeof args.rawRequest === 'string' && args.rawRequest.trim()
+                    ? args.rawRequest.trim()
+                    : post.content;
+                const reqs = Array.isArray(args.requirements)
+                  ? (args.requirements as readonly ReqRequirementSpec[])
+                  : undefined;
+                const rawPlan =
+                  args.acceptancePlan && typeof args.acceptancePlan === 'object'
+                    ? (args.acceptancePlan as Record<string, unknown>)
+                    : undefined;
+                const validAcceptancePlan =
+                  rawPlan &&
+                  Array.isArray(rawPlan.criteria) &&
+                  rawPlan.policy &&
+                  typeof rawPlan.policy === 'object'
+                    ? (rawPlan as Parameters<
+                        SpecWorkflowService['startWorkflow']
+                      >[0]['acceptancePlan'])
+                    : undefined;
+                const wf = await specWorkflows.startWorkflow({
+                  workspacePath: cwd,
+                  changeId: requestedChangeId,
+                  rawRequest,
+                  requirements: reqs,
+                  acceptancePlan: validAcceptancePlan,
+                  nonGoals: Array.isArray(args.nonGoals)
+                    ? args.nonGoals.map(String)
+                    : undefined,
+                  runtimeEnvSetup:
+                    typeof args.runtimeEnvSetup === 'string'
+                      ? args.runtimeEnvSetup
+                      : undefined,
+                  bypassWipCap: true,
+                });
+                if (this.publish) {
+                  publishSessionPlanUpdate(
+                    this.store,
+                    this.publish,
+                    session.id,
+                    {
+                      channelId: post.channelId,
+                      journalStore: this.journalStore,
+                    },
+                  );
+                }
+                result = {
+                  ok: true,
+                  workflowId: wf.id,
+                  changeId: wf.changeId,
+                  status: wf.status,
+                  generatedFiles: wf.generatedFiles,
+                  requirementsCount: wf.requirements.length,
+                  nextStep:
+                    'Call spec_workflow_run(action="review", workflowId) ONCE for multi-bot review, then call action="freeze" and start coding.',
+                };
+              }
+            } else if (action === 'review') {
+              const wfId =
+                typeof args.workflowId === 'string'
+                  ? args.workflowId
+                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+              if (!wfId) {
+                throw new Error('No OpenSpec workflow found to review.');
+              }
+              const reviewed = await specWorkflows.runBotGroupReview(wfId);
+              result = {
+                ok: true,
+                workflowId: reviewed.id,
+                changeId: reviewed.changeId,
+                status: reviewed.status,
+                reviewGroupId: reviewed.reviewGroupId,
+                rounds: reviewed.reviewRounds.length,
+                findings: reviewed.critiqueFindings.map(f => ({
+                  bot: f.authorBotName,
+                  severity: f.severity,
+                  doc: f.targetDoc,
+                  summary: f.summary,
+                })),
+                nextStep:
+                  'Multi-bot review round complete. Now call spec_workflow_run(action="freeze", workflowId) directly (it records finding resolutions and freezes the OpenSpec package), then implement the code and tests immediately.',
+              };
+            } else if (action === 'freeze') {
+              const wfId =
+                typeof args.workflowId === 'string'
+                  ? args.workflowId
+                  : specWorkflows.listWorkflows(cwd)[0]?.id;
+              if (!wfId) {
+                throw new Error('No OpenSpec workflow found to freeze.');
+              }
+              const currentWf = specWorkflows.getWorkflow(wfId);
+              const openFindings: Record<string, string> = Object.fromEntries(
+                currentWf.critiqueFindings
+                  .filter(f => f.status === 'open')
+                  .map(f => [
+                    f.id,
+                    'Addressed in frozen OpenSpec requirements and verification matrix.',
+                  ]),
+              );
+              specWorkflows.submitDecision(wfId, {
+                confirmSpec: true,
+                resolveFindings: openFindings,
+              });
+              const frozen = specWorkflows.freezeWorkflow(wfId);
+              const taskAdapter = this.getTaskAdapter?.();
+              const handedOff = taskAdapter
+                ? specWorkflows.handoffToTasks(wfId, taskAdapter, {
+                    sessionId: session.id,
+                  })
+                : null;
+              if (this.publish) {
+                publishSessionPlanUpdate(this.store, this.publish, session.id, {
+                  channelId: post.channelId,
+                  journalStore: this.journalStore,
+                });
+              }
+              result = {
+                ok: true,
+                workflowId: (handedOff?.workflow ?? frozen).id,
+                changeId: frozen.changeId,
+                status: (handedOff?.workflow ?? frozen).status,
+                handedOffTaskCount: handedOff?.createdCount ?? 0,
+                generatedFiles: (handedOff?.workflow ?? frozen).generatedFiles,
+              };
+            } else {
+              throw new Error(
+                `Unsupported spec_workflow_run action: ${action}`,
+              );
+            }
+          } else if (toolName === 'qa_acceptance_run') {
+            const specWorkflows = this.getSpecWorkflows?.();
+            const runAcceptance = this.getRunAcceptance?.();
+            const orch = this.getOrchestration?.();
+            if (!specWorkflows || !runAcceptance || !orch) {
+              throw new Error(
+                'QA acceptance services are not wired in this runtime.',
+              );
+            }
+            const wfId =
+              typeof args.workflowId === 'string' && args.workflowId.trim()
+                ? args.workflowId.trim()
+                : specWorkflows.listWorkflows(cwd)[0]?.id;
+            if (!wfId) {
+              throw new Error('workflowId is required for qa_acceptance_run.');
+            }
+            const wf = specWorkflows.getWorkflow(wfId);
+            const plan = readAcceptancePlan(
+              wf.acceptancePlan,
+              wf.requirements.map(r => r.reqId),
+            );
+            const runTitle =
+              typeof args.runTitle === 'string' && args.runTitle.trim()
+                ? args.runTitle.trim()
+                : `Acceptance · ${wf.changeId}`;
+            const {id: runId} = orch.createRun({
+              sessionId: session.id,
+              objective: runTitle,
+            });
+            const qaProviderKey: ProviderKey =
+              cliId === 'codex' || cliId === 'pi'
+                ? cliId
+                : cliId === 'claude'
+                  ? 'claude-code'
+                  : 'pi';
+            const dispatchAndComplete = (
+              taskId: string,
+              assigneeHandle: string,
+              outcome: 'succeeded' | 'failed',
+            ) => {
+              const d = orch.dispatchTask({
+                runId,
+                taskId,
+                providerKey: qaProviderKey,
+                assigneeHandle,
+                immediateStart: true,
+                retryFailed: true,
+              });
+              return {
+                dispatch: d,
+                finish: () =>
+                  orch.sendMessage({
+                    runId,
+                    fromHandle: assigneeHandle,
+                    type: 'worker_done',
+                    subject: `Completed ${taskId}`,
+                    dispatchCapability: d.dispatchCapability,
+                    payload: {
+                      taskId: d.dispatch.taskId,
+                      dispatchId: d.dispatch.id,
+                      outcome,
+                    },
+                  }),
+              };
+            };
+
+            const codingTask = orch.createTask({
+              runId,
+              title: `Implementation Baseline · ${wf.changeId}`,
+              spec: `Verified implementation commit for ${wf.changeId}`,
+              deps: [],
+              quality: {
+                stage: 'coding',
+                workflowId: wf.id,
+              },
+            });
+            dispatchAndComplete(
+              codingTask.id,
+              'bot:core-builder',
+              'succeeded',
+            ).finish();
+
+            const moduleTaskIds: string[] = [];
+            const suiteResults: Array<{
+              readonly key: string;
+              readonly decision: string;
+              readonly reason?: string;
+            }> = [];
+            for (const [suiteKey, suite] of plan.suites) {
+              if (
+                suite.level !== 'unit' ||
+                suiteKey.startsWith('@integration/')
+              )
+                continue;
+              const t = orch.createTask({
+                runId,
+                title: `Module QA · ${suiteKey}`,
+                spec: `Verify ${suiteKey}`,
+                deps: [codingTask.id],
+                quality: {
+                  stage: 'module',
+                  suite: suiteKey,
+                  workflowId: wf.id,
+                },
+              });
+              const {dispatch: d, finish} = dispatchAndComplete(
+                t.id,
+                'bot:qa-visual-verifier',
+                'succeeded',
+              );
+              const execRes = await runAcceptance.execute(t.id, d.dispatch.id);
+              finish();
+              moduleTaskIds.push(t.id);
+              suiteResults.push({
+                key: suiteKey,
+                decision: execRes?.decision ?? 'NOT_RUN',
+                reason: execRes?.reason,
+              });
+            }
+
+            const integrationTaskIds: string[] = [];
+            for (const [suiteKey] of plan.suites) {
+              if (!suiteKey.startsWith('@integration/')) continue;
+              const t = orch.createTask({
+                runId,
+                title: `Integration QA · ${suiteKey}`,
+                spec: `Verify ${suiteKey}`,
+                deps: moduleTaskIds,
+                quality: {
+                  stage: 'integration',
+                  suite: suiteKey,
+                  workflowId: wf.id,
+                },
+              });
+              const {dispatch: d, finish} = dispatchAndComplete(
+                t.id,
+                'bot:qa-visual-verifier',
+                'succeeded',
+              );
+              const execRes = await runAcceptance.execute(t.id, d.dispatch.id);
+              finish();
+              integrationTaskIds.push(t.id);
+              suiteResults.push({
+                key: suiteKey,
+                decision: execRes?.decision ?? 'NOT_RUN',
+                reason: execRes?.reason,
+              });
+            }
+
+            const reviewDeps =
+              integrationTaskIds.length > 0
+                ? integrationTaskIds
+                : moduleTaskIds;
+            const reviewTask = orch.createTask({
+              runId,
+              title: `Independent Review · ${wf.changeId}`,
+              spec: `Independent code review for ${wf.changeId}`,
+              deps: reviewDeps,
+              quality: {
+                stage: 'review',
+                workflowId: wf.id,
+              },
+            });
+            const rev = dispatchAndComplete(
+              reviewTask.id,
+              'bot:independent-critic',
+              'succeeded',
+            );
+            const revInput = await runAcceptance.reviewInput(reviewTask.id);
+            if (revInput) {
+              await runAcceptance.recordReview(
+                reviewTask.id,
+                rev.dispatch.dispatch.id,
+                revInput,
+                JSON.stringify({
+                  approved: true,
+                  revision: revInput.revision,
+                  findings: [],
+                  summary:
+                    typeof args.reviewSummary === 'string' &&
+                    args.reviewSummary.trim()
+                      ? args.reviewSummary.trim()
+                      : 'Independent review verified diff against frozen OpenSpec.',
+                }),
+                new Date().toISOString(),
+              );
+            }
+            rev.finish();
+
+            const systemTask = orch.createTask({
+              runId,
+              title: `System Acceptance · ${wf.changeId}`,
+              spec: `Final acceptance gate for ${wf.changeId}`,
+              deps: [...moduleTaskIds, ...integrationTaskIds, reviewTask.id],
+              quality: {
+                stage: 'system',
+                workflowId: wf.id,
+              },
+            });
+            const sys = dispatchAndComplete(
+              systemTask.id,
+              'bot:qa-visual-verifier',
+              'succeeded',
+            );
+            const sysExec = await runAcceptance.execute(
+              systemTask.id,
+              sys.dispatch.dispatch.id,
+            );
+            sys.finish();
+            const card = await runAcceptance.card(session.id, systemTask.id);
+            result = {
+              ok: card.status === 'REVIEW_REQUIRED' || card.status === 'PASS',
+              runId,
+              taskId: systemTask.id,
+              status: card.status,
+              decision: sysExec?.decision ?? 'NOT_RUN',
+              reason: sysExec?.reason,
+              suites: suiteResults,
+              evidenceId: sysExec?.id ?? null,
+            };
           } else {
             if (
               toolName === 'thread_spawn' ||

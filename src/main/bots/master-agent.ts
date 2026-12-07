@@ -634,6 +634,13 @@ export class MasterAgentEngine {
         benchmarkRepos: this.chiefBenchmarkRepoIds,
         invoke: options.guestBackend?.invokeChief,
         publish: event => this.publish(event),
+        getSpecWorkflows: () => this.specWorkflows,
+        getRunAcceptance: () => this.runAcceptance,
+        getOrchestration: () => this.orchestration,
+        getTaskAdapter: () => ({
+          listTasks: () => this.store.suite.listTasks(),
+          createTask: input => this.suiteEngine.createTask(input),
+        }),
       },
     );
     this.suiteProjector = new SuiteAutoProjector(
