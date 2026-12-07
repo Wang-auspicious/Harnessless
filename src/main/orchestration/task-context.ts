@@ -110,10 +110,6 @@ export function createWorkspaceTask(
         linkedSession =
           store.suite.getTask(linkedId)?.sessionId ?? linkedSession;
         break;
-      case 'message':
-        linkedSession =
-          store.suite.getMessageThreadDetail(linkedId)?.thread.sessionId;
-        break;
       case 'repo':
         linkedSession = store.v4
           .listWorkspaceSessions()

@@ -43,6 +43,11 @@ export interface SessionTurnViewProps {
     readonly noticePostId: string;
     readonly sourcePostId?: string;
   }) => Promise<boolean> | boolean | void;
+  readonly onResolveDecision?: (input: {
+    readonly entryId: string;
+    readonly optionId?: string;
+    readonly label: string;
+  }) => Promise<void> | void;
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenTab?: (
     tab: WorkspaceTabId,
@@ -82,6 +87,7 @@ export function SessionTurnView({
   renderAssistantExtras,
   renderMessageActions,
   onRetryTurn,
+  onResolveDecision,
   onOpenLiveThread,
   onOpenTab,
   onOpenPlanDrawer,
@@ -189,6 +195,14 @@ export function SessionTurnView({
               : null
           }
         >
+          {block.isGroupRoom && block.authorName ? (
+            <div className="session-sender-tag">
+              <span>{block.authorName}</span>
+              {block.modelLabel ? (
+                <span className="session-sender-model">{block.modelLabel}</span>
+              ) : null}
+            </div>
+          ) : null}
           <div
             className="mp-chat-answer"
             data-testid="session-timeline-assistant"
@@ -329,10 +343,12 @@ export function SessionTurnView({
       if (renderDecisionPrompt) {
         return renderDecisionPrompt(block.prompt);
       }
+      const isResolved = block.prompt.status === 'resolved';
       return (
         <div
-          className="session-decision-inline"
+          className={`session-decision-inline${isResolved ? ' is-resolved' : ''}`}
           data-testid="session-timeline-decision"
+          data-decision-status={block.prompt.status}
           data-seq={block.seq}
         >
           <div className="session-decision-inline-q">
@@ -343,13 +359,44 @@ export function SessionTurnView({
               {block.prompt.summary}
             </div>
           ) : null}
-          {block.prompt.options.length > 0 ? (
+          {isResolved && block.prompt.chosenLabel ? (
+            <div className="session-decision-resolved">
+              <CdsIcon name="Check" size="xs" />
+              <span>
+                {t(
+                  language,
+                  `已选择：${block.prompt.chosenLabel}`,
+                  `Selected: ${block.prompt.chosenLabel}`,
+                )}
+              </span>
+            </div>
+          ) : block.prompt.options.length > 0 ? (
             <div className="session-decision-inline-options">
-              {block.prompt.options.map(opt => (
-                <span key={opt.id} className="session-decision-chip">
-                  {opt.label}
-                </span>
-              ))}
+              {block.prompt.options.map(opt =>
+                onResolveDecision ? (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={busy}
+                    data-testid={`session-decision-option-${opt.id}`}
+                    className={`session-decision-chip is-interactive${opt.recommended ? ' is-recommended' : ''}`}
+                    title={opt.description || opt.label}
+                    onClick={() =>
+                      void onResolveDecision({
+                        entryId: block.prompt.decisionId,
+                        optionId: opt.id,
+                        label: opt.label,
+                      })
+                    }
+                  >
+                    <span>{opt.label}</span>
+                  </button>
+                ) : (
+                  <span key={opt.id} className="session-decision-chip">
+                    {opt.label}
+                  </span>
+                ),
+              )}
             </div>
           ) : null}
         </div>

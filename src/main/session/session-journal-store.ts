@@ -624,6 +624,72 @@ export class SessionJournalStore {
     return this.getTurn(snapshot.turnId)!;
   }
 
+  getEntryById(entryId: string): SessionJournalEntry | null {
+    const row = this.db
+      .prepare('SELECT * FROM session_journal_entries WHERE entry_id = ?')
+      .get(entryId) as SqlRow | undefined;
+    return row ? mapEntryRow(row) : null;
+  }
+
+  resolveDecisionEntry(
+    sessionId: string,
+    entryId: string,
+    resolution: {
+      readonly optionId?: string;
+      readonly label: string;
+      readonly rationale?: string;
+      readonly decidedBy?: 'user' | 'bot';
+    },
+  ): SessionJournalEntry | null {
+    const existing = this.getEntryById(entryId);
+    if (
+      !existing ||
+      existing.sessionId !== sessionId ||
+      existing.kind !== 'decision_prompt'
+    ) {
+      return null;
+    }
+    const ts = nowIso();
+    const nextPayload: Record<string, unknown> = {
+      ...existing.payload,
+      chosenOptionId: resolution.optionId ?? existing.payload['chosenOptionId'],
+      chosenLabel: resolution.label,
+      rationale: resolution.rationale ?? existing.payload['rationale'],
+      decidedBy: resolution.decidedBy ?? 'user',
+      resolvedAt: ts,
+    };
+    this.db
+      .prepare(
+        `UPDATE session_journal_entries
+         SET status = 'resolved', payload_json = ?, updated_at = ?
+         WHERE entry_id = ?`,
+      )
+      .run(JSON.stringify(nextPayload), ts, entryId);
+    return this.getEntryById(entryId);
+  }
+
+  deleteEntriesForTurns(sessionId: string, turnIds: readonly string[]): number {
+    if (turnIds.length === 0) return 0;
+    let removed = 0;
+    this.store.atomic(() => {
+      for (const turnId of turnIds) {
+        const res = this.db
+          .prepare(
+            `DELETE FROM session_journal_entries
+             WHERE session_id = ? AND turn_id = ?`,
+          )
+          .run(sessionId, turnId);
+        removed += Number(res.changes);
+        this.db
+          .prepare(
+            'DELETE FROM session_turns WHERE session_id = ? AND turn_id = ?',
+          )
+          .run(sessionId, turnId);
+      }
+    });
+    return removed;
+  }
+
   attestModelReceipt(receipt: BenchmarkModelEvidence): void {
     if (!receipt.chiefSource || !receipt.receiptId) {
       throw new Error('Model receipt is missing source turn metadata.');

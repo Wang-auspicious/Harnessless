@@ -1,6 +1,7 @@
 import {useEffect, useMemo, useState, type ReactElement} from 'react';
 import {
   botHomeRoomId,
+  parseBotRoomSessionId,
   rankBotsBySignal,
   type BotSidebarBotSummary,
   type BotSidebarGroupSummary,
@@ -79,6 +80,28 @@ export function SidebarBotsSection({
   useEffect(() => {
     return v4Api.subscribeEvents(ev => {
       const data = ev as unknown as Record<string, unknown>;
+      if (ev.type === 'session.turn.state' && ev.turn && ev.sessionId) {
+        const turn = ev.turn;
+        const roomGroupId = parseBotRoomSessionId(ev.sessionId);
+        if (roomGroupId && roomGroupId.startsWith('home-')) {
+          const botId = roomGroupId.slice('home-'.length);
+          const running =
+            turn.state === 'running' || turn.state === 'waiting_children';
+          setLiveBotActivity(prev => {
+            if (running) {
+              const label = turn.activeToolName
+                ? sanitizeActivity(turn.activeToolName)
+                : '处理中…';
+              return prev[botId] === label ? prev : {...prev, [botId]: label};
+            }
+            if (!(botId in prev)) return prev;
+            const next = {...prev};
+            delete next[botId];
+            return next;
+          });
+        }
+        return;
+      }
       if (ev.type === 'v4.bot_group.turn_stream') {
         const botId = typeof data['botId'] === 'string' ? data['botId'] : '';
         const rawActivity =

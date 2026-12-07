@@ -398,6 +398,17 @@ const SIGNAL_PRIORITY: Readonly<
   working: 2,
 };
 
+export function botRoomSessionId(groupId: string): string {
+  return `bot-room:${groupId}`;
+}
+
+export function parseBotRoomSessionId(sessionId: string): string | null {
+  return sessionId.startsWith('bot-room:') &&
+    sessionId.length > 'bot-room:'.length
+    ? sessionId.slice('bot-room:'.length)
+    : null;
+}
+
 export function rankBotsBySignal<T extends {readonly signal: BotSidebarSignal}>(
   items: readonly T[],
 ): T[] {

@@ -1000,11 +1000,4 @@ export class WorkspaceSuiteEngine {
     })!;
     return {inboxItem: updated, meeting};
   }
-
-  draftAiReplyForThread(threadId: string): string {
-    const detail = this.store.suite.getMessageThreadDetail(threadId);
-    if (!detail) throw new Error(`Message thread "${threadId}" not found.`);
-    const last = detail.messages.at(-1);
-    return `Thanks for flagging this on "${detail.thread.title}" (${detail.thread.specLabel}). I reviewed ${last ? `${last.authorName}'s note` : 'the thread context'} — let's lock the contract boundary, run deterministic verification gates, and track any remaining follow-ups as linked Engineering Tasks.`;
-  }
 }

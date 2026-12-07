@@ -3116,6 +3116,18 @@ function MasterChatContent({
                     onOpenTab={onOpenTab}
                     onOpenPlanDrawer={onOpenPlanDrawer}
                     onRetryTurn={input => handleRetryTimelineTurn(input)}
+                    onResolveDecision={async input => {
+                      const activeId = session?.id;
+                      if (!activeId) return;
+                      await v4Api.resolveSessionDecision(
+                        activeId,
+                        input.entryId,
+                        {
+                          optionId: input.optionId,
+                          label: input.label,
+                        },
+                      );
+                    }}
                     onOpenLightbox={openGalleryLightbox}
                     onImageClick={openSingleLightbox}
                     onMentionClick={handle => {

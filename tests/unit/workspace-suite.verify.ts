@@ -124,10 +124,7 @@ test('WorkspaceSuiteRepository persists Dashboard, Meetings, Whiteboards, Notes,
     const escMtg = engine1.escalateInboxToMeeting(inbox[0]!.id);
     assert.ok(escMtg.meeting.id);
 
-    // 7. Legacy message threads retired
-    assert.equal(store1.suite.listMessageThreads().length, 0);
-
-    // 8. Theme preferences persistence
+    // 7. Theme preferences persistence
     store1.suite.saveThemePrefs({
       appearance: 'dark',
       accent: 'teal',

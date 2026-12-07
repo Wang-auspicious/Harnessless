@@ -177,13 +177,6 @@ const EngineeringMemoryView = lazyWithRetry(
     })),
   {reloadKey: 'EngineeringMemoryView'},
 );
-const EngineeringMessagesView = lazyWithRetry(
-  () =>
-    import('../components/v4/EngineeringMessagesView.tsx').then(m => ({
-      default: m.EngineeringMessagesView,
-    })),
-  {reloadKey: 'EngineeringMessagesView'},
-);
 const EngineeringNotesDocsView = lazyWithRetry(
   () =>
     import('../components/v4/EngineeringNotesDocsView.tsx').then(m => ({
@@ -4084,13 +4077,6 @@ export function ForgeStudioApp({
                     recordId: inboxItemId,
                   });
                 }}
-                onBackToChat={() => setActiveNav('chat')}
-              />
-            ) : activeNav === 'messages' ? (
-              <EngineeringMessagesView
-                language={language}
-                theme={theme}
-                onOpenPage={page => handleSelectNav(page)}
                 onBackToChat={() => setActiveNav('chat')}
               />
             ) : activeNav === 'matrix' ? (

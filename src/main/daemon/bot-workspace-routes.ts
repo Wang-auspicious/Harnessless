@@ -23,6 +23,7 @@ import {
 } from '../../shared/bot-system.ts';
 import {
   botHomeRoomId,
+  botRoomSessionId,
   pruneSidebarWorkers,
   resolveCanonicalBotId,
   type BotGroupReplyMode,
@@ -1211,9 +1212,12 @@ export function buildBotSidebarSummary(
     const workerAttention = runningWorkers.filter(w => w.needsAttention).length;
     const attentionCount = counts.needsYou + workerAttention;
     const liveGroupActivity = master.botGroups.getActiveBotActivity(bot.id);
+    const homeActiveTurn = master.sessionRunner.journalStore.getActiveTurn(
+      botRoomSessionId(botHomeRoomId(bot.id)),
+    );
     const workingCount =
       Math.max(runningWorkers.length, counts.activeWork) +
-      (liveGroupActivity ? 1 : 0);
+      (liveGroupActivity || homeActiveTurn ? 1 : 0);
     const isPaused = bot.status === 'paused';
     const signal: BotSidebarSignal = isPaused
       ? null
@@ -1428,6 +1432,14 @@ export async function handleBotGroupRoute(
   }
   if (groupId && action === 'stop' && req.method === 'POST') {
     const outcome = await master.botGroups.stopGroup(groupId);
+    return send(outcome);
+  }
+  if (groupId && action === 'retry' && req.method === 'POST') {
+    const b = await body();
+    const turnId =
+      (typeof b.turnId === 'string' && b.turnId.trim()) ||
+      reqString(b, 'operationId', 200);
+    const outcome = await master.botGroups.retryTurn(groupId, turnId);
     return send(outcome);
   }
   if (groupId && action === 'rewind' && req.method === 'POST') {

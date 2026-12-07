@@ -117,6 +117,9 @@ export type SessionTimelineBlock =
       readonly isStreaming: boolean;
       readonly intermediate?: boolean;
       readonly modelLabel?: string;
+      readonly authorName?: string;
+      readonly botId?: string;
+      readonly isGroupRoom?: boolean;
       readonly postId?: string;
       readonly createdAt: string;
       readonly post?: CollabPostRecord;
@@ -737,6 +740,9 @@ export function projectSessionTimeline(input: {
         text,
         isStreaming,
         modelLabel: asString(payload.modelLabel) || undefined,
+        authorName: asString(payload.authorName) || undefined,
+        botId: asString(payload.botId) || undefined,
+        isGroupRoom: payload.isGroupRoom === true,
         postId,
         createdAt: entry.createdAt,
         post: postId ? postById.get(postId) : undefined,

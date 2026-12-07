@@ -27,7 +27,6 @@ import {
   escalateInboxToTask,
   fetchInbox,
   fetchMeetingDetail,
-  fetchMessageThreads,
   fetchNotes,
   fetchTasks,
   fetchWhiteboards,
@@ -37,7 +36,6 @@ import {
   updateInboxItem,
   updateTask,
 } from '../../api/workspace-suite-client.ts';
-import {EngineeringMessagesView} from './EngineeringMessagesView.tsx';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {MpMarkdown} from './MpMarkdown.tsx';
@@ -53,7 +51,7 @@ import {
 import './engineering-inbox.css';
 
 type InboxPage = 'tasks' | 'meetings' | 'notes' | 'whiteboards' | 'workflows';
-type InboxTab = 'pending' | 'unread' | 'done' | 'all' | 'entities';
+type InboxTab = 'pending' | 'unread' | 'done' | 'all';
 type LinkedRecord = {id: string; title: string; page: InboxPage};
 
 const PAGE_LINKS: Record<InboxPage, readonly [string, string]> = {
@@ -204,7 +202,6 @@ export function EngineeringInboxView({
   const [ignoredConflicts, setIgnoredConflicts] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [entityThreadCount, setEntityThreadCount] = useState(0);
   const [activeTab, setActiveTab] = useState<InboxTab>('pending');
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showRoutineReceipts, setShowRoutineReceipts] = useState(false);
@@ -236,8 +233,8 @@ export function EngineeringInboxView({
   useEffect(() => {
     if (initialItems) return;
     let stale = false;
-    void Promise.allSettled([fetchInbox(), fetchMessageThreads(), fetchTasks()])
-      .then(([inboxRes, msgRes, taskRes]) => {
+    void Promise.allSettled([fetchInbox(), fetchTasks()])
+      .then(([inboxRes, taskRes]) => {
         if (stale) return;
         if (inboxRes.status === 'fulfilled') {
           setItems(inboxRes.value.items);
@@ -245,9 +242,6 @@ export function EngineeringInboxView({
           setError(null);
         } else {
           setError('load');
-        }
-        if (msgRes.status === 'fulfilled') {
-          setEntityThreadCount(msgRes.value.threads.length);
         }
         if (taskRes.status === 'fulfilled') {
           setTasksSnapshot(taskRes.value.tasks);
@@ -539,16 +533,6 @@ export function EngineeringInboxView({
         count:
           dedupedItems.length + superagentItems.length + scopeConflicts.length,
       },
-      ...(entityThreadCount > 0
-        ? [
-            {
-              id: 'entities' as const,
-              zh: '跨实体消息',
-              en: 'Messages',
-              count: entityThreadCount,
-            },
-          ]
-        : []),
     ];
 
   const renderInboxItem = (item: InboxItemRecord, muted = false) => {
@@ -885,313 +869,290 @@ export function EngineeringInboxView({
         )}
       </div>
 
-      {activeTab === 'entities' ? (
-        <div
-          className="suite-body eng-inbox-entities-wrap"
-          data-testid="inbox-entities-panel"
-        >
-          <EngineeringMessagesView
-            language={language}
-            theme={theme}
-            onOpenPage={page => {
-              if (page === 'tasks') onOpenRecord('tasks', '', '');
-              else onOpenRecord('meetings', '', '');
-            }}
-            onBackToChat={() => setActiveTab('pending')}
-          />
-        </div>
-      ) : (
-        <div className="suite-body eng-inbox-body">
-          {error && (
-            <div className="eng-inbox-notice" role="alert">
-              {error === 'load'
-                ? t(language, '无法加载收件箱。', 'Could not load the inbox.')
-                : t(
-                    language,
-                    '操作失败，请重试。',
-                    'The action failed. Try again.',
-                  )}
-              {error === 'load' && (
+      <div className="suite-body eng-inbox-body">
+        {error && (
+          <div className="eng-inbox-notice" role="alert">
+            {error === 'load'
+              ? t(language, '无法加载收件箱。', 'Could not load the inbox.')
+              : t(
+                  language,
+                  '操作失败，请重试。',
+                  'The action failed. Try again.',
+                )}
+            {error === 'load' && (
+              <button
+                type="button"
+                className="cds-btn is-sm"
+                onClick={() => {
+                  setLoading(true);
+                  setReload(value => value + 1);
+                }}
+              >
+                {t(language, '重试', 'Retry')}
+              </button>
+            )}
+          </div>
+        )}
+
+        {notice && (
+          <div className="eng-inbox-notice" role="status">
+            <span>
+              {t(language, '已创建', 'Created')} · {notice.title}
+            </span>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              onClick={() =>
+                onOpenRecord(notice.page, notice.id, notice.inboxItemId)
+              }
+            >
+              {t(language, ...PAGE_LINKS[notice.page])}
+            </button>
+            <button
+              type="button"
+              className="cds-btn is-sm"
+              aria-label={t(language, '关闭提示', 'Close notice')}
+              onClick={() => setNotice(null)}
+            >
+              <CdsIcon name="X" size="xs" />
+            </button>
+          </div>
+        )}
+
+        {loading && (
+          <p className="eng-inbox-empty" role="status">
+            {t(language, '正在加载…', 'Loading inbox…')}
+          </p>
+        )}
+
+        {!loading &&
+          !error &&
+          !groups.size &&
+          !showingApprovals &&
+          !showingConflicts &&
+          routineFolded.length === 0 && (
+            <div className="eng-inbox-empty-state">
+              <CdsIcon name="CheckCircle" size="sm" />
+              <p>
+                {activeTab === 'pending'
+                  ? t(
+                      language,
+                      '全部处理完毕。有需要拍板或复核的事项会实时出现在 Bot 主对话和这里。',
+                      'Inbox zero. New blockers and decisions will appear in Bot chat and here.',
+                    )
+                  : activeTab === 'unread'
+                    ? t(language, '没有未读消息。', 'No unread notifications.')
+                    : activeTab === 'done'
+                      ? t(
+                          language,
+                          '暂无已归档记录。在 Bot 主对话里处理过的事项会自动归档到这里。',
+                          'No archived items yet. Items handled in Bot chat archive here automatically.',
+                        )
+                      : t(language, '收件箱为空。', 'No notifications yet.')}
+              </p>
+              {activeTab === 'pending' && routinePending.length > 0 && (
                 <button
                   type="button"
                   className="cds-btn is-sm"
                   onClick={() => {
-                    setLoading(true);
-                    setReload(value => value + 1);
+                    setActiveTab('all');
+                    setShowRoutineReceipts(true);
                   }}
                 >
-                  {t(language, '重试', 'Retry')}
+                  {t(
+                    language,
+                    `查看 ${routinePending.length} 条常规回执`,
+                    `View ${routinePending.length} routine receipts`,
+                  )}
                 </button>
               )}
             </div>
           )}
 
-          {notice && (
-            <div className="eng-inbox-notice" role="status">
-              <span>
-                {t(language, '已创建', 'Created')} · {notice.title}
-              </span>
-              <button
-                type="button"
-                className="cds-btn is-sm"
-                onClick={() =>
-                  onOpenRecord(notice.page, notice.id, notice.inboxItemId)
-                }
-              >
-                {t(language, ...PAGE_LINKS[notice.page])}
-              </button>
-              <button
-                type="button"
-                className="cds-btn is-sm"
-                aria-label={t(language, '关闭提示', 'Close notice')}
-                onClick={() => setNotice(null)}
-              >
-                <CdsIcon name="X" size="xs" />
-              </button>
-            </div>
-          )}
-
-          {loading && (
-            <p className="eng-inbox-empty" role="status">
-              {t(language, '正在加载…', 'Loading inbox…')}
-            </p>
-          )}
-
-          {!loading &&
-            !error &&
-            !groups.size &&
-            !showingApprovals &&
-            !showingConflicts &&
-            routineFolded.length === 0 && (
-              <div className="eng-inbox-empty-state">
-                <CdsIcon name="CheckCircle" size="sm" />
-                <p>
-                  {activeTab === 'pending'
-                    ? t(
+        {showingConflicts && (
+          <section
+            className="eng-inbox-group"
+            data-testid="inbox-scope-conflicts"
+          >
+            <h2>
+              {t(
+                language,
+                `写锁冲突 (${scopeConflicts.length})`,
+                `File-scope conflicts (${scopeConflicts.length})`,
+              )}
+            </h2>
+            <ul className="suite-card eng-inbox-list">
+              {scopeConflicts.map(conflict => (
+                <li
+                  key={conflict.id}
+                  className="eng-inbox-approval is-conflict"
+                  data-testid={`inbox-conflict-${conflict.code}`}
+                >
+                  <div className="eng-inbox-approval-copy">
+                    <div className="eng-conflict-head">
+                      <span className="eng-conflict-code">{conflict.code}</span>
+                      <strong>
+                        {conflict.taskATitle} × {conflict.taskBTitle}
+                      </strong>
+                    </div>
+                    <p>
+                      {t(
                         language,
-                        '全部处理完毕。有需要拍板或复核的事项会实时出现在 Bot 主对话和这里。',
-                        'Inbox zero. New blockers and decisions will appear in Bot chat and here.',
-                      )
-                    : activeTab === 'unread'
-                      ? t(
-                          language,
-                          '没有未读消息。',
-                          'No unread notifications.',
+                        `重叠路径：${conflict.overlappingPaths.join(', ')}`,
+                        `Overlapping paths: ${conflict.overlappingPaths.join(', ')}`,
+                      )}
+                    </p>
+                  </div>
+                  <div className="eng-inbox-actions">
+                    <button
+                      type="button"
+                      disabled={pending}
+                      className={`cds-btn is-sm ${conflict.recommendedAction === 'serialize' ? 'is-primary' : ''}`}
+                      onClick={() =>
+                        void runAction(() =>
+                          resolveScopeConflict(conflict, 'serialize'),
                         )
-                      : activeTab === 'done'
-                        ? t(
-                            language,
-                            '暂无已归档记录。在 Bot 主对话里处理过的事项会自动归档到这里。',
-                            'No archived items yet. Items handled in Bot chat archive here automatically.',
-                          )
-                        : t(language, '收件箱为空。', 'No notifications yet.')}
-                </p>
-                {activeTab === 'pending' && routinePending.length > 0 && (
-                  <button
-                    type="button"
-                    className="cds-btn is-sm"
-                    onClick={() => {
-                      setActiveTab('all');
-                      setShowRoutineReceipts(true);
-                    }}
-                  >
-                    {t(
-                      language,
-                      `查看 ${routinePending.length} 条常规回执`,
-                      `View ${routinePending.length} routine receipts`,
-                    )}
-                  </button>
-                )}
-              </div>
-            )}
+                      }
+                    >
+                      {t(language, '串行排队', 'Serialize')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      className={`cds-btn is-sm ${conflict.recommendedAction === 'narrow_scope' ? 'is-primary' : ''}`}
+                      onClick={() =>
+                        void runAction(() =>
+                          resolveScopeConflict(conflict, 'narrow_scope'),
+                        )
+                      }
+                    >
+                      {t(language, '收窄文件域', 'Narrow scope')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pending}
+                      className="cds-btn is-sm"
+                      onClick={() =>
+                        void runAction(() =>
+                          resolveScopeConflict(conflict, 'ignore'),
+                        )
+                      }
+                    >
+                      {t(language, '忽略', 'Ignore')}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
-          {showingConflicts && (
-            <section
-              className="eng-inbox-group"
-              data-testid="inbox-scope-conflicts"
+        {showingApprovals && (
+          <section className="eng-inbox-group">
+            <h2>{t(language, '待拍板', 'Needs decision')}</h2>
+            <ul className="suite-card eng-inbox-list">
+              {superagentItems.map(item => (
+                <li key={item.id} className="eng-inbox-approval">
+                  <div className="eng-inbox-approval-copy">
+                    <div className="eng-inbox-approval-head">
+                      <span className="eng-inbox-icon" data-tone="warn">
+                        <CdsIcon
+                          name={item.decision ? 'CheckCircle' : 'Warning'}
+                          size="xs"
+                        />
+                      </span>
+                      <strong>{item.title}</strong>
+                      {item.workflowTitle && (
+                        <span className="eng-inbox-source is-static">
+                          {item.workflowTitle}
+                        </span>
+                      )}
+                    </div>
+                    <p>{item.question}</p>
+                  </div>
+                  <div className="eng-inbox-actions">
+                    {item.decision && onOpenFormalDecision ? (
+                      <button
+                        type="button"
+                        className="cds-btn is-sm is-primary"
+                        data-testid={`formal-decision-open-${item.decision.id}`}
+                        onClick={() => onOpenFormalDecision(item)}
+                      >
+                        {t(language, '拍板决策', 'Decide')}
+                      </button>
+                    ) : (
+                      item.options.slice(0, 2).map(option => (
+                        <button
+                          key={option.id}
+                          type="button"
+                          disabled={busy || pending}
+                          className={
+                            'cds-btn is-sm' +
+                            (option.id === item.recommendedOptionId
+                              ? ' is-primary'
+                              : '')
+                          }
+                          onClick={() =>
+                            void runAction(() =>
+                              onResolveSuperagent(item, option.id),
+                            )
+                          }
+                        >
+                          {option.label}
+                        </button>
+                      ))
+                    )}
+                    <button
+                      type="button"
+                      className="cds-btn is-sm"
+                      onClick={() => onFocusInChat(item.sessionId)}
+                    >
+                      {t(language, '去对话', 'Chat')}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {[...groups].map(([day, group]) => (
+          <section key={day} className="eng-inbox-group">
+            <h2>{showDate(day)}</h2>
+            <ul className="suite-card eng-inbox-list">
+              {group.map(item => renderInboxItem(item, false))}
+            </ul>
+          </section>
+        ))}
+
+        {routineFolded.length > 0 && (
+          <section className="eng-inbox-group eng-inbox-routine-group">
+            <button
+              type="button"
+              className="eng-inbox-routine-toggle"
+              aria-expanded={showRoutineReceipts}
+              onClick={() => setShowRoutineReceipts(v => !v)}
             >
-              <h2>
+              <CdsIcon
+                name={showRoutineReceipts ? 'ChevronDown' : 'ChevronRight'}
+                size="xs"
+              />
+              <span>
                 {t(
                   language,
-                  `写锁冲突 (${scopeConflicts.length})`,
-                  `File-scope conflicts (${scopeConflicts.length})`,
+                  `常规回执 · ${routineFolded.length} 条（无需人工审批）`,
+                  `Routine receipts · ${routineFolded.length} (no action needed)`,
                 )}
-              </h2>
+              </span>
+            </button>
+            {showRoutineReceipts && (
               <ul className="suite-card eng-inbox-list">
-                {scopeConflicts.map(conflict => (
-                  <li
-                    key={conflict.id}
-                    className="eng-inbox-approval is-conflict"
-                    data-testid={`inbox-conflict-${conflict.code}`}
-                  >
-                    <div className="eng-inbox-approval-copy">
-                      <div className="eng-conflict-head">
-                        <span className="eng-conflict-code">
-                          {conflict.code}
-                        </span>
-                        <strong>
-                          {conflict.taskATitle} × {conflict.taskBTitle}
-                        </strong>
-                      </div>
-                      <p>
-                        {t(
-                          language,
-                          `重叠路径：${conflict.overlappingPaths.join(', ')}`,
-                          `Overlapping paths: ${conflict.overlappingPaths.join(', ')}`,
-                        )}
-                      </p>
-                    </div>
-                    <div className="eng-inbox-actions">
-                      <button
-                        type="button"
-                        disabled={pending}
-                        className={`cds-btn is-sm ${conflict.recommendedAction === 'serialize' ? 'is-primary' : ''}`}
-                        onClick={() =>
-                          void runAction(() =>
-                            resolveScopeConflict(conflict, 'serialize'),
-                          )
-                        }
-                      >
-                        {t(language, '串行排队', 'Serialize')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        className={`cds-btn is-sm ${conflict.recommendedAction === 'narrow_scope' ? 'is-primary' : ''}`}
-                        onClick={() =>
-                          void runAction(() =>
-                            resolveScopeConflict(conflict, 'narrow_scope'),
-                          )
-                        }
-                      >
-                        {t(language, '收窄文件域', 'Narrow scope')}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        className="cds-btn is-sm"
-                        onClick={() =>
-                          void runAction(() =>
-                            resolveScopeConflict(conflict, 'ignore'),
-                          )
-                        }
-                      >
-                        {t(language, '忽略', 'Ignore')}
-                      </button>
-                    </div>
-                  </li>
-                ))}
+                {routineFolded.map(item => renderInboxItem(item, true))}
               </ul>
-            </section>
-          )}
-
-          {showingApprovals && (
-            <section className="eng-inbox-group">
-              <h2>{t(language, '待拍板', 'Needs decision')}</h2>
-              <ul className="suite-card eng-inbox-list">
-                {superagentItems.map(item => (
-                  <li key={item.id} className="eng-inbox-approval">
-                    <div className="eng-inbox-approval-copy">
-                      <div className="eng-inbox-approval-head">
-                        <span className="eng-inbox-icon" data-tone="warn">
-                          <CdsIcon
-                            name={item.decision ? 'CheckCircle' : 'Warning'}
-                            size="xs"
-                          />
-                        </span>
-                        <strong>{item.title}</strong>
-                        {item.workflowTitle && (
-                          <span className="eng-inbox-source is-static">
-                            {item.workflowTitle}
-                          </span>
-                        )}
-                      </div>
-                      <p>{item.question}</p>
-                    </div>
-                    <div className="eng-inbox-actions">
-                      {item.decision && onOpenFormalDecision ? (
-                        <button
-                          type="button"
-                          className="cds-btn is-sm is-primary"
-                          data-testid={`formal-decision-open-${item.decision.id}`}
-                          onClick={() => onOpenFormalDecision(item)}
-                        >
-                          {t(language, '拍板决策', 'Decide')}
-                        </button>
-                      ) : (
-                        item.options.slice(0, 2).map(option => (
-                          <button
-                            key={option.id}
-                            type="button"
-                            disabled={busy || pending}
-                            className={
-                              'cds-btn is-sm' +
-                              (option.id === item.recommendedOptionId
-                                ? ' is-primary'
-                                : '')
-                            }
-                            onClick={() =>
-                              void runAction(() =>
-                                onResolveSuperagent(item, option.id),
-                              )
-                            }
-                          >
-                            {option.label}
-                          </button>
-                        ))
-                      )}
-                      <button
-                        type="button"
-                        className="cds-btn is-sm"
-                        onClick={() => onFocusInChat(item.sessionId)}
-                      >
-                        {t(language, '去对话', 'Chat')}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {[...groups].map(([day, group]) => (
-            <section key={day} className="eng-inbox-group">
-              <h2>{showDate(day)}</h2>
-              <ul className="suite-card eng-inbox-list">
-                {group.map(item => renderInboxItem(item, false))}
-              </ul>
-            </section>
-          ))}
-
-          {routineFolded.length > 0 && (
-            <section className="eng-inbox-group eng-inbox-routine-group">
-              <button
-                type="button"
-                className="eng-inbox-routine-toggle"
-                aria-expanded={showRoutineReceipts}
-                onClick={() => setShowRoutineReceipts(v => !v)}
-              >
-                <CdsIcon
-                  name={showRoutineReceipts ? 'ChevronDown' : 'ChevronRight'}
-                  size="xs"
-                />
-                <span>
-                  {t(
-                    language,
-                    `常规回执 · ${routineFolded.length} 条（无需人工审批）`,
-                    `Routine receipts · ${routineFolded.length} (no action needed)`,
-                  )}
-                </span>
-              </button>
-              {showRoutineReceipts && (
-                <ul className="suite-card eng-inbox-list">
-                  {routineFolded.map(item => renderInboxItem(item, true))}
-                </ul>
-              )}
-            </section>
-          )}
-        </div>
-      )}
+            )}
+          </section>
+        )}
+      </div>
     </section>
   );
 }

@@ -151,7 +151,6 @@ test('an old global sample requires matching fixture content; changed records an
     assert.equal(store.suite.listWhiteboards().length, 0);
     assert.equal(store.suite.listNotes().length, 0);
     assert.equal(store.suite.listWorkflows().length, 0);
-    assert.equal(store.suite.listMessageThreads().length, 0);
     assert.equal(store.suite.listMemories().length, 0);
   } finally {
     store.close();

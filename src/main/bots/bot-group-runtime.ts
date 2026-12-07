@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {
+  botRoomSessionId,
   isBotHomeRoom,
   MAX_GROUP_CONCURRENT_TURNS,
   MAX_GROUP_HANDOFF_DEPTH,
@@ -16,18 +17,24 @@ import {
   type BotGroupTurn,
 } from '../../shared/bot-group.ts';
 import {
+  buildJournalItemKey,
+  type SessionTurnSnapshot,
+} from '../../shared/session-journal-types.ts';
+import {
   botGroupOwnerTargets,
   botGroupReplyMentions,
   type BotMentionCandidate,
 } from '../../shared/bot-group-mentions.ts';
 import {
-  BOT_QUIET_MARKER,
   isQuietBotResult,
   quietBotResultText,
 } from '../../shared/bot-quiet-result.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
+import type {SessionJournalStore} from '../session/session-journal-store.ts';
+import type {TurnStateMachine} from '../session/turn-state-machine.ts';
+import {buildBotIdentitySystemPrompt} from './bot-identity-prompt.ts';
 import {
   BotGroupStore,
   type AppendMessageInput,
@@ -52,6 +59,7 @@ export interface GroupMemberInvokeInput {
   readonly onActivity?: (activity: string) => void;
   readonly onStream?: (patch: {
     readonly liveText?: string;
+    readonly liveThinking?: string;
     readonly liveCommand?: string;
     readonly toolCount?: number;
   }) => void;
@@ -73,6 +81,8 @@ export interface BotGroupRuntimeOptions {
   readonly botWorkspaces: BotWorkspaceStore;
   readonly gateway: Pick<ModelGatewayEngine, 'invokeAgentModel'> &
     Partial<Pick<ModelGatewayEngine, 'invokeBotProvider'>>;
+  readonly journalStore?: SessionJournalStore;
+  readonly turnMachine?: TurnStateMachine;
   readonly publish?: (event: unknown) => void;
   readonly invokeMember?: (
     input: GroupMemberInvokeInput,
@@ -83,6 +93,8 @@ export class BotGroupRuntime {
   readonly store: BotGroupStore;
   private readonly botWorkspaces: BotWorkspaceStore;
   private readonly gateway: BotGroupRuntimeOptions['gateway'];
+  private readonly journalStore?: SessionJournalStore;
+  private readonly turnMachine?: TurnStateMachine;
   private readonly publish?: (event: unknown) => void;
   private readonly customInvoke?: BotGroupRuntimeOptions['invokeMember'];
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -93,6 +105,7 @@ export class BotGroupRuntime {
       readonly groupName: string;
       readonly botId: string;
       readonly sessionId: string;
+      readonly attemptId: number;
       readonly controller: AbortController;
       activity: string;
       readonly startedAt: number;
@@ -106,8 +119,171 @@ export class BotGroupRuntime {
     this.store = new BotGroupStore(options.db);
     this.botWorkspaces = options.botWorkspaces;
     this.gateway = options.gateway;
+    this.journalStore = options.journalStore;
+    this.turnMachine = options.turnMachine;
     this.publish = options.publish;
     this.customInvoke = options.invokeMember;
+  }
+
+  private emitJournalEntry(
+    entry: ReturnType<SessionJournalStore['appendEntry']>,
+  ): void {
+    this.emit('session.journal.entry', {
+      sessionId: entry.sessionId,
+      entry,
+    });
+  }
+
+  private journalChannelId(threadId: string): string {
+    return threadId.trim() || 'main';
+  }
+
+  backfillJournalIfEmpty(groupId: string, threadId = ''): void {
+    if (!this.journalStore) return;
+    const sessionId = botRoomSessionId(groupId);
+    const channelId = this.journalChannelId(threadId);
+    if (
+      this.journalStore.listTimeline(sessionId, channelId, {
+        includeSuperseded: true,
+        limit: 1,
+      }).length > 0
+    ) {
+      return;
+    }
+    const group = this.store.getGroup(groupId);
+    if (!group) return;
+    const messages = this.store.listMessages(groupId, threadId, {limit: 200});
+    for (const msg of messages) {
+      if (msg.author.kind === 'owner') {
+        this.journalStore.upsertStreamItem({
+          sessionId,
+          channelId,
+          turnId: msg.id,
+          attemptId: 1,
+          kind: 'user_message',
+          itemKey: buildJournalItemKey('user_message', msg.id),
+          status: 'completed',
+          payload: {
+            postId: msg.id,
+            content: msg.text,
+            senderName: msg.author.name,
+            senderKind: 'human',
+          },
+        });
+      } else if (msg.author.kind === 'system') {
+        this.journalStore.upsertStreamItem({
+          sessionId,
+          channelId,
+          turnId: msg.id,
+          attemptId: 1,
+          kind: 'dispatch_notice',
+          itemKey: buildJournalItemKey('dispatch_notice', msg.id),
+          status: 'completed',
+          payload: {content: msg.text, messageId: msg.id},
+        });
+      }
+      for (const turn of msg.turns) {
+        if (turn.thinking?.trim()) {
+          this.journalStore.upsertStreamItem({
+            sessionId,
+            channelId,
+            turnId: turn.operationId,
+            attemptId: 1,
+            kind: 'thinking',
+            itemKey: buildJournalItemKey('thinking', turn.operationId),
+            status: 'completed',
+            payload: {
+              text: turn.thinking.trim(),
+              authorName: turn.botName,
+              botId: turn.botId,
+            },
+          });
+        }
+        for (let i = 0; i < (turn.toolTraces?.length ?? 0); i += 1) {
+          const trace = turn.toolTraces![i]!;
+          this.journalStore.upsertStreamItem({
+            sessionId,
+            channelId,
+            turnId: turn.operationId,
+            attemptId: 1,
+            kind: 'tool_call',
+            itemKey: buildJournalItemKey('tool_call', turn.operationId, i),
+            status: trace.ok ? 'completed' : 'failed',
+            payload: {
+              callId: `${turn.operationId}-t-${i}`,
+              name: trace.toolName,
+              state: trace.ok ? 'ok' : 'err',
+              summary: trace.summary,
+              command: trace.command,
+              exitCode: trace.exitCode,
+              authorName: turn.botName,
+              botId: turn.botId,
+            },
+          });
+        }
+        if (!turn.quiet && turn.reply?.trim()) {
+          this.journalStore.upsertStreamItem({
+            sessionId,
+            channelId,
+            turnId: turn.operationId,
+            attemptId: 1,
+            kind: 'assistant_text',
+            itemKey: buildJournalItemKey('assistant_text', turn.operationId),
+            status: 'completed',
+            payload: {
+              postId: turn.operationId,
+              text: turn.reply.trim(),
+              modelLabel: turn.modelLabel,
+              authorName: turn.botName,
+              botId: turn.botId,
+              durationMs: turn.durationMs,
+            },
+          });
+        } else if (turn.status === 'failed') {
+          this.journalStore.upsertStreamItem({
+            sessionId,
+            channelId,
+            turnId: turn.operationId,
+            attemptId: 1,
+            kind: 'turn_error',
+            itemKey: buildJournalItemKey('turn_error', turn.operationId, 1),
+            status: 'failed',
+            payload: {
+              reason: turn.error || 'Bot turn failed.',
+              errorKind: 'unknown_error',
+              retryable: true,
+              postId: turn.operationId,
+              sourcePostId: msg.id,
+              authorName: turn.botName,
+              botId: turn.botId,
+            },
+          });
+        } else if (turn.status === 'stopped' || turn.status === 'interrupted') {
+          this.journalStore.upsertStreamItem({
+            sessionId,
+            channelId,
+            turnId: turn.operationId,
+            attemptId: 1,
+            kind: 'turn_interrupted',
+            itemKey: buildJournalItemKey(
+              'turn_interrupted',
+              turn.operationId,
+              1,
+            ),
+            status: 'interrupted',
+            payload: {
+              reason: '已停止响应',
+              errorKind: 'user_stopped',
+              retryable: true,
+              postId: turn.operationId,
+              sourcePostId: msg.id,
+              authorName: turn.botName,
+              botId: turn.botId,
+            },
+          });
+        }
+      }
+    }
   }
 
   private enqueue<T>(groupId: string, fn: () => Promise<T>): Promise<T> {
@@ -407,6 +583,24 @@ export class BotGroupRuntime {
     });
 
     if (!result.deduplicated) {
+      if (this.journalStore) {
+        const entry = this.journalStore.upsertStreamItem({
+          sessionId: botRoomSessionId(input.groupId),
+          channelId: this.journalChannelId(threadId),
+          turnId: result.message.id,
+          attemptId: 1,
+          kind: 'user_message',
+          itemKey: buildJournalItemKey('user_message', result.message.id),
+          status: 'completed',
+          payload: {
+            postId: result.message.id,
+            content: result.message.text,
+            senderName: result.message.author.name,
+            senderKind: 'human',
+          },
+        });
+        this.emitJournalEntry(entry);
+      }
       this.emit('v4.bot_group.message', {
         groupId: input.groupId,
         message: result.message,
@@ -434,6 +628,12 @@ export class BotGroupRuntime {
         if (active) {
           active.controller.abort();
           this.activeTurns.delete(opId);
+          this.turnMachine?.failTurn(opId, active.attemptId, {
+            reason: '已停止响应',
+            kind: 'user_stopped',
+            retryable: true,
+            postId: opId,
+          });
         }
       }
       this.emit('v4.bot_group.stopped', {
@@ -442,6 +642,60 @@ export class BotGroupRuntime {
       });
       return outcome;
     });
+  }
+
+  async retryTurn(
+    groupId: string,
+    turnIdOrOperationId: string,
+  ): Promise<{
+    readonly ok: boolean;
+    readonly turn: SessionTurnSnapshot | null;
+    readonly operationId: string;
+    readonly attemptId: number;
+  }> {
+    const queued = await this.enqueue(groupId, async () => {
+      const requeued = this.store.requeueOperationForRetry(
+        groupId,
+        turnIdOrOperationId,
+      );
+      if (!requeued) {
+        throw new ForgeError(
+          'NOT_FOUND',
+          `Bot turn not found for retry: ${turnIdOrOperationId}`,
+          404,
+        );
+      }
+      const existingActive = this.activeTurns.get(
+        requeued.delivery.operationId,
+      );
+      if (existingActive) {
+        existingActive.controller.abort();
+        this.activeTurns.delete(requeued.delivery.operationId);
+      }
+      let turn: SessionTurnSnapshot | null = null;
+      let attemptId = 1;
+      if (this.turnMachine) {
+        const prepared = this.turnMachine.retryTurn({
+          sessionId: botRoomSessionId(groupId),
+          channelId: this.journalChannelId(requeued.delivery.threadId),
+          turnId: requeued.delivery.operationId,
+          sourcePostId: requeued.delivery.messageId,
+        });
+        turn = prepared.turn;
+        attemptId = prepared.nextAttemptId;
+      }
+      return {requeued, turn, attemptId};
+    });
+
+    this.scheduleDelivery(queued.requeued.delivery, {
+      prestartedAttemptId: queued.attemptId,
+    });
+    return {
+      ok: true,
+      turn: queued.turn,
+      operationId: queued.requeued.delivery.operationId,
+      attemptId: queued.attemptId,
+    };
   }
 
   async rewindGroup(
@@ -461,6 +715,10 @@ export class BotGroupRuntime {
           this.activeTurns.delete(opId);
         }
       }
+      this.journalStore?.deleteEntriesForTurns(botRoomSessionId(groupId), [
+        ...outcome.removedMessageIds,
+        ...outcome.stoppedOperationIds,
+      ]);
       this.emit('v4.bot_group.updated', {
         group: this.store.getGroup(groupId),
       });
@@ -507,11 +765,14 @@ export class BotGroupRuntime {
     if (next) next();
   }
 
-  private scheduleDelivery(delivery: PendingGroupDelivery): void {
+  private scheduleDelivery(
+    delivery: PendingGroupDelivery,
+    options?: {readonly prestartedAttemptId?: number},
+  ): void {
     const task = (async () => {
       await this.acquireTurnSlot();
       try {
-        await this.executeDelivery(delivery);
+        await this.executeDelivery(delivery, options);
       } finally {
         this.releaseTurnSlot();
       }
@@ -521,12 +782,18 @@ export class BotGroupRuntime {
     this.inflightTasks.add(task);
   }
 
-  private async executeDelivery(delivery: PendingGroupDelivery): Promise<void> {
+  private async executeDelivery(
+    delivery: PendingGroupDelivery,
+    options?: {readonly prestartedAttemptId?: number},
+  ): Promise<void> {
     const claimed = this.store.markOperationRunning(delivery.operationId);
     if (!claimed) return;
 
     const controller = new AbortController();
+    const roomSessionId = botRoomSessionId(delivery.groupId);
+    const channelId = this.journalChannelId(delivery.threadId);
     let activeSessionId = '';
+    let attemptId = options?.prestartedAttemptId ?? 1;
 
     try {
       const group = this.store.getGroup(delivery.groupId);
@@ -567,12 +834,61 @@ export class BotGroupRuntime {
           bot.id,
           cli === previousCli ? member.sessionId : member.sessionId + '-' + cli,
         );
+      const activeModelLabel =
+        run?.model || bot.model || cli || bot.primaryCli || 'bot';
+
+      if (this.turnMachine) {
+        const existingTurn = this.turnMachine.getTurn(delivery.operationId);
+        if (
+          options?.prestartedAttemptId &&
+          existingTurn &&
+          existingTurn.attemptId === options.prestartedAttemptId &&
+          existingTurn.state === 'running'
+        ) {
+          attemptId = existingTurn.attemptId;
+        } else if (existingTurn?.state === 'running') {
+          const retried = this.turnMachine.retryTurn({
+            sessionId: roomSessionId,
+            channelId,
+            turnId: delivery.operationId,
+            sourcePostId: delivery.messageId,
+            modelLabel: activeModelLabel,
+            provider: cli,
+          });
+          attemptId = retried.nextAttemptId;
+          retried.controller.signal.addEventListener(
+            'abort',
+            () => controller.abort(retried.controller.signal.reason),
+            {once: true},
+          );
+        } else {
+          const started = this.turnMachine.startTurn({
+            sessionId: roomSessionId,
+            channelId,
+            sourcePostId: delivery.messageId,
+            turnId: delivery.operationId,
+            modelLabel: activeModelLabel,
+            provider: cli,
+          });
+          attemptId = started.turn.attemptId;
+          started.controller.signal.addEventListener(
+            'abort',
+            () => controller.abort(started.controller.signal.reason),
+            {once: true},
+          );
+        }
+      }
+
+      const isCurrentAttempt = () =>
+        !this.turnMachine ||
+        this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId);
 
       const activeEntry = {
         groupId: delivery.groupId,
         groupName: group.name,
         botId: delivery.botId,
         sessionId: activeSessionId,
+        attemptId,
         controller,
         activity: `在 ${group.name} 思考中…`,
         startedAt: startedMs,
@@ -593,26 +909,23 @@ export class BotGroupRuntime {
         .filter(m => m.botId !== bot.id)
         .map(m => this.botWorkspaces.list().find(b => b.id === m.botId)?.name)
         .filter((name): name is string => Boolean(name));
-      const soul = this.botWorkspaces.readDocument(bot.id, 'SOUL.md');
-      const systemPrompt = [
-        isBotHomeRoom(group.id)
-          ? `You are "${bot.name}" in your private Home chat with the user. Respond directly to the user.`
-          : `You are "${bot.name}" participating in the shared multi-bot room "${group.name}".`,
-        peerNames.length > 0
-          ? `Other room members: ${peerNames.join(', ')}.`
-          : '',
-        !isBotHomeRoom(group.id) &&
-          'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
-        'Inspection & read-only discipline: you may use read-only file/shell inspection (`read`, `bash` read commands) to verify real source files, tests, or git state before making claims. Never edit project source files directly inside a group room; code edits must be delegated to isolated worktree workers.',
-        'Conciseness rule: lead with your core conclusion in 1 sentence, followed by crisp evidence-backed bullets (prefer under ~180 words unless a spec requires exact items). Do not repeat points already settled.',
-        !isBotHomeRoom(group.id) &&
-          'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
-        !isBotHomeRoom(group.id) &&
-          `Quiet rule: if you have nothing substantive to add, reply with exactly ${BOT_QUIET_MARKER}.`,
-        soul ? `\n---\n${soul.slice(0, 3000)}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+      const systemPrompt = buildBotIdentitySystemPrompt({
+        botWorkspaces: this.botWorkspaces,
+        bot,
+        roomName: group.name,
+        isHomeRoom: home,
+        peerNames,
+      });
+
+      const recordedToolKeys = new Set<string>();
+      const botMeta = {
+        authorName: bot.name,
+        botId: bot.id,
+        avatar: bot.avatar ?? null,
+        avatarColor: bot.avatarColor ?? null,
+        avatarOutfit: bot.avatarOutfit ?? null,
+        isGroupRoom: !home,
+      };
 
       const invokeInput: GroupMemberInvokeInput = {
         group,
@@ -664,6 +977,45 @@ export class BotGroupRuntime {
           });
         },
         onStream: patch => {
+          if (this.journalStore && isCurrentAttempt()) {
+            if (patch.liveThinking?.trim()) {
+              const entry = this.journalStore.upsertStreamItem({
+                sessionId: roomSessionId,
+                channelId,
+                turnId: delivery.operationId,
+                attemptId,
+                kind: 'thinking',
+                itemKey: buildJournalItemKey('thinking', delivery.operationId),
+                status: 'streaming',
+                payload: {
+                  text: patch.liveThinking.trim(),
+                  ...botMeta,
+                },
+              });
+              this.emitJournalEntry(entry);
+            }
+            if (patch.liveText?.trim()) {
+              const entry = this.journalStore.upsertStreamItem({
+                sessionId: roomSessionId,
+                channelId,
+                turnId: delivery.operationId,
+                attemptId,
+                kind: 'assistant_text',
+                itemKey: buildJournalItemKey(
+                  'assistant_text',
+                  delivery.operationId,
+                ),
+                status: 'streaming',
+                payload: {
+                  postId: delivery.operationId,
+                  text: patch.liveText,
+                  modelLabel: activeModelLabel,
+                  ...botMeta,
+                },
+              });
+              this.emitJournalEntry(entry);
+            }
+          }
           this.emit('v4.bot_group.turn_stream', {
             groupId: delivery.groupId,
             messageId: delivery.messageId,
@@ -679,7 +1031,51 @@ export class BotGroupRuntime {
       };
       const outcome = this.customInvoke
         ? await this.customInvoke(invokeInput)
-        : await this.defaultInvokeMember(invokeInput);
+        : await this.defaultInvokeMember(invokeInput, calls => {
+            if (!this.journalStore || !isCurrentAttempt()) return;
+            for (let idx = 0; idx < calls.length; idx += 1) {
+              const call = calls[idx]!;
+              const callId =
+                call.callId || `${delivery.operationId}-tool-${idx}`;
+              const itemKey = buildJournalItemKey('tool_call', callId);
+              const cmd =
+                call.shell.command?.trim() ||
+                call.shell.description?.trim() ||
+                call.toolName;
+              const finished =
+                call.shell.exitCode !== undefined &&
+                call.shell.exitCode !== null;
+              const ok = finished ? call.shell.exitCode === 0 : true;
+              if (!recordedToolKeys.has(itemKey)) {
+                recordedToolKeys.add(itemKey);
+                this.turnMachine?.recordToolStart(
+                  delivery.operationId,
+                  attemptId,
+                  call.toolName,
+                );
+              }
+              const entry = this.journalStore.upsertStreamItem({
+                sessionId: roomSessionId,
+                channelId,
+                turnId: delivery.operationId,
+                attemptId,
+                kind: 'tool_call',
+                itemKey,
+                status: finished ? (ok ? 'completed' : 'failed') : 'running',
+                payload: {
+                  callId,
+                  name: call.toolName,
+                  state: finished ? (ok ? 'ok' : 'err') : 'busy',
+                  summary: cmd,
+                  command: call.shell.command?.trim() || undefined,
+                  output: call.shell.output?.trim() || undefined,
+                  exitCode: call.shell.exitCode ?? undefined,
+                  ...botMeta,
+                },
+              });
+              this.emitJournalEntry(entry);
+            }
+          });
       const durationMs =
         outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
@@ -708,6 +1104,14 @@ export class BotGroupRuntime {
             completedAt: new Date().toISOString(),
           },
         );
+        if (isCurrentAttempt()) {
+          this.turnMachine?.failTurn(delivery.operationId, attemptId, {
+            reason: '已停止响应',
+            kind: 'user_stopped',
+            retryable: true,
+            postId: delivery.operationId,
+          });
+        }
         if (stoppedMsg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
@@ -729,6 +1133,18 @@ export class BotGroupRuntime {
             completedAt,
           },
         );
+        if (isCurrentAttempt()) {
+          this.turnMachine?.failTurn(delivery.operationId, attemptId, {
+            reason: outcome.error,
+            kind: /timeout|timed out|stalled/i.test(outcome.error)
+              ? 'idle_timeout'
+              : /unauthorized|401|auth/i.test(outcome.error)
+                ? 'auth_error'
+                : 'transient_error',
+            retryable: true,
+            postId: delivery.operationId,
+          });
+        }
         if (failedMsg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
@@ -736,6 +1152,53 @@ export class BotGroupRuntime {
           });
         }
         return;
+      }
+
+      if (this.journalStore && isCurrentAttempt()) {
+        if (outcome.thinking?.trim()) {
+          const thinkEntry = this.journalStore.upsertStreamItem({
+            sessionId: roomSessionId,
+            channelId,
+            turnId: delivery.operationId,
+            attemptId,
+            kind: 'thinking',
+            itemKey: buildJournalItemKey('thinking', delivery.operationId),
+            status: 'completed',
+            payload: {
+              text: outcome.thinking.trim(),
+              ...botMeta,
+            },
+          });
+          this.emitJournalEntry(thinkEntry);
+        }
+        if (outcome.toolTraces?.length) {
+          for (let i = 0; i < outcome.toolTraces.length; i += 1) {
+            const trace = outcome.toolTraces[i]!;
+            const traceKey = buildJournalItemKey(
+              'tool_call',
+              `${delivery.operationId}-trace-${i}`,
+            );
+            const traceEntry = this.journalStore.upsertStreamItem({
+              sessionId: roomSessionId,
+              channelId,
+              turnId: delivery.operationId,
+              attemptId,
+              kind: 'tool_call',
+              itemKey: traceKey,
+              status: trace.ok ? 'completed' : 'failed',
+              payload: {
+                callId: `${delivery.operationId}-trace-${i}`,
+                name: trace.toolName,
+                state: trace.ok ? 'ok' : 'err',
+                summary: trace.summary,
+                command: trace.command,
+                exitCode: trace.exitCode,
+                ...botMeta,
+              },
+            });
+            this.emitJournalEntry(traceEntry);
+          }
+        }
       }
 
       if (isQuietBotResult(outcome.text)) {
@@ -756,6 +1219,13 @@ export class BotGroupRuntime {
             completedAt,
           },
         );
+        if (isCurrentAttempt()) {
+          this.turnMachine?.completeTurn(delivery.operationId, attemptId, {
+            modelLabel: outcome.modelLabel,
+            postId: delivery.operationId,
+            summary: 'quiet',
+          });
+        }
         if (quietMsg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
@@ -782,6 +1252,34 @@ export class BotGroupRuntime {
           completedAt,
         },
       );
+      if (this.journalStore && isCurrentAttempt()) {
+        if (cleanedReply) {
+          const textEntry = this.journalStore.upsertStreamItem({
+            sessionId: roomSessionId,
+            channelId,
+            turnId: delivery.operationId,
+            attemptId,
+            kind: 'assistant_text',
+            itemKey: buildJournalItemKey(
+              'assistant_text',
+              delivery.operationId,
+            ),
+            status: 'completed',
+            payload: {
+              postId: delivery.operationId,
+              text: cleanedReply,
+              modelLabel: outcome.modelLabel,
+              durationMs,
+              ...botMeta,
+            },
+          });
+          this.emitJournalEntry(textEntry);
+        }
+        this.turnMachine?.completeTurn(delivery.operationId, attemptId, {
+          modelLabel: outcome.modelLabel,
+          postId: delivery.operationId,
+        });
+      }
       if (settledMsg) {
         this.emit('v4.bot_group.message', {
           groupId: delivery.groupId,
@@ -797,15 +1295,29 @@ export class BotGroupRuntime {
       }
     } catch (error) {
       if (!controller.signal.aborted) {
+        const message = error instanceof Error ? error.message : String(error);
         const msg = this.store.updateTurn(
           delivery.messageId,
           delivery.operationId,
           {
             status: 'failed',
-            error: error instanceof Error ? error.message : String(error),
+            error: message,
             completedAt: new Date().toISOString(),
           },
         );
+        if (
+          !this.turnMachine ||
+          this.turnMachine.isCurrentAttempt(delivery.operationId, attemptId)
+        ) {
+          this.turnMachine?.failTurn(delivery.operationId, attemptId, {
+            reason: message,
+            kind: /timeout|timed out|stalled/i.test(message)
+              ? 'idle_timeout'
+              : 'transient_error',
+            retryable: true,
+            postId: delivery.operationId,
+          });
+        }
         if (msg) {
           this.emit('v4.bot_group.message', {
             groupId: delivery.groupId,
@@ -820,6 +1332,18 @@ export class BotGroupRuntime {
 
   private async defaultInvokeMember(
     input: GroupMemberInvokeInput,
+    onShellCalls?: (
+      calls: readonly {
+        readonly callId?: string;
+        readonly toolName: string;
+        readonly shell: {
+          readonly command?: string;
+          readonly description?: string;
+          readonly output?: string;
+          readonly exitCode?: number | null;
+        };
+      }[],
+    ) => void,
   ): Promise<GroupMemberInvokeResult> {
     const offlineDeterministic =
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
@@ -855,10 +1379,12 @@ export class BotGroupRuntime {
           persistSession: true,
           resumeSessionId: input.member.providerSessionId,
           signal: input.signal,
-          cliTimeoutMs: 180_000,
           systemPrompt: input.systemPrompt,
           userPrompt: input.userPrompt,
+          onThinkingText: thinking =>
+            input.onStream?.({liveThinking: thinking}),
           onShellCalls: calls => {
+            onShellCalls?.(calls);
             const latest = calls.at(-1);
             if (!latest) return;
             const cmd =
