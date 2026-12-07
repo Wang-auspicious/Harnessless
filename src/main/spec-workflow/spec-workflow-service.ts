@@ -1368,7 +1368,7 @@ export class SpecWorkflowService {
       '',
       '## Critique Protocol (Strict)',
       'Review the draft from this zero-history context. Check that each required acceptance criterion has a feasible verification method, testable boundaries, and a clear expected result. Cite the affected requirement or acceptance criterion and the spec location.',
-      'Be concise (at most 5 findings total, 1-2 lines each). Start each finding on its own line using one of these exact prefixes:',
+      'Be concise (at most 3 findings total, 1-2 lines each). Do NOT edit files, do NOT @mention other bots in your reply, and do NOT flag draft/version frontmatter fields (freeze updates them automatically). Start each finding on its own line using one of these exact prefixes:',
       '[BLOCKING] [spec.md] <defect + concrete fix>',
       '[ADVISORY] [test.md] <non-blocking suggestion>',
       'If there are no blocking defects, reply APPROVE (or NO_REPLY if another reviewer already covered your domain).',
@@ -1624,15 +1624,31 @@ ${renderDeltaSections(reqs)}
       generated.push(`${baseDir}/spec.md`);
     }
 
-    // 4. tasks.md
+    // 4. tasks.md — concrete OpenSpec hierarchical tasks with scope, AC IDs, and executable verification checks
+    const acIdsByReq = new Map<string, string[]>();
+    for (const c of acceptance?.criteria ?? []) {
+      const list = acIdsByReq.get(c.requirementId) ?? [];
+      list.push(c.id);
+      acIdsByReq.set(c.requirementId, list);
+    }
+    const cleanInline = (raw: string, maxLen = 140) => {
+      const flat = raw.replace(/\s+/g, ' ').trim();
+      return flat.length <= maxLen ? flat : `${flat.slice(0, maxLen - 1)}…`;
+    };
     const taskLines = reqs
       .map((r, idx) => {
         const tid = `T${idx + 1}`;
         const prev = idx > 0 ? `T${idx}` : '-';
+        const detailText = cleanInline(r.detail || r.title, 140);
+        const checkText = cleanInline(r.verificationCheck || 'npm test', 120);
+        const acIds = acIdsByReq.get(r.reqId) ?? [];
+        const acTag =
+          acIds.length > 0 ? `（验收标准: ${acIds.join(', ')}）` : '';
+        const modTag = r.moduleName ? `[${r.moduleName}] ` : '';
         return [
-          `- [ ] **${tid}** ${r.title} <!-- id:${tid} parent:- deps:${prev} owner:${r.owner} cp:cp-${idx + 1} req:${r.reqId} -->`,
-          `  - [ ] **${tid}.1** 实现 ${r.reqId} 核心改动 <!-- id:${tid}.1 parent:${tid} deps:- owner:${r.owner} -->`,
-          `  - [ ] **${tid}.2** 运行 ${r.reqId} 真实环境验收 <!-- id:${tid}.2 parent:${tid} deps:${tid}.1 owner:qa-visual-verifier -->`,
+          `- [ ] **${tid}** [${r.deltaKind} · ${r.reqId}] ${modTag}${r.title} <!-- id:${tid} parent:- deps:${prev} owner:${r.owner} cp:cp-${idx + 1} req:${r.reqId} -->`,
+          `  - [ ] **${tid}.1** 实现 ${r.reqId}: ${detailText} <!-- id:${tid}.1 parent:${tid} deps:- owner:${r.owner} -->`,
+          `  - [ ] **${tid}.2** 独立审校与真实验证 ${r.reqId}${acTag}: 执行 \`${checkText}\` 并留存运行证据 <!-- id:${tid}.2 parent:${tid} deps:${tid}.1 owner:qa-visual-verifier -->`,
         ].join('\n');
       })
       .join('\n');
@@ -1648,6 +1664,8 @@ depends_on:
   - spec@1.0.0
 updated_at: ${now}
 ---
+
+# Implementation & Verification Tasks: ${workflow.rawRequest}
 
 <!-- stage: S1 | name: 工程实现与真实验收 | gate: consistency-and-e2e -->
 ${taskLines}

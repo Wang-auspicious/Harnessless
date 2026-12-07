@@ -170,6 +170,71 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
       },
     },
   },
+  {
+    name: 'spec_workflow_run',
+    description:
+      'Drive the official 7-file OpenSpec workflow (proposal.md, prd.md, design.md, spec.md, tasks.md, test.md, evidence.md) and Multi-Bot Spec Review Group in the active workspace. Use action="start" to create concrete OpenSpec docs with structured requirements & acceptancePlan, action="review" to run PM/Architect/Critic/QA multi-bot group review, action="freeze" to confirm, freeze, and hand off tasks, or action="status" to inspect existing workflows.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['start', 'review', 'freeze', 'status'],
+        },
+        workflowId: {type: 'string'},
+        changeId: {type: 'string'},
+        rawRequest: {type: 'string'},
+        runtimeEnvSetup: {type: 'string'},
+        nonGoals: {type: 'array', items: {type: 'string'}},
+        requirements: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              reqId: {type: 'string'},
+              title: {type: 'string'},
+              deltaKind: {
+                type: 'string',
+                enum: ['ADDED', 'MODIFIED', 'REMOVED'],
+              },
+              detail: {type: 'string'},
+              owner: {type: 'string'},
+              verificationCheck: {type: 'string'},
+              moduleName: {type: 'string'},
+            },
+            required: [
+              'reqId',
+              'title',
+              'deltaKind',
+              'detail',
+              'owner',
+              'verificationCheck',
+            ],
+          },
+        },
+        acceptancePlan: {
+          type: 'object',
+          description:
+            'Optional QA acceptance plan. Omit during initial drafting if test files do not exist yet; when provided, MUST include both `criteria` ([{id, requirementId, required: true, kind: "functional"|"nonfunctional"|"integration"|"ui"|"human_visual", condition}]) AND `policy` ({schemaVersion: 2, tasks: {"Suite/Name": {framework: "node", level: "unit"|"system"|"acceptance", files: ["tests/..."], acceptanceCases: {"AC-01": "exact test name"}}}, integrationGroups: [...]}).',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'qa_acceptance_run',
+    description:
+      'Execute the evidence-driven QA acceptance pipeline (TestPilot unit/integration/browser suites + screenshot capture + independent review receipt) for a frozen OpenSpec workflow so the interactive QualityAcceptanceCard renders inside Project Chat for human approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        workflowId: {type: 'string'},
+        runTitle: {type: 'string'},
+        reviewSummary: {type: 'string'},
+      },
+      required: ['workflowId'],
+    },
+  },
 ];
 
 export function buildHostToolDefinitions(

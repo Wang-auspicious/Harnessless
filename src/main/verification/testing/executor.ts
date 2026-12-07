@@ -283,6 +283,7 @@ export async function executeTestSuite(input: {
         args: command.args,
         extraEnv: {
           ...command.extraEnv,
+          HARNESSLESS_TEST_ARTIFACTS_DIR: join(dir, 'browser'),
           ...(target
             ? {
                 HARNESSLESS_TEST_BASE_URL: target.baseUrl,
@@ -341,9 +342,10 @@ export async function executeTestSuite(input: {
       timedOut: run.timedOut,
       log,
     };
+    const collectedArtifacts = browserArtifacts(join(dir, 'browser'));
     const artifacts =
-      plan.framework === 'playwright'
-        ? browserArtifacts(join(dir, 'browser'))
+      plan.framework === 'playwright' || collectedArtifacts.length > 0
+        ? collectedArtifacts
         : undefined;
     return {
       ...result,
