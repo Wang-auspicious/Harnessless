@@ -35,8 +35,6 @@ import {
 import type {
   AgentBindingKind,
   BoardSceneDoc,
-  ChiefToolLiveEvent,
-  ChiefTurnLiveState,
   DashboardSummaryPayload,
   GatewaySnapshot,
   HostedAppCard,
@@ -47,7 +45,9 @@ import type {
   PostAttachment,
   ProviderPresetKind,
   RoutingStrategy,
+  SessionJournalEntry,
   SessionMode,
+  SessionTurnSnapshot,
   ShipReviewFinding,
   TaskMutation,
   TaskNodeRole,
@@ -56,6 +56,15 @@ import type {
   V4SessionDetail,
   WorkspaceTabId,
 } from '../api/v4-types.ts';
+import {
+  applySupersededAttempt,
+  createOptimisticRetryState,
+  isActiveTurnState,
+  isTerminalTurnState,
+  shouldAcceptJournalEntry,
+  shouldAcceptTurnStateUpdate,
+  upsertSessionJournalEntry,
+} from '../components/session/session-timeline-projection.ts';
 import type {DiscoveredLocalCli} from '../../../main/providers/local-cli-discovery.ts';
 import type {WorkspaceProjectReference} from '../../../shared/v4-types.ts';
 import {BOT_INBOX_SESSION_ID} from '../../../shared/bot-chat.ts';
@@ -68,7 +77,6 @@ import {
   type DrawerTaskItem,
 } from '../components/v4/CenterEdgeTaskDrawer.tsx';
 import {FormalDecisionAnswer} from '../components/v4/FormalDecision.tsx';
-import type {SwarmSnapshot, TaskPhaseId} from '../../../shared/swarm-types.ts';
 import type {
   SuperAgentAttentionItem,
   SuperAgentOverviewPayload,
@@ -609,9 +617,6 @@ export function ForgeStudioApp({
   const [pendingCommandApprovals, setPendingCommandApprovals] = useState<
     readonly PendingApprovalRecord[]
   >([]);
-  const [swarmSnapshot, setSwarmSnapshot] = useState<SwarmSnapshot | null>(
-    null,
-  );
   const [superagentOverview, setSuperagentOverview] =
     useState<SuperAgentOverviewPayload | null>(null);
   const [focusedDecision, setFocusedDecision] =
@@ -649,15 +654,25 @@ export function ForgeStudioApp({
   const [focusedThreadEvents, setFocusedThreadEvents] = useState<
     readonly UnifiedThreadEventItem[]
   >([]);
-  const [liveTurns, setLiveTurns] = useState<
-    Record<string, ChiefTurnLiveState>
-  >({});
-  const chiefLiveState = activeSessionId
-    ? (liveTurns[activeSessionId] ?? null)
-    : null;
-  const [chiefToolEvents, setChiefToolEvents] = useState<
-    readonly ChiefToolLiveEvent[]
+  const [sessionJournalEntries, setSessionJournalEntries] = useState<
+    readonly SessionJournalEntry[]
   >([]);
+  const [activeTurnsBySession, setActiveTurnsBySession] = useState<
+    Record<string, SessionTurnSnapshot>
+  >({});
+  const [latestSessionTurn, setLatestSessionTurn] =
+    useState<SessionTurnSnapshot | null>(null);
+  const [supersededByTurn, setSupersededByTurn] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
+  const activeSessionTurn = activeSessionId
+    ? (activeTurnsBySession[activeSessionId] ?? null)
+    : null;
+  const activeSessionTurnRef = useRef<SessionTurnSnapshot | null>(null);
+  activeSessionTurnRef.current = activeSessionTurn;
+  const supersededByTurnRef =
+    useRef<ReadonlyMap<string, number>>(supersededByTurn);
+  supersededByTurnRef.current = supersededByTurn;
   const [focusedDocBlockId, setFocusedDocBlockId] = useState<string | null>(
     null,
   );
@@ -696,7 +711,9 @@ export function ForgeStudioApp({
     setFocusedThreadEvents([]);
     detailRequest.current++;
     setPendingCommandApprovals([]);
-    setSwarmSnapshot(null);
+    setSessionJournalEntries([]);
+    setLatestSessionTurn(null);
+    setSupersededByTurn(new Map());
     setTwinGraph(null);
     setSessionPlan(null);
     setSessionLoadError(null);
@@ -826,19 +843,41 @@ export function ForgeStudioApp({
       const request = ++detailRequest.current;
       try {
         const isInbox = sessionId === BOT_INBOX_SESSION_ID;
-        const [next, appr, swarm, twinRes, planRes] = await Promise.all([
+        const [next, appr, journalRes, twinRes, planRes] = await Promise.all([
           isInbox
             ? v4Api.openBotInbox(preferences.language)
             : v4Api.getSession(sessionId),
           v4Api.listCommandApprovals(sessionId).catch(() => null),
-          v4Api.getSwarmSnapshot(sessionId).catch(() => null),
+          v4Api.getSessionJournal(sessionId).catch(() => null),
           isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
           isInbox ? null : v4Api.getSessionPlan(sessionId).catch(() => null),
         ]);
         if (request !== detailRequest.current) return;
         setDetail(next);
         if (appr) setPendingCommandApprovals(appr.approvals);
-        setSwarmSnapshot(swarm);
+        if (journalRes) {
+          setSessionJournalEntries(journalRes.entries);
+          setLatestSessionTurn(journalRes.latestTurn ?? journalRes.activeTurn);
+          setActiveTurnsBySession(prev => {
+            const current = prev[sessionId] ?? null;
+            const incoming = journalRes.activeTurn ?? journalRes.latestTurn;
+            if (!incoming) {
+              if (!current) return prev;
+              const copy = {...prev};
+              delete copy[sessionId];
+              return copy;
+            }
+            if (current && !shouldAcceptTurnStateUpdate(current, incoming)) {
+              return prev;
+            }
+            if (isActiveTurnState(incoming.state)) {
+              return {...prev, [sessionId]: incoming};
+            }
+            const copy = {...prev};
+            delete copy[sessionId];
+            return copy;
+          });
+        }
         setTwinGraph(twinRes?.graph ?? null);
         setSessionPlan(planRes?.plan ?? null);
         setPreferredMode(next.session.mode);
@@ -850,51 +889,6 @@ export function ForgeStudioApp({
       }
     },
     [preferences.language],
-  );
-
-  const handleResumeSwarmThread = useCallback(
-    async (threadId: string, decision: 'approve' | 'reject'): Promise<void> => {
-      if (!activeSessionId) return;
-      setBusy(true);
-      try {
-        const res = await v4Api.resumeSwarmThread(activeSessionId, threadId, {
-          decision,
-          language: preferences.language,
-        });
-        setSwarmSnapshot(res.snapshot);
-        await loadSessionDetail(activeSessionId);
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [activeSessionId, preferences.language, loadSessionDetail],
-  );
-
-  const handleDispatchSwarmThread = useCallback(
-    async (input: {
-      readonly title: string;
-      readonly goal: string;
-      readonly phaseId: TaskPhaseId;
-      readonly fileScope: readonly string[];
-    }): Promise<void> => {
-      if (!activeSessionId) return;
-      setBusy(true);
-      try {
-        const res = await v4Api.dispatchSwarmThreads(activeSessionId, {
-          threads: [input],
-          language: preferences.language,
-        });
-        setSwarmSnapshot(res.snapshot);
-        await loadSessionDetail(activeSessionId);
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [activeSessionId, preferences.language, loadSessionDetail],
   );
 
   const loadBootstrap = useCallback(async () => {
@@ -1007,8 +1001,8 @@ export function ForgeStudioApp({
       setBusy(true);
       try {
         if (item.threadId) {
-          await v4Api.resumeSwarmThread(item.sessionId, item.threadId, {
-            decision,
+          await v4Api.steerThread(item.threadId, {
+            action: decision === 'approve' ? 'continue' : 'pause',
             language: preferences.language,
           });
         } else if (item.approvalId) {
@@ -1262,39 +1256,81 @@ export function ForgeStudioApp({
         }
         return;
       }
-      if (ev.type.startsWith('session.')) return;
-      if (ev.type === 'v4.chief.status' && ev.status) {
-        const nextStatus = ev.status;
-        setLiveTurns(prev => {
-          if (nextStatus.phase !== 'done' && nextStatus.phase !== 'failed')
-            return {...prev, [nextStatus.sessionId]: nextStatus};
-          if (prev[nextStatus.sessionId]?.postId !== nextStatus.postId)
-            return prev;
-          const next = {...prev};
-          delete next[nextStatus.sessionId];
-          return next;
+      if (ev.type === 'session.turn.state' && ev.turn) {
+        const nextTurn = ev.turn;
+        setActiveTurnsBySession(prev => {
+          const current = prev[nextTurn.sessionId] ?? null;
+          if (!shouldAcceptTurnStateUpdate(current, nextTurn)) return prev;
+          if (isActiveTurnState(nextTurn.state)) {
+            return {...prev, [nextTurn.sessionId]: nextTurn};
+          }
+          if (!current) return prev;
+          const copy = {...prev};
+          delete copy[nextTurn.sessionId];
+          return copy;
         });
-        if (nextStatus.phase === 'done' || nextStatus.phase === 'failed') {
-          queued = true;
-          needsDetail ||= Boolean(
-            activeSessionId &&
-            (!ev.sessionId || ev.sessionId === activeSessionId),
+        if (activeSessionId && nextTurn.sessionId === activeSessionId) {
+          setLatestSessionTurn(prev =>
+            shouldAcceptTurnStateUpdate(prev, nextTurn) ? nextTurn : prev,
           );
-          void refresh();
+          if (isTerminalTurnState(nextTurn.state)) {
+            queued = true;
+            needsDetail = true;
+            void refresh();
+          }
         }
         return;
       }
-      if (ev.type === 'v4.chief.tool' && ev.event && 'callId' in ev.event) {
-        const toolEv = ev.event;
-        setChiefToolEvents(prev => {
-          const next = prev.slice();
-          const idx = next.findIndex(item => item.callId === toolEv.callId);
-          if (idx >= 0) next[idx] = toolEv;
-          else next.push(toolEv);
-          return next.slice(-24);
-        });
+      if (
+        ev.type === 'session.journal.superseded' &&
+        ev.turnId &&
+        typeof ev.supersededAttemptId === 'number' &&
+        typeof ev.nextAttemptId === 'number'
+      ) {
+        const supersededEvent = {
+          sessionId: ev.sessionId ?? activeSessionId ?? '',
+          channelId: ev.channelId ?? '',
+          turnId: ev.turnId,
+          supersededAttemptId: ev.supersededAttemptId,
+          nextAttemptId: ev.nextAttemptId,
+        };
+        if (!activeSessionId || supersededEvent.sessionId === activeSessionId) {
+          setSupersededByTurn(prev => {
+            const next = new Map(prev);
+            const cur = next.get(supersededEvent.turnId) ?? 0;
+            if (supersededEvent.supersededAttemptId > cur) {
+              next.set(
+                supersededEvent.turnId,
+                supersededEvent.supersededAttemptId,
+              );
+            }
+            return next;
+          });
+          setSessionJournalEntries(prev =>
+            applySupersededAttempt(prev, supersededEvent),
+          );
+        }
         return;
       }
+      if (ev.type === 'session.journal.entry' && ev.entry) {
+        const entry = ev.entry;
+        if (activeSessionId && entry.sessionId === activeSessionId) {
+          if (
+            shouldAcceptJournalEntry(
+              activeSessionTurnRef.current,
+              entry,
+              supersededByTurnRef.current,
+            )
+          ) {
+            setSessionJournalEntries(prev =>
+              upsertSessionJournalEntry(prev, entry),
+            );
+          }
+        }
+        return;
+      }
+      if (ev.type.startsWith('session.')) return;
+      if (ev.type === 'v4.chief.status' || ev.type === 'v4.chief.tool') return;
       if (ev.type === 'v4.thread.updated' && ev.thread) {
         const updated = ev.thread;
         setLiveThreads(prev => {
@@ -3035,20 +3071,66 @@ export function ForgeStudioApp({
 
   const handleRetrySessionTurn = async (input: {
     readonly noticePostId: string;
+    readonly turnId?: string;
+    readonly sourcePostId?: string;
+    readonly failedAttemptId?: number;
     readonly composerRun?: ConversationRunOptions;
     readonly thinkingLevel?: ChatReasoningEffort;
   }): Promise<boolean> => {
     const sid = selectedSession.current ?? activeSessionId;
     if (!sid) return false;
-    let retried = false;
-    await withChatBusy(async claim => {
-      claim(sid);
-      const res = await v4Api.retrySessionTurn(sid, input);
-      if (res.session) applySessionDetail(res.session);
-      await loadSessionDetail(sid);
-      retried = res.retried;
+    const targetTurnId =
+      input.turnId ?? input.sourcePostId ?? input.noticePostId;
+    const channelId = detail?.channels?.[0]?.id ?? activeChannel;
+    const optimistic = createOptimisticRetryState({
+      currentTurn: activeSessionTurnRef.current ?? latestSessionTurn,
+      sessionId: sid,
+      channelId,
+      turnId: targetTurnId,
+      sourcePostId: input.sourcePostId ?? targetTurnId,
+      failedAttemptId: input.failedAttemptId,
+      modelLabel: input.composerRun?.model ?? null,
     });
-    return retried;
+    // Immediately supersede old failure card and illuminate the Stop button before HTTP resolves.
+    setSupersededByTurn(prev => {
+      const next = new Map(prev);
+      const prevMax = next.get(targetTurnId) ?? 0;
+      next.set(
+        targetTurnId,
+        Math.max(prevMax, optimistic.supersededEvent.supersededAttemptId),
+      );
+      return next;
+    });
+    setSessionJournalEntries(prev =>
+      applySupersededAttempt(prev, optimistic.supersededEvent),
+    );
+    setActiveTurnsBySession(prev => ({...prev, [sid]: optimistic.turn}));
+    setLatestSessionTurn(optimistic.turn);
+
+    try {
+      const res = await v4Api.retrySessionTurn(sid, {
+        noticePostId: input.noticePostId,
+        turnId: input.turnId,
+        composerRun: input.composerRun,
+        thinkingLevel: input.thinkingLevel,
+      });
+      if (res.session) applySessionDetail(res.session);
+      if (res.retried && typeof res.attemptId === 'number') {
+        const syncedTurn: SessionTurnSnapshot = {
+          ...optimistic.turn,
+          turnId: res.turnId ?? optimistic.turn.turnId,
+          sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
+          attemptId: res.attemptId,
+        };
+        setActiveTurnsBySession(prev => ({...prev, [sid]: syncedTurn}));
+        setLatestSessionTurn(syncedTurn);
+      }
+      return res.retried;
+    } catch (err) {
+      setErrorText(err instanceof Error ? err.message : String(err));
+      void loadSessionDetail(sid);
+      return false;
+    }
   };
 
   const handleActivateProfile = async (profileId: string): Promise<void> => {
@@ -3306,8 +3388,6 @@ export function ForgeStudioApp({
     gateway?.profiles.find(p => p.active)?.name ?? 'Gateway';
   const language: StudioLang = preferences.language;
 
-  const allSwarmThreads = swarmSnapshot?.threads ?? [];
-
   const refreshComposerModels = useCallback(() => {
     void v4Api
       .getDetectedClis()
@@ -3543,16 +3623,7 @@ export function ForgeStudioApp({
           handleSelectChannel(ch);
         }}
         onCreateChannel={detail ? handleCreateChannel : undefined}
-        swarmThreads={allSwarmThreads}
-        activeSwarmThreadId={null}
-        onOpenSwarmThread={rootPostId => {
-          if (activeSessionId) {
-            setActiveCenterTabId(`sess-${activeSessionId}`);
-          }
-          openInspectorTab('thread', {threadId: rootPostId});
-          setSidebarThread(true);
-          setInspectorOpen(false);
-        }}
+        activeTurnsBySession={activeTurnsBySession}
         liveThreads={liveThreads}
         activeLiveThreadId={focusedLiveThreadId}
         onOpenLiveThread={openThreadInCenter}
@@ -3701,7 +3772,6 @@ export function ForgeStudioApp({
                 }
                 focusedLiveThread={focusedLiveThread}
                 focusedThreadEvents={focusedThreadEvents}
-                chiefLiveState={chiefLiveState}
                 onSteerLiveThread={handleSteerLiveThread}
                 detectedClis={detectedClis}
                 gateway={gateway}
@@ -3771,13 +3841,13 @@ export function ForgeStudioApp({
                     )}
                     pendingCommandApprovals={pendingCommandApprovals}
                     onResolveCommandApproval={handleResolveCommandApproval}
-                    swarmSnapshot={swarmSnapshot}
-                    chiefLiveState={chiefLiveState}
-                    chiefToolEvents={chiefToolEvents}
+                    journalEntries={sessionJournalEntries}
+                    activeTurn={activeSessionTurn}
+                    latestTurn={latestSessionTurn}
+                    supersededByTurn={supersededByTurn}
+                    onOpenPlanDrawer={() => openInspectorTab('tasks')}
                     liveThreads={liveThreads}
                     onOpenLiveThread={handleOpenLiveThread}
-                    onResumeSwarmThread={handleResumeSwarmThread}
-                    onDispatchSwarmThread={handleDispatchSwarmThread}
                     sessionCount={sessions.length}
                     pendingApprovalsCount={pendingApprovalsCount}
                     inspectorOpen={inspectorOpen}
@@ -3863,7 +3933,6 @@ export function ForgeStudioApp({
                       replies={splitReplies}
                       focusedLiveThread={splitLiveThread}
                       focusedThreadEvents={splitThreadEvents}
-                      chiefLiveState={chiefLiveState}
                       onSteerLiveThread={handleSteerLiveThread}
                       detectedClis={detectedClis}
                       gateway={gateway}
@@ -4028,7 +4097,7 @@ export function ForgeStudioApp({
               <ThreadMatrixView
                 language={language}
                 theme={theme}
-                swarmThreads={swarmSnapshot?.threads ?? []}
+                liveThreads={liveThreads}
                 sessions={sessions}
                 activeSessionId={activeSessionId}
                 onSelectSession={sid => {
@@ -4036,15 +4105,7 @@ export function ForgeStudioApp({
                   setActiveCenterTabId(`sess-${sid}`);
                   void handleSelectSession(sid);
                 }}
-                onOpenSwarmThread={tid => {
-                  const match = (swarmSnapshot?.threads ?? []).find(
-                    th => th.threadId === tid,
-                  );
-                  setActiveNav('chat');
-                  openInspectorTab('thread', {
-                    threadId: match?.rootPostId ?? tid,
-                  });
-                }}
+                onOpenLiveThread={openThreadInCenter}
                 onBackToChat={() => setActiveNav('chat')}
               />
             ) : activeNav === 'meetings' ? (
@@ -4375,7 +4436,6 @@ export function ForgeStudioApp({
               liveThreads={liveThreads}
               focusedLiveThread={focusedLiveThread}
               focusedThreadEvents={focusedThreadEvents}
-              chiefLiveState={chiefLiveState}
               onSelectLiveThread={handleOpenLiveThread}
               onClearFocusedLiveThread={() => {
                 setFocusedLiveThreadId(null);
@@ -4482,11 +4542,7 @@ export function ForgeStudioApp({
             </span>
           ) : null}
           <span className="hrd-statusbar-chip">
-            <strong>
-              {swarmSnapshot
-                ? `rev ${swarmSnapshot.blackboard.length}`
-                : `spec v${detail?.specIR.revision ?? 0}`}
-            </strong>
+            <strong>{`spec v${detail?.specIR.revision ?? 0}`}</strong>
           </span>
           {totalDiffStats.added > 0 || totalDiffStats.removed > 0 ? (
             <span className="hrd-statusbar-chip">

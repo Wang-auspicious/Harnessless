@@ -34,7 +34,6 @@ import type {ConversationRunOptions} from '../../../../shared/v4-types.ts';
 import type {ChatReasoningEffort} from '../../../../shared/v4-types.ts';
 import type {ChannelHistoryMarker} from '../../../../shared/v4-types.ts';
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -53,8 +52,6 @@ import type {
   AgentPersonaRecord,
   ArtifactPin,
   BotDelegationSpan,
-  ChiefToolLiveEvent,
-  ChiefTurnLiveState,
   CollabChannelRecord,
   CollabDocSnapshot,
   CollabFeedItem,
@@ -65,6 +62,8 @@ import type {
   MasterSession,
   NativeKernelCard,
   PostAttachment,
+  SessionJournalEntry,
+  SessionTurnSnapshot,
   TurnDiffSnapshot,
   UnifiedThreadProjection,
   UnreadQueueItem,
@@ -77,11 +76,6 @@ import type {
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
 } from '../../../../shared/twin-checkpoint-types.ts';
-import type {
-  SwarmSnapshot,
-  SwarmThreadRecord,
-  TaskPhaseId,
-} from '../../../../shared/swarm-types.ts';
 import {AgentBrandIcon, resolveBrandForAgent} from './AgentAvatar.tsx';
 import {BotAvatar} from './bots/BotAvatar.tsx';
 import {resolveBotVisual} from './bots/resolveBotIdentity.ts';
@@ -97,7 +91,6 @@ import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
 import {SlackChannelWelcome} from './SlackAgentParts.tsx';
-import {SwarmThreadCard} from './SwarmThreadCard.tsx';
 import {ClaudeSessionLaunchCard} from './ClaudeSessionLaunchCard.tsx';
 import {
   ImageCarouselLightbox,
@@ -110,7 +103,6 @@ import {
 } from './TurnWrapUpCard.tsx';
 import type {TurnWrapUpOption} from '../../../../shared/v4-types.ts';
 import {
-  ChiefTurnActivity,
   TurnActivityBlocks,
   ClaudeToolActivityStack,
   TurnInlineNoticeRow,
@@ -124,27 +116,15 @@ import {
   type OutputStyleId,
   type OutputStylePreset,
 } from './ClaudeUiPrimitives.tsx';
-import {BotWorkGroup, groupBotWork} from './BotWorkGroup.tsx';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import {InteractiveBreadcrumbBar} from './InteractiveBreadcrumbBar.tsx';
-import {
-  PlanStreamCard,
-  planFromPost,
-  chiefPlanPhase,
-  queuedPlanPhase,
-} from './PlanStreamCard.tsx';
 import {
   BotProjectReferences,
   type OpenProjectReference,
 } from './BotProjectReferences.tsx';
-import {
-  BOT_INBOX_SESSION_ID,
-  scopedEditResumePrefix,
-  scopedEditRevalidationCommand,
-} from '../../../../shared/bot-chat.ts';
+import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
 import {CHANNELS} from './StudioSidebar.tsx';
 import {
-  formatRelativeDayLabel,
   localizeAgentName,
   localizeChannelTitle,
   localizeResolvedModelLabel,
@@ -154,6 +134,12 @@ import {
   type StudioLang,
 } from './studioLocale.ts';
 import {kernelLabel} from './v4-labels.ts';
+import {
+  isActiveTurnState,
+  projectSessionTimeline,
+} from '../session/session-timeline-projection.ts';
+import {SessionTimeline} from '../session/SessionTimeline.tsx';
+import {SessionActionButton} from '../session/SessionComposer.tsx';
 
 export interface MasterChatPaneProps {
   readonly draftBuffer: ReturnType<ChatDrafts['forChannel']>;
@@ -180,18 +166,6 @@ export interface MasterChatPaneProps {
     'primaryCli' | 'model' | 'apiModel'
   >;
   readonly pendingCommandApprovals?: readonly PendingApprovalRecord[];
-  readonly swarmSnapshot?: SwarmSnapshot | null;
-  readonly onLaunchThreadTerminal?: (thread: SwarmThreadRecord) => void;
-  readonly onResumeSwarmThread?: (
-    threadId: string,
-    decision: 'approve' | 'reject',
-  ) => Promise<void>;
-  readonly onDispatchSwarmThread?: (input: {
-    readonly title: string;
-    readonly goal: string;
-    readonly phaseId: TaskPhaseId;
-    readonly fileScope: readonly string[];
-  }) => Promise<void>;
   readonly sessionCount: number;
   readonly pendingApprovalsCount: number;
   readonly inspectorOpen: boolean;
@@ -225,6 +199,9 @@ export interface MasterChatPaneProps {
   readonly onInterruptTurn?: () => Promise<void>;
   readonly onRetryTurn?: (input: {
     readonly noticePostId: string;
+    readonly turnId?: string;
+    readonly sourcePostId?: string;
+    readonly failedAttemptId?: number;
     readonly composerRun?: ConversationRunOptions;
     readonly thinkingLevel?: ChatReasoningEffort;
   }) => Promise<boolean>;
@@ -300,8 +277,11 @@ export interface MasterChatPaneProps {
   ) => Promise<void>;
   readonly onInspectBackgroundTask?: (taskId: string) => void;
   readonly focusPostId?: string;
-  readonly chiefLiveState?: ChiefTurnLiveState | null;
-  readonly chiefToolEvents?: readonly ChiefToolLiveEvent[];
+  readonly journalEntries?: readonly SessionJournalEntry[];
+  readonly activeTurn?: SessionTurnSnapshot | null;
+  readonly latestTurn?: SessionTurnSnapshot | null;
+  readonly supersededByTurn?: ReadonlyMap<string, number>;
+  readonly onOpenPlanDrawer?: () => void;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onOpenTerminal?: () => void;
@@ -390,9 +370,6 @@ function MasterChatContent({
   chiefDefault,
   onRefreshModels,
   onOpenDecision,
-  swarmSnapshot = null,
-  onLaunchThreadTerminal,
-  onResumeSwarmThread,
   inspectorOpen,
   activeTab,
   activeChannel,
@@ -429,8 +406,11 @@ function MasterChatContent({
   onRespondWrapUp,
   onInspectBackgroundTask,
   focusPostId,
-  chiefLiveState = null,
-  chiefToolEvents = [],
+  journalEntries = [],
+  activeTurn: activeSessionTurn = null,
+  latestTurn: latestSessionTurn = null,
+  supersededByTurn,
+  onOpenPlanDrawer,
   liveThreads = [],
   onOpenLiveThread,
 }: MasterChatPaneProps): ReactElement {
@@ -560,7 +540,6 @@ function MasterChatContent({
   const [newStyleModalOpen, setNewStyleModalOpen] = useState(false);
   const [newStyleName, setNewStyleName] = useState('');
   const [newStyleDesc, setNewStyleDesc] = useState('');
-  const [selectedPhaseFilter] = useState<TaskPhaseId | null>(null);
   const [worktreeEnabled, setWorktreeEnabled] = useState(true);
   const [additionalFolders, setAdditionalFolders] = useState<string[]>([]);
   const [gitInfo, setGitInfo] = useState<WorkspaceGitInfo | null>(null);
@@ -753,136 +732,84 @@ function MasterChatContent({
   const historyMarker = historyMarkers?.find(
     marker => marker.channelId === currentChannel?.id,
   );
-  const channelTopPosts = useMemo(() => {
-    const channelIdsMatch = new Set(
-      [currentChannel?.id, currentChannel?.slug].filter(Boolean),
-    );
-    return posts.filter(
-      p => !p.parentPostId && channelIdsMatch.has(p.channelId),
-    );
-  }, [posts, currentChannel]);
+  const channelIdsMatch = useMemo(
+    () =>
+      new Set(
+        [currentChannel?.id, currentChannel?.slug].filter((v): v is string =>
+          Boolean(v),
+        ),
+      ),
+    [currentChannel],
+  );
+  const channelTopPosts = useMemo(
+    () =>
+      posts.filter(p => !p.parentPostId && channelIdsMatch.has(p.channelId)),
+    [posts, channelIdsMatch],
+  );
 
-  const threadMetaByRoot = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        readonly count: number;
-        readonly lastAt: string;
-        readonly avatars: readonly string[];
-      }
-    >();
-    for (const p of posts) {
-      if (!p.parentPostId) continue;
-      const cur = map.get(p.parentPostId) ?? {
-        count: 0,
-        lastAt: p.createdAt,
-        avatars: [],
-      };
-      const nextAvatars = cur.avatars.includes(p.authorAvatar)
-        ? cur.avatars
-        : [...cur.avatars, p.authorAvatar].slice(0, 4);
-      map.set(p.parentPostId, {
-        count: cur.count + 1,
-        lastAt: p.createdAt > cur.lastAt ? p.createdAt : cur.lastAt,
-        avatars: nextAvatars,
-      });
-    }
-    return map;
-  }, [posts]);
+  const channelJournalEntries = useMemo(
+    () =>
+      journalEntries.filter(
+        entry =>
+          (!session || entry.sessionId === session.id) &&
+          (channelIdsMatch.size === 0 || channelIdsMatch.has(entry.channelId)),
+      ),
+    [journalEntries, session, channelIdsMatch],
+  );
 
+  const scopedActiveTurn =
+    activeSessionTurn &&
+    session?.id === activeSessionTurn.sessionId &&
+    (channelIdsMatch.size === 0 ||
+      channelIdsMatch.has(activeSessionTurn.channelId))
+      ? activeSessionTurn
+      : null;
+
+  const scopedLatestTurn =
+    latestSessionTurn &&
+    session?.id === latestSessionTurn.sessionId &&
+    (channelIdsMatch.size === 0 ||
+      channelIdsMatch.has(latestSessionTurn.channelId))
+      ? latestSessionTurn
+      : null;
+
+  const turnIsActive = isActiveTurnState(scopedActiveTurn?.state);
   const sessionThreads = liveThreads.filter(
     th =>
       session &&
       (th.sessionId === session.id || th.sourceSessionId === session.id),
   );
-  const matchingTurn =
-    chiefLiveState &&
-    session?.id === chiefLiveState.sessionId &&
-    currentChannel?.id === chiefLiveState.channelId &&
-    !posts.some(post => post.id === chiefLiveState.postId && post.parentPostId)
-      ? chiefLiveState
-      : null;
-  const activeTurn =
-    matchingTurn &&
-    matchingTurn.phase !== 'done' &&
-    matchingTurn.phase !== 'failed'
-      ? matchingTurn
-      : null;
-  const retryNoticePostId = useMemo(() => {
-    let lastNoticeIdx = -1;
-    let lastCompletedAssistantIdx = -1;
-    for (let i = 0; i < channelTopPosts.length; i++) {
-      const p = channelTopPosts[i];
-      if (!p) continue;
-      const noticeAtt = p.attachments.find(
-        a => a.kind === 'turn_notice' && Boolean(a.notice),
-      );
-      if (noticeAtt?.notice) {
-        if (!noticeAtt.notice.settled) {
-          lastNoticeIdx = i;
-        }
-      } else if (p.authorKind !== 'human' && p.content.trim()) {
-        lastCompletedAssistantIdx = i;
-      }
-    }
-    if (lastNoticeIdx >= 0 && lastNoticeIdx > lastCompletedAssistantIdx) {
-      return channelTopPosts[lastNoticeIdx]?.id ?? null;
-    }
-    return null;
-  }, [channelTopPosts]);
 
-  const {settledNoticeTargetByPostId, deferredHumanPostIds} = useMemo(() => {
-    const targetMap = new Map<string, string>();
-    const deferredSet = new Set<string>();
-    for (let i = 0; i < channelTopPosts.length; i++) {
-      const p = channelTopPosts[i];
-      if (!p) continue;
-      const settledNotice = p.attachments.find(
-        a => a.kind === 'turn_notice' && a.notice?.settled === true,
-      );
-      if (!settledNotice) continue;
-      const rawPrefix = p.id.startsWith('chief-reply-')
-        ? p.id.slice('chief-reply-'.length).replace(/-r\d+$/, '')
-        : undefined;
-      const human =
-        (rawPrefix
-          ? channelTopPosts.find(
-              c => c.id === rawPrefix && c.authorKind === 'human',
-            )
-          : undefined) ??
-        channelTopPosts
-          .slice(0, i)
-          .reverse()
-          .find(c => c.authorKind === 'human');
-      if (human) {
-        const hasLaterCompleted = channelTopPosts
-          .slice(i + 1)
-          .some(
-            later =>
-              later.authorKind !== 'human' &&
-              later.content.trim().length > 0 &&
-              !later.attachments.some(a => a.kind === 'turn_notice'),
-          );
-        if (!hasLaterCompleted) {
-          targetMap.set(p.id, human.id);
-          deferredSet.add(human.id);
-        }
-      }
-    }
-    return {
-      settledNoticeTargetByPostId: targetMap,
-      deferredHumanPostIds: deferredSet,
-    };
-  }, [channelTopPosts]);
+  const timelineBlocks = useMemo(
+    () =>
+      projectSessionTimeline({
+        entries: channelJournalEntries,
+        activeTurn: scopedActiveTurn,
+        latestTurn: scopedLatestTurn,
+        posts: channelTopPosts,
+        language,
+        supersededByTurn,
+      }),
+    [
+      channelJournalEntries,
+      scopedActiveTurn,
+      scopedLatestTurn,
+      channelTopPosts,
+      language,
+      supersededByTurn,
+    ],
+  );
 
   const hasContent =
     Boolean(session) &&
-    (channelTopPosts.length > 0 ||
+    (timelineBlocks.length > 0 ||
+      channelTopPosts.length > 0 ||
       messages.length > 0 ||
       Boolean(historyMarker));
 
   useEffect(() => {
-    const currentCount = channelTopPosts.length + messages.length;
+    const currentCount =
+      timelineBlocks.length + channelTopPosts.length + messages.length;
     const prevCount = prevPostCountRef.current;
     const grew = currentCount > prevCount;
     const initialLoad = prevCount === 0 && currentCount > 0;
@@ -906,7 +833,13 @@ function MasterChatContent({
         block: 'end',
       });
     }
-  }, [channelTopPosts.length, messages.length, hasContent, draftBuffer]);
+  }, [
+    timelineBlocks.length,
+    channelTopPosts.length,
+    messages.length,
+    hasContent,
+    draftBuffer,
+  ]);
 
   useEffect(() => {
     if (!focusPostId) {
@@ -1002,9 +935,12 @@ function MasterChatContent({
     : hasCliEffort(activeCli ?? undefined);
   const activeModelRetryLabel =
     activeEntry?.label || displayRun.model || undefined;
-  const handleRetryNoticeTurn = async (
-    noticePost: CollabPostRecord,
-  ): Promise<boolean> => {
+  const handleRetryTimelineTurn = async (input: {
+    readonly turnId: string;
+    readonly attemptId?: number;
+    readonly noticePostId: string;
+    readonly sourcePostId?: string;
+  }): Promise<boolean> => {
     const nextRun: ConversationRunOptions = {
       ...displayRun,
       mode: displayRun.mode ?? session?.executionMode ?? 'auto',
@@ -1012,26 +948,21 @@ function MasterChatContent({
     };
     if (onRetryTurn) {
       return onRetryTurn({
-        noticePostId: noticePost.id,
+        noticePostId: input.noticePostId,
+        turnId: input.turnId,
+        sourcePostId: input.sourcePostId ?? input.turnId,
+        failedAttemptId: input.attemptId,
         composerRun: nextRun,
         thinkingLevel: canSetEffort ? thinkingLevel : undefined,
       });
     }
     const channelId = currentChannel?.id ?? activeChannel;
-    const matchedPromptId = noticePost.id.startsWith('chief-reply-')
-      ? noticePost.id.slice('chief-reply-'.length)
-      : undefined;
-    const noticeIndex = channelTopPosts.findIndex(p => p.id === noticePost.id);
     const fallbackHuman =
-      (matchedPromptId
-        ? channelTopPosts.find(
-            p => p.id === matchedPromptId && p.authorKind === 'human',
-          )
-        : undefined) ??
-      channelTopPosts
-        .slice(0, noticeIndex >= 0 ? noticeIndex : channelTopPosts.length)
-        .reverse()
-        .find(p => p.authorKind === 'human');
+      channelTopPosts.find(
+        p =>
+          p.id === (input.sourcePostId ?? input.turnId) &&
+          p.authorKind === 'human',
+      ) ?? [...channelTopPosts].reverse().find(p => p.authorKind === 'human');
     const retryContent =
       fallbackHuman?.content.trim() ||
       t(
@@ -1397,25 +1328,6 @@ function MasterChatContent({
     });
   };
 
-  const prepareScopedBotCommand = (command: string, prefix = false): void => {
-    setComposerDraft(current => {
-      if (prefix ? current.text.startsWith(command) : current.text === command)
-        return current;
-      const {text, attachments, previousDrafts, intent} = current;
-      return {
-        ...current,
-        text: command,
-        attachments: [],
-        intent: undefined,
-        previousDrafts:
-          text || attachments.length
-            ? [...previousDrafts, {text, attachments, intent}]
-            : previousDrafts,
-      };
-    });
-    inputRef.current?.focus();
-  };
-
   const commitComposerToken = (token: {
     readonly kind: 'command' | 'mention' | 'ref';
     readonly raw: string;
@@ -1571,79 +1483,15 @@ function MasterChatContent({
   );
   const executionMode = runOptions.mode ?? session?.executionMode ?? 'auto';
 
-  const botWork = useMemo(
-    () => groupBotWork(posts, swarmSnapshot?.threads ?? []),
-    [posts, swarmSnapshot],
-  );
-
-  const chiefPlans = new Map(
-    channelTopPosts.flatMap(post => {
-      const snapshot = post.id.startsWith('chief-reply-')
-        ? planFromPost(post)
-        : null;
-      return snapshot === null
-        ? []
-        : [[post.id.slice('chief-reply-'.length), snapshot] as const];
-    }),
-  );
-  const lastUserPost = channelTopPosts
-    .filter(post => post.authorKind === 'human')
-    .at(-1)?.id;
-  const priorPlan =
-    activeTurn &&
-    activeTurn.postId === lastUserPost &&
-    activeTurn.planItems === undefined
-      ? [...chiefPlans.entries()]
-          .filter(([id]) => id !== activeTurn.postId)
-          .at(-1)?.[1]
-      : undefined;
-  const postsWithDates = useMemo(() => {
-    const out: {
-      readonly key: string;
-      readonly dateLabel: string | null;
-      readonly post: CollabPostRecord;
-    }[] = [];
-    let lastDayKey = '';
-    for (const post of channelTopPosts) {
-      if (botWork.groupedRoots.has(post.id)) continue;
-      if (post.authorKind !== 'human') {
-        const trimmed = post.content.trim();
-        if (
-          trimmed === '已受理只读派工，正在请求统筹模型制定分工。' ||
-          trimmed ===
-            'Accepted for read-only delegation. Requesting a plan from the coordinator model.' ||
-          trimmed === '已发起实时模型调用。' ||
-          trimmed === 'Requested a live model response.'
-        ) {
-          continue;
-        }
-      }
-      const dayKey = post.createdAt.slice(0, 10);
-      const showDate = dayKey !== lastDayKey;
-      lastDayKey = dayKey;
-      out.push({
-        key: post.id,
-        dateLabel: showDate
-          ? formatRelativeDayLabel(post.createdAt, language)
-          : null,
-        post,
-      });
-    }
-    return out;
-  }, [channelTopPosts, language, botWork]);
-  const showThinking = true;
   const fileTails = useMemo(() => {
     const activeIds = new Set(
       unreadQueue.filter(q => q.status !== 'done').map(q => q.postId),
     );
-    if (activeTurn) activeIds.add(activeTurn.postId);
-    return postTurnTails(
-      postsWithDates.map(entry => entry.post),
-      postToolActivity,
-      activeIds,
-      showThinking,
-    );
-  }, [postsWithDates, unreadQueue, activeTurn, showThinking]);
+    if (scopedActiveTurn && turnIsActive) {
+      activeIds.add(scopedActiveTurn.sourcePostId);
+    }
+    return postTurnTails(channelTopPosts, postToolActivity, activeIds, true);
+  }, [channelTopPosts, unreadQueue, scopedActiveTurn, turnIsActive]);
 
   const chatApprovals = pendingCommandApprovals.filter(
     a =>
@@ -2398,37 +2246,20 @@ function MasterChatContent({
                 'aria-label': 'Message input',
               }}
               submit={
-                <button
-                  type={busy ? 'button' : 'submit'}
-                  data-testid="v4-send-btn"
-                  className={`mpw-primary ${busy ? 'is-stop' : ''} ${draft.trim() || composerTokens.length > 0 || pendingAttachments.length > 0 ? 'is-ready' : 'is-quiet'}`}
-                  title={
-                    busy
-                      ? t(language, '停止响应', 'Stop generating')
-                      : t(language, '发送 (Enter)', 'Send (Enter)')
+                <SessionActionButton
+                  activeTurn={scopedActiveTurn}
+                  isRunning={busy}
+                  canSend={Boolean(
+                    draft.trim() ||
+                    composerTokens.length > 0 ||
+                    pendingAttachments.length > 0 ||
+                    (queuedComments.length > 0 && onApplyQueuedComments),
+                  )}
+                  language={language}
+                  onStop={
+                    onInterruptTurn ? () => void onInterruptTurn() : undefined
                   }
-                  aria-label={busy ? 'Stop' : 'Send'}
-                  disabled={
-                    !busy &&
-                    !draft.trim() &&
-                    composerTokens.length === 0 &&
-                    pendingAttachments.length === 0 &&
-                    !(queuedComments.length > 0 && onApplyQueuedComments)
-                  }
-                  onClick={
-                    busy
-                      ? () => {
-                          void onInterruptTurn?.();
-                        }
-                      : undefined
-                  }
-                >
-                  <CdsIcon
-                    name={busy ? 'Stop' : 'ArrowReturn'}
-                    size="small"
-                    strong={!busy}
-                  />
-                </button>
+                />
               }
             />
           </div>
@@ -2633,7 +2464,7 @@ function MasterChatContent({
               : t(language, '新建研发流程', 'New workflow')
           }
           statusTone={
-            busy || Boolean(activeTurn)
+            busy || turnIsActive
               ? 'running'
               : waitingCount > 0
                 ? 'attention'
@@ -2642,7 +2473,7 @@ function MasterChatContent({
                   : 'idle'
           }
           statusLabel={
-            busy || Boolean(activeTurn)
+            busy || turnIsActive
               ? t(language, '运行中', 'Running')
               : waitingCount > 0
                 ? t(language, '等待拍板', 'Needs input')
@@ -3064,7 +2895,7 @@ function MasterChatContent({
               }
               data-testid="v4-chat-stream"
             >
-              {postsWithDates.length === 0 && !historyMarker ? (
+              {timelineBlocks.length === 0 && !historyMarker ? (
                 <SlackChannelWelcome
                   channelTitle={
                     session
@@ -3085,64 +2916,32 @@ function MasterChatContent({
                 />
               ) : null}
 
-              {postsWithDates
-                .filter(({post}) => {
-                  if (!selectedPhaseFilter) return true;
-                  const sw = post.attachments.find(
-                    a => a.kind === 'swarm_thread',
+              {(() => {
+                const formatPostTime = (iso: string) =>
+                  new Date(iso).toLocaleTimeString(
+                    language === 'en' ? 'en-US' : 'zh-CN',
+                    {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      hour12: language === 'en',
+                    },
                   );
-                  if (!sw) return true;
-                  const live = swarmSnapshot?.threads.find(
-                    th => th.threadId === sw.swarmThreadId,
-                  );
-                  const phase = live?.phaseId ?? sw.swarmPhase;
-                  return phase === selectedPhaseFilter;
-                })
-                .map(({key, dateLabel, post}) => {
-                  const approval = pendingCommandApprovals.find(
-                    item => item.postId === post.id,
-                  );
-                  if (approval)
-                    return (
-                      <ApprovalReceipt
-                        key={key}
-                        approval={approval}
-                        language={language}
-                      />
-                    );
-                  if (post.modelLabel?.startsWith('Approval Gate ·'))
-                    return null;
-                  const threadMeta = threadMetaByRoot.get(post.id);
-                  const replyCount = threadMeta?.count ?? post.replyCount ?? 0;
-                  const swarmAtt = post.attachments.find(
-                    a => a.kind === 'swarm_thread',
-                  );
-                  const liveSwarm = swarmAtt?.swarmThreadId
-                    ? swarmSnapshot?.threads.find(
-                        th => th.threadId === swarmAtt.swarmThreadId,
-                      )
-                    : undefined;
+
+                const renderActions = (post: CollabPostRecord) => (
+                  <MessageActions
+                    post={post}
+                    timeLabel={formatPostTime(post.createdAt)}
+                    language={language}
+                    busy={busy}
+                    lastPostId={channelTopPosts.at(-1)?.id}
+                    onHistory={onPostHistory}
+                    focusComposer={() => inputRef.current?.focus()}
+                  />
+                );
+
+                const renderAssistantMedia = (post: CollabPostRecord) => {
                   const imageAtts = post.attachments.filter(
                     a => a.kind === 'image' && Boolean(a.url),
-                  );
-                  const legacyMeetingAtt = post.attachments.find(
-                    a => a.kind === 'meeting_card',
-                  );
-                  const turnNoticeAtt = post.attachments.find(
-                    a => a.kind === 'turn_notice' && Boolean(a.notice),
-                  );
-                  const turnNotice = turnNoticeAtt?.notice;
-                  const wrapUpAtts = post.attachments.filter(
-                    a => a.kind === 'turn_wrap_up' && Boolean(a.wrapUp),
-                  );
-                  const bgCmdAtts = post.attachments.filter(
-                    a =>
-                      a.kind === 'background_command' &&
-                      Boolean(a.backgroundTask),
-                  );
-                  const compactedAtt = post.attachments.find(
-                    a =>
-                      a.kind === 'session_compacted' && Boolean(a.compaction),
                   );
                   const otherAtts = post.attachments.filter(
                     a =>
@@ -3157,195 +2956,245 @@ function MasterChatContent({
                       a.kind !== 'turn_wrap_up' &&
                       a.kind !== 'background_command' &&
                       a.kind !== 'session_compacted' &&
-                      (post.authorKind === 'human' || !fileReceipt(a)),
+                      !fileReceipt(a),
                   );
-                  const timeStr = new Date(post.createdAt).toLocaleTimeString(
-                    language === 'en' ? 'en-US' : 'zh-CN',
-                    {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hour12: language === 'en',
-                    },
-                  );
-                  const isHuman = post.authorKind === 'human';
-                  const messageActions = (
-                    <MessageActions
-                      post={post}
-                      timeLabel={timeStr}
-                      language={language}
-                      busy={busy}
-                      lastPostId={channelTopPosts.at(-1)?.id}
-                      onHistory={onPostHistory}
-                      focusComposer={() => inputRef.current?.focus()}
-                    />
-                  );
-                  const humanImageAtts = isHuman
-                    ? post.attachments.filter(
-                        att => att.kind === 'image' && Boolean(att.url),
-                      )
-                    : [];
-                  const humanFileAtts = isHuman
-                    ? post.attachments.filter(att => att.kind === 'file')
-                    : [];
-                  const humanImageGallery: LightboxImageItem[] =
-                    humanImageAtts.map(att => ({
-                      src: att.url!,
-                      alt: att.fileName || att.title,
-                      fileName: att.fileName || att.title,
-                    }));
-                  const {
-                    items: mappedPostTools,
-                    activity,
-                    summary: reasoningSummary,
-                  } = postToolActivity(post);
-                  const work = botWork.groups.get(post.id);
-                  const savedPlan = planFromPost(post);
-                  const replyForHuman = isHuman
-                    ? channelTopPosts.find(
-                        candidate => candidate.id === 'chief-reply-' + post.id,
-                      )
-                    : undefined;
-                  const replyHasNoticePlan = Boolean(
-                    replyForHuman?.attachments.some(
-                      a => a.kind === 'turn_notice' && a.notice,
-                    ) &&
-                    replyForHuman &&
-                    planFromPost(replyForHuman),
-                  );
-                  const hasNewerActivePlan = Boolean(
-                    activeTurn?.planItems?.length ||
-                    (savedPlan &&
-                      channelTopPosts.some(
-                        later =>
-                          later.createdAt > post.createdAt &&
-                          planFromPost(later) !== null,
-                      )),
-                  );
-                  const directPhase =
-                    turnNotice &&
-                    savedPlan?.some(item => item.status !== 'completed') &&
-                    !hasNewerActivePlan
-                      ? 'interrupted'
-                      : queuedPlanPhase(post, unreadQueue);
-                  if (
-                    savedPlan !== null &&
-                    !turnNotice &&
-                    !post.content.trim() &&
-                    post.attachments.every(att => att.traceMode === 'plan')
-                  ) {
-                    return (
-                      <PlanStreamCard
-                        key={key}
-                        planId={post.id}
-                        items={savedPlan}
-                        language={language}
-                        phase={directPhase}
-                      />
-                    );
-                  }
-
+                  const gallery: LightboxImageItem[] = imageAtts.map(a => ({
+                    src: a.url!,
+                    alt: a.fileName || a.title,
+                    fileName: a.fileName || a.title,
+                  }));
                   return (
-                    <Fragment key={key}>
-                      {dateLabel ? (
-                        <div className="cds-date-sep">
-                          <span>{dateLabel}</span>
-                        </div>
-                      ) : null}
-
-                      {compactedAtt?.compaction ? (
-                        <SessionCompactedDivider
-                          compaction={compactedAtt.compaction}
-                          language={language}
-                        />
-                      ) : null}
-
-                      {isHuman ? (
-                        <ConversationTurn
-                          human
-                          actions={messageActions}
-                          testId={`collab-post-${post.id}`}
-                          tabIndex={focusPostId === post.id ? -1 : undefined}
-                          beforeBubble={
-                            humanImageAtts.length > 0 ? (
-                              <div
-                                className={`cds-user-image-grid${humanImageAtts.length === 1 ? ' is-single' : ''}`}
-                                data-testid="user-image-grid"
-                              >
-                                {humanImageAtts.map((att, imgIdx) => (
-                                  <button
-                                    key={att.id}
-                                    type="button"
-                                    className="cds-user-image-thumb"
-                                    data-testid="user-image-thumb"
-                                    aria-label={att.fileName || att.title}
-                                    onClick={() =>
-                                      openGalleryLightbox(
-                                        humanImageGallery,
-                                        imgIdx,
-                                      )
-                                    }
-                                  >
-                                    <img
-                                      src={resolveApiMediaUrl(att.url)}
-                                      alt={att.fileName || att.title}
-                                      loading="lazy"
-                                    />
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null
-                          }
-                          additions={
-                            humanFileAtts.length > 0 ? (
-                              <div className="sd-feed-attachments">
-                                {humanFileAtts.map(att => (
-                                  <RichMediaAttachment
-                                    key={att.id}
-                                    postId={post.id}
-                                    attachment={att}
-                                    busy={busy}
-                                    language={language}
-                                    onOpenTab={onOpenTab}
-                                    onZoomImage={openSingleLightbox}
-                                  />
-                                ))}
-                              </div>
-                            ) : null
+                    <>
+                      <ConversationFileReceipts
+                        attachments={post.attachments}
+                        {...fileTails.get(post.id)}
+                        settled={fileTails.has(post.id)}
+                        save={(id, text) => onSaveMockupHtml(post.id, id, text)}
+                      />
+                      <BotProjectReferences
+                        post={post}
+                        language={language}
+                        onOpenProject={onOpenProjectReference}
+                      />
+                      {imageAtts.length > 0 ? (
+                        <div
+                          className={
+                            imageAtts.length >= 2
+                              ? 'cds-assistant-image-grid'
+                              : 'sd-feed-attachments'
                           }
                         >
-                          <MpMarkdown
-                            text={post.content}
-                            onMentionClick={handle => {
-                              const clean = handle.startsWith('@')
-                                ? handle
-                                : `@${handle}`;
-                              setDraft(prev =>
-                                prev.includes(clean)
-                                  ? prev
-                                  : prev.trim()
-                                    ? `${prev.trim()} ${clean} `
-                                    : `${clean} `,
-                              );
-                              inputRef.current?.focus();
-                            }}
-                            onImageClick={openSingleLightbox}
+                          {imageAtts.map((att, imgIdx) => (
+                            <RichMediaAttachment
+                              key={att.id}
+                              postId={post.id}
+                              attachment={att}
+                              busy={busy}
+                              language={language}
+                              onOpenTab={onOpenTab}
+                              onZoomImage={() =>
+                                openGalleryLightbox(gallery, imgIdx)
+                              }
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                      {otherAtts.length > 0 ? (
+                        <div className="sd-feed-attachments">
+                          {otherAtts.map(att => (
+                            <RichMediaAttachment
+                              key={att.id}
+                              postId={post.id}
+                              attachment={att}
+                              busy={busy}
+                              language={language}
+                              onOpenTab={onOpenTab}
+                              onSelectPollOption={onSelectPollOption}
+                              onSaveMockupHtml={onSaveMockupHtml}
+                              onZoomImage={openSingleLightbox}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                    </>
+                  );
+                };
+
+                const renderHumanPost = (post: CollabPostRecord) => {
+                  const humanImages = post.attachments.filter(
+                    att => att.kind === 'image' && Boolean(att.url),
+                  );
+                  const humanFiles = post.attachments.filter(
+                    att => att.kind === 'file',
+                  );
+                  const gallery: LightboxImageItem[] = humanImages.map(att => ({
+                    src: att.url!,
+                    alt: att.fileName || att.title,
+                    fileName: att.fileName || att.title,
+                  }));
+                  return (
+                    <ConversationTurn
+                      human
+                      actions={renderActions(post)}
+                      testId={`collab-post-${post.id}`}
+                      tabIndex={focusPostId === post.id ? -1 : undefined}
+                      beforeBubble={
+                        humanImages.length > 0 ? (
+                          <div
+                            className={`cds-user-image-grid${humanImages.length === 1 ? ' is-single' : ''}`}
+                            data-testid="user-image-grid"
+                          >
+                            {humanImages.map((att, imgIdx) => (
+                              <button
+                                key={att.id}
+                                type="button"
+                                className="cds-user-image-thumb"
+                                data-testid="user-image-thumb"
+                                aria-label={att.fileName || att.title}
+                                onClick={() =>
+                                  openGalleryLightbox(gallery, imgIdx)
+                                }
+                              >
+                                <img
+                                  src={resolveApiMediaUrl(att.url)}
+                                  alt={att.fileName || att.title}
+                                  loading="lazy"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        ) : null
+                      }
+                      additions={
+                        humanFiles.length > 0 ? (
+                          <div className="sd-feed-attachments">
+                            {humanFiles.map(att => (
+                              <RichMediaAttachment
+                                key={att.id}
+                                postId={post.id}
+                                attachment={att}
+                                busy={busy}
+                                language={language}
+                                onOpenTab={onOpenTab}
+                                onZoomImage={openSingleLightbox}
+                              />
+                            ))}
+                          </div>
+                        ) : null
+                      }
+                    >
+                      <MpMarkdown
+                        text={post.content}
+                        onMentionClick={handle => {
+                          const clean = handle.startsWith('@')
+                            ? handle
+                            : '@' + handle;
+                          setDraft(prev =>
+                            prev.includes(clean)
+                              ? prev
+                              : prev.trim()
+                                ? `${prev.trim()} ${clean} `
+                                : `${clean} `,
+                          );
+                          inputRef.current?.focus();
+                        }}
+                        onImageClick={openSingleLightbox}
+                      />
+                    </ConversationTurn>
+                  );
+                };
+
+                return (
+                  <SessionTimeline
+                    blocks={timelineBlocks}
+                    activeTurn={scopedActiveTurn}
+                    language={language}
+                    busy={busy}
+                    activeModelLabel={activeModelRetryLabel}
+                    liveThreads={liveThreads}
+                    onOpenLiveThread={onOpenLiveThread}
+                    onOpenTab={onOpenTab}
+                    onOpenPlanDrawer={onOpenPlanDrawer}
+                    onRetryTurn={input => handleRetryTimelineTurn(input)}
+                    onOpenLightbox={openGalleryLightbox}
+                    onImageClick={openSingleLightbox}
+                    onMentionClick={handle => {
+                      const clean = handle.startsWith('@')
+                        ? handle
+                        : '@' + handle;
+                      commitComposerToken({
+                        kind: 'mention',
+                        raw: clean,
+                        label: clean,
+                        icon: 'Agent',
+                      });
+                      inputRef.current?.focus();
+                    }}
+                    renderMessageActions={renderActions}
+                    renderUserPost={renderHumanPost}
+                    renderAssistantExtras={renderAssistantMedia}
+                    renderLegacyPost={post => {
+                      const approval = pendingCommandApprovals.find(
+                        item => item.postId === post.id,
+                      );
+                      if (approval) {
+                        return (
+                          <ApprovalReceipt
+                            approval={approval}
+                            language={language}
                           />
-                        </ConversationTurn>
-                      ) : (
-                        <ConversationTurn
-                          human={false}
-                          actions={messageActions}
-                          testId={`collab-post-${post.id}`}
-                          heading={
-                            session?.id === BOT_INBOX_SESSION_ID ? (
-                              <div className="mp-chat-speaker-quiet">
-                                {(() => {
-                                  const botVis =
-                                    resolveBotVisual(post.authorId) ??
-                                    (isBotOrchestratorPost(post)
-                                      ? resolveBotVisual('chief-supervisor')
-                                      : null);
-                                  return botVis ? (
+                        );
+                      }
+                      if (post.authorKind === 'human') {
+                        return renderHumanPost(post);
+                      }
+                      const legacyMeetingAtt = post.attachments.find(
+                        a => a.kind === 'meeting_card',
+                      );
+                      const turnNotice = post.attachments.find(
+                        a => a.kind === 'turn_notice' && Boolean(a.notice),
+                      )?.notice;
+                      const wrapUpAtts = post.attachments.filter(
+                        a => a.kind === 'turn_wrap_up' && Boolean(a.wrapUp),
+                      );
+                      const bgCmdAtts = post.attachments.filter(
+                        a =>
+                          a.kind === 'background_command' &&
+                          Boolean(a.backgroundTask),
+                      );
+                      const compactedAtt = post.attachments.find(
+                        a =>
+                          a.kind === 'session_compacted' &&
+                          Boolean(a.compaction),
+                      );
+                      const {
+                        items: mappedPostTools,
+                        activity,
+                        summary: reasoningSummary,
+                      } = postToolActivity(post);
+                      const botVis =
+                        session?.id === BOT_INBOX_SESSION_ID
+                          ? (resolveBotVisual(post.authorId) ??
+                            (isBotOrchestratorPost(post)
+                              ? resolveBotVisual('chief-supervisor')
+                              : null))
+                          : null;
+                      return (
+                        <>
+                          {compactedAtt?.compaction ? (
+                            <SessionCompactedDivider
+                              compaction={compactedAtt.compaction}
+                              language={language}
+                            />
+                          ) : null}
+                          <ConversationTurn
+                            human={false}
+                            actions={renderActions(post)}
+                            testId={`collab-post-${post.id}`}
+                            heading={
+                              session?.id === BOT_INBOX_SESSION_ID ? (
+                                <div className="mp-chat-speaker-quiet">
+                                  {botVis ? (
                                     <span
                                       className="bot-speaker-mascot"
                                       aria-hidden="true"
@@ -3368,469 +3217,123 @@ function MasterChatContent({
                                       className="ws-agent-circle-avatar is-xs"
                                       aria-hidden="true"
                                     >
-                                      {post.authorId.includes('archive') ||
-                                      post.authorName.includes('归档') ? (
-                                        <CdsIcon name="FileText" size="xs" />
-                                      ) : (
-                                        <AgentBrandIcon
-                                          kernelId={resolveBrandForAgent({
-                                            avatarKey:
-                                              post.authorAvatar ||
-                                              post.authorId,
-                                          })}
-                                          theme={theme}
-                                          size={13}
-                                        />
-                                      )}
+                                      <AgentBrandIcon
+                                        kernelId={resolveBrandForAgent({
+                                          avatarKey:
+                                            post.authorAvatar || post.authorId,
+                                        })}
+                                        theme={theme}
+                                        size={13}
+                                      />
                                     </span>
-                                  );
-                                })()}
-                                <button
-                                  type="button"
-                                  className="cds-assistant-name"
-                                  onClick={() =>
-                                    onOpenTab('profile', {
-                                      memberId: post.authorId,
-                                    })
-                                  }
-                                  title={localizeResolvedModelLabel(
-                                    post.modelLabel,
-                                    language,
                                   )}
-                                >
-                                  {localizeAgentName(
-                                    {
-                                      id: post.authorId,
-                                      displayName: post.authorName,
-                                    },
-                                    language,
-                                  )}
-                                </button>
-                                <HistoricalQueryAction
-                                  post={post}
-                                  language={language}
-                                  busy={busy}
-                                  onRecover={onRecoverWorkspaceQuery}
-                                />
-                                {post.threadStatus === 'resolved' ? (
-                                  <span className="sd-pill is-success">
-                                    {t(language, '已确认', 'Resolved')}
-                                  </span>
-                                ) : null}
-                              </div>
-                            ) : undefined
-                          }
-                        >
-                          {(() => {
-                            const isDispatchNoise =
-                              Boolean(swarmAtt) &&
-                              /^(?:已派发(?:只读分析|线程|任务)[「「]|Dispatched\s+(?:read-only\s+)?(?:thread|analysis))/iu.test(
-                                post.content.trim(),
-                              );
-                            const dispatchTitle =
-                              liveSwarm?.title ?? swarmAtt?.title ?? '';
-                            const openSwarmThread = () => {
-                              const matchingLive =
-                                liveSwarm &&
-                                liveThreads.find(
-                                  lt => lt.threadId === liveSwarm.threadId,
-                                );
-                              if (matchingLive && onOpenLiveThread) {
-                                onOpenLiveThread(matchingLive);
-                              } else {
-                                onOpenTab('thread', {
-                                  threadId: post.id,
-                                });
-                              }
-                            };
-                            const swarmCardState =
-                              liveSwarm?.status === 'running'
-                                ? 'running'
-                                : liveSwarm?.status === 'queued'
-                                  ? 'starting'
-                                  : liveSwarm?.status === 'awaiting_human'
-                                    ? 'needs_you'
-                                    : liveSwarm?.status === 'failed'
-                                      ? 'failed'
-                                      : 'done';
-
-                            return (
-                              <>
-                                <TurnActivityBlocks
-                                  activity={activity}
-                                  summary={reasoningSummary}
-                                  items={mappedPostTools}
-                                  language={language}
-                                  onOpenLightbox={openGalleryLightbox}
-                                />
-                                {swarmAtt && dispatchTitle ? (
-                                  <ClaudeSessionLaunchCard
-                                    title={dispatchTitle}
-                                    caption={
-                                      liveSwarm?.summary &&
-                                      liveSwarm.summary.trim() !==
-                                        dispatchTitle.trim()
-                                        ? liveSwarm.summary
-                                        : undefined
+                                  <button
+                                    type="button"
+                                    className="cds-assistant-name"
+                                    onClick={() =>
+                                      onOpenTab('profile', {
+                                        memberId: post.authorId,
+                                      })
                                     }
-                                    meta={
-                                      liveSwarm?.modelLabel?.trim() ||
-                                      (post.modelLabel &&
-                                      post.modelLabel !== 'Bot Dispatch'
-                                        ? post.modelLabel
-                                        : undefined)
-                                    }
-                                    pullRequest={liveSwarm?.pullRequest}
-                                    state={swarmCardState}
-                                    language={language}
-                                    threadId={
-                                      liveSwarm?.threadId ??
-                                      swarmAtt.swarmThreadId
-                                    }
-                                    testId="sd-swarm-open-btn"
-                                    onOpen={openSwarmThread}
-                                  />
-                                ) : null}
-                                {bgCmdAtts.map(att => (
-                                  <BackgroundCommandRow
-                                    key={att.id}
-                                    task={att.backgroundTask!}
-                                    language={language}
-                                    onInspect={onInspectBackgroundTask}
-                                  />
-                                ))}
-                                {wrapUpAtts.map(att => (
-                                  <TurnWrapUpCard
-                                    key={att.id}
-                                    postId={post.id}
-                                    wrapUp={att.wrapUp!}
-                                    language={language}
-                                    busy={busy}
-                                    onRespond={onRespondWrapUp}
-                                  />
-                                ))}
-                                {turnNotice ? (
-                                  <TurnInlineNoticeRow
-                                    notice={turnNotice}
-                                    language={language}
-                                    canRetry={
-                                      post.id === retryNoticePostId &&
-                                      !turnNotice.settled &&
-                                      !activeTurn
-                                    }
-                                    busy={busy}
-                                    activeModelLabel={activeModelRetryLabel}
-                                    hasIncompletePlan={Boolean(
-                                      savedPlan?.some(
-                                        item => item.status !== 'completed',
-                                      ),
+                                    title={localizeResolvedModelLabel(
+                                      post.modelLabel,
+                                      language,
                                     )}
-                                    onRetryTurn={() =>
-                                      handleRetryNoticeTurn(post)
-                                    }
+                                  >
+                                    {localizeAgentName(
+                                      {
+                                        id: post.authorId,
+                                        displayName: post.authorName,
+                                      },
+                                      language,
+                                    )}
+                                  </button>
+                                  <HistoricalQueryAction
+                                    post={post}
+                                    language={language}
+                                    busy={busy}
+                                    onRecover={onRecoverWorkspaceQuery}
                                   />
-                                ) : null}
-                                {savedPlan &&
-                                  (!post.id.startsWith('chief-reply-') ||
-                                    Boolean(turnNotice)) && (
-                                    <PlanStreamCard
-                                      planId={post.id}
-                                      items={savedPlan}
-                                      language={language}
-                                      phase={directPhase}
-                                    />
-                                  )}
-                                {!isDispatchNoise &&
-                                !(
-                                  turnNotice &&
-                                  (!post.content.trim() ||
-                                    turnNotice.kind === 'interrupted' ||
-                                    post.content.trim() ===
-                                      turnNotice.details?.trim())
-                                ) ? (
-                                  <div className="mp-chat-answer">
-                                    <MpMarkdown
-                                      text={post.content}
-                                      onMentionClick={handle => {
-                                        const clean = handle.startsWith('@')
-                                          ? handle
-                                          : `@${handle}`;
-                                        commitComposerToken({
-                                          kind: 'mention',
-                                          raw: clean,
-                                          label: clean,
-                                          icon: 'Agent',
-                                        });
-                                        inputRef.current?.focus();
-                                      }}
-                                      onImageClick={openSingleLightbox}
-                                    />
-                                  </div>
-                                ) : null}
-                              </>
-                            );
-                          })()}
-
-                          <ConversationFileReceipts
-                            attachments={post.attachments}
-                            {...fileTails.get(post.id)}
-                            settled={fileTails.has(post.id)}
-                            save={(id, text) =>
-                              onSaveMockupHtml(post.id, id, text)
+                                </div>
+                              ) : undefined
                             }
-                          />
-
-                          <BotProjectReferences
-                            post={post}
-                            language={language}
-                            onOpenProject={onOpenProjectReference}
-                          />
-                          {swarmAtt ? (
-                            <SwarmThreadCard
-                              attachment={swarmAtt}
-                              liveThread={liveSwarm}
-                              replyCount={replyCount}
+                          >
+                            <TurnActivityBlocks
+                              activity={activity}
+                              summary={reasoningSummary}
+                              items={mappedPostTools}
                               language={language}
-                              busy={busy}
-                              onOpenThread={() =>
-                                onOpenTab('thread', {threadId: post.id})
-                              }
-                              onLaunchNativeTerminal={onLaunchThreadTerminal}
-                              onResumeThread={onResumeSwarmThread}
+                              onOpenLightbox={openGalleryLightbox}
                             />
-                          ) : legacyMeetingAtt ? (
-                            <ClaudeSessionLaunchCard
-                              title={
-                                legacyMeetingAtt.meetingTitle ||
-                                legacyMeetingAtt.title
-                              }
-                              state="done"
-                              language={language}
-                              testId="sd-swarm-open-btn"
-                              onOpen={() =>
-                                onOpenTab('thread', {threadId: post.id})
-                              }
-                            />
-                          ) : null}
-
-                          {imageAtts.length > 0 ? (
-                            <div
-                              className={
-                                imageAtts.length >= 2
-                                  ? 'cds-assistant-image-grid'
-                                  : 'sd-feed-attachments'
-                              }
-                            >
-                              {imageAtts.map((att, imgIdx) => {
-                                const gallery: LightboxImageItem[] =
-                                  imageAtts.map(a => ({
-                                    src: a.url!,
-                                    alt: a.fileName || a.title,
-                                    fileName: a.fileName || a.title,
-                                  }));
-                                return (
-                                  <RichMediaAttachment
-                                    key={att.id}
-                                    postId={post.id}
-                                    attachment={att}
-                                    busy={busy}
-                                    language={language}
-                                    onOpenTab={onOpenTab}
-                                    onZoomImage={() =>
-                                      openGalleryLightbox(gallery, imgIdx)
-                                    }
-                                  />
-                                );
-                              })}
-                            </div>
-                          ) : null}
-
-                          {otherAtts.length > 0 ? (
-                            <div className="sd-feed-attachments">
-                              {otherAtts.map(att => (
-                                <RichMediaAttachment
-                                  key={att.id}
-                                  postId={post.id}
-                                  attachment={att}
-                                  busy={busy}
-                                  language={language}
-                                  onOpenTab={onOpenTab}
-                                  onSelectPollOption={onSelectPollOption}
-                                  onSaveMockupHtml={onSaveMockupHtml}
-                                  onZoomImage={openSingleLightbox}
-                                />
-                              ))}
-                            </div>
-                          ) : null}
-                        </ConversationTurn>
-                      )}
-                      {(() => {
-                        const liveTargetHumanId = isHuman
-                          ? deferredHumanPostIds.has(post.id)
-                            ? undefined
-                            : post.id
-                          : settledNoticeTargetByPostId.get(post.id);
-                        if (!liveTargetHumanId) return null;
-                        const ownsTarget =
-                          matchingTurn?.postId === liveTargetHumanId;
-                        const targetPlan = ownsTarget
-                          ? (matchingTurn.planItems ??
-                            chiefPlans.get(liveTargetHumanId))
-                          : chiefPlans.get(liveTargetHumanId);
-                        const targetStalePlan =
-                          ownsTarget && targetPlan === undefined
-                            ? priorPlan
-                            : undefined;
-                        const awaitsTargetChild =
-                          liveTargetHumanId === lastUserPost &&
-                          sessionThreads.some(
-                            thread =>
-                              thread.sourcePostId === liveTargetHumanId &&
-                              !thread.error &&
-                              !thread.isStalled &&
-                              ['starting', 'running', 'monitoring'].includes(
-                                thread.status,
-                              ),
-                          );
-                        const targetPhase =
-                          ownsTarget &&
-                          matchingTurn.phase !== 'done' &&
-                          liveTargetHumanId === lastUserPost
-                            ? chiefPlanPhase(matchingTurn)
-                            : awaitsTargetChild
-                              ? 'waiting'
-                              : 'settled';
-                        return (
-                          <>
-                            {(isHuman
-                              ? !replyHasNoticePlan &&
-                                (post.id === lastUserPost ||
-                                  ownsTarget ||
-                                  targetPlan !== undefined)
-                              : ownsTarget || targetPlan !== undefined) && (
-                              <PlanStreamCard
-                                planId={'chief-reply-' + liveTargetHumanId}
-                                items={targetPlan ?? targetStalePlan}
+                            {bgCmdAtts.map(att => (
+                              <BackgroundCommandRow
+                                key={att.id}
+                                task={att.backgroundTask!}
                                 language={language}
-                                phase={targetStalePlan ? 'stale' : targetPhase}
+                                onInspect={onInspectBackgroundTask}
                               />
-                            )}
-                            {activeTurn?.postId === liveTargetHumanId && (
-                              <ChiefTurnActivity
-                                turn={activeTurn}
-                                events={chiefToolEvents}
-                                language={language}
-                              />
-                            )}
-                          </>
-                        );
-                      })()}
-                      {work &&
-                        (() => {
-                          const summaryPost = work.summary;
-                          const summaryVis =
-                            resolveBotVisual(summaryPost?.authorId) ??
-                            resolveBotVisual('chief-supervisor');
-                          const summaryTimeStr = summaryPost
-                            ? new Date(
-                                summaryPost.createdAt,
-                              ).toLocaleTimeString(
-                                language === 'en' ? 'en-US' : 'zh-CN',
-                                {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                  hour12: language === 'en',
-                                },
-                              )
-                            : '';
-                          return (
-                            <ConversationTurn
-                              human={false}
-                              testId={
-                                summaryPost
-                                  ? `collab-post-${summaryPost.id}`
-                                  : `bot-work-${post.id}`
-                              }
-                              heading={
-                                session?.id === BOT_INBOX_SESSION_ID ? (
-                                  <div className="mp-chat-speaker-quiet">
-                                    {summaryVis ? (
-                                      <span
-                                        className="bot-speaker-mascot"
-                                        aria-hidden="true"
-                                      >
-                                        <BotAvatar
-                                          avatar={summaryVis.avatar}
-                                          avatarColor={summaryVis.avatarColor}
-                                          avatarOutfit={summaryVis.avatarOutfit}
-                                          name={
-                                            language === 'zh-CN'
-                                              ? summaryVis.nameZh
-                                              : summaryVis.nameEn
-                                          }
-                                          size={20}
-                                          rounded="circle"
-                                        />
-                                      </span>
-                                    ) : null}
-                                    <span className="cds-assistant-name">
-                                      {summaryVis
-                                        ? language === 'zh-CN'
-                                          ? summaryVis.nameZh
-                                          : summaryVis.nameEn
-                                        : t(
-                                            language,
-                                            'Harnessless Bot',
-                                            'Harnessless Bot',
-                                          )}
-                                    </span>
-                                  </div>
-                                ) : undefined
-                              }
-                              actions={
-                                summaryPost ? (
-                                  <MessageActions
-                                    post={summaryPost}
-                                    timeLabel={summaryTimeStr}
-                                    language={language}
-                                    busy={busy}
-                                    lastPostId={channelTopPosts.at(-1)?.id}
-                                    onHistory={onPostHistory}
-                                    focusComposer={() =>
-                                      inputRef.current?.focus()
-                                    }
-                                  />
-                                ) : null
-                              }
-                            >
-                              <BotWorkGroup
-                                work={work}
+                            ))}
+                            {wrapUpAtts.map(att => (
+                              <TurnWrapUpCard
+                                key={att.id}
+                                postId={post.id}
+                                wrapUp={att.wrapUp!}
                                 language={language}
                                 busy={busy}
-                                onOpen={rootId =>
-                                  onOpenTab('thread', {threadId: rootId})
-                                }
-                                onLaunchNativeTerminal={onLaunchThreadTerminal}
-                                onResumeThread={onResumeSwarmThread}
-                                onOpenProject={onOpenProjectReference}
-                                onContinueFailedEdit={(threadId, paths) =>
-                                  prepareScopedBotCommand(
-                                    scopedEditResumePrefix(threadId, paths),
-                                    true,
-                                  )
-                                }
-                                onRevalidateFailedEdit={threadId =>
-                                  prepareScopedBotCommand(
-                                    scopedEditRevalidationCommand(threadId),
-                                  )
+                                onRespond={onRespondWrapUp}
+                              />
+                            ))}
+                            {turnNotice ? (
+                              <TurnInlineNoticeRow
+                                notice={turnNotice}
+                                language={language}
+                                canRetry={!turnNotice.settled && !turnIsActive}
+                                busy={busy}
+                                activeModelLabel={activeModelRetryLabel}
+                                onRetryTurn={() =>
+                                  handleRetryTimelineTurn({
+                                    turnId: post.id,
+                                    noticePostId: post.id,
+                                  })
                                 }
                               />
-                            </ConversationTurn>
-                          );
-                        })()}
-                    </Fragment>
-                  );
-                })}
+                            ) : null}
+                            {post.content.trim() &&
+                            !(
+                              turnNotice &&
+                              (turnNotice.kind === 'interrupted' ||
+                                post.content.trim() ===
+                                  turnNotice.details?.trim())
+                            ) ? (
+                              <div className="mp-chat-answer">
+                                <MpMarkdown
+                                  text={post.content}
+                                  onImageClick={openSingleLightbox}
+                                />
+                              </div>
+                            ) : null}
+                            {renderAssistantMedia(post)}
+                            {legacyMeetingAtt ? (
+                              <ClaudeSessionLaunchCard
+                                title={
+                                  legacyMeetingAtt.meetingTitle ||
+                                  legacyMeetingAtt.title
+                                }
+                                state="done"
+                                language={language}
+                                testId="sd-swarm-open-btn"
+                                onOpen={() =>
+                                  onOpenTab('thread', {threadId: post.id})
+                                }
+                              />
+                            ) : null}
+                          </ConversationTurn>
+                        </>
+                      );
+                    }}
+                  />
+                );
+              })()}
 
               {historyMarker && (
                 <div className="history-marker" role="group">
@@ -3942,7 +3445,7 @@ function MasterChatContent({
         <ConversationTail
           viewport={streamViewportRef}
           end={streamEndRef}
-          streaming={Boolean(activeTurn)}
+          streaming={turnIsActive}
           language={language}
           scope={
             String(session?.id) + ':' + currentChannel?.id + ':' + hasContent

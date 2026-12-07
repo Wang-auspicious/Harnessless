@@ -8,7 +8,6 @@ import type {
   DiscoveredLocalCli,
   LocalCliId,
 } from '../../../../main/providers/local-cli-discovery.ts';
-import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
 import type {SuperAgentOverviewPayload} from '../../../../shared/twin-checkpoint-types.ts';
 import type {
   AgentPersonaRecord,
@@ -18,8 +17,10 @@ import type {
   MasterSession,
   NativeKernelCard,
   SessionMode,
+  SessionTurnSnapshot,
   UnifiedThreadProjection,
 } from '../../api/v4-types.ts';
+import {isActiveTurnState} from '../session/session-timeline-projection.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {visibleWithOverflow} from '../../../../shared/sidebar-list-overflow.ts';
 import {BotAvatar} from './bots/BotAvatar.tsx';
@@ -188,9 +189,7 @@ export interface StudioSidebarProps {
   readonly channels: readonly CollabChannelRecord[];
   readonly onSelectChannel: (channelId: string) => void;
   readonly onCreateChannel?: (title: string) => Promise<void>;
-  readonly swarmThreads?: readonly SwarmThreadRecord[];
-  readonly activeSwarmThreadId?: string | null;
-  readonly onOpenSwarmThread?: (rootPostId: string) => void;
+  readonly activeTurnsBySession?: Readonly<Record<string, SessionTurnSnapshot>>;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly activeLiveThreadId?: string | null;
   readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
@@ -255,7 +254,12 @@ export interface StudioSidebarProps {
 function resolveSessionDotTone(
   node: SidebarSessionNode,
   stageDot: 'active' | 'done' | 'awaiting' | 'failed',
+  activeTurn?: SessionTurnSnapshot | null,
 ): SidebarDotTone {
+  if (activeTurn) {
+    if (isActiveTurnState(activeTurn.state)) return 'running';
+    if (activeTurn.state === 'failed') return 'error';
+  }
   if (stageDot === 'failed') return 'error';
   if (node.needsYouCount > 0 || node.attentionWorkerCount > 0) {
     return 'attention';
@@ -269,8 +273,7 @@ function resolveSessionDotTone(
 export function StudioSidebar({
   activeNav,
   onSelectNav,
-  swarmThreads = [],
-  onOpenSwarmThread,
+  activeTurnsBySession,
   liveThreads = [],
   activeLiveThreadId = null,
   onOpenLiveThread,
@@ -479,7 +482,6 @@ export function StudioSidebar({
   const projectTree = buildSidebarProjectTree({
     sessions,
     liveThreads,
-    swarmThreads,
     superagentOverview,
     activeSessionId,
     activeLiveThreadId,
@@ -1035,12 +1037,11 @@ export function StudioSidebar({
                               onClick={() => {
                                 if (onOpenLiveThread) {
                                   onOpenLiveThread(th);
-                                } else if (th.rootPostId) {
+                                } else {
                                   if (parentSessionId !== activeSessionId) {
                                     onSelectSession(parentSessionId);
                                   }
                                   onSelectNav('chat');
-                                  onOpenSwarmThread?.(th.rootPostId);
                                 }
                               }}
                             >
@@ -1164,7 +1165,12 @@ export function StudioSidebar({
                       const s = node.session;
                       const foldKey = node.rowKey;
                       const stageDot = sessionStatusDot(s.stage);
-                      const dotTone = resolveSessionDotTone(node, stageDot);
+                      const sessionTurn = activeTurnsBySession?.[s.id] ?? null;
+                      const dotTone = resolveSessionDotTone(
+                        node,
+                        stageDot,
+                        sessionTurn,
+                      );
                       const isSelected =
                         activeNav === 'chat' &&
                         s.id === activeSessionId &&

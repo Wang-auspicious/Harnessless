@@ -477,6 +477,11 @@ body.studio[data-ds-dark-theme] {
   background: var(--mp-hover, var(--ws-surface-hover));
 }
 
+.cds-think-card.mp-chat-think > .mp-chat-row > .mp-chat-title {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 .cds-think-card .cds-think-preview {
   flex: 1 1 auto;
   min-width: 0;

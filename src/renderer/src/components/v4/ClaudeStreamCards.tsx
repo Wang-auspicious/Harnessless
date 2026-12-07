@@ -19,11 +19,12 @@ import {
   useState,
   type ReactElement,
 } from 'react';
-import type {
-  ChiefToolLiveEvent,
-  ChiefTurnLiveState,
-  TurnNoticeRecord,
-} from '../../api/v4-types.ts';
+import type {TurnNoticeRecord} from '../../api/v4-types.ts';
+import {
+  formatToolLabel,
+  inferToolDisplayKind,
+} from '../session/tool-label-catalog.ts';
+import {resolveThinkingCardExpanded} from '../session/session-timeline-projection.ts';
 import type {ShellToolTrace} from '../../../../shared/v4-types.ts';
 import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
 import {
@@ -233,7 +234,9 @@ export function ClaudeThinkingCard({
   readonly isStreaming: boolean;
   readonly language: StudioLang;
 }): ReactElement | null {
-  const [open, setOpen] = useState(isStreaming);
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = resolveThinkingCardExpanded(isStreaming, manualOpen);
+  const toggleOpen = () => setManualOpen(!open);
   const label = isStreaming
     ? t(language, '正在思考…', 'Thinking…')
     : t(language, '思考过程', 'Thought process');
@@ -266,11 +269,7 @@ export function ClaudeThinkingCard({
       data-open={open ? 'true' : 'false'}
       data-state={isStreaming ? 'running' : 'done'}
     >
-      <div
-        className="mp-chat-row"
-        data-expandable="true"
-        onClick={() => setOpen(v => !v)}
-      >
+      <div className="mp-chat-row" data-expandable="true" onClick={toggleOpen}>
         <span className="mp-chat-title">
           <ClaudeShimmerText text={label} active={isStreaming} />
         </span>
@@ -286,7 +285,7 @@ export function ClaudeThinkingCard({
           aria-label={label}
           onClick={e => {
             e.stopPropagation();
-            setOpen(v => !v);
+            toggleOpen();
           }}
         >
           <span className="mp-chat-row-caret" aria-hidden="true">
@@ -339,324 +338,37 @@ export interface StreamToolCallItem extends Partial<ShellToolTrace> {
   readonly onSelect?: () => void;
 }
 
+function normalizeLabelState(
+  state: StreamToolCallItem['state'],
+): 'pending' | 'busy' | 'done' | 'failed' {
+  if (state === 'stopped' || state === 'blocked') return 'failed';
+  return state;
+}
+
 function inferToolKind(
   item: StreamToolCallItem,
 ): NonNullable<StreamToolCallItem['kind']> {
-  if (item.command !== undefined) return 'bash';
-  if (item.kind) return item.kind;
-  const cat = inferToolCategory(item.name);
-  if (cat === 'bash') return 'bash';
-  if (cat === 'edit' || cat === 'write') return 'edit';
-  if (cat === 'read' || cat === 'view') return 'read';
-  if (cat === 'task' || cat === 'steer') return 'agent';
-  if (cat === 'grep' || cat === 'glob' || cat === 'fetch' || cat === 'web')
-    return 'search';
-  return 'mcp';
+  return inferToolDisplayKind({
+    ...item,
+    state: normalizeLabelState(item.state),
+  });
 }
-
-// Project tools are local to Harnessless; their labels describe actions in its tool contract.
-const PROJECT_TOOL_LABELS: Record<
-  string,
-  readonly [string, string, string, string, string, string]
-> = {
-  workspace_list_projects: [
-    'Listing workspace projects',
-    'Listed workspace projects',
-    'Failed to list workspace projects',
-    '正在列出工作区项目',
-    '已列出工作区项目',
-    '未能列出工作区项目',
-  ],
-  workspace_probe_repo: [
-    'Inspecting repository',
-    'Inspected repository',
-    'Failed to inspect repository',
-    '正在检查仓库',
-    '已检查仓库',
-    '未能检查仓库',
-  ],
-  thread_read_report: [
-    'Reading worker report',
-    'Read worker report',
-    'Failed to read worker report',
-    '正在读取工作回执',
-    '已读取工作回执',
-    '未能读取工作回执',
-  ],
-  thread_list_status: [
-    'Checking thread status',
-    'Checked thread status',
-    'Failed to check thread status',
-    '正在查看线程状态',
-    '已查看线程状态',
-    '未能查看线程状态',
-  ],
-  thread_fanout_subagents: [
-    'Dispatching subtasks',
-    'Dispatched subtasks',
-    'Failed to dispatch subtasks',
-    '正在派发子任务',
-    '已派发子任务',
-    '未能派发子任务',
-  ],
-  thread_spawn: [
-    'Starting thread',
-    'Started thread',
-    'Failed to start thread',
-    '正在启动子线程',
-    '已启动子线程',
-    '未能启动子线程',
-  ],
-  thread_steer: [
-    'Continuing thread',
-    'Continued thread',
-    'Failed to continue thread',
-    '正在推进工作线程',
-    '继续推进了工作线程',
-    '未能推进工作线程',
-  ],
-  note_or_adr_write: [
-    'Saving note or decision',
-    'Saved note or decision',
-    'Failed to save note or decision',
-    '正在保存笔记或决策',
-    '已保存笔记或决策',
-    '未能保存笔记或决策',
-  ],
-  note_or_adr_read: [
-    'Reading note or decision',
-    'Read note or decision',
-    'Failed to read note or decision',
-    '正在读取笔记或决策',
-    '已读取笔记或决策',
-    '未能读取笔记或决策',
-  ],
-  task_upsert: [
-    'Updating task',
-    'Updated task',
-    'Failed to update task',
-    '正在登记任务',
-    '已登记任务',
-    '未能登记任务',
-  ],
-  task_update: [
-    'Updating task',
-    'Updated task',
-    'Failed to update task',
-    '正在更新任务',
-    '已更新任务',
-    '未能更新任务',
-  ],
-  task_list: [
-    'Listing tasks',
-    'Listed tasks',
-    'Failed to list tasks',
-    '正在查看任务清单',
-    '已查看任务清单',
-    '未能查看任务清单',
-  ],
-  meeting_convene: [
-    'Convening review meeting',
-    'Convened review meeting',
-    'Failed to convene meeting',
-    '正在发起协作会诊',
-    '已发起协作会诊',
-    '未能发起协作会诊',
-  ],
-  inbox_resolve: [
-    'Resolving inbox item',
-    'Resolved inbox item',
-    'Failed to resolve inbox item',
-    '正在归档待处理项',
-    '已归档待处理项',
-    '未能归档待处理项',
-  ],
-};
-const TOOL_VERBS = {
-  read: ['Reading', 'Read', 'Failed to read', '正在读取', '读取了', '未能读取'],
-  edit: [
-    'Editing',
-    'Edited',
-    'Failed to edit',
-    '正在编辑',
-    '编辑了',
-    '未能编辑',
-  ],
-  search: [
-    'Searching',
-    'Searched',
-    'Failed to search',
-    '正在搜索',
-    '搜索了',
-    '未能搜索',
-  ],
-  fetch: [
-    'Fetching',
-    'Fetched',
-    'Failed to fetch',
-    '正在获取',
-    '获取了',
-    '未能获取',
-  ],
-  web: [
-    'Searching web',
-    'Searched web',
-    'Failed to search web',
-    '正在搜索网页',
-    '搜索了网页',
-    '未能搜索网页',
-  ],
-  agent: [
-    'Dispatching',
-    'Dispatched',
-    'Failed to dispatch',
-    '正在派发',
-    '已派发',
-    '未能派发',
-  ],
-  mcp: ['Using', 'Used', 'Failed to use', '正在调用', '调用了', '未能调用'],
-} as const;
 
 function nativeWebFetch(item: StreamToolCallItem) {
   return readWebFetchInput(item.name, item.input);
 }
+
 function formatToolVerbAndSummary(
   item: StreamToolCallItem,
   kind: NonNullable<StreamToolCallItem['kind']>,
   language: StudioLang,
 ): {verb: string; summary: string; primarySummary?: boolean} {
-  const skill = parseSkillTool(item.name, item.input, item.target);
-  if (skill) {
-    const verb =
-      item.state === 'failed'
-        ? t(language, '调用技能失败', 'Failed to run skill')
-        : item.state === 'busy' || item.state === 'pending'
-          ? t(language, '正在调用技能', 'Running skill')
-          : t(language, '调用了技能', 'Ran skill');
-    return {verb, summary: skill.slashName, primarySummary: true};
-  }
-  const toolSearch = parseToolSearchResult(
-    item.name,
-    item.input,
-    item.output,
-    item.target,
+  return formatToolLabel(
+    {...item, state: normalizeLabelState(item.state)},
+    kind,
+    language,
+    shellTitle,
   );
-  if (toolSearch) {
-    const verb =
-      item.state === 'failed'
-        ? t(language, '加载工具失败', 'Failed to load tools')
-        : item.state === 'busy' || item.state === 'pending'
-          ? t(language, '正在加载工具', 'Loading tools')
-          : t(language, '已加载工具', 'Loaded tools');
-    return {
-      verb,
-      summary: toolSearch.summaryNames,
-      primarySummary: true,
-    };
-  }
-  const fetch =
-    nativeWebFetch(item) ??
-    parseWebFetchOutcome(
-      item.name,
-      item.input,
-      item.output,
-      item.target,
-      item.state === 'failed',
-    );
-  if (fetch)
-    return {
-      verb:
-        item.state === 'done'
-          ? t(language, '已获取', 'Fetched')
-          : t(language, '获取', 'Fetching'),
-      summary: fetch.url,
-      primarySummary: true,
-    };
-  const webSearch = parseWebSearchResult(
-    item.name,
-    item.input,
-    item.output,
-    item.target,
-  );
-  if (webSearch && webSearch.query) {
-    return {
-      verb:
-        item.state === 'failed'
-          ? t(language, '检索网页失败', 'Failed to search')
-          : item.state === 'busy' || item.state === 'pending'
-            ? t(language, '正在检索网页', 'Searching')
-            : t(language, '检索了', 'Searched'),
-      summary: webSearch.query,
-      primarySummary: true,
-    };
-  }
-  if (kind === 'bash') {
-    const embedded = /^(?:bash|powershell|sh)\s+(.+)$/is.exec(item.name)?.[1];
-    return shellTitle({...item, command: item.command ?? embedded}, language);
-  }
-  const id = toolIdentifier(item.name),
-    category = inferToolCategory(item.name);
-  const project = PROJECT_TOOL_LABELS[id];
-  const vocab =
-    project ??
-    TOOL_VERBS[category === 'fetch' || category === 'web' ? category : kind];
-  const tense =
-    item.state === 'failed'
-      ? 2
-      : item.state === 'busy' || item.state === 'pending'
-        ? 0
-        : 1;
-  if (
-    kind === 'edit' &&
-    item.fileChange?.created === true &&
-    item.state === 'done'
-  )
-    return {verb: t(language, '创建了', 'Created'), summary: item.target ?? ''};
-  const verb = vocab[(language === 'en' ? 0 : 3) + tense]!;
-  const remainder = item.name.replace(/^\S+(?:\s*·\s*|\s+)/u, '').trim();
-  const target =
-    item.target ??
-    (
-      [
-        'url',
-        'query',
-        'pattern',
-        'file_path',
-        'title',
-        'repoId',
-        'threadId',
-      ] as const
-    )
-      .map(key => item.input?.[key])
-      .find(
-        (value): value is string =>
-          typeof value === 'string' && Boolean(value.trim()),
-      );
-  if (!project && kind === 'mcp') {
-    const name = item.name
-      .replace(/^mcp__.*?__/i, '')
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/[_-]+/g, ' ')
-      .trim()
-      .toLowerCase();
-    if (name && name !== 'tool')
-      return {
-        verb: verb + ' ' + name,
-        summary: target && target !== item.name ? target : '',
-      };
-  }
-  const rawSummary =
-    target && toolIdentifier(target) !== id
-      ? target
-      : remainder !== item.name && remainder !== '(error)'
-        ? remainder
-        : !project && kind === 'mcp'
-          ? item.name
-          : '';
-  const summary = /^chief-[0-9a-f]{10,}$/i.test(rawSummary.trim())
-    ? ''
-    : rawSummary;
-  return {verb, summary};
 }
 function StructuredFieldList({
   fields,
@@ -2143,83 +1855,6 @@ export function TurnActivityBlocks({
 }
 
 /* -------------- Native Live Turn Status (Spark + Shimmer) --------------- */
-
-export function ChiefTurnActivity({
-  turn,
-  events,
-  language,
-}: {
-  readonly turn: ChiefTurnLiveState | null;
-  readonly events: readonly ChiefToolLiveEvent[];
-  readonly language: StudioLang;
-}): ReactElement | null {
-  if (!turn || turn.phase === 'done' || turn.phase === 'failed') return null;
-  const retryText = turn.retry
-    ? language === 'en'
-      ? `Retrying (${turn.retry.attempt}/${turn.retry.maxRetries})`
-      : `正在重试 (${turn.retry.attempt}/${turn.retry.maxRetries})`
-    : null;
-  const footerLabel = retryText
-    ? turn.message &&
-      !turn.message.includes('Retrying') &&
-      !turn.message.includes('重试')
-      ? `${turn.message} · ${retryText}`
-      : `${language === 'en' ? 'Waiting for model' : '等待模型响应'} · ${retryText}`
-    : turn.message;
-  return (
-    <div
-      className="mp-chat-live-turn-stream"
-      data-testid="chief-live-telemetry"
-      key={turn.postId}
-    >
-      <TurnActivityBlocks
-        language={language}
-        activity={turn.activity}
-        summary={turn.summary}
-        thinking={turn.phase === 'thinking'}
-        items={events
-          .filter(
-            ev => ev.sessionId === turn.sessionId && ev.postId === turn.postId,
-          )
-          .map(ev => ({
-            id: ev.callId,
-            name: ev.tool,
-            target: ev.target,
-            output:
-              ev.output ??
-              (ev.status === 'failed' ||
-              (ev.summary !== ev.tool &&
-                !ev.summary.startsWith(ev.tool + ' · '))
-                ? ev.summary
-                : undefined),
-            state:
-              ev.status === 'completed'
-                ? 'done'
-                : ev.status === 'failed'
-                  ? 'failed'
-                  : 'busy',
-          }))}
-      />
-
-      {turn.responseText && (
-        <MpMarkdown className="mp-chat-agent-body" text={turn.responseText} />
-      )}
-      <ClaudeLiveTurnFooter
-        label={footerLabel}
-        activity={
-          turn.phase === 'stalled' || turn.phase === 'retrying'
-            ? 'blocked'
-            : turn.phase === 'thinking'
-              ? 'think'
-              : 'default'
-        }
-        elapsedSec={Math.round(turn.elapsedMs / 1000)}
-        runningTasksCount={turn.activeWorkers}
-        language={language}
-      />
-    </div>
-  );
-}
 
 export function ClaudeLiveTurnFooter({
   label,

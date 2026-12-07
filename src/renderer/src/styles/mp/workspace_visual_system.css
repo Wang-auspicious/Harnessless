@@ -3683,14 +3683,19 @@ body.studio .mp-claude-composer .mpw-primary.is-ready {
   opacity: 1 !important;
 }
 
-body.studio .mp-claude-composer .mpw-primary.is-ready:hover,
-body.studio .mp-claude-composer .mpw-primary.is-stop:hover {
+body.studio .mp-claude-composer .mpw-primary.is-ready:hover {
   background: var(--ws-surface-hover) !important;
 }
 
 body.studio .mp-claude-composer .mpw-primary.is-stop {
-  color: var(--ws-ink) !important;
-  opacity: 0.9 !important;
+  color: var(--red) !important;
+  background: color-mix(in srgb, var(--red) 14%, transparent) !important;
+  border-radius: 999px !important;
+  opacity: 1 !important;
+}
+
+body.studio .mp-claude-composer .mpw-primary.is-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 22%, transparent) !important;
 }
 
 body.studio .mpw-claude-foot-btn.is-static {

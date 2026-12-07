@@ -10,8 +10,10 @@ import {ClaudeWorkingMark} from './assets/claude-working-mark.js';
 import {ClaudeShimmerText} from './ClaudeStreamCards.tsx';
 import {useMemo, useState, type ReactElement} from 'react';
 import {BOT_INBOX_SESSION_ID} from '../../../../shared/bot-chat.ts';
-import type {SwarmThreadRecord} from '../../../../shared/swarm-types.ts';
-import type {MasterSession} from '../../api/v4-types.ts';
+import type {
+  MasterSession,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
 import {AgentBrandIcon, normalizeVendorBrand} from './AgentAvatar.tsx';
 import {CdsIcon, StarburstMark} from './CdsIcon.tsx';
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
@@ -36,11 +38,11 @@ export interface MatrixThreadTile {
 export interface ThreadMatrixViewProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
-  readonly swarmThreads: readonly SwarmThreadRecord[];
+  readonly liveThreads: readonly UnifiedThreadProjection[];
   readonly sessions: readonly MasterSession[];
   readonly activeSessionId: string | null;
   readonly onSelectSession: (sessionId: string) => void;
-  readonly onOpenSwarmThread?: (threadId: string) => void;
+  readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onBackToChat: () => void;
 }
 
@@ -74,11 +76,11 @@ function mapSwarmStatus(status?: string): MatrixThreadTile['status'] {
 export function ThreadMatrixView({
   language,
   theme,
-  swarmThreads,
+  liveThreads,
   sessions,
   activeSessionId,
   onSelectSession,
-  onOpenSwarmThread,
+  onOpenLiveThread,
   onBackToChat,
 }: ThreadMatrixViewProps): ReactElement {
   const [preset, setPreset] = useState<MatrixGridPreset>('2x2');
@@ -89,23 +91,19 @@ export function ThreadMatrixView({
 
   const tiles = useMemo<MatrixThreadTile[]>(() => {
     const list: MatrixThreadTile[] = [];
-    for (const th of swarmThreads) {
+    for (const th of liveThreads) {
       list.push({
-        id: `swarm:${th.threadId}`,
+        id: `thread:${th.threadId}`,
         title: th.title || th.threadId,
-        subtitle: `${th.phaseId} · ${th.activeAgentId}`,
+        subtitle: [th.repoLabel, th.botName].filter(Boolean).join(' · '),
         status: mapSwarmStatus(th.status),
-        vendorBrand: normalizeVendorBrand(th.activeAgentId || 'codex'),
-        modelLabel: th.activeAgentId,
+        vendorBrand: normalizeVendorBrand(th.modelLabel || th.botId || 'codex'),
+        modelLabel: th.modelLabel || th.botName,
         updatedAt: th.updatedAt,
         previewLines: [
-          th.humanGatePrompt ?? '',
-          th.summary,
-          th.fileScope.length
-            ? `Scope: ${th.fileScope.slice(0, 3).join(', ')}`
-            : '',
+          th.lastSummary,
+          th.branch ? `Branch: ${th.branch}` : '',
         ].filter((v): v is string => Boolean(v && v.trim())),
-        fileScope: th.fileScope,
         kind: 'swarm',
         sessionId: th.threadId,
       });
@@ -127,7 +125,7 @@ export function ThreadMatrixView({
       });
     }
     return list;
-  }, [swarmThreads, sessions, activeSessionId]);
+  }, [liveThreads, sessions, activeSessionId]);
 
   const filteredTiles = useMemo(() => {
     const base =
@@ -360,10 +358,13 @@ export function ThreadMatrixView({
                   onClick={() => {
                     if (
                       tile.kind === 'swarm' &&
-                      onOpenSwarmThread &&
+                      onOpenLiveThread &&
                       tile.sessionId
                     ) {
-                      onOpenSwarmThread(tile.sessionId);
+                      const matched = liveThreads.find(
+                        th => th.threadId === tile.sessionId,
+                      );
+                      if (matched) onOpenLiveThread(matched);
                     } else if (tile.sessionId) {
                       onSelectSession(tile.sessionId);
                     }
