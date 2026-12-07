@@ -617,6 +617,8 @@ export function ForgeStudioApp({
   const lastDecisionReplyFocus = useRef<string | null>(null);
   const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
   const [sessionPlan, setSessionPlan] = useState<SessionPlanView | null>(null);
+  const [taskDrawerPinned, setTaskDrawerPinned] = useState(false);
+  const planRequestRef = useRef(0);
   const [triageTopics, setTriageTopics] =
     useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -653,16 +655,48 @@ export function ForgeStudioApp({
   const [activeTurnsBySession, setActiveTurnsBySession] = useState<
     Record<string, SessionTurnSnapshot>
   >({});
+  const [activeTurnsByChannel, setActiveTurnsByChannel] = useState<
+    Record<string, SessionTurnSnapshot>
+  >({});
   const [latestSessionTurn, setLatestSessionTurn] =
     useState<SessionTurnSnapshot | null>(null);
   const [supersededByTurn, setSupersededByTurn] = useState<
     ReadonlyMap<string, number>
   >(() => new Map());
+  const detailChannelsRef = useRef<
+    readonly {readonly id: string; readonly slug: string}[]
+  >(detail?.channels ?? []);
+  detailChannelsRef.current = detail?.channels ?? [];
+  const activeChannelRef = useRef<string>(activeChannel);
+  activeChannelRef.current = activeChannel;
+  const resolvedActiveChannelId = (() => {
+    const channels = detail?.channels ?? [];
+    const matched = channels.find(
+      c => c.id === activeChannel || c.slug === activeChannel,
+    );
+    return matched?.id ?? channels[0]?.id ?? activeChannel;
+  })();
   const activeSessionTurn = activeSessionId
-    ? (activeTurnsBySession[activeSessionId] ?? null)
+    ? (activeTurnsByChannel[`${activeSessionId}:${resolvedActiveChannelId}`] ??
+      activeTurnsBySession[activeSessionId] ??
+      null)
     : null;
   const activeSessionTurnRef = useRef<SessionTurnSnapshot | null>(null);
   activeSessionTurnRef.current = activeSessionTurn;
+  const sessionJournalEntriesRef = useRef<readonly SessionJournalEntry[]>(
+    sessionJournalEntries,
+  );
+  sessionJournalEntriesRef.current = sessionJournalEntries;
+  const activeTurnsBySessionRef =
+    useRef<Record<string, SessionTurnSnapshot>>(activeTurnsBySession);
+  activeTurnsBySessionRef.current = activeTurnsBySession;
+  const activeTurnsByChannelRef =
+    useRef<Record<string, SessionTurnSnapshot>>(activeTurnsByChannel);
+  activeTurnsByChannelRef.current = activeTurnsByChannel;
+  const latestSessionTurnRef = useRef<SessionTurnSnapshot | null>(
+    latestSessionTurn,
+  );
+  latestSessionTurnRef.current = latestSessionTurn;
   const supersededByTurnRef =
     useRef<ReadonlyMap<string, number>>(supersededByTurn);
   supersededByTurnRef.current = supersededByTurn;
@@ -700,6 +734,7 @@ export function ForgeStudioApp({
     if (selectedSession.current === id) return;
     selectedSession.current = id;
     setDetail(null);
+    focusedLiveThreadIdRef.current = null;
     setFocusedLiveThreadId(null);
     setFocusedThreadEvents([]);
     detailRequest.current++;
@@ -709,6 +744,7 @@ export function ForgeStudioApp({
     setSupersededByTurn(new Map());
     setTwinGraph(null);
     setSessionPlan(null);
+    setTaskDrawerPinned(false);
     setSessionLoadError(null);
     setErrorText(null);
     setActiveThreadRootId(null);
@@ -843,7 +879,11 @@ export function ForgeStudioApp({
           v4Api.listCommandApprovals(sessionId).catch(() => null),
           v4Api.getSessionJournal(sessionId).catch(() => null),
           isInbox ? null : v4Api.getTwinGraph(sessionId).catch(() => null),
-          isInbox ? null : v4Api.getSessionPlan(sessionId).catch(() => null),
+          isInbox
+            ? null
+            : v4Api
+                .getSessionPlan(sessionId, activeChannelRef.current)
+                .catch(() => null),
         ]);
         if (request !== detailRequest.current) return;
         setDetail(next);
@@ -851,9 +891,25 @@ export function ForgeStudioApp({
         if (journalRes) {
           setSessionJournalEntries(journalRes.entries);
           setLatestSessionTurn(journalRes.latestTurn ?? journalRes.activeTurn);
+          const incoming = journalRes.activeTurn ?? journalRes.latestTurn;
+          if (incoming) {
+            const chanKey = `${sessionId}:${incoming.channelId || 'main'}`;
+            setActiveTurnsByChannel(prev => {
+              const current = prev[chanKey] ?? null;
+              if (current && !shouldAcceptTurnStateUpdate(current, incoming)) {
+                return prev;
+              }
+              if (isActiveTurnState(incoming.state)) {
+                return {...prev, [chanKey]: incoming};
+              }
+              if (!current) return prev;
+              const copy = {...prev};
+              delete copy[chanKey];
+              return copy;
+            });
+          }
           setActiveTurnsBySession(prev => {
             const current = prev[sessionId] ?? null;
-            const incoming = journalRes.activeTurn ?? journalRes.latestTurn;
             if (!incoming) {
               if (!current) return prev;
               const copy = {...prev};
@@ -1231,17 +1287,43 @@ export function ForgeStudioApp({
           return 5;
       }
     };
+    const matchesActiveChannel = (candidateChannelId?: string): boolean => {
+      if (!candidateChannelId) return true;
+      const currentChannel = activeChannelRef.current;
+      const channels = detailChannelsRef.current;
+      const matched = channels.find(
+        c => c.id === currentChannel || c.slug === currentChannel,
+      );
+      if (
+        candidateChannelId === currentChannel ||
+        (matched &&
+          (candidateChannelId === matched.id ||
+            candidateChannelId === matched.slug))
+      ) {
+        return true;
+      }
+      if (
+        candidateChannelId === 'main' &&
+        (channels.length === 0 || !matched || matched.id === channels[0]?.id)
+      ) {
+        return true;
+      }
+      return false;
+    };
     const unsubscribe = v4Api.subscribeEvents(ev => {
       if (!ev.type.startsWith('v4.') && !ev.type.startsWith('session.')) return;
       if (ev.type === 'session.plan.updated' && ev.plan) {
         const nextPlan = ev.plan;
         if (
           activeSessionId &&
-          (!ev.sessionId || ev.sessionId === activeSessionId)
+          nextPlan.sessionId === activeSessionId &&
+          (!ev.sessionId || ev.sessionId === activeSessionId) &&
+          matchesActiveChannel(nextPlan.channelId || ev.channelId)
         ) {
           setSessionPlan(prev =>
             !prev ||
             prev.sessionId !== nextPlan.sessionId ||
+            prev.channelId !== nextPlan.channelId ||
             nextPlan.revision >= prev.revision
               ? nextPlan
               : prev,
@@ -1251,6 +1333,18 @@ export function ForgeStudioApp({
       }
       if (ev.type === 'session.turn.state' && ev.turn) {
         const nextTurn = ev.turn;
+        const chanKey = `${nextTurn.sessionId}:${nextTurn.channelId || 'main'}`;
+        setActiveTurnsByChannel(prev => {
+          const current = prev[chanKey] ?? null;
+          if (!shouldAcceptTurnStateUpdate(current, nextTurn)) return prev;
+          if (isActiveTurnState(nextTurn.state)) {
+            return {...prev, [chanKey]: nextTurn};
+          }
+          if (!current) return prev;
+          const copy = {...prev};
+          delete copy[chanKey];
+          return copy;
+        });
         setActiveTurnsBySession(prev => {
           const current = prev[nextTurn.sessionId] ?? null;
           if (!shouldAcceptTurnStateUpdate(current, nextTurn)) return prev;
@@ -1262,7 +1356,11 @@ export function ForgeStudioApp({
           delete copy[nextTurn.sessionId];
           return copy;
         });
-        if (activeSessionId && nextTurn.sessionId === activeSessionId) {
+        if (
+          activeSessionId &&
+          nextTurn.sessionId === activeSessionId &&
+          matchesActiveChannel(nextTurn.channelId)
+        ) {
           setLatestSessionTurn(prev =>
             shouldAcceptTurnStateUpdate(prev, nextTurn) ? nextTurn : prev,
           );
@@ -1280,14 +1378,18 @@ export function ForgeStudioApp({
         typeof ev.supersededAttemptId === 'number' &&
         typeof ev.nextAttemptId === 'number'
       ) {
-        const supersededEvent = {
-          sessionId: ev.sessionId ?? activeSessionId ?? '',
-          channelId: ev.channelId ?? '',
-          turnId: ev.turnId,
-          supersededAttemptId: ev.supersededAttemptId,
-          nextAttemptId: ev.nextAttemptId,
-        };
-        if (!activeSessionId || supersededEvent.sessionId === activeSessionId) {
+        if (
+          activeSessionId &&
+          ev.sessionId === activeSessionId &&
+          matchesActiveChannel(ev.channelId)
+        ) {
+          const supersededEvent = {
+            sessionId: ev.sessionId,
+            channelId: ev.channelId ?? '',
+            turnId: ev.turnId,
+            supersededAttemptId: ev.supersededAttemptId,
+            nextAttemptId: ev.nextAttemptId,
+          };
           setSupersededByTurn(prev => {
             const next = new Map(prev);
             const cur = next.get(supersededEvent.turnId) ?? 0;
@@ -1307,7 +1409,11 @@ export function ForgeStudioApp({
       }
       if (ev.type === 'session.journal.entry' && ev.entry) {
         const entry = ev.entry;
-        if (activeSessionId && entry.sessionId === activeSessionId) {
+        if (
+          activeSessionId &&
+          entry.sessionId === activeSessionId &&
+          matchesActiveChannel(entry.channelId)
+        ) {
           if (
             shouldAcceptJournalEntry(
               activeSessionTurnRef.current,
@@ -1925,8 +2031,37 @@ export function ForgeStudioApp({
   };
 
   const handleSelectChannel = (ch: string): void => {
+    activeChannelRef.current = ch;
     setActiveChannel(ch);
     setActiveNav('chat');
+    const sid = selectedSession.current ?? activeSessionId;
+    if (!sid || sid === BOT_INBOX_SESSION_ID) return;
+    const channels = detailChannelsRef.current;
+    const matched = channels.find(c => c.id === ch || c.slug === ch);
+    const nextChannelId = matched?.id ?? ch;
+    setSessionPlan(prev =>
+      prev &&
+      prev.sessionId === sid &&
+      (prev.channelId === nextChannelId ||
+        prev.channelId === ch ||
+        (matched && prev.channelId === matched.slug))
+        ? prev
+        : null,
+    );
+    const reqId = ++planRequestRef.current;
+    void v4Api
+      .getSessionPlan(sid, nextChannelId)
+      .then(planRes => {
+        if (
+          planRequestRef.current !== reqId ||
+          selectedSession.current !== sid ||
+          activeChannelRef.current !== ch
+        ) {
+          return;
+        }
+        setSessionPlan(planRes.plan ?? null);
+      })
+      .catch(() => undefined);
   };
 
   const handleMentionHandle = (handle: string): void => {
@@ -3109,7 +3244,40 @@ export function ForgeStudioApp({
     if (!sid) return false;
     const targetTurnId =
       input.turnId ?? input.sourcePostId ?? input.noticePostId;
-    const channelId = detail?.channels?.[0]?.id ?? activeChannel;
+    const matchedChannel = detail?.channels?.find(
+      c => c.id === activeChannel || c.slug === activeChannel,
+    );
+    const channelId =
+      matchedChannel?.id ?? detail?.channels?.[0]?.id ?? activeChannel;
+    const chanKey = `${sid}:${channelId || 'main'}`;
+
+    const prevSuperseded = new Map(supersededByTurnRef.current);
+    const prevJournalEntries = sessionJournalEntriesRef.current;
+    const prevSessionTurn = activeTurnsBySessionRef.current[sid] ?? null;
+    const prevChannelTurn = activeTurnsByChannelRef.current[chanKey] ?? null;
+    const prevLatestTurn = latestSessionTurnRef.current;
+
+    const rollbackOptimistic = (): void => {
+      supersededByTurnRef.current = prevSuperseded;
+      setSupersededByTurn(prevSuperseded);
+      setSessionJournalEntries(prevJournalEntries);
+      setActiveTurnsBySession(prev => {
+        if (prevSessionTurn) return {...prev, [sid]: prevSessionTurn};
+        if (!(sid in prev)) return prev;
+        const copy = {...prev};
+        delete copy[sid];
+        return copy;
+      });
+      setActiveTurnsByChannel(prev => {
+        if (prevChannelTurn) return {...prev, [chanKey]: prevChannelTurn};
+        if (!(chanKey in prev)) return prev;
+        const copy = {...prev};
+        delete copy[chanKey];
+        return copy;
+      });
+      setLatestSessionTurn(prevLatestTurn);
+    };
+
     const optimistic = createOptimisticRetryState({
       currentTurn: activeSessionTurnRef.current ?? latestSessionTurn,
       sessionId: sid,
@@ -3127,11 +3295,13 @@ export function ForgeStudioApp({
         targetTurnId,
         Math.max(prevMax, optimistic.supersededEvent.supersededAttemptId),
       );
+      supersededByTurnRef.current = next;
       return next;
     });
     setSessionJournalEntries(prev =>
       applySupersededAttempt(prev, optimistic.supersededEvent),
     );
+    setActiveTurnsByChannel(prev => ({...prev, [chanKey]: optimistic.turn}));
     setActiveTurnsBySession(prev => ({...prev, [sid]: optimistic.turn}));
     setLatestSessionTurn(optimistic.turn);
 
@@ -3143,18 +3313,25 @@ export function ForgeStudioApp({
         thinkingLevel: input.thinkingLevel,
       });
       if (res.session) applySessionDetail(res.session);
-      if (res.retried && typeof res.attemptId === 'number') {
+      if (!res.retried) {
+        rollbackOptimistic();
+        void loadSessionDetail(sid);
+        return false;
+      }
+      if (typeof res.attemptId === 'number') {
         const syncedTurn: SessionTurnSnapshot = {
           ...optimistic.turn,
           turnId: res.turnId ?? optimistic.turn.turnId,
           sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
           attemptId: res.attemptId,
         };
+        setActiveTurnsByChannel(prev => ({...prev, [chanKey]: syncedTurn}));
         setActiveTurnsBySession(prev => ({...prev, [sid]: syncedTurn}));
         setLatestSessionTurn(syncedTurn);
       }
       return res.retried;
     } catch (err) {
+      rollbackOptimistic();
       setErrorText(err instanceof Error ? err.message : String(err));
       void loadSessionDetail(sid);
       return false;
@@ -3734,6 +3911,9 @@ export function ForgeStudioApp({
           activeNav !== 'chat' && detail?.session.sessionKind === 'demo'
             ? detail.session.id
             : 'workspace'
+        }
+        taskDrawerPinned={
+          activeNav === 'chat' && Boolean(detail) && taskDrawerPinned
         }
         setQuickChatHost={setPageQuickHost}
       >
@@ -4356,6 +4536,7 @@ export function ForgeStudioApp({
             activeTaskId={focusedFlowTask?.id ?? null}
             language={language}
             theme={theme}
+            onPinnedChange={setTaskDrawerPinned}
             onOpenTaskInFlow={task => {
               setFocusedFlowTask(task);
               openInspectorTab('dag');

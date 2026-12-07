@@ -80,7 +80,7 @@ export function SessionActionButton({
       type={stopping ? 'button' : onSend ? 'button' : 'submit'}
       data-testid={testId}
       data-action={stopping ? 'stop' : 'send'}
-      className={`mpw-primary ${stopping ? 'is-stop' : ''} ${canSend ? 'is-ready' : 'is-quiet'}`}
+      className={`mpw-primary ${stopping ? 'is-stop' : ''} ${stopping || canSend ? 'is-ready' : 'is-quiet'}`}
       title={
         stopping
           ? t(language, '停止响应', 'Stop generating')

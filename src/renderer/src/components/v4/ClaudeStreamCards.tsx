@@ -1873,14 +1873,8 @@ export function ClaudeLiveTurnFooter({
   readonly language: StudioLang;
   readonly onOpenTasks?: () => void;
 }): ReactElement {
-  const [tickSec, setTickSec] = useState(elapsedSec);
-  useEffect(() => {
-    setTickSec(elapsedSec);
-    const id = window.setInterval(() => setTickSec(s => s + 1), 1000);
-    return () => window.clearInterval(id);
-  }, [elapsedSec]);
-
-  const showElapsed = tickSec >= 3;
+  const normalizedSec = Math.max(0, Math.floor(elapsedSec));
+  const showElapsed = normalizedSec >= 3;
 
   return (
     <>
@@ -1913,7 +1907,7 @@ export function ClaudeLiveTurnFooter({
           />
           {showElapsed && (
             <span className="claude-live-status-elapsed" aria-hidden="true">
-              {formatTurnElapsed(tickSec, language)}
+              {formatTurnElapsed(normalizedSec, language)}
             </span>
           )}
           {runningTasksCount > 0 ? (

@@ -635,6 +635,7 @@ export function projectSessionTimeline(input: {
 
   const representedPostIds = new Set<string>();
   const blocks: SessionTimelineBlock[] = [];
+  const nativePromptIdxById = new Map<string, number>();
   const lastTurnId =
     visibleEntries.at(-1)?.turnId ?? activeTurn?.turnId ?? latestTurn?.turnId;
 
@@ -858,12 +859,19 @@ export function projectSessionTimeline(input: {
     if (entry.kind === 'native_prompt') {
       const prompt = payload.prompt as NativeProviderPrompt | undefined;
       if (!prompt || typeof prompt.id !== 'string') continue;
-      blocks.push({
+      const nextBlock: SessionTimelineBlock = {
         kind: 'native_prompt',
         key: `entry-${entry.entryId}`,
         seq: entry.seq,
         prompt,
-      });
+      };
+      const existingIdx = nativePromptIdxById.get(prompt.id);
+      if (existingIdx !== undefined) {
+        blocks[existingIdx] = nextBlock;
+      } else {
+        nativePromptIdxById.set(prompt.id, blocks.length);
+        blocks.push(nextBlock);
+      }
       continue;
     }
 
@@ -878,8 +886,14 @@ export function projectSessionTimeline(input: {
         activeTurn !== null &&
         activeTurn.turnId === entry.turnId &&
         isActiveTurnState(activeTurn.state);
+      const isTurnCompleted = latestTurn?.state === 'completed';
+      const retryable = payload.retryable !== false;
       const canRetry =
-        !isTurnRunning && !notice.settled && entry.turnId === lastTurnId;
+        !isTurnRunning &&
+        !isTurnCompleted &&
+        retryable &&
+        !notice.settled &&
+        entry.turnId === lastTurnId;
       blocks.push({
         kind: 'turn_notice',
         key: `entry-${entry.entryId}`,
@@ -898,19 +912,56 @@ export function projectSessionTimeline(input: {
   // Interleave any historical posts (pre-journal sessions or special rich attachments
   // such as polls, approval receipts, mockups, wrap-up cards) without string-ID hacks.
   if (posts.length > 0) {
-    const journalContentKeys = new Set<string>();
+    interface JournalMatchCandidate {
+      readonly authorKind: 'human' | 'agent';
+      readonly text: string;
+      readonly createdAtMs: number;
+      readonly postId?: string;
+      consumed: boolean;
+    }
+    const journalCandidates: JournalMatchCandidate[] = [];
     for (const block of blocks) {
-      if (block.kind === 'assistant_text' || block.kind === 'dispatch_notice') {
-        const text =
-          block.kind === 'assistant_text' ? block.text : block.content;
-        if (text.trim()) journalContentKeys.add(text.trim());
-      }
-      if (block.kind === 'user_message' && block.content.trim()) {
-        journalContentKeys.add(block.content.trim());
+      if (block.kind === 'assistant_text') {
+        const text = block.text.trim();
+        if (text) {
+          journalCandidates.push({
+            authorKind: 'agent',
+            text,
+            createdAtMs: Date.parse(block.createdAt),
+            postId: block.postId,
+            consumed: Boolean(
+              block.postId && representedPostIds.has(block.postId),
+            ),
+          });
+        }
+      } else if (block.kind === 'dispatch_notice') {
+        const text = block.content.trim();
+        if (text) {
+          journalCandidates.push({
+            authorKind: 'agent',
+            text,
+            createdAtMs: Date.parse(block.createdAt),
+            consumed: false,
+          });
+        }
+      } else if (block.kind === 'user_message') {
+        const text = block.content.trim();
+        if (text) {
+          journalCandidates.push({
+            authorKind: block.senderKind === 'bot' ? 'agent' : 'human',
+            text,
+            createdAtMs: Date.parse(block.createdAt),
+            postId: block.postId,
+            consumed: Boolean(
+              block.postId && representedPostIds.has(block.postId),
+            ),
+          });
+        }
       }
     }
 
     const legacyPosts: CollabPostRecord[] = [];
+    const LEGACY_MATCH_WINDOW_MS = 120_000;
     for (const post of posts) {
       if (representedPostIds.has(post.id)) continue;
       if (post.modelLabel?.startsWith('Approval Gate ·')) continue;
@@ -936,13 +987,32 @@ export function projectSessionTimeline(input: {
           a.kind !== 'bot_summary' &&
           a.kind !== 'prompt_suggestions',
       );
-      if (
-        blocks.length > 0 &&
-        trimmed &&
-        journalContentKeys.has(trimmed) &&
-        !hasRichNonTraceAttachment
-      ) {
-        continue;
+      if (blocks.length > 0 && trimmed && !hasRichNonTraceAttachment) {
+        const postAuthorKind = post.authorKind === 'human' ? 'human' : 'agent';
+        const postTimeMs = Date.parse(post.createdAt);
+        let bestCandidate: JournalMatchCandidate | null = null;
+        let bestDelta = Number.POSITIVE_INFINITY;
+        for (const candidate of journalCandidates) {
+          if (candidate.consumed) continue;
+          if (candidate.authorKind !== postAuthorKind) continue;
+          if (candidate.text !== trimmed) continue;
+          if (
+            Number.isFinite(postTimeMs) &&
+            Number.isFinite(candidate.createdAtMs)
+          ) {
+            const delta = Math.abs(postTimeMs - candidate.createdAtMs);
+            if (delta <= LEGACY_MATCH_WINDOW_MS && delta < bestDelta) {
+              bestDelta = delta;
+              bestCandidate = candidate;
+            }
+          } else if (!bestCandidate) {
+            bestCandidate = candidate;
+          }
+        }
+        if (bestCandidate) {
+          bestCandidate.consumed = true;
+          continue;
+        }
       }
       if (
         blocks.length > 0 &&
@@ -1095,7 +1165,7 @@ export function projectThreadEventsToTimeline(input: {
   const seenMessageIds = new Set<string>();
   const seenNoticeKeys = new Set<string>();
   const decisionIdxById = new Map<string, number>();
-  let pendingNativePrompt: NativeProviderPrompt | undefined;
+  const pendingNativePromptsById = new Map<string, NativeProviderPrompt>();
   let seq = 0;
 
   const pushTool = (item: TimelineToolItem): void => {
@@ -1292,8 +1362,10 @@ export function projectThreadEventsToTimeline(input: {
     if (ev.kind === 'native-prompt') {
       const prompt = ev.data.prompt as NativeProviderPrompt | undefined;
       if (prompt?.id) {
-        if (prompt.status === 'pending') pendingNativePrompt ??= prompt;
-        else {
+        if (prompt.status === 'pending') {
+          pendingNativePromptsById.set(prompt.id, prompt);
+        } else {
+          pendingNativePromptsById.delete(prompt.id);
           blocks.push({
             kind: 'native_prompt',
             key: `thread-prompt-${id}`,
@@ -1537,5 +1609,6 @@ export function projectThreadEventsToTimeline(input: {
     });
   }
 
+  const pendingNativePrompt = pendingNativePromptsById.values().next().value;
   return {blocks, pendingNativePrompt};
 }

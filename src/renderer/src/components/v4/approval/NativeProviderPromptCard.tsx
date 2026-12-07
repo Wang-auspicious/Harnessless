@@ -39,7 +39,10 @@ export function NativeProviderPromptCard({
 
   if (!prompt.questions.length) {
     return (
-      <div className="orca-prompt native-provider-prompt">
+      <div
+        className="native-provider-prompt"
+        data-testid="native-provider-prompt-card"
+      >
         <NativeChatApprovalCard
           title={prompt.title}
           detail={prompt.detail ?? prompt.toolName}
@@ -77,7 +80,10 @@ export function NativeProviderPromptCard({
   }
 
   return (
-    <div className="orca-prompt native-provider-prompt">
+    <div
+      className="native-provider-prompt"
+      data-testid="native-provider-prompt-card"
+    >
       <form
         className="native-provider-questions text-sm"
         aria-label={prompt.title}

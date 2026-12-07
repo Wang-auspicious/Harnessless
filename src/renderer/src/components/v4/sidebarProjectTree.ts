@@ -495,8 +495,10 @@ export function buildSidebarProjectTree(
   const inboxByProject = new Map<string, UnifiedThreadProjection[]>();
   for (const th of visibleThreads) {
     const dispatchedFromMainBot =
-      th.sourceSessionId === BOT_INBOX_SESSION_ID ||
-      (Boolean(th.sourceSessionId) && th.sourceSessionId !== th.sessionId);
+      th.sessionId !== BOT_INBOX_SESSION_ID &&
+      th.sourceSessionId !== BOT_INBOX_SESSION_ID &&
+      Boolean(th.sourceSessionId) &&
+      th.sourceSessionId !== th.sessionId;
     if (dispatchedFromMainBot) {
       const projectKey =
         (th.repoId ? repoIdToProjectKey.get(th.repoId) : undefined) ??

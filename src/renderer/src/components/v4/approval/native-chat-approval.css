@@ -1,5 +1,6 @@
 /* NativeChatApprovalCard and NativeChatApprovalOption utilities compiled with Tailwind CSS 4.3.5. */
-.orca-prompt {
+.orca-prompt,
+.native-provider-prompt {
   --text-xs--line-height: calc(1 / 0.75);
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
@@ -10,7 +11,8 @@
   --text-chat-code--line-height: calc(1 / 0.75);
 }
 
-.orca-prompt {
+.orca-prompt,
+.native-provider-prompt {
   width: 100%;
   min-width: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
@@ -32,7 +34,7 @@
   --chat-pane: var(--background);
   color: var(--foreground);
 }
-@scope (.orca-prompt) {
+@scope (.orca-prompt, .native-provider-prompt) {
   *, ::before, ::after { box-sizing: border-box; border: 0 solid; margin: 0; padding: 0; }
   button, select { font: inherit; color: inherit; letter-spacing: inherit; background: transparent; border-radius: 0; }
   button:enabled, select { cursor: pointer; }
@@ -40,7 +42,7 @@
   .scrollbar-sleek { scrollbar-width: thin; }
 }
 
-@scope (.orca-prompt) {
+@scope (.orca-prompt, .native-provider-prompt) {
 .mx-auto {
   margin-inline: auto;
 }

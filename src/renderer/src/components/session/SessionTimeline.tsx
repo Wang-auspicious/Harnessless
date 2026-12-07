@@ -26,26 +26,71 @@ export interface SessionTimelineProps extends Omit<
   readonly testId?: string;
 }
 
-function useTurnElapsedSeconds(activeTurn: SessionTurnSnapshot | null): number {
-  const active = isActiveTurnState(activeTurn?.state);
-  const [nowMs, setNowMs] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (!active) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [active, activeTurn?.turnId, activeTurn?.attemptId]);
-
-  if (!active || !activeTurn) return 0;
+export function computeTurnElapsedSeconds(
+  activeTurn: SessionTurnSnapshot | null,
+  nowMs: number,
+): number {
+  if (!activeTurn || !isActiveTurnState(activeTurn.state)) return 0;
+  const baseElapsedMs = Math.max(0, activeTurn.elapsedMs || 0);
+  if (activeTurn.attemptId > 1) {
+    const updatedMs = Date.parse(activeTurn.updatedAt);
+    const deltaMs = Number.isFinite(updatedMs)
+      ? Math.max(0, nowMs - updatedMs)
+      : 0;
+    return Math.max(0, Math.floor((baseElapsedMs + deltaMs) / 1000));
+  }
   const startedMs = Date.parse(activeTurn.startedAt);
   if (Number.isFinite(startedMs)) {
     return Math.max(
-      Math.floor(activeTurn.elapsedMs / 1000),
+      Math.floor(baseElapsedMs / 1000),
       Math.floor((nowMs - startedMs) / 1000),
     );
   }
-  return Math.max(0, Math.floor(activeTurn.elapsedMs / 1000));
+  return Math.max(0, Math.floor(baseElapsedMs / 1000));
+}
+
+function useLiveFooterElapsedSeconds(
+  activeTurn: SessionTurnSnapshot | null,
+  showFooter: boolean,
+  liveFooterElapsedSec?: number,
+): number {
+  const [tickAnchor, setTickAnchor] = useState(() => ({
+    baseSec: liveFooterElapsedSec ?? 0,
+    capturedAtMs: Date.now(),
+    nowMs: Date.now(),
+  }));
+
+  useEffect(() => {
+    const now = Date.now();
+    setTickAnchor({
+      baseSec: liveFooterElapsedSec ?? 0,
+      capturedAtMs: now,
+      nowMs: now,
+    });
+  }, [
+    liveFooterElapsedSec,
+    activeTurn?.turnId,
+    activeTurn?.attemptId,
+    showFooter,
+  ]);
+
+  useEffect(() => {
+    if (!showFooter) return;
+    const timer = window.setInterval(() => {
+      setTickAnchor(prev => ({...prev, nowMs: Date.now()}));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [showFooter]);
+
+  if (!showFooter) return 0;
+  if (typeof liveFooterElapsedSec === 'number') {
+    const deltaSec = Math.max(
+      0,
+      Math.floor((tickAnchor.nowMs - tickAnchor.capturedAtMs) / 1000),
+    );
+    return Math.max(0, Math.floor(tickAnchor.baseSec) + deltaSec);
+  }
+  return computeTurnElapsedSeconds(activeTurn, tickAnchor.nowMs);
 }
 
 function buildActiveTurnLabel(
@@ -93,9 +138,13 @@ export function SessionTimeline({
   testId = 'session-timeline',
   ...turnViewProps
 }: SessionTimelineProps): ReactElement {
-  const turnElapsedSec = useTurnElapsedSeconds(activeTurn);
   const turnActive = isActiveTurnState(activeTurn?.state);
   const shouldRenderFooter = showLiveFooter ?? turnActive;
+  const elapsedSec = useLiveFooterElapsedSeconds(
+    activeTurn,
+    shouldRenderFooter,
+    liveFooterElapsedSec,
+  );
   const footerLabel =
     liveFooterLabel ??
     (activeTurn
@@ -103,7 +152,6 @@ export function SessionTimeline({
       : t(language, '正在处理中…', 'Working…'));
   const footerActivity =
     liveFooterActivity ?? (activeTurn?.activeToolName ? 'default' : 'think');
-  const elapsedSec = liveFooterElapsedSec ?? turnElapsedSec;
 
   return (
     <div className="session-timeline-stack" data-testid={testId}>

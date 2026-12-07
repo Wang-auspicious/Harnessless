@@ -122,6 +122,9 @@ export function BotGroupRoomView({
   const [latestTurn, setLatestTurn] = useState<SessionTurnSnapshot | null>(
     null,
   );
+  const [supersededByTurn, setSupersededByTurn] = useState<
+    ReadonlyMap<string, number>
+  >(() => new Map());
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -136,6 +139,14 @@ export function BotGroupRoomView({
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const activeTurnRef = useRef<SessionTurnSnapshot | null>(null);
   activeTurnRef.current = activeTurn;
+  const supersededByTurnRef =
+    useRef<ReadonlyMap<string, number>>(supersededByTurn);
+  supersededByTurnRef.current = supersededByTurn;
+  const journalEntriesRef =
+    useRef<readonly SessionJournalEntry[]>(journalEntries);
+  journalEntriesRef.current = journalEntries;
+  const latestTurnRef = useRef<SessionTurnSnapshot | null>(latestTurn);
+  latestTurnRef.current = latestTurn;
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
@@ -163,6 +174,9 @@ export function BotGroupRoomView({
     setJournalEntries([]);
     setActiveTurn(null);
     setLatestTurn(null);
+    const emptyMap = new Map<string, number>();
+    supersededByTurnRef.current = emptyMap;
+    setSupersededByTurn(emptyMap);
     void loadRoom();
   }, [loadRoom]);
 
@@ -198,6 +212,14 @@ export function BotGroupRoomView({
           supersededAttemptId: ev.supersededAttemptId,
           nextAttemptId: ev.nextAttemptId,
         };
+        setSupersededByTurn(prev => {
+          const cur = prev.get(supersededEvent.turnId) ?? 0;
+          if (supersededEvent.supersededAttemptId <= cur) return prev;
+          const next = new Map(prev);
+          next.set(supersededEvent.turnId, supersededEvent.supersededAttemptId);
+          supersededByTurnRef.current = next;
+          return next;
+        });
         setJournalEntries(prev =>
           applySupersededAttempt(prev, supersededEvent),
         );
@@ -210,7 +232,15 @@ export function BotGroupRoomView({
       ) {
         const entry = ev.entry;
         const currentTurn = activeTurnRef.current;
-        if (!shouldAcceptJournalEntry(currentTurn, entry)) return;
+        if (
+          !shouldAcceptJournalEntry(
+            currentTurn,
+            entry,
+            supersededByTurnRef.current,
+          )
+        ) {
+          return;
+        }
         setJournalEntries(prev => upsertSessionJournalEntry(prev, entry));
         return;
       }
@@ -263,8 +293,9 @@ export function BotGroupRoomView({
         activeTurn,
         latestTurn,
         language,
+        supersededByTurn,
       }),
-    [journalEntries, activeTurn, latestTurn, language],
+    [journalEntries, activeTurn, latestTurn, language, supersededByTurn],
   );
 
   const lastUserPostId = useMemo(() => {
@@ -294,6 +325,24 @@ export function BotGroupRoomView({
     inputRef.current?.focus();
   };
 
+  const resolveHomeThinkingLevel = () =>
+    hasCliEffort(cliId)
+      ? run.thinkingLevel === 'max' && cliId !== 'claude'
+        ? ('high' as const)
+        : (run.thinkingLevel ?? ('high' as const))
+      : undefined;
+
+  const buildHomeComposerRun = () => {
+    if (!homeBotId) return undefined;
+    const thinkingLevel = resolveHomeThinkingLevel();
+    return {
+      ...run,
+      cliId,
+      model: model || undefined,
+      thinkingLevel,
+    };
+  };
+
   const sendDirectText = async (rawText: string) => {
     const text = rawText.trim();
     if (!text || sending || (homeBotId && unavailableModel)) return;
@@ -302,18 +351,7 @@ export function BotGroupRoomView({
     try {
       await sendBotGroupMessage(groupId, {
         text,
-        composerRun: homeBotId
-          ? {
-              ...run,
-              cliId,
-              model: model || undefined,
-              thinkingLevel: hasCliEffort(cliId)
-                ? run.thinkingLevel === 'max' && cliId !== 'claude'
-                  ? 'high'
-                  : (run.thinkingLevel ?? 'high')
-                : undefined,
-            }
-          : undefined,
+        composerRun: buildHomeComposerRun(),
         clientMessageId:
           typeof crypto !== 'undefined' && 'randomUUID' in crypto
             ? crypto.randomUUID()
@@ -354,6 +392,13 @@ export function BotGroupRoomView({
     readonly noticePostId: string;
     readonly sourcePostId?: string;
   }): Promise<boolean> => {
+    const prevEntries = journalEntriesRef.current;
+    const prevSuperseded = new Map(supersededByTurnRef.current);
+    const prevActiveTurn = activeTurnRef.current;
+    const prevLatestTurn = latestTurnRef.current;
+    const composerRun = buildHomeComposerRun();
+    const thinkingLevel = homeBotId ? resolveHomeThinkingLevel() : undefined;
+
     const optimistic = createOptimisticRetryState({
       currentTurn: activeTurn ?? latestTurn,
       sessionId: roomSessionId,
@@ -363,19 +408,55 @@ export function BotGroupRoomView({
       failedAttemptId: input.attemptId,
       modelLabel: [cliId, model].filter(Boolean).join(' · ') || null,
     });
+    const rollback = (): void => {
+      supersededByTurnRef.current = prevSuperseded;
+      setSupersededByTurn(prevSuperseded);
+      setJournalEntries(prevEntries);
+      setActiveTurn(prevActiveTurn);
+      setLatestTurn(prevLatestTurn);
+    };
+
+    setSupersededByTurn(prev => {
+      const next = new Map(prev);
+      const cur = next.get(input.turnId) ?? 0;
+      next.set(
+        input.turnId,
+        Math.max(cur, optimistic.supersededEvent.supersededAttemptId),
+      );
+      supersededByTurnRef.current = next;
+      return next;
+    });
     setJournalEntries(prev =>
       applySupersededAttempt(prev, optimistic.supersededEvent),
     );
     setActiveTurn(optimistic.turn);
     setLatestTurn(optimistic.turn);
     try {
-      await v4Api.retrySessionTurn(roomSessionId, {
+      const res = await v4Api.retrySessionTurn(roomSessionId, {
         noticePostId: input.noticePostId,
         turnId: input.turnId,
+        composerRun,
+        thinkingLevel,
       });
+      if (!res.retried) {
+        rollback();
+        await loadRoom();
+        return false;
+      }
+      if (typeof res.attemptId === 'number') {
+        const syncedTurn: SessionTurnSnapshot = {
+          ...optimistic.turn,
+          turnId: res.turnId ?? optimistic.turn.turnId,
+          sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
+          attemptId: res.attemptId,
+        };
+        setActiveTurn(syncedTurn);
+        setLatestTurn(syncedTurn);
+      }
       onGroupChanged?.();
       return true;
     } catch (err) {
+      rollback();
       setError(err instanceof Error ? err.message : String(err));
       await loadRoom();
       return false;
@@ -616,11 +697,24 @@ export function BotGroupRoomView({
               testId="bot-room-session-timeline"
               onRetryTurn={handleRetryTurn}
               onResolveDecision={async input => {
-                await v4Api.resolveSessionDecision(
-                  roomSessionId,
-                  input.entryId,
-                  {optionId: input.optionId, label: input.label},
-                );
+                setError('');
+                try {
+                  await v4Api.resolveSessionDecision(
+                    roomSessionId,
+                    input.entryId,
+                    {
+                      optionId: input.optionId,
+                      label: input.label,
+                      composerRun: buildHomeComposerRun(),
+                      thinkingLevel: homeBotId
+                        ? resolveHomeThinkingLevel()
+                        : undefined,
+                    },
+                  );
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : String(err));
+                  throw err;
+                }
               }}
               onMentionClick={handle => insertMention(handle.replace(/^@/, ''))}
               renderMessageActions={post => (
@@ -729,7 +823,7 @@ export function BotGroupRoomView({
                   submit={
                     <SessionActionButton
                       activeTurn={activeTurn}
-                      isRunning={isRunning && !canSend}
+                      isRunning={isRunning}
                       canSend={canSend}
                       language={language}
                       testId="bot-group-send-btn"

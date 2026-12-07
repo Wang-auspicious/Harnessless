@@ -688,6 +688,20 @@ export function normalizeSessionChannelId(
     return trimmed;
   }
   if (trimmed !== 'main' && trimmed !== 'default') {
+    try {
+      const matched = store.db
+        .prepare(
+          `SELECT id FROM v4_collab_channels
+           WHERE session_id = ? AND (id = ? OR slug = ?)
+           LIMIT 1`,
+        )
+        .get(sessionId, trimmed, trimmed) as {id?: unknown} | undefined;
+      if (typeof matched?.id === 'string' && matched.id.trim()) {
+        return matched.id;
+      }
+    } catch {
+      // Table may not exist in minimal unit test stores.
+    }
     return trimmed;
   }
   try {

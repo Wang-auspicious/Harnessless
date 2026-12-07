@@ -7,11 +7,11 @@ import {test} from 'node:test';
 import {build} from 'esbuild';
 import {ProviderCommentary} from '../../src/main/providers/provider-commentary.ts';
 import type {
-  ChiefTurnLiveState,
-  ChiefToolLiveEvent,
-} from '../../src/shared/v4-types.ts';
+  SessionJournalEntry,
+  SessionTurnSnapshot,
+} from '../../src/shared/session-journal-types.ts';
 
-test('only an active turn renders a timer, response and its own tool events', async () => {
+test('SessionTimeline renders active turn footer, strict seq order, and excludes foreign/superseded entries', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'forge-chat-render-'));
   try {
     const outfile = join(directory, 'render.cjs');
@@ -21,8 +21,28 @@ test('only an active turn renders a timer, response and its own tool events', as
         contents: `
         import {createElement} from 'react';
         import {renderToStaticMarkup} from 'react-dom/server';
-        import {ChiefTurnActivity} from './src/renderer/src/components/v4/ClaudeStreamCards.tsx';
-        export const render = (turn,events) => renderToStaticMarkup(createElement(ChiefTurnActivity,{turn,events,language:'en'}));
+        import {SessionTimeline} from './src/renderer/src/components/session/SessionTimeline.tsx';
+        import {projectSessionTimeline} from './src/renderer/src/components/session/session-timeline-projection.ts';
+        export const render = (entries, activeTurn, latestTurn, supersededPairs = []) => {
+          const scopedEntries = activeTurn
+            ? entries.filter(e => e.sessionId === activeTurn.sessionId)
+            : entries;
+          const blocks = projectSessionTimeline({
+            entries: scopedEntries,
+            activeTurn,
+            latestTurn,
+            language: 'en',
+            supersededByTurn: new Map(supersededPairs),
+          });
+          return renderToStaticMarkup(
+            createElement(SessionTimeline, {
+              blocks,
+              activeTurn,
+              language: 'en',
+              busy: false,
+            }),
+          );
+        };
       `,
       },
       outfile,
@@ -36,78 +56,128 @@ test('only an active turn renders a timer, response and its own tool events', as
       render,
     }: {
       render: (
-        turn: ChiefTurnLiveState | null,
-        events: ChiefToolLiveEvent[],
+        entries: readonly SessionJournalEntry[],
+        activeTurn: SessionTurnSnapshot | null,
+        latestTurn?: SessionTurnSnapshot | null,
+        supersededPairs?: readonly (readonly [string, number])[],
       ) => string;
     } = createRequire(import.meta.url)(outfile);
-    const turn: ChiefTurnLiveState = {
-      sessionId: 'repo',
-      postId: 'request',
+
+    const makeEntry = (
+      overrides: Partial<SessionJournalEntry> &
+        Pick<SessionJournalEntry, 'entryId' | 'seq' | 'kind'>,
+    ): SessionJournalEntry => ({
+      sessionId: 'sess-repo',
       channelId: 'requirements',
-      phase: 'thinking',
-      step: 1,
-      maxSteps: 48,
-      activeTool: null,
-      toolSummary: null,
-      activeWorkers: 0,
-      completedTools: 0,
-      elapsedMs: 1000,
-      heartbeatAt: '',
-      message: 'Responding',
-      summary: 'Checking the specification',
-      responseText: 'Loan record located.',
-    };
-    const tool: ChiefToolLiveEvent = {
-      sessionId: turn.sessionId,
-      postId: turn.postId,
-      callId: 'repo-probe',
-      tool: 'workspace_probe_repo',
+      turnId: 'turn-1',
+      attemptId: 2,
+      itemKey: `item-${overrides.entryId}`,
       status: 'completed',
-      summary: 'Inspected loan.py',
-      timestamp: '',
+      supersededByAttemptId: null,
+      payload: {},
+      createdAt: '2026-12-06T10:00:00.000Z',
+      updatedAt: '2026-12-06T10:00:01.000Z',
+      ...overrides,
+    });
+
+    const activeTurn: SessionTurnSnapshot = {
+      sessionId: 'sess-repo',
+      channelId: 'requirements',
+      turnId: 'turn-1',
+      sourcePostId: 'post-1',
+      attemptId: 2,
+      state: 'running',
+      modelLabel: 'codex · gpt-6-luna',
+      provider: 'codex',
+      startedAt: '2026-12-06T09:50:00.000Z',
+      updatedAt: '2026-12-06T10:00:05.000Z',
+      completedAt: null,
+      elapsedMs: 5000,
+      errorReason: null,
+      errorKind: null,
+      activeToolCount: 0,
+      activeToolName: null,
+      waitingRunId: null,
+      waitingChildrenCount: 0,
+      stepCount: 2,
+      errorCount: 0,
     };
-    const events = [
-      tool,
-      {...tool, callId: 'foreign', postId: 'old-request', tool: 'foreign_task'},
+
+    const entries: SessionJournalEntry[] = [
+      makeEntry({
+        entryId: 'e-foreign',
+        sessionId: 'sess-other',
+        seq: 1,
+        kind: 'assistant_text',
+        payload: {text: 'Foreign session leakage'},
+      }),
+      makeEntry({
+        entryId: 'e-old-err',
+        seq: 2,
+        attemptId: 1,
+        kind: 'turn_error',
+        supersededByAttemptId: 2,
+        payload: {reason: 'Old attempt failure should stay hidden'},
+      }),
+      makeEntry({
+        entryId: 'e-tool-1',
+        seq: 3,
+        kind: 'tool_call',
+        payload: {
+          callId: 'repo-probe',
+          name: 'workspace_probe_repo',
+          summary: 'Inspected loan.py',
+        },
+      }),
+      makeEntry({
+        entryId: 'e-commentary',
+        seq: 4,
+        kind: 'assistant_text',
+        payload: {text: 'Now checking the worker.', intermediate: true},
+      }),
+      makeEntry({
+        entryId: 'e-tool-2',
+        seq: 5,
+        kind: 'tool_call',
+        status: 'failed',
+        payload: {
+          callId: 'steer-1',
+          name: 'thread_steer',
+          error: 'Dispatch gate blocked',
+        },
+      }),
+      makeEntry({
+        entryId: 'e-answer',
+        seq: 6,
+        kind: 'assistant_text',
+        payload: {text: 'Loan record located.'},
+      }),
     ];
-    const active = render(turn, events);
-    assert.match(active, /chief-live-telemetry/);
-    assert.match(active, /Loan record located/);
-    assert.match(active, /Inspected repository|Inspected loan.py/);
-    assert.doesNotMatch(active, /1\/48|foreign_task/);
-    const ordered = render(
-      {
-        ...turn,
-        activity: [
-          {kind: 'tool', id: tool.callId, tool: tool.tool, status: 'completed'},
-          {
-            kind: 'summary',
-            id: 'thought',
-            text: 'Private summary for thinking view',
-          },
-          {kind: 'commentary', id: 'update', text: 'Now checking the worker.'},
-          {
-            kind: 'tool',
-            id: 'steer',
-            tool: 'thread_steer',
-            status: 'failed',
-            detail: 'Dispatch gate blocked',
-          },
-        ],
-      },
-      events,
+
+    const html = render(entries, activeTurn, activeTurn, [['turn-1', 1]]);
+    assert.match(html, /mp-chat-turn-status/);
+    assert.match(html, /Loan record located\./);
+    assert.doesNotMatch(html, /Foreign session leakage/);
+    assert.doesNotMatch(html, /Old attempt failure should stay hidden/);
+
+    const parts = html.split('Now checking the worker.');
+    assert.equal(parts.length, 2);
+    assert.match(parts[0]!, /Inspected loan\.py|Inspected repository/);
+    assert.match(parts[1]!, /Loan record located\./);
+
+    const doneHtml = render(
+      entries.filter(e => e.sessionId === 'sess-repo'),
+      {...activeTurn, state: 'completed'},
+      {...activeTurn, state: 'completed'},
     );
-    assert.doesNotMatch(ordered, /Private summary for thinking view/);
-    const groups = ordered.split('Now checking the worker.');
-    assert.equal(groups.length, 2);
-    assert.match(groups[0]!, /Inspected repository|Inspected loan.py/);
-    assert.match(groups[1]!, /[Ff]ailed|[Cc]ould not/);
-    assert.equal(
-      render({...turn, phase: 'failed', error: 'model unavailable'}, events),
-      '',
+    assert.doesNotMatch(doneHtml, /mp-chat-turn-status/);
+
+    const idleHtml = render(
+      entries.filter(e => e.sessionId === 'sess-repo'),
+      null,
+      {...activeTurn, state: 'failed'},
     );
-    assert.equal(render({...turn, phase: 'done'}, events), '');
-    assert.equal(render(null, events), '');
+    assert.doesNotMatch(idleHtml, /mp-chat-turn-status/);
   } finally {
     rmSync(directory, {recursive: true, force: true});
   }

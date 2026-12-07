@@ -1,4 +1,4 @@
-import {useRef, useState, type ReactElement} from 'react';
+import {useEffect, useRef, useState, type ReactElement} from 'react';
 import {clampVisualName} from '../../../../shared/naming-budget.ts';
 import type {
   SessionPlanPhase,
@@ -28,6 +28,7 @@ export interface CenterEdgeTaskDrawerProps {
   readonly language: StudioLang;
   readonly theme: 'light' | 'dark';
   readonly onOpenTaskInFlow: (task: DrawerTaskItem) => void;
+  readonly onPinnedChange?: (pinned: boolean) => void;
 }
 
 function cleanPhaseLabel(order: number, title: string): string {
@@ -80,6 +81,7 @@ export function CenterEdgeTaskDrawer({
   activeTaskId = null,
   language,
   onOpenTaskInFlow,
+  onPinnedChange,
 }: CenterEdgeTaskDrawerProps): ReactElement | null {
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -87,33 +89,83 @@ export function CenterEdgeTaskDrawer({
     () => new Set(),
   );
   const leaveTimer = useRef<number | null>(null);
+  const hasVisiblePlan = Boolean(plan && plan.totalCount > 0);
+  const isOpen = hovered || pinned;
+
+  const clearLeaveTimer = (): void => {
+    if (leaveTimer.current !== null) {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
+  };
+
+  const closeDrawer = (): void => {
+    clearLeaveTimer();
+    setPinned(false);
+    setHovered(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearLeaveTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    clearLeaveTimer();
+    setHovered(false);
+    setPinned(false);
+    setCollapsedPhases(new Set());
+  }, [plan?.sessionId]);
+
+  useEffect(() => {
+    onPinnedChange?.(hasVisiblePlan && pinned);
+  }, [hasVisiblePlan, pinned, onPinnedChange]);
+
+  useEffect(() => {
+    return () => {
+      onPinnedChange?.(false);
+    };
+  }, [onPinnedChange]);
+
+  useEffect(() => {
+    if (!hasVisiblePlan || !isOpen) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        clearLeaveTimer();
+        setPinned(false);
+        setHovered(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [hasVisiblePlan, isOpen]);
 
   if (!plan || plan.totalCount === 0) return null;
 
   const doneCount = plan.completedCount;
   const totalCount = plan.totalCount;
   const pct = plan.percent;
-  const isOpen = hovered || pinned;
 
   const handleEnter = (): void => {
-    if (leaveTimer.current !== null) {
-      window.clearTimeout(leaveTimer.current);
-      leaveTimer.current = null;
-    }
+    clearLeaveTimer();
     setHovered(true);
   };
 
   const handleLeave = (): void => {
     if (pinned) return;
+    clearLeaveTimer();
     leaveTimer.current = window.setTimeout(() => {
+      leaveTimer.current = null;
       setHovered(false);
     }, 180);
   };
 
   return (
     <div
-      className={`ced-root ${isOpen ? 'is-open' : ''}`}
+      className={`ced-root ${isOpen ? 'is-open' : ''} ${pinned ? 'is-pinned' : ''}`}
       data-testid="center-edge-task-drawer"
+      data-pinned={pinned ? 'true' : 'false'}
       data-plan-source={plan.source}
       data-plan-revision={plan.revision}
       onMouseEnter={handleEnter}
@@ -165,6 +217,16 @@ export function CenterEdgeTaskDrawer({
                 {pinned
                   ? t(language, '已固定', 'Pinned')
                   : t(language, '固定', 'Pin')}
+              </button>
+              <button
+                type="button"
+                className="ced-icon-btn ced-close-btn"
+                data-testid="center-edge-task-close"
+                aria-label={t(language, '关闭任务抽屉', 'Close task drawer')}
+                title={t(language, '收起 (Esc)', 'Close (Esc)')}
+                onClick={closeDrawer}
+              >
+                <CdsIcon name="X" size="xs" />
               </button>
             </div>
           </div>
