@@ -49,6 +49,11 @@ import {
   restoreSingleTaskFileScope,
   rewindPhaseBarrierCheckpoint,
 } from '../git/checkpoint-rewind.ts';
+import type {LoopbackFaultMode} from '../verification/protocol-loopback-sinks.ts';
+import {
+  gradeObjectiveChangeRisk,
+  type ObjectiveRiskGrade,
+} from '../verification/write-isolation-and-risk.ts';
 import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
 import {calibrateBotPreference} from '../bots/preference-calibration.ts';
 import {buildOwnershipLineage} from '../orchestration/ownership-lineage.ts';
@@ -2982,6 +2987,113 @@ export async function handleV4Route(
     });
     helpers.sendJson(res, 201, {calibration: record});
     return true;
+  }
+
+  if (path === '/api/v4/verification/sinks') {
+    if (method === 'GET') {
+      helpers.sendJson(res, 200, master.loopbackSinks.status());
+      return true;
+    }
+    if (method === 'POST') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const action = String(body.action ?? 'status');
+      if (action === 'start') {
+        const status = await master.loopbackSinks.start();
+        helpers.sendJson(res, 200, {status});
+        return true;
+      }
+      if (action === 'stop') {
+        const status = await master.loopbackSinks.stop();
+        helpers.sendJson(res, 200, {status});
+        return true;
+      }
+      if (action === 'set-fault') {
+        const status = master.loopbackSinks.setFaultMode(
+          String(body.faultMode ?? 'none') as LoopbackFaultMode,
+          typeof body.delayMs === 'number' ? body.delayMs : undefined,
+        );
+        helpers.sendJson(res, 200, {status});
+        return true;
+      }
+      if (action === 'clear') {
+        helpers.sendJson(res, 200, {
+          status: master.loopbackSinks.clearCaptures(),
+        });
+        return true;
+      }
+      if (action === 'self-test') {
+        const result = await master.loopbackSinks.runSelfTestTraffic();
+        helpers.sendJson(res, 200, result);
+        return true;
+      }
+      helpers.sendJson(res, 200, {status: master.loopbackSinks.status()});
+      return true;
+    }
+  }
+
+  const regressionLoopMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/verification\/regression-loop$/.exec(path);
+  if (regressionLoopMatch) {
+    const sessionId = decodeURIComponent(regressionLoopMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (method === 'GET') {
+      helpers.sendJson(
+        res,
+        200,
+        master.regressionLoop.computeRegretFreeMetrics(ws),
+      );
+      return true;
+    }
+    if (method === 'POST') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const action = String(body.action ?? 'record-regression');
+      if (action === 'record-delivery') {
+        const delivery = master.regressionLoop.recordMergedDelivery({
+          projectPath: ws,
+          changeId: String(body.changeId ?? 'workspace-main'),
+          commitSha: String(body.commitSha ?? 'HEAD'),
+          reqIds: Array.isArray(body.reqIds) ? body.reqIds.map(String) : [],
+          evidenceId: String(body.evidenceId ?? 'EV-manual'),
+          riskLevel: String(body.riskLevel ?? 'Low') as ObjectiveRiskGrade,
+        });
+        helpers.sendJson(res, 201, {delivery});
+        return true;
+      }
+      if (action === 'grade-risk') {
+        const report = gradeObjectiveChangeRisk({
+          touchedFiles: Array.isArray(body.touchedFiles)
+            ? body.touchedFiles.map(String)
+            : [],
+          hasSchemaOrMigration: Boolean(body.hasSchemaOrMigration),
+          hasNewExternalDependency: Boolean(body.hasNewExternalDependency),
+          liveProbeCoverageRatio:
+            typeof body.liveProbeCoverageRatio === 'number'
+              ? body.liveProbeCoverageRatio
+              : 1,
+          allProbesPassed: body.allProbesPassed !== false,
+        });
+        helpers.sendJson(res, 200, {risk: report});
+        return true;
+      }
+      const regression = master.regressionLoop.recordPostMergeRegression({
+        projectPath: ws,
+        symptom: String(body.symptom ?? ''),
+        reproductionCommand: String(body.reproductionCommand ?? 'npm test'),
+        suspectCommitSha:
+          typeof body.suspectCommitSha === 'string'
+            ? body.suspectCommitSha
+            : undefined,
+        suspectChangeId:
+          typeof body.suspectChangeId === 'string'
+            ? body.suspectChangeId
+            : undefined,
+        suspectReqId:
+          typeof body.suspectReqId === 'string' ? body.suspectReqId : undefined,
+      });
+      helpers.sendJson(res, 201, {regression});
+      return true;
+    }
   }
 
   const phase2Match =

@@ -6,6 +6,7 @@ import type {
 import {v4Fetch} from '../../api/v4-client.ts';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
+import {Phase3AdvancedVerificationCard} from './Phase3AdvancedVerificationCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface AcceptanceDigestSectionProps {
@@ -540,6 +541,12 @@ export function AcceptanceDigestSection({
 
       {/* 3b. UI Mock Prototype Auto-Preview & API Scenario Mock Studio */}
       <UiMockPrototypeCard sessionId={sessionId} language={language} />
+
+      {/* 3c. Protocol Loopback Sinks + Regret-Free Regression Feedback Loop */}
+      <Phase3AdvancedVerificationCard
+        sessionId={sessionId}
+        language={language}
+      />
 
       {/* 4. Candidate Acceptance Evidence Cards (Screenshots & Human Sign-Off) */}
       <ProjectAcceptanceCards

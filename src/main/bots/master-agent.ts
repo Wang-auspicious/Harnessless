@@ -19,6 +19,8 @@ import {SpecWorkflowService} from '../spec-workflow/spec-workflow-service.ts';
 import {SignalIntakeService} from '../core/signal-intake.ts';
 import {SelfContainedDecisionPacketStore} from '../orchestration/decision-packet-store.ts';
 import {DispatchOutboxFencing} from '../orchestration/dispatch-outbox-fencing.ts';
+import {ProtocolLoopbackSinkHub} from '../verification/protocol-loopback-sinks.ts';
+import {RegressionFeedbackLoopService} from '../verification/regression-feedback-loop.ts';
 import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
 import {calibrateBotPreference} from './preference-calibration.ts';
 import {inferTaskPaths} from '../orchestration/task-context.ts';
@@ -606,6 +608,8 @@ export class MasterAgentEngine {
   readonly signals: SignalIntakeService;
   readonly decisionPackets: SelfContainedDecisionPacketStore;
   readonly dispatchOutbox: DispatchOutboxFencing;
+  readonly loopbackSinks: ProtocolLoopbackSinkHub;
+  readonly regressionLoop: RegressionFeedbackLoopService;
 
   constructor(options: MasterAgentEngineOptions) {
     this.guestBackend = options.guestBackend;
@@ -615,6 +619,11 @@ export class MasterAgentEngine {
     this.decisionPackets = new SelfContainedDecisionPacketStore(this.store.db);
     this.dispatchOutbox = new DispatchOutboxFencing(this.store.db);
     this.dispatchOutbox.recoverOnDaemonRestart();
+    this.loopbackSinks = new ProtocolLoopbackSinkHub();
+    this.regressionLoop = new RegressionFeedbackLoopService(
+      this.store.db,
+      this.signals,
+    );
     this.worktrees = options.worktrees;
     this.runner = options.runner;
     this.taskGit = new TaskGitCandidate(this.runner);
