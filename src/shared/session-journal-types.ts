@@ -31,6 +31,7 @@ export const SESSION_JOURNAL_ENTRY_KINDS = [
   'child_result',
   'plan_snapshot',
   'decision_prompt',
+  'native_prompt',
   'turn_error',
   'turn_interrupted',
   'turn_completed',

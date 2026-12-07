@@ -1176,8 +1176,14 @@ function MasterChatContent({
         (pendingAttachments.length === 0 && !trimmed.startsWith('/')))
         ? onApplyQueuedComments
         : undefined;
+    const canLiveSteer =
+      busy &&
+      Boolean(trimmed) &&
+      !applyCommentsOnly &&
+      pendingAttachments.length === 0 &&
+      !submitComments;
     if (
-      busy ||
+      (busy && !canLiveSteer) ||
       submittingDrafts.current.has(draftBuffer) ||
       (!trimmed && pendingAttachments.length === 0 && !submitComments)
     ) {
@@ -2236,19 +2242,26 @@ function MasterChatContent({
                   }
                 },
                 placeholder:
-                  composerTokens.length > 0
-                    ? t(language, '继续输入内容…', 'Continue typing…')
-                    : t(
+                  isActiveTurnState(scopedActiveTurn?.state) || busy
+                    ? t(
                         language,
-                        '输入 / 使用命令，或直接发消息',
-                        'Type / for commands',
-                      ),
+                        '运行中：可直接输入插话纠偏…',
+                        'Running: type to steer mid-turn…',
+                      )
+                    : composerTokens.length > 0
+                      ? t(language, '继续输入内容…', 'Continue typing…')
+                      : t(
+                          language,
+                          '输入 / 使用命令，或直接发消息',
+                          'Type / for commands',
+                        ),
                 'aria-label': 'Message input',
               }}
               submit={
                 <SessionActionButton
                   activeTurn={scopedActiveTurn}
                   isRunning={busy}
+                  allowSteer
                   canSend={Boolean(
                     draft.trim() ||
                     composerTokens.length > 0 ||

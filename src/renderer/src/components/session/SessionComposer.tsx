@@ -8,6 +8,7 @@ export interface SessionActionButtonProps {
   readonly activeTurn?: SessionTurnSnapshot | null;
   readonly isRunning?: boolean;
   readonly canSend: boolean;
+  readonly allowSteer?: boolean;
   readonly language: StudioLang;
   readonly testId?: string;
   readonly onStop?: () => void;
@@ -15,14 +16,19 @@ export interface SessionActionButtonProps {
 }
 
 /**
- * Unified send / stop action button driven directly by `SessionTurnSnapshot.state`
- * (or explicit `isRunning`) so the stop control lights up immediately whenever
- * a turn is `running` or `waiting_children`, including right after clicking Retry.
+ * Unified send / steer / stop action control driven directly by
+ * `SessionTurnSnapshot.state` (or explicit `isRunning`):
+ * - Idle: Send button.
+ * - Running with empty draft: Destructive Stop button.
+ * - Running with non-empty draft (when `allowSteer` is enabled):
+ *   inline Steer submit button beside the Stop button so users can redirect a
+ *   live persistent CLI turn without aborting it first.
  */
 export function SessionActionButton({
   activeTurn,
   isRunning = false,
   canSend,
+  allowSteer = false,
   language,
   testId = 'v4-send-btn',
   onStop,
@@ -30,6 +36,44 @@ export function SessionActionButton({
 }: SessionActionButtonProps): ReactElement {
   const active = isActiveTurnState(activeTurn?.state) || isRunning;
   const stopping = active && Boolean(onStop);
+  const canSteerNow = active && allowSteer && canSend;
+
+  if (canSteerNow && stopping) {
+    return (
+      <span className="session-action-group">
+        <button
+          type={onSend ? 'button' : 'submit'}
+          data-testid="v4-steer-btn"
+          data-action="steer"
+          className="mpw-primary is-ready is-steer"
+          title={t(language, '插话纠偏 (Enter)', 'Steer active turn (Enter)')}
+          aria-label="Steer"
+          onClick={
+            onSend
+              ? () => {
+                  onSend();
+                }
+              : undefined
+          }
+        >
+          <CdsIcon name="ArrowReturn" size="small" strong />
+        </button>
+        <button
+          type="button"
+          data-testid={testId}
+          data-action="stop"
+          className="mpw-primary is-stop is-ready"
+          title={t(language, '停止响应', 'Stop generating')}
+          aria-label="Stop"
+          onClick={() => {
+            onStop?.();
+          }}
+        >
+          <CdsIcon name="Stop" size="small" strong={false} />
+        </button>
+      </span>
+    );
+  }
 
   return (
     <button

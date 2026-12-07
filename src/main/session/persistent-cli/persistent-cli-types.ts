@@ -1,0 +1,85 @@
+import type {NativeProviderImage} from '../../providers/native-provider-images.ts';
+import type {NativeProviderPrompt} from '../../../shared/native-provider-prompt.ts';
+import type {ConversationPlanItem} from '../../../shared/v4-types.ts';
+import type {ResolvedInputImage} from '../../media/local-media-store.ts';
+import type {
+  CliLiveToolEvent,
+  LocalCliInvokeRequest,
+  LocalCliInvokeResult,
+} from '../../providers/local-cli-discovery.ts';
+import type {HostBridgeLaunchConfig} from '../../providers/host-control-plane-bridge.ts';
+import type {ShellCall} from '../../providers/shell-tool-trace.ts';
+import type {WebFetchCall} from '../../providers/web-fetch-receipts.ts';
+
+export type PersistentCliId = 'pi' | 'codex' | 'claude';
+
+export interface PersistentTurnContextUsage {
+  readonly inputTokens?: number;
+  readonly outputTokens?: number;
+  readonly cacheReadTokens?: number;
+  readonly cacheWriteTokens?: number;
+  readonly contextWindow?: number;
+}
+
+export interface PersistentCliLaunchSpec {
+  readonly key: string;
+  readonly cliId: PersistentCliId;
+  readonly cwd: string;
+  readonly model?: string;
+  readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
+  readonly systemPrompt?: string;
+  readonly readOnly?: boolean;
+  readonly sessionFile?: string;
+  readonly resumeSessionId?: string;
+  readonly persistSession?: boolean;
+  readonly isolateExtensions?: boolean;
+  readonly skillDirs?: readonly string[];
+  readonly hostBridge?: HostBridgeLaunchConfig;
+  readonly extraEnv?: Readonly<Record<string, string>>;
+}
+
+export interface PersistentCliTurnRequest {
+  readonly prompt: string;
+  readonly model?: string;
+  readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
+  readonly inputImages?: readonly ResolvedInputImage[];
+  readonly idleTimeoutMs?: number;
+  readonly hardCeilingMs?: number;
+  readonly signal?: AbortSignal;
+  readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
+  readonly onToolEvent?: (event: CliLiveToolEvent) => void;
+  readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
+  readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
+  readonly onNativeImage?: (image: NativeProviderImage) => void;
+  readonly onCommentary?: (id: string, text: string) => void;
+  readonly onShellCalls?: (calls: readonly ShellCall[]) => void;
+  readonly onWebFetch?: (call: WebFetchCall) => void;
+  readonly onContextUsage?: (usage: PersistentTurnContextUsage) => void;
+}
+
+export interface PersistentCliHandle {
+  readonly cliId: PersistentCliId;
+  readonly key: string;
+  readonly identity: string;
+  readonly isAlive: boolean;
+  readonly isRunning: boolean;
+  readonly providerSessionId?: string;
+  readonly lastUsedAt: number;
+  runTurn(req: PersistentCliTurnRequest): Promise<LocalCliInvokeResult>;
+  steer(text: string): Promise<boolean>;
+  interrupt(graceMs?: number): Promise<'graceful' | 'reaped' | 'idle'>;
+  close(): Promise<void>;
+}
+
+export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
+  return JSON.stringify({
+    cliId: spec.cliId,
+    cwd: spec.cwd,
+    readOnly: Boolean(spec.readOnly),
+    sessionFile: spec.sessionFile ?? null,
+    resumeSessionId: spec.resumeSessionId ?? null,
+    isolateExtensions: Boolean(spec.isolateExtensions),
+    skillDirs: spec.skillDirs ?? [],
+    hasHostBridge: Boolean(spec.hostBridge),
+  });
+}

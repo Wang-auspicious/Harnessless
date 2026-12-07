@@ -195,6 +195,7 @@ export interface LocalCliInvokeRequest {
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
+  readonly isolateExtensions?: boolean;
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly inputImages?: readonly ResolvedInputImage[];
   readonly hostBridge?: HostBridgeLaunchConfig;
@@ -2345,17 +2346,17 @@ async function invokeLocalCliUnchecked(
     const usePersistentSession = Boolean(
       req.sessionFile && !req.strictToolFree,
     );
+    const isolatePiExtensions = Boolean(
+      req.isolateExtensions || req.strictToolFree || benchmarkModelLocked(),
+    );
+    if (isolatePiExtensions) {
+      args.push('--no-extensions');
+    }
     if (usePersistentSession && req.sessionFile) {
       mkdirSync(dirname(req.sessionFile), {recursive: true});
-      args.push(
-        '--no-extensions',
-        '--session',
-        req.sessionFile,
-        '--mode',
-        'json',
-      );
+      args.push('--session', req.sessionFile, '--mode', 'json');
     } else {
-      args.push('--no-extensions', '--no-session', '--mode', 'json');
+      args.push('--no-session', '--mode', 'json');
     }
     if (req.enableTools) {
       if (req.toolsOverride?.trim()) {
