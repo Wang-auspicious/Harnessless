@@ -956,6 +956,108 @@ export class BotGroupStore {
     });
   }
 
+  requeueOperationForRetry(
+    groupId: string,
+    turnIdOrOperationId: string,
+  ): {
+    readonly delivery: PendingGroupDelivery;
+    readonly message: BotGroupMessage;
+  } | null {
+    return this.transaction(() => {
+      const group = this.getGroup(groupId);
+      if (!group) return null;
+      const opRow = this.db
+        .prepare(
+          `SELECT operation_id, message_id, bot_id, status
+           FROM bot_group_operations
+           WHERE group_id = ? AND (operation_id = ? OR message_id = ?)
+           ORDER BY updated_at DESC
+           LIMIT 1`,
+        )
+        .get(groupId, turnIdOrOperationId, turnIdOrOperationId) as
+        | {
+            operation_id: string;
+            message_id: string;
+            bot_id: string;
+            status: string;
+          }
+        | undefined;
+      if (!opRow) return null;
+      const message = this.getMessage(opRow.message_id);
+      if (!message) return null;
+      const now = nowIso();
+      this.db
+        .prepare(
+          'UPDATE bot_group_operations SET status=?, updated_at=? WHERE operation_id=?',
+        )
+        .run('queued', now, opRow.operation_id);
+      const updatedMessage =
+        this.patchTurnInMessage(opRow.message_id, opRow.operation_id, {
+          status: 'queued',
+          error: undefined,
+          completedAt: undefined,
+          reply: null,
+        }) ?? message;
+      // Clear member stop marker if it covered this root sequence so retry executes cleanly.
+      const memberIdx = group.members.findIndex(m => m.botId === opRow.bot_id);
+      if (
+        memberIdx >= 0 &&
+        group.members[memberIdx]!.stoppedThroughSequence >= message.rootSequence
+      ) {
+        const nextMembers = group.members.map((m, idx) =>
+          idx === memberIdx
+            ? {
+                ...m,
+                stoppedThroughSequence: Math.max(0, message.rootSequence - 1),
+              }
+            : m,
+        );
+        this.db
+          .prepare(
+            'UPDATE bot_groups SET record_json=?, updated_at=? WHERE id=?',
+          )
+          .run(
+            JSON.stringify({
+              members: nextMembers,
+              threads: group.threads,
+              formerSessionIds: group.formerSessionIds,
+              projectPath: group.projectPath,
+              latest: group.latest,
+            }),
+            now,
+            group.id,
+          );
+      }
+      const delivery: PendingGroupDelivery = {
+        operationId: opRow.operation_id,
+        groupId,
+        threadId: message.threadId,
+        messageId: message.id,
+        botId: opRow.bot_id,
+        rootSequence: message.rootSequence,
+        contextText: message.text,
+      };
+      this.db
+        .prepare(
+          `INSERT OR REPLACE INTO bot_group_pending (
+             operation_id, group_id, message_id, thread_id, bot_id,
+             root_sequence, context_text, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          delivery.operationId,
+          delivery.groupId,
+          delivery.messageId,
+          delivery.threadId,
+          delivery.botId,
+          delivery.rootSequence,
+          delivery.contextText,
+          now,
+        );
+      return {delivery, message: updatedMessage};
+    });
+  }
+
   rewindFromMessage(
     groupId: string,
     messageId: string,
@@ -963,6 +1065,7 @@ export class BotGroupStore {
     readonly removedCount: number;
     readonly removedText: string;
     readonly stoppedOperationIds: readonly string[];
+    readonly removedMessageIds: readonly string[];
   } {
     return this.transaction(() => {
       const target = this.getMessage(messageId);
@@ -1033,6 +1136,7 @@ export class BotGroupStore {
         removedCount: affectedIds.length,
         removedText: target.text,
         stoppedOperationIds,
+        removedMessageIds: affectedIds,
       };
     });
   }

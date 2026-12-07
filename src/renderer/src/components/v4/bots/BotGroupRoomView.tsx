@@ -9,20 +9,36 @@ import {
 } from 'react';
 import type {
   BotGroup,
-  BotGroupMessage,
   BotGroupReplyMode,
-  BotGroupTurn,
   BotSidebarBotSummary,
 } from '../../../../../shared/bot-group.ts';
-import {isBotHomeRoom} from '../../../../../shared/bot-group.ts';
+import {
+  botRoomSessionId,
+  isBotHomeRoom,
+} from '../../../../../shared/bot-group.ts';
+import type {
+  SessionJournalEntry,
+  SessionTurnSnapshot,
+} from '../../../../../shared/session-journal-types.ts';
 import {v4Api} from '../../../api/v4-client.ts';
+import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
+import {
+  applySupersededAttempt,
+  createOptimisticRetryState,
+  isActiveTurnState,
+  projectSessionTimeline,
+  shouldAcceptJournalEntry,
+  shouldAcceptTurnStateUpdate,
+  upsertSessionJournalEntry,
+} from '../../session/session-timeline-projection.ts';
+import {SessionActionButton} from '../../session/SessionComposer.tsx';
+import {SessionTimeline} from '../../session/SessionTimeline.tsx';
 import {CdsIcon} from '../CdsIcon.tsx';
 import {ComposerRunControls} from '../ComposerRunControls.tsx';
 import {
   buildComposerModels,
   isUnavailableCliModel,
 } from '../composer-models.ts';
-import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
 import {
   ComposerInput,
   ComposerSeat,
@@ -32,15 +48,13 @@ import {
 import {
   ConversationTail,
   ConversationTranscript,
-  ConversationTurn,
 } from '../ConversationTurn.tsx';
 import {MessageActions, type ActionMessage} from '../MessageActions.tsx';
-import {MpMarkdown} from '../MpMarkdown.tsx';
 import {t, type StudioLang} from '../studioLocale.ts';
 import {BotAvatar} from './BotAvatar.tsx';
 import {
   deleteBotGroup,
-  listBotGroupMessages,
+  getBotGroup,
   openBotHomeRoom,
   rewindBotGroup,
   sendBotGroupMessage,
@@ -60,13 +74,6 @@ export interface BotGroupRoomViewProps {
   readonly onGroupDeleted?: (groupId: string) => void;
 }
 
-const PROTOCOL_SECTION_RE =
-  /\n##\s+(?:Parallel Grounding Evidence|Critique Protocol(?:\s*\(Strict\))?)\b/i;
-const LEGACY_REVIEW_HEADER_RE =
-  /^((?:@[^\n]+\n)?)\[Zero-History Spec Review\s*·\s*Round\s*(\d+)\]\n/i;
-const COLLAPSE_LINE_LIMIT = 14;
-const COLLAPSE_CHAR_LIMIT = 900;
-
 function formatClock(iso: string, language: StudioLang): string {
   const d = new Date(iso);
   if (!Number.isFinite(d.getTime())) return '';
@@ -75,96 +82,6 @@ function formatClock(iso: string, language: StudioLang): string {
     minute: '2-digit',
     hour12: language === 'en',
   });
-}
-
-function splitOwnerProtocol(raw: string): {
-  readonly visible: string;
-  readonly protocol: string | null;
-} {
-  const normalized = raw.replace(/\r\n/g, '\n').trim();
-  const match = PROTOCOL_SECTION_RE.exec(normalized);
-  if (!match || match.index === undefined) {
-    return {visible: normalized, protocol: null};
-  }
-  const head = normalized.slice(0, match.index).trim();
-  const tail = normalized.slice(match.index).trim();
-  const headerMatch = LEGACY_REVIEW_HEADER_RE.exec(head);
-  if (headerMatch) {
-    const mentions = headerMatch[1]?.trim() ?? '';
-    const round = headerMatch[2] ?? '1';
-    const rest = head.slice(headerMatch[0].length);
-    const project =
-      /Target Project:\s*([^\n(]+)/i.exec(rest)?.[1]?.trim() ?? '';
-    const request = /Raw Request:\s*([^\n]+)/i.exec(rest)?.[1]?.trim() ?? '';
-    const summary = [
-      mentions,
-      project
-        ? `**Spec 评审 · 第 ${round} 轮** · \`${project}\``
-        : `**Spec 评审 · 第 ${round} 轮**`,
-      request ? `\n${request}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n');
-    return {visible: summary, protocol: `${rest}\n\n${tail}`.trim()};
-  }
-  return {visible: head || normalized, protocol: tail};
-}
-
-function collapsePreviewText(raw: string): {
-  readonly preview: string;
-  readonly isLong: boolean;
-} {
-  const lines = raw.replace(/\r\n/g, '\n').split('\n');
-  if (
-    lines.length <= COLLAPSE_LINE_LIMIT &&
-    raw.length <= COLLAPSE_CHAR_LIMIT
-  ) {
-    return {preview: raw, isLong: false};
-  }
-  const clippedLines = lines.slice(0, 10).join('\n');
-  const preview =
-    clippedLines.length > 680
-      ? `${clippedLines.slice(0, 680).trimEnd()}…`
-      : `${clippedLines}\n…`;
-  return {preview, isLong: true};
-}
-
-interface LiveTurnStreamState {
-  readonly activity?: string;
-  readonly liveCommand?: string;
-  readonly liveText?: string;
-  readonly toolCount?: number;
-  readonly startedAt?: number;
-}
-
-function sanitizeDisplayCommand(raw: string): string {
-  const clean = raw.replace(/\s+/g, ' ').trim();
-  if (!clean) return '';
-  if (
-    /-EncodedCommand\b/i.test(clean) ||
-    /powershell(?:\.exe)?\s+-NoLogo/i.test(clean)
-  ) {
-    return '环境初始化脚本（已隐藏内部参数）';
-  }
-  return clean.length > 140 ? `${clean.slice(0, 140)}…` : clean;
-}
-
-function formatDurationSeconds(
-  ms: number | undefined,
-  language: StudioLang,
-): string {
-  if (!ms || ms < 500) return '';
-  const sec = Math.max(1, Math.round(ms / 1000));
-  return language === 'en' ? `Worked ${sec}s` : `工作了 ${sec}s`;
-}
-
-function isHandoffPauseNotice(msg: BotGroupMessage): boolean {
-  return (
-    msg.author.kind === 'system' &&
-    (msg.id.startsWith('handoff-cap:') ||
-      msg.text.includes('接力') ||
-      msg.text.toLowerCase().includes('hand-off'))
-  );
 }
 
 export function BotGroupRoomView({
@@ -177,6 +94,7 @@ export function BotGroupRoomView({
   onGroupChanged,
   onGroupDeleted,
 }: BotGroupRoomViewProps): ReactElement {
+  const roomSessionId = useMemo(() => botRoomSessionId(groupId), [groupId]);
   const homeBotId = isBotHomeRoom(groupId)
     ? groupId.slice('home-'.length)
     : null;
@@ -195,29 +113,29 @@ export function BotGroupRoomView({
   );
   const initialized = useRef<string | null>(null);
   const [group, setGroup] = useState<BotGroup | null>(null);
-  const [messages, setMessages] = useState<readonly BotGroupMessage[]>([]);
-  const [activeTurnCount, setActiveTurnCount] = useState(0);
+  const [journalEntries, setJournalEntries] = useState<
+    readonly SessionJournalEntry[]
+  >([]);
+  const [activeTurn, setActiveTurn] = useState<SessionTurnSnapshot | null>(
+    null,
+  );
+  const [latestTurn, setLatestTurn] = useState<SessionTurnSnapshot | null>(
+    null,
+  );
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
-  const [expandedTurns, setExpandedTurns] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [expandedTraces, setExpandedTraces] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [liveStreams, setLiveStreams] = useState<
-    Readonly<Record<string, LiveTurnStreamState>>
-  >({});
   const [editingMembers, setEditingMembers] = useState(false);
   const [memberDraft, setMemberDraft] = useState<string[]>([]);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeTurnRef = useRef<SessionTurnSnapshot | null>(null);
+  activeTurnRef.current = activeTurn;
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
@@ -227,71 +145,82 @@ export function BotGroupRoomView({
         await openBotHomeRoom(homeBotId);
         initialized.current = groupId;
       }
-      const res = await listBotGroupMessages(groupId, {limit: 200});
-      setGroup(res.group);
-      setMessages(res.messages);
-      setActiveTurnCount(res.activeTurnCount);
+      const [groupRes, journalRes] = await Promise.all([
+        getBotGroup(groupId),
+        v4Api.getSessionJournal(roomSessionId, 'main'),
+      ]);
+      setGroup(groupRes.group);
+      setJournalEntries(journalRes.entries);
+      setActiveTurn(journalRes.activeTurn ?? null);
+      setLatestTurn(journalRes.latestTurn ?? journalRes.activeTurn ?? null);
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
-  }, [groupId, homeBotId]);
+  }, [groupId, homeBotId, roomSessionId]);
 
   useEffect(() => {
+    setJournalEntries([]);
+    setActiveTurn(null);
+    setLatestTurn(null);
     void loadRoom();
   }, [loadRoom]);
 
   useEffect(() => {
-    const unsubscribe = v4Api.subscribeEvents(ev => {
-      const data = ev as unknown as Record<string, unknown>;
-      if (data['groupId'] !== groupId) return;
-      if (ev.type === 'v4.bot_group.turn_stream') {
-        const opId = String(data['operationId'] ?? '');
-        if (!opId) return;
-        setLiveStreams(prev => ({
-          ...prev,
-          [opId]: {
-            ...prev[opId],
-            ...(typeof data['activity'] === 'string'
-              ? {activity: data['activity']}
-              : {}),
-            ...(typeof data['liveCommand'] === 'string'
-              ? {liveCommand: data['liveCommand']}
-              : {}),
-            ...(typeof data['liveText'] === 'string'
-              ? {liveText: data['liveText']}
-              : {}),
-            ...(typeof data['toolCount'] === 'number'
-              ? {toolCount: data['toolCount']}
-              : {}),
-            ...(typeof data['startedAt'] === 'number'
-              ? {startedAt: data['startedAt']}
-              : {}),
-          },
-        }));
+    return v4Api.subscribeEvents(ev => {
+      if (
+        ev.type === 'session.turn.state' &&
+        ev.sessionId === roomSessionId &&
+        ev.turn
+      ) {
+        const nextTurn = ev.turn;
+        setActiveTurn(prev => {
+          if (!shouldAcceptTurnStateUpdate(prev, nextTurn)) return prev;
+          return isActiveTurnState(nextTurn.state) ? nextTurn : null;
+        });
+        setLatestTurn(prev =>
+          shouldAcceptTurnStateUpdate(prev, nextTurn) ? nextTurn : prev,
+        );
+        onGroupChanged?.();
         return;
       }
       if (
-        ev.type === 'v4.bot_group.message' ||
-        ev.type === 'v4.bot_group.updated' ||
-        ev.type === 'v4.bot_group.stopped'
+        ev.type === 'session.journal.superseded' &&
+        ev.sessionId === roomSessionId &&
+        ev.turnId &&
+        typeof ev.supersededAttemptId === 'number' &&
+        typeof ev.nextAttemptId === 'number'
       ) {
+        const supersededEvent = {
+          sessionId: ev.sessionId,
+          channelId: ev.channelId ?? 'main',
+          turnId: ev.turnId,
+          supersededAttemptId: ev.supersededAttemptId,
+          nextAttemptId: ev.nextAttemptId,
+        };
+        setJournalEntries(prev =>
+          applySupersededAttempt(prev, supersededEvent),
+        );
+        return;
+      }
+      if (
+        ev.type === 'session.journal.entry' &&
+        ev.sessionId === roomSessionId &&
+        ev.entry
+      ) {
+        const entry = ev.entry;
+        const currentTurn = activeTurnRef.current;
+        if (!shouldAcceptJournalEntry(currentTurn, entry)) return;
+        setJournalEntries(prev => upsertSessionJournalEntry(prev, entry));
+        return;
+      }
+      const data = ev as unknown as Record<string, unknown>;
+      if (data['groupId'] === groupId && ev.type === 'v4.bot_group.updated') {
         void loadRoom();
         onGroupChanged?.();
       }
     });
-    return unsubscribe;
-  }, [groupId, loadRoom, onGroupChanged]);
-
-  useEffect(() => {
-    const interval = window.setInterval(
-      () => {
-        void loadRoom();
-      },
-      activeTurnCount > 0 ? 2500 : 8000,
-    );
-    return () => window.clearInterval(interval);
-  }, [loadRoom, activeTurnCount]);
+  }, [groupId, roomSessionId, loadRoom, onGroupChanged]);
 
   const memberBots = useMemo(
     () =>
@@ -301,17 +230,20 @@ export function BotGroupRoomView({
     [group, botsById],
   );
 
+  const isRunning = isActiveTurnState(activeTurn?.state) || sending;
+
   const speakingBotIds = useMemo(() => {
     const active = new Set<string>();
-    for (const msg of messages) {
-      for (const turn of msg.turns) {
-        if (turn.status === 'queued' || turn.status === 'running') {
-          active.add(turn.botId);
+    if (isActiveTurnState(activeTurn?.state)) {
+      for (const entry of journalEntries) {
+        if (entry.turnId === activeTurn?.turnId) {
+          const bid = entry.payload['botId'];
+          if (typeof bid === 'string' && bid) active.add(bid);
         }
       }
     }
     return active;
-  }, [messages]);
+  }, [activeTurn, journalEntries]);
 
   const mentionOptions = useMemo(() => {
     if (homeBotId || mentionQuery === null) return [];
@@ -322,6 +254,26 @@ export function BotGroupRoomView({
     ];
     return list.filter(item => item.name.toLowerCase().includes(q));
   }, [homeBotId, mentionQuery, memberBots]);
+
+  const timelineBlocks = useMemo(
+    () =>
+      projectSessionTimeline({
+        entries: journalEntries,
+        posts: [],
+        activeTurn,
+        latestTurn,
+        language,
+      }),
+    [journalEntries, activeTurn, latestTurn, language],
+  );
+
+  const lastUserPostId = useMemo(() => {
+    for (let i = timelineBlocks.length - 1; i >= 0; i -= 1) {
+      const b = timelineBlocks[i]!;
+      if (b.kind === 'user_message') return b.postId;
+    }
+    return undefined;
+  }, [timelineBlocks]);
 
   const handleDraftChange = (next: string) => {
     setDraft(next);
@@ -367,7 +319,6 @@ export function BotGroupRoomView({
             ? crypto.randomUUID()
             : `gmsg-${Date.now()}`,
       });
-      await loadRoom();
       onGroupChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -389,12 +340,45 @@ export function BotGroupRoomView({
     setStopping(true);
     try {
       await stopBotGroup(groupId);
-      await loadRoom();
       onGroupChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setStopping(false);
+    }
+  };
+
+  const handleRetryTurn = async (input: {
+    readonly turnId: string;
+    readonly attemptId: number;
+    readonly noticePostId: string;
+    readonly sourcePostId?: string;
+  }): Promise<boolean> => {
+    const optimistic = createOptimisticRetryState({
+      currentTurn: activeTurn ?? latestTurn,
+      sessionId: roomSessionId,
+      channelId: 'main',
+      turnId: input.turnId,
+      sourcePostId: input.sourcePostId ?? input.turnId,
+      failedAttemptId: input.attemptId,
+      modelLabel: [cliId, model].filter(Boolean).join(' · ') || null,
+    });
+    setJournalEntries(prev =>
+      applySupersededAttempt(prev, optimistic.supersededEvent),
+    );
+    setActiveTurn(optimistic.turn);
+    setLatestTurn(optimistic.turn);
+    try {
+      await v4Api.retrySessionTurn(roomSessionId, {
+        noticePostId: input.noticePostId,
+        turnId: input.turnId,
+      });
+      onGroupChanged?.();
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      await loadRoom();
+      return false;
     }
   };
 
@@ -511,211 +495,8 @@ export function BotGroupRoomView({
     }
   };
 
-  const toggleExpandTurn = (operationId: string) => {
-    setExpandedTurns(prev => {
-      const next = new Set(prev);
-      if (next.has(operationId)) next.delete(operationId);
-      else next.add(operationId);
-      return next;
-    });
-  };
-
-  const toggleExpandTraces = (operationId: string) => {
-    setExpandedTraces(prev => {
-      const next = new Set(prev);
-      if (next.has(operationId)) next.delete(operationId);
-      else next.add(operationId);
-      return next;
-    });
-  };
-
-  const lastMessageId = messages.at(-1)?.id;
-
-  const renderTurn = (
-    msg: BotGroupMessage,
-    turn: BotGroupTurn,
-  ): ReactElement | null => {
-    if (turn.quiet) return null;
-    const isWorking = turn.status === 'queued' || turn.status === 'running';
-    const stream = isWorking ? liveStreams[turn.operationId] : undefined;
-    const durationText = formatDurationSeconds(turn.durationMs, language);
-    const statusText =
-      turn.status === 'queued'
-        ? t(language, '排队中…', 'Queued…')
-        : turn.status === 'running'
-          ? stream?.liveCommand
-            ? sanitizeDisplayCommand(stream.liveCommand)
-            : t(language, '回复中…', 'Replying…')
-          : turn.status === 'stopped'
-            ? t(language, '已停止', 'Stopped')
-            : turn.status === 'interrupted'
-              ? t(language, '重启中断', 'Interrupted')
-              : turn.status === 'failed'
-                ? turn.error || t(language, '回复失败', 'Failed')
-                : durationText;
-
-    const rawReply = (turn.reply ?? '').trim();
-    const traceCount = turn.toolTraces?.length ?? 0;
-    const hasProcessDetails = traceCount > 0 || Boolean(turn.thinking?.trim());
-    const tracesOpen = expandedTraces.has(turn.operationId);
-    const isExpanded = expandedTurns.has(turn.operationId);
-    const {preview, isLong} = collapsePreviewText(rawReply);
-    const displayedReply = isExpanded ? rawReply : preview;
-    const actionPost: ActionMessage = {
-      id: turn.operationId,
-      sessionId: `bot-group:${groupId}`,
-      authorKind: 'agent',
-      createdAt: turn.completedAt || turn.startedAt || msg.createdAt,
-      content: rawReply,
-    };
-
-    const heading = (
-      <div className="mp-chat-speaker-quiet bgr-turn-heading">
-        <span className="bot-speaker-mascot" aria-hidden="true">
-          <BotAvatar
-            avatar={turn.avatar}
-            avatarColor={turn.avatarColor}
-            avatarOutfit={turn.avatarOutfit}
-            name={turn.botName}
-            size={20}
-            rounded="circle"
-          />
-        </span>
-        <span className="cds-assistant-name">{turn.botName}</span>
-        {turn.modelLabel ? (
-          <span className="bgr-turn-model">{turn.modelLabel}</span>
-        ) : null}
-        {statusText ? (
-          <span
-            className={`bgr-turn-status${turn.status === 'failed' ? ' is-error' : ''}`}
-          >
-            {statusText}
-          </span>
-        ) : null}
-        <span className="bgr-turn-inline-actions">
-          <button
-            type="button"
-            className="bgr-icon-action"
-            title={t(
-              language,
-              `回复 @${turn.botName}`,
-              `Reply to @${turn.botName}`,
-            )}
-            aria-label={t(
-              language,
-              `回复 @${turn.botName}`,
-              `Reply to @${turn.botName}`,
-            )}
-            onClick={() => insertMention(turn.botName)}
-          >
-            @
-          </button>
-        </span>
-      </div>
-    );
-
-    const actions = rawReply ? (
-      <MessageActions
-        post={actionPost}
-        timeLabel={formatClock(actionPost.createdAt, language)}
-        language={language}
-        busy={sending || activeTurnCount > 0}
-        lastPostId={lastMessageId}
-        onHistory={handleHistoryAction}
-        focusComposer={() => inputRef.current?.focus()}
-      />
-    ) : null;
-
-    return (
-      <ConversationTurn
-        key={turn.operationId}
-        human={false}
-        heading={heading}
-        actions={actions}
-        testId={`bot-group-turn-${turn.botId}`}
-      >
-        {hasProcessDetails ? (
-          <div className="bgr-turn-trace">
-            <button
-              type="button"
-              className="bgr-turn-trace-toggle"
-              onClick={() => toggleExpandTraces(turn.operationId)}
-            >
-              <span>
-                {traceCount > 0
-                  ? language === 'en'
-                    ? `Ran ${traceCount} command${traceCount === 1 ? '' : 's'}`
-                    : `已运行 ${traceCount} 条命令`
-                  : t(language, '查看推理过程', 'View reasoning')}
-                {durationText ? ` · ${durationText}` : ''}
-              </span>
-              <span aria-hidden="true">{tracesOpen ? '▾' : '▸'}</span>
-            </button>
-            {tracesOpen ? (
-              <div className="bgr-turn-trace-list">
-                {turn.thinking?.trim() ? (
-                  <div className="bgr-turn-thinking">
-                    {turn.thinking.trim().slice(0, 1200)}
-                  </div>
-                ) : null}
-                {(turn.toolTraces ?? []).map((trace, idx) => (
-                  <div
-                    key={`${turn.operationId}-t-${idx}`}
-                    className="bgr-turn-trace-item"
-                  >
-                    <span
-                      className={`bgr-trace-dot${trace.ok ? ' is-ok' : ' is-fail'}`}
-                      aria-hidden="true"
-                    />
-                    <span className="bgr-trace-tool">{trace.toolName}</span>
-                    <code className="bgr-trace-cmd">
-                      {sanitizeDisplayCommand(trace.command || trace.summary)}
-                    </code>
-                  </div>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        {rawReply ? (
-          <div className="mp-chat-answer">
-            <MpMarkdown
-              text={displayedReply}
-              onMentionClick={handle => insertMention(handle.replace(/^@/, ''))}
-            />
-            {isLong ? (
-              <button
-                type="button"
-                className="bgr-expand-toggle"
-                onClick={() => toggleExpandTurn(turn.operationId)}
-              >
-                {isExpanded
-                  ? t(language, '收起长回复', 'Show less')
-                  : t(language, '展开完整回复', 'Show full reply')}
-              </button>
-            ) : null}
-          </div>
-        ) : isWorking ? (
-          <div className="bgr-working-placeholder">
-            {stream?.liveText?.trim() ? (
-              <div className="mp-chat-answer">
-                <MpMarkdown text={stream.liveText.trim()} />
-              </div>
-            ) : (
-              <span>
-                {stream?.liveCommand
-                  ? `${t(language, '正在执行', 'Running')}: ${sanitizeDisplayCommand(stream.liveCommand)}`
-                  : t(language, '正在整理观点…', 'Drafting response…')}
-              </span>
-            )}
-          </div>
-        ) : null}
-      </ConversationTurn>
-    );
-  };
-
-  const canSend = Boolean(draft.trim());
-  const showStop = !canSend && activeTurnCount > 0;
+  const canSend =
+    Boolean(draft.trim()) && !sending && !(homeBotId && unavailableModel);
 
   return (
     <div className="bgr-page" data-testid="bot-group-room-view">
@@ -756,7 +537,7 @@ export function BotGroupRoomView({
         </div>
 
         <div className="bgr-header-actions">
-          {activeTurnCount > 0 ? (
+          {isRunning ? (
             <button
               type="button"
               className="bgr-btn is-danger"
@@ -806,14 +587,14 @@ export function BotGroupRoomView({
         className="mp-subagent-stream bgr-viewport"
         data-testid="bot-group-messages"
       >
-        <ConversationTranscript scope={`bot-group:${groupId}`}>
+        <ConversationTranscript scope={roomSessionId}>
           {error ? (
             <div className="bgr-peer-line is-error" role="alert">
               {error}
             </div>
           ) : null}
 
-          {messages.length === 0 ? (
+          {timelineBlocks.length === 0 && !isRunning ? (
             <div className="bgr-empty">
               {homeBotId
                 ? t(language, '开始主聊天', 'Start a conversation')
@@ -823,123 +604,44 @@ export function BotGroupRoomView({
                     'Type @Name or @everyone to start a room discussion. Members reply in isolated sessions and hand off via @Name.',
                   )}
             </div>
-          ) : null}
-
-          {messages.map(msg => {
-            if (msg.author.kind === 'owner') {
-              const {visible, protocol} = splitOwnerProtocol(msg.text);
-              const ownerActionPost: ActionMessage = {
-                id: msg.id,
-                sessionId: `bot-group:${groupId}`,
-                authorKind: 'human',
-                createdAt: msg.createdAt,
-                content: visible,
-                readBy: msg.turns
-                  .filter(
-                    item =>
-                      item.status === 'completed' || item.status === 'running',
-                  )
-                  .map(item => item.botName),
-              };
-              return (
-                <div key={msg.id} className="bgr-msg-group">
-                  <ConversationTurn
-                    human
-                    testId={`bot-group-owner-${msg.id}`}
-                    actions={
-                      <MessageActions
-                        post={ownerActionPost}
-                        timeLabel={formatClock(msg.createdAt, language)}
-                        language={language}
-                        busy={sending || activeTurnCount > 0}
-                        lastPostId={lastMessageId}
-                        onHistory={handleHistoryAction}
-                        focusComposer={() => inputRef.current?.focus()}
-                      />
-                    }
-                    additions={
-                      protocol ? (
-                        <details className="bgr-protocol-fold">
-                          <summary>
-                            {t(
-                              language,
-                              '查看附带的上下文与评审协议',
-                              'View attached context & review protocol',
-                            )}
-                          </summary>
-                          <div className="bgr-protocol-body">
-                            <MpMarkdown text={protocol} />
-                          </div>
-                        </details>
-                      ) : undefined
-                    }
-                  >
-                    <MpMarkdown
-                      text={visible}
-                      onMentionClick={handle =>
-                        insertMention(handle.replace(/^@/, ''))
-                      }
-                    />
-                  </ConversationTurn>
-                  {msg.turns.map(turn => renderTurn(msg, turn))}
-                </div>
-              );
-            }
-
-            if (msg.author.kind === 'system') {
-              const pauseCap = isHandoffPauseNotice(msg);
-              return (
-                <div key={msg.id} className="bgr-peer-line" role="status">
-                  <span>
-                    {pauseCap
-                      ? t(
-                          language,
-                          '自动接力已暂停 · 回复即可继续',
-                          'Auto hand-offs paused · reply to continue',
-                        )
-                      : msg.text}
-                  </span>
-                  {pauseCap ? (
-                    <span className="bgr-peer-actions">
-                      <button
-                        type="button"
-                        className="bgr-peer-action-btn"
-                        disabled={sending || activeTurnCount > 0}
-                        onClick={() =>
-                          void sendDirectText(
-                            t(
-                              language,
-                              '@everyone 请各用 3 条以内收敛最终结论，无需再互相点名。',
-                              '@everyone Summarize final consensus in <= 3 bullets without further hand-offs.',
-                            ),
-                          )
-                        }
-                      >
-                        {t(language, '收敛结论', 'Summarize consensus')}
-                      </button>
-                    </span>
-                  ) : null}
-                </div>
-              );
-            }
-
-            return (
-              <div key={msg.id} className="bgr-msg-group">
-                {msg.mentioned && msg.requester ? (
-                  <div className="bgr-peer-line">
-                    <span>
-                      {t(
-                        language,
-                        `${msg.requester.name} 接力点名 ${msg.turns[0]?.botName ?? ''}`.trim(),
-                        `${msg.requester.name} asked ${msg.turns[0]?.botName ?? ''}`.trim(),
-                      )}
-                    </span>
-                  </div>
-                ) : null}
-                {msg.turns.map(turn => renderTurn(msg, turn))}
-              </div>
-            );
-          })}
+          ) : (
+            <SessionTimeline
+              blocks={timelineBlocks}
+              activeTurn={activeTurn}
+              language={language}
+              busy={isRunning}
+              activeModelLabel={
+                [cliId, model].filter(Boolean).join(' · ') || undefined
+              }
+              testId="bot-room-session-timeline"
+              onRetryTurn={handleRetryTurn}
+              onResolveDecision={async input => {
+                await v4Api.resolveSessionDecision(
+                  roomSessionId,
+                  input.entryId,
+                  {optionId: input.optionId, label: input.label},
+                );
+              }}
+              onMentionClick={handle => insertMention(handle.replace(/^@/, ''))}
+              renderMessageActions={post => (
+                <MessageActions
+                  post={{
+                    id: post.id,
+                    sessionId: roomSessionId,
+                    authorKind: post.authorKind === 'human' ? 'human' : 'agent',
+                    createdAt: post.createdAt,
+                    content: post.content,
+                  }}
+                  timeLabel={formatClock(post.createdAt, language)}
+                  language={language}
+                  busy={isRunning}
+                  lastPostId={lastUserPostId}
+                  onHistory={handleHistoryAction}
+                  focusComposer={() => inputRef.current?.focus()}
+                />
+              )}
+            />
+          )}
           <div ref={endRef} className="chat-end-sentinel" />
         </ConversationTranscript>
       </div>
@@ -947,9 +649,9 @@ export function BotGroupRoomView({
       <ConversationTail
         viewport={viewportRef}
         end={endRef}
-        streaming={activeTurnCount > 0}
+        streaming={isRunning}
         language={language}
-        scope={`bot-group:${groupId}`}
+        scope={roomSessionId}
       />
 
       <ComposerSeat>
@@ -1025,38 +727,15 @@ export function BotGroupRoomView({
                     onKeyDown: onComposerKeyDown,
                   }}
                   submit={
-                    <button
-                      type="button"
-                      className={
-                        'mpw-primary ' +
-                        (canSend
-                          ? 'is-ready'
-                          : showStop
-                            ? 'is-stop'
-                            : 'is-quiet')
-                      }
-                      data-testid="bot-group-send-btn"
-                      disabled={
-                        sending ||
-                        (!showStop &&
-                          (!canSend || Boolean(homeBotId && unavailableModel)))
-                      }
-                      aria-label={
-                        showStop
-                          ? t(language, '停止回复', 'Stop')
-                          : t(language, '发送', 'Send')
-                      }
-                      onClick={
-                        showStop
-                          ? () => void handleStop()
-                          : () => void handleSend()
-                      }
-                    >
-                      <CdsIcon
-                        name={showStop ? 'Stop' : 'ArrowReturn'}
-                        size="small"
-                      />
-                    </button>
+                    <SessionActionButton
+                      activeTurn={activeTurn}
+                      isRunning={isRunning && !canSend}
+                      canSend={canSend}
+                      language={language}
+                      testId="bot-group-send-btn"
+                      onStop={() => void handleStop()}
+                      onSend={() => void handleSend()}
+                    />
                   }
                 />
               </div>

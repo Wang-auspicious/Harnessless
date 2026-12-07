@@ -1,4 +1,5 @@
 import {parseComposerRun} from './composer-run-options.ts';
+import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import {
   browserFilePreview,
   browserFileReference,
@@ -1373,6 +1374,13 @@ export async function handleV4Route(
   if (method === 'GET' && sessionJournalMatch) {
     const sessionId = decodeURIComponent(sessionJournalMatch[1]!);
     const channelId = url.searchParams.get('channelId') ?? undefined;
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    if (botRoomGroupId) {
+      master.botGroups.backfillJournalIfEmpty(
+        botRoomGroupId,
+        channelId === 'main' ? '' : (channelId ?? ''),
+      );
+    }
     const includeSuperseded =
       url.searchParams.get('includeSuperseded') === 'true';
     const rawAfterSeq = url.searchParams.get('afterSeq');
@@ -1400,9 +1408,78 @@ export async function handleV4Route(
     return true;
   }
 
+  const resolveDecisionMatch =
+    /^\/api\/sessions\/([^/]+)\/decisions\/([^/]+)\/resolve$/.exec(path);
+  if (method === 'POST' && resolveDecisionMatch) {
+    const sessionId = decodeURIComponent(resolveDecisionMatch[1]!);
+    const entryId = decodeURIComponent(resolveDecisionMatch[2]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    const label = reqString(body, 'label', 400);
+    const optionId = optString(body, 'optionId', '', 120) || undefined;
+    const rationale = optString(body, 'rationale', '', 2000) || undefined;
+    const resolved = master.sessionRunner.journalStore.resolveDecisionEntry(
+      sessionId,
+      entryId,
+      {optionId, label, rationale, decidedBy: 'user'},
+    );
+    if (!resolved) {
+      throw new ForgeError('NOT_FOUND', 'Decision prompt not found', 404);
+    }
+    master.publish({
+      type: 'session.journal.entry',
+      sessionId,
+      entry: resolved,
+    });
+    const continueSession = body['continueSession'] !== false;
+    const question =
+      typeof resolved.payload['question'] === 'string'
+        ? resolved.payload['question']
+        : '';
+    const decisionText = [
+      `决策确认：${label}`,
+      question ? `问题：${question}` : '',
+      rationale ? `补充说明：${rationale}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    if (continueSession) {
+      if (botRoomGroupId) {
+        void master.botGroups.sendMessage({
+          groupId: botRoomGroupId,
+          text: decisionText,
+        });
+      } else {
+        void master.collab
+          .postToChannel(sessionId, {
+            channelId: resolved.channelId || undefined,
+            authorName: 'You',
+            content: decisionText,
+            language: resolveRequestLanguage(req, body),
+          })
+          .catch(() => undefined);
+      }
+    }
+    helpers.sendJson(res, 200, {
+      ok: true,
+      entry: resolved,
+      continued: continueSession,
+    });
+    return true;
+  }
+
   const interruptMatch = /^\/api\/v4\/sessions\/([^/]+)\/interrupt$/.exec(path);
   if (method === 'POST' && interruptMatch) {
     const sessionId = decodeURIComponent(interruptMatch[1]!);
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    if (botRoomGroupId) {
+      const outcome = await master.botGroups.stopGroup(botRoomGroupId);
+      helpers.sendJson(res, 200, {
+        interrupted: outcome.stoppedOperationIds.length > 0,
+        ...outcome,
+      });
+      return true;
+    }
     helpers.sendJson(res, 200, master.collab.interruptSessionTurn(sessionId));
     return true;
   }
@@ -1414,6 +1491,15 @@ export async function handleV4Route(
     const noticePostId =
       optString(body, 'noticePostId', '', 200) ||
       reqString(body, 'turnId', 200);
+    const botRoomGroupId = parseBotRoomSessionId(sessionId);
+    if (botRoomGroupId) {
+      const retried = await master.botGroups.retryTurn(
+        botRoomGroupId,
+        noticePostId,
+      );
+      helpers.sendJson(res, 200, retried);
+      return true;
+    }
     const thinkingLevel = optEnum(body, 'thinkingLevel', [
       'low',
       'medium',
@@ -2471,21 +2557,6 @@ export async function handleV4Route(
     const packetId = url.searchParams.get('packetId') ?? undefined;
     helpers.sendJson(res, 200, {
       decisions: master.commands.listDecisions(sessionId, packetId),
-    });
-    return true;
-  }
-
-  const swarmMatch = /^\/api\/v4\/sessions\/([^/]+)\/swarm$/.exec(path);
-  if (method === 'GET' && swarmMatch) {
-    const sessionId = decodeURIComponent(swarmMatch[1]!);
-    helpers.sendJson(res, 200, {
-      sessionId,
-      activePhase: 'implementation',
-      phases: [],
-      threads: [],
-      leases: [],
-      blackboard: [],
-      handoffs: [],
     });
     return true;
   }

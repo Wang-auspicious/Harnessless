@@ -2,7 +2,7 @@
  * Typed HTTP client for the Harnessless Software-Engineering Workspace Suite
  * (`/api/v4/dashboard/*`, `/api/v4/meetings*`, `/api/v4/whiteboards*`,
  * `/api/v4/notes*`, `/api/v4/tasks*`, `/api/v4/workflows*`, `/api/v4/inbox*`,
- * `/api/v4/messages*`, `/api/v4/memories*`, `/api/v4/apps*`, `/api/v4/theme`).
+ * `/api/v4/memories*`, `/api/v4/apps*`, `/api/v4/theme`).
  */
 
 import type {
@@ -28,9 +28,6 @@ import type {
   MeetingStatus,
   MeetingTurnRecord,
   MemoryKind,
-  MessageItemRecord,
-  MessageThreadDetail,
-  MessageThreadRecord,
   NoteKind,
   VendorBrandId,
   WhiteboardElement,
@@ -413,63 +410,6 @@ export const escalateInboxToMeeting = (
   id: string,
 ): Promise<{inboxItem: InboxItemRecord; meeting: MeetingRecord}> =>
   suiteReq(`/api/v4/inbox/${encodeURIComponent(id)}/escalate-meeting`, {
-    method: 'POST',
-    body: {},
-  });
-
-/* ------------------------------- Messages ------------------------------- */
-
-export const fetchMessageThreads = (): Promise<{
-  threads: MessageThreadRecord[];
-}> => suiteReq('/api/v4/messages');
-
-export const fetchMessageThreadDetail = (
-  id: string,
-): Promise<MessageThreadDetail> =>
-  suiteReq(`/api/v4/messages/${encodeURIComponent(id)}`);
-
-export const createMessageThread = (input: {
-  title: string;
-  channelTag?: string;
-  workflowLabel?: string;
-  specLabel?: string;
-  content?: string;
-  participants?: readonly VendorBrandId[];
-}): Promise<{thread: MessageThreadRecord}> =>
-  suiteReq('/api/v4/messages', {method: 'POST', body: input});
-
-export const replyToMessageThread = (
-  id: string,
-  input: {
-    content: string;
-    authorName?: string;
-    authorKind?: 'human' | 'agent';
-    vendorBrand?: VendorBrandId;
-  },
-): Promise<{message: MessageItemRecord; detail: MessageThreadDetail}> =>
-  suiteReq(`/api/v4/messages/${encodeURIComponent(id)}/reply`, {
-    method: 'POST',
-    body: input,
-  });
-
-export const draftMessageReply = (id: string): Promise<{draft: string}> =>
-  suiteReq(`/api/v4/messages/${encodeURIComponent(id)}/ai-draft`, {
-    method: 'POST',
-    body: {},
-  });
-
-export const convertThreadToTask = (
-  id: string,
-): Promise<{task: EngineeringTaskRecord}> =>
-  suiteReq(`/api/v4/messages/${encodeURIComponent(id)}/to-task`, {
-    method: 'POST',
-    body: {},
-  });
-
-export const convertThreadToMeeting = (
-  id: string,
-): Promise<{meeting: MeetingRecord}> =>
-  suiteReq(`/api/v4/messages/${encodeURIComponent(id)}/to-meeting`, {
     method: 'POST',
     body: {},
   });

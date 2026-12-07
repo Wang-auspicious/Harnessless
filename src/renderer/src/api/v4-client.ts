@@ -738,6 +738,28 @@ export const v4Api = {
       }`,
     ),
 
+  resolveSessionDecision: (
+    sessionId: string,
+    entryId: string,
+    body: {
+      readonly optionId?: string;
+      readonly label: string;
+      readonly rationale?: string;
+      readonly continueSession?: boolean;
+    },
+  ): Promise<{
+    readonly ok: boolean;
+    readonly entry: import('../../../shared/session-journal-types.ts').SessionJournalEntry;
+    readonly continued: boolean;
+  }> =>
+    v4Fetch(
+      `/api/sessions/${encodeURIComponent(sessionId)}/decisions/${encodeURIComponent(entryId)}/resolve`,
+      {
+        method: 'POST',
+        body,
+      },
+    ),
+
   interruptSession: (
     sessionId: string,
   ): Promise<{readonly interrupted: boolean}> =>

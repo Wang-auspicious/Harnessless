@@ -31,8 +31,6 @@ import type {
   MeetingStatus,
   MeetingTurnRecord,
   MemoryKind,
-  MessageThreadDetail,
-  MessageThreadRecord,
   NoteKind,
   VendorBrandId,
   WhiteboardElement,
@@ -2476,16 +2474,6 @@ export class WorkspaceSuiteRepository {
       )
       .run();
     return Number(res.changes);
-  }
-
-  /* ------------------------------- Messages ------------------------------- */
-
-  listMessageThreads(): MessageThreadRecord[] {
-    return [];
-  }
-
-  getMessageThreadDetail(_id: string): MessageThreadDetail | null {
-    return null;
   }
 
   /* ------------------------------- Memories ------------------------------- */

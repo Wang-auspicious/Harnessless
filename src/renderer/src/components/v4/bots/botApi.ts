@@ -725,6 +725,12 @@ export async function listBotGroups(): Promise<{
   return v4Fetch('/api/v4/bot-groups');
 }
 
+export async function getBotGroup(
+  groupId: string,
+): Promise<{readonly group: BotGroup}> {
+  return v4Fetch(`/api/v4/bot-groups/${encodeURIComponent(groupId)}`);
+}
+
 export async function createBotGroup(payload: {
   readonly name: string;
   readonly memberBotIds: readonly string[];

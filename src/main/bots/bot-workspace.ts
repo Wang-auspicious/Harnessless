@@ -476,6 +476,11 @@ export class BotWorkspaceStore {
     }
     return this.bridgeStore;
   }
+  getBridgeIfPresent(): BotBridgeStore | null {
+    if (this.bridgeStore) return this.bridgeStore;
+    if (!existsSync(join(this.root, 'bot-bridge.db'))) return null;
+    return this.getBridge();
+  }
   botDirectory(id: string): string {
     return this.path(id);
   }

@@ -655,6 +655,8 @@ export class MasterAgentEngine {
       db: this.store.db,
       botWorkspaces: this.botWorkspaces,
       gateway: this.gateway,
+      journalStore: this.sessionRunner.journalStore,
+      turnMachine: this.sessionRunner.turnMachine,
       publish: event => this.publish(event as V4SseEvent),
     });
     this.specWorkflows = new SpecWorkflowService({
