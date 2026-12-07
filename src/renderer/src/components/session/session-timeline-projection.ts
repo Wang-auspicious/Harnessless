@@ -1,0 +1,1523 @@
+import type {
+  SessionJournalEntry,
+  SessionJournalSupersededEvent,
+  SessionTurnSnapshot,
+  TurnState,
+} from '../../../../shared/session-journal-types.ts';
+import type {
+  ConversationPlanItem,
+  ShellToolTrace,
+  TurnNoticeRecord,
+} from '../../../../shared/v4-types.ts';
+import type {NativeProviderPrompt} from '../../../../shared/native-provider-prompt.ts';
+import {
+  classifyTurnFailureText,
+  isTruncatedOrProtocolFailureText,
+  readStoredTurnNotice,
+} from '../../../../shared/turn-notice-classifier.ts';
+import {
+  readFileChange,
+  readFileOutput,
+  type ConversationFileChange,
+  type ConversationFileRead,
+} from '../../../../shared/conversation-files.ts';
+import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
+import {readProviderPlan} from '../../../../main/orchestration/conversation-plan.ts';
+import type {
+  CollabPostRecord,
+  PostAttachment,
+  UnifiedThreadEventItem,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
+import {
+  orderedThreadReplies,
+  threadMessage,
+} from '../../../../shared/thread-conversation.ts';
+import type {StudioLang} from '../v4/studioLocale.ts';
+
+export interface TimelineToolItem extends Partial<ShellToolTrace> {
+  readonly id: string;
+  readonly callId?: string;
+  readonly name: string;
+  readonly kind?: 'read' | 'edit' | 'bash' | 'search' | 'agent' | 'mcp';
+  readonly target?: string;
+  readonly input?: Readonly<Record<string, unknown>>;
+  readonly output?: string;
+  readonly fileChange?: ConversationFileChange;
+  readonly fileEvidence?: 'archived-base' | 'archived-diff';
+  readonly fileRead?: ConversationFileRead;
+  readonly publication?: PostAttachment;
+  readonly addedLines?: number;
+  readonly removedLines?: number;
+  readonly durationMs?: number;
+  readonly precedingThinking?: readonly string[];
+  readonly batchLabel?: string;
+  readonly state: 'pending' | 'busy' | 'done' | 'failed';
+}
+
+export interface TimelineDecisionOption {
+  readonly id: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly recommended?: boolean;
+}
+
+export interface TimelineDecisionPrompt {
+  readonly decisionId: string;
+  readonly question: string;
+  readonly summary?: string;
+  readonly options: readonly TimelineDecisionOption[];
+  readonly status: 'pending' | 'resolved';
+  readonly chosenOptionId?: string;
+  readonly chosenLabel?: string;
+  readonly rationale?: string;
+  readonly decidedBy?: string;
+  readonly threadId?: string;
+}
+
+export type SessionTimelineBlock =
+  | {
+      readonly kind: 'user_message';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly postId: string;
+      readonly content: string;
+      readonly authorName?: string;
+      readonly createdAt: string;
+      readonly post?: CollabPostRecord;
+      readonly senderKind?: 'human' | 'bot';
+      readonly senderName?: string;
+    }
+  | {
+      readonly kind: 'thinking';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly text: string;
+      readonly isStreaming: boolean;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'tool_batch';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly items: readonly TimelineToolItem[];
+    }
+  | {
+      readonly kind: 'assistant_text';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly text: string;
+      readonly isStreaming: boolean;
+      readonly intermediate?: boolean;
+      readonly modelLabel?: string;
+      readonly postId?: string;
+      readonly createdAt: string;
+      readonly post?: CollabPostRecord;
+    }
+  | {
+      readonly kind: 'dispatch_notice';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly runId?: string;
+      readonly workers: number;
+      readonly content: string;
+      readonly modelLabel?: string;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'child_result';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly variant: 'worker_report' | 'worker_escalation';
+      readonly title: string;
+      readonly summary: string;
+      readonly status?: string;
+      readonly threadId?: string;
+      readonly botName?: string;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'plan_snapshot';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly items: readonly ConversationPlanItem[];
+      readonly completedCount: number;
+      readonly totalCount: number;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'decision_prompt';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly prompt: TimelineDecisionPrompt;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'turn_notice';
+      readonly key: string;
+      readonly seq: number;
+      readonly turnId: string;
+      readonly attemptId: number;
+      readonly notice: TurnNoticeRecord;
+      readonly canRetry: boolean;
+      readonly sourcePostId?: string;
+      readonly noticePostId?: string;
+      readonly createdAt: string;
+    }
+  | {
+      readonly kind: 'native_prompt';
+      readonly key: string;
+      readonly seq: number;
+      readonly prompt: NativeProviderPrompt;
+    }
+  | {
+      readonly kind: 'native_image';
+      readonly key: string;
+      readonly seq: number;
+      readonly url: string;
+      readonly alt?: string;
+    }
+  | {
+      readonly kind: 'file_receipts';
+      readonly key: string;
+      readonly seq: number;
+      readonly attachments: readonly PostAttachment[];
+    }
+  | {
+      readonly kind: 'legacy_post';
+      readonly key: string;
+      readonly seq: number;
+      readonly post: CollabPostRecord;
+    };
+
+export function isActiveTurnState(
+  state: TurnState | null | undefined,
+): boolean {
+  return state === 'running' || state === 'waiting_children';
+}
+
+export function isTerminalTurnState(
+  state: TurnState | null | undefined,
+): boolean {
+  return state === 'completed' || state === 'failed' || state === 'interrupted';
+}
+
+/**
+ * Pure state rule for auto-collapsing thinking cards:
+ * - Expands automatically while streaming.
+ * - Smoothly collapses once streaming ends unless the user manually toggled it.
+ */
+export function resolveThinkingCardExpanded(
+  isStreaming: boolean,
+  manualOpen: boolean | null,
+): boolean {
+  return manualOpen !== null ? manualOpen : isStreaming;
+}
+
+/**
+ * Rejects stale attempt updates and prevents delayed heartbeats from
+ * resurrecting a completed, failed, or interrupted turn.
+ */
+export function shouldAcceptTurnStateUpdate(
+  current: SessionTurnSnapshot | null,
+  incoming: SessionTurnSnapshot,
+): boolean {
+  if (!current) return true;
+  if (current.sessionId !== incoming.sessionId) return true;
+  if (current.turnId !== incoming.turnId) {
+    if (isTerminalTurnState(current.state)) return true;
+    const currentMs = Date.parse(current.startedAt);
+    const incomingMs = Date.parse(incoming.startedAt);
+    if (Number.isFinite(currentMs) && Number.isFinite(incomingMs)) {
+      return incomingMs >= currentMs;
+    }
+    return true;
+  }
+  if (incoming.attemptId < current.attemptId) return false;
+  if (incoming.attemptId > current.attemptId) return true;
+  if (isTerminalTurnState(current.state) && isActiveTurnState(incoming.state)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Guards journal SSE stream ingestion against superseded attempts and stale
+ * streaming deltas arriving after a turn has already terminated.
+ */
+export function shouldAcceptJournalEntry(
+  activeTurn: SessionTurnSnapshot | null,
+  incoming: SessionJournalEntry,
+  supersededByTurn?: ReadonlyMap<string, number>,
+): boolean {
+  if (incoming.supersededByAttemptId !== null) return false;
+  if (incoming.kind !== 'user_message') {
+    const supersededMax = supersededByTurn?.get(incoming.turnId);
+    if (supersededMax !== undefined && incoming.attemptId <= supersededMax) {
+      return false;
+    }
+    if (activeTurn && activeTurn.turnId === incoming.turnId) {
+      if (incoming.attemptId > 0 && incoming.attemptId < activeTurn.attemptId) {
+        return false;
+      }
+      if (
+        incoming.attemptId === activeTurn.attemptId &&
+        isTerminalTurnState(activeTurn.state) &&
+        (incoming.status === 'streaming' || incoming.status === 'running')
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+export function upsertSessionJournalEntry(
+  entries: readonly SessionJournalEntry[],
+  incoming: SessionJournalEntry,
+): readonly SessionJournalEntry[] {
+  const existingIdx = entries.findIndex(
+    item =>
+      item.entryId === incoming.entryId ||
+      (item.turnId === incoming.turnId &&
+        item.attemptId === incoming.attemptId &&
+        item.itemKey === incoming.itemKey),
+  );
+  let next: SessionJournalEntry[];
+  if (existingIdx >= 0) {
+    next = entries.slice();
+    next[existingIdx] = incoming;
+  } else {
+    next = [...entries, incoming];
+  }
+  next.sort((a, b) => a.seq - b.seq);
+  return next;
+}
+
+export function applySupersededAttempt(
+  entries: readonly SessionJournalEntry[],
+  event: SessionJournalSupersededEvent,
+): readonly SessionJournalEntry[] {
+  let changed = false;
+  const next = entries.map(entry => {
+    if (
+      entry.turnId === event.turnId &&
+      entry.kind !== 'user_message' &&
+      entry.attemptId <= event.supersededAttemptId &&
+      entry.supersededByAttemptId === null
+    ) {
+      changed = true;
+      return {
+        ...entry,
+        supersededByAttemptId: event.nextAttemptId,
+      };
+    }
+    return entry;
+  });
+  return changed ? next : entries;
+}
+
+export function createOptimisticRetryState(input: {
+  readonly currentTurn: SessionTurnSnapshot | null;
+  readonly sessionId: string;
+  readonly channelId: string;
+  readonly turnId: string;
+  readonly sourcePostId: string;
+  readonly failedAttemptId?: number;
+  readonly modelLabel?: string | null;
+}): {
+  readonly turn: SessionTurnSnapshot;
+  readonly supersededEvent: SessionJournalSupersededEvent;
+} {
+  const previousAttemptId = Math.max(
+    input.failedAttemptId ?? 0,
+    input.currentTurn?.turnId === input.turnId
+      ? input.currentTurn.attemptId
+      : 0,
+  );
+  const nextAttemptId = previousAttemptId + 1;
+  const now = new Date().toISOString();
+  return {
+    turn: {
+      sessionId: input.sessionId,
+      channelId: input.channelId,
+      turnId: input.turnId,
+      sourcePostId: input.sourcePostId,
+      attemptId: nextAttemptId,
+      state: 'running',
+      modelLabel: input.modelLabel ?? input.currentTurn?.modelLabel ?? null,
+      provider: input.currentTurn?.provider ?? null,
+      startedAt: now,
+      updatedAt: now,
+      completedAt: null,
+      elapsedMs: 0,
+      errorReason: null,
+      errorKind: null,
+      activeToolCount: 0,
+      activeToolName: null,
+      waitingRunId: null,
+      waitingChildrenCount: 0,
+      stepCount: 0,
+      errorCount: 0,
+    },
+    supersededEvent: {
+      sessionId: input.sessionId,
+      channelId: input.channelId,
+      turnId: input.turnId,
+      supersededAttemptId: previousAttemptId,
+      nextAttemptId,
+    },
+  };
+}
+
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
+  const payload = entry.payload;
+  const tool = asString(payload.tool) || asString(payload.name) || 'tool';
+  const callId = asString(payload.callId) || entry.entryId;
+  const target = asString(payload.target) || undefined;
+  const output = asString(payload.output) || undefined;
+  const summary = asString(payload.summary) || undefined;
+  const command = asString(payload.command) || undefined;
+  const durationMs =
+    typeof payload.durationMs === 'number' ? payload.durationMs : undefined;
+  const inputObj = asRecord(payload.input) ?? asRecord(payload.toolInput);
+  const failed =
+    entry.status === 'failed' ||
+    entry.status === 'interrupted' ||
+    payload.ok === false;
+  const busy = entry.status === 'running' || entry.status === 'streaming';
+  const fileChange =
+    failed || busy ? undefined : readFileChange(payload.fileChange);
+  return {
+    id: entry.entryId,
+    callId,
+    name: tool,
+    target:
+      fileChange?.path ||
+      target ||
+      (summary && summary !== tool ? summary : undefined),
+    input: readWebFetchInput(tool, payload.webFetch ?? inputObj) ?? inputObj,
+    output: fileChange?.patch ?? output,
+    fileChange,
+    fileRead: readFileOutput(payload.fileRead),
+    command,
+    addedLines: fileChange?.added,
+    removedLines: fileChange?.removed,
+    durationMs,
+    state: failed ? 'failed' : busy ? 'busy' : 'done',
+  };
+}
+
+function mapNoticeEntry(
+  entry: SessionJournalEntry,
+  language: StudioLang,
+  modelLabel?: string | null,
+): TurnNoticeRecord {
+  const payload = entry.payload;
+  const stored = readStoredTurnNotice(payload.notice);
+  if (stored) return stored;
+  const isEn = language === 'en';
+  const reason =
+    asString(payload.reason).trim() ||
+    (entry.kind === 'turn_interrupted'
+      ? isEn
+        ? 'Turn was interrupted'
+        : '本次响应已中断'
+      : isEn
+        ? 'Turn failed'
+        : '本次响应失败');
+  const errorKind = asString(payload.errorKind);
+  if (entry.kind === 'turn_interrupted' || errorKind === 'user_stopped') {
+    return {
+      kind: 'interrupted',
+      label: isEn ? 'Interrupted' : '已停止生成',
+      details: reason,
+      retryable: true,
+      modelId: modelLabel ?? undefined,
+    };
+  }
+  const classified = classifyTurnFailureText({
+    rawText: reason,
+    isEn,
+    modelLabel: modelLabel ?? undefined,
+  });
+  return {
+    ...classified,
+    ...(typeof payload.retryable === 'boolean'
+      ? {retryable: payload.retryable}
+      : {}),
+    ...(asString(payload.hint).trim()
+      ? {hint: asString(payload.hint).trim()}
+      : {}),
+  };
+}
+
+function parseDecisionPromptFromPayload(
+  entryId: string,
+  payload: Record<string, unknown>,
+  status: SessionJournalEntry['status'],
+  threadId?: string,
+): TimelineDecisionPrompt | null {
+  const question = asString(payload.question).trim();
+  if (!question) return null;
+  const rawOptions = Array.isArray(payload.options) ? payload.options : [];
+  const options: TimelineDecisionOption[] = [];
+  rawOptions.forEach((raw, idx) => {
+    if (typeof raw === 'string' && raw.trim()) {
+      options.push({id: `opt-${idx}`, label: raw.trim()});
+      return;
+    }
+    const obj = asRecord(raw);
+    if (!obj) return;
+    const label = asString(obj.label || obj.title).trim();
+    if (!label) return;
+    options.push({
+      id: asString(obj.id).trim() || `opt-${idx}`,
+      label,
+      description:
+        asString(obj.description || obj.rationale).trim() || undefined,
+      recommended: obj.recommended === true,
+    });
+  });
+  const decisionId = asString(payload.decisionId).trim() || entryId;
+  const decided =
+    status === 'resolved' || asString(payload.status) === 'decided';
+  return {
+    decisionId,
+    question,
+    summary: asString(payload.summary).trim() || undefined,
+    options,
+    status: decided ? 'resolved' : 'pending',
+    chosenOptionId: asString(payload.chosenOptionId).trim() || undefined,
+    chosenLabel: asString(payload.chosenLabel).trim() || undefined,
+    rationale: asString(payload.rationale).trim() || undefined,
+    decidedBy: asString(payload.decidedBy).trim() || undefined,
+    threadId,
+  };
+}
+
+function extractPlanItems(
+  payload: Record<string, unknown>,
+): readonly ConversationPlanItem[] {
+  const direct = readProviderPlan(payload.items);
+  if (direct?.length) return direct;
+  if (Array.isArray(payload.phases)) {
+    const flattened: ConversationPlanItem[] = [];
+    for (const rawPhase of payload.phases) {
+      const phase = asRecord(rawPhase);
+      if (!phase || !Array.isArray(phase.tasks)) continue;
+      for (const rawTask of phase.tasks) {
+        const task = asRecord(rawTask);
+        if (!task) continue;
+        const content = asString(task.title || task.content).trim();
+        if (!content) continue;
+        const rawStatus = asString(task.status);
+        const status: ConversationPlanItem['status'] =
+          rawStatus === 'completed' || rawStatus === 'done'
+            ? 'completed'
+            : rawStatus === 'in_progress' || rawStatus === 'running'
+              ? 'in_progress'
+              : 'pending';
+        flattened.push({content, status});
+      }
+    }
+    return flattened;
+  }
+  return [];
+}
+
+/**
+ * Pure monotonic timeline projection from `SessionJournalEntry[]`.
+ *
+ * Invariants:
+ * 1. Output blocks are strictly ordered by `seq ASC` (never reordered across seq).
+ * 2. Superseded attempts (`supersededByAttemptId != null`) are omitted.
+ * 3. Only immediately consecutive `tool_call` entries within the same `(turnId, attemptId)`
+ *    are grouped into a `tool_batch`; tool calls after a `dispatch_notice` or `child_result`
+ *    stay strictly below them.
+ * 4. Thinking cards stream only while `entry.status === 'streaming'` AND the turn is actively running.
+ * 5. Retry notices are shown only for the latest non-superseded failed/interrupted attempt
+ *    when the turn is not currently running.
+ */
+export function projectSessionTimeline(input: {
+  readonly entries: readonly SessionJournalEntry[];
+  readonly activeTurn: SessionTurnSnapshot | null;
+  readonly latestTurn?: SessionTurnSnapshot | null;
+  readonly posts?: readonly CollabPostRecord[];
+  readonly language: StudioLang;
+  readonly supersededByTurn?: ReadonlyMap<string, number>;
+}): readonly SessionTimelineBlock[] {
+  const {
+    entries,
+    activeTurn,
+    latestTurn,
+    posts = [],
+    language,
+    supersededByTurn,
+  } = input;
+
+  const postById = new Map<string, CollabPostRecord>();
+  for (const post of posts) {
+    postById.set(post.id, post);
+  }
+
+  // Track highest active/present attempt per turnId so older error attempts stay hidden.
+  const maxAttemptByTurn = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.supersededByAttemptId !== null) continue;
+    if (entry.kind === 'user_message') continue;
+    const prev = maxAttemptByTurn.get(entry.turnId) ?? 0;
+    if (entry.attemptId > prev)
+      maxAttemptByTurn.set(entry.turnId, entry.attemptId);
+  }
+  if (activeTurn) {
+    const prev = maxAttemptByTurn.get(activeTurn.turnId) ?? 0;
+    if (activeTurn.attemptId > prev) {
+      maxAttemptByTurn.set(activeTurn.turnId, activeTurn.attemptId);
+    }
+  }
+
+  const visibleEntries = entries
+    .filter(entry => {
+      if (entry.supersededByAttemptId !== null) return false;
+      if (entry.kind === 'user_message') return true;
+      const supersededMax = supersededByTurn?.get(entry.turnId);
+      if (supersededMax !== undefined && entry.attemptId <= supersededMax) {
+        return false;
+      }
+      const turnMax = maxAttemptByTurn.get(entry.turnId) ?? entry.attemptId;
+      if (
+        (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') &&
+        entry.attemptId < turnMax
+      ) {
+        return false;
+      }
+      if (
+        (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') &&
+        activeTurn &&
+        activeTurn.turnId === entry.turnId &&
+        isActiveTurnState(activeTurn.state)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .slice()
+    .sort((a, b) => a.seq - b.seq);
+
+  const representedPostIds = new Set<string>();
+  const blocks: SessionTimelineBlock[] = [];
+  const lastTurnId =
+    visibleEntries.at(-1)?.turnId ?? activeTurn?.turnId ?? latestTurn?.turnId;
+
+  for (const entry of visibleEntries) {
+    const payload = entry.payload;
+    if (entry.kind === 'turn_completed') {
+      const postId = asString(payload.postId);
+      if (postId) representedPostIds.add(postId);
+      continue;
+    }
+
+    if (entry.kind === 'user_message') {
+      const postId = asString(payload.postId) || entry.turnId;
+      representedPostIds.add(postId);
+      const linkedPost = postById.get(postId);
+      blocks.push({
+        kind: 'user_message',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        postId,
+        content: asString(payload.content) || linkedPost?.content || '',
+        authorName: asString(payload.authorName) || linkedPost?.authorName,
+        createdAt: linkedPost?.createdAt ?? entry.createdAt,
+        post: linkedPost,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'thinking') {
+      const text = asString(payload.text).trim();
+      if (!text) continue;
+      const isStreaming =
+        entry.status === 'streaming' &&
+        activeTurn !== null &&
+        activeTurn.turnId === entry.turnId &&
+        activeTurn.attemptId === entry.attemptId &&
+        activeTurn.state === 'running';
+      blocks.push({
+        kind: 'thinking',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        text,
+        isStreaming,
+        createdAt: entry.createdAt,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'tool_call') {
+      const toolItem = mapToolEntry(entry);
+      const prev = blocks.at(-1);
+      if (
+        prev &&
+        prev.kind === 'tool_batch' &&
+        prev.turnId === entry.turnId &&
+        prev.attemptId === entry.attemptId
+      ) {
+        const existingIdx = prev.items.findIndex(
+          item =>
+            item.callId && toolItem.callId && item.callId === toolItem.callId,
+        );
+        const nextItems =
+          existingIdx >= 0
+            ? prev.items.map((item, i) => (i === existingIdx ? toolItem : item))
+            : [...prev.items, toolItem];
+        blocks[blocks.length - 1] = {
+          ...prev,
+          items: nextItems,
+        };
+      } else {
+        blocks.push({
+          kind: 'tool_batch',
+          key: `toolbatch-${entry.entryId}`,
+          seq: entry.seq,
+          turnId: entry.turnId,
+          attemptId: entry.attemptId,
+          items: [toolItem],
+        });
+      }
+      continue;
+    }
+
+    if (entry.kind === 'assistant_text') {
+      const text = asString(payload.text).trim();
+      if (!text) continue;
+      const postId = asString(payload.postId) || undefined;
+      if (postId) representedPostIds.add(postId);
+      const isStreaming =
+        entry.status === 'streaming' &&
+        activeTurn !== null &&
+        activeTurn.turnId === entry.turnId &&
+        activeTurn.attemptId === entry.attemptId &&
+        activeTurn.state === 'running';
+      blocks.push({
+        kind: 'assistant_text',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        text,
+        isStreaming,
+        modelLabel: asString(payload.modelLabel) || undefined,
+        postId,
+        createdAt: entry.createdAt,
+        post: postId ? postById.get(postId) : undefined,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'dispatch_notice') {
+      const postId = asString(payload.postId);
+      if (postId) representedPostIds.add(postId);
+      const workers = typeof payload.workers === 'number' ? payload.workers : 1;
+      const content =
+        asString(payload.content).trim() ||
+        (language === 'en'
+          ? `Dispatched ${workers} child thread(s).`
+          : `已派发 ${workers} 条子线程。`);
+      blocks.push({
+        kind: 'dispatch_notice',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        runId: asString(payload.runId) || undefined,
+        workers,
+        content,
+        modelLabel: asString(payload.modelLabel) || undefined,
+        createdAt: entry.createdAt,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'child_result') {
+      const variant =
+        asString(payload.kind) === 'worker_escalation'
+          ? 'worker_escalation'
+          : 'worker_report';
+      const detailObj =
+        variant === 'worker_escalation'
+          ? asRecord(payload.escalation)
+          : asRecord(payload.report);
+      const title =
+        asString(detailObj?.title) ||
+        asString(detailObj?.botName) ||
+        asString(payload.title) ||
+        (language === 'en' ? 'Child thread update' : '子线程回执');
+      const summary =
+        asString(detailObj?.summary) ||
+        asString(detailObj?.content) ||
+        asString(detailObj?.message) ||
+        asString(payload.summary) ||
+        '';
+      blocks.push({
+        kind: 'child_result',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        variant,
+        title,
+        summary,
+        status:
+          asString(detailObj?.status) || asString(payload.status) || undefined,
+        threadId:
+          asString(detailObj?.threadId) ||
+          asString(payload.threadId) ||
+          undefined,
+        botName:
+          asString(detailObj?.botName) ||
+          asString(payload.botName) ||
+          undefined,
+        createdAt: entry.createdAt,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'plan_snapshot') {
+      const items = extractPlanItems(payload);
+      if (items.length === 0) continue;
+      const completedCount = items.filter(i => i.status === 'completed').length;
+      blocks.push({
+        kind: 'plan_snapshot',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        items,
+        completedCount,
+        totalCount: items.length,
+        createdAt: entry.createdAt,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'decision_prompt') {
+      const prompt = parseDecisionPromptFromPayload(
+        entry.entryId,
+        payload,
+        entry.status,
+      );
+      if (!prompt) continue;
+      blocks.push({
+        kind: 'decision_prompt',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        prompt,
+        createdAt: entry.createdAt,
+      });
+      continue;
+    }
+
+    if (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') {
+      const postId = asString(payload.postId) || undefined;
+      if (postId) representedPostIds.add(postId);
+      const turnModel =
+        (activeTurn?.turnId === entry.turnId ? activeTurn.modelLabel : null) ??
+        (latestTurn?.turnId === entry.turnId ? latestTurn.modelLabel : null);
+      const notice = mapNoticeEntry(entry, language, turnModel);
+      const isTurnRunning =
+        activeTurn !== null &&
+        activeTurn.turnId === entry.turnId &&
+        isActiveTurnState(activeTurn.state);
+      const canRetry =
+        !isTurnRunning && !notice.settled && entry.turnId === lastTurnId;
+      blocks.push({
+        kind: 'turn_notice',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        turnId: entry.turnId,
+        attemptId: entry.attemptId,
+        notice,
+        canRetry,
+        sourcePostId: entry.turnId,
+        noticePostId: postId ?? entry.turnId,
+        createdAt: entry.createdAt,
+      });
+    }
+  }
+
+  // Interleave any historical posts (pre-journal sessions or special rich attachments
+  // such as polls, approval receipts, mockups, wrap-up cards) without string-ID hacks.
+  if (posts.length > 0) {
+    const journalContentKeys = new Set<string>();
+    for (const block of blocks) {
+      if (block.kind === 'assistant_text' || block.kind === 'dispatch_notice') {
+        const text =
+          block.kind === 'assistant_text' ? block.text : block.content;
+        if (text.trim()) journalContentKeys.add(text.trim());
+      }
+      if (block.kind === 'user_message' && block.content.trim()) {
+        journalContentKeys.add(block.content.trim());
+      }
+    }
+
+    const legacyPosts: CollabPostRecord[] = [];
+    for (const post of posts) {
+      if (representedPostIds.has(post.id)) continue;
+      if (post.modelLabel?.startsWith('Approval Gate ·')) continue;
+      const hasNoticeAtt = post.attachments.some(
+        a => a.kind === 'turn_notice' && Boolean(a.notice),
+      );
+      if (
+        hasNoticeAtt &&
+        blocks.some(
+          b =>
+            b.kind === 'turn_notice' ||
+            (activeTurn !== null && isActiveTurnState(activeTurn.state)),
+        )
+      ) {
+        continue;
+      }
+      const trimmed = post.content.trim();
+      const hasRichNonTraceAttachment = post.attachments.some(
+        a =>
+          a.kind !== 'tool_trace' &&
+          a.kind !== 'turn_notice' &&
+          a.kind !== 'swarm_thread' &&
+          a.kind !== 'bot_summary' &&
+          a.kind !== 'prompt_suggestions',
+      );
+      if (
+        blocks.length > 0 &&
+        trimmed &&
+        journalContentKeys.has(trimmed) &&
+        !hasRichNonTraceAttachment
+      ) {
+        continue;
+      }
+      if (
+        blocks.length > 0 &&
+        !trimmed &&
+        !hasRichNonTraceAttachment &&
+        !hasNoticeAtt
+      ) {
+        continue;
+      }
+      legacyPosts.push(post);
+    }
+
+    if (legacyPosts.length > 0) {
+      if (blocks.length === 0) {
+        legacyPosts.forEach((post, idx) => {
+          blocks.push({
+            kind: 'legacy_post',
+            key: `post-${post.id}`,
+            seq: idx + 1,
+            post,
+          });
+        });
+      } else {
+        // Place pre-journal historical posts before journal entries, and any post-journal
+        // rich posts after them based on createdAt without disturbing journal seq ordering.
+        const firstJournalTime = visibleEntries[0]?.createdAt ?? '';
+        const before: SessionTimelineBlock[] = [];
+        const after: SessionTimelineBlock[] = [];
+        legacyPosts.forEach((post, idx) => {
+          const block: SessionTimelineBlock = {
+            kind: 'legacy_post',
+            key: `post-${post.id}`,
+            seq: -100000 + idx,
+            post,
+          };
+          if (firstJournalTime && post.createdAt < firstJournalTime) {
+            before.push(block);
+          } else {
+            after.push({...block, seq: 1000000 + idx});
+          }
+        });
+        return [...before, ...blocks, ...after];
+      }
+    }
+  }
+
+  return blocks;
+}
+
+function isThinkingThreadEvent(ev: UnifiedThreadEventItem): boolean {
+  const kind = (ev.kind || '').toLowerCase();
+  return (
+    kind === 'thinking' ||
+    kind === 'reasoning' ||
+    kind === 'thought' ||
+    kind === 'reasoning-delta' ||
+    kind === 'assistant-thinking' ||
+    kind === 'summary'
+  );
+}
+
+function isToolThreadEvent(ev: UnifiedThreadEventItem): boolean {
+  const kind = (ev.kind || '').toLowerCase();
+  const summary = (ev.summary || '').trim().toLowerCase();
+  if (
+    ev.data.tool === 'model_invoke' ||
+    ev.data.toolName === 'model_invoke' ||
+    kind === 'checkpoint' ||
+    kind === 'topology' ||
+    kind === 'workers-admitted' ||
+    kind === 'instruction' ||
+    kind === 'worker-start' ||
+    kind === 'started' ||
+    kind === 'queued' ||
+    kind === 'heartbeat' ||
+    kind === 'status' ||
+    kind === 'mode' ||
+    summary === 'persistent-worker' ||
+    summary.startsWith('启动执行:') ||
+    summary.startsWith('启动执行：') ||
+    summary.startsWith('在你的工作树中执行:') ||
+    summary.startsWith('在你的工作树中执行：')
+  ) {
+    return false;
+  }
+  return (
+    kind === 'tool' ||
+    kind === 'tool-call' ||
+    kind === 'tool_call' ||
+    kind === 'tool-start' ||
+    kind === 'tool_start' ||
+    kind === 'tool-end' ||
+    kind === 'tool_end' ||
+    kind === 'tool-result' ||
+    kind === 'tool_result' ||
+    kind === 'command' ||
+    kind === 'bash' ||
+    kind === 'shell' ||
+    kind === 'read' ||
+    kind === 'edit' ||
+    kind === 'write' ||
+    kind === 'search' ||
+    kind === 'gate' ||
+    kind === 'verify' ||
+    kind === 'failed' ||
+    kind === 'stalled' ||
+    typeof ev.data?.['command'] === 'string' ||
+    typeof ev.data?.['toolName'] === 'string' ||
+    typeof ev.data?.['tool'] === 'string'
+  );
+}
+
+function threadEventFiles(event?: UnifiedThreadEventItem): PostAttachment[] {
+  if (!event || !Array.isArray(event.data.attachments)) return [];
+  return event.data.attachments.filter(
+    (att): att is PostAttachment =>
+      Boolean(att) &&
+      typeof att === 'object' &&
+      typeof (att as PostAttachment).id === 'string' &&
+      typeof (att as PostAttachment).title === 'string',
+  );
+}
+
+/**
+ * Projects a child/subagent thread's event stream into the exact same
+ * `SessionTimelineBlock[]` structure so ThreadDrawerTab and MasterChatPane
+ * share one unified rendering engine.
+ */
+export function projectThreadEventsToTimeline(input: {
+  readonly thread: UnifiedThreadProjection;
+  readonly events: readonly UnifiedThreadEventItem[];
+  readonly rootPost?: CollabPostRecord | null;
+  readonly replies?: readonly CollabPostRecord[];
+  readonly language: StudioLang;
+}): {
+  readonly blocks: readonly SessionTimelineBlock[];
+  readonly pendingNativePrompt?: NativeProviderPrompt;
+} {
+  const {thread, events, rootPost, replies = [], language} = input;
+  const isRunning =
+    thread.status === 'running' ||
+    thread.status === 'starting' ||
+    thread.status === 'monitoring';
+  const ordered = orderedThreadReplies(
+    events.filter(ev => ev.threadId === thread.threadId),
+  );
+
+  const blocks: SessionTimelineBlock[] = [];
+  const seenToolPos = new Map<string, {blockIdx: number; itemIdx: number}>();
+  const seenMessageIds = new Set<string>();
+  const seenNoticeKeys = new Set<string>();
+  const decisionIdxById = new Map<string, number>();
+  let pendingNativePrompt: NativeProviderPrompt | undefined;
+  let seq = 0;
+
+  const pushTool = (item: TimelineToolItem): void => {
+    const key = item.callId || item.id;
+    const existing = seenToolPos.get(key);
+    if (existing) {
+      const targetBlock = blocks[existing.blockIdx];
+      if (targetBlock && targetBlock.kind === 'tool_batch') {
+        const prior = targetBlock.items[existing.itemIdx];
+        if (prior && (prior.state !== 'done' || item.state === 'done')) {
+          const nextItems = targetBlock.items.slice();
+          nextItems[existing.itemIdx] = {...prior, ...item};
+          blocks[existing.blockIdx] = {...targetBlock, items: nextItems};
+        }
+      }
+      return;
+    }
+    const last = blocks.at(-1);
+    if (last && last.kind === 'tool_batch') {
+      const itemIdx = last.items.length;
+      blocks[blocks.length - 1] = {...last, items: [...last.items, item]};
+      seenToolPos.set(key, {blockIdx: blocks.length - 1, itemIdx});
+    } else {
+      const blockIdx = blocks.length;
+      blocks.push({
+        kind: 'tool_batch',
+        key: `thread-tools-${item.id}`,
+        seq: ++seq,
+        turnId: thread.threadId,
+        attemptId: 1,
+        items: [item],
+      });
+      seenToolPos.set(key, {blockIdx, itemIdx: 0});
+    }
+  };
+
+  const pushMessage = (
+    id: string,
+    role: 'user' | 'assistant',
+    rawText: string,
+    createdAt: string,
+    meta?: {
+      readonly senderKind?: 'human' | 'bot';
+      readonly senderName?: string;
+      readonly intermediate?: boolean;
+    },
+  ): void => {
+    let cleaned = rawText.trim();
+    const thinkMatch = cleaned.match(/<think>([\s\S]*?)<\/think>/i);
+    if (thinkMatch?.[1]?.trim()) {
+      blocks.push({
+        kind: 'thinking',
+        key: `thread-think-${id}`,
+        seq: ++seq,
+        turnId: thread.threadId,
+        attemptId: 1,
+        text: thinkMatch[1].trim(),
+        isStreaming: false,
+        createdAt,
+      });
+      cleaned = cleaned.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    }
+    if (!cleaned || seenMessageIds.has(id)) return;
+    if (
+      role === 'assistant' &&
+      (cleaned.startsWith('已派发只读分析「') ||
+        cleaned.startsWith('已派发线程「') ||
+        cleaned === '已发起实时模型调用。' ||
+        cleaned === 'Requested a live model response.')
+    ) {
+      return;
+    }
+    const last = blocks.at(-1);
+    if (
+      (role === 'user' &&
+        last?.kind === 'user_message' &&
+        last.content.trim() === cleaned) ||
+      (role === 'assistant' &&
+        last?.kind === 'assistant_text' &&
+        last.text.trim() === cleaned)
+    ) {
+      return;
+    }
+    seenMessageIds.add(id);
+    if (role === 'user') {
+      blocks.push({
+        kind: 'user_message',
+        key: `thread-user-${id}`,
+        seq: ++seq,
+        turnId: thread.threadId,
+        postId: id,
+        content: cleaned,
+        createdAt,
+        senderKind: meta?.senderKind,
+        senderName: meta?.senderName,
+      });
+    } else {
+      blocks.push({
+        kind: 'assistant_text',
+        key: `thread-asst-${id}`,
+        seq: ++seq,
+        turnId: thread.threadId,
+        attemptId: 1,
+        text: cleaned,
+        isStreaming: false,
+        intermediate: meta?.intermediate,
+        modelLabel: thread.modelLabel || undefined,
+        postId: id,
+        createdAt,
+      });
+    }
+  };
+
+  for (const ev of ordered) {
+    const id = String(ev.id);
+    if (
+      ev.kind === 'turn-notice' ||
+      ev.kind === 'worker-failed' ||
+      ev.kind === 'interrupted' ||
+      ev.kind === 'stalled'
+    ) {
+      const storedNotice = readStoredTurnNotice(ev.data.notice);
+      const rawErr =
+        asString(ev.data.error).trim() ||
+        asString(ev.data.message).trim() ||
+        ev.summary ||
+        ev.kind;
+      const notice =
+        storedNotice ??
+        classifyTurnFailureText({
+          rawText:
+            ev.kind === 'interrupted' && rawErr === 'interrupted'
+              ? language === 'en'
+                ? 'Session was interrupted'
+                : '会话已中断'
+              : rawErr,
+          isEn: language === 'en',
+          modelLabel: thread.modelLabel || undefined,
+          settled: ev.kind !== 'worker-failed' && !isRunning,
+        });
+      const dedupeKey = `${notice.kind}:${notice.label}:${notice.details ?? ''}`;
+      if (!seenNoticeKeys.has(dedupeKey)) {
+        seenNoticeKeys.add(dedupeKey);
+        blocks.push({
+          kind: 'turn_notice',
+          key: `thread-notice-${id}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          notice,
+          canRetry: !isRunning,
+          createdAt: ev.createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (
+      ev.kind === 'instruction' ||
+      ev.kind === 'steer' ||
+      ev.kind === 'user_message'
+    ) {
+      const msg = threadMessage(ev);
+      if (msg?.content) {
+        pushMessage(id, 'user', msg.content, ev.createdAt, {
+          senderKind:
+            ev.data.senderKind === 'bot' || ev.data.senderKind === 'human'
+              ? ev.data.senderKind
+              : undefined,
+          senderName: asString(ev.data.senderName) || undefined,
+        });
+      }
+      continue;
+    }
+
+    if (ev.kind === 'plan-updated') {
+      const items = readProviderPlan(ev.data.items);
+      if (items?.length) {
+        blocks.push({
+          kind: 'plan_snapshot',
+          key: `thread-plan-${id}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          items,
+          completedCount: items.filter(i => i.status === 'completed').length,
+          totalCount: items.length,
+          createdAt: ev.createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (ev.kind === 'native-prompt') {
+      const prompt = ev.data.prompt as NativeProviderPrompt | undefined;
+      if (prompt?.id) {
+        if (prompt.status === 'pending') pendingNativePrompt ??= prompt;
+        else {
+          blocks.push({
+            kind: 'native_prompt',
+            key: `thread-prompt-${id}`,
+            seq: ++seq,
+            prompt,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (ev.kind === 'decision-card') {
+      const prompt = parseDecisionPromptFromPayload(
+        id,
+        ev.data,
+        asString(ev.data.status) === 'decided' ? 'resolved' : 'pending',
+        thread.threadId,
+      );
+      if (prompt) {
+        const block: SessionTimelineBlock = {
+          kind: 'decision_prompt',
+          key: `thread-decision-${prompt.decisionId}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          prompt,
+          createdAt: ev.createdAt,
+        };
+        const existingIdx = decisionIdxById.get(prompt.decisionId);
+        if (existingIdx !== undefined) {
+          blocks[existingIdx] = block;
+        } else {
+          decisionIdxById.set(prompt.decisionId, blocks.length);
+          blocks.push(block);
+        }
+      }
+      continue;
+    }
+
+    if (ev.kind === 'native-image') {
+      const image = asRecord(ev.data.image);
+      const url = asString(image?.url);
+      if (/^data:image\/(?:png|jpeg|gif|webp);base64,/.test(url)) {
+        blocks.push({
+          kind: 'native_image',
+          key: `thread-img-${id}`,
+          seq: ++seq,
+          url,
+          alt: asString(image?.alt) || undefined,
+        });
+      }
+      continue;
+    }
+
+    if (isThinkingThreadEvent(ev)) {
+      const thought =
+        asString(ev.data.text).trim() ||
+        asString(ev.data.reply).trim() ||
+        ev.summary.trim();
+      if (thought) {
+        blocks.push({
+          kind: 'thinking',
+          key: `thread-think-${id}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          text: thought,
+          isStreaming: false,
+          createdAt: ev.createdAt,
+        });
+      }
+      continue;
+    }
+
+    if (
+      ev.kind === 'worker-end' ||
+      ev.kind === 'assistant-message' ||
+      ev.kind === 'bot_reply' ||
+      ev.kind === 'completed'
+    ) {
+      const storedNotice = readStoredTurnNotice(ev.data.notice);
+      const body = threadMessage(ev)?.content ?? '';
+      if (storedNotice) {
+        blocks.push({
+          kind: 'turn_notice',
+          key: `thread-notice-${id}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          notice: storedNotice,
+          canRetry: !isRunning,
+          createdAt: ev.createdAt,
+        });
+      } else if (
+        body &&
+        (ev.data.isError === true || isTruncatedOrProtocolFailureText(body))
+      ) {
+        blocks.push({
+          kind: 'turn_notice',
+          key: `thread-notice-${id}`,
+          seq: ++seq,
+          turnId: thread.threadId,
+          attemptId: 1,
+          notice: classifyTurnFailureText({
+            rawText: body,
+            isEn: language === 'en',
+            modelLabel: thread.modelLabel || undefined,
+          }),
+          canRetry: !isRunning,
+          createdAt: ev.createdAt,
+        });
+      } else if (body) {
+        pushMessage(id, 'assistant', body, ev.createdAt, {
+          intermediate: ev.data.phase === 'commentary',
+        });
+      } else {
+        const files = threadEventFiles(ev);
+        if (files.length > 0) {
+          blocks.push({
+            kind: 'file_receipts',
+            key: `thread-files-${id}`,
+            seq: ++seq,
+            attachments: files,
+          });
+        }
+      }
+      continue;
+    }
+
+    if (isToolThreadEvent(ev)) {
+      const toolName =
+        asString(ev.data.toolName) ||
+        asString(ev.data.tool) ||
+        ev.summary ||
+        ev.kind;
+      const callId =
+        asString(ev.data.callId) || asString(ev.data.toolCallId) || id;
+      const failed =
+        ev.kind === 'failed' ||
+        ev.kind === 'stalled' ||
+        ev.data.status === 'failed' ||
+        ev.data.passed === false ||
+        ev.data.ok === false ||
+        ev.data.isError === true;
+      const running =
+        ev.data.status === 'started' ||
+        ev.data.status === 'running' ||
+        ev.kind === 'tool-start' ||
+        ev.kind === 'tool_start';
+      const fileChange =
+        failed || running ? undefined : readFileChange(ev.data.fileChange);
+      const shellObj = asRecord(ev.data.shell);
+      const rawOutput =
+        asString(ev.data.output) ||
+        asString(ev.data.detail) ||
+        asString(ev.data.summary) ||
+        asString(ev.data.text) ||
+        undefined;
+      pushTool({
+        id,
+        callId,
+        name: toolName,
+        fileChange,
+        fileEvidence:
+          ev.data.fileEvidence === 'archived-base' ||
+          ev.data.fileEvidence === 'archived-diff'
+            ? ev.data.fileEvidence
+            : undefined,
+        fileRead: readFileOutput(ev.data.fileRead),
+        input:
+          readWebFetchInput(toolName, ev.data.webFetch ?? ev.data.input) ??
+          asRecord(ev.data.toolInput ?? ev.data.input),
+        target:
+          fileChange?.path ||
+          asString(ev.data.path) ||
+          (ev.summary && ev.summary !== toolName && ev.summary !== ev.kind
+            ? ev.summary
+            : undefined),
+        output: fileChange?.patch ?? rawOutput,
+        ...(shellObj && typeof shellObj.command === 'string'
+          ? (shellObj as unknown as ShellToolTrace)
+          : {
+              command: asString(ev.data.command) || undefined,
+              description: asString(ev.data.description) || undefined,
+            }),
+        addedLines:
+          fileChange?.added ??
+          (typeof ev.data.diffAdd === 'number' ? ev.data.diffAdd : undefined),
+        removedLines:
+          fileChange?.removed ??
+          (typeof ev.data.diffDel === 'number' ? ev.data.diffDel : undefined),
+        state: failed ? 'failed' : running ? 'busy' : 'done',
+      });
+    }
+  }
+
+  // Merge any persisted reply messages not already reflected in thread events.
+  if (rootPost && replies.length > 0) {
+    for (const r of replies) {
+      if (r.hiddenInThread || !r.content.trim()) continue;
+      pushMessage(
+        r.id,
+        r.authorKind === 'human' ? 'user' : 'assistant',
+        r.content,
+        r.createdAt,
+      );
+    }
+  }
+
+  // Mark only the trailing thinking block as streaming when the thread is actively running.
+  if (isRunning && blocks.length > 0) {
+    const last = blocks[blocks.length - 1]!;
+    if (last.kind === 'thinking') {
+      blocks[blocks.length - 1] = {...last, isStreaming: true};
+    }
+  }
+
+  // Append thread-level error notice if not already emitted in events.
+  if (
+    thread.error &&
+    !blocks.some(
+      block =>
+        block.kind === 'turn_notice' &&
+        (block.notice.details === thread.error ||
+          block.notice.label === thread.error),
+    )
+  ) {
+    blocks.push({
+      kind: 'turn_notice',
+      key: `thread-err-${thread.threadId}`,
+      seq: ++seq,
+      turnId: thread.threadId,
+      attemptId: 1,
+      notice: classifyTurnFailureText({
+        rawText: thread.error,
+        isEn: language === 'en',
+        modelLabel: thread.modelLabel || undefined,
+      }),
+      canRetry: !isRunning,
+      createdAt: thread.updatedAt,
+    });
+  }
+
+  return {blocks, pendingNativePrompt};
+}

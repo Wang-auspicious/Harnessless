@@ -1,0 +1,413 @@
+import {useState, type ReactElement, type ReactNode} from 'react';
+import type {
+  CollabPostRecord,
+  UnifiedThreadProjection,
+  WorkspaceTabId,
+} from '../../api/v4-types.ts';
+import {
+  ClaudeThinkingCard,
+  ClaudeToolActivityStack,
+  TurnInlineNoticeRow,
+} from '../v4/ClaudeStreamCards.tsx';
+import {ConversationTurn} from '../v4/ConversationTurn.tsx';
+import {ConversationFileReceipts} from '../v4/ConversationFileReceipts.tsx';
+import {MpMarkdown} from '../v4/MpMarkdown.tsx';
+import {NativeProviderPromptReceipt} from '../v4/approval/NativeProviderPromptCard.tsx';
+import {CdsIcon} from '../v4/CdsIcon.tsx';
+import type {LightboxImageItem} from '../v4/ImageCarouselLightbox.tsx';
+import {t, type StudioLang} from '../v4/studioLocale.ts';
+import type {
+  SessionTimelineBlock,
+  TimelineDecisionPrompt,
+} from './session-timeline-projection.ts';
+
+export interface SessionTurnViewProps {
+  readonly block: SessionTimelineBlock;
+  readonly language: StudioLang;
+  readonly busy: boolean;
+  readonly activeModelLabel?: string;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly renderUserPost?: (
+    post: CollabPostRecord,
+    block: Extract<SessionTimelineBlock, {kind: 'user_message'}>,
+  ) => ReactElement;
+  readonly renderLegacyPost?: (post: CollabPostRecord) => ReactElement | null;
+  readonly renderDecisionPrompt?: (
+    prompt: TimelineDecisionPrompt,
+  ) => ReactElement | null;
+  readonly renderAssistantExtras?: (post: CollabPostRecord) => ReactNode;
+  readonly renderMessageActions?: (post: CollabPostRecord) => ReactNode;
+  readonly onRetryTurn?: (input: {
+    readonly turnId: string;
+    readonly attemptId: number;
+    readonly noticePostId: string;
+    readonly sourcePostId?: string;
+  }) => Promise<boolean> | boolean | void;
+  readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
+  readonly onOpenTab?: (
+    tab: WorkspaceTabId,
+    opts?: {readonly threadId?: string; readonly memberId?: string},
+  ) => void;
+  readonly onOpenPlanDrawer?: () => void;
+  readonly onMentionClick?: (handle: string) => void;
+  readonly onImageClick?: (src: string, alt: string) => void;
+  readonly onOpenLightbox?: (
+    images: readonly LightboxImageItem[],
+    index: number,
+  ) => void;
+}
+
+function formatClock(iso: string, language: StudioLang): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  return new Date(ts).toLocaleTimeString(
+    language === 'en' ? 'en-US' : 'zh-CN',
+    {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: language === 'en',
+    },
+  );
+}
+
+export function SessionTurnView({
+  block,
+  language,
+  busy,
+  activeModelLabel,
+  liveThreads = [],
+  renderUserPost,
+  renderLegacyPost,
+  renderDecisionPrompt,
+  renderAssistantExtras,
+  renderMessageActions,
+  onRetryTurn,
+  onOpenLiveThread,
+  onOpenTab,
+  onOpenPlanDrawer,
+  onMentionClick,
+  onImageClick,
+  onOpenLightbox,
+}: SessionTurnViewProps): ReactElement | null {
+  const [expandedChild, setExpandedChild] = useState(false);
+
+  switch (block.kind) {
+    case 'user_message': {
+      if (block.post && renderUserPost) {
+        return renderUserPost(block.post, block);
+      }
+      return (
+        <ConversationTurn
+          human
+          testId={`collab-post-${block.postId}`}
+          actions={
+            block.post && renderMessageActions
+              ? renderMessageActions(block.post)
+              : null
+          }
+        >
+          {block.senderKind === 'bot' ? (
+            <div
+              className="session-sender-tag"
+              data-testid="thread-bot-decision-badge"
+            >
+              {t(
+                language,
+                `来自 ${block.senderName || 'Harnessless Bot'}`,
+                `From ${block.senderName || 'Harnessless Bot'}`,
+              )}
+            </div>
+          ) : null}
+          <MpMarkdown
+            text={block.content}
+            onMentionClick={onMentionClick}
+            onImageClick={onImageClick}
+          />
+        </ConversationTurn>
+      );
+    }
+
+    case 'thinking': {
+      return (
+        <div
+          className="mp-chat-assistant-body"
+          data-testid="session-timeline-thinking"
+          data-seq={block.seq}
+        >
+          <ClaudeThinkingCard
+            thinkingText={block.text}
+            isStreaming={block.isStreaming}
+            language={language}
+          />
+        </div>
+      );
+    }
+
+    case 'tool_batch': {
+      return (
+        <div
+          className="mp-chat-assistant-body"
+          data-testid="session-timeline-tool-batch"
+          data-seq={block.seq}
+        >
+          <ClaudeToolActivityStack
+            items={block.items}
+            language={language}
+            onOpenLightbox={onOpenLightbox}
+          />
+        </div>
+      );
+    }
+
+    case 'assistant_text': {
+      if (block.intermediate) {
+        return (
+          <div
+            className="mp-chat-assistant-body mp-chat-commentary"
+            data-testid="session-timeline-assistant"
+            data-seq={block.seq}
+          >
+            <MpMarkdown
+              text={block.text}
+              onMentionClick={onMentionClick}
+              onImageClick={onImageClick}
+            />
+          </div>
+        );
+      }
+      return (
+        <ConversationTurn
+          human={false}
+          testId={
+            block.postId
+              ? `collab-post-${block.postId}`
+              : `session-assistant-${block.seq}`
+          }
+          actions={
+            block.post && renderMessageActions
+              ? renderMessageActions(block.post)
+              : null
+          }
+        >
+          <div
+            className="mp-chat-answer"
+            data-testid="session-timeline-assistant"
+            data-seq={block.seq}
+          >
+            <MpMarkdown
+              text={block.text}
+              onMentionClick={onMentionClick}
+              onImageClick={onImageClick}
+            />
+          </div>
+          {block.post && renderAssistantExtras
+            ? renderAssistantExtras(block.post)
+            : null}
+        </ConversationTurn>
+      );
+    }
+
+    case 'dispatch_notice': {
+      const clock = formatClock(block.createdAt, language);
+      return (
+        <div
+          className="session-dispatch-strip"
+          data-testid="session-timeline-dispatch"
+          data-seq={block.seq}
+          role="status"
+        >
+          <span className="session-dispatch-dot" aria-hidden="true" />
+          <div className="session-dispatch-body">
+            <div>{block.content}</div>
+            {block.modelLabel || clock ? (
+              <div className="session-dispatch-meta">
+                {[
+                  block.workers > 0
+                    ? t(
+                        language,
+                        `${block.workers} 条并行子线程`,
+                        `${block.workers} parallel thread(s)`,
+                      )
+                    : '',
+                  block.modelLabel ?? '',
+                  clock,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      );
+    }
+
+    case 'child_result': {
+      const matchedThread = block.threadId
+        ? liveThreads.find(th => th.threadId === block.threadId)
+        : undefined;
+      const isEscalation = block.variant === 'worker_escalation';
+      const preview =
+        !expandedChild && block.summary.length > 220
+          ? `${block.summary.slice(0, 220)}…`
+          : block.summary;
+      return (
+        <div
+          className={`session-child-result ${isEscalation ? 'is-escalation' : ''}`}
+          data-testid="session-timeline-child-result"
+          data-seq={block.seq}
+        >
+          <div className="session-child-result-head">
+            <span className="session-child-result-title">
+              <CdsIcon
+                name={isEscalation ? 'Warning' : 'AgentsSimple'}
+                size="xs"
+              />
+              <span>{block.title}</span>
+              {block.status ? (
+                <span className="session-child-result-badge">
+                  {block.status}
+                </span>
+              ) : null}
+            </span>
+            <div style={{display: 'flex', alignItems: 'center', gap: 4}}>
+              {block.summary.length > 220 ? (
+                <button
+                  type="button"
+                  className="session-child-result-link"
+                  onClick={() => setExpandedChild(prev => !prev)}
+                >
+                  {expandedChild
+                    ? t(language, '收起', 'Less')
+                    : t(language, '展开', 'More')}
+                </button>
+              ) : null}
+              {block.threadId && (matchedThread || onOpenTab) ? (
+                <button
+                  type="button"
+                  className="session-child-result-link"
+                  onClick={() => {
+                    if (matchedThread && onOpenLiveThread) {
+                      onOpenLiveThread(matchedThread);
+                    } else if (onOpenTab) {
+                      onOpenTab('thread', {threadId: block.threadId});
+                    }
+                  }}
+                >
+                  {t(language, '查看线程记录', 'Open thread')}
+                </button>
+              ) : null}
+            </div>
+          </div>
+          {preview ? (
+            <div className="session-child-result-summary">
+              <MpMarkdown text={preview} />
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    case 'plan_snapshot': {
+      return (
+        <button
+          type="button"
+          className="session-plan-pill"
+          data-testid="session-timeline-plan"
+          data-seq={block.seq}
+          onClick={() => onOpenPlanDrawer?.()}
+        >
+          <CdsIcon name="Task" size="xs" />
+          <span>{t(language, '计划已更新', 'Plan updated')}</span>
+          <span className="session-plan-pill-progress">
+            {block.completedCount}/{block.totalCount}
+          </span>
+        </button>
+      );
+    }
+
+    case 'decision_prompt': {
+      if (renderDecisionPrompt) {
+        return renderDecisionPrompt(block.prompt);
+      }
+      return (
+        <div
+          className="session-decision-inline"
+          data-testid="session-timeline-decision"
+          data-seq={block.seq}
+        >
+          <div className="session-decision-inline-q">
+            {block.prompt.question}
+          </div>
+          {block.prompt.summary ? (
+            <div className="session-decision-inline-summary">
+              {block.prompt.summary}
+            </div>
+          ) : null}
+          {block.prompt.options.length > 0 ? (
+            <div className="session-decision-inline-options">
+              {block.prompt.options.map(opt => (
+                <span key={opt.id} className="session-decision-chip">
+                  {opt.label}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    case 'turn_notice': {
+      return (
+        <div data-testid="session-timeline-notice" data-seq={block.seq}>
+          <TurnInlineNoticeRow
+            notice={block.notice}
+            language={language}
+            canRetry={block.canRetry && Boolean(onRetryTurn)}
+            busy={busy}
+            activeModelLabel={activeModelLabel}
+            onRetryTurn={
+              onRetryTurn
+                ? () =>
+                    onRetryTurn({
+                      turnId: block.turnId,
+                      attemptId: block.attemptId,
+                      noticePostId: block.noticePostId ?? block.turnId,
+                      sourcePostId: block.sourcePostId ?? block.turnId,
+                    })
+                : undefined
+            }
+          />
+        </div>
+      );
+    }
+
+    case 'native_prompt': {
+      return (
+        <NativeProviderPromptReceipt
+          prompt={block.prompt}
+          language={language}
+        />
+      );
+    }
+
+    case 'native_image': {
+      return (
+        <img
+          className="mp-chat-image native-provider-image"
+          src={block.url}
+          alt={block.alt ?? t(language, '原生输出图片', 'Native output image')}
+        />
+      );
+    }
+
+    case 'file_receipts': {
+      return (
+        <ConversationFileReceipts attachments={block.attachments} settled />
+      );
+    }
+
+    case 'legacy_post': {
+      return renderLegacyPost ? renderLegacyPost(block.post) : null;
+    }
+  }
+}

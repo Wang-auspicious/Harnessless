@@ -1,0 +1,188 @@
+/* Unified session timeline primitives — strictly token-driven (Light + Dark). */
+
+.session-timeline-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.session-dispatch-strip {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--cds-hairline, var(--mp-rule));
+  background: var(--cds-surface-3, var(--mp-panel-subtle));
+  color: var(--cds-ink, var(--mp-text));
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.session-dispatch-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 999px;
+  background: var(--cds-ink-muted, var(--mp-text-muted));
+}
+
+.session-dispatch-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.session-dispatch-meta {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--cds-ink-muted, var(--mp-text-muted));
+  margin-top: 2px;
+}
+
+.session-child-result {
+  border: 1px solid var(--cds-hairline, var(--mp-rule));
+  border-radius: 10px;
+  background: var(--cds-surface-2, var(--mp-panel));
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--cds-ink, var(--mp-text));
+  min-width: 0;
+}
+
+.session-child-result.is-escalation {
+  border-color: color-mix(
+    in srgb,
+    var(--mp-danger, var(--red)) 45%,
+    var(--cds-hairline, var(--mp-rule))
+  );
+}
+
+.session-child-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.session-child-result-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+  color: var(--cds-ink, var(--mp-text));
+  min-width: 0;
+}
+
+.session-child-result-badge {
+  font-size: 10px;
+  line-height: 14px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--cds-surface-3, var(--mp-panel-subtle));
+  color: var(--cds-ink-muted, var(--mp-text-muted));
+  flex-shrink: 0;
+}
+
+.session-child-result-summary {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--cds-ink-secondary, var(--mp-text-secondary));
+}
+
+.session-child-result-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--cds-ink-muted, var(--mp-text-muted));
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.session-child-result-link:hover {
+  background: var(--cds-hover);
+  color: var(--cds-ink, var(--mp-text));
+}
+
+.session-plan-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--cds-hairline, var(--mp-rule));
+  background: transparent;
+  color: var(--cds-ink-muted, var(--mp-text-muted));
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.session-plan-pill:hover {
+  background: var(--cds-hover);
+  color: var(--cds-ink, var(--mp-text));
+}
+
+.session-plan-pill-progress {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--cds-ink, var(--mp-text));
+}
+
+.session-decision-inline {
+  border: 1px solid var(--cds-hairline, var(--mp-rule));
+  border-radius: 10px;
+  background: var(--cds-surface-2, var(--mp-panel));
+  color: var(--cds-ink, var(--mp-text));
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.session-decision-inline-q {
+  font-weight: 500;
+  color: var(--cds-ink, var(--mp-text));
+}
+
+.session-decision-inline-summary {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--cds-ink-secondary, var(--mp-text-secondary));
+}
+
+.session-decision-inline-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.session-decision-chip {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--cds-hairline, var(--mp-rule));
+  background: var(--cds-surface-3, var(--mp-panel-subtle));
+  color: var(--cds-ink, var(--mp-text));
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.session-sender-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--cds-surface-3, var(--mp-panel-subtle));
+  color: var(--cds-ink-secondary, var(--mp-text-secondary));
+}

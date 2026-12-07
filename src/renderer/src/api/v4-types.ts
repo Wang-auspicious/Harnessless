@@ -568,6 +568,14 @@ export type {
 } from '../../../shared/v4-types.ts';
 
 export type {
+  SessionJournalEntry,
+  SessionJournalSupersededEvent,
+  SessionTurnSnapshot,
+  TurnFailureReasonKind,
+  TurnState,
+} from '../../../shared/session-journal-types.ts';
+
+export type {
   SessionPlanPhase,
   SessionPlanSource,
   SessionPlanTaskItem,
@@ -575,15 +583,30 @@ export type {
   SessionPlanView,
 } from '../../../shared/session-plan-types.ts';
 
+export interface SessionJournalResponse {
+  readonly sessionId: string;
+  readonly channelId: string | null;
+  readonly entries: readonly import('../../../shared/session-journal-types.ts').SessionJournalEntry[];
+  readonly activeTurn:
+    | import('../../../shared/session-journal-types.ts').SessionTurnSnapshot
+    | null;
+  readonly latestTurn:
+    | import('../../../shared/session-journal-types.ts').SessionTurnSnapshot
+    | null;
+  readonly turns: readonly import('../../../shared/session-journal-types.ts').SessionTurnSnapshot[];
+}
+
 export interface V4SseEnvelope {
   readonly type: string;
   readonly sessionId?: string;
   readonly channelId?: string;
   readonly payload?: unknown;
-  readonly status?: import('../../../shared/v4-types.ts').ChiefTurnLiveState;
-  readonly event?:
-    | import('../../../shared/v4-types.ts').ChiefToolLiveEvent
-    | import('../../../shared/v4-types.ts').UnifiedThreadEventItem;
+  readonly entry?: import('../../../shared/session-journal-types.ts').SessionJournalEntry;
+  readonly turn?: import('../../../shared/session-journal-types.ts').SessionTurnSnapshot;
+  readonly turnId?: string;
+  readonly supersededAttemptId?: number;
+  readonly nextAttemptId?: number;
+  readonly event?: import('../../../shared/v4-types.ts').UnifiedThreadEventItem;
   readonly thread?: import('../../../shared/v4-types.ts').UnifiedThreadProjection;
   readonly plan?: import('../../../shared/session-plan-types.ts').SessionPlanView;
 }

@@ -19,7 +19,6 @@ import {
 import type {
   AgentPersonaRecord,
   BoardSceneDoc,
-  ChiefTurnLiveState,
   CollabPostRecord,
   KernelId,
   NativeKernelCard,
@@ -106,7 +105,6 @@ export interface RightWorkspacePaneProps {
   readonly activeThreadRootId: string | null;
   readonly liveThreads?: readonly UnifiedThreadProjection[];
   readonly focusedLiveThread?: UnifiedThreadProjection | null;
-  readonly chiefLiveState?: ChiefTurnLiveState | null;
   readonly focusedThreadEvents?: readonly UnifiedThreadEventItem[];
   readonly onSelectLiveThread?: (thread: UnifiedThreadProjection) => void;
   readonly onClearFocusedLiveThread?: () => void;
@@ -243,7 +241,6 @@ export function RightWorkspacePane({
   liveThreads = [],
   focusedLiveThread = null,
   focusedThreadEvents = [],
-  chiefLiveState,
   onSelectLiveThread,
   onClearFocusedLiveThread,
   onSteerLiveThread,
@@ -620,7 +617,6 @@ export function RightWorkspacePane({
                 onSelectLiveThread={onSelectLiveThread}
                 focusedLiveThread={focusedLiveThread}
                 focusedThreadEvents={focusedThreadEvents}
-                chiefLiveState={chiefLiveState}
                 onSteerLiveThread={onSteerLiveThread}
                 detectedClis={detectedClis}
                 gateway={gateway}

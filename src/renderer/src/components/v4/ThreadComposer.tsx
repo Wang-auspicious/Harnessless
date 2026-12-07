@@ -24,6 +24,7 @@ import {
 } from './composer-popup.ts';
 import {forgeApi} from '../../api/client.ts';
 import {CdsIcon} from './CdsIcon.tsx';
+import {SessionActionButton} from '../session/SessionComposer.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export function ThreadComposer({
@@ -216,28 +217,16 @@ export function ThreadComposer({
                 },
               }}
               submit={
-                <button
-                  className={
-                    'mpw-primary ' +
-                    (canSend ? 'is-ready' : stopping ? 'is-stop' : 'is-quiet')
-                  }
-                  type="button"
-                  disabled={disabled || (!canSend && !stop)}
-                  data-testid={
+                <SessionActionButton
+                  isRunning={stopping}
+                  canSend={canSend && !disabled}
+                  language={language}
+                  testId={
                     isReply ? 'thread-reply-submit' : 'live-thread-steer-submit'
                   }
-                  aria-label={
-                    stopping
-                      ? t(language, '停止当前执行', 'Stop')
-                      : t(language, '发送', 'Send')
-                  }
-                  onClick={stopping ? stop : submit}
-                >
-                  <CdsIcon
-                    name={stopping ? 'Stop' : 'ArrowReturn'}
-                    size="small"
-                  />
-                </button>
+                  onStop={stop}
+                  onSend={submit}
+                />
               }
             />
           </div>

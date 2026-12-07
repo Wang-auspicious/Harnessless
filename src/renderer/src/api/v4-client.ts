@@ -14,15 +14,7 @@ import type {
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
 } from '../../../shared/twin-checkpoint-types.ts';
-import type {
-  BlackboardEntry,
-  BlackboardScope,
-  BotCandidateReviewPage,
-  DispatchSwarmThreadInput,
-  SwarmSnapshot,
-  SwarmThreadRecord,
-  TaskPhaseId,
-} from '../../../shared/swarm-types.ts';
+import type {BotCandidateReviewPage} from '../../../shared/swarm-types.ts';
 import type {
   AgentBindingKind,
   AgentPersonaRecord,
@@ -55,6 +47,7 @@ import type {
   RoutingTarget,
   ScheduledTriggerRecord,
   SessionExecutionMode,
+  SessionJournalResponse,
   SessionMode,
   SessionPlanView,
   ShipReviewBundle,
@@ -735,6 +728,16 @@ export const v4Api = {
     readonly gateway: GatewaySnapshot;
   }> => v4Fetch('/api/v4/gateway/sync', {method: 'POST', body: {}}),
 
+  getSessionJournal: (
+    sessionId: string,
+    channelId?: string,
+  ): Promise<SessionJournalResponse> =>
+    v4Fetch<SessionJournalResponse>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/journal${
+        channelId ? `?channelId=${encodeURIComponent(channelId)}` : ''
+      }`,
+    ),
+
   interruptSession: (
     sessionId: string,
   ): Promise<{readonly interrupted: boolean}> =>
@@ -747,6 +750,7 @@ export const v4Api = {
     sessionId: string,
     body: {
       readonly noticePostId: string;
+      readonly turnId?: string;
       readonly composerRun?: ConversationRunOptions;
       readonly thinkingLevel?: ChatReasoningEffort;
     },
@@ -1214,25 +1218,6 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/decisions${packetId ? `?packetId=${encodeURIComponent(packetId)}` : ''}`,
     ),
 
-  getSwarmSnapshot: (sessionId: string): Promise<SwarmSnapshot> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm`),
-
-  dispatchSwarmThreads: (
-    sessionId: string,
-    body: {
-      readonly threads: readonly DispatchSwarmThreadInput[];
-      readonly channelId?: string;
-      readonly language?: 'en' | 'zh-CN';
-    },
-  ): Promise<{
-    readonly threads: readonly SwarmThreadRecord[];
-    readonly snapshot: SwarmSnapshot;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/dispatch`,
-      {method: 'POST', body},
-    ),
-
   getScopedCandidateReview: (
     sessionId: string,
     threadId: string,
@@ -1250,51 +1235,6 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/threads/${encodeURIComponent(threadId)}/candidate?${params}`,
     );
   },
-
-  resumeSwarmThread: (
-    sessionId: string,
-    threadId: string,
-    body: {
-      readonly decision: 'approve' | 'reject';
-      readonly note?: string;
-      readonly language?: 'en' | 'zh-CN';
-    },
-  ): Promise<{
-    readonly thread: SwarmThreadRecord;
-    readonly snapshot: SwarmSnapshot;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/threads/${encodeURIComponent(threadId)}/resume`,
-      {method: 'POST', body},
-    ),
-
-  setSwarmPhase: (
-    sessionId: string,
-    phaseId: TaskPhaseId,
-  ): Promise<SwarmSnapshot> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/phase`, {
-      method: 'POST',
-      body: {phaseId},
-    }),
-
-  writeSwarmBlackboard: (
-    sessionId: string,
-    body: {
-      readonly scope: BlackboardScope;
-      readonly threadId?: string | null;
-      readonly key: string;
-      readonly value: string;
-      readonly updatedBy?: string;
-      readonly expectedVersion?: number;
-    },
-  ): Promise<{
-    readonly entry: BlackboardEntry;
-    readonly snapshot: SwarmSnapshot;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/swarm/blackboard`,
-      {method: 'POST', body},
-    ),
 
   createAgentPersona: (body: {
     readonly displayName: string;

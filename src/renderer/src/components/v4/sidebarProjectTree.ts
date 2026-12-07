@@ -82,7 +82,7 @@ export interface SidebarProjectTreeResult {
 export interface BuildSidebarProjectTreeInput {
   readonly sessions: readonly MasterSession[];
   readonly liveThreads: readonly UnifiedThreadProjection[];
-  readonly swarmThreads: readonly SwarmThreadRecord[];
+  readonly swarmThreads?: readonly SwarmThreadRecord[];
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
   readonly activeSessionId: string | null;
   readonly activeLiveThreadId?: string | null;
@@ -400,7 +400,7 @@ export function buildSidebarProjectTree(
       threadById.set(item.threadId, item);
     }
   }
-  for (const sw of input.swarmThreads) {
+  for (const sw of input.swarmThreads ?? []) {
     const belongsToRealSession =
       sw.sessionId === BOT_INBOX_SESSION_ID ||
       workspaceSessionIdSet.has(sw.sessionId);
