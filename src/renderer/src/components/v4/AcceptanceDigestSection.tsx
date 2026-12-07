@@ -5,6 +5,7 @@ import type {
 } from '../../../../shared/acceptance-digest.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
 import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
+import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
 
 export interface AcceptanceDigestSectionProps {
@@ -536,6 +537,9 @@ export function AcceptanceDigestSection({
           </div>
         ) : null}
       </div>
+
+      {/* 3b. UI Mock Prototype Auto-Preview & API Scenario Mock Studio */}
+      <UiMockPrototypeCard sessionId={sessionId} language={language} />
 
       {/* 4. Candidate Acceptance Evidence Cards (Screenshots & Human Sign-Off) */}
       <ProjectAcceptanceCards

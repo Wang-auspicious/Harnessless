@@ -25,6 +25,21 @@ import {
   buildAcceptanceDigest,
   runLiveAcceptanceProbe,
 } from '../verification/change-digest-builder.ts';
+import {
+  classifyBlastRadius,
+  runLayer1Grounding,
+} from '../spec-workflow/blast-radius-triage.ts';
+import {evaluateTechSpikePoc} from '../spec-workflow/poc-scorer.ts';
+import {
+  appendImmutableAdr,
+  validateOpenSpecDocumentContent,
+  writeSpecDocumentWithCas,
+} from '../spec-workflow/openspec-write-guard.ts';
+import {compactAndArchiveSpecChange} from '../spec-workflow/spec-compactor.ts';
+import {
+  buildUiMockPrototype,
+  type MockApiScenarioId,
+} from '../spec-workflow/ui-mock-prototype.ts';
 import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
 import {calibrateBotPreference} from '../bots/preference-calibration.ts';
 import {buildOwnershipLineage} from '../orchestration/ownership-lineage.ts';
@@ -2957,6 +2972,141 @@ export async function handleV4Route(
           : undefined,
     });
     helpers.sendJson(res, 201, {calibration: record});
+    return true;
+  }
+
+  const phase1TriageMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/phase1\/(triage|grounding|poc-score|spec-compact|write-cas|adr)$/.exec(
+      path,
+    );
+  if (phase1TriageMatch) {
+    const sessionId = decodeURIComponent(phase1TriageMatch[1]!);
+    const op = phase1TriageMatch[2]!;
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (method === 'GET' && op === 'grounding') {
+      helpers.sendJson(res, 200, runLayer1Grounding(ws));
+      return true;
+    }
+    if (method === 'POST' && op === 'triage') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(
+        res,
+        200,
+        classifyBlastRadius({
+          requestText: String(body.requestText ?? ''),
+          touchedFilesEstimate:
+            typeof body.touchedFilesEstimate === 'number'
+              ? body.touchedFilesEstimate
+              : undefined,
+          touchesInterfaceOrSchema: Boolean(body.touchesInterfaceOrSchema),
+          touchesAuthSecurityOrBilling: Boolean(
+            body.touchesAuthSecurityOrBilling,
+          ),
+          introducesNewDependency: Boolean(body.introducesNewDependency),
+          touchesUiFlow: Boolean(body.touchesUiFlow),
+          isGreenfield: Boolean(body.isGreenfield),
+        }),
+      );
+      return true;
+    }
+    if (method === 'POST' && op === 'poc-score') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(
+        res,
+        200,
+        evaluateTechSpikePoc(
+          body as unknown as Parameters<typeof evaluateTechSpikePoc>[0],
+        ),
+      );
+      return true;
+    }
+    if (method === 'POST' && op === 'spec-compact') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(
+        res,
+        200,
+        compactAndArchiveSpecChange({
+          workspacePath: ws,
+          changeId: String(body.changeId ?? ''),
+        }),
+      );
+      return true;
+    }
+    if (method === 'POST' && op === 'write-cas') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const rel = String(body.relPath ?? '')
+        .replace(/\\/g, '/')
+        .replace(/^\/+/, '');
+      if (!rel || rel.includes('..')) {
+        helpers.sendJson(res, 400, {error: 'Invalid spec relative path.'});
+        return true;
+      }
+      const dryRun = Boolean(body.dryRun);
+      const content = String(body.content ?? '');
+      if (dryRun) {
+        helpers.sendJson(
+          res,
+          200,
+          validateOpenSpecDocumentContent(
+            content,
+            typeof body.expectedType === 'string'
+              ? body.expectedType
+              : undefined,
+          ),
+        );
+        return true;
+      }
+      const saved = writeSpecDocumentWithCas({
+        filePath: resolvePath(ws, rel),
+        content,
+        expectedVersion:
+          typeof body.expectedVersion === 'string'
+            ? body.expectedVersion
+            : undefined,
+        expectedType:
+          typeof body.expectedType === 'string' ? body.expectedType : undefined,
+      });
+      helpers.sendJson(res, 200, saved);
+      return true;
+    }
+    if (method === 'POST' && op === 'adr') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const file = appendImmutableAdr({
+        workspacePath: ws,
+        adrId: String(body.adrId ?? `ADR-${Date.now().toString(36)}`),
+        title: String(body.title ?? ''),
+        decidedBy: String(body.decidedBy ?? 'human'),
+        decision: String(body.decision ?? ''),
+        rationale: String(body.rationale ?? ''),
+        rejectedAlternative:
+          typeof body.rejectedAlternative === 'string'
+            ? body.rejectedAlternative
+            : undefined,
+      });
+      helpers.sendJson(res, 201, {file});
+      return true;
+    }
+  }
+
+  const mockProtoMatch = /^\/api\/v4\/sessions\/([^/]+)\/mock-prototype$/.exec(
+    path,
+  );
+  if (mockProtoMatch && (method === 'GET' || method === 'POST')) {
+    const sessionId = decodeURIComponent(mockProtoMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const body =
+      method === 'POST'
+        ? ((await helpers.readJsonBody(req)) as Record<string, unknown>)
+        : {};
+    const artifact = buildUiMockPrototype(
+      detail.session.workspacePath,
+      typeof body.changeId === 'string' ? body.changeId : undefined,
+      (typeof body.scenario === 'string'
+        ? body.scenario
+        : 'normal') as MockApiScenarioId,
+    );
+    helpers.sendJson(res, 200, artifact);
     return true;
   }
 
