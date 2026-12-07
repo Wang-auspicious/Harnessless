@@ -118,6 +118,55 @@ export class SessionJournalStore {
     this.initSchema();
   }
 
+  private migrateNativePromptKindIfNeeded(): void {
+    const row = this.db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'session_journal_entries'",
+      )
+      .get() as {sql?: string} | undefined;
+    if (!row?.sql || row.sql.includes("'native_prompt'")) return;
+    this.store.atomic(() => {
+      this.db.exec(`
+        CREATE TABLE session_journal_entries_next (
+          seq INTEGER PRIMARY KEY AUTOINCREMENT,
+          entry_id TEXT NOT NULL UNIQUE,
+          session_id TEXT NOT NULL,
+          channel_id TEXT NOT NULL,
+          turn_id TEXT NOT NULL,
+          attempt_id INTEGER NOT NULL DEFAULT 1,
+          kind TEXT NOT NULL CHECK(kind IN (
+            'user_message','thinking','tool_call','assistant_text',
+            'dispatch_notice','child_result','plan_snapshot','decision_prompt',
+            'native_prompt','turn_error','turn_interrupted','turn_completed'
+          )),
+          item_key TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'completed' CHECK(status IN (
+            'streaming','running','completed','failed','interrupted','pending','resolved'
+          )),
+          payload_json TEXT NOT NULL,
+          superseded_by_attempt_id INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE(turn_id, attempt_id, item_key)
+        );
+        INSERT INTO session_journal_entries_next (
+          seq, entry_id, session_id, channel_id, turn_id, attempt_id, kind,
+          item_key, status, payload_json, superseded_by_attempt_id, created_at, updated_at
+        )
+        SELECT
+          seq, entry_id, session_id, channel_id, turn_id, attempt_id, kind,
+          item_key, status, payload_json, superseded_by_attempt_id, created_at, updated_at
+        FROM session_journal_entries;
+        DROP TABLE session_journal_entries;
+        ALTER TABLE session_journal_entries_next RENAME TO session_journal_entries;
+        CREATE INDEX IF NOT EXISTS idx_session_journal_timeline
+          ON session_journal_entries(session_id, channel_id, seq ASC);
+        CREATE INDEX IF NOT EXISTS idx_session_journal_turn
+          ON session_journal_entries(turn_id, attempt_id, seq ASC);
+      `);
+    });
+  }
+
   private initSchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS session_journal_entries (
@@ -130,7 +179,7 @@ export class SessionJournalStore {
         kind TEXT NOT NULL CHECK(kind IN (
           'user_message','thinking','tool_call','assistant_text',
           'dispatch_notice','child_result','plan_snapshot','decision_prompt',
-          'turn_error','turn_interrupted','turn_completed'
+          'native_prompt','turn_error','turn_interrupted','turn_completed'
         )),
         item_key TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'completed' CHECK(status IN (
@@ -179,6 +228,9 @@ export class SessionJournalStore {
 
       CREATE INDEX IF NOT EXISTS idx_session_turns_source_post
         ON session_turns(source_post_id);
+    `);
+    this.migrateNativePromptKindIfNeeded();
+    this.db.exec(`
 
       CREATE TABLE IF NOT EXISTS session_model_receipts (
         id TEXT PRIMARY KEY,

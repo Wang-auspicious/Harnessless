@@ -855,6 +855,18 @@ export function projectSessionTimeline(input: {
       continue;
     }
 
+    if (entry.kind === 'native_prompt') {
+      const prompt = payload.prompt as NativeProviderPrompt | undefined;
+      if (!prompt || typeof prompt.id !== 'string') continue;
+      blocks.push({
+        kind: 'native_prompt',
+        key: `entry-${entry.entryId}`,
+        seq: entry.seq,
+        prompt,
+      });
+      continue;
+    }
+
     if (entry.kind === 'turn_error' || entry.kind === 'turn_interrupted') {
       const postId = asString(payload.postId) || undefined;
       if (postId) representedPostIds.add(postId);

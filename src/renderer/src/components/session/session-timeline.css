@@ -221,3 +221,9 @@
   font-weight: 400;
   color: var(--cds-ink-muted, var(--mp-text-muted));
 }
+
+.session-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

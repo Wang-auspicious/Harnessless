@@ -425,6 +425,7 @@ export interface HostToolBridgeHandle {
   readonly token: string;
   readonly config: HostBridgeLaunchConfig;
   readonly env: Readonly<Record<string, string>>;
+  setToolCallHandler(handler: StartHostToolBridgeOptions['onToolCall']): void;
   close(): Promise<void>;
 }
 
@@ -459,6 +460,8 @@ export async function startHostToolBridgeServer(
     mode: 0o600,
   });
 
+  let activeOnToolCall = options.onToolCall;
+
   const server: Server = createServer(async (req, res) => {
     const providedToken = req.headers[BRIDGE_HEADER];
     if (
@@ -492,7 +495,7 @@ export async function startHostToolBridgeServer(
           return;
         }
         try {
-          const result = await options.onToolCall(toolName, args, callId);
+          const result = await activeOnToolCall(toolName, args, callId);
           const text =
             typeof result === 'string'
               ? result
@@ -509,7 +512,7 @@ export async function startHostToolBridgeServer(
       if (urlPath === '/mcp') {
         const rpc = await handleHostControlRpc(body, {
           tools: options.tools,
-          onToolCall: (name, args) => options.onToolCall(name, args),
+          onToolCall: (name, args) => activeOnToolCall(name, args),
         });
         writeJsonResponse(res, 200, rpc);
         return;
@@ -574,6 +577,9 @@ export async function startHostToolBridgeServer(
     token,
     config,
     env,
+    setToolCallHandler(handler) {
+      activeOnToolCall = handler;
+    },
     async close() {
       if (closed) return;
       closed = true;

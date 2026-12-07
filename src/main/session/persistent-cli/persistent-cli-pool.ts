@@ -1,0 +1,276 @@
+import type {HostControlToolDefinition} from '../../providers/host-control-plane-bridge.ts';
+import type {LocalCliId} from '../../providers/local-cli-discovery.ts';
+import {
+  startHostToolBridgeServer,
+  type HostToolBridgeHandle,
+  type StartHostToolBridgeOptions,
+} from '../host-tool-bridge-server.ts';
+import {ClaudePersistentSession} from './claude-persistent-session.ts';
+import {
+  CodexPersistentSession,
+  PersistentCliUnsupportedError,
+} from './codex-persistent-session.ts';
+import {
+  buildPersistentIdentity,
+  type PersistentCliHandle,
+  type PersistentCliId,
+  type PersistentCliLaunchSpec,
+} from './persistent-cli-types.ts';
+import {PiPersistentSession} from './pi-persistent-session.ts';
+
+export function isPersistentCliId(cliId: LocalCliId): cliId is PersistentCliId {
+  return cliId === 'pi' || cliId === 'codex' || cliId === 'claude';
+}
+
+interface PooledEntry {
+  readonly key: string;
+  readonly handle: PersistentCliHandle;
+  readonly bridge: HostToolBridgeHandle | null;
+}
+
+export interface PersistentCliPoolOptions {
+  readonly idleTtlMs?: number;
+  readonly sweepIntervalMs?: number;
+  readonly createHandle?: (
+    spec: PersistentCliLaunchSpec,
+  ) => PersistentCliHandle;
+  readonly startBridge?: typeof startHostToolBridgeServer;
+}
+
+export interface AcquirePersistentCliInput {
+  readonly spec: Omit<PersistentCliLaunchSpec, 'hostBridge' | 'extraEnv'>;
+  readonly dataDir: string;
+  readonly sessionId: string;
+  readonly hostTools: readonly HostControlToolDefinition[];
+  readonly onToolCall: StartHostToolBridgeOptions['onToolCall'];
+  readonly extraEnv?: Readonly<Record<string, string>>;
+}
+
+export interface AcquiredPersistentCli {
+  readonly handle: PersistentCliHandle;
+  readonly bridge: HostToolBridgeHandle | null;
+  readonly reused: boolean;
+}
+
+const DEFAULT_IDLE_TTL_MS = 15 * 60_000;
+const DEFAULT_SWEEP_INTERVAL_MS = 60_000;
+
+function defaultCreateHandle(
+  spec: PersistentCliLaunchSpec,
+): PersistentCliHandle {
+  if (spec.cliId === 'pi') return new PiPersistentSession(spec);
+  if (spec.cliId === 'codex') return new CodexPersistentSession(spec);
+  return new ClaudePersistentSession(spec);
+}
+
+/**
+ * Manages long-lived native CLI connections (Pi RPC, Codex app-server, Claude
+ * stream-json) alongside their turn-routed host tool bridges.
+ * Handles reuse, identity change rebuilds, live steering, graceful interrupts,
+ * idle TTL eviction, protocol-unsupported fallback tracking, and clean shutdown.
+ */
+export class PersistentCliPool {
+  private readonly entries = new Map<string, PooledEntry>();
+  private readonly unsupportedClis = new Set<PersistentCliId>();
+  private readonly idleTtlMs: number;
+  private readonly createHandle: (
+    spec: PersistentCliLaunchSpec,
+  ) => PersistentCliHandle;
+  private readonly startBridge: typeof startHostToolBridgeServer;
+  private readonly sweepTimer: ReturnType<typeof setInterval>;
+  private disposed = false;
+
+  constructor(options: PersistentCliPoolOptions = {}) {
+    this.idleTtlMs = Math.max(5_000, options.idleTtlMs ?? DEFAULT_IDLE_TTL_MS);
+    this.createHandle = options.createHandle ?? defaultCreateHandle;
+    this.startBridge = options.startBridge ?? startHostToolBridgeServer;
+    const sweepMs = Math.max(
+      1_000,
+      options.sweepIntervalMs ?? DEFAULT_SWEEP_INTERVAL_MS,
+    );
+    this.sweepTimer = setInterval(() => {
+      void this.evictIdle();
+    }, sweepMs);
+    this.sweepTimer.unref?.();
+  }
+
+  isProtocolUnsupported(cliId: PersistentCliId): boolean {
+    return this.unsupportedClis.has(cliId);
+  }
+
+  markProtocolUnsupported(cliId: PersistentCliId): void {
+    this.unsupportedClis.add(cliId);
+  }
+
+  getActive(key: string): PersistentCliHandle | null {
+    const entry = this.entries.get(key);
+    if (!entry || !entry.handle.isAlive) return null;
+    return entry.handle;
+  }
+
+  listDiagnostics(): readonly {
+    readonly key: string;
+    readonly cliId: PersistentCliId;
+    readonly isAlive: boolean;
+    readonly isRunning: boolean;
+    readonly providerSessionId?: string;
+    readonly lastUsedAt: number;
+  }[] {
+    return [...this.entries.values()].map(entry => ({
+      key: entry.key,
+      cliId: entry.handle.cliId,
+      isAlive: entry.handle.isAlive,
+      isRunning: entry.handle.isRunning,
+      providerSessionId: entry.handle.providerSessionId,
+      lastUsedAt: entry.handle.lastUsedAt,
+    }));
+  }
+
+  async acquire(
+    input: AcquirePersistentCliInput,
+  ): Promise<AcquiredPersistentCli> {
+    if (this.disposed) {
+      throw new Error('Persistent CLI pool has been disposed.');
+    }
+    const {spec} = input;
+    if (this.unsupportedClis.has(spec.cliId)) {
+      throw new PersistentCliUnsupportedError(
+        spec.cliId,
+        `Persistent transport disabled for ${spec.cliId} after earlier unsupported probe.`,
+      );
+    }
+
+    const expectedIdentity = buildPersistentIdentity({
+      ...spec,
+      hostBridge:
+        input.hostTools.length > 0
+          ? {daemonUrl: '', sessionId: input.sessionId}
+          : undefined,
+    });
+
+    const existing = this.entries.get(spec.key);
+    if (
+      existing &&
+      existing.handle.isAlive &&
+      existing.handle.identity === expectedIdentity &&
+      !existing.handle.isRunning
+    ) {
+      existing.bridge?.setToolCallHandler(input.onToolCall);
+      return {
+        handle: existing.handle,
+        bridge: existing.bridge,
+        reused: true,
+      };
+    }
+
+    if (existing) {
+      await this.invalidate(spec.key);
+    }
+
+    let bridge: HostToolBridgeHandle | null = null;
+    if (input.hostTools.length > 0) {
+      bridge = await this.startBridge({
+        dataDir: input.dataDir,
+        sessionId: input.sessionId,
+        cliId: spec.cliId,
+        tools: input.hostTools,
+        onToolCall: input.onToolCall,
+      });
+    }
+
+    try {
+      const fullSpec: PersistentCliLaunchSpec = {
+        ...spec,
+        ...(bridge ? {hostBridge: bridge.config} : {}),
+        extraEnv: {
+          ...(bridge ? bridge.env : {}),
+          ...(input.extraEnv ?? {}),
+        },
+      };
+      const handle = this.createHandle(fullSpec);
+      this.entries.set(spec.key, {key: spec.key, handle, bridge});
+      return {handle, bridge, reused: false};
+    } catch (error) {
+      if (bridge) {
+        await bridge.close().catch(() => {});
+      }
+      if (error instanceof PersistentCliUnsupportedError) {
+        this.unsupportedClis.add(spec.cliId);
+      }
+      throw error;
+    }
+  }
+
+  async steer(key: string, text: string): Promise<boolean> {
+    const entry = this.entries.get(key);
+    if (!entry || !entry.handle.isAlive || !entry.handle.isRunning) {
+      return false;
+    }
+    return await entry.handle.steer(text);
+  }
+
+  async interrupt(
+    key: string,
+    graceMs = 2_500,
+  ): Promise<'graceful' | 'reaped' | 'idle'> {
+    const entry = this.entries.get(key);
+    if (!entry) return 'idle';
+    const outcome = await entry.handle.interrupt(graceMs);
+    if (outcome === 'reaped' || !entry.handle.isAlive) {
+      await this.invalidate(key);
+    }
+    return outcome;
+  }
+
+  async interruptBySessionPrefix(
+    sessionId: string,
+    graceMs = 2_500,
+  ): Promise<boolean> {
+    const prefix = `${sessionId}::`;
+    const matchingKeys = [...this.entries.keys()].filter(
+      key => key === sessionId || key.startsWith(prefix),
+    );
+    if (matchingKeys.length === 0) return false;
+    const results = await Promise.all(
+      matchingKeys.map(key => this.interrupt(key, graceMs)),
+    );
+    return results.some(outcome => outcome !== 'idle');
+  }
+
+  async invalidate(key: string): Promise<void> {
+    const entry = this.entries.get(key);
+    if (!entry) return;
+    this.entries.delete(key);
+    await Promise.allSettled([
+      entry.handle.close(),
+      entry.bridge?.close() ?? Promise.resolve(),
+    ]);
+  }
+
+  async evictIdle(nowMs = Date.now()): Promise<number> {
+    const staleKeys: string[] = [];
+    for (const [key, entry] of this.entries.entries()) {
+      if (!entry.handle.isAlive) {
+        staleKeys.push(key);
+        continue;
+      }
+      if (
+        !entry.handle.isRunning &&
+        nowMs - entry.handle.lastUsedAt >= this.idleTtlMs
+      ) {
+        staleKeys.push(key);
+      }
+    }
+    for (const key of staleKeys) {
+      await this.invalidate(key);
+    }
+    return staleKeys.length;
+  }
+
+  async closeAll(): Promise<void> {
+    this.disposed = true;
+    clearInterval(this.sweepTimer);
+    const keys = [...this.entries.keys()];
+    await Promise.allSettled(keys.map(key => this.invalidate(key)));
+  }
+}

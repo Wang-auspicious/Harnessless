@@ -2655,6 +2655,41 @@ export function ForgeStudioApp({
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
     const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
+    const liveSid =
+      input.intent.destination?.sessionId ?? selectedSession.current;
+    if (
+      liveSid &&
+      (chatDrafts.isPending(activeSessionId) ||
+        activeTurnsBySession[liveSid]?.state === 'running') &&
+      input.content.trim() &&
+      !input.attachments?.length
+    ) {
+      const resolvedChannelId = input.intent.destination
+        ? input.intent.destination.channelId
+        : input.channelId;
+      input.intent.destination ??= {
+        sessionId: liveSid,
+        channelId: resolvedChannelId,
+      };
+      try {
+        owner.update(draft => ({...draft, sendError: undefined}));
+        const res = await v4Api.postChannelMessage(liveSid, {
+          channelId: resolvedChannelId,
+          requestId: input.intent.id,
+          thinkingLevel: input.thinkingLevel,
+          composerRun: input.composerRun,
+          content: input.content,
+        });
+        applySessionDetail(res.detail);
+        return true;
+      } catch (error) {
+        owner.update(draft => ({
+          ...draft,
+          sendError: error instanceof Error ? error.message : String(error),
+        }));
+        return false;
+      }
+    }
     return withChatBusy(async claim => {
       let sid = input.intent.destination?.sessionId ?? selectedSession.current;
       let resolvedChannelId = input.intent.destination

@@ -555,6 +555,7 @@ export class ForgeRuntime {
   private async stopOwnedRuntime(): Promise<void> {
     executionBudget(this.store).close();
     stopPersistentPi(this.store);
+    await this.master.sessionRunner.close();
     await closeClaudeTerminals();
     await this.master.chiefHeartbeat.stop();
     await stopChiefThreadQueue(this.store);

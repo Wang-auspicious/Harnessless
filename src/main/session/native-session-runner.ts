@@ -52,6 +52,11 @@ import {
   normalizePlanUpdatePayload,
   startHostToolBridgeServer,
 } from './host-tool-bridge-server.ts';
+import {PersistentCliUnsupportedError} from './persistent-cli/codex-persistent-session.ts';
+import {
+  isPersistentCliId,
+  PersistentCliPool,
+} from './persistent-cli/persistent-cli-pool.ts';
 import {SessionJournalStore} from './session-journal-store.ts';
 import {publishSessionPlanUpdate} from './session-plan-projection.ts';
 import {
@@ -171,6 +176,7 @@ export interface NativeSessionRunnerOptions {
   readonly publish?: (event: V4SseEvent) => void;
   readonly journalStore?: SessionJournalStore;
   readonly turnMachine?: TurnStateMachine;
+  readonly persistentPool?: PersistentCliPool;
 }
 
 function clipText(text: string, maxChars: number): string {
@@ -264,6 +270,7 @@ export class NativeSessionRunner {
   private readonly publish?: (event: V4SseEvent) => void;
   readonly journalStore: SessionJournalStore;
   readonly turnMachine: TurnStateMachine;
+  readonly persistentPool: PersistentCliPool;
 
   constructor(
     store: ForgeStore,
@@ -289,6 +296,7 @@ export class NativeSessionRunner {
         journal: this.journalStore,
         publish: options.publish,
       });
+    this.persistentPool = options.persistentPool ?? new PersistentCliPool();
 
     this.store.db.exec(`
       CREATE TABLE IF NOT EXISTS session_native_bindings (
@@ -310,6 +318,30 @@ export class NativeSessionRunner {
 
   runCli(input: LocalCliInvokeRequest): Promise<LocalCliInvokeResult> {
     return this.invoke(input);
+  }
+
+  static persistentKey(sessionId: string, channelId: string): string {
+    return `${sessionId}::${channelId}`;
+  }
+
+  async steerActiveTurn(
+    sessionId: string,
+    channelId: string,
+    text: string,
+  ): Promise<boolean> {
+    const key = NativeSessionRunner.persistentKey(sessionId, channelId);
+    return await this.persistentPool.steer(key, text);
+  }
+
+  async interruptSession(sessionId: string, graceMs = 2_500): Promise<boolean> {
+    return await this.persistentPool.interruptBySessionPrefix(
+      sessionId,
+      graceMs,
+    );
+  }
+
+  async close(): Promise<void> {
+    await this.persistentPool.closeAll();
   }
 
   getBinding(
@@ -1426,158 +1458,250 @@ export class NativeSessionRunner {
           planItems,
         );
 
-        const bridge = await startHostToolBridgeServer({
-          dataDir: this.dataDir,
-          sessionId: session.id,
-          cliId,
-          tools: hostTools,
-          onToolCall: (name, args, callId) =>
-            executeHostTool(name, args, callId),
-        });
-
         let streamedThinking = '';
         let streamedText = '';
 
-        try {
+        const handleProgress = (kind: 'summary' | 'text', delta: string) => {
+          if (kind === 'summary') {
+            streamedThinking += delta;
+            upsertThinking(streamedThinking, 'streaming');
+            emitStatus({phase: 'thinking', summary: streamedThinking});
+          } else {
+            streamedText += delta;
+            upsertAssistantText(streamedText, 'streaming');
+            emitStatus({responseText: streamedText});
+          }
+        };
+
+        const handlePlanUpdate = (items: readonly ConversationPlanItem[]) => {
+          const normalized = normalizePlanUpdatePayload({items});
+          const nextItems = normalized?.items ?? items;
+          planItems = nextItems;
+          if (isCurrent()) {
+            const planEntry = this.journalStore.upsertStreamItem({
+              sessionId: session.id,
+              channelId: post.channelId,
+              turnId,
+              attemptId,
+              kind: 'plan_snapshot',
+              itemKey: buildJournalItemKey('plan_snapshot', turnId, attemptId),
+              status: 'completed',
+              payload: normalized
+                ? {phases: normalized.phases, items: normalized.items}
+                : {items: nextItems},
+            });
+            emitEntry(planEntry);
+            if (this.publish) {
+              publishSessionPlanUpdate(this.store, this.publish, session.id, {
+                channelId: post.channelId,
+                journalStore: this.journalStore,
+              });
+            }
+          }
+          emitStatus({planItems: nextItems});
+        };
+
+        const handleNativePrompt = (
+          prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
+        ) => {
+          if (!isCurrent()) return;
+          const promptEntry = this.journalStore.upsertStreamItem({
+            sessionId: session.id,
+            channelId: post.channelId,
+            turnId,
+            attemptId,
+            kind: 'native_prompt',
+            itemKey: buildJournalItemKey('native_prompt', prompt.id),
+            status: prompt.status === 'pending' ? 'running' : 'completed',
+            payload: {prompt},
+          });
+          emitEntry(promptEntry);
+        };
+
+        const poolKey = NativeSessionRunner.persistentKey(
+          session.id,
+          post.channelId,
+        );
+        const usePersistentCli =
+          isDefaultInvoker &&
+          isPersistentCliId(cliId) &&
+          !locked &&
+          !this.persistentPool.isProtocolUnsupported(cliId) &&
+          process.env['HARNESSLESS_DISABLE_PERSISTENT_CLI'] !== '1';
+
+        let reply: LocalCliInvokeResult | null = null;
+
+        if (usePersistentCli) {
           emitStatus({
             phase: 'thinking',
             message:
               language === 'en'
-                ? `Running native ${cliId} session`
-                : `正在运行原生 ${cliId} 会话`,
+                ? `Running persistent native ${cliId} session`
+                : `正在运行常驻原生 ${cliId} 会话`,
           });
-
-          const invokeRequest: LocalCliInvokeRequest = {
-            cliId,
-            model: model || undefined,
-            systemPrompt,
-            userPrompt,
-            cwd,
-            enableTools: true,
-            readOnly: turn.readOnly,
-            sessionFile,
-            resumeSessionId,
-            persistSession: true,
-            hostBridge: bridge.config,
-            extraEnv: bridge.env,
-            inputImages: turn.inputImages,
-            thinkingLevel: turn.thinkingLevel,
-            idleTimeoutMs: this.timeoutMs,
-            signal,
-            onProgress: (kind, delta) => {
-              if (kind === 'summary') {
-                streamedThinking += delta;
-                upsertThinking(streamedThinking, 'streaming');
-                emitStatus({phase: 'thinking', summary: streamedThinking});
-              } else {
-                streamedText += delta;
-                upsertAssistantText(streamedText, 'streaming');
-                emitStatus({responseText: streamedText});
-              }
-            },
-            onToolEvent: handleLiveToolEvent,
-            onPlan: items => {
-              const normalized = normalizePlanUpdatePayload({items});
-              const nextItems = normalized?.items ?? items;
-              planItems = nextItems;
-              if (isCurrent()) {
-                const planEntry = this.journalStore.upsertStreamItem({
-                  sessionId: session.id,
-                  channelId: post.channelId,
-                  turnId,
-                  attemptId,
-                  kind: 'plan_snapshot',
-                  itemKey: buildJournalItemKey(
-                    'plan_snapshot',
-                    turnId,
-                    attemptId,
-                  ),
-                  status: 'completed',
-                  payload: normalized
-                    ? {phases: normalized.phases, items: normalized.items}
-                    : {items: nextItems},
-                });
-                emitEntry(planEntry);
-                if (this.publish) {
-                  publishSessionPlanUpdate(
-                    this.store,
-                    this.publish,
-                    session.id,
-                    {
-                      channelId: post.channelId,
-                      journalStore: this.journalStore,
-                    },
-                  );
-                }
-              }
-              emitStatus({planItems: nextItems});
-            },
-            onRetry: retry => {
-              emitStatus({
-                phase: 'retrying',
-                retry,
-                message:
-                  language === 'en'
-                    ? `Transient error, retrying (${retry.attempt}/${retry.maxRetries})…`
-                    : `网络波动，正在自动重试 (${retry.attempt}/${retry.maxRetries})…`,
-              });
-            },
-            ...(locked ? {requirePinnedPi: true as const} : {}),
-          };
-
-          const reply = await withChiefModelSource(
-            {
+          try {
+            const acquired = await this.persistentPool.acquire({
+              spec: {
+                key: poolKey,
+                cliId,
+                cwd,
+                model: model || undefined,
+                thinkingLevel: turn.thinkingLevel,
+                systemPrompt,
+                readOnly: turn.readOnly,
+                sessionFile,
+                resumeSessionId,
+                persistSession: true,
+              },
+              dataDir: this.dataDir,
               sessionId: session.id,
-              postId: post.id,
-              step: 1,
-              phase: 'decision',
-            },
-            () => this.runCli(invokeRequest),
-            receipt => this.journalStore.attestModelReceipt(receipt),
-          );
-
-          if (!isCurrent()) {
-            throw new SessionTurnSuperseded();
-          }
-          if (reply.aborted) {
-            const abortReason = extractTurnAbortReason(signal);
-            if (abortReason?.kind === 'superseded_by_retry') {
-              throw new SessionTurnSuperseded(abortReason.message);
+              hostTools,
+              onToolCall: (name, args, callId) =>
+                executeHostTool(name, args, callId),
+            });
+            try {
+              reply = await withChiefModelSource(
+                {
+                  sessionId: session.id,
+                  postId: post.id,
+                  step: 1,
+                  phase: 'decision',
+                },
+                () =>
+                  acquired.handle.runTurn({
+                    prompt: userPrompt,
+                    model: model || undefined,
+                    thinkingLevel: turn.thinkingLevel,
+                    inputImages: turn.inputImages,
+                    idleTimeoutMs: this.timeoutMs,
+                    signal,
+                    onProgress: handleProgress,
+                    onToolEvent: handleLiveToolEvent,
+                    onPlan: handlePlanUpdate,
+                    onNativePrompt: handleNativePrompt,
+                  }),
+                receipt => this.journalStore.attestModelReceipt(receipt),
+              );
+            } finally {
+              if (!acquired.handle.isAlive) {
+                await this.persistentPool.invalidate(poolKey);
+              }
             }
-            throw new SessionTurnStopped(
-              abortReason?.message ||
-                (language === 'en'
-                  ? 'Turn stopped by user'
-                  : '用户主动停止会话'),
-            );
+          } catch (error) {
+            await this.persistentPool.invalidate(poolKey);
+            if (error instanceof PersistentCliUnsupportedError) {
+              this.persistentPool.markProtocolUnsupported(cliId);
+              reply = null;
+            } else {
+              throw error;
+            }
           }
-          if (!reply.ok || (!reply.text.trim() && notes.length === 0)) {
-            const target = [cliId, model].filter(Boolean).join(' · ');
-            throw new SessionTransportUnavailable(
-              `${target || cliId} 未返回有效答复（${summarizeToolFailure(reply)}）。`,
-            );
-          }
-
-          finalText = reply.text.trim() || streamedText.trim();
-          finalThinking = reply.thinking?.trim() || streamedThinking.trim();
-          modelLabel = [reply.cliId, reply.attestedModel || reply.model]
-            .filter(Boolean)
-            .join(' · ');
-          transcriptPath = reply.transcriptPath ?? sessionFile ?? null;
-          providerSessionId =
-            reply.providerSessionId ?? resumeSessionId ?? null;
-
-          this.saveBinding({
-            sessionId: session.id,
-            channelId: post.channelId,
-            cliId,
-            model: reply.attestedModel || reply.model || model,
-            sessionFile: transcriptPath,
-            providerSessionId,
-          });
-        } finally {
-          await bridge.close();
         }
+
+        if (!reply) {
+          const bridge = await startHostToolBridgeServer({
+            dataDir: this.dataDir,
+            sessionId: session.id,
+            cliId,
+            tools: hostTools,
+            onToolCall: (name, args, callId) =>
+              executeHostTool(name, args, callId),
+          });
+
+          try {
+            emitStatus({
+              phase: 'thinking',
+              message:
+                language === 'en'
+                  ? `Running native ${cliId} session`
+                  : `正在运行原生 ${cliId} 会话`,
+            });
+
+            const invokeRequest: LocalCliInvokeRequest = {
+              cliId,
+              model: model || undefined,
+              systemPrompt,
+              userPrompt,
+              cwd,
+              enableTools: true,
+              readOnly: turn.readOnly,
+              sessionFile,
+              resumeSessionId,
+              persistSession: true,
+              hostBridge: bridge.config,
+              extraEnv: bridge.env,
+              inputImages: turn.inputImages,
+              thinkingLevel: turn.thinkingLevel,
+              idleTimeoutMs: this.timeoutMs,
+              signal,
+              onProgress: handleProgress,
+              onToolEvent: handleLiveToolEvent,
+              onPlan: handlePlanUpdate,
+              onNativePrompt: handleNativePrompt,
+              onRetry: retry => {
+                emitStatus({
+                  phase: 'retrying',
+                  retry,
+                  message:
+                    language === 'en'
+                      ? `Transient error, retrying (${retry.attempt}/${retry.maxRetries})…`
+                      : `网络波动，正在自动重试 (${retry.attempt}/${retry.maxRetries})…`,
+                });
+              },
+              ...(locked ? {requirePinnedPi: true as const} : {}),
+            };
+
+            reply = await withChiefModelSource(
+              {
+                sessionId: session.id,
+                postId: post.id,
+                step: 1,
+                phase: 'decision',
+              },
+              () => this.runCli(invokeRequest),
+              receipt => this.journalStore.attestModelReceipt(receipt),
+            );
+          } finally {
+            await bridge.close();
+          }
+        }
+
+        if (!isCurrent()) {
+          throw new SessionTurnSuperseded();
+        }
+        if (reply.aborted) {
+          const abortReason = extractTurnAbortReason(signal);
+          if (abortReason?.kind === 'superseded_by_retry') {
+            throw new SessionTurnSuperseded(abortReason.message);
+          }
+          throw new SessionTurnStopped(
+            abortReason?.message ||
+              (language === 'en' ? 'Turn stopped by user' : '用户主动停止会话'),
+          );
+        }
+        if (!reply.ok || (!reply.text.trim() && notes.length === 0)) {
+          const target = [cliId, model].filter(Boolean).join(' · ');
+          throw new SessionTransportUnavailable(
+            `${target || cliId} 未返回有效答复（${summarizeToolFailure(reply)}）。`,
+          );
+        }
+
+        finalText = reply.text.trim() || streamedText.trim();
+        finalThinking = reply.thinking?.trim() || streamedThinking.trim();
+        modelLabel = [reply.cliId, reply.attestedModel || reply.model]
+          .filter(Boolean)
+          .join(' · ');
+        transcriptPath = reply.transcriptPath ?? sessionFile ?? null;
+        providerSessionId = reply.providerSessionId ?? resumeSessionId ?? null;
+
+        this.saveBinding({
+          sessionId: session.id,
+          channelId: post.channelId,
+          cliId,
+          model: reply.attestedModel || reply.model || model,
+          sessionFile: transcriptPath,
+          providerSessionId,
+        });
       }
 
       if (!isCurrent()) {

@@ -1030,6 +1030,7 @@ export class RequirementsCollabEngine {
     readonly turnIds: readonly string[];
   } {
     const isEn = this.isSessionEnglish(sessionId);
+    void this.chief.interruptSession(sessionId);
     return this.chief.turnMachine.interruptSession(
       sessionId,
       isEn ? 'Session was interrupted by user' : '用户主动中断会话',
@@ -3384,6 +3385,28 @@ export class RequirementsCollabEngine {
             !matchedAgents.length &&
             channelId.endsWith('-requirements'))));
     if (addressedToChief && !quickChatScope) {
+      const activeTurn = this.chief.turnMachine.getActiveTurn(
+        sessionId,
+        channelId,
+      );
+      if (
+        activeTurn?.state === 'running' &&
+        trimmed &&
+        !input.attachments?.length
+      ) {
+        const steered = await this.chief.steerActiveTurn(
+          sessionId,
+          channelId,
+          trimmed,
+        );
+        if (steered) {
+          return {
+            post: humanPost,
+            triggeredCommand: 'steer',
+            spawnedCount: 0,
+          };
+        }
+      }
       this.enqueueUnread({
         sessionId,
         channelId,
