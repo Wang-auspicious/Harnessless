@@ -1,4 +1,5 @@
 import type {ForgeStore} from '../persistence/database.ts';
+import {ForgeError} from '../../shared/errors.ts';
 import {
   buildJournalItemKey,
   canTransitionTurnState,
@@ -174,7 +175,7 @@ export class TurnStateMachine {
       state: 'running',
       modelLabel: input.modelLabel ?? existing?.modelLabel ?? null,
       provider: input.provider ?? existing?.provider ?? null,
-      startedAt: ts,
+      startedAt: existing?.startedAt ?? ts,
       updatedAt: ts,
       completedAt: null,
       elapsedMs: 0,
@@ -225,7 +226,7 @@ export class TurnStateMachine {
       state: 'running',
       modelLabel: input.modelLabel ?? existing.modelLabel,
       provider: input.provider ?? existing.provider,
-      startedAt: ts,
+      startedAt: existing.startedAt,
       updatedAt: ts,
       completedAt: null,
       elapsedMs: 0,
@@ -264,18 +265,42 @@ export class TurnStateMachine {
     readonly previousAttemptId: number;
     readonly nextAttemptId: number;
     readonly supersededCount: number;
+    readonly deduplicated: boolean;
   } {
-    this.abortHandle(
-      input.turnId,
-      'superseded_by_retry',
-      'Superseded by retry attempt',
-    );
-
     const startedAtMs = Date.now();
-    const controller = new AbortController();
+    const existingHandle = this.activeAttempts.get(input.turnId);
 
     const prepared = this.store.atomic(() => {
       const existing = this.journal.getTurn(input.turnId);
+      if (existing?.state === 'completed') {
+        throw new ForgeError(
+          'CONFLICT',
+          `Cannot retry an already completed turn: ${input.turnId}`,
+          409,
+        );
+      }
+
+      const targetModel = input.modelLabel ?? existing?.modelLabel ?? null;
+      const targetProvider = input.provider ?? existing?.provider ?? null;
+      if (
+        existing?.state === 'running' &&
+        existingHandle &&
+        existingHandle.attemptId === existing.attemptId &&
+        !existingHandle.controller.signal.aborted &&
+        existing.errorCount === 0 &&
+        startedAtMs - existingHandle.startedAtMs < 1500 &&
+        targetModel === existing.modelLabel &&
+        targetProvider === existing.provider
+      ) {
+        return {
+          turn: existing,
+          previousAttemptId: existing.attemptId,
+          nextAttemptId: existing.attemptId,
+          supersededCount: 0,
+          deduplicated: true,
+        };
+      }
+
       const previousAttemptId = existing?.attemptId ?? 0;
       const nextAttemptId = previousAttemptId + 1;
       const supersededCount =
@@ -294,9 +319,9 @@ export class TurnStateMachine {
         sourcePostId: input.sourcePostId,
         attemptId: nextAttemptId,
         state: 'running',
-        modelLabel: input.modelLabel ?? existing?.modelLabel ?? null,
-        provider: input.provider ?? existing?.provider ?? null,
-        startedAt: ts,
+        modelLabel: targetModel,
+        provider: targetProvider,
+        startedAt: existing?.startedAt ?? ts,
         updatedAt: ts,
         completedAt: null,
         elapsedMs: 0,
@@ -309,9 +334,29 @@ export class TurnStateMachine {
         stepCount: 0,
         errorCount: 0,
       });
-      return {turn, previousAttemptId, nextAttemptId, supersededCount};
+      return {
+        turn,
+        previousAttemptId,
+        nextAttemptId,
+        supersededCount,
+        deduplicated: false,
+      };
     });
 
+    if (prepared.deduplicated && existingHandle) {
+      return {
+        ...prepared,
+        controller: existingHandle.controller,
+      };
+    }
+
+    this.abortHandle(
+      input.turnId,
+      'superseded_by_retry',
+      'Superseded by retry attempt',
+    );
+
+    const controller = new AbortController();
     this.activeAttempts.set(input.turnId, {
       turnId: input.turnId,
       sessionId: input.sessionId,
@@ -518,6 +563,8 @@ export class TurnStateMachine {
         errorKind: input.kind,
         activeToolCount: 0,
         activeToolName: null,
+        waitingRunId: null,
+        waitingChildrenCount: 0,
         errorCount: current.errorCount + 1,
       });
       const failureEntry = this.journal.upsertStreamItem({
@@ -568,15 +615,55 @@ export class TurnStateMachine {
     }
   }
 
+  reconcileInterruptedOnStartup(
+    reason = 'Process restarted before turn completed',
+  ): {
+    readonly reconciledTurns: readonly SessionTurnSnapshot[];
+    readonly reconciledEntries: readonly SessionJournalEntry[];
+    readonly closedDanglingCount: number;
+  } {
+    const result = this.journal.reconcileInterruptedOnStartup(reason);
+    for (const entry of result.reconciledEntries) {
+      this.emitEntry(entry);
+    }
+    for (const turn of result.reconciledTurns) {
+      this.emitTurn(turn);
+    }
+    return result;
+  }
+
   interruptSession(
     sessionId: string,
     reason = 'Session interrupted by user',
-  ): {readonly interrupted: boolean; readonly turnIds: readonly string[]} {
-    const turnIds: string[] = [];
+  ): {
+    readonly interrupted: boolean;
+    readonly turnIds: readonly string[];
+    readonly interruptedWaitingRunIds: readonly string[];
+  } {
+    const turnIdSet = new Set<string>();
+    const abortedInMemory = new Set<string>();
     for (const [turnId, handle] of Array.from(this.activeAttempts.entries())) {
       if (handle.sessionId !== sessionId) continue;
       if (this.abortHandle(turnId, 'user_stopped', reason)) {
-        turnIds.push(turnId);
+        turnIdSet.add(turnId);
+        abortedInMemory.add(turnId);
+      }
+    }
+    const interruptedWaitingRunIds: string[] = [];
+    for (const activeTurn of this.journal.listActiveTurns(sessionId)) {
+      if (activeTurn.waitingRunId) {
+        interruptedWaitingRunIds.push(activeTurn.waitingRunId);
+      }
+      if (abortedInMemory.has(activeTurn.turnId)) continue;
+      // Turns in waiting_children (or orphaned running turns without an active handle)
+      // must be transitioned to interrupted atomically here so the stop button clears.
+      const failed = this.failTurn(activeTurn.turnId, activeTurn.attemptId, {
+        reason,
+        kind: 'user_stopped',
+        retryable: true,
+      });
+      if (failed) {
+        turnIdSet.add(activeTurn.turnId);
       }
     }
     let abortedExternal = false;
@@ -589,7 +676,12 @@ export class TurnStateMachine {
         }
       }
     }
-    return {interrupted: turnIds.length > 0 || abortedExternal, turnIds};
+    const turnIds = Array.from(turnIdSet);
+    return {
+      interrupted: turnIds.length > 0 || abortedExternal,
+      turnIds,
+      interruptedWaitingRunIds,
+    };
   }
 
   interruptAll(reason = 'Runtime shutting down'): void {

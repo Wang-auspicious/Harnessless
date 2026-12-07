@@ -2,13 +2,14 @@ import {randomUUID} from 'node:crypto';
 import type {DatabaseSync} from 'node:sqlite';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {BenchmarkModelEvidence} from '../providers/benchmark-model-lock.ts';
-import type {
-  SessionJournalEntry,
-  SessionJournalEntryKind,
-  SessionJournalEntryStatus,
-  SessionTurnSnapshot,
-  TurnFailureReasonKind,
-  TurnState,
+import {
+  buildJournalItemKey,
+  type SessionJournalEntry,
+  type SessionJournalEntryKind,
+  type SessionJournalEntryStatus,
+  type SessionTurnSnapshot,
+  type TurnFailureReasonKind,
+  type TurnState,
 } from '../../shared/session-journal-types.ts';
 import type {ConversationPlanItem} from '../../shared/v4-types.ts';
 
@@ -344,8 +345,7 @@ export class SessionJournalStore {
            WHERE turn_id = ?
              AND attempt_id = ?
              AND superseded_by_attempt_id IS NULL
-             AND kind <> 'user_message'
-             AND (kind IN ('turn_error', 'turn_interrupted') OR status IN ('running', 'streaming'))`,
+             AND kind <> 'user_message'`,
         )
         .run(nextAttemptId, ts, turnId, failedAttemptId);
       const changed = this.db
@@ -355,6 +355,87 @@ export class SessionJournalStore {
         )
         .get(turnId, failedAttemptId, nextAttemptId) as {cnt?: number};
       return Number(changed?.cnt ?? 0);
+    });
+  }
+
+  reconcileInterruptedOnStartup(
+    reason = 'Process restarted before turn completed',
+  ): {
+    readonly reconciledTurns: readonly SessionTurnSnapshot[];
+    readonly reconciledEntries: readonly SessionJournalEntry[];
+    readonly closedDanglingCount: number;
+  } {
+    return this.store.atomic(() => {
+      const ts = nowIso();
+      const activeRows = this.db
+        .prepare(
+          `SELECT * FROM session_turns
+           WHERE state IN ('running', 'waiting_children')
+           ORDER BY started_at ASC, rowid ASC`,
+        )
+        .all() as SqlRow[];
+      const reconciledTurns: SessionTurnSnapshot[] = [];
+      const reconciledEntries: SessionJournalEntry[] = [];
+      let closedDanglingCount = 0;
+
+      for (const row of activeRows) {
+        const turn = mapTurnRow(row);
+        closedDanglingCount += this.closeDanglingAttemptItems(
+          turn.turnId,
+          turn.attemptId,
+          'interrupted',
+        );
+        const startedMs = Date.parse(turn.startedAt);
+        const elapsedMs = Number.isFinite(startedMs)
+          ? Math.max(turn.elapsedMs, Math.max(0, Date.now() - startedMs))
+          : turn.elapsedMs;
+        const nextTurn = this.upsertTurn({
+          ...turn,
+          state: 'interrupted',
+          updatedAt: ts,
+          completedAt: ts,
+          elapsedMs,
+          errorReason: reason,
+          errorKind: 'runtime_restarted',
+          activeToolCount: 0,
+          activeToolName: null,
+          waitingRunId: null,
+          waitingChildrenCount: 0,
+          errorCount: turn.errorCount + 1,
+        });
+        const entry = this.upsertStreamItem({
+          sessionId: turn.sessionId,
+          channelId: turn.channelId,
+          turnId: turn.turnId,
+          attemptId: turn.attemptId,
+          kind: 'turn_interrupted',
+          itemKey: buildJournalItemKey(
+            'turn_interrupted',
+            turn.turnId,
+            turn.attemptId,
+          ),
+          status: 'interrupted',
+          payload: {
+            reason,
+            errorKind: 'runtime_restarted',
+            retryable: true,
+            elapsedMs,
+          },
+        });
+        reconciledTurns.push(nextTurn);
+        reconciledEntries.push(entry);
+      }
+
+      const orphanClosed = this.db
+        .prepare(
+          `UPDATE session_journal_entries
+           SET status = 'interrupted', updated_at = ?
+           WHERE status IN ('running', 'streaming')`,
+        )
+        .run(ts);
+      closedDanglingCount += Number(orphanClosed.changes ?? 0);
+
+      return {reconciledTurns, reconciledEntries, closedDanglingCount};
     });
   }
 
@@ -446,34 +527,30 @@ export class SessionJournalStore {
     channelId?: string,
     options?: {readonly excludeTurnId?: string},
   ): SessionJournalEntry | null {
-    const rows = channelId
-      ? (this.db
-          .prepare(
-            `SELECT *
-             FROM session_journal_entries
-             WHERE session_id = ? AND channel_id = ? AND kind = 'plan_snapshot'
-               AND superseded_by_attempt_id IS NULL
-             ORDER BY seq DESC
-             LIMIT 8`,
-          )
-          .all(sessionId, channelId) as SqlRow[])
-      : (this.db
-          .prepare(
-            `SELECT *
-             FROM session_journal_entries
-             WHERE session_id = ? AND kind = 'plan_snapshot'
-               AND superseded_by_attempt_id IS NULL
-             ORDER BY seq DESC
-             LIMIT 8`,
-          )
-          .all(sessionId) as SqlRow[]);
+    const clauses = [
+      'session_id = ?',
+      "kind = 'plan_snapshot'",
+      'superseded_by_attempt_id IS NULL',
+    ];
+    const params: (string | number)[] = [sessionId];
+    if (channelId) {
+      clauses.push('channel_id = ?');
+      params.push(channelId);
+    }
+    if (options?.excludeTurnId) {
+      clauses.push('turn_id <> ?');
+      params.push(options.excludeTurnId);
+    }
+    const rows = this.db
+      .prepare(
+        `SELECT *
+         FROM session_journal_entries
+         WHERE ${clauses.join(' AND ')}
+         ORDER BY seq DESC
+         LIMIT 16`,
+      )
+      .all(...params) as SqlRow[];
     for (const row of rows) {
-      if (
-        options?.excludeTurnId &&
-        String(row.turn_id) === options.excludeTurnId
-      ) {
-        continue;
-      }
       const entry = mapEntryRow(row);
       const hasPhases =
         Array.isArray(entry.payload.phases) && entry.payload.phases.length > 0;
@@ -555,6 +632,26 @@ export class SessionJournalStore {
     return row ? mapTurnRow(row) : null;
   }
 
+  listActiveTurns(sessionId?: string): SessionTurnSnapshot[] {
+    const rows = sessionId
+      ? (this.db
+          .prepare(
+            `SELECT * FROM session_turns
+             WHERE session_id = ?
+               AND state IN ('running', 'waiting_children')
+             ORDER BY updated_at DESC, rowid DESC`,
+          )
+          .all(sessionId) as SqlRow[])
+      : (this.db
+          .prepare(
+            `SELECT * FROM session_turns
+             WHERE state IN ('running', 'waiting_children')
+             ORDER BY updated_at DESC, rowid DESC`,
+          )
+          .all() as SqlRow[]);
+    return rows.map(mapTurnRow);
+  }
+
   getActiveTurn(
     sessionId: string,
     channelId?: string,
@@ -565,7 +662,7 @@ export class SessionJournalStore {
             `SELECT * FROM session_turns
              WHERE session_id = ? AND channel_id = ?
                AND state IN ('running', 'waiting_children')
-             ORDER BY updated_at DESC
+             ORDER BY updated_at DESC, rowid DESC
              LIMIT 1`,
           )
           .get(sessionId, channelId) as SqlRow | undefined)
@@ -574,7 +671,7 @@ export class SessionJournalStore {
             `SELECT * FROM session_turns
              WHERE session_id = ?
                AND state IN ('running', 'waiting_children')
-             ORDER BY updated_at DESC
+             ORDER BY updated_at DESC, rowid DESC
              LIMIT 1`,
           )
           .get(sessionId) as SqlRow | undefined);
@@ -590,7 +687,7 @@ export class SessionJournalStore {
           .prepare(
             `SELECT * FROM session_turns
              WHERE session_id = ? AND channel_id = ?
-             ORDER BY updated_at DESC
+             ORDER BY updated_at DESC, rowid DESC
              LIMIT 1`,
           )
           .get(sessionId, channelId) as SqlRow | undefined)
@@ -598,7 +695,7 @@ export class SessionJournalStore {
           .prepare(
             `SELECT * FROM session_turns
              WHERE session_id = ?
-             ORDER BY updated_at DESC
+             ORDER BY updated_at DESC, rowid DESC
              LIMIT 1`,
           )
           .get(sessionId) as SqlRow | undefined);
@@ -611,14 +708,14 @@ export class SessionJournalStore {
           .prepare(
             `SELECT * FROM session_turns
              WHERE session_id = ? AND channel_id = ?
-             ORDER BY started_at ASC`,
+             ORDER BY started_at ASC, rowid ASC`,
           )
           .all(sessionId, channelId) as SqlRow[])
       : (this.db
           .prepare(
             `SELECT * FROM session_turns
              WHERE session_id = ?
-             ORDER BY started_at ASC`,
+             ORDER BY started_at ASC, rowid ASC`,
           )
           .all(sessionId) as SqlRow[]);
     return rows.map(mapTurnRow);
@@ -638,7 +735,7 @@ export class SessionJournalStore {
           state = excluded.state,
           model_label = COALESCE(excluded.model_label, session_turns.model_label),
           provider = COALESCE(excluded.provider, session_turns.provider),
-          started_at = excluded.started_at,
+          started_at = COALESCE(session_turns.started_at, excluded.started_at),
           updated_at = excluded.updated_at,
           completed_at = excluded.completed_at,
           elapsed_ms = excluded.elapsed_ms,
@@ -688,36 +785,83 @@ export class SessionJournalStore {
     entryId: string,
     resolution: {
       readonly optionId?: string;
-      readonly label: string;
+      readonly label?: string;
       readonly rationale?: string;
       readonly decidedBy?: 'user' | 'bot';
     },
-  ): SessionJournalEntry | null {
-    const existing = this.getEntryById(entryId);
-    if (
-      !existing ||
-      existing.sessionId !== sessionId ||
-      existing.kind !== 'decision_prompt'
-    ) {
-      return null;
-    }
-    const ts = nowIso();
-    const nextPayload: Record<string, unknown> = {
-      ...existing.payload,
-      chosenOptionId: resolution.optionId ?? existing.payload['chosenOptionId'],
-      chosenLabel: resolution.label,
-      rationale: resolution.rationale ?? existing.payload['rationale'],
-      decidedBy: resolution.decidedBy ?? 'user',
-      resolvedAt: ts,
-    };
-    this.db
-      .prepare(
-        `UPDATE session_journal_entries
-         SET status = 'resolved', payload_json = ?, updated_at = ?
-         WHERE entry_id = ?`,
-      )
-      .run(JSON.stringify(nextPayload), ts, entryId);
-    return this.getEntryById(entryId);
+  ): (SessionJournalEntry & {readonly alreadyResolved: boolean}) | null {
+    return this.store.atomic(() => {
+      const existing = this.getEntryById(entryId);
+      if (
+        !existing ||
+        existing.sessionId !== sessionId ||
+        existing.kind !== 'decision_prompt'
+      ) {
+        return null;
+      }
+      if (existing.status === 'resolved') {
+        return {...existing, alreadyResolved: true};
+      }
+      let resolvedLabel = resolution.label?.trim() || '';
+      if (!resolvedLabel && resolution.optionId) {
+        const rawOptions = Array.isArray(existing.payload['options'])
+          ? existing.payload['options']
+          : [];
+        for (const opt of rawOptions) {
+          if (typeof opt === 'string') {
+            if (opt === resolution.optionId) {
+              resolvedLabel = opt;
+              break;
+            }
+          } else if (opt && typeof opt === 'object') {
+            const rec = opt as Record<string, unknown>;
+            const id =
+              typeof rec['id'] === 'string'
+                ? rec['id']
+                : typeof rec['optionId'] === 'string'
+                  ? rec['optionId']
+                  : '';
+            if (id === resolution.optionId) {
+              const lbl =
+                typeof rec['label'] === 'string'
+                  ? rec['label']
+                  : typeof rec['title'] === 'string'
+                    ? rec['title']
+                    : '';
+              if (lbl.trim()) {
+                resolvedLabel = lbl.trim();
+                break;
+              }
+            }
+          }
+        }
+        if (!resolvedLabel) {
+          resolvedLabel = resolution.optionId;
+        }
+      }
+      if (!resolvedLabel) {
+        return null;
+      }
+      const ts = nowIso();
+      const nextPayload: Record<string, unknown> = {
+        ...existing.payload,
+        chosenOptionId:
+          resolution.optionId ?? existing.payload['chosenOptionId'],
+        chosenLabel: resolvedLabel,
+        rationale: resolution.rationale ?? existing.payload['rationale'],
+        decidedBy: resolution.decidedBy ?? 'user',
+        resolvedAt: ts,
+      };
+      this.db
+        .prepare(
+          `UPDATE session_journal_entries
+           SET status = 'resolved', payload_json = ?, updated_at = ?
+           WHERE entry_id = ?`,
+        )
+        .run(JSON.stringify(nextPayload), ts, entryId);
+      const updated = this.getEntryById(entryId);
+      return updated ? {...updated, alreadyResolved: false} : null;
+    });
   }
 
   deleteEntriesForTurns(sessionId: string, turnIds: readonly string[]): number {

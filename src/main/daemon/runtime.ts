@@ -415,11 +415,9 @@ export class ForgeRuntime {
   private async startOwnedRuntime(): Promise<void> {
     this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
     this.store.suite.recoverInterruptedTaskDispatches();
-    this.store.db
-      .prepare(
-        "UPDATE session_turns SET state = 'interrupted', error_reason = 'Process restarted before turn completed', error_kind = 'unknown_error', updated_at = ? WHERE state = 'running'",
-      )
-      .run(new Date().toISOString());
+    this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
+      'Process restarted before turn completed',
+    );
     this.master.botGroups.recoverOnStartup();
     // A closed desktop process cannot finish the reply it claimed. Leave
     // interrupted work available for explicit retry, without rerunning tools.

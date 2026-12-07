@@ -1,5 +1,6 @@
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
 import {
@@ -676,15 +677,62 @@ function overlayThreadsOnPhases(
   }));
 }
 
+export function normalizeSessionChannelId(
+  store: ForgeStore,
+  sessionId: string,
+  channelId?: string,
+): string | undefined {
+  const trimmed = channelId?.trim();
+  if (!trimmed) return undefined;
+  if (parseBotRoomSessionId(sessionId)) {
+    return trimmed;
+  }
+  if (trimmed !== 'main' && trimmed !== 'default') {
+    return trimmed;
+  }
+  try {
+    const row = store.db
+      .prepare(
+        `SELECT id FROM v4_collab_channels
+         WHERE session_id = ?
+         ORDER BY CASE WHEN id LIKE '%-requirements' THEN 0 ELSE 1 END, created_at ASC, rowid ASC
+         LIMIT 1`,
+      )
+      .get(sessionId) as {id?: unknown} | undefined;
+    if (typeof row?.id === 'string' && row.id.trim()) {
+      return row.id;
+    }
+  } catch {
+    // Table may not exist in minimal unit test stores.
+  }
+  const fallback = store.db
+    .prepare(
+      `SELECT channel_id FROM session_journal_entries
+       WHERE session_id = ?
+       ORDER BY seq DESC
+       LIMIT 1`,
+    )
+    .get(sessionId) as {channel_id?: unknown} | undefined;
+  if (typeof fallback?.channel_id === 'string' && fallback.channel_id.trim()) {
+    return fallback.channel_id;
+  }
+  return `ch-${sessionId}-requirements`;
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
   options?: ProjectSessionPlanOptions,
 ): SessionPlanView {
   const journalStore = options?.journalStore ?? new SessionJournalStore(store);
-  const snapshot = journalStore.getLatestPlanSnapshot(
+  const resolvedChannelId = normalizeSessionChannelId(
+    store,
     sessionId,
     options?.channelId,
+  );
+  const snapshot = journalStore.getLatestPlanSnapshot(
+    sessionId,
+    resolvedChannelId,
   );
   const {threads, latestThreadEventId} = collectSessionThreadFacts(
     store,
@@ -692,7 +740,7 @@ export function projectSessionPlan(
   );
 
   let channelId =
-    options?.channelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID;
+    resolvedChannelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID;
   let source: SessionPlanSource = 'threads';
   let phases: Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] = [];
   let updatedAt = '';

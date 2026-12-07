@@ -503,13 +503,11 @@ export class BotGroupRuntime {
   }> {
     if (
       input.composerRun &&
-      (!isBotHomeRoom(input.groupId) ||
-        input.composerRun.providerId ||
-        input.composerRun.mode === 'local')
+      (input.composerRun.providerId || input.composerRun.mode === 'local')
     )
       throw new ForgeError(
         'VALIDATION_ERROR',
-        'Bot home requires a native CLI selection.',
+        'Bot room requires a native CLI selection.',
         400,
       );
     const text = input.text.trim();
@@ -647,16 +645,48 @@ export class BotGroupRuntime {
   async retryTurn(
     groupId: string,
     turnIdOrOperationId: string,
+    options?: {
+      readonly composerRun?: BotGroupTurn['composerRun'];
+      readonly thinkingLevel?: NonNullable<
+        BotGroupTurn['composerRun']
+      >['thinkingLevel'];
+    },
   ): Promise<{
     readonly ok: boolean;
     readonly turn: SessionTurnSnapshot | null;
     readonly operationId: string;
     readonly attemptId: number;
+    readonly deduplicated?: boolean;
   }> {
+    const mergedComposerRun: BotGroupTurn['composerRun'] =
+      options?.composerRun || options?.thinkingLevel
+        ? {
+            ...(options?.composerRun ?? {}),
+            ...(options?.composerRun?.thinkingLevel || options?.thinkingLevel
+              ? {
+                  thinkingLevel:
+                    options?.composerRun?.thinkingLevel ??
+                    options?.thinkingLevel,
+                }
+              : {}),
+          }
+        : undefined;
+    if (
+      mergedComposerRun &&
+      (mergedComposerRun.providerId || mergedComposerRun.mode === 'local')
+    ) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Bot room retry requires a native CLI selection.',
+        400,
+      );
+    }
+
     const queued = await this.enqueue(groupId, async () => {
       const requeued = this.store.requeueOperationForRetry(
         groupId,
         turnIdOrOperationId,
+        {composerRun: mergedComposerRun},
       );
       if (!requeued) {
         throw new ForgeError(
@@ -665,36 +695,48 @@ export class BotGroupRuntime {
           404,
         );
       }
-      const existingActive = this.activeTurns.get(
-        requeued.delivery.operationId,
-      );
-      if (existingActive) {
-        existingActive.controller.abort();
-        this.activeTurns.delete(requeued.delivery.operationId);
-      }
+      const nextModelLabel =
+        mergedComposerRun?.model || mergedComposerRun?.cliId || null;
+      const nextProvider = mergedComposerRun?.cliId || null;
       let turn: SessionTurnSnapshot | null = null;
       let attemptId = 1;
+      let deduplicated = false;
       if (this.turnMachine) {
         const prepared = this.turnMachine.retryTurn({
           sessionId: botRoomSessionId(groupId),
           channelId: this.journalChannelId(requeued.delivery.threadId),
           turnId: requeued.delivery.operationId,
           sourcePostId: requeued.delivery.messageId,
+          modelLabel: nextModelLabel,
+          provider: nextProvider,
         });
         turn = prepared.turn;
         attemptId = prepared.nextAttemptId;
+        deduplicated = prepared.deduplicated;
       }
-      return {requeued, turn, attemptId};
+      if (!deduplicated) {
+        const existingActive = this.activeTurns.get(
+          requeued.delivery.operationId,
+        );
+        if (existingActive) {
+          existingActive.controller.abort();
+          this.activeTurns.delete(requeued.delivery.operationId);
+        }
+      }
+      return {requeued, turn, attemptId, deduplicated};
     });
 
-    this.scheduleDelivery(queued.requeued.delivery, {
-      prestartedAttemptId: queued.attemptId,
-    });
+    if (!queued.deduplicated) {
+      this.scheduleDelivery(queued.requeued.delivery, {
+        prestartedAttemptId: queued.attemptId,
+      });
+    }
     return {
       ok: true,
       turn: queued.turn,
       operationId: queued.requeued.delivery.operationId,
       attemptId: queued.attemptId,
+      ...(queued.deduplicated ? {deduplicated: true} : {}),
     };
   }
 
@@ -818,12 +860,9 @@ export class BotGroupRuntime {
       activeSessionId = member.sessionId;
       const startedMs = Date.now();
       const home = isBotHomeRoom(group.id);
-      const run = home
-        ? this.store
-            .getMessage(delivery.messageId)
-            ?.turns.find(t => t.operationId === delivery.operationId)
-            ?.composerRun
-        : undefined;
+      const run = this.store
+        .getMessage(delivery.messageId)
+        ?.turns.find(t => t.operationId === delivery.operationId)?.composerRun;
       const cli = run?.cliId ?? bot.primaryCli;
       const previousCli = member.nativeCli ?? bot.primaryCli;
       const native =

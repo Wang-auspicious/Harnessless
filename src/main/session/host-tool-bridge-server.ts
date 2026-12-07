@@ -1,5 +1,12 @@
-import {randomBytes} from 'node:crypto';
-import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import {
   createServer,
   type IncomingMessage,
@@ -318,32 +325,93 @@ async function dispatchRpc(body) {
 }
 
 function drainBuffer() {
+  const CRLF2 = Buffer.from('\\r\\n\\r\\n');
+  const LF2 = Buffer.from('\\n\\n');
   while (buffer.length > 0) {
-    const asText = buffer.toString('utf8');
-    const headerMatch = /^Content-Length:\\s*(\\d+)\\r?\\n\\r?\\n/i.exec(asText);
-    if (headerMatch) {
-      useContentLength = true;
-      const headerLen = Buffer.byteLength(headerMatch[0], 'utf8');
-      const bodyLen = Number(headerMatch[1]);
-      if (buffer.length < headerLen + bodyLen) return;
-      const payloadText = buffer.subarray(headerLen, headerLen + bodyLen).toString('utf8');
-      buffer = buffer.subarray(headerLen + bodyLen);
+    let start = 0;
+    while (start < buffer.length && (buffer[start] === 0x0d || buffer[start] === 0x0a)) {
+      start += 1;
+    }
+    if (start > 0) {
+      buffer = buffer.subarray(start);
+      if (buffer.length === 0) return;
+    }
+
+    const firstByte = buffer[0];
+    if (firstByte === 0x7b || firstByte === 0x5b) {
+      const nl = buffer.indexOf(0x0a);
+      if (nl < 0) return;
+      const line = buffer.subarray(0, nl).toString('utf8').trim();
+      buffer = buffer.subarray(nl + 1);
+      if (!line) continue;
       try {
-        void dispatchRpc(JSON.parse(payloadText));
+        void dispatchRpc(JSON.parse(line));
       } catch {
-        // Ignore malformed frame.
+        // Ignore malformed NDJSON line.
       }
       continue;
     }
-    const nl = buffer.indexOf(0x0a);
-    if (nl < 0) return;
-    const line = buffer.subarray(0, nl).toString('utf8').trim();
-    buffer = buffer.subarray(nl + 1);
-    if (!line) continue;
+
+    const crlfIdx = buffer.indexOf(CRLF2);
+    const lfIdx = buffer.indexOf(LF2);
+    let sepIdx = -1;
+    let sepLen = 0;
+    if (crlfIdx >= 0 && (lfIdx < 0 || crlfIdx <= lfIdx)) {
+      sepIdx = crlfIdx;
+      sepLen = 4;
+    } else if (lfIdx >= 0) {
+      sepIdx = lfIdx;
+      sepLen = 2;
+    }
+
+    if (sepIdx < 0) {
+      const firstNl = buffer.indexOf(0x0a);
+      if (firstNl < 0) return;
+      const firstLine = buffer.subarray(0, firstNl).toString('latin1').trim();
+      if (/^[A-Za-z0-9-]+\\s*:/.test(firstLine)) {
+        return;
+      }
+      buffer = buffer.subarray(firstNl + 1);
+      if (!firstLine) continue;
+      try {
+        void dispatchRpc(JSON.parse(firstLine));
+      } catch {
+        // Ignore non-JSON noise line.
+      }
+      continue;
+    }
+
+    const headerText = buffer.subarray(0, sepIdx).toString('latin1');
+    let bodyLen = -1;
+    for (const rawLine of headerText.split(/\\r?\\n/)) {
+      const match = /^Content-Length\\s*:\\s*(\\d+)\\s*$/i.exec(rawLine.trim());
+      if (match) {
+        bodyLen = Number(match[1]);
+        break;
+      }
+    }
+    if (!Number.isFinite(bodyLen) || bodyLen < 0) {
+      const firstNl = buffer.indexOf(0x0a);
+      if (firstNl < 0) return;
+      const line = buffer.subarray(0, firstNl).toString('utf8').trim();
+      buffer = buffer.subarray(firstNl + 1);
+      try {
+        if (line) void dispatchRpc(JSON.parse(line));
+      } catch {
+        // Ignore malformed header line.
+      }
+      continue;
+    }
+
+    useContentLength = true;
+    const bodyStart = sepIdx + sepLen;
+    if (buffer.length < bodyStart + bodyLen) return;
+    const payloadText = buffer.subarray(bodyStart, bodyStart + bodyLen).toString('utf8');
+    buffer = buffer.subarray(bodyStart + bodyLen);
     try {
-      void dispatchRpc(JSON.parse(line));
+      void dispatchRpc(JSON.parse(payloadText));
     } catch {
-      // Ignore non-JSON noise line.
+      // Ignore malformed frame.
     }
   }
 }
@@ -355,6 +423,40 @@ process.stdin.on('data', chunk => {
 process.stdin.resume();
 `;
 
+function sha256Text(content: string): string {
+  return createHash('sha256').update(content, 'utf8').digest('hex');
+}
+
+function writeScriptIfChangedAtomic(filePath: string, content: string): void {
+  const expectedHash = sha256Text(content);
+  if (existsSync(filePath)) {
+    try {
+      if (sha256Text(readFileSync(filePath, 'utf8')) === expectedHash) {
+        return;
+      }
+    } catch {
+      // Fall through to atomic rewrite when existing file is unreadable.
+    }
+  }
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
+  writeFileSync(tmpPath, content, {encoding: 'utf8', mode: 0o600});
+  try {
+    renameSync(tmpPath, filePath);
+  } catch (error) {
+    rmSync(tmpPath, {force: true});
+    if (existsSync(filePath)) {
+      try {
+        if (sha256Text(readFileSync(filePath, 'utf8')) === expectedHash) {
+          return;
+        }
+      } catch {
+        // Re-throw original rename error if target is still inconsistent.
+      }
+    }
+    throw error;
+  }
+}
+
 function ensureBridgeScripts(dataDir: string): {
   readonly piExtensionPath: string;
   readonly mcpStdioPath: string;
@@ -364,15 +466,16 @@ function ensureBridgeScripts(dataDir: string): {
   mkdirSync(bridgeDir, {recursive: true});
   const piExtensionPath = join(bridgeDir, 'pi-host-bridge-extension.mjs');
   const mcpStdioPath = join(bridgeDir, 'mcp-host-bridge.mjs');
-  writeFileSync(piExtensionPath, PI_BRIDGE_EXTENSION_SOURCE, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-  writeFileSync(mcpStdioPath, MCP_STDIO_BRIDGE_SOURCE, {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
+  writeScriptIfChangedAtomic(piExtensionPath, PI_BRIDGE_EXTENSION_SOURCE);
+  writeScriptIfChangedAtomic(mcpStdioPath, MCP_STDIO_BRIDGE_SOURCE);
   return {piExtensionPath, mcpStdioPath, bridgeDir};
+}
+
+function tokensMatchConstantTime(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, 'utf8');
+  const b = Buffer.from(expected, 'utf8');
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
 }
 
 function readJsonRequest(
@@ -466,7 +569,7 @@ export async function startHostToolBridgeServer(
     const providedToken = req.headers[BRIDGE_HEADER];
     if (
       typeof providedToken !== 'string' ||
-      providedToken !== token ||
+      !tokensMatchConstantTime(providedToken, token) ||
       req.method !== 'POST'
     ) {
       writeJsonResponse(res, 401, {ok: false, error: 'Unauthorized'});
@@ -583,6 +686,8 @@ export async function startHostToolBridgeServer(
     async close() {
       if (closed) return;
       closed = true;
+      server.closeIdleConnections?.();
+      server.closeAllConnections?.();
       await new Promise<void>(resolve => server.close(() => resolve()));
       rmSync(toolsFilePath, {force: true});
       if (claudeMcpConfigPath) rmSync(claudeMcpConfigPath, {force: true});

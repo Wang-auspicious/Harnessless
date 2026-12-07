@@ -837,7 +837,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (get(thread.id).status === 'running') status(thread.id, 'ready');
       return result;
     } catch (error) {
-      if (getChiefThread(store, thread.id)?.status === 'running') {
+      const latestStatus = getChiefThread(store, thread.id)?.status;
+      if (latestStatus !== 'paused' && latestStatus !== 'awaiting_human') {
         const message = error instanceof Error ? error.message : String(error);
         status(thread.id, 'failed', message);
         master.chiefHeartbeat.observe({
@@ -1825,7 +1826,13 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             );
       workers.push(...result.workers);
       head = result.head;
-      if (singleSlice && group.some(w => !w.readOnly)) {
+      if (
+        singleSlice &&
+        group.some(w => !w.readOnly) &&
+        head &&
+        head !== thread.baseCommit &&
+        result.workers.some(w => Boolean((w as {artifact?: unknown}).artifact))
+      ) {
         await serverCheckpoint(
           thread,
           'slice-' + head.slice(0, 12),
@@ -2222,12 +2229,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       : [];
     const scopeLine =
       input.thread.targetFiles.length > 0
-        ? input.thread.targetFiles.join(', ')
+        ? input.isReadOnly
+          ? `只读审校关注文件（严禁修改工作区文件）：${input.thread.targetFiles.join(', ')}`
+          : input.thread.targetFiles.join(', ')
         : input.isReadOnly
           ? '只读探测（严禁修改工作区文件）'
           : '当前工作区（按任务目标最小范围修改）';
     const verificationContract = input.isReadOnly
-      ? '- 先用真实工具读取相关文件，再输出结论；每条发现必须引用真实 `path:line` 与实际输出，禁止臆测。'
+      ? '- 先用真实工具读取相关文件，可使用只读验证命令（如 `git diff`、`git status`、`npm test`、`node -e`）核查代码与测试，严禁修改/写入任何工作区文件或执行 `git commit`；每条发现必须引用真实 `path:line` 与实际输出，禁止臆测。'
       : '- 修改代码前先读取相关规格与源码；完成后必须运行项目真实校验/测试命令（如 `npm test` / `npm run typecheck`），在交付总结里给出修改文件清单、实测命令与退出码。';
 
     const sections = [
@@ -2512,6 +2521,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             bot.soul ? `# SOUL\n${bot.soul}` : '',
             bot.agentsDoc ? `# AGENTS\n${bot.agentsDoc}` : '',
             `你当前作为独立工作线程「${thread.title}」（线程 ID: ${thread.id}${thread.slot ? `，序号槽位: ${thread.slot}` : ''}）运行，归属 Bot 为「${bot.botName} (${bot.botId})」。请使用原生工具基于真实代码与命令输出完成任务；若用户使用中文，请用自然简洁的简体中文回复。`,
+            isReadOnly
+              ? '严格只读约束：允许读取文件以及通过 Bash 运行只读核查/测试命令（如 `git diff`、`git status`、`npm test`、`node -e`），但严禁修改或写入工作区文件、严禁执行 `git commit` / `git checkout` / `git reset`。'
+              : '',
             turnCommunicationContract(false),
           ]
             .filter(Boolean)
@@ -2720,7 +2732,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             toolsOverride:
               targetCli === 'pi'
                 ? isReadOnly
-                  ? 'read,ls,find,grep'
+                  ? 'read,bash,ls,find,grep'
                   : 'read,bash,edit,write,grep,find,ls'
                 : undefined,
             persistSession: !benchmarkModelLocked(),
@@ -3333,8 +3345,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       orchTaskId: orchTask.id,
       dispatchId: dispatched.dispatch.id,
       asyncDispatched: true,
-      note: `已异步派发线程（${get(id).modelLabel || effectiveCli}，Dispatch ${dispatched.dispatch.id}），无需阻塞等待；回复正在实时流式输出并已显示在左侧线程栏。`,
+      nextAction:
+        'Child thread is running asynchronously in background. End your current turn now and do NOT run sleep or polling loops; the host will automatically wake you with the full report when finished.',
+      note: `已异步派发线程（${get(id).modelLabel || effectiveCli}，Dispatch ${dispatched.dispatch.id}），请立刻结束当前回合且不要在 Bash 中执行 sleep 或轮询；子线程完成后宿主会自动唤醒你并附上完整报告。`,
     };
+  }
+
+  function isReadOnlyReviewThreadIntent(
+    input: ChiefToolInput<'thread_spawn'>,
+  ): boolean {
+    if (input.threadKind === 'research') return true;
+    const botId = input.botId?.trim().toLowerCase() ?? '';
+    if (
+      botId === 'independent-critic' ||
+      botId === 'qa-visual-verifier' ||
+      botId === 'agent-reviewer'
+    ) {
+      return true;
+    }
+    const text = `${input.title ?? ''}\n${input.goal ?? ''}`;
+    if (
+      /(?:只读|read[\s-]?only).{0,24}(?:审校|审查|评审|复核|核查|检查|review|audit|verify)|(?:审校|审查|code\s*review|review).{0,24}(?:只读|不修改|禁止修改|不要修改|read[\s-]?only|do\s+not\s+modify|no\s+edits?)/i.test(
+        text,
+      )
+    ) {
+      return true;
+    }
+    return false;
   }
 
   return {
@@ -3348,14 +3385,19 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
       const effectiveMode = input.mode ?? 'single_worker';
+      const readOnlyReviewIntent = isReadOnlyReviewThreadIntent(input);
       const requestedKind =
         input.threadKind ??
-        ((isPlanningBot(input.botId) || Boolean(input.cliId || input.model)) &&
-        !scope.length
-          ? 'bot_task'
-          : undefined);
+        (readOnlyReviewIntent
+          ? 'research'
+          : (isPlanningBot(input.botId) ||
+                Boolean(input.cliId || input.model)) &&
+              !scope.length
+            ? 'bot_task'
+            : undefined);
       const lightweight =
         !input.repoId ||
+        readOnlyReviewIntent ||
         ((requestedKind === 'bot_task' ||
           requestedKind === 'conversation' ||
           requestedKind === 'research') &&
@@ -3499,7 +3541,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .run(boundTask.id, id);
         const shouldAutoStart =
           input.autoStart ??
-          (threadKind === 'conversation' || threadKind === 'bot_task');
+          (threadKind === 'conversation' ||
+            threadKind === 'bot_task' ||
+            threadKind === 'research');
         if (shouldAutoStart) {
           return launchLightweight(get(id), sess, input.goal);
         }
@@ -3692,11 +3736,27 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         publishThreadSnapshot(store, master, id);
       }
       if (input.autoStart) {
-        await this.thread_steer({
-          threadId: id,
-          action: 'continue',
-          instruction: input.goal,
-        });
+        try {
+          await this.thread_steer({
+            threadId: id,
+            action: 'continue',
+            instruction: input.goal,
+          });
+        } catch (error) {
+          const latest = getChiefThread(store, id);
+          if (
+            latest &&
+            latest.status !== 'failed' &&
+            latest.status !== 'paused'
+          ) {
+            status(
+              id,
+              'failed',
+              error instanceof Error ? error.message : String(error),
+            );
+          }
+          throw error;
+        }
       }
       return get(id);
     },
@@ -4231,12 +4291,18 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     thread_inspect_trace(input: ChiefToolInput<'thread_inspect_trace'>) {
       const thread = get(input.threadId, true);
-      return readThreadIntermediateTrace(sql, thread.id, {
+      const trace = readThreadIntermediateTrace(sql, thread.id, {
         kinds: input.kinds,
         limit: input.limit,
         includeNativeTailLines: input.includeNativeTailLines,
         nativeSessionFile: resolveThreadTranscriptPath(thread.id),
       });
+      return {
+        ...trace,
+        status: thread.status,
+        lastSummary: thread.lastSummary,
+        entryCount: trace.entries.length,
+      };
     },
     thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
       const thread = get(input.threadId, true);
