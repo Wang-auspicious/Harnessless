@@ -1,3 +1,4 @@
+import {sessionStore} from '../../store/session-store.ts';
 import {ApprovalReceipt} from './approval/ApprovalReceipt.tsx';
 import {ChatApprovalDock} from './approval/ChatApprovalDock.tsx';
 import type {SuperAgentAttentionItem} from '../../../../shared/twin-checkpoint-types.ts';
@@ -3188,18 +3189,14 @@ function MasterChatContent({
                           displayRun.mode ?? session?.executionMode ?? 'auto',
                         thinkingLevel: canSetEffort ? thinkingLevel : undefined,
                       };
-                      await v4Api.resolveSessionDecision(
-                        activeId,
-                        input.entryId,
-                        {
-                          optionId: input.optionId,
-                          label: input.label,
-                          composerRun: nextRun,
-                          thinkingLevel: canSetEffort
-                            ? thinkingLevel
-                            : undefined,
-                        },
-                      );
+                      await sessionStore.resolveDecision({
+                        sessionId: activeId,
+                        entryId: input.entryId,
+                        optionId: input.optionId,
+                        label: input.label,
+                        composerRun: nextRun,
+                        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+                      });
                     }}
                     onOpenLightbox={openGalleryLightbox}
                     onImageClick={openSingleLightbox}

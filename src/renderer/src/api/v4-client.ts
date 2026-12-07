@@ -1,7 +1,14 @@
+import type {ForgePreloadBridge} from '../../../shared/api.ts';
 import type {
   ChatReasoningEffort,
   ConversationRunOptions,
 } from '../../../shared/v4-types.ts';
+
+declare global {
+  interface Window {
+    readonly harnessless?: ForgePreloadBridge;
+  }
+}
 /**
  * Typed HTTP + Multiplexed SSE client for SDLC-Studio v4 (`/api/v4/*`).
  */
@@ -1399,6 +1406,21 @@ export const v4Api = {
     readonly events: readonly UnifiedThreadEventItem[];
     readonly hiddenEventIds?: readonly string[];
   }> => v4Fetch(`/api/v4/threads/${encodeURIComponent(threadId)}/events`),
+
+  pickDirectory: async (): Promise<string | null> => {
+    if (window.harnessless?.pickDirectory) {
+      return window.harnessless.pickDirectory();
+    }
+    return null;
+  },
+
+  openExternal: async (url: string): Promise<boolean> => {
+    if (window.harnessless?.openExternal) {
+      return window.harnessless.openExternal(url);
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return true;
+  },
 
   steerThread: (
     threadId: string,

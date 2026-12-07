@@ -231,24 +231,28 @@ test('NativeSessionRunner launches persistent tool-enabled CLI, bridges host too
     );
     assert.ok(binding?.sessionFile?.endsWith('.jsonl'));
 
-    const toolEvents = events
-      .filter(e => e.type === 'v4.chief.tool')
-      .map(e => e.event);
+    const journalEntries = events
+      .filter(e => e.type === 'session.journal.entry')
+      .map(e => e.entry);
+    const toolEntries = journalEntries.filter(e => e.kind === 'tool_call');
     assert.ok(
-      toolEvents.some(e => e.tool === 'Read' && e.status === 'completed'),
-    );
-    assert.ok(
-      toolEvents.some(
-        e => e.tool === 'plan_update' && e.status === 'completed',
+      toolEntries.some(
+        e => e.payload['tool'] === 'Read' && e.status === 'completed',
       ),
     );
-    assert.ok(!toolEvents.some(e => e.tool === 'protocol'));
+    assert.ok(
+      toolEntries.some(
+        e => e.payload['tool'] === 'plan_update' && e.status === 'completed',
+      ),
+    );
+    assert.ok(!toolEntries.some(e => e.payload['tool'] === 'protocol'));
 
-    const statusWithThinking = events
-      .filter(e => e.type === 'v4.chief.status')
-      .map(e => e.status)
-      .find(s => Boolean(s.summary?.includes('Analyzing README')));
-    assert.ok(statusWithThinking);
+    const thinkingEntry = journalEntries.find(
+      e =>
+        e.kind === 'thinking' &&
+        String(e.payload['text'] ?? '').includes('Analyzing README'),
+    );
+    assert.ok(thinkingEntry);
   } finally {
     await runtime.stop();
     rmSync(root, {recursive: true, force: true});

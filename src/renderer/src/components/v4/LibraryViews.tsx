@@ -49,7 +49,6 @@ export interface LibraryViewsProps {
   ) => Promise<void>;
   readonly onRetryTask: (taskId: string) => Promise<void>;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
-  readonly onSwitchToLegacy: () => void;
   readonly onReportFinding?: (finding: ShipReviewFinding) => void;
 }
 

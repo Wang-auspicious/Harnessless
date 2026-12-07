@@ -16,20 +16,15 @@ import {
   botRoomSessionId,
   isBotHomeRoom,
 } from '../../../../../shared/bot-group.ts';
-import type {
-  SessionJournalEntry,
-  SessionTurnSnapshot,
-} from '../../../../../shared/session-journal-types.ts';
 import {v4Api} from '../../../api/v4-client.ts';
 import type {DiscoveredLocalCli} from '../../../../../main/providers/local-cli-discovery.ts';
 import {
-  applySupersededAttempt,
-  createOptimisticRetryState,
+  sessionStore,
+  useSessionChannelState,
+} from '../../../store/session-store.ts';
+import {
   isActiveTurnState,
   projectSessionTimeline,
-  shouldAcceptJournalEntry,
-  shouldAcceptTurnStateUpdate,
-  upsertSessionJournalEntry,
 } from '../../session/session-timeline-projection.ts';
 import {SessionActionButton} from '../../session/SessionComposer.tsx';
 import {SessionTimeline} from '../../session/SessionTimeline.tsx';
@@ -113,18 +108,11 @@ export function BotGroupRoomView({
   );
   const initialized = useRef<string | null>(null);
   const [group, setGroup] = useState<BotGroup | null>(null);
-  const [journalEntries, setJournalEntries] = useState<
-    readonly SessionJournalEntry[]
-  >([]);
-  const [activeTurn, setActiveTurn] = useState<SessionTurnSnapshot | null>(
-    null,
-  );
-  const [latestTurn, setLatestTurn] = useState<SessionTurnSnapshot | null>(
-    null,
-  );
-  const [supersededByTurn, setSupersededByTurn] = useState<
-    ReadonlyMap<string, number>
-  >(() => new Map());
+  const roomChannel = useSessionChannelState(roomSessionId, 'main');
+  const journalEntries = roomChannel.entries;
+  const activeTurn = roomChannel.activeTurn;
+  const latestTurn = roomChannel.latestTurn;
+  const supersededByTurn = roomChannel.supersededByTurn;
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -137,16 +125,6 @@ export function BotGroupRoomView({
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const activeTurnRef = useRef<SessionTurnSnapshot | null>(null);
-  activeTurnRef.current = activeTurn;
-  const supersededByTurnRef =
-    useRef<ReadonlyMap<string, number>>(supersededByTurn);
-  supersededByTurnRef.current = supersededByTurn;
-  const journalEntriesRef =
-    useRef<readonly SessionJournalEntry[]>(journalEntries);
-  journalEntriesRef.current = journalEntries;
-  const latestTurnRef = useRef<SessionTurnSnapshot | null>(latestTurn);
-  latestTurnRef.current = latestTurn;
 
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
@@ -161,9 +139,13 @@ export function BotGroupRoomView({
         v4Api.getSessionJournal(roomSessionId, 'main'),
       ]);
       setGroup(groupRes.group);
-      setJournalEntries(journalRes.entries);
-      setActiveTurn(journalRes.activeTurn ?? null);
-      setLatestTurn(journalRes.latestTurn ?? journalRes.activeTurn ?? null);
+      sessionStore.hydrateChannel({
+        sessionId: roomSessionId,
+        channelId: 'main',
+        entries: journalRes.entries,
+        activeTurn: journalRes.activeTurn ?? null,
+        latestTurn: journalRes.latestTurn ?? journalRes.activeTurn ?? null,
+      });
       setError('');
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -171,77 +153,14 @@ export function BotGroupRoomView({
   }, [groupId, homeBotId, roomSessionId]);
 
   useEffect(() => {
-    setJournalEntries([]);
-    setActiveTurn(null);
-    setLatestTurn(null);
-    const emptyMap = new Map<string, number>();
-    supersededByTurnRef.current = emptyMap;
-    setSupersededByTurn(emptyMap);
     void loadRoom();
   }, [loadRoom]);
 
   useEffect(() => {
-    return v4Api.subscribeEvents(ev => {
-      if (
-        ev.type === 'session.turn.state' &&
-        ev.sessionId === roomSessionId &&
-        ev.turn
-      ) {
-        const nextTurn = ev.turn;
-        setActiveTurn(prev => {
-          if (!shouldAcceptTurnStateUpdate(prev, nextTurn)) return prev;
-          return isActiveTurnState(nextTurn.state) ? nextTurn : null;
-        });
-        setLatestTurn(prev =>
-          shouldAcceptTurnStateUpdate(prev, nextTurn) ? nextTurn : prev,
-        );
+    const releaseSse = sessionStore.connectSse();
+    const unsubEvents = sessionStore.subscribeRawEvents(ev => {
+      if (ev.type === 'session.turn.state' && ev.sessionId === roomSessionId) {
         onGroupChanged?.();
-        return;
-      }
-      if (
-        ev.type === 'session.journal.superseded' &&
-        ev.sessionId === roomSessionId &&
-        ev.turnId &&
-        typeof ev.supersededAttemptId === 'number' &&
-        typeof ev.nextAttemptId === 'number'
-      ) {
-        const supersededEvent = {
-          sessionId: ev.sessionId,
-          channelId: ev.channelId ?? 'main',
-          turnId: ev.turnId,
-          supersededAttemptId: ev.supersededAttemptId,
-          nextAttemptId: ev.nextAttemptId,
-        };
-        setSupersededByTurn(prev => {
-          const cur = prev.get(supersededEvent.turnId) ?? 0;
-          if (supersededEvent.supersededAttemptId <= cur) return prev;
-          const next = new Map(prev);
-          next.set(supersededEvent.turnId, supersededEvent.supersededAttemptId);
-          supersededByTurnRef.current = next;
-          return next;
-        });
-        setJournalEntries(prev =>
-          applySupersededAttempt(prev, supersededEvent),
-        );
-        return;
-      }
-      if (
-        ev.type === 'session.journal.entry' &&
-        ev.sessionId === roomSessionId &&
-        ev.entry
-      ) {
-        const entry = ev.entry;
-        const currentTurn = activeTurnRef.current;
-        if (
-          !shouldAcceptJournalEntry(
-            currentTurn,
-            entry,
-            supersededByTurnRef.current,
-          )
-        ) {
-          return;
-        }
-        setJournalEntries(prev => upsertSessionJournalEntry(prev, entry));
         return;
       }
       const data = ev as unknown as Record<string, unknown>;
@@ -250,6 +169,10 @@ export function BotGroupRoomView({
         onGroupChanged?.();
       }
     });
+    return () => {
+      unsubEvents();
+      releaseSse();
+    };
   }, [groupId, roomSessionId, loadRoom, onGroupChanged]);
 
   const memberBots = useMemo(
@@ -392,71 +315,25 @@ export function BotGroupRoomView({
     readonly noticePostId: string;
     readonly sourcePostId?: string;
   }): Promise<boolean> => {
-    const prevEntries = journalEntriesRef.current;
-    const prevSuperseded = new Map(supersededByTurnRef.current);
-    const prevActiveTurn = activeTurnRef.current;
-    const prevLatestTurn = latestTurnRef.current;
-    const composerRun = buildHomeComposerRun();
-    const thinkingLevel = homeBotId ? resolveHomeThinkingLevel() : undefined;
-
-    const optimistic = createOptimisticRetryState({
-      currentTurn: activeTurn ?? latestTurn,
-      sessionId: roomSessionId,
-      channelId: 'main',
-      turnId: input.turnId,
-      sourcePostId: input.sourcePostId ?? input.turnId,
-      failedAttemptId: input.attemptId,
-      modelLabel: [cliId, model].filter(Boolean).join(' · ') || null,
-    });
-    const rollback = (): void => {
-      supersededByTurnRef.current = prevSuperseded;
-      setSupersededByTurn(prevSuperseded);
-      setJournalEntries(prevEntries);
-      setActiveTurn(prevActiveTurn);
-      setLatestTurn(prevLatestTurn);
-    };
-
-    setSupersededByTurn(prev => {
-      const next = new Map(prev);
-      const cur = next.get(input.turnId) ?? 0;
-      next.set(
-        input.turnId,
-        Math.max(cur, optimistic.supersededEvent.supersededAttemptId),
-      );
-      supersededByTurnRef.current = next;
-      return next;
-    });
-    setJournalEntries(prev =>
-      applySupersededAttempt(prev, optimistic.supersededEvent),
-    );
-    setActiveTurn(optimistic.turn);
-    setLatestTurn(optimistic.turn);
     try {
-      const res = await v4Api.retrySessionTurn(roomSessionId, {
-        noticePostId: input.noticePostId,
+      const res = await sessionStore.retryTurn({
+        sessionId: roomSessionId,
+        channelId: 'main',
         turnId: input.turnId,
-        composerRun,
-        thinkingLevel,
+        noticePostId: input.noticePostId,
+        sourcePostId: input.sourcePostId ?? input.turnId,
+        failedAttemptId: input.attemptId,
+        modelLabel: [cliId, model].filter(Boolean).join(' · ') || null,
+        composerRun: buildHomeComposerRun(),
+        thinkingLevel: homeBotId ? resolveHomeThinkingLevel() : undefined,
       });
       if (!res.retried) {
-        rollback();
         await loadRoom();
         return false;
-      }
-      if (typeof res.attemptId === 'number') {
-        const syncedTurn: SessionTurnSnapshot = {
-          ...optimistic.turn,
-          turnId: res.turnId ?? optimistic.turn.turnId,
-          sourcePostId: res.sourcePostId || optimistic.turn.sourcePostId,
-          attemptId: res.attemptId,
-        };
-        setActiveTurn(syncedTurn);
-        setLatestTurn(syncedTurn);
       }
       onGroupChanged?.();
       return true;
     } catch (err) {
-      rollback();
       setError(err instanceof Error ? err.message : String(err));
       await loadRoom();
       return false;
@@ -699,18 +576,16 @@ export function BotGroupRoomView({
               onResolveDecision={async input => {
                 setError('');
                 try {
-                  await v4Api.resolveSessionDecision(
-                    roomSessionId,
-                    input.entryId,
-                    {
-                      optionId: input.optionId,
-                      label: input.label,
-                      composerRun: buildHomeComposerRun(),
-                      thinkingLevel: homeBotId
-                        ? resolveHomeThinkingLevel()
-                        : undefined,
-                    },
-                  );
+                  await sessionStore.resolveDecision({
+                    sessionId: roomSessionId,
+                    entryId: input.entryId,
+                    optionId: input.optionId,
+                    label: input.label,
+                    composerRun: buildHomeComposerRun(),
+                    thinkingLevel: homeBotId
+                      ? resolveHomeThinkingLevel()
+                      : undefined,
+                  });
                 } catch (err) {
                   setError(err instanceof Error ? err.message : String(err));
                   throw err;
@@ -824,6 +699,7 @@ export function BotGroupRoomView({
                     <SessionActionButton
                       activeTurn={activeTurn}
                       isRunning={isRunning}
+                      allowSteer={Boolean(homeBotId)}
                       canSend={canSend}
                       language={language}
                       testId="bot-group-send-btn"

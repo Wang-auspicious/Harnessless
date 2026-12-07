@@ -653,10 +653,12 @@ export class MasterAgentEngine {
     });
     this.botGroups = new BotGroupRuntime({
       db: this.store.db,
+      dataDir: this.dataDir,
       botWorkspaces: this.botWorkspaces,
       gateway: this.gateway,
       journalStore: this.sessionRunner.journalStore,
       turnMachine: this.sessionRunner.turnMachine,
+      persistentPool: this.sessionRunner.persistentPool,
       publish: event => this.publish(event as V4SseEvent),
     });
     this.specWorkflows = new SpecWorkflowService({

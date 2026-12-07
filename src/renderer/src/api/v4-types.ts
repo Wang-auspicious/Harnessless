@@ -555,8 +555,6 @@ export type {BotDelegationSpan} from '../../../main/orchestration/types.ts';
 
 export type {
   ChatReasoningEffort,
-  ChiefToolLiveEvent,
-  ChiefTurnLiveState,
   GatewayLocalSyncResult,
   TurnNoticeKind,
   TurnNoticeRecord,

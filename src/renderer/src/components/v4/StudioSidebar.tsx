@@ -233,7 +233,6 @@ export interface StudioSidebarProps {
   readonly onOpenSettings: (page?: SettingsPageId) => void;
   readonly onOpenThemes?: () => void;
   readonly onOpenInfoDialog: (kind: StudioInfoDialogKind) => void;
-  readonly onSwitchToLegacy: () => void;
   readonly busy: boolean;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
   readonly onOpenSearch?: () => void;
@@ -294,7 +293,6 @@ export function StudioSidebar({
   onOpenSettings,
   onOpenThemes,
   onOpenInfoDialog,
-  onSwitchToLegacy,
   busy,
   superagentOverview,
   onOpenSearch,
@@ -1993,20 +1991,6 @@ export function StudioSidebar({
                       {t(language, '快捷键说明', 'Keyboard shortcuts')}
                     </span>
                     <kbd>Ctrl+/</kbd>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="mp-compact-menu-row"
-                    onClick={() => {
-                      setAccountSubmenu(null);
-                      setAccountMenuOpen(false);
-                      onSwitchToLegacy();
-                    }}
-                  >
-                    <span className="mp-compact-menu-label">
-                      {t(language, '专家控制面板', 'Legacy Expert Console')}
-                    </span>
                   </button>
                   <button
                     type="button"

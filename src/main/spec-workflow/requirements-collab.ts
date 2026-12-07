@@ -1242,26 +1242,6 @@ export class RequirementsCollabEngine {
       };
     }
 
-    this.publish({
-      type: 'v4.chief.status',
-      sessionId,
-      status: {
-        sessionId,
-        postId: resolved.sourcePostId,
-        channelId: resolved.sourcePost.channelId,
-        phase: 'planning',
-        step: 1,
-        maxSteps: 1,
-        activeTool: null,
-        toolSummary: null,
-        activeWorkers: 0,
-        completedTools: 0,
-        elapsedMs: 0,
-        heartbeatAt: nowIso(),
-        message: isEn ? 'Retrying turn…' : '正在重新发起回合…',
-      },
-    });
-
     // Defer attempt startup onto a macrotask so the HTTP /retry response flushes immediately (<50ms).
     const runPromise = new Promise<void>(resolve => {
       const timer = setTimeout(() => {
@@ -3432,9 +3412,7 @@ export class RequirementsCollabEngine {
       ((session.sessionKind === 'workspace' ||
         (benchmarkLocked && session.sessionKind === 'benchmark')) &&
         (matchedAgents.some(agent => agent.handle === 'coordinator') ||
-          (!input.parentPostId &&
-            !matchedAgents.length &&
-            channelId.endsWith('-requirements'))));
+          (!input.parentPostId && !matchedAgents.length)));
     if (addressedToChief && !quickChatScope) {
       const activeTurn = this.chief.turnMachine.getActiveTurn(
         sessionId,
@@ -4172,6 +4150,7 @@ export class RequirementsCollabEngine {
       this.store.atomic(() => {
         const answer = this.postAgentNotice(session.id, {
           ...origin,
+          id: `turn-reply-${queueId}`,
           modelLabel: reply.modelLabel,
           content: reply.content,
           attachments: [
@@ -4183,12 +4162,11 @@ export class RequirementsCollabEngine {
                   ),
                 ]
               : []),
-            ...(reply.tools.length || reply.summary || reply.activity?.length
+            ...(reply.tools.length || reply.summary
               ? [
                   {
                     id: `receipts-${turnId}-a${attemptId}`,
                     reasoningSummary: reply.summary,
-                    activity: reply.activity,
                     kind: 'tool_trace',
                     title: isEn ? 'Tool receipts' : '工具执行回执',
                     traceMode: 'compact',
@@ -4493,6 +4471,7 @@ export class RequirementsCollabEngine {
       this.store.atomic(() => {
         const noticePost = this.postAgentNotice(session.id, {
           ...origin,
+          id: `turn-reply-${queueId}`,
           modelLabel: stoppedByUser
             ? isEn
               ? 'Session interrupted'
@@ -4794,65 +4773,12 @@ export class RequirementsCollabEngine {
       };
       const workerController =
         this.chief.turnMachine.registerExternalController(sessionId);
-      const startedAt = Date.now();
-      let statusEmitted = false;
-      let latestThinkingSummary = '';
-      const publishWorkerStatus = (
-        patch: Partial<
-          import('../../shared/v4-types.ts').ChiefTurnLiveState
-        > & {
-          readonly phase: import('../../shared/v4-types.ts').ChiefTurnLiveState['phase'];
-          readonly message: string;
-        },
-      ) => {
-        statusEmitted = true;
-        this.publish({
-          type: 'v4.chief.status',
-          sessionId,
-          status: {
-            sessionId,
-            postId: item.postId,
-            channelId: item.channelId,
-            step: 1,
-            maxSteps: 1,
-            activeTool: null,
-            toolSummary: null,
-            activeWorkers: 0,
-            completedTools: 0,
-            elapsedMs: Date.now() - startedAt,
-            heartbeatAt: nowIso(),
-            ...(latestThinkingSummary ? {summary: latestThinkingSummary} : {}),
-            ...patch,
-          },
-        });
-      };
       let inv;
       try {
         inv = await this.gateway
           .invokeAgentModel({
             agentId: agent.id,
             signal: workerController.signal,
-            onRetry: retry => {
-              latestThinkingSummary = '';
-              publishWorkerStatus({
-                phase: 'retrying',
-                retry,
-                summary: undefined,
-                message: isEn
-                  ? `Retrying (${retry.attempt}/${retry.maxRetries})`
-                  : `正在重试 (${retry.attempt}/${retry.maxRetries})`,
-              });
-            },
-            onThinkingText: thinking => {
-              if (workerController.signal.aborted) return;
-              latestThinkingSummary = thinking.slice(-8000);
-              publishWorkerStatus({
-                phase: 'thinking',
-                retry: undefined,
-                summary: latestThinkingSummary || undefined,
-                message: isEn ? 'Thinking' : '思考中',
-              });
-            },
             onWebFetch: call => {
               fetchCalls.set(call.id, call);
               setBlock({
@@ -5045,13 +4971,6 @@ export class RequirementsCollabEngine {
             )
             .run(markDone ? 'done' : 'queued', item.id);
         });
-        if (statusEmitted) {
-          publishWorkerStatus({
-            phase: 'failed',
-            message: notice.label,
-            error: notice.details || notice.label,
-          });
-        }
         continue;
       }
       const batchLabels = await labelToolBatches({
@@ -5344,12 +5263,6 @@ export class RequirementsCollabEngine {
           )
           .run(nowIso(), item.id);
       });
-      if (statusEmitted) {
-        publishWorkerStatus({
-          phase: 'done',
-          message: isEn ? 'Completed' : '已完成',
-        });
-      }
       count += 1;
     }
 
