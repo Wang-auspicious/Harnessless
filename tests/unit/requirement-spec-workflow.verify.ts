@@ -743,3 +743,143 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
     await rm(scratch, {recursive: true, force: true});
   }
 });
+
+test('staged workflow skips stub dump, preserves specialist modular specs/tasks on freeze, and supports living revise', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-staged-spec-'));
+  const targetWs = join(scratch, 'demo-app');
+  const dataDir = join(scratch, 'data');
+  mkdirSync(join(targetWs, 'src'), {recursive: true});
+  mkdirSync(dataDir, {recursive: true});
+  writeFileSync(
+    join(targetWs, 'package.json'),
+    JSON.stringify({name: 'demo-app', scripts: {test: 'node --test'}}),
+    'utf8',
+  );
+  const db = new DatabaseSync(join(dataDir, 'state.sqlite'));
+  try {
+    const botWorkspaces = new BotWorkspaceStore(dataDir);
+    botWorkspaces.update('independent-critic', {
+      primaryCli: 'pi',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      status: 'enabled',
+    });
+    botWorkspaces.update('architect-lead', {
+      primaryCli: 'pi',
+      model: 'opencode-go/glm-5.3-flash',
+      status: 'enabled',
+    });
+    const botGroups = new BotGroupRuntime({
+      db,
+      dataDir,
+      botWorkspaces,
+      gateway: {} as never,
+      invokeMember: async input => ({
+        text: 'APPROVE',
+        modelLabel: `pi · ${input.bot.model}`,
+      }),
+    });
+
+    const service = new SpecWorkflowService({db, botWorkspaces, botGroups});
+    const wf = await service.startWorkflow({
+      workspacePath: targetWs,
+      changeId: 'chg-staged-modular',
+      rawRequest: 'Build modular calculator with per-task specs',
+      staged: true,
+    });
+    assert.equal(wf.generatedFiles.length, 0);
+
+    const changeDir = join(targetWs, 'docs', 'changes', 'chg-staged-modular');
+    const now = new Date().toISOString();
+    writeFileSync(
+      join(changeDir, 'proposal.md'),
+      `---\nid: p1\nproject: demo-app\ntype: proposal\nstatus: draft\nversion: 1.0.0\ndepends_on: []\nupdated_at: ${now}\n---\n\n# Proposal\n\nSPECIALIST_PROPOSAL_MARKER\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'prd.md'),
+      `---\nid: prd1\nproject: demo-app\ntype: prd\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - proposal@1.0.0\nupdated_at: ${now}\n---\n\n# PRD\n\n### REQ-01: Add\nThe calculator SHALL add numbers.\n\nSPECIALIST_PRD_MARKER\n`,
+      'utf8',
+    );
+    mkdirSync(join(changeDir, 'specs', 'math'), {recursive: true});
+    writeFileSync(
+      join(changeDir, 'specs', 'math', 'spec.md'),
+      `---\nid: spec-math\nproject: demo-app\ntype: spec\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - prd@1.0.0\nupdated_at: ${now}\n---\n\n# Delta: math\n\nSPECIALIST_PROSE_MARKER_REQ-01\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'tasks.md'),
+      `---\nid: tasks1\nproject: demo-app\ntype: tasks\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n<!-- stage: P1 | name: Core -->\n- [ ] **T1** Implement add <!-- id:T1 deps:- owner:core-builder scope:src/math.ts req:REQ-01 spec:tasks/T1-add.md verify:node --test -->\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'tasks', 'T1-add.md'),
+      `---\nid: t1\nproject: demo-app\ntype: other\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - tasks@1.0.0\nupdated_at: ${now}\n---\n\n# T1: Implement add (REQ-01)\n`,
+      'utf8',
+    );
+    writeFileSync(
+      join(changeDir, 'test.md'),
+      `---\nid: test1\nproject: demo-app\ntype: test\nstatus: draft\nversion: 1.0.0\ndepends_on:\n  - spec@1.0.0\nupdated_at: ${now}\n---\n\n# Real-Environment Acceptance Plan\n\n## Runtime Environment Setup\nNode.js 24 local sandbox with isolated working directory.\n\n## End-to-End Black-Box Verification Matrix\n| Requirement | Executable Check | Expected |\n| --- | --- | --- |\n| REQ-01 | \`node --test\` | Exit code 0 |\n`,
+      'utf8',
+    );
+
+    await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+      reviewStage: 'spec',
+    });
+    // Review must NEVER clobber specialist-authored proposal.md / prd.md!
+    assert.ok(
+      readFileSync(join(changeDir, 'proposal.md'), 'utf8').includes(
+        'SPECIALIST_PROPOSAL_MARKER',
+      ),
+    );
+    assert.ok(
+      readFileSync(join(changeDir, 'prd.md'), 'utf8').includes(
+        'SPECIALIST_PRD_MARKER',
+      ),
+    );
+    service.submitDecision(wf.id, {confirmSpec: true});
+    assert.ok(
+      readFileSync(join(changeDir, 'proposal.md'), 'utf8').includes(
+        'SPECIALIST_PROPOSAL_MARKER',
+      ),
+    );
+    assert.ok(
+      readFileSync(join(changeDir, 'prd.md'), 'utf8').includes(
+        'SPECIALIST_PRD_MARKER',
+      ),
+    );
+    const frozen = service.freezeWorkflow(wf.id);
+    assert.equal(frozen.status, 'frozen');
+
+    // Specialist content must NEVER be overwritten by template stubs on freeze!
+    assert.ok(
+      readFileSync(join(changeDir, 'proposal.md'), 'utf8').includes(
+        'SPECIALIST_PROPOSAL_MARKER',
+      ),
+    );
+    assert.ok(
+      readFileSync(join(changeDir, 'prd.md'), 'utf8').includes(
+        'SPECIALIST_PRD_MARKER',
+      ),
+    );
+    const specAfterFreeze = readFileSync(
+      join(changeDir, 'specs', 'math', 'spec.md'),
+      'utf8',
+    );
+    assert.ok(specAfterFreeze.includes('SPECIALIST_PROSE_MARKER_REQ-01'));
+    assert.ok(specAfterFreeze.includes('status: frozen'));
+
+    // Living revise bumps version cleanly on the same changeId!
+    const revised = service.reviseWorkflow(wf.id, {bumpVersion: true});
+    assert.equal(revised.changeId, 'chg-staged-modular');
+    assert.equal(revised.status, 'drafting');
+    const specAfterRevise = readFileSync(
+      join(changeDir, 'specs', 'math', 'spec.md'),
+      'utf8',
+    );
+    assert.ok(specAfterRevise.includes('version: 1.1.0'));
+  } finally {
+    db.close();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});

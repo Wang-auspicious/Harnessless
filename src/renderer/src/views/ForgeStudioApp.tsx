@@ -4346,6 +4346,7 @@ export function ForgeStudioApp(): ReactElement {
               onUpdateRouting={handleUpdateRouting}
               onPostCollab={handlePostCollab}
               twinGraph={twinGraph}
+              sessionPlan={sessionPlan}
               onRollbackTwin={handleRollbackTwin}
               onOpenFullTwinGraph={() => handleSelectNav('twin')}
               focusedFlowTask={focusedFlowTask}

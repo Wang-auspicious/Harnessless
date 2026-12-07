@@ -56,6 +56,40 @@ function toFlowStatus(status: SessionPlanTaskStatus): DrawerTaskItem['status'] {
   return 'pending';
 }
 
+function buildTaskSpecMarkdown(
+  phase: SessionPlanPhase,
+  task: SessionPlanTaskItem,
+): string {
+  if (task.markdown?.trim()) {
+    return task.markdown.trim();
+  }
+  const lines: string[] = [`# ${task.code}: ${task.title}`];
+  if (task.description?.trim()) {
+    lines.push('', task.description.trim());
+  }
+  const metaRows: string[] = [];
+  if (task.reqIds?.length)
+    metaRows.push(`| **需求编号** | \`${task.reqIds.join('`, `')}\` |`);
+  if (task.ownerLabel)
+    metaRows.push(`| **负责角色** | \`${task.ownerLabel}\` |`);
+  if (task.fileScope?.length)
+    metaRows.push(`| **文件域** | \`${task.fileScope.join('`, `')}\` |`);
+  if (task.deps?.length)
+    metaRows.push(`| **前置依赖** | \`${task.deps.join('`, `')}\` |`);
+  if (task.verifyCommand)
+    metaRows.push(`| **任务验收命令** | \`${task.verifyCommand}\` |`);
+  if (task.specFile)
+    metaRows.push(`| **任务规格文件** | \`${task.specFile}\` |`);
+  if (task.linkedThreadId)
+    metaRows.push(`| **执行线程** | \`${task.linkedThreadId}\` |`);
+  if (metaRows.length > 0) {
+    lines.push('', '| 属性 | 内容 |', '| --- | --- |', ...metaRows);
+  } else if (!task.description?.trim()) {
+    lines.push('', `所属阶段：${phase.title}`);
+  }
+  return lines.join('\n');
+}
+
 function toDrawerTaskItem(
   phase: SessionPlanPhase,
   task: SessionPlanTaskItem,
@@ -70,7 +104,7 @@ function toDrawerTaskItem(
     phaseTitle: phase.title,
     title: task.title,
     status,
-    markdown: `# ${task.code}: ${task.title}\n\n- **Phase**: ${phase.title}\n- **Status**: \`${task.status}\``,
+    markdown: buildTaskSpecMarkdown(phase, task),
     linkedTaskId: task.linkedThreadId ?? task.id,
   };
 }
@@ -86,6 +120,9 @@ export function CenterEdgeTaskDrawer({
   const [hovered, setHovered] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [collapsedPhases, setCollapsedPhases] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(
     () => new Set(),
   );
   const leaveTimer = useRef<number | null>(null);
@@ -327,6 +364,93 @@ export function CenterEdgeTaskDrawer({
               </section>
             );
           })}
+
+          {plan.previousPlans && plan.previousPlans.length > 0 ? (
+            <section
+              className="ced-phase-group ced-history-group"
+              data-testid="ced-previous-plans"
+            >
+              <div className="ced-phase-head" style={{cursor: 'default'}}>
+                <div className="ced-phase-left">
+                  <span className="ced-phase-code">HIST</span>
+                  <span className="ced-phase-title">
+                    {t(
+                      language,
+                      `历史轮次任务 (${plan.previousPlans.length})`,
+                      `Previous Plans (${plan.previousPlans.length})`,
+                    )}
+                  </span>
+                </div>
+              </div>
+              {plan.previousPlans.map(hist => {
+                const open = expandedHistoryIds.has(hist.id);
+                return (
+                  <div key={hist.id} className="ced-history-item">
+                    <button
+                      type="button"
+                      className="ced-phase-head"
+                      onClick={() =>
+                        setExpandedHistoryIds(prev => {
+                          const next = new Set(prev);
+                          if (next.has(hist.id)) next.delete(hist.id);
+                          else next.add(hist.id);
+                          return next;
+                        })
+                      }
+                    >
+                      <div className="ced-phase-left">
+                        <CdsIcon
+                          name={open ? 'CaretDown' : 'CaretRight'}
+                          size="xs"
+                        />
+                        <span className="ced-phase-title" title={hist.label}>
+                          {clampVisualName(hist.label, 24)}
+                        </span>
+                      </div>
+                      <span className="ced-phase-count">
+                        {hist.completedCount}/{hist.totalCount} ({hist.percent}
+                        %)
+                      </span>
+                    </button>
+                    {open ? (
+                      <div className="ced-task-list">
+                        {hist.phases.flatMap(hp =>
+                          hp.tasks.map(ht => (
+                            <div
+                              key={`${hist.id}-${ht.id}`}
+                              className={`ced-task-row ${activeTaskId === ht.id ? 'is-active' : ''}`}
+                            >
+                              <button
+                                type="button"
+                                className="ced-task-main"
+                                title={`${ht.code}: ${ht.title}`}
+                                onClick={() => {
+                                  setPinned(false);
+                                  setHovered(false);
+                                  onOpenTaskInFlow(toDrawerTaskItem(hp, ht));
+                                }}
+                              >
+                                <span
+                                  className={`ced-task-dot is-${ht.status}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="ced-task-name">
+                                  {`${ht.code}: ${ht.title}`}
+                                </span>
+                                <span className="ced-task-code">
+                                  {shortTaskCode(ht.code)}
+                                </span>
+                              </button>
+                            </div>
+                          )),
+                        )}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </section>
+          ) : null}
         </div>
       </aside>
     </div>

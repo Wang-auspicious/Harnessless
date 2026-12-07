@@ -84,3 +84,14 @@ test('botGroupReplyMentions ignores @everyone and never self-wakes the speaker',
     ['architect-lead', 'independent-reviewer'],
   );
 });
+
+test('botGroupMentions matches both display name and canonical bot id', () => {
+  const mentions = botGroupMentions(
+    '@pm-analyst @architect-lead 请核对需求变更',
+    members,
+  );
+  assert.deepEqual(
+    mentions.map(m => m.ids),
+    [['pm-analyst'], ['architect-lead']],
+  );
+});

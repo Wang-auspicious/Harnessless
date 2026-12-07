@@ -95,6 +95,7 @@ export function RequirementSpecWorkbenchView({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorText, setErrorText] = useState('');
   const [noticeText, setNoticeText] = useState('');
+  const [showArchivedWorkflows, setShowArchivedWorkflows] = useState(false);
 
   // Create form state
   const [rawRequest, setRawRequest] = useState('');
@@ -451,32 +452,75 @@ export function RequirementSpecWorkbenchView({
               <span>{workflows.length}</span>
             </div>
             <div className="rsw-list-scroll">
-              {workflows.map(wf => (
-                <button
-                  key={wf.id}
-                  type="button"
-                  className={`rsw-wf-item ${!creating && wf.id === selectedId ? 'is-selected' : ''}`}
-                  data-testid={`rsw-wf-item-${wf.changeId}`}
-                  onClick={() => {
-                    setCreating(false);
-                    setSelectedId(wf.id);
-                  }}
-                >
-                  <div className="rsw-wf-item-top">
-                    <span className="rsw-wf-change">{wf.changeId}</span>
-                    <span
-                      className={`rsw-pill ${wf.status === 'frozen' || wf.status === 'handed_off' ? 'is-ok' : wf.status === 'drifted' || wf.status === 'changes_requested' ? 'is-warn' : ''}`}
-                    >
-                      {statusLabel(wf.status, language)}
-                    </span>
-                  </div>
-                  <div className="rsw-wf-req">{wf.rawRequest}</div>
-                  <div className="rsw-wf-meta">
-                    <span>{wf.projectName}</span>
-                    <span>{formatMinute(wf.updatedAt)}</span>
-                  </div>
-                </button>
-              ))}
+              {(() => {
+                const primaryList = workflows.filter(
+                  (wf, idx) =>
+                    idx === 0 ||
+                    wf.status === 'handed_off' ||
+                    wf.status === 'frozen' ||
+                    wf.status === 'awaiting_human' ||
+                    wf.status === 'reviewing',
+                );
+                const visibleList =
+                  showArchivedWorkflows || primaryList.length === 0
+                    ? workflows
+                    : primaryList;
+                const hiddenCount = workflows.length - primaryList.length;
+                return (
+                  <>
+                    {visibleList.map(wf => (
+                      <button
+                        key={wf.id}
+                        type="button"
+                        className={`rsw-wf-item ${!creating && wf.id === selectedId ? 'is-selected' : ''}`}
+                        data-testid={`rsw-wf-item-${wf.changeId}`}
+                        onClick={() => {
+                          setCreating(false);
+                          setSelectedId(wf.id);
+                        }}
+                      >
+                        <div className="rsw-wf-item-top">
+                          <span className="rsw-wf-change">{wf.changeId}</span>
+                          <span
+                            className={`rsw-pill ${wf.status === 'frozen' || wf.status === 'handed_off' ? 'is-ok' : wf.status === 'drifted' || wf.status === 'changes_requested' ? 'is-warn' : ''}`}
+                          >
+                            {statusLabel(wf.status, language)}
+                          </span>
+                        </div>
+                        <div className="rsw-wf-req">{wf.rawRequest}</div>
+                        <div className="rsw-wf-meta">
+                          <span>{wf.projectName}</span>
+                          <span>{formatMinute(wf.updatedAt)}</span>
+                        </div>
+                      </button>
+                    ))}
+                    {hiddenCount > 0 ? (
+                      <button
+                        type="button"
+                        className="rsw-btn"
+                        style={{
+                          width: '100%',
+                          marginTop: '0.35rem',
+                          fontSize: '0.78rem',
+                        }}
+                        onClick={() => setShowArchivedWorkflows(prev => !prev)}
+                      >
+                        {showArchivedWorkflows
+                          ? t(
+                              language,
+                              `隐藏历史/草稿重试 (${hiddenCount})`,
+                              `Hide older drafts (${hiddenCount})`,
+                            )
+                          : t(
+                              language,
+                              `显示历史/草稿重试 (${hiddenCount})`,
+                              `Show older drafts (${hiddenCount})`,
+                            )}
+                      </button>
+                    ) : null}
+                  </>
+                );
+              })()}
               {!loading && workflows.length === 0 ? (
                 <div className="rsw-empty">
                   <span>
@@ -686,38 +730,62 @@ export function RequirementSpecWorkbenchView({
                   </div>
                 </section>
 
-                {/* Step 1: Grounding Evidence */}
+                {/* Step 1: Grounding Evidence (collapsed by default to keep human-actionable items first) */}
                 <section className="rsw-card" data-testid="rsw-grounding-card">
-                  <div className="rsw-card-head">
-                    <h3 className="rsw-card-title">
-                      {t(
-                        language,
-                        '1. 并行只读摸底证据',
-                        '1. Parallel Grounding Evidence',
-                      )}
-                    </h3>
-                    <span className="rsw-pill">
-                      {selected.grounding.probes.testsAndVcs.isGitRepo
-                        ? `Git · ${selected.grounding.probes.testsAndVcs.branch ?? 'HEAD'}`
-                        : t(language, '普通目录工作区', 'Non-Git workspace')}
-                    </span>
-                  </div>
-                  <div className="rsw-evidence-list">
-                    {selected.grounding.evidenceItems.map(ev => (
-                      <div key={ev.id} className="rsw-evidence-item">
-                        <div className="rsw-evidence-path">
-                          {ev.id} · {ev.category} · {ev.path}
-                        </div>
-                        <div>{ev.summary}</div>
+                  <details>
+                    <summary
+                      className="rsw-card-head"
+                      style={{cursor: 'pointer', listStyle: 'none'}}
+                    >
+                      <h3 className="rsw-card-title">
+                        {t(
+                          language,
+                          `1. 代码库摸底证据 (${selected.grounding.evidenceItems.length} 项 · ${selected.grounding.durationMs}ms)`,
+                          `1. Codebase Grounding (${selected.grounding.evidenceItems.length} items · ${selected.grounding.durationMs}ms)`,
+                        )}
+                      </h3>
+                      <div className="rsw-header-actions">
+                        <span className="rsw-pill">
+                          {selected.grounding.probes.testsAndVcs.isGitRepo
+                            ? `Git · ${selected.grounding.probes.testsAndVcs.branch ?? 'HEAD'}`
+                            : t(
+                                language,
+                                '普通目录工作区',
+                                'Non-Git workspace',
+                              )}
+                        </span>
+                        <button
+                          type="button"
+                          className="rsw-btn"
+                          onClick={e => {
+                            e.preventDefault();
+                            setSubTab('docs');
+                          }}
+                        >
+                          {t(language, '查看规格文档', 'View Spec Docs')}
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                  {selected.grounding.risks.length > 0 ? (
-                    <div className="rsw-card-sub">
-                      {t(language, '识别风险：', 'Risks: ')}
-                      {selected.grounding.risks.join(' / ')}
+                    </summary>
+                    <div
+                      className="rsw-evidence-list"
+                      style={{marginTop: '0.65rem'}}
+                    >
+                      {selected.grounding.evidenceItems.map(ev => (
+                        <div key={ev.id} className="rsw-evidence-item">
+                          <div className="rsw-evidence-path">
+                            {ev.id} · {ev.category} · {ev.path}
+                          </div>
+                          <div>{ev.summary}</div>
+                        </div>
+                      ))}
                     </div>
-                  ) : null}
+                    {selected.grounding.risks.length > 0 ? (
+                      <div className="rsw-card-sub">
+                        {t(language, '识别风险：', 'Risks: ')}
+                        {selected.grounding.risks.join(' / ')}
+                      </div>
+                    ) : null}
+                  </details>
                 </section>
 
                 {/* Step 2: Zero-History BotGroup Cross-Vendor Review */}

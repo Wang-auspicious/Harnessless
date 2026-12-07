@@ -58,6 +58,9 @@ export interface ParsedTaskMdItem {
   readonly owner: string;
   readonly checkpointId: string | null;
   readonly reqIds: readonly string[];
+  readonly scope?: readonly string[];
+  readonly specFile?: string | null;
+  readonly verifyCommand?: string | null;
   readonly lineNumber: number;
 }
 
@@ -233,6 +236,22 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
             .filter(Boolean)
         : [];
 
+    const scope =
+      meta.scope && meta.scope !== '-' && meta.scope !== 'none'
+        ? meta.scope
+            .split(',')
+            .map(s => s.trim())
+            .filter(Boolean)
+        : undefined;
+    const specFile =
+      meta.spec && meta.spec !== '-' && meta.spec !== 'none'
+        ? meta.spec.trim()
+        : null;
+    const verifyMatch = commentMatch?.[1]?.match(
+      /\bverify\s*:\s*([^|]+?)(?=\s+(?:id|parent|deps|owner|scope|req|cp|checkpoint|spec)\s*:|$)/i,
+    );
+    const verifyCommand = verifyMatch?.[1]?.trim() || null;
+
     if (!stageSeen.has(currentStage.stageId)) {
       stages.push(currentStage);
       stageSeen.add(currentStage.stageId);
@@ -256,6 +275,9 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
             ? meta.checkpoint
             : null,
       reqIds,
+      ...(scope && scope.length > 0 ? {scope} : {}),
+      ...(specFile ? {specFile} : {}),
+      ...(verifyCommand ? {verifyCommand} : {}),
       lineNumber,
     });
     indentStack.push({indent, id: explicitId});

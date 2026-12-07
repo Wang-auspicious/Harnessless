@@ -282,6 +282,14 @@ export function SessionTurnView({
           data-testid="session-timeline-thinking"
           data-seq={block.seq}
         >
+          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
+            <div className="session-sender-tag">
+              <span>{block.authorName}</span>
+              {block.modelLabel ? (
+                <span className="session-sender-model">{block.modelLabel}</span>
+              ) : null}
+            </div>
+          ) : null}
           <ClaudeThinkingCard
             thinkingText={block.text}
             isStreaming={block.isStreaming}
@@ -298,6 +306,14 @@ export function SessionTurnView({
           data-testid="session-timeline-tool-batch"
           data-seq={block.seq}
         >
+          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
+            <div className="session-sender-tag">
+              <span>{block.authorName}</span>
+              {block.modelLabel ? (
+                <span className="session-sender-model">{block.modelLabel}</span>
+              ) : null}
+            </div>
+          ) : null}
           <ClaudeToolActivityStack
             items={block.items}
             language={language}
@@ -340,7 +356,7 @@ export function SessionTurnView({
               : null
           }
         >
-          {block.isGroupRoom && block.authorName ? (
+          {block.isGroupRoom && block.authorName && !block.hideAuthorHeader ? (
             <div className="session-sender-tag">
               <span>{block.authorName}</span>
               {block.modelLabel ? (

@@ -586,6 +586,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   const git = new TaskGitCandidate(runner);
   const root = join(ctx.dataDir, 'worktrees', 'chief');
   const now = () => new Date().toISOString();
+  const lastTouchMsByThread = new Map<string, number>();
   function event(
     threadId: string,
     kind: string,
@@ -604,12 +605,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         'worker-progress',
         'worker-end',
         'assistant-message',
+        'thinking',
         'tool-call',
+        'tool-result',
         'native-prompt',
         'checkpoint',
       ].includes(kind)
-    )
+    ) {
       master.chiefHeartbeat.observe({threadId, kind: 'progress', detail: kind});
+      const nowMs = Date.now();
+      const prevTouch = lastTouchMsByThread.get(threadId) ?? 0;
+      if (nowMs - prevTouch >= 5_000) {
+        lastTouchMsByThread.set(threadId, nowMs);
+        sql
+          .prepare('UPDATE chief_threads SET updated_at=? WHERE id=?')
+          .run(createdAt, threadId);
+      }
+    }
     const eventId =
       existingId ??
       Number(
@@ -623,9 +635,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     if (existingId !== undefined) {
       sql
         .prepare(
-          "UPDATE chief_thread_events SET data_json=?, created_at=CASE WHEN kind='native-prompt' THEN created_at ELSE ? END WHERE thread_id=? AND kind=? AND id=?",
+          "UPDATE chief_thread_events SET kind=?, data_json=?, created_at=CASE WHEN kind='native-prompt' THEN created_at ELSE ? END WHERE thread_id=? AND id=?",
         )
-        .run(JSON.stringify(payload), createdAt, threadId, kind, existingId);
+        .run(kind, JSON.stringify(payload), createdAt, threadId, existingId);
     }
     const data =
       payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -2257,7 +2269,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       '## 执行与交付标准',
       verificationContract,
       '- 若遇到真正需要拍板的产品/接口/实现方案分叉（存在 2 个及以上合理方案且影响后续修改），不要擅自猜选或草草结束：先简要说明发现的事实，然后在回复末尾输出一个结构化问题卡片标签，线程将自动暂停等待人类或主管 Bot 拍板后继续执行：',
-      '  <harnessless_decision>{"question":"简明问题","context":"关键事实与权衡","options":[{"id":"a","label":"方案A（简短白话）","summary":"影响与优点"},{"id":"b","label":"方案B（简短白话）","summary":"影响与优点"}],"recommendedOptionId":"a"}</harnessless_decision>',
+      '  `<harnessless_decision>{"question":"简明问题","context":"关键事实与权衡","options":[{"id":"a","label":"方案A（简短白话）","summary":"影响与优点"},{"id":"b","label":"方案B（简短白话）","summary":"影响与优点"}],"recommendedOptionId":"a"}</harnessless_decision>`',
     ];
     return sections.join('\n');
   }
@@ -2443,12 +2455,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     let cwd: string | undefined;
     try {
       const sess = store.v4.getSession(thread.sessionId);
+      const repoPath = thread.repoId
+        ? store.getRepository(thread.repoId)?.localPath
+        : undefined;
+      const worktreeDir =
+        thread.worktreePath && existsSync(thread.worktreePath)
+          ? thread.worktreePath
+          : undefined;
       cwd =
-        sess?.workspacePath &&
+        worktreeDir ??
+        (repoPath && existsSync(repoPath) ? repoPath : undefined) ??
+        (sess?.workspacePath &&
         sess.workspacePath !== '.' &&
         existsSync(sess.workspacePath)
           ? sess.workspacePath
-          : undefined;
+          : undefined);
       const review = orchMeta
         ? await master.runAcceptance.reviewInput(orchMeta.taskId)
         : null;
@@ -2539,6 +2560,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         sender,
       });
 
+      const liveToolEvents = new Map<string, number>();
       const shellEvents = new Map<
         string,
         {
@@ -2702,21 +2724,66 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             onResponseText,
             onPlan: items =>
               event(thread.id, 'plan-updated', {items, workerId}),
+            onToolEvent: ev => {
+              const callId = ev.callId || `live-${Date.now()}`;
+              const prevId = liveToolEvents.get(callId);
+              const rawPath =
+                typeof ev.args?.['file_path'] === 'string'
+                  ? ev.args['file_path']
+                  : typeof ev.args?.['path'] === 'string'
+                    ? ev.args['path']
+                    : undefined;
+              const rawCommand =
+                typeof ev.args?.['command'] === 'string'
+                  ? ev.args['command']
+                  : undefined;
+              const eventId = event(
+                thread.id,
+                ev.phase === 'start' ? 'tool-call' : 'tool-result',
+                {
+                  workerId,
+                  callId,
+                  toolName: ev.toolName,
+                  path: rawPath,
+                  command: rawCommand,
+                  toolInput: ev.args,
+                  output: ev.summary,
+                  status:
+                    ev.phase === 'start'
+                      ? 'running'
+                      : ev.ok === false
+                        ? 'failed'
+                        : 'completed',
+                },
+                prevId,
+              );
+              liveToolEvents.set(callId, eventId);
+              if (ev.phase === 'start') {
+                // Seal current partial thinking segment so subsequent thinking/text orders chronologically after this tool call.
+                partialThinkingId = undefined;
+                partialReplyId = undefined;
+              }
+            },
             onShellCalls: calls => {
               for (const call of calls) {
                 const prev = shellEvents.get(call.id);
                 if (prev?.call === call) continue;
+                const prevEventId =
+                  prev?.eventId ?? liveToolEvents.get(call.id);
                 const eventId = event(
                   thread.id,
-                  'tool-call',
+                  call.state === 'running' ? 'tool-call' : 'tool-result',
                   {
                     workerId,
+                    callId: call.id,
                     toolName: call.toolName,
+                    command: call.shell.command,
                     shell: call.shell,
-                    status: call.state,
+                    status: call.state === 'done' ? 'completed' : call.state,
                   },
-                  prev?.eventId,
+                  prevEventId,
                 );
+                liveToolEvents.set(call.id, eventId);
                 shellEvents.set(call.id, {eventId, call});
               }
             },
@@ -2785,6 +2852,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         workerLabels,
       );
       if (
+        liveToolEvents.size === 0 &&
         labeledWorkerActivity.some(
           entry => entry.kind === 'tool' && entry.batchLabel,
         )
@@ -2885,12 +2953,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           text: extractedThinking,
         });
       }
-      event(thread.id, 'tool-call', {
-        tool: 'model_invoke',
-        status: 'completed',
-        model: inv.modelLabel,
-        summary: `${bot.botName} 已完成响应 (${inv.modelLabel})`,
-      });
       const attachments = (inv.toolTraces ?? []).flatMap(trace =>
         trace.publication
           ? [
@@ -2903,31 +2965,110 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             ]
           : [],
       );
+      const synthesizeFileChangeFromInput = (
+        toolName: string,
+        path: string | undefined,
+        toolInput: Readonly<Record<string, unknown>> | undefined,
+      ) => {
+        if (!path || !toolInput) return undefined;
+        const lower = toolName.toLowerCase();
+        if (lower === 'write' && typeof toolInput['content'] === 'string') {
+          const lines = toolInput['content'].split(/\r?\n/);
+          const preview = lines
+            .slice(0, 120)
+            .map(l => `+${l}`)
+            .join('\n');
+          return {
+            operation: 'write' as const,
+            created: true,
+            path,
+            added: lines.length,
+            removed: 0,
+            patch: `--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${preview}${lines.length > 120 ? `\n... (+${lines.length - 120} more lines)` : ''}`,
+          };
+        }
+        if (lower === 'edit') {
+          const edits = Array.isArray(toolInput['edits'])
+            ? (toolInput['edits'] as Array<Record<string, unknown>>)
+            : typeof toolInput['oldText'] === 'string' ||
+                typeof toolInput['old_string'] === 'string'
+              ? [toolInput as Record<string, unknown>]
+              : [];
+          if (edits.length === 0) return undefined;
+          let added = 0;
+          let removed = 0;
+          const hunks: string[] = [];
+          for (const ed of edits) {
+            const oldStr = String(ed['oldText'] ?? ed['old_string'] ?? '');
+            const newStr = String(ed['newText'] ?? ed['new_string'] ?? '');
+            const oldLines = oldStr ? oldStr.split(/\r?\n/) : [];
+            const newLines = newStr ? newStr.split(/\r?\n/) : [];
+            removed += oldLines.length;
+            added += newLines.length;
+            hunks.push(
+              [
+                `@@ -1,${oldLines.length} +1,${newLines.length} @@`,
+                ...oldLines.slice(0, 60).map(l => `-${l}`),
+                ...newLines.slice(0, 60).map(l => `+${l}`),
+              ].join('\n'),
+            );
+          }
+          return {
+            operation: 'edit' as const,
+            path,
+            added,
+            removed,
+            patch: `--- a/${path}\n+++ b/${path}\n${hunks.join('\n')}`,
+          };
+        }
+        return undefined;
+      };
       for (const trace of inv.toolTraces ?? []) {
-        if (
-          !trace.fileChange &&
-          !trace.fileRead &&
-          !trace.toolInput &&
-          !trace.publication &&
-          !trace.artifactOpen &&
-          trace.toolName !== 'Artifact'
-        )
-          continue;
-        event(thread.id, 'tool-result', {
-          workerId,
-          callId: trace.callId,
-          toolName: trace.toolName,
-          status: trace.ok ? 'completed' : 'failed',
-          path: trace.fileChange?.path ?? trace.fileRead?.path,
-          output: trace.fileChange?.patch ?? trace.summary,
-          fileRead: trace.fileRead,
-          toolInput: trace.toolInput,
-          diffAdd: trace.fileChange?.added,
-          diffDel: trace.fileChange?.removed,
-          fileChange: trace.fileChange,
-          publication: trace.publication,
-          artifactOpen: trace.artifactOpen,
-        });
+        const existingEventId = trace.callId
+          ? liveToolEvents.get(trace.callId)
+          : undefined;
+        const traceCommand =
+          typeof trace.toolInput?.['command'] === 'string'
+            ? trace.toolInput['command']
+            : undefined;
+        const tracePath =
+          trace.fileChange?.path ??
+          trace.fileRead?.path ??
+          (typeof trace.toolInput?.['file_path'] === 'string'
+            ? trace.toolInput['file_path']
+            : typeof trace.toolInput?.['path'] === 'string'
+              ? trace.toolInput['path']
+              : undefined);
+        const resolvedFileChange =
+          trace.fileChange ??
+          (trace.ok
+            ? synthesizeFileChangeFromInput(
+                trace.toolName,
+                tracePath,
+                trace.toolInput,
+              )
+            : undefined);
+        event(
+          thread.id,
+          'tool-result',
+          {
+            workerId,
+            callId: trace.callId,
+            toolName: trace.toolName,
+            status: trace.ok ? 'completed' : 'failed',
+            path: tracePath,
+            command: traceCommand,
+            output: resolvedFileChange?.patch ?? trace.summary,
+            fileRead: trace.fileRead,
+            toolInput: trace.toolInput,
+            diffAdd: resolvedFileChange?.added,
+            diffDel: resolvedFileChange?.removed,
+            fileChange: resolvedFileChange,
+            publication: trace.publication,
+            artifactOpen: trace.artifactOpen,
+          },
+          existingEventId,
+        );
       }
       const parsedDecision = parseWorkerDecisionBlock(replyText);
       const displayReplyText = parsedDecision

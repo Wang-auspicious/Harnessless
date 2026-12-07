@@ -9,13 +9,12 @@ import {
 import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
-  type FlowCanvasLevel,
   type FlowCardNode,
-  type FlowNodeStatus,
   type FlowPlanLike,
   type ParsedTasksMdResult,
 } from '../../../../main/orchestration/spec-task-graph.ts';
 import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.ts';
+import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
@@ -30,6 +29,7 @@ import './execution-flow-canvas.css';
 export interface ExecutionFlowCanvasProps {
   readonly sessionTitle: string;
   readonly liveThreads: readonly UnifiedThreadProjection[];
+  readonly sessionPlan?: SessionPlanView | null;
   readonly activePlan?: FlowPlanLike | null;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly parsedTasksMd?: ParsedTasksMdResult | null;
@@ -90,238 +90,44 @@ function edgePath(
   };
 }
 
-function buildFocusedTaskHorizontalLevel(
-  task: DrawerTaskItem,
-  sessionTitle: string,
-  liveThreads: readonly UnifiedThreadProjection[],
-  language: StudioLang,
-): FlowCanvasLevel {
-  const isEn = language === 'en';
-  const linkedThread =
-    liveThreads.find(th => th.botId === 'core-builder') ??
-    liveThreads[0] ??
-    null;
-  const isDone = task.status === 'passed';
-  const isRunning = task.status === 'active';
-  const isFailed = task.status === 'failed';
-  const stepStatus = (idx: number): FlowNodeStatus => {
-    if (isDone) return 'done';
-    if (isFailed) return idx < 2 ? 'done' : idx === 2 ? 'failed' : 'pending';
-    if (isRunning)
-      return idx === 0 ? 'done' : idx === 1 ? 'running' : 'pending';
-    return 'pending';
-  };
-
-  const nodes: FlowCardNode[] = [
-    {
-      id: `${task.id}:cp-scan`,
-      title: isEn ? 'Contract & Scope Scan' : '契约与边界扫描',
-      subtitle: 'PM / Architect',
-      description: isEn
-        ? `Lock spec & file scope for ${task.code}`
-        : `锁定 ${task.code} 规格契约与隔离工作树基线`,
-      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 1' : '检查点 1'}`,
-      stageTone: 'ingest',
-      status: stepStatus(0),
-      metricLabel:
-        isDone || isRunning
-          ? isEn
-            ? 'Baseline ready'
-            : '基线已就绪'
-          : isEn
-            ? 'Queued'
-            : '待启动',
-      durationLabel: '—',
-      brand: 'pi',
-      col: 0,
-      row: 0,
-      checkpointId: `${task.id}-cp1`,
-      linkedThreadId: linkedThread?.threadId ?? null,
-      linkedTaskId: task.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: isEn ? 'Task' : '子任务',
-          value: `${task.code} · ${task.title}`,
-          status: 'ok',
-        },
-        {key: isEn ? 'Phase' : '阶段', value: task.phaseTitle},
-      ],
-      outputRows: [
-        {
-          key: isEn ? 'Status' : '状态',
-          value: task.status,
-          status: isDone ? 'ok' : isFailed ? 'error' : 'warn',
-        },
-      ],
-      diffSummary: null,
-    },
-    {
-      id: `${task.id}:cp-impl`,
-      title: `Task ${task.code}: ${task.title}`,
-      subtitle: linkedThread?.modelLabel || 'pi',
-      description: isEn
-        ? 'Implement scoped changes in workspace'
-        : '在工作区实施最小改动并自检',
-      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 2' : '检查点 2'}`,
-      stageTone: 'generate',
-      status: stepStatus(1),
-      metricLabel: isDone
-        ? isEn
-          ? 'Completed'
-          : '已完成'
-        : isRunning
-          ? isEn
-            ? 'Editing…'
-            : '实现中…'
-          : isEn
-            ? 'Pending'
-            : '待执行',
-      durationLabel: '—',
-      brand: 'pi',
-      col: 1,
-      row: 0,
-      checkpointId: `${task.id}-cp2`,
-      linkedThreadId: linkedThread?.threadId ?? null,
-      linkedTaskId: task.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: isEn ? 'Subtask' : '子任务',
-          value: `${task.code} · ${task.title}`,
-          status: 'ok',
-        },
-      ],
-      outputRows: [
-        {
-          key: isEn ? 'Execution' : '执行结果',
-          value: isDone ? 'done' : task.status,
-          status: isDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: null,
-    },
-    {
-      id: `${task.id}:cp-gate`,
-      title: isEn ? 'Gate & Cold Review' : '门禁实测与异构冷审',
-      subtitle: 'Critic / QA Bot',
-      description: isEn
-        ? 'Verify build/test exit codes and cold-review diff'
-        : '运行真实构建与单测门禁，完成零历史异构审查',
-      stageLabel: `${task.phaseCode} · ${isEn ? 'Step 3' : '检查点 3'}`,
-      stageTone: 'verify',
-      status: stepStatus(2),
-      metricLabel: isDone
-        ? isEn
-          ? 'Gate passed'
-          : '门禁通过'
-        : isFailed
-          ? isEn
-            ? 'Blocked'
-            : '门禁拦截'
-          : isEn
-            ? 'Awaiting impl'
-            : '等待实现',
-      durationLabel: '—',
-      brand: 'pi',
-      col: 2,
-      row: 0,
-      checkpointId: `${task.id}-cp3`,
-      linkedThreadId: linkedThread?.threadId ?? null,
-      linkedTaskId: task.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: isEn ? 'Gate' : '门禁套件',
-          value: 'typecheck + unit + cold-review',
-        },
-      ],
-      outputRows: [
-        {
-          key: isEn ? 'Verdict' : '审验结论',
-          value: isDone ? 'PASS' : isFailed ? 'BLOCKED' : 'PENDING',
-          status: isDone ? 'ok' : isFailed ? 'error' : 'muted',
-        },
-      ],
-      diffSummary: null,
-    },
-    {
-      id: `${task.id}:cp-commit`,
-      title: isEn ? 'Checkpoint Commit' : '检查点自动提交归档',
-      subtitle: 'Git Checkpoint',
-      description: isEn
-        ? 'Pin verified git commit ref for one-click rollback'
-        : '将通过门禁的改动自动提交并钉住可回滚检查点',
-      stageLabel: `${task.phaseCode} · ${isEn ? 'Commit' : '检查点 4'}`,
-      stageTone: 'review',
-      status: stepStatus(3),
-      metricLabel: isDone
-        ? isEn
-          ? 'Pinned SHA'
-          : '已钉住 Commit'
-        : isEn
-          ? 'Pending'
-          : '待归档',
-      durationLabel: '—',
-      brand: 'master',
-      col: 3,
-      row: 0,
-      checkpointId: `${task.id}-cp4`,
-      linkedThreadId: linkedThread?.threadId ?? null,
-      linkedTaskId: task.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: isEn ? 'Ref' : '检查点引用',
-          value: `refs/chief/checkpoints/${task.code}`,
-        },
-      ],
-      outputRows: [
-        {
-          key: isEn ? 'Commit' : '提交状态',
-          value: isDone ? 'Committed & Pinned' : 'Pending',
-          status: isDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: null,
-    },
-  ];
-
-  const edges = [
-    {
-      id: `e-${task.id}-1`,
-      source: nodes[0]!.id,
-      target: nodes[1]!.id,
-      label: isEn ? 'dispatch' : '派发',
-      active: isDone || isRunning || isFailed,
-    },
-    {
-      id: `e-${task.id}-2`,
-      source: nodes[1]!.id,
-      target: nodes[2]!.id,
-      label: isEn ? 'verify' : '门禁',
-      active: isDone || isFailed,
-    },
-    {
-      id: `e-${task.id}-3`,
-      source: nodes[2]!.id,
-      target: nodes[3]!.id,
-      label: isEn ? 'commit' : '提交',
-      active: isDone,
-    },
-  ];
-
-  return {
-    level: 'drilldown',
-    parentNodeId: task.id,
-    breadcrumbRoot: sessionTitle,
-    breadcrumbCurrent: `${task.phaseCode} / ${task.code} · ${task.title}`,
-    nodes,
-    edges,
-    logs: [],
-    totalDurationLabel: '—',
-    needsHumanCount: 0,
-  };
+function sessionPlanToParsedTasksMd(
+  plan: SessionPlanView | null | undefined,
+): ParsedTasksMdResult | null {
+  if (!plan || plan.phases.length === 0) return null;
+  const stages = plan.phases.map(phase => ({
+    stageId: `P${phase.order}`,
+    name: phase.title,
+  }));
+  const tasks = plan.phases.flatMap((phase, phaseIdx) =>
+    phase.tasks.map((task, taskIdx) => ({
+      id: task.id,
+      title: `${task.code}: ${task.title}`,
+      checked: task.status === 'completed',
+      stageId: `P${phase.order}`,
+      stageName: phase.title,
+      parentId: null,
+      deps:
+        task.deps && task.deps.length > 0
+          ? [...task.deps]
+          : phaseIdx > 0 &&
+              taskIdx === 0 &&
+              plan.phases[phaseIdx - 1]!.tasks.length > 0
+            ? [
+                plan.phases[phaseIdx - 1]!.tasks[
+                  plan.phases[phaseIdx - 1]!.tasks.length - 1
+                ]!.id,
+              ]
+            : [],
+      owner: task.ownerLabel || 'pi',
+      checkpointId: null,
+      reqIds: task.reqIds ? [...task.reqIds] : [],
+      ...(task.fileScope ? {scope: [...task.fileScope]} : {}),
+      ...(task.specFile ? {specFile: task.specFile} : {}),
+      ...(task.verifyCommand ? {verifyCommand: task.verifyCommand} : {}),
+      lineNumber: taskIdx + 1,
+    })),
+  );
+  return tasks.length > 0 ? {stages, tasks, errors: []} : null;
 }
 
 const SPLIT_RATIO_STORAGE_KEY = 'harnessless.eflow.dagRatio';
@@ -409,6 +215,7 @@ function buildNodeMarkdownSummary(
 export function ExecutionFlowCanvas({
   sessionTitle,
   liveThreads,
+  sessionPlan = null,
   activePlan = null,
   twinGraph = null,
   parsedTasksMd = null,
@@ -478,14 +285,10 @@ export function ExecutionFlowCanvas({
     window.addEventListener('mouseup', onUp);
   };
 
-  useEffect(() => {
-    if (focusedTask) {
-      setDrillNodeId(null);
-      setSelectedNodeId(`${focusedTask.id}:cp-impl`);
-      setInspectorTab('summary');
-      setInspectorCollapsed(false);
-    }
-  }, [focusedTask]);
+  const effectiveParsedTasksMd = useMemo(
+    () => parsedTasksMd ?? sessionPlanToParsedTasksMd(sessionPlan),
+    [parsedTasksMd, sessionPlan],
+  );
 
   const flowInput = useMemo(
     () => ({
@@ -493,10 +296,17 @@ export function ExecutionFlowCanvas({
       liveThreads,
       activePlan,
       twinGraph,
-      parsedTasksMd,
+      parsedTasksMd: effectiveParsedTasksMd,
       language,
     }),
-    [sessionTitle, liveThreads, activePlan, twinGraph, parsedTasksMd, language],
+    [
+      sessionTitle,
+      liveThreads,
+      activePlan,
+      twinGraph,
+      effectiveParsedTasksMd,
+      language,
+    ],
   );
 
   const overview = useMemo(
@@ -504,28 +314,32 @@ export function ExecutionFlowCanvas({
     [flowInput],
   );
 
-  const activeLevel = useMemo(() => {
+  useEffect(() => {
     if (focusedTask) {
-      return buildFocusedTaskHorizontalLevel(
-        focusedTask,
-        sessionTitle,
-        liveThreads,
-        language,
-      );
+      setDrillNodeId(null);
+      const matchedNode =
+        overview.nodes.find(
+          n =>
+            n.id === focusedTask.id ||
+            n.id === `md-${focusedTask.id}` ||
+            n.linkedTaskId === focusedTask.id ||
+            n.title.includes(focusedTask.code) ||
+            n.title.includes(focusedTask.title),
+        ) ?? overview.nodes[0];
+      if (matchedNode) {
+        setSelectedNodeId(matchedNode.id);
+      }
+      setInspectorTab('summary');
+      setInspectorCollapsed(false);
     }
+  }, [focusedTask, overview.nodes]);
+
+  const activeLevel = useMemo(() => {
     if (drillNodeId && overview.nodes.some(n => n.id === drillNodeId)) {
       return buildTaskDrilldownFlow(overview, drillNodeId, flowInput);
     }
     return overview;
-  }, [
-    focusedTask,
-    sessionTitle,
-    liveThreads,
-    language,
-    drillNodeId,
-    overview,
-    flowInput,
-  ]);
+  }, [drillNodeId, overview, flowInput]);
 
   const effectiveSelectedId =
     (selectedNodeId && activeLevel.nodes.some(n => n.id === selectedNodeId)

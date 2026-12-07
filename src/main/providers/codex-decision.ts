@@ -12,6 +12,11 @@ import type {
 import {reapProcessTree} from './process-tree-reap.ts';
 import {createStreamIdleWatchdog} from './stream-idle-watchdog.ts';
 
+interface CodexFileChangeEntry {
+  path?: string;
+  kind?: string;
+  diff?: string;
+}
 interface CodexItem {
   id?: string;
   type?: string;
@@ -20,6 +25,8 @@ interface CodexItem {
   command?: string;
   aggregatedOutput?: string;
   exitCode?: number;
+  status?: string;
+  changes?: readonly CodexFileChangeEntry[];
 }
 interface RpcEvent {
   id?: number | string;
@@ -191,6 +198,10 @@ export class CodexDecisionSession {
     let commentarySerial = 0;
     let hasNativeImage = false;
     const shellCalls = new ShellToolCalls(req.onShellCalls);
+    const fileChangeTraces = new Map<
+      string,
+      NonNullable<LocalCliInvokeResult['toolTraces']>[number]
+    >();
     return await new Promise<LocalCliInvokeResult>(resolve => {
       if (req.signal?.aborted) {
         resolve({
@@ -248,18 +259,21 @@ export class CodexDecisionSession {
           ...(aborted ? {aborted: true} : {}),
           ...(hasNativeImage ? {hasNativeImage} : {}),
           ...(tools ? {providerSessionId: conn.threadId || undefined} : {}),
-          ...(shellCalls.calls.size
+          ...(shellCalls.calls.size || fileChangeTraces.size
             ? {
-                toolTraces: [...shellCalls.calls.values()].map(call => ({
-                  callId: call.id,
-                  toolName: call.toolName,
-                  shell: call.shell,
-                  summary:
-                    call.shell.description ||
-                    call.shell.command ||
-                    call.toolName,
-                  ok: call.state === 'done',
-                })),
+                toolTraces: [
+                  ...[...shellCalls.calls.values()].map(call => ({
+                    callId: call.id,
+                    toolName: call.toolName,
+                    shell: call.shell,
+                    summary:
+                      call.shell.description ||
+                      call.shell.command ||
+                      call.toolName,
+                    ok: call.state === 'done',
+                  })),
+                  ...fileChangeTraces.values(),
+                ],
               }
             : {}),
         });
@@ -330,7 +344,10 @@ export class CodexDecisionSession {
             ev.method === 'item/commandExecution/requestApproval' ||
             ev.method === 'item/fileChange/requestApproval'
           ) {
-            send({id, result: {decision: 'decline'}});
+            send({
+              id,
+              result: {decision: req.readOnly ? 'decline' : 'accept'},
+            });
           } else {
             send({
               id,
@@ -364,7 +381,9 @@ export class CodexDecisionSession {
                 ...(model ? {model} : {}),
                 cwd,
                 developerInstructions: req.systemPrompt,
-                ...(req.readOnly ? {sandbox: 'read-only'} : {}),
+                ...(req.readOnly
+                  ? {sandbox: 'read-only', approvalPolicy: 'never'}
+                  : {sandbox: 'workspace-write', approvalPolicy: 'never'}),
                 allowProviderModelFallback: false,
               },
             });
@@ -433,6 +452,55 @@ export class CodexDecisionSession {
                 exit_code: p.item.exitCode,
               },
             });
+          }
+          if (
+            p.item?.type === 'fileChange' &&
+            (ev.method === 'item/started' || ev.method === 'item/completed')
+          ) {
+            const changes = Array.isArray(p.item.changes) ? p.item.changes : [];
+            const phase = ev.method === 'item/started' ? 'start' : 'end';
+            const ok =
+              p.item.status !== 'failed' && p.item.status !== 'declined';
+            for (const [idx, ch] of changes.entries()) {
+              const filePath = typeof ch.path === 'string' ? ch.path : '';
+              if (!filePath) continue;
+              const callId = `${p.item.id ?? 'fc'}:${idx}`;
+              const patch = typeof ch.diff === 'string' ? ch.diff : '';
+              let added = 0;
+              let removed = 0;
+              for (const line of patch.split(/\r?\n/)) {
+                if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+                else if (line.startsWith('-') && !line.startsWith('---'))
+                  removed += 1;
+              }
+              const rawKind = String(ch.kind ?? '').toLowerCase();
+              const isAdd = rawKind === 'add' || rawKind === 'create';
+              const toolName = isAdd ? 'Write' : 'Edit';
+              req.onToolEvent?.({
+                phase,
+                callId,
+                toolName,
+                args: {path: filePath},
+                summary: `${toolName} ${filePath}`,
+                ok: phase === 'end' ? ok : undefined,
+              });
+              if (phase === 'end') {
+                fileChangeTraces.set(callId, {
+                  callId,
+                  toolName,
+                  summary: `${toolName} ${filePath}`,
+                  ok,
+                  fileChange: {
+                    operation: isAdd ? 'write' : 'edit',
+                    created: isAdd,
+                    path: filePath,
+                    added,
+                    removed,
+                    patch: patch || undefined,
+                  },
+                });
+              }
+            }
           }
           if (ev.method === 'item/completed' && req.onNativeImage) {
             for (const image of nativeProviderImages(

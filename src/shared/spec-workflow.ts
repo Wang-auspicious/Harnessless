@@ -227,7 +227,7 @@ export function detectCrossVendorCoverage(
 // Matches real LLM bullet/numbered/bold/backtick critique lines in English or Chinese:
 // e.g. `` `[BLOCKING] [spec.md]` ... ``, `- **[BLOCKING]** [spec.md] ...`, `1. [ADVISORY] (test.md) ...`, `- [阻塞] [prd.md] ...`
 const FINDING_LINE_RE =
-  /^\s*(?:#{1,4}\s*)?(?:(?:[-*•]|\d+[.)])\s*)?[`*_]{0,3}\[(BLOCKING|ADVISORY|阻塞|阻断|建议)\][`*_]{0,3}(?:\s*[`*_]{0,3}[[(]([^\]()]+)[\])][`*_]{0,3})?[`*_]{0,3}(?:[:：\s—–-]+)(.+)$/iu;
+  /^\s*(?:#{1,4}\s*)?(?:(?:[-*•]|\d+[.)])\s*)?[`*_]{0,3}\[(VETO|BLOCKING|ADVISORY|否决|阻塞|阻断|建议)\][`*_]{0,3}(?:\s*[`*_]{0,3}[[(]([^\]()]+)[\])][`*_]{0,3})?[`*_]{0,3}(?:[:：\s—–-]+)(.+)$/iu;
 
 const CITATION_RE =
   /`([^`\s]+(?:\.[a-z0-9]+(?::\d+(?:-\d+)?)?))`|\b((?:src|docs|tests|app|packages)\/[^\s,;)]+)/i;
@@ -248,19 +248,23 @@ export function parseBotCritiqueReply(input: {
     const match = FINDING_LINE_RE.exec(line);
     if (!match) continue;
     const rawTag = match[1]!.toUpperCase();
+    const isVeto = rawTag === 'VETO' || rawTag === '否决';
     const severity =
-      rawTag === 'BLOCKING' || rawTag === '阻塞' || rawTag === '阻断'
+      isVeto || rawTag === 'BLOCKING' || rawTag === '阻塞' || rawTag === '阻断'
         ? 'blocking'
         : 'advisory';
     const rawTarget = (match[2] ?? '').trim();
-    const summary = match[3]!.replace(/^\*{1,2}\s*/, '').trim();
-    if (!summary) continue;
+    const rawSummary = match[3]!.replace(/^\*{1,2}\s*/, '').trim();
+    if (!rawSummary) continue;
+    const summary = isVeto ? `[VETO] ${rawSummary}` : rawSummary;
 
     const citationMatch = CITATION_RE.exec(summary);
     const citation = citationMatch?.[1] ?? citationMatch?.[2] ?? null;
     const targetDoc =
       rawTarget ||
-      (/\b(proposal|prd|spec|tasks|test|evidence)\.md\b/i.exec(summary)?.[0] ??
+      (/\b(proposal|prd|design|spec|tasks|test|evidence)\.md\b/i.exec(
+        summary,
+      )?.[0] ??
         'spec.md');
 
     findings.push({

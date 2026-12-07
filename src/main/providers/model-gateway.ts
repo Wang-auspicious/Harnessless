@@ -2031,6 +2031,7 @@ export class ModelGatewayEngine {
     readonly onThinkingText?: (thinking: string) => void;
     readonly onRetry?: (retry: TurnRetryState) => void;
     readonly onShellCalls?: LocalCliInvokeRequest['onShellCalls'];
+    readonly onToolEvent?: LocalCliInvokeRequest['onToolEvent'];
     readonly composerRun?: import('../../shared/v4-types.ts').ConversationRunOptions;
     readonly onPlan?: LocalCliInvokeRequest['onPlan'];
     readonly agentId: string;
@@ -2211,6 +2212,7 @@ export class ModelGatewayEngine {
           (calls => {
             input.onShellCalls!(calls);
           }),
+        onToolEvent: input.onToolEvent,
         onPlan:
           publishPlan &&
           (items => {

@@ -1,6 +1,13 @@
 import {createHash, randomUUID} from 'node:crypto';
-import {existsSync, readFileSync, statSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import {join, relative, resolve} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import {ForgeError} from '../../shared/errors.ts';
 import {
@@ -76,6 +83,7 @@ export interface StartSpecWorkflowInput {
   }[];
   readonly bypassWipCap?: boolean;
   readonly maxActiveWip?: number;
+  readonly staged?: boolean;
   readonly elicitor?: (input: {
     readonly rawRequest: string;
     readonly grounding: CodebaseGroundingReport;
@@ -86,6 +94,15 @@ export interface StartSpecWorkflowInput {
 export interface RunBotGroupReviewOptions {
   readonly botIds?: readonly string[];
   readonly extraGuidance?: string;
+  readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
+}
+
+export interface ReviseSpecWorkflowInput {
+  readonly note?: string;
+  readonly resolveFindings?: Readonly<Record<string, string>>;
+  readonly bumpVersion?: boolean;
+  readonly confirmSpec?: boolean;
+  readonly acceptancePlan?: unknown;
 }
 
 export interface SubmitWorkflowDecisionInput {
@@ -409,17 +426,32 @@ export class SpecWorkflowService {
       updatedAt: now,
     };
 
-    const materialized = this.materializeChangePackage(workflow, 'draft');
-    workflow = {
-      ...workflow,
-      generatedFiles: materialized.generatedFiles,
-      consistencyReport: materialized.report,
-      updatedAt: new Date().toISOString(),
-    };
-    workflow = {
-      ...workflow,
-      status: computeNextStatus(workflow),
-    };
+    if (input.staged) {
+      const changeAbsDir = join(root, 'docs', 'changes', changeId);
+      mkdirSync(join(changeAbsDir, 'specs'), {recursive: true});
+      mkdirSync(join(changeAbsDir, 'tasks'), {recursive: true});
+      const existingFiles = this.listChangePackageFiles(root, changeId);
+      const report =
+        existingFiles.length > 0 ? runConsistencyGate(changeAbsDir) : null;
+      workflow = {
+        ...workflow,
+        generatedFiles: existingFiles,
+        consistencyReport: report,
+        updatedAt: new Date().toISOString(),
+      };
+    } else {
+      const materialized = this.materializeChangePackage(workflow, 'draft');
+      workflow = {
+        ...workflow,
+        generatedFiles: materialized.generatedFiles,
+        consistencyReport: materialized.report,
+        updatedAt: new Date().toISOString(),
+      };
+      workflow = {
+        ...workflow,
+        status: computeNextStatus(workflow),
+      };
+    }
 
     this.store.save(workflow);
     this.emit('v4.spec_workflow.updated', {workflow});
@@ -493,8 +525,9 @@ export class SpecWorkflowService {
     }
 
     const nextRound = existing.reviewRounds.length + 1;
-    // Isolate each change in its own topic thread under ONE persistent requirement council group.
-    const reviewThreadId = existing.changeId;
+    // Post review rounds into the project review council's primary room timeline so
+    // clicking "需求评审组 · <project>" in the sidebar immediately shows live reviews.
+    const reviewThreadId = '';
     const startedAt = new Date().toISOString();
 
     const reviewingWf: RequirementSpecWorkflow = {
@@ -511,6 +544,7 @@ export class SpecWorkflowService {
       participants,
       nextRound,
       options.extraGuidance,
+      options.reviewStage ?? 'full',
     );
 
     const sent = await this.botGroups.sendMessage({
@@ -625,7 +659,12 @@ export class SpecWorkflowService {
       updatedAt: completedAt,
     };
 
-    const materialized = this.materializeChangePackage(updated, 'draft');
+    const materialized = this.hasSpecialistAuthoredDocs(
+      updated.workspacePath,
+      updated.changeId,
+    )
+      ? this.refreshSpecialistChangePackage(updated, 'draft')
+      : this.materializeChangePackage(updated, 'draft');
     updated = {
       ...updated,
       generatedFiles: materialized.generatedFiles,
@@ -698,7 +737,12 @@ export class SpecWorkflowService {
     )
       updated = {...updated, humanConfirmed: false};
 
-    const materialized = this.materializeChangePackage(updated, 'draft');
+    const materialized = this.hasSpecialistAuthoredDocs(
+      updated.workspacePath,
+      updated.changeId,
+    )
+      ? this.refreshSpecialistChangePackage(updated, 'draft')
+      : this.materializeChangePackage(updated, 'draft');
     updated = {
       ...updated,
       generatedFiles: materialized.generatedFiles,
@@ -789,28 +833,65 @@ export class SpecWorkflowService {
     const changeRelDir = `docs/changes/${existing.changeId}`;
     const changeAbsDir = join(existing.workspacePath, changeRelDir);
 
-    // First write core frozen docs (excluding evidence.md SHA list) and run ConsistencyGate.
-    const firstPass = this.materializeChangePackage(existing, 'frozen', {
-      frozenAt,
-    });
-    if (!firstPass.report.ok) {
+    const existingDiskFiles = this.listChangePackageFiles(
+      existing.workspacePath,
+      existing.changeId,
+    ).filter(f => !f.endsWith('/evidence.md'));
+    const hasSpecialistAuthoredPackage =
+      existingDiskFiles.length >= 2 &&
+      existingDiskFiles.some(
+        f => f.endsWith('/spec.md') || f.includes('/specs/'),
+      ) &&
+      existingDiskFiles.some(f => f.endsWith('/tasks.md'));
+
+    let coreFiles: string[];
+    let firstPassReport: ConsistencyGateReport;
+
+    if (hasSpecialistAuthoredPackage) {
+      // Preserve specialist-authored Markdown bodies verbatim; only promote frontmatter status to frozen.
+      for (const relPath of existingDiskFiles) {
+        this.promoteFrontmatterStatus(
+          join(existing.workspacePath, relPath),
+          'frozen',
+          frozenAt,
+        );
+      }
+      const healed = healConsistencyGate(changeAbsDir, {maxPasses: 2});
+      firstPassReport = healed.report;
+      coreFiles = this.listChangePackageFiles(
+        existing.workspacePath,
+        existing.changeId,
+      ).filter(f => !f.endsWith('/evidence.md'));
+    } else {
+      const firstPass = this.materializeChangePackage(existing, 'frozen', {
+        frozenAt,
+      });
+      firstPassReport = firstPass.report;
+      coreFiles = firstPass.generatedFiles.filter(
+        f => !f.endsWith('/evidence.md'),
+      );
+    }
+
+    if (!firstPassReport.ok) {
+      const errorLines = firstPassReport.issues
+        .filter(i => i.severity === 'error')
+        .slice(0, 8)
+        .map(i => `${i.code} [${i.file}]: ${i.message} (${i.fixHint})`)
+        .join(' | ');
       throw new ForgeError(
         'CONFLICT',
-        `Cannot freeze: ${firstPass.report.summary}`,
+        `Cannot freeze: ${firstPassReport.summary}${errorLines ? ` — ${errorLines}` : ''}`,
         409,
       );
     }
 
-    const coreFiles = firstPass.generatedFiles.filter(
-      f => !f.endsWith('/evidence.md'),
-    );
     const coreDigests = this.computeDigests(existing.workspacePath, coreFiles);
 
     const manifest: SpecFreezeManifest = {
       frozenAt,
       changeDir: changeRelDir,
       reviewRound: existing.reviewRounds.length,
-      consistencySummary: firstPass.report.summary,
+      consistencySummary: firstPassReport.summary,
       files: coreDigests,
     };
 
@@ -819,7 +900,7 @@ export class SpecWorkflowService {
     const evidenceMd = this.renderEvidenceMarkdown(
       {
         ...existing,
-        consistencyReport: firstPass.report,
+        consistencyReport: firstPassReport,
         freezeManifest: manifest,
       },
       'frozen',
@@ -867,6 +948,149 @@ export class SpecWorkflowService {
     this.store.save(frozenWf);
     this.emit('v4.spec_workflow.updated', {workflow: frozenWf});
     return frozenWf;
+  }
+
+  reviseWorkflow(
+    workflowId: string,
+    input: ReviseSpecWorkflowInput = {},
+  ): RequirementSpecWorkflow {
+    const existing = this.getWorkflow(workflowId);
+    const now = new Date().toISOString();
+    const changeRelDir = `docs/changes/${existing.changeId}`;
+    const changeAbsDir = join(existing.workspacePath, changeRelDir);
+
+    const diskFiles = this.listChangePackageFiles(
+      existing.workspacePath,
+      existing.changeId,
+    );
+    if (input.bumpVersion) {
+      for (const relPath of diskFiles) {
+        if (relPath.endsWith('/evidence.md')) continue;
+        this.promoteFrontmatterStatus(
+          join(existing.workspacePath, relPath),
+          'draft',
+          now,
+          true,
+        );
+      }
+    }
+
+    const updatedFindings = existing.critiqueFindings.map(finding => {
+      const resolution = input.resolveFindings?.[finding.id]?.trim();
+      if (!resolution) return finding;
+      return {
+        ...finding,
+        status: 'resolved' as const,
+        resolution,
+      };
+    });
+
+    const nextAcceptancePlan =
+      input.acceptancePlan !== undefined
+        ? input.acceptancePlan
+        : existing.acceptancePlan;
+    if (nextAcceptancePlan !== undefined && existing.requirements.length > 0) {
+      readAcceptancePlan(
+        nextAcceptancePlan,
+        existing.requirements.map(r => r.reqId),
+      );
+    }
+
+    const healed =
+      diskFiles.length > 0
+        ? healConsistencyGate(changeAbsDir, {maxPasses: 2})
+        : null;
+    const updated: RequirementSpecWorkflow = {
+      ...existing,
+      acceptancePlan: nextAcceptancePlan,
+      humanConfirmed:
+        input.confirmSpec !== undefined
+          ? input.confirmSpec
+          : existing.humanConfirmed,
+      critiqueFindings: updatedFindings,
+      generatedFiles: diskFiles,
+      consistencyReport: healed?.report ?? existing.consistencyReport,
+      freezeManifest: input.bumpVersion ? null : existing.freezeManifest,
+      integrity: input.bumpVersion ? null : existing.integrity,
+      status: input.bumpVersion
+        ? 'drafting'
+        : computeNextStatus({
+            ...existing,
+            critiqueFindings: updatedFindings,
+            humanConfirmed:
+              input.confirmSpec !== undefined
+                ? input.confirmSpec
+                : existing.humanConfirmed,
+          }),
+      updatedAt: now,
+    };
+
+    this.store.save(updated);
+    this.emit('v4.spec_workflow.updated', {workflow: updated});
+    return updated;
+  }
+
+  private listChangePackageFiles(
+    workspacePath: string,
+    changeId: string,
+  ): string[] {
+    const root = resolve(workspacePath);
+    const changeAbsDir = join(root, 'docs', 'changes', changeId);
+    if (!existsSync(changeAbsDir)) return [];
+    const results: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir)) {
+        const full = join(dir, entry);
+        let st;
+        try {
+          st = statSync(full);
+        } catch {
+          continue;
+        }
+        if (st.isDirectory()) {
+          walk(full);
+        } else if (entry.toLowerCase().endsWith('.md')) {
+          results.push(relative(root, full).replace(/\\/g, '/'));
+        }
+      }
+    };
+    walk(changeAbsDir);
+    return results.sort();
+  }
+
+  private promoteFrontmatterStatus(
+    absPath: string,
+    nextStatus: 'draft' | 'approved' | 'frozen',
+    updatedAt: string,
+    bumpMinor = false,
+  ): void {
+    if (!existsSync(absPath)) return;
+    const raw = readFileSync(absPath, 'utf8');
+    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+    if (!match) return;
+    let yaml = match[1]!;
+    const body = match[2] ?? '';
+    if (/^status\s*:/m.test(yaml)) {
+      yaml = yaml.replace(/^status\s*:.*$/m, `status: ${nextStatus}`);
+    } else {
+      yaml += `\nstatus: ${nextStatus}`;
+    }
+    if (/^updated_at\s*:/m.test(yaml)) {
+      yaml = yaml.replace(/^updated_at\s*:.*$/m, `updated_at: ${updatedAt}`);
+    } else {
+      yaml += `\nupdated_at: ${updatedAt}`;
+    }
+    if (bumpMinor && /^version\s*:\s*(\d+)\.(\d+)\.(\d+)/m.test(yaml)) {
+      yaml = yaml.replace(
+        /^version\s*:\s*(\d+)\.(\d+)\.(\d+)/m,
+        (_m, maj, min) => `version: ${maj}.${Number(min) + 1}.0`,
+      );
+    }
+    writeFileSync(
+      absPath,
+      `---\n${yaml}\n---\n\n${body.replace(/^\r?\n/, '')}`,
+      'utf8',
+    );
   }
 
   verifyFreezeIntegrity(workflowId: string): SpecFreezeIntegrity {
@@ -1308,8 +1532,13 @@ export class SpecWorkflowService {
     participants: readonly SpecReviewParticipant[],
     round: number,
     extraGuidance?: string,
+    reviewStage: 'spec' | 'tasks_and_test' | 'full' = 'full',
   ): {readonly visibleText: string; readonly protocolPrompt: string} {
     const mentions = participants.map(p => `@${p.botName}`).join(' ');
+    const diskFiles = this.listChangePackageFiles(
+      workflow.workspacePath,
+      workflow.changeId,
+    );
     const evidenceLines = workflow.grounding.evidenceItems
       .map(e => `- [${e.id}] (${e.category}) \`${e.path}\`: ${e.summary}`)
       .join('\n');
@@ -1328,25 +1557,40 @@ export class SpecWorkflowService {
       .map(f => `- ${f.id} (${f.targetDoc}): ${f.resolution}`)
       .join('\n');
 
+    const stageLabel =
+      reviewStage === 'spec'
+        ? '规格深度评审（需求与架构）'
+        : reviewStage === 'tasks_and_test'
+          ? '任务拆解与测试契约评审'
+          : '规格与验收全量评审';
+
     const visibleText = [
       mentions,
-      `**Spec 评审 · 第 ${round} 轮** · \`${workflow.projectName}\` (\`docs/changes/${workflow.changeId}/\`)`,
+      `**${stageLabel} · 第 ${round} 轮** · \`${workflow.projectName}\` (\`docs/changes/${workflow.changeId}/\`)`,
       '',
       `需求：${workflow.rawRequest}`,
-      workflow.requirements.length > 0
-        ? workflow.requirements
-            .slice(0, 5)
-            .map(r => `- **${r.reqId}** ${r.title}`)
-            .join('\n')
+      diskFiles.length > 0
+        ? `待审文件：${diskFiles.map(f => `\`${f.replace(`docs/changes/${workflow.changeId}/`, '')}\``).join('、')}`
         : '',
-      extraGuidance?.trim() ? `\n补充关注：${extraGuidance.trim()}` : '',
+      extraGuidance?.trim() ? `补充关注：${extraGuidance.trim()}` : '',
     ]
       .filter(Boolean)
       .join('\n');
 
+    const stageFocus =
+      reviewStage === 'spec'
+        ? 'Focus ONLY on proposal.md, prd.md, design.md, and modular specs/<capability>/spec.md. Verify problem clarity, EARS contracts, edge cases (N=0, N=1, concurrency, failure/recovery, Windows/POSIX), architecture tradeoffs, and STRIDE security before tasks are decomposed.'
+        : reviewStage === 'tasks_and_test'
+          ? 'Focus on tasks.md, per-task spec files under tasks/, and test.md. Verify every REQ-ID is traced to concrete non-overlapping fileScope tasks, valid wave dependencies, and real executable per-task + system verification commands.'
+          : 'Review all files on disk under docs/changes/' +
+            workflow.changeId +
+            '/ (proposal, prd, design, modular specs/, tasks.md, tasks/*, test.md) against actual repository code.';
+
     const protocolPrompt = [
       `Target Project: ${workflow.projectName} (${workflow.workspacePath})`,
       `Change Package: docs/changes/${workflow.changeId}/`,
+      `Review Stage: ${reviewStage}`,
+      `Files Currently on Disk:\n${diskFiles.length > 0 ? diskFiles.map(f => `- ${f}`).join('\n') : '- (none yet)'}`,
       `Non-Goals: ${workflow.nonGoals.join('; ')}`,
       '',
       '## Parallel Grounding Evidence',
@@ -1354,24 +1598,26 @@ export class SpecWorkflowService {
       '',
       '## Grounding Risks',
       riskLines,
-      '',
-      '## Draft Requirements & Verification',
-      reqLines,
+      reqLines ? `\n## Registered Requirements Summary\n${reqLines}` : '',
       workflow.acceptancePlan === undefined
         ? ''
-        : `## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
+        : `\n## Acceptance Criteria and TestPilot Plan\n${JSON.stringify(workflow.acceptancePlan)}`,
       `Runtime Verification Setup: ${workflow.runtimeEnvSetup}`,
       resolvedPrev ? `\n## Previously Resolved Findings\n${resolvedPrev}` : '',
       extraGuidance?.trim()
         ? `\n## Additional Focus\n${extraGuidance.trim()}`
         : '',
       '',
-      '## Critique Protocol (Strict)',
-      'Review the draft from this zero-history context. Check that each required acceptance criterion has a feasible verification method, testable boundaries, and a clear expected result. Cite the affected requirement or acceptance criterion and the spec location.',
-      'Be concise (at most 3 findings total, 1-2 lines each). Do NOT edit files, do NOT @mention other bots in your reply, and do NOT flag draft/version frontmatter fields (freeze updates them automatically). Start each finding on its own line using one of these exact prefixes:',
-      '[BLOCKING] [spec.md] <defect + concrete fix>',
-      '[ADVISORY] [test.md] <non-blocking suggestion>',
-      'If there are no blocking defects, reply APPROVE (or NO_REPLY if another reviewer already covered your domain).',
+      '## Evidence-Based Convergence Protocol (HAMA-Loop)',
+      stageFocus,
+      '1. Inspect the ACTUAL files on disk in the target repository using read-only tools (read / bash read commands) before judging. Never speculate from memory when a file exists on disk.',
+      '2. Evaluate rigorously from your specialist lens: Pre-Mortem failure modes, FMEA boundary conditions (empty, overflow, timeout, partial write, race conditions), EARS testability, architecture boundaries, and real black-box verifiability.',
+      '3. Do NOT edit workspace files during review, do NOT @mention other bots (prevents ping-pong loops), and do NOT comment on style/formatting or draft frontmatter.',
+      '4. Report ONLY verifiable defects with concrete file/line or REQ-ID citations, a counterexample or failure mode, and a minimal actionable fix, using one of these exact line prefixes:',
+      '[VETO] [<doc>#<REQ-ID>] <path:line or counterexample> | <irreversible scope/safety/cost defect requiring human sign-off> | <minimal fix>',
+      '[BLOCKING] [<doc>#<REQ-ID>] <path:line or counterexample> | <defect> | <minimal fix>',
+      '[ADVISORY] [<doc>#<REQ-ID>] <path:line or counterexample> | <non-blocking suggestion> | <minimal fix>',
+      '5. Convergence by state transition: if you found zero real blocking defects in your domain after inspecting the files, reply APPROVE (or NO_REPLY if another reviewer already covered the same ground). Zero filler or pleasantries.',
     ]
       .filter(line => line !== '')
       .join('\n');
@@ -1404,6 +1650,61 @@ export class SpecWorkflowService {
     });
   }
 
+  private hasSpecialistAuthoredDocs(
+    workspacePath: string,
+    changeId: string,
+  ): boolean {
+    const files = this.listChangePackageFiles(workspacePath, changeId).filter(
+      rel => !rel.endsWith('/evidence.md'),
+    );
+    for (const rel of files) {
+      const abs = join(workspacePath, rel);
+      try {
+        const content = readFileSync(abs, 'utf8');
+        if (!content.includes('<!-- harnessless:auto-stub -->')) {
+          return true;
+        }
+      } catch {
+        // Ignore unreadable entries.
+      }
+    }
+    return false;
+  }
+
+  private refreshSpecialistChangePackage(
+    workflow: RequirementSpecWorkflow,
+    docStatus: 'draft' | 'approved' | 'frozen',
+    options?: {readonly frozenAt?: string},
+  ): {
+    readonly generatedFiles: readonly string[];
+    readonly report: ConsistencyGateReport | null;
+  } {
+    const now = options?.frozenAt ?? new Date().toISOString();
+    const baseDir = `docs/changes/${workflow.changeId}`;
+    const changeAbsDir = join(workflow.workspacePath, baseDir);
+    const preReport = existsSync(changeAbsDir)
+      ? healConsistencyGate(changeAbsDir, {maxPasses: 2}).report
+      : workflow.consistencyReport;
+    const evidenceMd = this.renderEvidenceMarkdown(
+      {...workflow, consistencyReport: preReport},
+      docStatus,
+      now,
+    );
+    writeProjectDoc(
+      workflow.workspacePath,
+      `${baseDir}/evidence.md`,
+      evidenceMd,
+    );
+    const report = existsSync(changeAbsDir)
+      ? healConsistencyGate(changeAbsDir, {maxPasses: 2}).report
+      : preReport;
+    const generatedFiles = this.listChangePackageFiles(
+      workflow.workspacePath,
+      workflow.changeId,
+    );
+    return {generatedFiles, report};
+  }
+
   private materializeChangePackage(
     workflow: RequirementSpecWorkflow,
     docStatus: 'draft' | 'approved' | 'frozen',
@@ -1417,6 +1718,27 @@ export class SpecWorkflowService {
     const now = options?.frozenAt ?? new Date().toISOString();
     const baseDir = `docs/changes/${workflow.changeId}`;
     const generated: string[] = [];
+    const STUB_MARKER = '<!-- harnessless:auto-stub -->';
+    const writeStubDoc = (relPath: string, content: string): void => {
+      const absPath = join(workflow.workspacePath, relPath);
+      if (existsSync(absPath)) {
+        try {
+          const existingContent = readFileSync(absPath, 'utf8');
+          if (!existingContent.includes(STUB_MARKER)) {
+            generated.push(relPath);
+            return;
+          }
+        } catch {
+          // Fall through if unreadable.
+        }
+      }
+      writeProjectDoc(
+        workflow.workspacePath,
+        relPath,
+        `${content.trimEnd()}\n\n${STUB_MARKER}\n`,
+      );
+      generated.push(relPath);
+    };
     const reqs = workflow.requirements;
     const acceptance =
       workflow.acceptancePlan === undefined
@@ -1452,12 +1774,7 @@ updated_at: ${now}
 | Parallel Grounding | ${groundingSummary} |
 | Review Rounds | ${workflow.reviewRounds.length} zero-history BotGroup round(s) |
 `;
-    writeProjectDoc(
-      workflow.workspacePath,
-      `${baseDir}/proposal.md`,
-      proposalMd,
-    );
-    generated.push(`${baseDir}/proposal.md`);
+    writeStubDoc(`${baseDir}/proposal.md`, proposalMd);
 
     // 2. prd.md
     const prdRows = reqs
@@ -1490,8 +1807,7 @@ ${acceptance.criteria.map(item => `| ${item.requirementId} | ${item.id} | ${item
     : ''
 }
 `;
-    writeProjectDoc(workflow.workspacePath, `${baseDir}/prd.md`, prdMd);
-    generated.push(`${baseDir}/prd.md`);
+    writeStubDoc(`${baseDir}/prd.md`, prdMd);
 
     // 2.5 design.md (OpenSpec technical design)
     const designMd = `---
@@ -1516,8 +1832,7 @@ updated_at: ${now}
 ## Verification Environment
 ${workflow.runtimeEnvSetup}
 `;
-    writeProjectDoc(workflow.workspacePath, `${baseDir}/design.md`, designMd);
-    generated.push(`${baseDir}/design.md`);
+    writeStubDoc(`${baseDir}/design.md`, designMd);
 
     const renderDeltaSections = (list: readonly ReqRequirementSpec[]) => {
       const added = list.filter(r => r.deltaKind === 'ADDED');
@@ -1566,12 +1881,7 @@ updated_at: ${now}
 | --- | --- | --- |
 ${moduleIndexRows}
 `;
-      writeProjectDoc(
-        workflow.workspacePath,
-        `${baseDir}/spec.md`,
-        indexSpecMd,
-      );
-      generated.push(`${baseDir}/spec.md`);
+      writeStubDoc(`${baseDir}/spec.md`, indexSpecMd);
 
       for (const mod of workflow.modules) {
         const modReqs = reqs.filter(
@@ -1595,12 +1905,7 @@ updated_at: ${now}
 
 ${renderDeltaSections(targetReqs)}
 `;
-        writeProjectDoc(
-          workflow.workspacePath,
-          `${baseDir}/specs/${mod}/spec.md`,
-          subSpecMd,
-        );
-        generated.push(`${baseDir}/specs/${mod}/spec.md`);
+        writeStubDoc(`${baseDir}/specs/${mod}/spec.md`, subSpecMd);
       }
     } else {
       const specMd = `---
@@ -1620,8 +1925,7 @@ updated_at: ${now}
 
 ${renderDeltaSections(reqs)}
 `;
-      writeProjectDoc(workflow.workspacePath, `${baseDir}/spec.md`, specMd);
-      generated.push(`${baseDir}/spec.md`);
+      writeStubDoc(`${baseDir}/spec.md`, specMd);
     }
 
     // 4. tasks.md — concrete OpenSpec hierarchical tasks with scope, AC IDs, and executable verification checks
@@ -1670,8 +1974,7 @@ updated_at: ${now}
 <!-- stage: S1 | name: 工程实现与真实验收 | gate: consistency-and-e2e -->
 ${taskLines}
 `;
-    writeProjectDoc(workflow.workspacePath, `${baseDir}/tasks.md`, tasksMd);
-    generated.push(`${baseDir}/tasks.md`);
+    writeStubDoc(`${baseDir}/tasks.md`, tasksMd);
 
     // 5. test.md
     const testRows = reqs
@@ -1717,8 +2020,7 @@ ${JSON.stringify(workflow.acceptancePlan, null, 2).replaceAll('`', '\\u0060')}
     : ''
 }
 `;
-    writeProjectDoc(workflow.workspacePath, `${baseDir}/test.md`, testMd);
-    generated.push(`${baseDir}/test.md`);
+    writeStubDoc(`${baseDir}/test.md`, testMd);
 
     // 6. evidence.md
     const changeAbsDir = join(workflow.workspacePath, baseDir);
@@ -1851,16 +2153,54 @@ ${JSON.stringify(workflow.acceptancePlan, null, 2).replaceAll('`', '\\u0060')}
             .join('\n')
         : '| — | Not frozen yet | — |';
 
+    const changeDirAbs = join(
+      workflow.workspacePath,
+      'docs',
+      'changes',
+      workflow.changeId,
+    );
+    const readDocVersion = (absPath: string): string => {
+      try {
+        if (existsSync(absPath)) {
+          const parsed = parseDocFrontmatter(readFileSync(absPath, 'utf8'));
+          if (parsed.frontmatter?.version) return parsed.frontmatter.version;
+        }
+      } catch {
+        // Fallback to 1.0.0.
+      }
+      return '1.0.0';
+    };
+    const evDeps: string[] = [];
+    const changeFilesNow = this.listChangePackageFiles(
+      workflow.workspacePath,
+      workflow.changeId,
+    );
+    const specFile = changeFilesNow.find(
+      f => f.endsWith('/spec.md') || f.includes('/specs/'),
+    );
+    if (specFile) {
+      evDeps.push(
+        `spec@${readDocVersion(join(workflow.workspacePath, specFile))}`,
+      );
+    }
+    if (existsSync(join(changeDirAbs, 'tasks.md'))) {
+      evDeps.push(`tasks@${readDocVersion(join(changeDirAbs, 'tasks.md'))}`);
+    }
+    if (existsSync(join(changeDirAbs, 'test.md'))) {
+      evDeps.push(`test@${readDocVersion(join(changeDirAbs, 'test.md'))}`);
+    }
+    const depsYaml =
+      evDeps.length > 0
+        ? `depends_on:\n${evDeps.map(d => `  - ${d}`).join('\n')}`
+        : 'depends_on: []';
+
     return `---
 id: ${workflow.changeId}-evidence
 project: ${workflow.projectName}
 type: evidence
 status: ${docStatus}
 version: 1.0.0
-depends_on:
-  - spec@1.0.0
-  - tasks@1.0.0
-  - test@1.0.0
+${depsYaml}
 updated_at: ${now}
 ---
 

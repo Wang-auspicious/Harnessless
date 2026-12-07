@@ -1,5 +1,5 @@
 import {existsSync, readdirSync, readFileSync, statSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname, join} from 'node:path';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {parseTasksMarkdown} from '../orchestration/spec-task-graph.ts';
@@ -8,6 +8,7 @@ import {
   normalizePlanTaskTitle,
   summarizeSessionPlan,
   type PlanUpdatePhaseInput,
+  type SessionPlanHistoryEntry,
   type SessionPlanPhase,
   type SessionPlanSource,
   type SessionPlanTaskItem,
@@ -371,9 +372,63 @@ function findActiveTasksMarkdownFile(
   return null;
 }
 
+function readTaskSpecMarkdown(
+  tasksFilePath: string | undefined,
+  taskId: string,
+  explicitSpecFile?: string | null,
+): {readonly specFile?: string; readonly markdown?: string} {
+  if (!tasksFilePath) return {};
+  const changeDir = dirname(tasksFilePath);
+  const candidates: string[] = [];
+  if (explicitSpecFile) {
+    candidates.push(explicitSpecFile);
+  }
+  const cleanId = taskId.replace(/[^a-zA-Z0-9._-]+/g, '');
+  const tasksSubDir = join(changeDir, 'tasks');
+  if (existsSync(tasksSubDir)) {
+    try {
+      const files = readdirSync(tasksSubDir);
+      const lowerId = cleanId.toLowerCase();
+      for (const f of files) {
+        if (!f.toLowerCase().endsWith('.md')) continue;
+        const fl = f.toLowerCase();
+        if (
+          fl === `${lowerId}.md` ||
+          fl === `t${lowerId}.md` ||
+          fl.startsWith(`${lowerId}-`) ||
+          fl.startsWith(`t${lowerId}-`) ||
+          fl.startsWith(`${lowerId}_`) ||
+          fl.startsWith(`t${lowerId}_`)
+        ) {
+          candidates.push(`tasks/${f}`);
+        }
+      }
+    } catch {
+      // Ignore unreadable tasks subdirectory.
+    }
+  }
+  for (const rel of candidates) {
+    const abs = join(changeDir, rel);
+    if (!existsSync(abs)) continue;
+    try {
+      const st = statSync(abs);
+      if (st.isFile() && st.size <= 64_000) {
+        return {
+          specFile: rel.replace(/\\/g, '/'),
+          markdown: readFileSync(abs, 'utf8'),
+        };
+      }
+    } catch {
+      // Ignore unreadable task spec file.
+    }
+  }
+  return explicitSpecFile ? {specFile: explicitSpecFile} : {};
+}
+
 function parseSpecTasksMarkdown(
   markdown: string,
   updatedAt: string,
+  tasksFilePath?: string,
 ): RawPhaseSeed[] {
   if (/<!--\s*(?:stage|phase)\s*:/i.test(markdown)) {
     const parsed = parseTasksMarkdown(markdown);
@@ -401,6 +456,11 @@ function parseSpecTasksMarkdown(
         phaseMap.set(item.stageId, phase);
       }
       const {explicitCode, title} = stripLeadingTaskCode(item.title);
+      const specDoc = readTaskSpecMarkdown(
+        tasksFilePath,
+        item.id,
+        item.specFile,
+      );
       phase.tasks.push({
         id: item.id,
         code: normalizeTaskCode(
@@ -413,6 +473,12 @@ function parseSpecTasksMarkdown(
         phaseTitle: phase.title,
         status: item.checked ? 'completed' : 'pending',
         ...(item.owner ? {ownerLabel: item.owner} : {}),
+        ...(item.reqIds.length > 0 ? {reqIds: item.reqIds} : {}),
+        ...(item.scope && item.scope.length > 0 ? {fileScope: item.scope} : {}),
+        ...(item.deps.length > 0 ? {deps: item.deps} : {}),
+        ...(item.verifyCommand ? {verifyCommand: item.verifyCommand} : {}),
+        ...(specDoc.specFile ? {specFile: specDoc.specFile} : {}),
+        ...(specDoc.markdown ? {markdown: specDoc.markdown} : {}),
         updatedAt,
       });
     }
@@ -670,6 +736,9 @@ function overlayThreadsOnPhases(
         status: mergeTaskStatusWithThread(task.status, thread, planUpdatedAt),
         linkedThreadId: thread.id,
         ownerLabel: task.ownerLabel ?? thread.ownerLabel,
+        description:
+          task.description ||
+          (thread.goal.trim() ? thread.goal.trim() : undefined),
         updatedAt:
           thread.updatedAt > task.updatedAt ? thread.updatedAt : task.updatedAt,
       };
@@ -733,6 +802,45 @@ export function normalizeSessionChannelId(
   return `ch-${sessionId}-requirements`;
 }
 
+function enrichPhasesWithSpecTasks(
+  phases: readonly Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[],
+  specPhases: readonly RawPhaseSeed[],
+): Omit<SessionPlanPhase, 'completedCount' | 'totalCount'>[] {
+  if (specPhases.length === 0) return [...phases];
+  const specTasks = specPhases.flatMap(p => p.tasks);
+  if (specTasks.length === 0) return [...phases];
+  const byId = new Map<string, SessionPlanTaskItem>();
+  const byCode = new Map<string, SessionPlanTaskItem>();
+  for (const st of specTasks) {
+    byId.set(st.id.toLowerCase(), st);
+    byCode.set(st.code.replace(/^Task\s+/i, '').toLowerCase(), st);
+  }
+  return phases.map(phase => ({
+    ...phase,
+    tasks: phase.tasks.map(task => {
+      const keyCode = task.code.replace(/^Task\s+/i, '').toLowerCase();
+      const matched =
+        byId.get(task.id.toLowerCase()) ??
+        byCode.get(keyCode) ??
+        specTasks.find(
+          st => normalizeMatchText(st.title) === normalizeMatchText(task.title),
+        );
+      if (!matched) return task;
+      return {
+        ...task,
+        description: task.description ?? matched.description,
+        specFile: task.specFile ?? matched.specFile,
+        markdown: task.markdown ?? matched.markdown,
+        reqIds: task.reqIds ?? matched.reqIds,
+        fileScope: task.fileScope ?? matched.fileScope,
+        verifyCommand: task.verifyCommand ?? matched.verifyCommand,
+        deps: task.deps ?? matched.deps,
+        ownerLabel: task.ownerLabel ?? matched.ownerLabel,
+      };
+    }),
+  }));
+}
+
 export function projectSessionPlan(
   store: ForgeStore,
   sessionId: string,
@@ -744,14 +852,44 @@ export function projectSessionPlan(
     sessionId,
     options?.channelId,
   );
-  const snapshot = journalStore.getLatestPlanSnapshot(
+  const distinctSnapshots = journalStore.listDistinctTurnPlanSnapshots(
     sessionId,
     resolvedChannelId,
+    6,
   );
+  const snapshot =
+    distinctSnapshots[0] ??
+    journalStore.getLatestPlanSnapshot(sessionId, resolvedChannelId);
   const {threads, latestThreadEventId} = collectSessionThreadFacts(
     store,
     sessionId,
   );
+
+  const ws = resolveSessionWorkspacePath(
+    store,
+    sessionId,
+    options?.workspacePath,
+  );
+  const activeTasksFile = ws ? findActiveTasksMarkdownFile(ws) : null;
+  let activeChangeId: string | undefined;
+  let diskSpecPhases: RawPhaseSeed[] = [];
+  let diskSpecUpdatedAt = '';
+  if (activeTasksFile) {
+    const chgMatch = activeTasksFile.path
+      .replace(/\\/g, '/')
+      .match(/\/changes\/([^/]+)\/tasks\.md$/i);
+    activeChangeId = chgMatch?.[1];
+    try {
+      diskSpecUpdatedAt = new Date(activeTasksFile.mtimeMs).toISOString();
+      diskSpecPhases = parseSpecTasksMarkdown(
+        readFileSync(activeTasksFile.path, 'utf8'),
+        diskSpecUpdatedAt,
+        activeTasksFile.path,
+      );
+    } catch {
+      diskSpecPhases = [];
+    }
+  }
 
   let channelId =
     resolvedChannelId ?? snapshot?.channelId ?? DEFAULT_CHANNEL_ID;
@@ -767,33 +905,17 @@ export function projectSessionPlan(
       channelId = snapshot.channelId;
       snapshotSeq = snapshot.seq;
       updatedAt = snapshot.updatedAt;
-      phases = overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt);
+      phases = enrichPhasesWithSpecTasks(
+        overlayThreadsOnPhases(parsed, threads, snapshot.updatedAt),
+        diskSpecPhases,
+      );
     }
   }
 
-  if (phases.length === 0) {
-    const ws = resolveSessionWorkspacePath(
-      store,
-      sessionId,
-      options?.workspacePath,
-    );
-    const file = ws ? findActiveTasksMarkdownFile(ws) : null;
-    if (file) {
-      try {
-        const mtimeIso = new Date(file.mtimeMs).toISOString();
-        const parsed = parseSpecTasksMarkdown(
-          readFileSync(file.path, 'utf8'),
-          mtimeIso,
-        );
-        if (parsed.length > 0) {
-          source = 'spec_tasks';
-          updatedAt = mtimeIso;
-          phases = overlayThreadsOnPhases(parsed, threads, mtimeIso);
-        }
-      } catch {
-        // Fall through cleanly to thread projection.
-      }
-    }
+  if (phases.length === 0 && diskSpecPhases.length > 0) {
+    source = 'spec_tasks';
+    updatedAt = diskSpecUpdatedAt;
+    phases = overlayThreadsOnPhases(diskSpecPhases, threads, diskSpecUpdatedAt);
   }
 
   if (phases.length === 0 && threads.length > 0) {
@@ -807,6 +929,7 @@ export function projectSessionPlan(
           id: th.id,
           code: `Task 1.${idx + 1}`,
           title: th.title || th.id,
+          ...(th.goal.trim() ? {description: th.goal.trim()} : {}),
           phaseId: 'phase-1',
           phaseTitle: DEFAULT_THREADS_PHASE_TITLE,
           status: th.status,
@@ -816,6 +939,36 @@ export function projectSessionPlan(
         })),
       },
     ];
+  }
+
+  const previousPlans: SessionPlanHistoryEntry[] = [];
+  for (const older of distinctSnapshots.slice(1)) {
+    const olderRaw = parseSnapshotPhases(older.payload, older.updatedAt);
+    if (olderRaw.length === 0) continue;
+    const enrichedOlder = enrichPhasesWithSpecTasks(olderRaw, diskSpecPhases);
+    const summarizedOlder = summarizeSessionPlan({
+      sessionId,
+      channelId: older.channelId,
+      revision: older.seq,
+      source: 'journal_plan',
+      phases: enrichedOlder,
+      updatedAt: older.updatedAt,
+    });
+    const firstPhaseTitle =
+      summarizedOlder.phases[0]?.title.replace(
+        /^Phase\s*\d+\s*[:：·-]?\s*/i,
+        '',
+      ) || older.turnId;
+    previousPlans.push({
+      id: `hist-${older.seq}`,
+      turnId: older.turnId,
+      label: firstPhaseTitle,
+      phases: summarizedOlder.phases,
+      totalCount: summarizedOlder.totalCount,
+      completedCount: summarizedOlder.completedCount,
+      percent: summarizedOlder.percent,
+      updatedAt: older.updatedAt,
+    });
   }
 
   for (const phase of phases) {
@@ -846,7 +999,9 @@ export function projectSessionPlan(
     channelId,
     revision,
     source,
+    ...(activeChangeId ? {changeId: activeChangeId} : {}),
     phases,
+    ...(previousPlans.length > 0 ? {previousPlans} : {}),
     updatedAt: updatedAt || new Date().toISOString(),
   });
 }
