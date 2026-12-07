@@ -18,6 +18,7 @@ import {BotWorkspaceStore} from './bot-workspace.ts';
 import {SpecWorkflowService} from '../spec-workflow/spec-workflow-service.ts';
 import {SignalIntakeService} from '../core/signal-intake.ts';
 import {SelfContainedDecisionPacketStore} from '../orchestration/decision-packet-store.ts';
+import {DispatchOutboxFencing} from '../orchestration/dispatch-outbox-fencing.ts';
 import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
 import {calibrateBotPreference} from './preference-calibration.ts';
 import {inferTaskPaths} from '../orchestration/task-context.ts';
@@ -604,6 +605,7 @@ export class MasterAgentEngine {
   readonly checkpointHindsight?: HindsightEngine;
   readonly signals: SignalIntakeService;
   readonly decisionPackets: SelfContainedDecisionPacketStore;
+  readonly dispatchOutbox: DispatchOutboxFencing;
 
   constructor(options: MasterAgentEngineOptions) {
     this.guestBackend = options.guestBackend;
@@ -611,6 +613,8 @@ export class MasterAgentEngine {
     this.store = options.store;
     this.signals = new SignalIntakeService(this.store.db);
     this.decisionPackets = new SelfContainedDecisionPacketStore(this.store.db);
+    this.dispatchOutbox = new DispatchOutboxFencing(this.store.db);
+    this.dispatchOutbox.recoverOnDaemonRestart();
     this.worktrees = options.worktrees;
     this.runner = options.runner;
     this.taskGit = new TaskGitCandidate(this.runner);

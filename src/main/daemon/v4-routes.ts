@@ -40,6 +40,15 @@ import {
   buildUiMockPrototype,
   type MockApiScenarioId,
 } from '../spec-workflow/ui-mock-prototype.ts';
+import {
+  computeIncrementalInvalidation,
+  runTierBProjectConsistency,
+} from '../spec-workflow/self-healing-consistency.ts';
+import {evaluateExternalPrTriage} from '../git/pr-issue-triage.ts';
+import {
+  restoreSingleTaskFileScope,
+  rewindPhaseBarrierCheckpoint,
+} from '../git/checkpoint-rewind.ts';
 import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
 import {calibrateBotPreference} from '../bots/preference-calibration.ts';
 import {buildOwnershipLineage} from '../orchestration/ownership-lineage.ts';
@@ -2973,6 +2982,74 @@ export async function handleV4Route(
     });
     helpers.sendJson(res, 201, {calibration: record});
     return true;
+  }
+
+  const phase2Match =
+    /^\/api\/v4\/sessions\/([^/]+)\/phase2\/(tier-b-consistency|invalidation-plan|pr-triage|rewind-checkpoint|restore-scope|reset-breaker)$/.exec(
+      path,
+    );
+  if (phase2Match) {
+    const sessionId = decodeURIComponent(phase2Match[1]!);
+    const op = phase2Match[2]!;
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (method === 'GET' && op === 'tier-b-consistency') {
+      helpers.sendJson(res, 200, runTierBProjectConsistency(ws));
+      return true;
+    }
+    if (method === 'POST' && op === 'invalidation-plan') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(
+        res,
+        200,
+        computeIncrementalInvalidation(
+          body as unknown as Parameters<
+            typeof computeIncrementalInvalidation
+          >[0],
+        ),
+      );
+      return true;
+    }
+    if (method === 'POST' && op === 'pr-triage') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(
+        res,
+        200,
+        evaluateExternalPrTriage(
+          body as unknown as Parameters<typeof evaluateExternalPrTriage>[0],
+        ),
+      );
+      return true;
+    }
+    if (method === 'POST' && op === 'rewind-checkpoint') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const result = await rewindPhaseBarrierCheckpoint({
+        repoPath: ws,
+        targetSha: String(body.targetSha ?? ''),
+      });
+      helpers.sendJson(res, 200, result);
+      return true;
+    }
+    if (method === 'POST' && op === 'restore-scope') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const result = await restoreSingleTaskFileScope({
+        repoPath: ws,
+        targetSha: String(body.targetSha ?? 'HEAD'),
+        filePaths: Array.isArray(body.filePaths)
+          ? body.filePaths.map(String)
+          : [],
+      });
+      helpers.sendJson(res, 200, result);
+      return true;
+    }
+    if (method === 'POST' && op === 'reset-breaker') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const cleared = master.dispatchOutbox.resetCircuitBreakerByHuman(
+        String(body.taskId ?? ''),
+      );
+      helpers.sendJson(res, 200, {cleared});
+      return true;
+    }
   }
 
   const phase1TriageMatch =
