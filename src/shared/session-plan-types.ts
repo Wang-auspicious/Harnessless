@@ -17,6 +17,9 @@ export interface SessionPlanTaskItem {
   readonly description?: string;
   readonly specFile?: string;
   readonly markdown?: string;
+  readonly checkpointId?: string;
+  readonly stale?: boolean;
+  readonly amendedFrom?: string;
   readonly reqIds?: readonly string[];
   readonly fileScope?: readonly string[];
   readonly verifyCommand?: string;
@@ -78,6 +81,15 @@ export interface PlanUpdateTaskInput {
   readonly code?: string;
   readonly title?: string;
   readonly content?: string;
+  readonly description?: string;
+  readonly specFile?: string;
+  readonly checkpointId?: string;
+  readonly stale?: boolean;
+  readonly amend?: boolean;
+  readonly reqIds?: readonly string[];
+  readonly fileScope?: readonly string[];
+  readonly verifyCommand?: string;
+  readonly deps?: readonly string[];
   readonly phase?: string;
   readonly phaseId?: string;
   readonly phaseTitle?: string;
@@ -94,6 +106,7 @@ export interface PlanUpdatePhaseInput {
 }
 
 export interface SessionPlanSnapshotPayload {
+  readonly mode?: 'replace' | 'append_phase' | 'amend';
   readonly phases?: readonly PlanUpdatePhaseInput[];
   readonly items?: readonly (PlanUpdateTaskInput & {
     readonly content: string;
@@ -101,7 +114,7 @@ export interface SessionPlanSnapshotPayload {
   })[];
 }
 
-const MAX_PLAN_TITLE_LENGTH = 96;
+const MAX_PLAN_TITLE_LENGTH = 56;
 
 function trimDanglingHighSurrogate(value: string): string {
   if (!value) return value;

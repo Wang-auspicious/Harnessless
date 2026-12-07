@@ -2575,6 +2575,9 @@ function MasterChatContent({
             }
             onToggleTab('doc');
           }}
+          onToggleVerify={
+            session?.workspacePath ? () => onToggleTab('verify') : undefined
+          }
         />
 
         {threadMenuOpen ? (
@@ -2960,24 +2963,43 @@ function MasterChatContent({
               data-testid="v4-chat-stream"
             >
               {timelineBlocks.length === 0 && !historyMarker ? (
-                <SlackChannelWelcome
-                  channelTitle={
-                    session
-                      ? localizeSessionTitle(session.title, language)
-                      : t(language, '新建研发流程', 'New workflow')
-                  }
-                  botName={
-                    session?.id === BOT_INBOX_SESSION_ID
-                      ? t(language, 'Harnessless Bot', 'Harnessless Bot')
-                      : t(language, '原生工作线程', 'Native Thread')
-                  }
-                  theme={theme}
-                  language={language}
-                  busy={busy}
-                  onSelectPrompt={prompt => {
-                    setComposerDraft(prev => ({...prev, text: prompt}));
-                  }}
-                />
+                session?.id === BOT_INBOX_SESSION_ID ? (
+                  <SlackChannelWelcome
+                    channelTitle={localizeSessionTitle(session.title, language)}
+                    botName={t(language, 'Harnessless Bot', 'Harnessless Bot')}
+                    theme={theme}
+                    language={language}
+                    busy={busy}
+                    onSelectPrompt={prompt => {
+                      setComposerDraft(prev => ({...prev, text: prompt}));
+                    }}
+                  />
+                ) : (
+                  <div
+                    className="sd-empty-workspace-hint"
+                    data-testid="sd-workspace-empty-hint"
+                    style={{
+                      padding: '28px 20px 12px',
+                      color: 'var(--mp-text-muted, #6b7280)',
+                      fontSize: '13px',
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    {t(
+                      language,
+                      `工作区「${
+                        session
+                          ? localizeSessionTitle(session.title, language)
+                          : '当前项目'
+                      }」直连线程已打开。你可以直接在此对话，或点击左上角 Harnessless Bot 统一调度全流程与专职 Bot。`,
+                      `Direct thread for "${
+                        session
+                          ? localizeSessionTitle(session.title, language)
+                          : 'workspace'
+                      }". Chat here directly, or use Harnessless Bot in the sidebar to orchestrate all specialist bots.`,
+                    )}
+                  </div>
+                )
               ) : null}
 
               {(() => {

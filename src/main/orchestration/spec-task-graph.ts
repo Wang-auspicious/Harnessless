@@ -204,7 +204,9 @@ export function parseTasksMarkdown(markdown: string): ParsedTasksMdResult {
     const meta = commentMatch ? parseMetaPairs(commentMatch[1]!) : {};
     const visibleBody = rawBody.replace(/<!--[\s\S]*?-->/g, '').trim();
 
-    const boldIdMatch = visibleBody.match(/^\*\*([A-Za-z0-9._-]+)\*\*\s*(.+)$/);
+    const boldIdMatch = visibleBody.match(
+      /^\*\*(?:Task\s+)?([A-Za-z0-9._-]+)\*\*\s*(.+)$/i,
+    );
     const explicitId = meta.id || boldIdMatch?.[1] || `T${tasks.length + 1}`;
     const cleanTitle = (boldIdMatch?.[2] ?? visibleBody).trim();
 
@@ -470,8 +472,16 @@ export function buildOverviewExecutionFlow(
   const logs: FlowLogEntry[] = [];
   let totalMs = 0;
 
-  // Source 1: Real liveThreads (highest priority when real workers exist, e.g. Slash / age / JSONCrack / Audit)
-  if (input.liveThreads.length > 0) {
+  const hasStructuredSpecTasks = Boolean(
+    input.parsedTasksMd &&
+    input.parsedTasksMd.tasks.length > 0 &&
+    input.parsedTasksMd.tasks.some(
+      t => Boolean(t.checkpointId) || t.deps.length > 0 || t.reqIds.length > 0,
+    ),
+  );
+
+  // Source 1: Real liveThreads when no structured Spec/Checkpoint DAG is present
+  if (input.liveThreads.length > 0 && !hasStructuredSpecTasks) {
     const orchestratorId = 'orch-root';
     nodes.push({
       id: orchestratorId,
@@ -849,12 +859,14 @@ export function buildOverviewExecutionFlow(
       });
     }
   } else if (input.parsedTasksMd && input.parsedTasksMd.tasks.length > 0) {
-    // Source 2: tasks.md parsed hierarchy (Top-level tasks form Overview DAG; child subtasks become Drill-down!)
+    // Source 2: tasks.md / sessionPlan hierarchy with explicit Task x.x.x nodes + CP-x Checkpoint gates + live thread overlay
     const topTasks = input.parsedTasksMd.tasks.filter(t => !t.parentId);
+    const stageList =
+      input.parsedTasksMd.stages.length > 0
+        ? input.parsedTasksMd.stages
+        : [{stageId: 'P1', name: lang === 'en' ? 'Execution' : '执行阶段'}];
     const stageOrder = new Map<string, number>();
-    input.parsedTasksMd.stages.forEach((st, i) =>
-      stageOrder.set(st.stageId, i),
-    );
+    stageList.forEach((st, i) => stageOrder.set(st.stageId, i));
     const rowByCol = new Map<number, number>();
     const tones: FlowStageTone[] = [
       'ingest',
@@ -864,81 +876,313 @@ export function buildOverviewExecutionFlow(
       'schedule',
     ];
 
+    const matchLiveThread = (
+      item: ParsedTaskMdItem,
+    ): UnifiedThreadProjection | null => {
+      if (input.liveThreads.length === 0) return null;
+      const needleId = item.id.toLowerCase();
+      const needleTitle = item.title.toLowerCase();
+      for (const th of input.liveThreads) {
+        const hay = `${th.title} ${th.goal || ''}`.toLowerCase();
+        if (
+          hay.includes(`task ${needleId}`) ||
+          hay.includes(needleId) ||
+          (needleTitle.length >= 4 && hay.includes(needleTitle.slice(0, 12)))
+        ) {
+          return th;
+        }
+      }
+      return null;
+    };
+
+    const formatCanonicalTaskCode = (rawId: string): string => {
+      if (/^Task\s+/i.test(rawId)) return rawId;
+      if (/^T\d/i.test(rawId)) return `Task ${rawId.slice(1)}`;
+      return /^\d+(?:\.\d+)*$/.test(rawId) ? `Task ${rawId}` : rawId;
+    };
+
+    const taskNodesByStage = new Map<number, FlowCardNode[]>();
+
     for (const item of topTasks) {
-      const col = stageOrder.get(item.stageId) ?? 0;
+      const stageIdx = stageOrder.get(item.stageId) ?? 0;
+      const col = stageIdx * 2;
       const row = rowByCol.get(col) ?? 0;
       rowByCol.set(col, row + 1);
       const children = input.parsedTasksMd.tasks.filter(
         c => c.parentId === item.id,
       );
-      const brand = normalizeBrand(item.owner);
-      const status: FlowNodeStatus = item.checked ? 'done' : 'pending';
-      nodes.push({
+      const matchedThread = matchLiveThread(item);
+      const brand = normalizeBrand(
+        matchedThread?.modelLabel || matchedThread?.vendorBrand || item.owner,
+      );
+      const status: FlowNodeStatus = matchedThread
+        ? mapThreadStatus(matchedThread.status)
+        : item.checked
+          ? 'done'
+          : 'pending';
+      const durMs = matchedThread ? computeThreadDurationMs(matchedThread) : 0;
+      totalMs += durMs;
+      const durLabel =
+        durMs > 0 ? formatMs(durMs) : status === 'running' ? '...' : '—';
+      const canonicalCode = formatCanonicalTaskCode(item.id);
+      const cleanTitle = item.title.replace(
+        new RegExp(
+          `^${canonicalCode.replace(/\./g, '\\.')}\\s*[:：·-]?\\s*`,
+          'i',
+        ),
+        '',
+      );
+      const node: FlowCardNode = {
         id: `md:${item.id}`,
-        title: `${item.id} · ${item.title}`,
-        subtitle: brandSubtitle(brand),
+        title: `${canonicalCode} ${cleanTitle || item.title}`.trim(),
+        subtitle: brandSubtitle(brand, matchedThread?.modelLabel),
         description:
-          children.length > 0
-            ? `${children.length} ${lang === 'en' ? 'sub-tasks' : '项子任务'}${item.checkpointId ? ` · cp:${item.checkpointId}` : ''}`
-            : item.checkpointId
-              ? `Checkpoint ${item.checkpointId}`
-              : item.stageName,
+          matchedThread?.lastSummary ||
+          (item.scope?.length
+            ? item.scope.join(', ')
+            : item.reqIds.length > 0
+              ? item.reqIds.join(', ')
+              : item.stageName),
         stageLabel: item.stageName,
-        stageTone: tones[col % tones.length]!,
+        stageTone: tones[stageIdx % tones.length]!,
         status,
-        metricLabel: item.checked
-          ? lang === 'en'
-            ? 'Completed'
-            : '已完成'
-          : lang === 'en'
-            ? 'Not run yet'
-            : '未执行',
-        durationLabel: '—',
+        metricLabel: matchedThread
+          ? status === 'running'
+            ? lang === 'en'
+              ? 'Running...'
+              : '运行中...'
+            : `${Math.max(1, matchedThread.eventCount)} ${lang === 'en' ? 'events' : '步'} · ${durLabel}`
+          : item.checked
+            ? lang === 'en'
+              ? 'Completed'
+              : '已完成'
+            : lang === 'en'
+              ? 'Ready'
+              : '待执行',
+        durationLabel: durLabel,
         brand,
         col,
         row,
         checkpointId: item.checkpointId,
-        linkedThreadId: null,
+        linkedThreadId: matchedThread?.threadId ?? null,
         linkedTaskId: item.id,
         drilldownCount: Math.max(1, children.length),
         inputRows: [
-          {key: 'Task ID', value: item.id, status: 'ok'},
-          {key: 'Stage', value: `${item.stageId} · ${item.stageName}`},
-          {key: 'Depends On', value: item.deps.join(', ') || 'None'},
-        ],
-        outputRows: [
           {
-            key: 'Checklist',
-            value: `${children.filter(c => c.checked).length}/${children.length} done`,
-            status: item.checked ? 'ok' : 'muted',
+            key: lang === 'en' ? 'Task' : '任务编号',
+            value: canonicalCode,
+            status: 'ok',
+          },
+          ...(item.reqIds.length > 0
+            ? [
+                {
+                  key: 'REQ',
+                  value: item.reqIds.join(', '),
+                  status: 'ok' as const,
+                },
+              ]
+            : []),
+          ...(item.scope && item.scope.length > 0
+            ? [
+                {
+                  key: lang === 'en' ? 'Files' : '目标文件',
+                  value: item.scope.join(', '),
+                },
+              ]
+            : []),
+          {
+            key: lang === 'en' ? 'Depends On' : '前置依赖',
+            value:
+              item.deps.map(formatCanonicalTaskCode).join(', ') ||
+              (lang === 'en' ? 'None' : '无'),
           },
         ],
+        outputRows: [
+          ...(item.checkpointId
+            ? [
+                {
+                  key: 'Checkpoint',
+                  value: item.checkpointId,
+                  status:
+                    status === 'done' ? ('ok' as const) : ('muted' as const),
+                },
+              ]
+            : []),
+          ...(item.verifyCommand
+            ? [
+                {
+                  key: lang === 'en' ? 'Verify' : '验收命令',
+                  value: item.verifyCommand,
+                },
+              ]
+            : []),
+          ...(matchedThread
+            ? [
+                {
+                  key: lang === 'en' ? 'Thread' : '绑定线程',
+                  value: `${matchedThread.botName || matchedThread.botId} · ${matchedThread.status}`,
+                  status:
+                    status === 'done' ? ('ok' as const) : ('warn' as const),
+                },
+              ]
+            : []),
+        ],
         diffSummary: null,
+      };
+      nodes.push(node);
+      const bucket = taskNodesByStage.get(stageIdx) ?? [];
+      bucket.push(node);
+      taskNodesByStage.set(stageIdx, bucket);
+
+      logs.push({
+        id: `log-md:${item.id}`,
+        stageLabel: item.stageName,
+        stageTone: tones[stageIdx % tones.length]!,
+        nodeId: node.id,
+        title: node.title,
+        brand,
+        durationLabel: durLabel,
+        status,
       });
 
       for (const dep of item.deps) {
         const depTop = topTasks.find(t => t.id === dep);
         if (depTop) {
-          edges.push({
-            id: `e-md:${dep}-md:${item.id}`,
-            source: `md:${dep}`,
-            target: `md:${item.id}`,
-            label: dep,
-            active: depTop.checked,
-          });
+          const depStageIdx = stageOrder.get(depTop.stageId) ?? 0;
+          if (depStageIdx === stageIdx) {
+            edges.push({
+              id: `e-md:${dep}-md:${item.id}`,
+              source: `md:${dep}`,
+              target: `md:${item.id}`,
+              label: formatCanonicalTaskCode(dep),
+              active: depTop.checked,
+            });
+          }
         }
       }
+    }
 
-      logs.push({
-        id: `log-md:${item.id}`,
-        stageLabel: item.stageName,
-        stageTone: tones[col % tones.length]!,
-        nodeId: `md:${item.id}`,
-        title: `${item.id} · ${item.title}`,
-        brand,
+    // Co-designed Stage Checkpoints (CP-1, CP-2, CP-3...) wired between stages
+    const checkpointNodeByStage = new Map<number, FlowCardNode>();
+    for (let sIdx = 0; sIdx < stageList.length; sIdx += 1) {
+      const stageTasks = taskNodesByStage.get(sIdx) ?? [];
+      if (stageTasks.length === 0) continue;
+      const stageMeta = stageList[sIdx]!;
+      const cpCode = `CP-${sIdx + 1}`;
+      const cpNodeId = `cp:stage-${sIdx + 1}`;
+      const allDone = stageTasks.every(n => n.status === 'done');
+      const anyFailed = stageTasks.some(n => n.status === 'failed');
+      const anyRunning = stageTasks.some(n => n.status === 'running');
+      const cpStatus: FlowNodeStatus = anyFailed
+        ? 'failed'
+        : allDone
+          ? 'done'
+          : anyRunning
+            ? 'running'
+            : 'pending';
+      const cpCheckpoints = stageTasks
+        .map(n => n.checkpointId)
+        .filter((v): v is string => Boolean(v));
+      const cpNode: FlowCardNode = {
+        id: cpNodeId,
+        title: `${cpCode} · ${stageMeta.name}`,
+        subtitle: stageMeta.gate
+          ? `Checkpoint · ${stageMeta.gate}`
+          : 'Checkpoint Gate',
+        description:
+          lang === 'en'
+            ? `Stage gate verifying ${stageTasks.length} task(s) before next wave`
+            : `阶段检查点：校验本阶段 ${stageTasks.length} 项任务全部通过后放行下一波`,
+        stageLabel: lang === 'en' ? 'Checkpoint' : '检查点门禁',
+        stageTone: 'schedule',
+        status: cpStatus,
+        metricLabel: allDone
+          ? lang === 'en'
+            ? 'Passed'
+            : '已通过'
+          : `${stageTasks.filter(n => n.status === 'done').length}/${stageTasks.length}`,
         durationLabel: '—',
-        status,
-      });
+        brand: 'master',
+        col: sIdx * 2 + 1,
+        row: 0,
+        checkpointId: cpCode,
+        linkedThreadId: null,
+        linkedTaskId: null,
+        drilldownCount: stageTasks.length,
+        inputRows: stageTasks.map(n => ({
+          key: n.linkedTaskId ? formatCanonicalTaskCode(n.linkedTaskId) : n.id,
+          value: n.title,
+          status:
+            n.status === 'done'
+              ? 'ok'
+              : n.status === 'failed'
+                ? 'error'
+                : 'muted',
+        })),
+        outputRows: [
+          {
+            key: lang === 'en' ? 'Rollback Anchor' : '回退锚点',
+            value: cpCheckpoints.join(', ') || cpCode,
+            status: allDone ? 'ok' : 'warn',
+          },
+          {
+            key: lang === 'en' ? 'Gate Policy' : '放行策略',
+            value:
+              stageMeta.gate ||
+              (lang === 'en' ? 'Deterministic checks green' : '确定性门禁全绿'),
+          },
+        ],
+        diffSummary: null,
+      };
+      nodes.push(cpNode);
+      checkpointNodeByStage.set(sIdx, cpNode);
+
+      // Connect terminal tasks of this stage into CP node
+      const depTargetsInStage = new Set(
+        topTasks
+          .filter(t => (stageOrder.get(t.stageId) ?? 0) === sIdx)
+          .flatMap(t => t.deps),
+      );
+      const terminalStageTasks = stageTasks.filter(
+        n => !n.linkedTaskId || !depTargetsInStage.has(n.linkedTaskId),
+      );
+      for (const src of terminalStageTasks.length > 0
+        ? terminalStageTasks
+        : stageTasks) {
+        edges.push({
+          id: `e-${src.id}-${cpNodeId}`,
+          source: src.id,
+          target: cpNodeId,
+          label: src.checkpointId || cpCode,
+          active: src.status === 'done',
+        });
+      }
+
+      // Connect previous stage's CP node to entry tasks of this stage
+      if (sIdx > 0) {
+        const prevCp = checkpointNodeByStage.get(sIdx - 1);
+        if (prevCp) {
+          const entryStageTasks = stageTasks.filter(n => {
+            const raw = topTasks.find(t => t.id === n.linkedTaskId);
+            if (!raw) return true;
+            return !raw.deps.some(d => {
+              const dt = topTasks.find(t => t.id === d);
+              return dt && (stageOrder.get(dt.stageId) ?? 0) === sIdx;
+            });
+          });
+          for (const tgt of entryStageTasks.length > 0
+            ? entryStageTasks
+            : stageTasks) {
+            edges.push({
+              id: `e-${prevCp.id}-${tgt.id}`,
+              source: prevCp.id,
+              target: tgt.id,
+              label: prevCp.checkpointId || `CP-${sIdx}`,
+              active: prevCp.status === 'done',
+            });
+          }
+        }
+      }
     }
   } else if (input.twinGraph && input.twinGraph.nodes.length > 0) {
     // Source 3: TwinWorkflowGraph checkpoints directly rendered in crisp Video 3 style!

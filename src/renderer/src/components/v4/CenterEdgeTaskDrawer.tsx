@@ -44,9 +44,12 @@ function cleanPhaseLabel(order: number, title: string): string {
   return stripped || title;
 }
 
-function shortTaskCode(code: string): string {
-  const numeric = code.replace(/^(?:Task\s+|T)/i, '').trim();
-  return numeric ? `T${numeric}` : code;
+function formatFullTaskCode(code: string): string {
+  const trimmed = code.trim();
+  if (/^Task\s+/i.test(trimmed))
+    return `Task ${trimmed.replace(/^Task\s+/i, '').trim()}`;
+  if (/^T\d/i.test(trimmed)) return `Task ${trimmed.slice(1)}`;
+  return /^\d+(?:\.\d+)*$/.test(trimmed) ? `Task ${trimmed}` : trimmed;
 }
 
 function toFlowStatus(status: SessionPlanTaskStatus): DrawerTaskItem['status'] {
@@ -57,13 +60,14 @@ function toFlowStatus(status: SessionPlanTaskStatus): DrawerTaskItem['status'] {
 }
 
 function buildTaskSpecMarkdown(
-  phase: SessionPlanPhase,
+  _phase: SessionPlanPhase,
   task: SessionPlanTaskItem,
 ): string {
   if (task.markdown?.trim()) {
     return task.markdown.trim();
   }
-  const lines: string[] = [`# ${task.code}: ${task.title}`];
+  const fullCode = formatFullTaskCode(task.code);
+  const lines: string[] = [`# ${fullCode} ${task.title}`];
   if (task.description?.trim()) {
     lines.push('', task.description.trim());
   }
@@ -72,20 +76,22 @@ function buildTaskSpecMarkdown(
     metaRows.push(`| **需求编号** | \`${task.reqIds.join('`, `')}\` |`);
   if (task.ownerLabel)
     metaRows.push(`| **负责角色** | \`${task.ownerLabel}\` |`);
+  if (task.checkpointId)
+    metaRows.push(`| **检查点** | \`${task.checkpointId}\` |`);
   if (task.fileScope?.length)
-    metaRows.push(`| **文件域** | \`${task.fileScope.join('`, `')}\` |`);
+    metaRows.push(`| **目标文件** | \`${task.fileScope.join('`, `')}\` |`);
   if (task.deps?.length)
-    metaRows.push(`| **前置依赖** | \`${task.deps.join('`, `')}\` |`);
+    metaRows.push(
+      `| **前置依赖** | \`${task.deps.map(formatFullTaskCode).join('`, `')}\` |`,
+    );
   if (task.verifyCommand)
-    metaRows.push(`| **任务验收命令** | \`${task.verifyCommand}\` |`);
+    metaRows.push(`| **验收命令** | \`${task.verifyCommand}\` |`);
   if (task.specFile)
     metaRows.push(`| **任务规格文件** | \`${task.specFile}\` |`);
   if (task.linkedThreadId)
     metaRows.push(`| **执行线程** | \`${task.linkedThreadId}\` |`);
   if (metaRows.length > 0) {
     lines.push('', '| 属性 | 内容 |', '| --- | --- |', ...metaRows);
-  } else if (!task.description?.trim()) {
-    lines.push('', `所属阶段：${phase.title}`);
   }
   return lines.join('\n');
 }
@@ -96,10 +102,10 @@ function toDrawerTaskItem(
 ): DrawerTaskItem {
   const phaseCode = `P${phase.order}`;
   const status = toFlowStatus(task.status);
-  const codeNum = task.code.replace(/^Task\s+/i, '').trim() || task.code;
+  const fullCode = formatFullTaskCode(task.code);
   return {
     id: task.id,
-    code: codeNum,
+    code: fullCode,
     phaseCode,
     phaseTitle: phase.title,
     title: task.title,
@@ -351,11 +357,17 @@ export function CenterEdgeTaskDrawer({
                             aria-hidden="true"
                           />
                           <span className="ced-task-name">
-                            {`${task.code}: ${task.title}`}
+                            {`${formatFullTaskCode(task.code)} ${task.title}`}
                           </span>
-                          <span className="ced-task-code">
-                            {shortTaskCode(task.code)}
-                          </span>
+                          {task.checkpointId ? (
+                            <span className="ced-task-code">
+                              {task.checkpointId}
+                            </span>
+                          ) : task.stale ? (
+                            <span className="ced-task-code">
+                              {t(language, '待重验', 'Stale')}
+                            </span>
+                          ) : null}
                         </button>
                       </div>
                     ))}
@@ -435,11 +447,13 @@ export function CenterEdgeTaskDrawer({
                                   aria-hidden="true"
                                 />
                                 <span className="ced-task-name">
-                                  {`${ht.code}: ${ht.title}`}
+                                  {`${formatFullTaskCode(ht.code)} ${ht.title}`}
                                 </span>
-                                <span className="ced-task-code">
-                                  {shortTaskCode(ht.code)}
-                                </span>
+                                {ht.checkpointId ? (
+                                  <span className="ced-task-code">
+                                    {ht.checkpointId}
+                                  </span>
+                                ) : null}
                               </button>
                             </div>
                           )),

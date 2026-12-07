@@ -102,6 +102,7 @@ export function SidebarBotsSection({
   summary,
   activeBotId,
   activeBotGroupId,
+  activeLiveThreadId,
   chiefHomeActive,
   collapsed,
   hideSleeping,
@@ -110,10 +111,14 @@ export function SidebarBotsSection({
   onToggleHideSleeping,
   onOpenBot,
   onOpenBotGroup,
+  onOpenWorker,
   onOpenCreateGroup,
   onOpenBotManager,
 }: SidebarBotsSectionProps): ReactElement {
   const [specGroupsExpanded, setSpecGroupsExpanded] = useState(false);
+  const [expandedWorkerBots, setExpandedWorkerBots] = useState<Set<string>>(
+    () => new Set(),
+  );
   const liveBotActivity = useSessionStoreSelector(s => s.liveBotActivity);
 
   const [showSearch, setShowSearch] = useState(false);
@@ -197,6 +202,20 @@ export function SidebarBotsSection({
       .filter(Boolean)
       .join(' · ');
 
+    const workers = [
+      ...(bot.runningWorkers ?? []),
+      ...(bot.finishedWorkers ?? []),
+    ];
+    const hasSelectedWorker = workers.some(
+      w => w.threadId === activeLiveThreadId,
+    );
+    const hasActiveWorker = workers.some(w => w.active || w.needsAttention);
+    const showWorkers =
+      workers.length > 0 &&
+      (expandedWorkerBots.has(bot.botId) ||
+        hasSelectedWorker ||
+        hasActiveWorker);
+
     return (
       <div
         key={bot.botId}
@@ -233,7 +252,71 @@ export function SidebarBotsSection({
               />
             ) : null}
           </button>
+          {workers.length > 0 ? (
+            <button
+              type="button"
+              className={`sbs-worker-toggle${showWorkers ? ' is-open' : ''}`}
+              data-testid={`sidebar-bot-workers-toggle-${bot.botId}`}
+              title={t(
+                language,
+                `${workers.length} 条关联工作树线程`,
+                `${workers.length} attached worktree thread(s)`,
+              )}
+              onClick={e => {
+                e.stopPropagation();
+                setExpandedWorkerBots(prev => {
+                  const next = new Set(prev);
+                  if (next.has(bot.botId)) next.delete(bot.botId);
+                  else next.add(bot.botId);
+                  return next;
+                });
+              }}
+            >
+              <span>{workers.length}</span>
+              <CdsIcon
+                name={showWorkers ? 'CaretDown' : 'CaretRight'}
+                size="xs"
+              />
+            </button>
+          ) : null}
         </div>
+        {showWorkers ? (
+          <div
+            className="sbs-worker-list"
+            data-testid={`sidebar-bot-workers-${bot.botId}`}
+          >
+            {workers.slice(0, 6).map(w => {
+              const workerActive = activeLiveThreadId === w.threadId;
+              const workerTone = w.needsAttention
+                ? 'attention'
+                : w.active
+                  ? 'running'
+                  : 'done';
+              return (
+                <button
+                  key={w.threadId}
+                  type="button"
+                  className={`sbs-worker-row${workerActive ? ' is-active' : ''}`}
+                  data-testid={`sidebar-bot-worker-${w.threadId}`}
+                  title={[w.title, w.projectName, w.modelLabel]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  onClick={() => onOpenWorker(w)}
+                >
+                  <span
+                    className="sbs-worker-dot"
+                    data-tone={workerTone}
+                    aria-hidden="true"
+                  />
+                  <span className="sbs-worker-title">{w.title}</span>
+                  {w.projectName ? (
+                    <span className="sbs-worker-meta">{w.projectName}</span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
     );
   };

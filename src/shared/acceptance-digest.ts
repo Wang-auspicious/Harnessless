@@ -1,0 +1,49 @@
+import type {DocAnnotationGateStatus} from './doc-review-annotations.ts';
+
+export interface ChangeDigestItem {
+  readonly filePath: string;
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly status: 'added' | 'modified' | 'deleted';
+  readonly addedLines: number;
+  readonly deletedLines: number;
+  readonly summary: string;
+  readonly reqTag?: string;
+}
+
+export interface ChangeDigestGroup {
+  readonly category: string;
+  readonly items: readonly ChangeDigestItem[];
+}
+
+export interface LiveAcceptanceProbeEntry {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: 'ui_browser' | 'agent_runtime' | 'cli_api' | 'unit_gate';
+  readonly command?: string;
+  readonly status: 'passed' | 'failed' | 'pending';
+  readonly exitCode?: number | null;
+  readonly durationMs?: number;
+  readonly outputExcerpt?: string;
+  readonly ranAt?: string;
+}
+
+export interface AcceptanceDigestPayload {
+  readonly projectName: string;
+  readonly workspacePath: string;
+  readonly isGitRepo: boolean;
+  readonly branch: string;
+  readonly headSha: string;
+  readonly sourceLabel: string;
+  readonly annotationGate: DocAnnotationGateStatus;
+  readonly groups: readonly ChangeDigestGroup[];
+  readonly totalFiles: number;
+  readonly liveProbes: readonly LiveAcceptanceProbeEntry[];
+  readonly runnableProbes: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly command: string;
+    readonly kind: LiveAcceptanceProbeEntry['kind'];
+  }[];
+  readonly markdownTemplate: string;
+}

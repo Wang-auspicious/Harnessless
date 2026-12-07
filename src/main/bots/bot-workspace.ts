@@ -28,6 +28,11 @@ import {
   type BotSoulProposal,
 } from '../../shared/bot-system.ts';
 import {
+  BUILTIN_BOT_PERSONAS,
+  ensureSharedPlaybooks,
+  getBuiltInBotPersonaDocument,
+} from './bot-playbooks-and-personas.ts';
+import {
   BOT_TEMPLATE_CATALOG,
   BOT_TEMPLATE_SKILLS,
   findBotTemplate,
@@ -178,6 +183,8 @@ function initialDocument(m: BotManifest, file: BotDocument): string {
     m.reports?.trim(),
   );
   if (legacy && !hasCustomIdentity) {
+    const personaDoc = getBuiltInBotPersonaDocument(m.templateId, file);
+    if (personaDoc) return personaDoc;
     const content: Record<BotDocument, string> = {
       'SOUL.md':
         legacy.mission +
@@ -463,6 +470,39 @@ export class BotWorkspaceStore {
         this.install(pmTpl.id, pmTpl, {});
       }
     }
+    ensureSharedPlaybooks(this.root);
+    this.upgradeLegacyBuiltInPersonas();
+  }
+  private upgradeLegacyBuiltInPersonas(): void {
+    const managedDocs: readonly BotDocument[] = [
+      'SOUL.md',
+      'IDENTITY.md',
+      'AGENTS.md',
+      'TOOLS.md',
+      'HEARTBEAT.md',
+    ];
+    for (const botId of Object.keys(BUILTIN_BOT_PERSONAS)) {
+      const dir = this.path(botId);
+      if (!existsSync(dir)) continue;
+      for (const file of managedDocs) {
+        const next = getBuiltInBotPersonaDocument(botId, file);
+        if (!next) continue;
+        const target = checkLink(join(dir, file));
+        if (!existsSync(target)) {
+          atomic(target, next);
+          continue;
+        }
+        const current = readFileSync(target, 'utf8');
+        const isLegacyStub =
+          current.length < 360 &&
+          !current.includes('## 按需读取索引') &&
+          !current.includes('## 独特视角') &&
+          !current.includes('## 角色定位');
+        if (isLegacyStub) {
+          atomic(target, next);
+        }
+      }
+    }
   }
   close(): void {
     if (this.bridgeStore) {
@@ -720,7 +760,13 @@ export class BotWorkspaceStore {
   }
   list() {
     return readdirSync(this.root, {withFileTypes: true})
-      .filter(e => e.isDirectory() && !e.name.startsWith('.'))
+      .filter(
+        e =>
+          e.isDirectory() &&
+          !e.name.startsWith('.') &&
+          !e.name.startsWith('_') &&
+          existsSync(join(this.root, e.name, 'bot.manifest.json')),
+      )
       .map(e => this.get(e.name))
       .sort(
         (a, b) =>

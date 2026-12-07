@@ -6,6 +6,7 @@ import type {
 } from '../../api/v4-types.ts';
 import type {VerifiedTaskCandidate} from '../../../../shared/v4-types.ts';
 import {ProjectVerificationEditor} from './ProjectVerificationEditor.tsx';
+import {AcceptanceDigestSection} from './AcceptanceDigestSection.tsx';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import {CdsIcon} from './CdsIcon.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
@@ -13,8 +14,15 @@ import {ALL_KERNELS, kernelLabel} from './v4-labels.ts';
 
 export interface VerifyHtmlTabProps {
   readonly latestShip: ShipReviewBundle | null;
+  readonly sessionId?: string;
   readonly verificationSessionId?: string;
   readonly verifiedCandidate?: VerifiedTaskCandidate;
+  readonly onOpenFileAtLine?: (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => void;
+  readonly onOpenThread?: (threadId: string) => void;
   readonly coderKernel?: KernelId;
   readonly theme: 'light' | 'dark';
   readonly language?: StudioLang;
@@ -34,8 +42,11 @@ export interface VerifyHtmlTabProps {
 
 export function VerifyHtmlTab({
   latestShip,
+  sessionId,
   verificationSessionId,
   verifiedCandidate,
+  onOpenFileAtLine,
+  onOpenThread,
   coderKernel = 'codex',
   theme,
   language = 'zh-CN',
@@ -81,6 +92,16 @@ export function VerifyHtmlTab({
           </p>
         </div>
       </div>
+
+      {(sessionId ?? verificationSessionId) ? (
+        <AcceptanceDigestSection
+          key={sessionId ?? verificationSessionId}
+          sessionId={(sessionId ?? verificationSessionId)!}
+          language={language}
+          onOpenFile={onOpenFileAtLine}
+          onOpenThread={onOpenThread}
+        />
+      ) : null}
 
       {verificationSessionId && (
         <ProjectVerificationEditor

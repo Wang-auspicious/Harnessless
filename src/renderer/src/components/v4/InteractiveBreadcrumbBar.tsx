@@ -26,6 +26,7 @@ export interface InteractiveBreadcrumbBarProps {
   readonly onOpenFullTwinGraph?: () => void;
   readonly onToggleFlow: () => void;
   readonly onToggleDocs: () => void;
+  readonly onToggleVerify?: () => void;
   readonly onSteerAction?: (action: 'pause' | 'continue' | 'retry') => void;
 }
 
@@ -46,6 +47,7 @@ export function InteractiveBreadcrumbBar({
   onToggleTitleMenu,
   onToggleFlow,
   onToggleDocs,
+  onToggleVerify,
   onSteerAction,
 }: InteractiveBreadcrumbBarProps): ReactElement {
   const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
@@ -73,6 +75,7 @@ export function InteractiveBreadcrumbBar({
   const isFlowActive = inspectorOpen && activeTab === 'dag';
   const isDocsActive =
     inspectorOpen && (activeTab === 'doc' || activeTab === 'board');
+  const isVerifyActive = inspectorOpen && activeTab === 'verify';
 
   return (
     <div
@@ -243,11 +246,33 @@ export function InteractiveBreadcrumbBar({
               className={`cds-split-seg ${isDocsActive ? 'is-active' : ''}`}
               data-testid="v4-open-doc-btn"
               aria-pressed={isDocsActive}
-              title={t(language, '浏览工作区文件', 'Browse workspace files')}
+              title={t(
+                language,
+                '浏览工作区文件与规格文档',
+                'Browse workspace files & specs',
+              )}
               onClick={onToggleDocs}
             >
               <CdsIcon name="File" size="xs" />
               <span>{t(language, '文件', 'Files')}</span>
+            </button>
+          ) : null}
+
+          {onToggleVerify ? (
+            <button
+              type="button"
+              className={`cds-split-seg ${isVerifyActive ? 'is-active' : ''}`}
+              data-testid="topbar-toggle-verify"
+              aria-pressed={isVerifyActive}
+              title={t(
+                language,
+                '查看变更自然语言账单、实机验收环境与交付证据',
+                'Open natural-language change digest & live acceptance verification',
+              )}
+              onClick={onToggleVerify}
+            >
+              <CdsIcon name="Check" size="xs" />
+              <span>{t(language, '验收', 'Verify')}</span>
             </button>
           ) : null}
         </div>

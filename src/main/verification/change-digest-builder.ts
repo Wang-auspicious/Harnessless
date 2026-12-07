@@ -1,0 +1,504 @@
+import {execFile} from 'node:child_process';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {basename, join} from 'node:path';
+import {promisify} from 'node:util';
+import type {
+  AcceptanceDigestPayload,
+  ChangeDigestGroup,
+  ChangeDigestItem,
+  LiveAcceptanceProbeEntry,
+} from '../../shared/acceptance-digest.ts';
+import {checkDocAnnotationGate} from '../spec-workflow/doc-review-annotations.ts';
+
+const execFileAsync = promisify(execFile);
+
+const CHANGELOG_TEMPLATE_MD = `## 变更摘要账单（验收呈现模板）
+
+> 面向人类 30 秒审阅：每文件一句话说清改动目的与影响，附精确行号索引，替代原始红绿 Diff。
+
+### 1. 控制面与核心逻辑
+- \`src/main/bots/master-agent.ts#L710-L765\`：开放 Harnessless Bot 跨项目派发与多 Bot 评审工具。（\`REQ-01\` · \`Task 2.1.1\`）
+
+### 2. 规格评审与门禁
+- \`src/main/spec-workflow/doc-review-annotations.ts#L1-L160\`：落盘文档行级批注并在存在未决议 BLOCKING 项时拦截冻结与审批。（\`REQ-02\` · \`Task 1.2.1\`）
+
+### 3. 实机运行证明（Live Runtime Proof）
+- **隔离环境**：独立数据目录 + 动态端口 + Commit \`<sha>\`
+- **实机探针**：真实启动应用/Agent/服务并发送真实请求，确认退出码 \`0\`、真实响应正文与截图。`;
+
+async function runGit(
+  cwd: string,
+  args: readonly string[],
+): Promise<string | null> {
+  try {
+    const {stdout} = await execFileAsync('git', [...args], {
+      cwd,
+      timeout: 8_000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    });
+    return stdout.trim();
+  } catch {
+    return null;
+  }
+}
+
+function classifyCategory(filePath: string): string {
+  const lower = filePath.toLowerCase();
+  if (lower.startsWith('docs/') || lower.endsWith('.md')) return '规格与文档';
+  if (
+    lower.includes('test') ||
+    lower.includes('verify') ||
+    lower.includes('acceptance') ||
+    lower.includes('spec.')
+  )
+    return '验收与测试';
+  if (
+    lower.includes('renderer') ||
+    lower.includes('components') ||
+    lower.endsWith('.tsx') ||
+    lower.endsWith('.css') ||
+    lower.endsWith('.html')
+  )
+    return '界面与交互';
+  if (
+    lower.includes('bots/') ||
+    lower.includes('session/') ||
+    lower.includes('orchestration/') ||
+    lower.includes('daemon/')
+  )
+    return '控制面与调度';
+  return '核心实现与配置';
+}
+
+function inferNaturalSummary(
+  filePath: string,
+  status: ChangeDigestItem['status'],
+  added: number,
+  deleted: number,
+  firstAddedSnippet: string,
+): string {
+  const name = basename(filePath);
+  const verb =
+    status === 'added'
+      ? '新增'
+      : status === 'deleted'
+        ? '删除废弃模块'
+        : '更新';
+  const cleanSnippet = firstAddedSnippet
+    .replace(
+      /^(export\s+)?(async\s+)?(function|class|interface|type|const)\s+/,
+      '',
+    )
+    .replace(/[{(;=].*$/, '')
+    .trim();
+
+  if (filePath.endsWith('proposal.md'))
+    return `${verb}变更提案（背景、能力范围与 Non-Goals）。`;
+  if (filePath.endsWith('prd.md'))
+    return `${verb}表格化需求规格与 EARS 验收契约。`;
+  if (filePath.endsWith('design.md'))
+    return `${verb}技术方案、数据结构与模块边界设计。`;
+  if (filePath.endsWith('tasks.md'))
+    return `${verb}分阶段 Task x.x.x 与检查点 CP-x 任务账本。`;
+  if (filePath.endsWith('test.md'))
+    return `${verb}隔离实机验收环境与黑盒探针清单。`;
+  if (filePath.endsWith('evidence.md'))
+    return `${verb}实机运行验收证据与回执索引。`;
+  if (status === 'deleted')
+    return `删除废弃文件 \`${name}\`（移除 ${deleted} 行）。`;
+  if (
+    cleanSnippet &&
+    cleanSnippet.length <= 42 &&
+    /^[A-Za-z0-9_$-]+$/.test(cleanSnippet)
+  ) {
+    return `${verb} \`${name}\` 中的 \`${cleanSnippet}\` 相关逻辑（+${added} / -${deleted} 行）。`;
+  }
+  return `${verb} \`${name}\`（+${added} / -${deleted} 行）。`;
+}
+
+interface ParsedDiffInfo {
+  readonly lineStart: number;
+  readonly lineEnd: number;
+  readonly firstSymbolLine: string;
+}
+
+function parseUnifiedZeroDiff(rawDiff: string): Map<string, ParsedDiffInfo> {
+  const map = new Map<string, ParsedDiffInfo>();
+  let currentFile = '';
+  for (const line of rawDiff.split(/\r?\n/)) {
+    if (line.startsWith('+++ b/')) {
+      currentFile = line.slice(6).trim();
+      continue;
+    }
+    if (!currentFile) continue;
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (hunk) {
+      const start = Math.max(1, Number(hunk[1]));
+      const count = hunk[2] !== undefined ? Number(hunk[2]) : 1;
+      const end = Math.max(start, start + Math.max(1, count) - 1);
+      const prev = map.get(currentFile);
+      if (!prev) {
+        map.set(currentFile, {
+          lineStart: start,
+          lineEnd: end,
+          firstSymbolLine: '',
+        });
+      } else {
+        map.set(currentFile, {
+          lineStart: Math.min(prev.lineStart, start),
+          lineEnd: Math.max(prev.lineEnd, end),
+          firstSymbolLine: prev.firstSymbolLine,
+        });
+      }
+      continue;
+    }
+    if (line.startsWith('+') && !line.startsWith('+++')) {
+      const prev = map.get(currentFile);
+      if (prev && !prev.firstSymbolLine) {
+        const trimmed = line.slice(1).trim();
+        if (
+          /^(export\s+)?(async\s+)?(function|class|interface|type|const)\s+/.test(
+            trimmed,
+          )
+        ) {
+          map.set(currentFile, {...prev, firstSymbolLine: trimmed});
+        }
+      }
+    }
+  }
+  return map;
+}
+
+function discoverRunnableProbes(
+  workspacePath: string,
+): AcceptanceDigestPayload['runnableProbes'] {
+  const probes: Array<{
+    readonly id: string;
+    readonly label: string;
+    readonly command: string;
+    readonly kind: LiveAcceptanceProbeEntry['kind'];
+  }> = [];
+  const pkgPath = join(workspacePath, 'package.json');
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
+        readonly scripts?: Record<string, string>;
+      };
+      const scripts = pkg.scripts ?? {};
+      const preferred: Array<{
+        key: string;
+        label: string;
+        kind: LiveAcceptanceProbeEntry['kind'];
+      }> = [
+        {
+          key: 'acceptance',
+          label: '实机验收套件 (npm run acceptance)',
+          kind: 'ui_browser',
+        },
+        {key: 'verify', label: '端到端核验 (npm run verify)', kind: 'cli_api'},
+        {key: 'test', label: '项目测试套件 (npm test)', kind: 'unit_gate'},
+        {
+          key: 'typecheck',
+          label: '类型检查门禁 (npm run typecheck)',
+          kind: 'unit_gate',
+        },
+        {key: 'build', label: '产物构建核验 (npm run build)', kind: 'cli_api'},
+      ];
+      for (const item of preferred) {
+        if (scripts[item.key]) {
+          probes.push({
+            id: `script-${item.key}`,
+            label: item.label,
+            command: item.key === 'test' ? 'npm test' : `npm run ${item.key}`,
+            kind: item.kind,
+          });
+        }
+      }
+    } catch {
+      // ignore invalid package.json
+    }
+  }
+  return probes;
+}
+
+function discoverEvidenceProbesFromDocs(
+  workspacePath: string,
+): LiveAcceptanceProbeEntry[] {
+  const changesDir = join(workspacePath, 'docs', 'changes');
+  if (!existsSync(changesDir)) return [];
+  const entries: LiveAcceptanceProbeEntry[] = [];
+  try {
+    const dirs = readdirSync(changesDir, {withFileTypes: true}).filter(d =>
+      d.isDirectory(),
+    );
+    for (const d of dirs.slice(0, 3)) {
+      const testPath = join(changesDir, d.name, 'test.md');
+      const evidencePath = join(changesDir, d.name, 'evidence.md');
+      const sourceText = existsSync(evidencePath)
+        ? readFileSync(evidencePath, 'utf8')
+        : existsSync(testPath)
+          ? readFileSync(testPath, 'utf8')
+          : '';
+      if (!sourceText) continue;
+      for (const line of sourceText.split(/\r?\n/)) {
+        const m =
+          /^\|\s*`?(PROBE-[A-Za-z0-9_-]+|AC-[A-Za-z0-9_-]+|TC-[A-Za-z0-9_-]+)`?\s*\|\s*([^|]+)\|\s*([^|]*)\|/.exec(
+            line.trim(),
+          );
+        if (!m) continue;
+        const id = m[1]!.trim();
+        const title = m[2]!.trim();
+        const rest = line.toLowerCase();
+        const status: LiveAcceptanceProbeEntry['status'] =
+          rest.includes('pass') || rest.includes('通过') || rest.includes('✅')
+            ? 'passed'
+            : rest.includes('fail') ||
+                rest.includes('失败') ||
+                rest.includes('❌')
+              ? 'failed'
+              : 'pending';
+        entries.push({
+          id,
+          title,
+          kind: /browser|playwright|chromium|ui|截图/.test(rest)
+            ? 'ui_browser'
+            : /agent|bot|mcp|回复/.test(rest)
+              ? 'agent_runtime'
+              : 'cli_api',
+          status,
+        });
+      }
+    }
+  } catch {
+    // ignore fs scan errors
+  }
+  return entries.slice(0, 12);
+}
+
+export async function buildAcceptanceDigest(
+  workspacePath: string,
+): Promise<AcceptanceDigestPayload> {
+  const projectName = basename(workspacePath) || workspacePath;
+  const annotationGate = checkDocAnnotationGate(workspacePath);
+  const runnableProbes = discoverRunnableProbes(workspacePath);
+  const docProbes = discoverEvidenceProbesFromDocs(workspacePath);
+
+  const isGitRepo = Boolean(
+    await runGit(workspacePath, ['rev-parse', '--is-inside-work-tree']),
+  );
+  const branch =
+    (isGitRepo &&
+      (await runGit(workspacePath, ['branch', '--show-current']))) ||
+    'non-git';
+  const headSha =
+    (isGitRepo &&
+      (await runGit(workspacePath, ['rev-parse', '--short', 'HEAD']))) ||
+    'workspace';
+
+  const items: ChangeDigestItem[] = [];
+  let sourceLabel = '工作区文件扫描';
+
+  if (isGitRepo) {
+    let numstat = await runGit(workspacePath, ['diff', '--numstat', 'HEAD']);
+    let nameStatus = await runGit(workspacePath, [
+      'diff',
+      '--name-status',
+      'HEAD',
+    ]);
+    let rawDiff = await runGit(workspacePath, ['diff', '--unified=0', 'HEAD']);
+    sourceLabel = '当前工作区未提交改动';
+
+    if (!numstat) {
+      numstat = await runGit(workspacePath, [
+        'show',
+        '--numstat',
+        '--format=',
+        'HEAD',
+      ]);
+      nameStatus = await runGit(workspacePath, [
+        'show',
+        '--name-status',
+        '--format=',
+        'HEAD',
+      ]);
+      rawDiff = await runGit(workspacePath, [
+        'show',
+        '--unified=0',
+        '--format=',
+        'HEAD',
+      ]);
+      sourceLabel = `最近一次提交 (${headSha})`;
+    }
+
+    const statusMap = new Map<string, ChangeDigestItem['status']>();
+    for (const line of (nameStatus ?? '').split(/\r?\n/)) {
+      const m = /^([AMD])\d*\s+(.+)$/.exec(line.trim());
+      if (!m) continue;
+      const code = m[1];
+      const filePath = m[2]!.trim().replace(/\\/g, '/');
+      statusMap.set(
+        filePath,
+        code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified',
+      );
+    }
+
+    const diffMeta = parseUnifiedZeroDiff(rawDiff ?? '');
+    for (const line of (numstat ?? '').split(/\r?\n/)) {
+      const parts = line.split('\t');
+      if (parts.length < 3) continue;
+      const added = parts[0] === '-' ? 0 : Number(parts[0]) || 0;
+      const deleted = parts[1] === '-' ? 0 : Number(parts[1]) || 0;
+      const filePath = parts[2]!.trim().replace(/\\/g, '/');
+      if (!filePath) continue;
+      const st = statusMap.get(filePath) ?? 'modified';
+      const meta = diffMeta.get(filePath);
+      items.push({
+        filePath,
+        lineStart: meta?.lineStart ?? 1,
+        lineEnd: meta?.lineEnd ?? Math.max(1, added),
+        status: st,
+        addedLines: added,
+        deletedLines: deleted,
+        summary: inferNaturalSummary(
+          filePath,
+          st,
+          added,
+          deleted,
+          meta?.firstSymbolLine ?? '',
+        ),
+      });
+    }
+  }
+
+  // Fallback for non-Git showcase workspaces: list docs/changes/* files cleanly
+  if (items.length === 0) {
+    const changesDir = join(workspacePath, 'docs', 'changes');
+    if (existsSync(changesDir)) {
+      sourceLabel = '项目 OpenSpec 文档包';
+      const walk = (dir: string, relBase: string) => {
+        for (const ent of readdirSync(dir, {withFileTypes: true})) {
+          const full = join(dir, ent.name);
+          const rel = `${relBase}/${ent.name}`;
+          if (ent.isDirectory()) {
+            walk(full, rel);
+          } else if (ent.name.endsWith('.md')) {
+            const lines = readFileSync(full, 'utf8').split(/\r?\n/).length;
+            items.push({
+              filePath: rel,
+              lineStart: 1,
+              lineEnd: lines,
+              status: 'added',
+              addedLines: lines,
+              deletedLines: 0,
+              summary: inferNaturalSummary(rel, 'added', lines, 0, ''),
+            });
+          }
+        }
+      };
+      walk(changesDir, 'docs/changes');
+    }
+  }
+
+  const grouped = new Map<string, ChangeDigestItem[]>();
+  for (const item of items) {
+    const cat = classifyCategory(item.filePath);
+    const list = grouped.get(cat) ?? [];
+    list.push(item);
+    grouped.set(cat, list);
+  }
+  const groups: ChangeDigestGroup[] = [...grouped.entries()].map(
+    ([category, list]) => ({category, items: list}),
+  );
+
+  return {
+    projectName,
+    workspacePath,
+    isGitRepo,
+    branch,
+    headSha,
+    sourceLabel,
+    annotationGate,
+    groups,
+    totalFiles: items.length,
+    liveProbes: docProbes,
+    runnableProbes,
+    markdownTemplate: CHANGELOG_TEMPLATE_MD,
+  };
+}
+
+export async function runLiveAcceptanceProbe(
+  workspacePath: string,
+  probeId: string,
+): Promise<LiveAcceptanceProbeEntry> {
+  const runnable = discoverRunnableProbes(workspacePath);
+  const matched = runnable.find(p => p.id === probeId);
+  if (!matched) {
+    return {
+      id: probeId,
+      title: probeId,
+      kind: 'cli_api',
+      status: 'failed',
+      exitCode: 1,
+      durationMs: 0,
+      outputExcerpt:
+        '未找到匹配的已登记验收脚本，请确认目标项目 package.json 中已声明对应脚本。',
+      ranAt: new Date().toISOString(),
+    };
+  }
+
+  const started = Date.now();
+  const isWin = process.platform === 'win32';
+  const bin = isWin ? 'cmd.exe' : 'sh';
+  const args = isWin
+    ? ['/d', '/s', '/c', matched.command]
+    : ['-lc', matched.command];
+  try {
+    const {stdout, stderr} = await execFileAsync(bin, args, {
+      cwd: workspacePath,
+      timeout: 90_000,
+      maxBuffer: 4 * 1024 * 1024,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        CI: '1',
+        HARNESSLESS_ACCEPTANCE_ISOLATED: '1',
+      },
+    });
+    const merged = [stdout.trim(), stderr.trim()].filter(Boolean).join('\n');
+    const tail = merged.split(/\r?\n/).slice(-14).join('\n');
+    return {
+      id: matched.id,
+      title: matched.label,
+      kind: matched.kind,
+      command: matched.command,
+      status: 'passed',
+      exitCode: 0,
+      durationMs: Date.now() - started,
+      outputExcerpt: tail || '(退出码 0，无额外输出)',
+      ranAt: new Date().toISOString(),
+    };
+  } catch (err) {
+    const e = err as {
+      code?: number | string;
+      stdout?: string;
+      stderr?: string;
+      message?: string;
+    };
+    const merged = [e.stdout?.trim(), e.stderr?.trim(), e.message?.trim()]
+      .filter(Boolean)
+      .join('\n');
+    const tail = merged.split(/\r?\n/).slice(-14).join('\n');
+    return {
+      id: matched.id,
+      title: matched.label,
+      kind: matched.kind,
+      command: matched.command,
+      status: 'failed',
+      exitCode: typeof e.code === 'number' ? e.code : 1,
+      durationMs: Date.now() - started,
+      outputExcerpt: tail || '执行失败',
+      ranAt: new Date().toISOString(),
+    };
+  }
+}

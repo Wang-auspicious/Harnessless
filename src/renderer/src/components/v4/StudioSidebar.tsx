@@ -543,11 +543,6 @@ export function StudioSidebar({
       icon: 'Check',
     },
     {
-      id: 'documents',
-      label: t(language, '规格', 'Specs'),
-      icon: 'Document',
-    },
-    {
       id: 'workflows',
       label: t(language, '自动化', 'Loops'),
       icon: 'Play',

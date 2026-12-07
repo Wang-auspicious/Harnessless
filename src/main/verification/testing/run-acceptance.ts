@@ -8,6 +8,7 @@ import type {OrchTaskRecord} from '../../orchestration/types.ts';
 import type {ForgeStore} from '../../persistence/database.ts';
 import type {SpecWorkflowService} from '../../spec-workflow/spec-workflow-service.ts';
 import {readProjectDoc} from '../../spec-workflow/project-docs-workspace.ts';
+import {checkDocAnnotationGate} from '../../spec-workflow/doc-review-annotations.ts';
 import type {ISandboxProcessRunner} from '../sandbox/contracts.ts';
 import {
   runCandidateTestSuite,
@@ -703,6 +704,17 @@ export class RunAcceptance {
       return conflict(
         'The current objective evidence and a valid human decision are required.',
       );
+    if (action === 'approve') {
+      const session = this.store.v4.getSession(sessionId);
+      if (session?.workspacePath) {
+        const docGate = checkDocAnnotationGate(session.workspacePath);
+        if (!docGate.ok) {
+          return conflict(
+            `验收审批被拦截：项目文档仍有 ${docGate.openVetoCount + docGate.openBlockingCount} 条阻塞级批注未完成全员决议（${docGate.blockingIds.join(', ')}）。`,
+          );
+        }
+      }
+    }
     const decision: QualityHumanDecision = {
       action,
       note,

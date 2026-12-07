@@ -667,6 +667,154 @@ export class MasterAgentEngine {
       turnMachine: this.sessionRunner.turnMachine,
       persistentPool: this.sessionRunner.persistentPool,
       publish: event => this.publish(event as V4SseEvent),
+      getBotActiveWorkSummary: botId => {
+        try {
+          const rows = this.store.db
+            .prepare(
+              `SELECT id, title, status, model_label, cwd, updated_at
+               FROM chief_threads
+               WHERE bot_id=? AND archived=0
+               ORDER BY updated_at DESC
+               LIMIT 8`,
+            )
+            .all(botId) as Array<{
+            id: string;
+            title: string;
+            status: string;
+            model_label: string;
+            cwd: string;
+            updated_at: string;
+          }>;
+          const projects = this.store.v4
+            .listWorkspaceSessions()
+            .slice(0, 8)
+            .map(s => `- ${s.title} (${s.workspacePath || s.repoId || s.id})`);
+          const lines: string[] = [];
+          if (rows.length > 0) {
+            lines.push('### 当前关联工作树线程（实时计算，不写入 MEMORY.md）');
+            for (const r of rows) {
+              const folder = r.cwd.split(/[\\/]/).filter(Boolean).at(-1) || '';
+              lines.push(
+                `- [${r.status}] ${r.title}${folder ? ` @ ${folder}` : ''}${r.model_label ? ` (${r.model_label})` : ''}`,
+              );
+            }
+          }
+          if (projects.length > 0) {
+            lines.push('### 可调度项目工作区', ...projects);
+          }
+          return lines.join('\n');
+        } catch {
+          return '';
+        }
+      },
+      homeHostTools: [
+        ...this.chiefTools.definitions
+          .filter(def =>
+            [
+              'workspace_list_projects',
+              'workspace_probe_repo',
+              'thread_spawn',
+              'thread_send',
+              'thread_list_status',
+              'thread_read_report',
+              'thread_inspect_trace',
+              'thread_inspect_diff',
+              'thread_mailbox_check',
+              'project_supervision_pulse',
+            ].includes(def.name),
+          )
+          .map(def => ({
+            name: def.name,
+            description: def.description,
+            inputSchema: def.parameters,
+          })),
+        {
+          name: 'council_review_start',
+          description:
+            '在全局唯一「需求评审组」内为目标项目变更发起一轮多 Bot 正交视角评审（自动挂载文档行级批注）。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              workflowId: {type: 'string', description: '目标规格工作流 ID'},
+              extraGuidance: {
+                type: 'string',
+                description: '可选：要求评审团重点核查的边界或问题',
+              },
+            },
+            required: ['workflowId'],
+          },
+        },
+        {
+          name: 'doc_annotation_gate_check',
+          description:
+            '检查目标项目 docs/ 下是否存在未决议的 BLOCKING / VETO 文档批注门禁。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              workspacePath: {
+                type: 'string',
+                description: '项目本地根目录路径',
+              },
+            },
+            required: ['workspacePath'],
+          },
+        },
+      ],
+      executeHomeHostTool: async ({
+        botId,
+        groupId,
+        messageId,
+        toolName,
+        args,
+      }) => {
+        if (toolName === 'council_review_start') {
+          if (botId !== 'chief-supervisor') {
+            throw new ForgeError(
+              'POLICY_DENIED',
+              '仅 Harnessless Bot 主控官可发起全组正交评审。',
+              403,
+            );
+          }
+          const workflowId = String(args.workflowId ?? '').trim();
+          const extraGuidance =
+            typeof args.extraGuidance === 'string'
+              ? args.extraGuidance
+              : undefined;
+          const updated = await this.specWorkflows.runBotGroupReview(
+            workflowId,
+            {
+              extraGuidance,
+            },
+          );
+          return {
+            ok: true,
+            workflowId: updated.id,
+            status: updated.status,
+            reviewRounds: updated.reviewRounds.length,
+            openBlockers: updated.critiqueFindings.filter(
+              f => f.status === 'open' && f.severity === 'blocking',
+            ).length,
+          };
+        }
+        if (toolName === 'doc_annotation_gate_check') {
+          const ws = String(args.workspacePath ?? '').trim();
+          const {checkDocAnnotationGate} =
+            await import('../spec-workflow/doc-review-annotations.ts');
+          return checkDocAnnotationGate(ws);
+        }
+        return this.chiefTools.execute(toolName, args, {
+          sourceSessionId: groupId,
+          channelId: groupId,
+          sourcePostId: messageId,
+          language: 'zh-CN',
+          callId: `bot-home-${Date.now()}`,
+          readOnly: botId !== 'chief-supervisor',
+          authorizedRepoIds: this.store.v4
+            .listWorkspaceSessions()
+            .map(s => s.repoId)
+            .filter((r): r is string => Boolean(r)),
+        });
+      },
     });
     this.specWorkflows = new SpecWorkflowService({
       db: this.store.db,

@@ -32,6 +32,7 @@ import type {
 import {createWorkspaceTask} from '../orchestration/task-context.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 import {isBotInboxConversation} from '../../shared/bot-chat.ts';
+import {isBotHomeRoom} from '../../shared/bot-group.ts';
 import {isDemoWorkspacePath} from '../persistence/workspace-path.ts';
 import {
   EMPTY_REPO_SCAFFOLD_MAX_FILES,
@@ -135,11 +136,33 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     if (!Object.hasOwn(chiefToolSchemas, name))
       throw new ForgeError('VALIDATION_ERROR', '总管调用了未登记的工具', 400);
     ctx.signal?.throwIfAborted();
-    const source = db
+    const isHomeOrigin = isBotHomeRoom(ctx.sourceSessionId);
+    let source: unknown = db
       .prepare(
         "SELECT 1 FROM v4_collab_posts WHERE id=? AND session_id=? AND channel_id=? AND author_kind='human'",
       )
       .get(ctx.sourcePostId, ctx.sourceSessionId, ctx.channelId);
+    if (!source && isHomeOrigin) {
+      const homeRow = db
+        .prepare(
+          'SELECT record_json FROM bot_group_messages WHERE id=? AND group_id=?',
+        )
+        .get(ctx.sourcePostId, ctx.sourceSessionId) as
+        {readonly record_json?: string} | undefined;
+      if (homeRow?.record_json) {
+        try {
+          const parsed = JSON.parse(homeRow.record_json) as {
+            readonly authorName?: string;
+            readonly kind?: string;
+          };
+          if (parsed.authorName !== 'System') {
+            source = {ok: 1};
+          }
+        } catch {
+          source = undefined;
+        }
+      }
+    }
     check(source, '找不到真实的人类来源消息');
     const sourceSession = store.v4.getSession(ctx.sourceSessionId);
     const sessions = store.v4.listSessions();
@@ -152,6 +175,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
       const measured = master.chiefBenchmarkRepoIds.has(repo.id);
       if (
         !isBotInboxConversation(ctx.sourceSessionId) &&
+        !isHomeOrigin &&
         (sourceSession?.repoId !== repo.id ||
           !(
             sourceSession.sessionKind === 'workspace' ||
