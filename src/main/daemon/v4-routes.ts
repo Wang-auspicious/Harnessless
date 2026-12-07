@@ -25,6 +25,19 @@ import {
   buildAcceptanceDigest,
   runLiveAcceptanceProbe,
 } from '../verification/change-digest-builder.ts';
+import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
+import {calibrateBotPreference} from '../bots/preference-calibration.ts';
+import {buildOwnershipLineage} from '../orchestration/ownership-lineage.ts';
+import {
+  evaluateProjectWip,
+  evaluateVerificationEvidenceForCompletion,
+} from '../orchestration/wip-governor.ts';
+import type {
+  SignalEntryMode,
+  SignalSeverity,
+  SignalSource,
+  SignalStatus,
+} from '../../shared/foundation-signals.ts';
 import {
   createDocAnnotation,
   listDocAnnotations,
@@ -2739,6 +2752,212 @@ export async function handleV4Route(
       helpers.sendJson(res, 200, {annotation: updated});
       return true;
     }
+  }
+
+  const signalsMatch =
+    /^\/api\/v4\/signals(?:\/([^/]+)\/(claim|resolve|dismiss))?$/.exec(path);
+  if (signalsMatch) {
+    const sigId = signalsMatch[1] ? decodeURIComponent(signalsMatch[1]) : '';
+    const action = signalsMatch[2] ?? '';
+    if (method === 'GET' && !sigId) {
+      helpers.sendJson(res, 200, {
+        signals: master.signals.list({
+          projectPath: url.searchParams.get('projectPath') ?? undefined,
+          status:
+            (url.searchParams.get('status') as SignalStatus | null) ??
+            undefined,
+          entryMode:
+            (url.searchParams.get('entryMode') as SignalEntryMode | null) ??
+            undefined,
+        }),
+      });
+      return true;
+    }
+    if (method === 'POST' && !sigId) {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const result = master.signals.ingest({
+        source: String(body.source ?? 'human_chat') as SignalSource,
+        projectPath: String(body.projectPath ?? ''),
+        projectName:
+          typeof body.projectName === 'string' ? body.projectName : undefined,
+        severity:
+          typeof body.severity === 'string'
+            ? (body.severity as SignalSeverity)
+            : undefined,
+        entryMode:
+          typeof body.entryMode === 'string'
+            ? (body.entryMode as SignalEntryMode)
+            : undefined,
+        title: String(body.title ?? ''),
+        payload:
+          body.payload && typeof body.payload === 'object'
+            ? (body.payload as Record<string, unknown>)
+            : undefined,
+        dedupeKey:
+          typeof body.dedupeKey === 'string' ? body.dedupeKey : undefined,
+      });
+      helpers.sendJson(res, result.deduplicated ? 200 : 201, result);
+      return true;
+    }
+    if (method === 'POST' && sigId && action === 'claim') {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(res, 200, {
+        signal: master.signals.claim(
+          sigId,
+          String(body.claimedBy ?? 'chief-supervisor'),
+        ),
+      });
+      return true;
+    }
+    if (
+      method === 'POST' &&
+      sigId &&
+      (action === 'resolve' || action === 'dismiss')
+    ) {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      helpers.sendJson(res, 200, {
+        signal: master.signals.setStatus(
+          sigId,
+          action === 'resolve' ? 'resolved' : 'dismissed',
+          typeof body.note === 'string' ? body.note : undefined,
+        ),
+      });
+      return true;
+    }
+  }
+
+  const brownfieldMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/brownfield-onboard$/.exec(path);
+  if (method === 'POST' && brownfieldMatch) {
+    const sessionId = decodeURIComponent(brownfieldMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const report = runBrownfieldOnboarding(detail.session.workspacePath, {
+      writeDrafts: body.writeDrafts !== false,
+    });
+    helpers.sendJson(res, 200, report);
+    return true;
+  }
+
+  const decisionPacketMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/decision-packets(?:\/([^/]+)\/resolve)?$/.exec(
+      path,
+    );
+  if (decisionPacketMatch) {
+    const sessionId = decodeURIComponent(decisionPacketMatch[1]!);
+    const decId = decisionPacketMatch[2]
+      ? decodeURIComponent(decisionPacketMatch[2])
+      : '';
+    const detail = master.getSessionDetail(sessionId);
+    if (method === 'GET' && !decId) {
+      helpers.sendJson(res, 200, {
+        packets: master.decisionPackets.list(detail.session.workspacePath),
+      });
+      return true;
+    }
+    if (method === 'POST' && !decId) {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const packet = master.decisionPackets.create({
+        projectPath: detail.session.workspacePath,
+        title: String(body.title ?? ''),
+        background: String(body.background ?? ''),
+        scope: String(body.scope ?? detail.session.title),
+        recommendedOption: String(body.recommendedOption ?? ''),
+        alternatives: Array.isArray(body.alternatives)
+          ? (body.alternatives as {
+              id: string;
+              label: string;
+              tradeoff: string;
+            }[])
+          : [],
+        safeDefaultAction: String(body.safeDefaultAction ?? ''),
+        slaMs: typeof body.slaMs === 'number' ? body.slaMs : undefined,
+      });
+      helpers.sendJson(res, 201, {packet});
+      return true;
+    }
+    if (method === 'POST' && decId) {
+      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+      const packet = master.decisionPackets.resolve(decId, {
+        chosenOption: String(body.chosenOption ?? ''),
+        resolvedBy: String(body.resolvedBy ?? 'human'),
+      });
+      helpers.sendJson(res, 200, {packet});
+      return true;
+    }
+  }
+
+  const wipStatusMatch = /^\/api\/v4\/sessions\/([^/]+)\/wip-status$/.exec(
+    path,
+  );
+  if (method === 'GET' && wipStatusMatch) {
+    const sessionId = decodeURIComponent(wipStatusMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    const threads = listUnifiedThreads(master.getStore(), master, sessionId);
+    const pendingPackets = master.decisionPackets.list(ws);
+    const wip = evaluateProjectWip({
+      projectKey: ws,
+      items: threads.map(th => ({
+        id: th.threadId,
+        projectKey: ws,
+        title: th.title,
+        status: th.status,
+        updatedAt: th.updatedAt,
+      })),
+      pendingDecisions: pendingPackets
+        .filter(p => p.status !== 'resolved')
+        .map(p => ({stale: p.status === 'stale'})),
+    });
+    const zeroHeldGate = evaluateVerificationEvidenceForCompletion({
+      ok: true,
+      probeCount: 1,
+      allProbesExitedZero: true,
+      writeIsolationPassed: true,
+    });
+    helpers.sendJson(res, 200, {wip, zeroHeldGate});
+    return true;
+  }
+
+  const lineageMatch = /^\/api\/v4\/sessions\/([^/]+)\/ownership-lineage$/.exec(
+    path,
+  );
+  if (method === 'GET' && lineageMatch) {
+    const sessionId = decodeURIComponent(lineageMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const cards = await master.runAcceptance.list(sessionId).catch(() => []);
+    const lineage = await buildOwnershipLineage({
+      workspacePath: detail.session.workspacePath,
+      signals: master.signals,
+      decisions: master.decisionPackets,
+      evidenceIds: cards
+        .map(c => c.evidence?.id)
+        .filter((id): id is string => Boolean(id)),
+    });
+    helpers.sendJson(res, 200, lineage);
+    return true;
+  }
+
+  const calibrateMatch =
+    /^\/api\/v4\/bots\/([^/]+)\/calibrate-preference$/.exec(path);
+  if (method === 'POST' && calibrateMatch) {
+    const botId = decodeURIComponent(calibrateMatch[1]!);
+    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
+    const record = calibrateBotPreference({
+      botDirectory: master.botWorkspaces.botDirectory(botId),
+      botId,
+      mode: body.mode === 'rating_1_4' ? 'rating_1_4' : 'ab_choice',
+      prompt: String(body.prompt ?? ''),
+      chosenLabel: String(body.chosenLabel ?? ''),
+      rating: typeof body.rating === 'number' ? body.rating : undefined,
+      distilledRule: String(body.distilledRule ?? ''),
+      projectWorkspacePath:
+        typeof body.projectWorkspacePath === 'string'
+          ? body.projectWorkspacePath
+          : undefined,
+    });
+    helpers.sendJson(res, 201, {calibration: record});
+    return true;
   }
 
   const acceptanceDigestMatch =

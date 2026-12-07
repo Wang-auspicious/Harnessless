@@ -16,6 +16,10 @@ import {HeartbeatWatchdog} from '../daemon/heartbeat-watchdog.ts';
 import {BotGroupRuntime} from './bot-group-runtime.ts';
 import {BotWorkspaceStore} from './bot-workspace.ts';
 import {SpecWorkflowService} from '../spec-workflow/spec-workflow-service.ts';
+import {SignalIntakeService} from '../core/signal-intake.ts';
+import {SelfContainedDecisionPacketStore} from '../orchestration/decision-packet-store.ts';
+import {runBrownfieldOnboarding} from '../spec-workflow/brownfield-onboarder.ts';
+import {calibrateBotPreference} from './preference-calibration.ts';
 import {inferTaskPaths} from '../orchestration/task-context.ts';
 /**
  * SDLC-Studio v4 Master Agent Orchestration Engine:
@@ -598,11 +602,15 @@ export class MasterAgentEngine {
 
   readonly guestBackend?: ProductGuestBackend;
   readonly checkpointHindsight?: HindsightEngine;
+  readonly signals: SignalIntakeService;
+  readonly decisionPackets: SelfContainedDecisionPacketStore;
 
   constructor(options: MasterAgentEngineOptions) {
     this.guestBackend = options.guestBackend;
     this.checkpointHindsight = options.hindsight;
     this.store = options.store;
+    this.signals = new SignalIntakeService(this.store.db);
+    this.decisionPackets = new SelfContainedDecisionPacketStore(this.store.db);
     this.worktrees = options.worktrees;
     this.runner = options.runner;
     this.taskGit = new TaskGitCandidate(this.runner);
@@ -759,6 +767,48 @@ export class MasterAgentEngine {
             required: ['workspacePath'],
           },
         },
+        {
+          name: 'signal_intake_list',
+          description: '查看跨项目统一 Signal 队列（含交互式与 AFK 后台流）。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              projectPath: {type: 'string'},
+              status: {type: 'string'},
+            },
+          },
+        },
+        {
+          name: 'brownfield_onboard_repo',
+          description:
+            '对老仓库执行只读发现并自动生成精简指针型 CONTEXT.md / CONSTRAINTS.md / DECISIONS.md（不搬迁既有文档）。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              workspacePath: {type: 'string'},
+              writeDrafts: {type: 'boolean'},
+            },
+            required: ['workspacePath'],
+          },
+        },
+        {
+          name: 'preference_calibrate',
+          description:
+            '将人类 A/B 选择或 1-4 微反馈提炼为可验证规则，写入 Bot MEMORY.md 受保护区与项目 DECISIONS.md。',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              botId: {type: 'string'},
+              mode: {type: 'string'},
+              prompt: {type: 'string'},
+              chosenLabel: {type: 'string'},
+              rating: {type: 'number'},
+              distilledRule: {type: 'string'},
+              projectWorkspacePath: {type: 'string'},
+            },
+            required: ['prompt', 'chosenLabel', 'distilledRule'],
+          },
+        },
       ],
       executeHomeHostTool: async ({
         botId,
@@ -767,6 +817,42 @@ export class MasterAgentEngine {
         toolName,
         args,
       }) => {
+        if (toolName === 'signal_intake_list') {
+          return {
+            signals: this.signals.list({
+              projectPath:
+                typeof args.projectPath === 'string'
+                  ? args.projectPath
+                  : undefined,
+              status:
+                typeof args.status === 'string'
+                  ? (args.status as
+                      'queued' | 'claimed' | 'resolved' | 'dismissed')
+                  : undefined,
+            }),
+          };
+        }
+        if (toolName === 'brownfield_onboard_repo') {
+          return runBrownfieldOnboarding(String(args.workspacePath ?? ''), {
+            writeDrafts: args.writeDrafts !== false,
+          });
+        }
+        if (toolName === 'preference_calibrate') {
+          const targetBotId = String(args.botId ?? botId).trim() || botId;
+          return calibrateBotPreference({
+            botDirectory: this.botWorkspaces.botDirectory(targetBotId),
+            botId: targetBotId,
+            mode: args.mode === 'rating_1_4' ? 'rating_1_4' : 'ab_choice',
+            prompt: String(args.prompt ?? ''),
+            chosenLabel: String(args.chosenLabel ?? ''),
+            rating: typeof args.rating === 'number' ? args.rating : undefined,
+            distilledRule: String(args.distilledRule ?? ''),
+            projectWorkspacePath:
+              typeof args.projectWorkspacePath === 'string'
+                ? args.projectWorkspacePath
+                : undefined,
+          });
+        }
         if (toolName === 'council_review_start') {
           if (botId !== 'chief-supervisor') {
             throw new ForgeError(

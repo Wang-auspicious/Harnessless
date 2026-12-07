@@ -56,7 +56,7 @@ const ACTIVE_WIP_STATUSES = new Set([
 export function evaluateProjectWip(input: {
   readonly projectKey: string;
   readonly items: readonly ActiveWipItem[];
-  readonly pendingDecisions?: readonly DecisionPacketRecord[];
+  readonly pendingDecisions?: readonly Pick<DecisionPacketRecord, 'stale'>[];
   readonly maxActiveWip?: number;
 }): WipEvaluationReport {
   const maxActiveWip = Math.max(
