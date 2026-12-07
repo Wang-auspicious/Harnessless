@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState, type ReactElement} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactElement} from 'react';
 import {
   botHomeRoomId,
   parseBotRoomSessionId,
@@ -57,6 +57,55 @@ function isChiefBot(bot: BotSidebarBotSummary): boolean {
   return bot.botId === 'chief-supervisor' || bot.kind === 'chief';
 }
 
+export function clearStoppedGroupBotActivity(
+  prev: Readonly<Record<string, string>>,
+  eventData: Readonly<Record<string, unknown>>,
+  groups: readonly BotSidebarGroupSummary[],
+): Readonly<Record<string, string>> {
+  const botIdsToClear = new Set<string>();
+  const rawBotId = eventData['botId'];
+  if (typeof rawBotId === 'string' && rawBotId) {
+    botIdsToClear.add(rawBotId);
+  }
+  const rawBotIds = eventData['botIds'];
+  if (Array.isArray(rawBotIds)) {
+    for (const id of rawBotIds) {
+      if (typeof id === 'string' && id) botIdsToClear.add(id);
+    }
+  }
+  const groupId = eventData['groupId'];
+  if (typeof groupId === 'string' && groupId) {
+    if (groupId.startsWith('home-')) {
+      botIdsToClear.add(groupId.slice('home-'.length));
+    } else {
+      const group = groups.find(g => g.groupId === groupId);
+      if (group) {
+        for (const memberId of group.memberBotIds) {
+          if (memberId) botIdsToClear.add(memberId);
+        }
+      }
+    }
+  }
+  if (botIdsToClear.size === 0) return prev;
+  let changed = false;
+  const next = {...prev};
+  for (const id of botIdsToClear) {
+    if (id in next) {
+      delete next[id];
+      changed = true;
+    }
+  }
+  return changed ? next : prev;
+}
+
+export function selectCollapsedSidebarBots(
+  bots: readonly BotSidebarBotSummary[],
+): readonly BotSidebarBotSummary[] {
+  const chief = bots.find(isChiefBot);
+  const others = rankBotsBySignal(bots.filter(b => !isChiefBot(b)));
+  return chief ? [chief, ...others.slice(0, 3)] : others.slice(0, 4);
+}
+
 export function SidebarBotsSection({
   summary,
   activeBotId,
@@ -76,6 +125,10 @@ export function SidebarBotsSection({
   const [liveBotActivity, setLiveBotActivity] = useState<
     Readonly<Record<string, string>>
   >({});
+  const groupsRef = useRef<readonly BotSidebarGroupSummary[]>(
+    summary?.groups ?? [],
+  );
+  groupsRef.current = summary?.groups ?? [];
 
   useEffect(() => {
     return v4Api.subscribeEvents(ev => {
@@ -131,7 +184,9 @@ export function SidebarBotsSection({
             }
           | undefined;
         if (ev.type === 'v4.bot_group.stopped') {
-          setLiveBotActivity({});
+          setLiveBotActivity(prev =>
+            clearStoppedGroupBotActivity(prev, data, groupsRef.current),
+          );
           return;
         }
         if (msg?.turns?.length) {
@@ -173,16 +228,7 @@ export function SidebarBotsSection({
   const botsById = useMemo(() => new Map(bots.map(b => [b.botId, b])), [bots]);
 
   const rankedCollapsedBots = useMemo(
-    () =>
-      [...bots]
-        .sort((a, b) => {
-          const aChief = isChiefBot(a) ? 0 : 1;
-          const bChief = isChiefBot(b) ? 0 : 1;
-          if (aChief !== bChief) return aChief - bChief;
-          return 0;
-        })
-        .slice(0, 1)
-        .concat(rankBotsBySignal(bots.filter(b => !isChiefBot(b))).slice(0, 3)),
+    () => selectCollapsedSidebarBots(bots),
     [bots],
   );
 

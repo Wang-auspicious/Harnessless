@@ -746,6 +746,8 @@ export const v4Api = {
       readonly label: string;
       readonly rationale?: string;
       readonly continueSession?: boolean;
+      readonly composerRun?: ConversationRunOptions;
+      readonly thinkingLevel?: ChatReasoningEffort;
     },
   ): Promise<{
     readonly ok: boolean;

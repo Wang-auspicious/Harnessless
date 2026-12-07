@@ -926,8 +926,9 @@ body.studio .yj-candidate-card dd {
   margin: 0;
 }
 
-/* Orca native prompt palette, from assets/main.css (.plugin-security-chrome). */
-.orca-prompt {
+/* Native prompt palette tokens (Light + Dark). */
+.orca-prompt,
+.native-provider-prompt {
   --background: #fff;
   --foreground: #0a0a0a;
   --card: #fff;
@@ -940,7 +941,8 @@ body.studio .yj-candidate-card dd {
   --input: #e5e5e5;
   --ring: #a1a1a1;
 }
-[data-theme="dark"] .orca-prompt {
+[data-theme="dark"] .orca-prompt,
+[data-theme="dark"] .native-provider-prompt {
   --background: #0a0a0a;
   --foreground: #f0f0f0;
   --card: #171717;

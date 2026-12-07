@@ -12,7 +12,10 @@ import {
 import {ConversationTurn} from '../v4/ConversationTurn.tsx';
 import {ConversationFileReceipts} from '../v4/ConversationFileReceipts.tsx';
 import {MpMarkdown} from '../v4/MpMarkdown.tsx';
-import {NativeProviderPromptReceipt} from '../v4/approval/NativeProviderPromptCard.tsx';
+import {
+  NativeProviderPromptCard,
+  NativeProviderPromptReceipt,
+} from '../v4/approval/NativeProviderPromptCard.tsx';
 import {CdsIcon} from '../v4/CdsIcon.tsx';
 import type {LightboxImageItem} from '../v4/ImageCarouselLightbox.tsx';
 import {t, type StudioLang} from '../v4/studioLocale.ts';
@@ -75,6 +78,142 @@ function formatClock(iso: string, language: StudioLang): string {
   );
 }
 
+function buildActionPostForBlock(
+  block: Extract<
+    SessionTimelineBlock,
+    {kind: 'user_message' | 'assistant_text'}
+  >,
+): CollabPostRecord {
+  if (block.post) return block.post;
+  const isHuman = block.kind === 'user_message' && block.senderKind !== 'bot';
+  return {
+    id: block.postId || block.key,
+    sessionId: '',
+    channelId: '',
+    parentPostId: null,
+    authorId: isHuman ? 'user' : 'assistant',
+    authorName:
+      block.kind === 'user_message'
+        ? block.senderName || 'You'
+        : block.authorName || 'Assistant',
+    authorKind: isHuman ? 'human' : 'agent',
+    authorAvatar: '',
+    authorColor: '',
+    modelLabel: block.kind === 'assistant_text' ? (block.modelLabel ?? '') : '',
+    content: block.kind === 'user_message' ? block.content : block.text,
+    attachments: [],
+    mentions: [],
+    reactions: [],
+    threadStatus: 'open',
+    resolvedBy: null,
+    createdAt: block.createdAt,
+    updatedAt: block.createdAt,
+  };
+}
+
+function InlineDecisionPromptCard({
+  prompt,
+  seq,
+  busy,
+  language,
+  onResolveDecision,
+}: {
+  readonly prompt: TimelineDecisionPrompt;
+  readonly seq: number;
+  readonly busy: boolean;
+  readonly language: StudioLang;
+  readonly onResolveDecision?: SessionTurnViewProps['onResolveDecision'];
+}): ReactElement {
+  const [resolvingOptionId, setResolvingOptionId] = useState<string | null>(
+    null,
+  );
+  const [decisionError, setDecisionError] = useState<string | null>(null);
+  const isResolved = prompt.status === 'resolved';
+  const locked = busy || resolvingOptionId !== null;
+
+  const handleChoose = async (opt: {
+    readonly id: string;
+    readonly label: string;
+  }): Promise<void> => {
+    if (!onResolveDecision || locked) return;
+    setResolvingOptionId(opt.id);
+    setDecisionError(null);
+    try {
+      await onResolveDecision({
+        entryId: prompt.decisionId,
+        optionId: opt.id,
+        label: opt.label,
+      });
+    } catch (err) {
+      setDecisionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResolvingOptionId(null);
+    }
+  };
+
+  return (
+    <div
+      className={`session-decision-inline${isResolved ? ' is-resolved' : ''}`}
+      data-testid="session-timeline-decision"
+      data-decision-status={prompt.status}
+      data-seq={seq}
+    >
+      <div className="session-decision-inline-q">{prompt.question}</div>
+      {prompt.summary ? (
+        <div className="session-decision-inline-summary">{prompt.summary}</div>
+      ) : null}
+      {isResolved && prompt.chosenLabel ? (
+        <div className="session-decision-resolved">
+          <CdsIcon name="Check" size="xs" />
+          <span>
+            {t(
+              language,
+              `已选择：${prompt.chosenLabel}`,
+              `Selected: ${prompt.chosenLabel}`,
+            )}
+          </span>
+        </div>
+      ) : prompt.options.length > 0 ? (
+        <div className="session-decision-inline-options">
+          {prompt.options.map(opt =>
+            onResolveDecision ? (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={locked}
+                aria-busy={resolvingOptionId === opt.id ? 'true' : undefined}
+                data-testid={`session-decision-option-${opt.id}`}
+                className={`session-decision-chip is-interactive${opt.recommended ? ' is-recommended' : ''}${resolvingOptionId === opt.id ? ' is-submitting' : ''}`}
+                title={opt.description || opt.label}
+                onClick={() => void handleChoose(opt)}
+              >
+                <span>
+                  {resolvingOptionId === opt.id
+                    ? t(language, '提交中…', 'Submitting…')
+                    : opt.label}
+                </span>
+              </button>
+            ) : (
+              <span key={opt.id} className="session-decision-chip">
+                {opt.label}
+              </span>
+            ),
+          )}
+        </div>
+      ) : null}
+      {decisionError ? (
+        <div
+          role="alert"
+          className="session-decision-inline-error"
+          data-testid="session-decision-error"
+        >
+          {decisionError}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function SessionTurnView({
   block,
   language,
@@ -102,13 +241,16 @@ export function SessionTurnView({
       if (block.post && renderUserPost) {
         return renderUserPost(block.post, block);
       }
+      const actionPost = renderMessageActions
+        ? buildActionPostForBlock(block)
+        : null;
       return (
         <ConversationTurn
           human
           testId={`collab-post-${block.postId}`}
           actions={
-            block.post && renderMessageActions
-              ? renderMessageActions(block.post)
+            actionPost && renderMessageActions
+              ? renderMessageActions(actionPost)
               : null
           }
         >
@@ -181,6 +323,9 @@ export function SessionTurnView({
           </div>
         );
       }
+      const actionPost = renderMessageActions
+        ? buildActionPostForBlock(block)
+        : null;
       return (
         <ConversationTurn
           human={false}
@@ -190,8 +335,8 @@ export function SessionTurnView({
               : `session-assistant-${block.seq}`
           }
           actions={
-            block.post && renderMessageActions
-              ? renderMessageActions(block.post)
+            actionPost && renderMessageActions
+              ? renderMessageActions(actionPost)
               : null
           }
         >
@@ -343,63 +488,15 @@ export function SessionTurnView({
       if (renderDecisionPrompt) {
         return renderDecisionPrompt(block.prompt);
       }
-      const isResolved = block.prompt.status === 'resolved';
       return (
-        <div
-          className={`session-decision-inline${isResolved ? ' is-resolved' : ''}`}
-          data-testid="session-timeline-decision"
-          data-decision-status={block.prompt.status}
-          data-seq={block.seq}
-        >
-          <div className="session-decision-inline-q">
-            {block.prompt.question}
-          </div>
-          {block.prompt.summary ? (
-            <div className="session-decision-inline-summary">
-              {block.prompt.summary}
-            </div>
-          ) : null}
-          {isResolved && block.prompt.chosenLabel ? (
-            <div className="session-decision-resolved">
-              <CdsIcon name="Check" size="xs" />
-              <span>
-                {t(
-                  language,
-                  `已选择：${block.prompt.chosenLabel}`,
-                  `Selected: ${block.prompt.chosenLabel}`,
-                )}
-              </span>
-            </div>
-          ) : block.prompt.options.length > 0 ? (
-            <div className="session-decision-inline-options">
-              {block.prompt.options.map(opt =>
-                onResolveDecision ? (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={busy}
-                    data-testid={`session-decision-option-${opt.id}`}
-                    className={`session-decision-chip is-interactive${opt.recommended ? ' is-recommended' : ''}`}
-                    title={opt.description || opt.label}
-                    onClick={() =>
-                      void onResolveDecision({
-                        entryId: block.prompt.decisionId,
-                        optionId: opt.id,
-                        label: opt.label,
-                      })
-                    }
-                  >
-                    <span>{opt.label}</span>
-                  </button>
-                ) : (
-                  <span key={opt.id} className="session-decision-chip">
-                    {opt.label}
-                  </span>
-                ),
-              )}
-            </div>
-          ) : null}
-        </div>
+        <InlineDecisionPromptCard
+          key={block.prompt.decisionId}
+          prompt={block.prompt}
+          seq={block.seq}
+          busy={busy}
+          language={language}
+          onResolveDecision={onResolveDecision}
+        />
       );
     }
 
@@ -429,6 +526,11 @@ export function SessionTurnView({
     }
 
     case 'native_prompt': {
+      if (block.prompt.status === 'pending') {
+        return (
+          <NativeProviderPromptCard prompt={block.prompt} language={language} />
+        );
+      }
       return (
         <NativeProviderPromptReceipt
           prompt={block.prompt}

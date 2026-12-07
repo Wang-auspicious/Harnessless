@@ -3,13 +3,22 @@ import type {ReactNode, RefCallback} from 'react';
 export function WorkspaceMain({
   children,
   className = 'mpw-center-col',
+  taskDrawerPinned = false,
 }: {
   readonly children: ReactNode;
   readonly className?: string;
+  readonly taskDrawerPinned?: boolean;
   readonly setQuickChatHost?: RefCallback<HTMLSpanElement>;
   readonly onOpenQuickChat?: () => void;
 }) {
-  return <main className={className}>{children}</main>;
+  return (
+    <main
+      className={className}
+      data-task-drawer-pinned={taskDrawerPinned ? 'true' : undefined}
+    >
+      {children}
+    </main>
+  );
 }
 
 /**

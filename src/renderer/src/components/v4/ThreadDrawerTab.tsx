@@ -701,7 +701,7 @@ function ThreadConversation({
                     decidedBy: prompt.decidedBy,
                   }}
                   language={language}
-                  busy={steering || busy || isRunning}
+                  busy={steering || busy}
                 />
               )}
             />

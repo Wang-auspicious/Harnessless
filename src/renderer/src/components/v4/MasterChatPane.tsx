@@ -807,16 +807,43 @@ function MasterChatContent({
       messages.length > 0 ||
       Boolean(historyMarker));
 
+  const scrollScopeKey = `${session?.id ?? ''}:${currentChannel?.id ?? activeChannel}`;
+  const prevScrollScopeRef = useRef(scrollScopeKey);
+  const prevTailFingerprintRef = useRef('');
+  const lastTimelineBlock = timelineBlocks[timelineBlocks.length - 1];
+  const tailFingerprint = lastTimelineBlock
+    ? lastTimelineBlock.kind === 'assistant_text' ||
+      lastTimelineBlock.kind === 'thinking'
+      ? `${lastTimelineBlock.key}:${lastTimelineBlock.text.length}`
+      : lastTimelineBlock.kind === 'user_message'
+        ? `${lastTimelineBlock.key}:${lastTimelineBlock.content.length}`
+        : lastTimelineBlock.kind === 'tool_batch'
+          ? `${lastTimelineBlock.key}:${lastTimelineBlock.items.length}:${lastTimelineBlock.items.map(i => i.state).join(',')}`
+          : lastTimelineBlock.key
+    : '';
+
   useEffect(() => {
+    const scopeChanged = prevScrollScopeRef.current !== scrollScopeKey;
+    if (scopeChanged) {
+      prevScrollScopeRef.current = scrollScopeKey;
+      prevPostCountRef.current = 0;
+      prevTailFingerprintRef.current = '';
+      isNearBottomRef.current = true;
+    }
     const currentCount =
       timelineBlocks.length + channelTopPosts.length + messages.length;
     const prevCount = prevPostCountRef.current;
     const grew = currentCount > prevCount;
-    const initialLoad = prevCount === 0 && currentCount > 0;
+    const initialLoad = (prevCount === 0 || scopeChanged) && currentCount > 0;
+    const tailChanged =
+      Boolean(tailFingerprint) &&
+      tailFingerprint !== prevTailFingerprintRef.current;
     prevPostCountRef.current = currentCount;
-    if (!hasContent || !grew) return;
+    prevTailFingerprintRef.current = tailFingerprint;
+    if (!hasContent || (!initialLoad && !grew && !tailChanged)) return;
     // 150ms scroll-pinning cooldown: never steal viewport after manual scroll
     if (
+      !initialLoad &&
       !sentDrafts.current.has(draftBuffer) &&
       performance.now() - lastUserScrollAtRef.current <= 150
     ) {
@@ -834,6 +861,8 @@ function MasterChatContent({
       });
     }
   }, [
+    scrollScopeKey,
+    tailFingerprint,
     timelineBlocks.length,
     channelTopPosts.length,
     messages.length,
@@ -2476,22 +2505,43 @@ function MasterChatContent({
               ? localizeSessionTitle(session.title, language)
               : t(language, '新建研发流程', 'New workflow')
           }
-          statusTone={
-            busy || turnIsActive
-              ? 'running'
-              : waitingCount > 0
-                ? 'attention'
-                : hasContent
-                  ? 'done'
-                  : 'idle'
-          }
-          statusLabel={
-            busy || turnIsActive
-              ? t(language, '运行中', 'Running')
-              : waitingCount > 0
-                ? t(language, '等待拍板', 'Needs input')
-                : t(language, '就绪', 'Ready')
-          }
+          statusTone={(() => {
+            if (busy || turnIsActive) return 'running';
+            const hasPendingPrompt = timelineBlocks.some(
+              block =>
+                (block.kind === 'decision_prompt' &&
+                  block.prompt.status === 'pending') ||
+                (block.kind === 'native_prompt' &&
+                  block.prompt.status === 'pending'),
+            );
+            if (waitingCount > 0 || hasPendingPrompt) return 'attention';
+            if (scopedLatestTurn?.state === 'failed') return 'failed';
+            if (scopedLatestTurn?.state === 'interrupted') return 'paused';
+            if (scopedLatestTurn?.state === 'completed' || hasContent) {
+              return 'done';
+            }
+            return 'idle';
+          })()}
+          statusLabel={(() => {
+            if (busy || turnIsActive) return t(language, '运行中', 'Running');
+            const hasPendingPrompt = timelineBlocks.some(
+              block =>
+                (block.kind === 'decision_prompt' &&
+                  block.prompt.status === 'pending') ||
+                (block.kind === 'native_prompt' &&
+                  block.prompt.status === 'pending'),
+            );
+            if (waitingCount > 0 || hasPendingPrompt) {
+              return t(language, '等待拍板', 'Needs input');
+            }
+            if (scopedLatestTurn?.state === 'failed') {
+              return t(language, '执行失败', 'Failed');
+            }
+            if (scopedLatestTurn?.state === 'interrupted') {
+              return t(language, '已中断', 'Interrupted');
+            }
+            return t(language, '就绪', 'Ready');
+          })()}
           statusDetail={
             sessionThreads.length > 0
               ? t(
@@ -3132,12 +3182,22 @@ function MasterChatContent({
                     onResolveDecision={async input => {
                       const activeId = session?.id;
                       if (!activeId) return;
+                      const nextRun: ConversationRunOptions = {
+                        ...displayRun,
+                        mode:
+                          displayRun.mode ?? session?.executionMode ?? 'auto',
+                        thinkingLevel: canSetEffort ? thinkingLevel : undefined,
+                      };
                       await v4Api.resolveSessionDecision(
                         activeId,
                         input.entryId,
                         {
                           optionId: input.optionId,
                           label: input.label,
+                          composerRun: nextRun,
+                          thinkingLevel: canSetEffort
+                            ? thinkingLevel
+                            : undefined,
                         },
                       );
                     }}

@@ -204,6 +204,13 @@
   color: var(--cds-ink-secondary, var(--mp-text-secondary));
 }
 
+.session-decision-inline-error {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--yj-red, var(--red));
+}
+
 .session-sender-tag {
   display: inline-flex;
   align-items: center;
