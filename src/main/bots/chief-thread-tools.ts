@@ -4638,7 +4638,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const threads = listChiefThreads(store)
         .filter(t => {
           if (archivedIds.has(t.id)) return false;
-          if (t.repoId && !source.authorizedRepoIds.includes(t.repoId)) {
+          if (
+            t.repoId
+              ? !source.authorizedRepoIds.includes(t.repoId)
+              : (t.sourceSessionId ?? t.sessionId) !== source.sourceSessionId
+          ) {
             return false;
           }
           if (input.repoId && t.repoId !== input.repoId) return false;
@@ -4673,6 +4677,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         }));
       const orchHits = master.orchestration.searchOrchestrationHistory({
         query: input.query,
+        sessionId: source.sourceSessionId,
         limit,
       });
       return {threads, orchestration: orchHits};
@@ -4726,12 +4731,12 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const run = input.runId
         ? master.orchestration.getRun(input.runId)
         : (master.orchestration.listRuns(source.sourceSessionId)[0] ?? null);
-      if (!run) {
+      if (!run || run.sessionId !== source.sourceSessionId) {
         return {
           runId: null,
           delivery: null,
           unreadMessages: [],
-          decisionPackets: master.orchestration.listDecisionPackets(),
+          decisionPackets: [],
         };
       }
       const delivery = input.claim
@@ -4760,6 +4765,24 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     },
     thread_reply(input: ChiefToolInput<'thread_reply'>) {
       const responderHandle = `bot:${source.botId ?? 'chief-supervisor'}`;
+      const pending = master.orchestration.getQuestion(input.messageId);
+      if (
+        !pending ||
+        master.orchestration.getRun(pending.runId)?.sessionId !==
+          source.sourceSessionId
+      )
+        throw new ForgeError('NOT_FOUND', '找不到当前对话的待回复问题', 404);
+      if (input.ackDeliveryId) {
+        const delivery = sql
+          .prepare('SELECT run_id FROM orch_deliveries WHERE id=?')
+          .get(input.ackDeliveryId);
+        if (delivery?.run_id !== pending.runId)
+          throw new ForgeError(
+            'NOT_FOUND',
+            '找不到当前问题对应的投递记录',
+            404,
+          );
+      }
       const question = master.orchestration.answerQuestion({
         messageId: input.messageId,
         responderHandle,

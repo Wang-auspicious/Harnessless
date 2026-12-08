@@ -221,6 +221,7 @@ test('NativeSessionRunner launches persistent tool-enabled CLI, bridges host too
       content: 'Read README.md and summarize it.',
       language: 'en',
       allowCli: true,
+      composerRun: {mode: 'live', cliId: 'pi'},
     });
     assert.ok(capturedReq);
     assert.equal(posted.spawnedCount, 1);

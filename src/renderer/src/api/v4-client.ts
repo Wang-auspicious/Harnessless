@@ -287,6 +287,12 @@ export const v4Api = {
         : {method: 'PATCH', body: {title}},
     ),
 
+  createProjectConversation: (repoId: string, language: 'en' | 'zh-CN') =>
+    v4Fetch<V4SessionDetail>(
+      `/api/v4/projects/${encodeURIComponent(repoId)}/conversations`,
+      {method: 'POST', body: {language}},
+    ),
+
   patchSession: (
     sessionId: string,
     body: {

@@ -887,6 +887,13 @@ export class BotWorkspaceStore {
       'utf8',
     );
   }
+  readPromptMemory(id: string): string {
+    // Older memory_record calls appended these blocks to the shared Bot document.
+    return this.readDocument(id, 'MEMORY.md').replace(
+      /(?:^|\r?\n\r?\n)- [\s\S]*? \[mem-[\da-f]{8}\](?: <!-- chief-(?:active|retracted):[^\r\n]+ -->)?[ \t]*(?=\r?$)/gm,
+      '',
+    );
+  }
   document(id: string, file: string) {
     const content = this.readDocument(id, file);
     return {file: botDocumentName(file), content, revision: revision(content)};

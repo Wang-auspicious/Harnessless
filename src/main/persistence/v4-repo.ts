@@ -61,6 +61,7 @@ function mapSession(row: SqlRow): MasterSession {
     forkParentSessionId:
       typeof row.fork_parent === 'string' ? row.fork_parent : undefined,
     title: str(row, 'title'),
+    titleCustomized: num(row, 'title_customized') === 1,
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,
     workspacePath: str(row, 'workspace_path'),
@@ -383,10 +384,14 @@ export class V4Repository {
   }
 
   listWorkspaceSessions(): MasterSession[] {
+    const roots = this.listSessions('workspace').filter(
+      s => !s.id.startsWith('v4fork-') && !s.id.startsWith('inbox-fork-'),
+    );
     return uniqueWorkspacePaths(
-      this.listSessions('workspace').filter(
-        s => !s.id.startsWith('v4fork-') && !s.id.startsWith('inbox-fork-'),
-      ),
+      [
+        ...roots.filter(s => !s.id.startsWith('v4project-')),
+        ...roots.filter(s => s.id.startsWith('v4project-')),
+      ],
       session => session.workspacePath,
     );
   }
@@ -398,6 +403,7 @@ export class V4Repository {
     return this.listSessions('workspace').filter(
       session =>
         canonical.has(session.id) ||
+        session.id.startsWith('v4project-') ||
         session.id.startsWith('v4fork-') ||
         session.id.startsWith('inbox-fork-'),
     );
@@ -407,6 +413,7 @@ export class V4Repository {
     id: string,
     patch: {
       readonly title?: string;
+      readonly titleCustomized?: boolean;
       readonly mode?: MasterSessionMode;
       readonly executionMode?: MasterExecutionMode;
       readonly stage?: MasterStage;
@@ -420,12 +427,13 @@ export class V4Repository {
     this.ctx.db
       .prepare(
         `UPDATE v4_master_sessions
-         SET title = ?, mode = ?, execution_mode = ?, stage = ?, term = ?,
+         SET title = ?, title_customized = ?, mode = ?, execution_mode = ?, stage = ?, term = ?,
              cr_passed = ?, active_plan_id = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
         patch.title ?? current.title,
+        (patch.titleCustomized ?? current.titleCustomized) ? 1 : 0,
         patch.mode ?? current.mode,
         patch.executionMode ?? current.executionMode,
         patch.stage ?? current.stage,

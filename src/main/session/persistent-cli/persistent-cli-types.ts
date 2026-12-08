@@ -23,6 +23,7 @@ export interface PersistentTurnContextUsage {
 
 export interface PersistentCliLaunchSpec {
   readonly key: string;
+  readonly conversationScope?: string;
   readonly cliId: PersistentCliId;
   readonly cwd: string;
   readonly model?: string;
@@ -76,6 +77,7 @@ export interface PersistentCliHandle {
 export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
   return JSON.stringify({
     cliId: spec.cliId,
+    conversationScope: spec.conversationScope,
     cwd: spec.cwd,
     readOnly: Boolean(spec.readOnly),
     sessionFile: spec.sessionFile ?? null,

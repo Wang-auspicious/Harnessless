@@ -37,6 +37,7 @@ export function initV4Schema(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS v4_master_sessions (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
+      title_customized INTEGER NOT NULL DEFAULT 0,
       mode TEXT NOT NULL CHECK(mode IN ('solo','team')),
       execution_mode TEXT NOT NULL CHECK(execution_mode IN ('auto','live','local')),
       workspace_path TEXT NOT NULL,
@@ -589,6 +590,16 @@ export function initV4Schema(db: DatabaseSync): void {
       db.exec('ROLLBACK');
       throw error;
     }
+  }
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_master_sessions)')
+      .all()
+      .some(column => column.name === 'title_customized')
+  ) {
+    db.exec(
+      'ALTER TABLE v4_master_sessions ADD COLUMN title_customized INTEGER NOT NULL DEFAULT 0',
+    );
   }
   initWorkspaceSuiteSchema(db);
   initOrchestrationSchema(db);

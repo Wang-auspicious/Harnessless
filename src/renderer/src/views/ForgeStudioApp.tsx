@@ -110,7 +110,11 @@ import {
   WorkspaceItemDialog,
   type WorkspaceItem,
 } from '../components/v4/WorkspaceItemDialog.tsx';
-import {t, type StudioLang} from '../components/v4/studioLocale.ts';
+import {
+  t,
+  workspaceConversationTitle,
+  type StudioLang,
+} from '../components/v4/studioLocale.ts';
 import {kernelLabel} from '../components/v4/v4-labels.ts';
 import {
   fetchInbox,
@@ -504,6 +508,7 @@ export function ForgeStudioApp(): ReactElement {
   const selectedSession = useRef<string | null>(null);
   const newProjectRequest = useRef<string | null>(null);
   const selectionVersion = useRef(0);
+  const creatingProjectConversation = useRef<number | null>(null);
   const detailRequest = useRef(0);
   const threadEventsRequest = useRef(0);
   const bootstrapRequest = useRef(0);
@@ -2066,6 +2071,8 @@ export function ForgeStudioApp(): ReactElement {
         'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
     },
   ): Promise<boolean> => {
+    if (creatingProjectConversation.current === selectionVersion.current)
+      return false;
     return withChatBusy(async claim => {
       let sid = selectedSession.current;
       if (!sid) {
@@ -2519,6 +2526,8 @@ export function ForgeStudioApp(): ReactElement {
     readonly intent: ChannelSendIntent;
     readonly attachments?: readonly PostAttachment[];
   }): Promise<boolean> => {
+    if (creatingProjectConversation.current === selectionVersion.current)
+      return false;
     const owner = chatDrafts.forChannel(activeSessionId, draftChannel);
     const liveSid =
       input.intent.destination?.sessionId ?? selectedSession.current;
@@ -3106,6 +3115,7 @@ export function ForgeStudioApp(): ReactElement {
     sessionStore.focusThread(null);
     setActiveThreadRootId(null);
     setActiveSessionId(sessionId);
+    setActiveCenterTabId(`sess-${sessionId}`);
     pushHistory({nav: 'chat', sessionId});
   };
 
@@ -3200,6 +3210,29 @@ export function ForgeStudioApp(): ReactElement {
     pushHistory({nav: 'chat', sessionId: null});
   };
 
+  const handleNewProjectConversation = (repoId: string): void => {
+    const version = ++selectionVersion.current;
+    creatingProjectConversation.current = version;
+    void withBusy(async () => {
+      try {
+        const next = await v4Api.createProjectConversation(
+          repoId,
+          preferences.language,
+        );
+        if (version !== selectionVersion.current) {
+          await loadBootstrap();
+          return;
+        }
+        handleSelectSession(next.session.id);
+        applySessionDetail(next);
+        setInspectorOpen(false);
+      } finally {
+        if (creatingProjectConversation.current === version)
+          creatingProjectConversation.current = null;
+      }
+    });
+  };
+
   const handleGoBack = (): void => {
     if (navCursor <= 0) return;
     const nextIdx = navCursor - 1;
@@ -3278,12 +3311,15 @@ export function ForgeStudioApp(): ReactElement {
       const idx = prev.findIndex(tab => tab.id === sessTabId);
       if (idx >= 0) {
         const existing = prev[idx]!;
-        if (existing.kind === 'session' && existing.title === sess.title) {
+        if (
+          existing.kind === 'session' &&
+          existing.title === workspaceConversationTitle(sess, language)
+        ) {
           return prev;
         }
         return prev.map(tab =>
           tab.id === sessTabId && tab.kind === 'session'
-            ? {...tab, title: sess.title}
+            ? {...tab, title: workspaceConversationTitle(sess, language)}
             : tab,
         );
       }
@@ -3293,7 +3329,7 @@ export function ForgeStudioApp(): ReactElement {
           kind: 'session',
           id: sessTabId,
           sessionId: sess.id,
-          title: sess.title,
+          title: workspaceConversationTitle(sess, language),
         },
       ];
     });
@@ -3303,7 +3339,7 @@ export function ForgeStudioApp(): ReactElement {
       }
       return sessTabId;
     });
-  }, [detail?.session]);
+  }, [detail?.session, language]);
 
   const handleSelectCenterTab = useCallback(
     (tabId: string) => {
@@ -3502,6 +3538,7 @@ export function ForgeStudioApp(): ReactElement {
         onCreateMemberPersona={handleCreateMemberPersona}
         sessions={sessions}
         activeSessionId={activeSessionId}
+        onNewProjectConversation={handleNewProjectConversation}
         onSelectSession={sid => {
           setActiveCenterTabId(`sess-${sid}`);
           void handleSelectSession(sid);
@@ -3651,6 +3688,7 @@ export function ForgeStudioApp(): ReactElement {
                 onToggleResolve={handleToggleResolveThread}
                 breadcrumbContext={{
                   projectName:
+                    detail?.session.projectName ||
                     detail?.session.workspacePath
                       ?.trim()
                       .replace(/[\\/]+$/, '')
@@ -3658,9 +3696,9 @@ export function ForgeStudioApp(): ReactElement {
                       .pop() ||
                     focusedLiveThread?.repoLabel ||
                     null,
-                  parentTitle:
-                    detail?.session.title ||
-                    t(language, 'Bot 编排任务', 'Bot orchestration'),
+                  parentTitle: detail
+                    ? workspaceConversationTitle(detail.session, language)
+                    : t(language, 'Bot 编排任务', 'Bot orchestration'),
                   inspectorOpen: inspectorVisible,
                   activeTab,
                   onBackToParent: () => {
@@ -3721,6 +3759,10 @@ export function ForgeStudioApp(): ReactElement {
                     language={language}
                     prefillMention={prefillMention}
                     busy={busy || chatPending}
+                    switchingConversation={
+                      creatingProjectConversation.current ===
+                      selectionVersion.current
+                    }
                     errorText={errorText ?? sessionLoadError}
                     onDismissError={() => {
                       setErrorText(null);

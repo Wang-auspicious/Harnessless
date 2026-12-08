@@ -131,6 +131,7 @@ import {
   localizeResolvedModelLabel,
   localizeSectionTitle,
   localizeSessionTitle,
+  workspaceConversationTitle,
   t,
   type StudioLang,
 } from './studioLocale.ts';
@@ -179,6 +180,7 @@ export interface MasterChatPaneProps {
     readonly nonce: number;
   } | null;
   readonly busy: boolean;
+  readonly switchingConversation?: boolean;
   readonly errorText: string | null;
   readonly onDismissError: () => void;
   readonly onDemoRun: () => Promise<void>;
@@ -378,6 +380,7 @@ function MasterChatContent({
   language = 'zh-CN',
   prefillMention,
   busy,
+  switchingConversation,
   errorText: generalError,
   onDismissError: dismissGeneralError,
   onDemoRun,
@@ -1188,6 +1191,7 @@ function MasterChatContent({
   };
 
   const handleSubmit = async (applyCommentsOnly = false): Promise<void> => {
+    if (switchingConversation) return;
     if (unavailableModel && !applyCommentsOnly) {
       document.getElementById('composer-model')?.click();
       return;
@@ -2214,6 +2218,7 @@ function MasterChatContent({
               field={{
                 ref: inputRef,
                 'data-testid': 'v4-composer-input',
+                disabled: switchingConversation,
 
                 maxLength: 12000,
                 value: draft,
@@ -2292,12 +2297,15 @@ function MasterChatContent({
                   activeTurn={scopedActiveTurn}
                   isRunning={busy}
                   allowSteer
-                  canSend={Boolean(
-                    draft.trim() ||
-                    composerTokens.length > 0 ||
-                    pendingAttachments.length > 0 ||
-                    (queuedComments.length > 0 && onApplyQueuedComments),
-                  )}
+                  canSend={
+                    !switchingConversation &&
+                    Boolean(
+                      draft.trim() ||
+                      composerTokens.length > 0 ||
+                      pendingAttachments.length > 0 ||
+                      (queuedComments.length > 0 && onApplyQueuedComments),
+                    )
+                  }
                   language={language}
                   onStop={
                     onInterruptTurn ? () => void onInterruptTurn() : undefined
@@ -2503,7 +2511,7 @@ function MasterChatContent({
           projectName={session?.projectName || activeFolderLabel}
           currentTitle={
             session
-              ? localizeSessionTitle(session.title, language)
+              ? workspaceConversationTitle(session, language)
               : t(language, '新建研发流程', 'New workflow')
           }
           statusTone={(() => {

@@ -7,7 +7,10 @@ import type {
   WorkspaceProjectReference,
 } from '../../shared/v4-types.ts';
 import type {MissionStage} from '../../shared/v3-types.ts';
-import {isWorkspaceProjectQuery} from '../../shared/bot-chat.ts';
+import {
+  isBotInboxConversation,
+  isWorkspaceProjectQuery,
+} from '../../shared/bot-chat.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {listOpenFormalDecisions} from '../orchestration/formal-decisions.ts';
 
@@ -95,7 +98,12 @@ export function workspaceProjectSummary(
   language: 'en' | 'zh-CN',
   purpose: 'list' | 'conversation' | 'inventory' | 'delegation' = 'list',
   namedIn?: string,
+  origin?: MasterSession,
 ): WorkspaceProjectSummary {
+  const repoId =
+    origin?.sessionKind === 'workspace' && !isBotInboxConversation(origin.id)
+      ? origin.repoId
+      : undefined;
   const activeSessions: string[] = [];
   const repositories = new Map(
     store.listRepositories().map(repo => [repo.id, repo]),
@@ -170,9 +178,12 @@ export function workspaceProjectSummary(
       repository?.localPath || session.workspacePath,
     );
     if (!project) continue;
-    activeSessions.push(session.id);
+    const mayReadConversation =
+      repoId === undefined || session.repoId === repoId;
+    if (mayReadConversation) activeSessions.push(session.id);
     if (repository?.name) project.registeredNames.add(repository.name);
     if (
+      mayReadConversation &&
       repository?.hubId === session.hubId &&
       isRegisteredDirectory(repository.localPath) &&
       isAbsolute(session.workspacePath) &&

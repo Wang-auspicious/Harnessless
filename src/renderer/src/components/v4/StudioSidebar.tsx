@@ -216,6 +216,7 @@ export interface StudioSidebarProps {
   readonly onManageItem: (item: WorkspaceItem) => void;
   readonly onSelectSession: (sessionId: string) => void;
   readonly onNewSession: () => void;
+  readonly onNewProjectConversation: (repoId: string) => void;
   readonly onOnboardFolder: (folderPath: string) => Promise<void>;
   readonly onOpenFolderPrompt: () => Promise<void>;
   readonly catchupOnly: boolean;
@@ -282,6 +283,7 @@ export function StudioSidebar({
   onSelectSession,
   onManageItem,
   onNewSession,
+  onNewProjectConversation,
   onOpenFolderPrompt,
   catchupOnly,
   activeProfileName,
@@ -1704,7 +1706,10 @@ export function StudioSidebar({
                                 )}
                                 onClick={() => {
                                   onSelectNav('chat');
-                                  onNewSession();
+                                  const repoId = project.repoIds[0];
+                                  if (repoId && !project.isCrossRepoBucket)
+                                    onNewProjectConversation(repoId);
+                                  else onNewSession();
                                 }}
                               >
                                 <CdsIcon name="Add" size="xs" />
@@ -2085,9 +2090,12 @@ export function StudioSidebar({
             className="csb-session-menu-item"
             role="menuitem"
             onClick={() => {
+              const {session, isOrchestrationInbox} = sessionCtxMenu;
               setSessionCtxMenu(null);
               onSelectNav('chat');
-              onNewSession();
+              if (session.repoId && !isOrchestrationInbox)
+                onNewProjectConversation(session.repoId);
+              else onNewSession();
             }}
           >
             <span>{t(language, '新建对话', 'New thread')}</span>

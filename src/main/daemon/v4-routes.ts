@@ -887,6 +887,20 @@ export async function handleV4Route(
     return true;
   }
 
+  const projectConversationMatch =
+    /^\/api\/v4\/projects\/([^/]+)\/conversations$/.exec(path);
+  if (method === 'POST' && projectConversationMatch) {
+    const body = asRecord(await helpers.readJsonBody(req));
+    helpers.sendJson(
+      res,
+      201,
+      master.createProjectConversation(
+        decodeURIComponent(projectConversationMatch[1]!),
+        resolveRequestLanguage(req, body) ?? 'zh-CN',
+      ),
+    );
+    return true;
+  }
   const projectMatch = /^\/api\/v4\/projects\/([^/]+)$/.exec(path);
   if (projectMatch && (method === 'PATCH' || method === 'DELETE')) {
     const title =

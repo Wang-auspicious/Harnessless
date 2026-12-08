@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -75,10 +76,30 @@ test('workspace removal stays scoped across reopen and preserves source files', 
       ],
     );
 
-    assert.deepEqual(runtime.master.manageProject(main.id).sort(), [
-      'alias-chat',
-      'retained',
-    ]);
+    const created = runtime.master.createProjectConversation(main.id, 'zh-CN');
+    assert.equal(created.session.workspacePath, project);
+    assert.equal(created.session.repoId, main.id);
+    assert.equal(created.session.title, '新对话');
+    assert.equal(existsSync(join(project, '.git')), false);
+    const renamed = runtime.master.updateSessionMeta(created.session.id, {
+      title: 'Renamed project',
+    });
+    assert.equal(renamed.titleCustomized, true);
+    assert.equal(
+      runtime.master.listSessions().some(s => s.id === created.session.id),
+      true,
+    );
+    assert.equal(
+      runtime.store.v4
+        .listWorkspaceSessions()
+        .some(s => s.id === created.session.id),
+      false,
+    );
+
+    assert.deepEqual(
+      runtime.master.manageProject(main.id).sort(),
+      ['alias-chat', 'retained', created.session.id].sort(),
+    );
     await runtime.stop();
     runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
     assert.deepEqual(
