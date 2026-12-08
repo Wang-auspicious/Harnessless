@@ -177,6 +177,8 @@ export class ClaudeNativePrompts {
     const wasWaiting = this.pending.size > 0;
     this.pending.set(request_id, prompt);
     registerNativeProviderPrompt(prompt.id, answer => {
+      if (answer.action === 'cancel')
+        throw new Error('Claude requires an explicit reply.');
       if (answer.action === 'allow' && questions.length)
         throw new Error('Claude is waiting for answers to its questions.');
       const response =

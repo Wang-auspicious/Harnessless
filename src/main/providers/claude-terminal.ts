@@ -384,7 +384,7 @@ export async function runClaudeTerminal(
       answer: (decision, by, reason) => answer(record, decision, by, reason),
     });
     registerNativeProviderPrompt(prompt.id, decision => {
-      if (decision.action === 'answer')
+      if (decision.action === 'answer' || decision.action === 'cancel')
         throw new Error('Claude is waiting for a permission decision.');
       answer(record, decision.action, 'person', '');
     });

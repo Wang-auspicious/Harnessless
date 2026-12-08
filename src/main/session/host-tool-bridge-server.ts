@@ -642,6 +642,16 @@ export async function startHostToolBridgeServer(
   });
 
   let activeOnToolCall = options.onToolCall;
+  const names = new Set(options.tools.map(tool => tool.name));
+  const dispatch = (
+    name: string,
+    args: Record<string, unknown>,
+    callId?: string,
+  ) => {
+    if (!names.has(name))
+      throw new Error('Tool is unavailable in this session: ' + name);
+    return activeOnToolCall(name, args, callId);
+  };
 
   const server: Server = createServer(async (req, res) => {
     const providedToken = req.headers[BRIDGE_HEADER];
@@ -676,7 +686,7 @@ export async function startHostToolBridgeServer(
           return;
         }
         try {
-          const result = await activeOnToolCall(toolName, args, callId);
+          const result = await dispatch(toolName, args, callId);
           const text =
             typeof result === 'string'
               ? result
@@ -693,7 +703,7 @@ export async function startHostToolBridgeServer(
       if (urlPath === '/mcp') {
         const rpc = await handleHostControlRpc(body, {
           tools: options.tools,
-          onToolCall: (name, args) => activeOnToolCall(name, args),
+          onToolCall: dispatch,
         });
         writeJsonResponse(res, 200, rpc);
         return;

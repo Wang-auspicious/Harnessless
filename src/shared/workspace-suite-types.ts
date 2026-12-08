@@ -474,6 +474,7 @@ export type InboxCategory =
 export type InboxSeverity = 'critical' | 'high' | 'normal';
 
 export interface InboxItemRecord {
+  readonly nativePrompt?: import('./native-provider-prompt.ts').NativeProviderPrompt;
   readonly id: string;
   readonly sessionId: string | null;
   readonly category: InboxCategory;

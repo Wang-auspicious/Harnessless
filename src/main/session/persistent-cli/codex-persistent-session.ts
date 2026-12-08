@@ -1,6 +1,10 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import type {NativeProviderPrompt} from '../../../shared/native-provider-prompt.ts';
+import {
+  CodexApprovals,
+  isCodexApproval,
+  MCP_ELICITATION,
+} from '../../providers/codex-approvals.ts';
 import {readProviderPlan} from '../../orchestration/conversation-plan.ts';
 import {CodexNativeQuestions} from '../../providers/codex-native-questions.ts';
 import {buildCliHostBridgeArgs} from '../../providers/host-control-plane-bridge.ts';
@@ -16,10 +20,6 @@ import {
   type LocalCliInvokeResult,
 } from '../../providers/local-cli-discovery.ts';
 import {nativeProviderImages} from '../../providers/native-provider-images.ts';
-import {
-  forgetNativeProviderPrompt,
-  registerNativeProviderPrompt,
-} from '../../providers/native-provider-prompts.ts';
 import {reapProcessTree} from '../../providers/process-tree-reap.ts';
 import {ShellToolCalls} from '../../providers/shell-tool-trace.ts';
 import {createStreamIdleWatchdog} from '../../providers/stream-idle-watchdog.ts';
@@ -49,12 +49,6 @@ interface PendingRpcRequest {
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
-interface PendingCodexApproval {
-  readonly rpcId: string | number;
-  readonly prompt: NativeProviderPrompt;
-  readonly timer: ReturnType<typeof setTimeout>;
-}
-
 interface ActiveCodexTurn {
   readonly req: PersistentCliTurnRequest;
   readonly startedAt: number;
@@ -64,7 +58,7 @@ interface ActiveCodexTurn {
   readonly watchdog: ReturnType<typeof createStreamIdleWatchdog>;
   readonly shellCalls: ShellToolCalls;
   readonly questions?: CodexNativeQuestions;
-  readonly pendingApprovals: Map<string, PendingCodexApproval>;
+  readonly approvals: CodexApprovals;
   readonly toolStarts: Map<string, number>;
   turnId: string;
   finalText: string;
@@ -77,7 +71,6 @@ interface ActiveCodexTurn {
 }
 
 const CODEX_RPC_TIMEOUT_MS = 25_000;
-const CODEX_APPROVAL_TIMEOUT_MS = 90_000;
 
 function asObj(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
@@ -444,18 +437,6 @@ export class CodexPersistentSession implements PersistentCliHandle {
       const hardCeilingMs =
         req.hardCeilingMs ?? Math.max(idleTimeoutMs * 4, 1_200_000);
       const shellCalls = new ShellToolCalls(req.onShellCalls);
-      const pendingApprovals = new Map<string, PendingCodexApproval>();
-
-      const clearApprovals = (): void => {
-        for (const [key, entry] of pendingApprovals.entries()) {
-          clearTimeout(entry.timer);
-          pendingApprovals.delete(key);
-          forgetNativeProviderPrompt(entry.prompt.id);
-          this.writeFrame({id: entry.rpcId, result: {decision: 'decline'}});
-          req.onNativePrompt?.({...entry.prompt, status: 'worker-ended'});
-        }
-      };
-
       const finishTurn = (opts: {
         readonly error?: string;
         readonly timedOut?: boolean;
@@ -466,7 +447,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
         turn.settled = true;
         turn.watchdog.dispose();
         turn.questions?.close();
-        clearApprovals();
+        turn.approvals.close();
         if (turn.turnId) this.lastTurnId = turn.turnId;
         shellCalls.settleOrphanedCalls(
           opts.error || 'Codex closed this turn before a shell result arrived.',
@@ -523,12 +504,20 @@ export class CodexPersistentSession implements PersistentCliHandle {
         },
       });
 
+      let waitingQuestions = false;
+      let waitingApprovals = false;
+      const syncIdle = () => {
+        if (waitingQuestions || waitingApprovals) watchdog.pause();
+        else watchdog.resume();
+      };
+      const approvals = new CodexApprovals(req.onNativePrompt, waiting => {
+        waitingApprovals = waiting;
+        syncIdle();
+      });
       const questions = req.onNativePrompt
         ? new CodexNativeQuestions(req.onNativePrompt, waiting => {
-            if (waiting) watchdog.pause();
-            else if (this.activeTurn && !this.activeTurn.settled) {
-              watchdog.resume();
-            }
+            waitingQuestions = waiting;
+            syncIdle();
           })
         : undefined;
 
@@ -541,7 +530,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
         watchdog,
         shellCalls,
         questions,
-        pendingApprovals,
+        approvals,
         toolStarts: new Map(),
         turnId: '',
         finalText: '',
@@ -643,6 +632,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
       turn.settled = true;
       turn.watchdog.dispose();
       turn.questions?.close();
+      turn.approvals.close();
       turn.resolveSettled();
       this.activeTurn = null;
       turn.settle({
@@ -689,83 +679,30 @@ export class CodexPersistentSession implements PersistentCliHandle {
       return;
     }
 
-    if (
-      method === 'item/commandExecution/requestApproval' ||
-      method === 'item/fileChange/requestApproval'
-    ) {
+    if (isCodexApproval(method)) {
       if (!turn || turn.settled) {
-        this.writeFrame({id: rpcId, result: {decision: 'decline'}});
-        return;
-      }
-      if (!turn.req.onNativePrompt) {
         this.writeFrame({
           id: rpcId,
-          result: {decision: this.spec.readOnly ? 'decline' : 'accept'},
+          result:
+            method === MCP_ELICITATION
+              ? {action: 'cancel'}
+              : {decision: 'cancel'},
         });
-        return;
+      } else {
+        turn.approvals.receive(
+          rpcId,
+          method,
+          params,
+          {
+            threadId: this.threadId,
+            turnId: turn.turnId,
+            cwd: this.spec.cwd,
+            mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
+            hasGroundedChange: turn.req.hasGroundedChange,
+          },
+          result => this.writeFrame({id: rpcId, result}),
+        );
       }
-
-      const promptId = randomUUID();
-      const key = String(rpcId);
-      const isCommand = method === 'item/commandExecution/requestApproval';
-      const command =
-        typeof params.command === 'string'
-          ? params.command
-          : typeof asObj(params.parsedCmd).command === 'string'
-            ? String(asObj(params.parsedCmd).command)
-            : '';
-      const reason =
-        typeof params.reason === 'string' ? params.reason : undefined;
-      const prompt: NativeProviderPrompt = {
-        provider: 'codex',
-        id: promptId,
-        sessionId: this.threadId || undefined,
-        toolName: isCommand ? 'Bash' : 'Edit',
-        title: isCommand
-          ? command
-            ? `允许执行命令: ${command.slice(0, 120)}`
-            : '允许 Codex 执行命令'
-          : '允许 Codex 修改工作区文件',
-        detail: reason || command || undefined,
-        status: 'pending',
-        questions: [],
-      };
-
-      const timer = setTimeout(() => {
-        const active = turn.pendingApprovals.get(key);
-        if (!active) return;
-        turn.pendingApprovals.delete(key);
-        forgetNativeProviderPrompt(active.prompt.id);
-        if (turn.pendingApprovals.size === 0 && !turn.settled) {
-          turn.watchdog.resume();
-        }
-        this.writeFrame({id: active.rpcId, result: {decision: 'decline'}});
-        turn.req.onNativePrompt?.({...active.prompt, status: 'expired'});
-      }, CODEX_APPROVAL_TIMEOUT_MS);
-      timer.unref?.();
-
-      turn.pendingApprovals.set(key, {rpcId, prompt, timer});
-      turn.watchdog.pause();
-
-      registerNativeProviderPrompt(promptId, answer => {
-        const active = turn.pendingApprovals.get(key);
-        if (!active) return;
-        clearTimeout(active.timer);
-        turn.pendingApprovals.delete(key);
-        forgetNativeProviderPrompt(active.prompt.id);
-        if (turn.pendingApprovals.size === 0 && !turn.settled) {
-          turn.watchdog.resume();
-        }
-        const decision = answer.action === 'allow' ? 'accept' : 'decline';
-        this.writeFrame({id: active.rpcId, result: {decision}});
-        turn.req.onNativePrompt?.({
-          ...active.prompt,
-          status: 'answered',
-          decision: answer.action === 'allow' ? 'allow' : 'deny',
-        });
-      });
-
-      turn.req.onNativePrompt(prompt);
       return;
     }
 
@@ -820,14 +757,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
       const reqId = params.requestId;
       if (typeof reqId === 'string' || typeof reqId === 'number') {
         turn.questions?.settle(reqId, 'cancelled');
-        const key = String(reqId);
-        const approval = turn.pendingApprovals.get(key);
-        if (approval) {
-          clearTimeout(approval.timer);
-          turn.pendingApprovals.delete(key);
-          forgetNativeProviderPrompt(approval.prompt.id);
-          turn.req.onNativePrompt?.({...approval.prompt, status: 'cancelled'});
-        }
+        turn.approvals.resolved(reqId);
       }
       return;
     }
@@ -998,12 +928,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
       done.settled = true;
       done.watchdog.dispose();
       done.questions?.close();
-      for (const [key, entry] of done.pendingApprovals.entries()) {
-        clearTimeout(entry.timer);
-        done.pendingApprovals.delete(key);
-        forgetNativeProviderPrompt(entry.prompt.id);
-        this.writeFrame({id: entry.rpcId, result: {decision: 'decline'}});
-      }
+      done.approvals.close();
       if (done.turnId) this.lastTurnId = done.turnId;
       done.shellCalls.settleOrphanedCalls(
         errMsg || 'Codex closed this turn before a shell result arrived.',
@@ -1064,11 +989,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
       turn.settled = true;
       turn.watchdog.dispose();
       turn.questions?.close();
-      for (const [key, entry] of turn.pendingApprovals.entries()) {
-        clearTimeout(entry.timer);
-        turn.pendingApprovals.delete(key);
-        forgetNativeProviderPrompt(entry.prompt.id);
-      }
+      turn.approvals.close();
       this.activeTurn = null;
       turn.resolveSettled();
       turn.settle({
