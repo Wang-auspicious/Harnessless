@@ -821,5 +821,694 @@
     ],
     "screenErrors": [],
     "errors": []
+  },
+  "post114": {
+    "base": "53b2c068cda24df8536a26cc0dc32c97e33f6ebd",
+    "merge": "bfef7d433330d54b1c3da2caf1a66f93483d85b7",
+    "platform": "Windows",
+    "nativeCli": "codex 0.174.0",
+    "model": "gpt-6-luna",
+    "runs": [
+      {
+        "run": "hl-m114-a-7ookbK",
+        "submitted": 1,
+        "approvals": [
+          "repo_inspect",
+          "spec_workflow_run ground",
+          "thread_spawn",
+          "thread_spawn"
+        ],
+        "denied": [],
+        "stop": "turn ended",
+        "openDecisions": 0,
+        "workflows": [
+          {
+            "changeId": "arithmetic-practice-web",
+            "status": "drafting",
+            "publishedFiles": [
+              "docs/changes/arithmetic-practice-web/design.md",
+              "docs/changes/arithmetic-practice-web/prd.md",
+              "docs/changes/arithmetic-practice-web/proposal.md",
+              "docs/changes/arithmetic-practice-web/specs/arithmetic-practice/spec.md",
+              "docs/changes/arithmetic-practice-web/specs/local-history/spec.md"
+            ],
+            "rounds": [],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "437739d4b8d3018135677822efb9853414f3e15e",
+          "9577472a8f51740de323e297d949c3bafea19642"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-a-koWKNP",
+        "submitted": 1,
+        "approvals": [
+          "spec_workflow_run ground",
+          "thread_spawn",
+          "thread_spawn",
+          "spec_workflow_run review",
+          "thread_spawn",
+          "thread_spawn",
+          "spec_workflow_run revise",
+          "spec_workflow_run review"
+        ],
+        "denied": [],
+        "stop": "decision",
+        "openDecisions": 1,
+        "workflows": [
+          {
+            "changeId": "kids-arithmetic-practice",
+            "status": "changes_requested",
+            "publishedFiles": [
+              "docs/changes/kids-arithmetic-practice/design.md",
+              "docs/changes/kids-arithmetic-practice/evidence.md",
+              "docs/changes/kids-arithmetic-practice/prd.md",
+              "docs/changes/kids-arithmetic-practice/proposal.md",
+              "docs/changes/kids-arithmetic-practice/specs/arithmetic-practice/spec.md"
+            ],
+            "rounds": [
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 6,
+                "crossVendor": false,
+                "reviewers": {
+                  "independent-critic": "completed",
+                  "architect-lead": "completed",
+                  "qa-visual-verifier": "completed",
+                  "pm-analyst": "completed"
+                }
+              },
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 5,
+                "crossVendor": false,
+                "reviewers": {
+                  "independent-critic": "completed",
+                  "architect-lead": "completed",
+                  "qa-visual-verifier": "completed",
+                  "pm-analyst": "completed"
+                }
+              }
+            ],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "75cd60b307bf37d905b429c471da6cb52a0d0508",
+          "89a2aa082f88bade27e133a5718091f186ab7e11",
+          "97a4911a8c218880d86c7ee457ff1f1727796192",
+          "9b39d0a70ae7de5310c850b30b839f538401d5c5"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-e-VDx5XJ",
+        "submitted": 1,
+        "approvals": [
+          "repo_inspect",
+          "spec_workflow_run ground",
+          "thread_spawn",
+          "thread_spawn",
+          "repo_inspect",
+          "thread_inspect_diff",
+          "spec_workflow_run review",
+          "thread_steer continue",
+          "thread_spawn",
+          "spec_workflow_run revise",
+          "spec_workflow_run review"
+        ],
+        "denied": [],
+        "stop": "decision",
+        "openDecisions": 1,
+        "workflows": [
+          {
+            "changeId": "task-validation-evidence",
+            "status": "changes_requested",
+            "publishedFiles": [
+              "docs/changes/task-validation-evidence/evidence.md",
+              "docs/changes/task-validation-evidence/prd.md",
+              "docs/changes/task-validation-evidence/proposal.md",
+              "docs/changes/task-validation-evidence/specs/task-validation-evidence/spec.md"
+            ],
+            "rounds": [
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 1,
+                "crossVendor": false,
+                "reviewers": {
+                  "pm-analyst": "completed",
+                  "independent-critic": "quiet"
+                }
+              },
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 2,
+                "crossVendor": false,
+                "reviewers": {
+                  "pm-analyst": "quiet",
+                  "independent-critic": "completed"
+                }
+              }
+            ],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "",
+            "status": "failed"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "253a94617923279c6c4928ac244ce04ee80efc6a",
+          "3ea469095201c8104652ae1d9d68f06f31bf9ddd",
+          "f8ffb118a2ad0ea16827ccc3a5d6f2814104c23e"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-c-9jmjJl",
+        "submitted": 1,
+        "approvals": [],
+        "denied": [
+          "spec_workflow_run",
+          "repo_inspect"
+        ],
+        "stop": "turn ended",
+        "openDecisions": 0,
+        "workflows": [],
+        "workers": [],
+        "candidateCommits": [],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-slice-r4sw2n",
+        "submitted": 1,
+        "approvals": [
+          "spec_workflow_run ground",
+          "thread_spawn",
+          "spec_workflow_run review"
+        ],
+        "denied": [
+          "thread_steer"
+        ],
+        "stop": "turn ended",
+        "openDecisions": 0,
+        "workflows": [
+          {
+            "changeId": "local-chinese-countdown",
+            "status": "changes_requested",
+            "publishedFiles": [
+              "docs/changes/local-chinese-countdown/evidence.md",
+              "docs/changes/local-chinese-countdown/prd.md",
+              "docs/changes/local-chinese-countdown/proposal.md"
+            ],
+            "rounds": [
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 3,
+                "crossVendor": false,
+                "reviewers": {
+                  "pm-analyst": "completed",
+                  "independent-critic": "completed"
+                }
+              }
+            ],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "6a51dd585b544f1baa4f4a8258e28bb81c3e48fb"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-stop-faQlO8",
+        "submitted": 1,
+        "approvals": [
+          "spec_workflow_run ground",
+          "thread_spawn"
+        ],
+        "denied": [],
+        "stop": "turn ended",
+        "openDecisions": 0,
+        "workflows": [
+          {
+            "changeId": "local-countdown",
+            "status": "drafting",
+            "publishedFiles": [
+              "docs/changes/local-countdown/prd.md",
+              "docs/changes/local-countdown/proposal.md"
+            ],
+            "rounds": [],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "d5ee129926a8937bd70706b2f0d54690df7730ed"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-final-a-F6occ9",
+        "submitted": 1,
+        "approvals": [
+          "spec_workflow_run ground",
+          "thread_spawn",
+          "thread_spawn",
+          "spec_workflow_run review",
+          "thread_spawn",
+          "thread_spawn",
+          "spec_workflow_run revise",
+          "repo_inspect",
+          "spec_workflow_run review"
+        ],
+        "denied": [],
+        "stop": "decision",
+        "openDecisions": 1,
+        "workflows": [
+          {
+            "changeId": "arithmetic-practice",
+            "status": "changes_requested",
+            "publishedFiles": [
+              "docs/changes/arithmetic-practice/design.md",
+              "docs/changes/arithmetic-practice/evidence.md",
+              "docs/changes/arithmetic-practice/prd.md",
+              "docs/changes/arithmetic-practice/proposal.md",
+              "docs/changes/arithmetic-practice/specs/arithmetic-practice/spec.md"
+            ],
+            "rounds": [
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 5,
+                "crossVendor": false,
+                "reviewers": {
+                  "independent-critic": "completed",
+                  "architect-lead": "completed",
+                  "qa-visual-verifier": "completed",
+                  "pm-analyst": "completed"
+                }
+              },
+              {
+                "stage": "spec",
+                "outcome": "changes_requested",
+                "blocking": 5,
+                "crossVendor": false,
+                "reviewers": {
+                  "independent-critic": "completed",
+                  "architect-lead": "completed",
+                  "qa-visual-verifier": "completed",
+                  "pm-analyst": "completed"
+                }
+              }
+            ],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          }
+        ],
+        "candidateCommits": [
+          "12c6f88d15b84f4749f3ebc6f51f208b5ed77635",
+          "7da2ddef9794cee44dfcc196bb6ab0ba362bbd5e",
+          "a299f3dcc1a4805e9047decb8d16d8f8bfdf4ecc",
+          "d9f6dbcdd762d597b4970b4abe3bac4b42e12bb2"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      },
+      {
+        "run": "hl-p115-final-e-RySO2v",
+        "submitted": 1,
+        "approvals": [
+          "spec_workflow_run ground",
+          "workspace_probe_repo",
+          "workspace_probe_repo",
+          "repo_inspect",
+          "thread_spawn",
+          "spec_workflow_run review",
+          "thread_steer continue",
+          "thread_spawn",
+          "thread_inspect_diff",
+          "thread_inspect_trace",
+          "thread_resume",
+          "thread_inspect_diff",
+          "thread_spawn",
+          "thread_spawn",
+          "thread_resume"
+        ],
+        "denied": [],
+        "stop": "decision",
+        "openDecisions": 1,
+        "workflows": [
+          {
+            "changeId": "task-validation-diagnostics",
+            "status": "changes_requested",
+            "publishedFiles": [
+              "docs/changes/task-validation-diagnostics/evidence.md",
+              "docs/changes/task-validation-diagnostics/prd.md",
+              "docs/changes/task-validation-diagnostics/proposal.md"
+            ],
+            "rounds": [
+              {
+                "stage": "full",
+                "outcome": "changes_requested",
+                "blocking": 2,
+                "crossVendor": false,
+                "reviewers": {
+                  "pm-analyst": "completed",
+                  "independent-critic": "completed"
+                }
+              }
+            ],
+            "frozen": false,
+            "handedOffTaskIds": []
+          }
+        ],
+        "workers": [
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "paused"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "codex · gpt-6-luna",
+            "status": "ready"
+          },
+          {
+            "bot_id": "pm-analyst",
+            "model_label": "",
+            "status": "failed"
+          },
+          {
+            "bot_id": "architect-lead",
+            "model_label": "",
+            "status": "failed"
+          }
+        ],
+        "candidateCommits": [
+          "d242a8ff9ce220853a17dd4dcbf2933ad00eeb68",
+          "e215038a2c1873419d8bb3a6106d02ecd1bac640"
+        ],
+        "screens": [
+          "chat",
+          "files",
+          "flow",
+          "inbox",
+          "tasks"
+        ],
+        "rendererErrors": [],
+        "screenErrors": []
+      }
+    ],
+    "restart": {
+      "submitted": 0,
+      "before": {
+        "workflows": [
+          {
+            "id": "reqwf-1796715768256-7ae5fb",
+            "change_id": "arithmetic-practice-web",
+            "status": "drafting"
+          }
+        ],
+        "workers": [
+          {
+            "id": "chief-6a9b1ea54f041e212672",
+            "bot_id": "pm-analyst",
+            "status": "ready"
+          },
+          {
+            "id": "chief-35aad8bd532857f5e203",
+            "bot_id": "architect-lead",
+            "status": "ready"
+          }
+        ],
+        "threads": [
+          {
+            "provider_session_id": "01a2549a-3a29-7610-af07-562fc63ee976"
+          }
+        ],
+        "posts": {
+          "count": 1
+        }
+      },
+      "after": {
+        "workflows": [
+          {
+            "id": "reqwf-1796715768256-7ae5fb",
+            "change_id": "arithmetic-practice-web",
+            "status": "drafting"
+          }
+        ],
+        "workers": [
+          {
+            "id": "chief-6a9b1ea54f041e212672",
+            "bot_id": "pm-analyst",
+            "status": "ready"
+          },
+          {
+            "id": "chief-35aad8bd532857f5e203",
+            "bot_id": "architect-lead",
+            "status": "ready"
+          }
+        ],
+        "threads": [
+          {
+            "provider_session_id": "01a2549a-3a29-7610-af07-562fc63ee976"
+          }
+        ],
+        "posts": {
+          "count": 1
+        }
+      },
+      "screens": [
+        "chat",
+        "flow",
+        "files",
+        "tasks",
+        "inbox"
+      ],
+      "screenErrors": [],
+      "errors": []
+    },
+    "ledgerFixture": {
+      "fixture": {
+        "sha": "068ee05c4698a6d25ed5355f659c403e00d1939f",
+        "output": "ledger check passed",
+        "durationMs": 62
+      },
+      "httpVerified": true,
+      "flow": true,
+      "acceptance": true,
+      "errors": []
+    },
+    "nativeFileOnlyReply": [
+      {
+        "scenario": "succeeded",
+        "ok": true,
+        "traces": 1
+      },
+      {
+        "scenario": "empty",
+        "ok": false,
+        "traces": 0
+      },
+      {
+        "scenario": "failed",
+        "ok": false,
+        "traces": 1
+      },
+      {
+        "scenario": "declined",
+        "ok": false,
+        "traces": 1
+      }
+    ],
+    "lastPublicationReplay": {
+      "code": "8fad426",
+      "source": "hl-p115-final-e-RySO2v",
+      "candidateCommit": "e215038a2c1873419d8bb3a6106d02ecd1bac640",
+      "activeAndCandidatePrdBlob": "81bb25c085ee86f9e1da6d6bae9d5986e2c5bd2b",
+      "firstFollowupStop": "out-of-probe permission: thread_search_history",
+      "secondFollowup": {
+        "checked": true,
+        "tools": [
+          {
+            "name": "thread_inspect_diff",
+            "status": "completed",
+            "hasPublication": true,
+            "mentionsPrd": true
+          },
+          {
+            "name": "thread_list_status",
+            "status": "completed",
+            "hasPublication": true,
+            "mentionsPrd": true
+          }
+        ],
+        "answer": "作者 `chief-e3bc640872af89acca1d` 最近一次写回的是 `docs/changes/task-validation-diagnostics/prd.md`，时间为 **2026-12-08 08:54:11.397 UTC**（北京时间 **16:54:11.397**）。\n\n线程状态回执记录了该次发布；差异回执确认仅此文件有变更。",
+        "approvals": [
+          "thread_inspect_diff"
+        ],
+        "screens": [
+          "chat",
+          "flow",
+          "files",
+          "tasks",
+          "inbox"
+        ],
+        "screenErrors": [],
+        "errors": []
+      }
+    }
   }
 }
