@@ -4,6 +4,7 @@
  * Claude Ship review types, and structural bridge for Native Kernels & CollabBus.
  */
 
+import type {CliPermissionMode} from './cli-permission-mode.ts';
 import type {
   SessionJournalEntry,
   SessionJournalSupersededEvent,
@@ -36,6 +37,7 @@ export interface MasterSession {
   readonly title: string;
   readonly mode: MasterSessionMode;
   readonly executionMode: MasterExecutionMode;
+  readonly permissionMode?: CliPermissionMode;
   readonly workspacePath: string;
   readonly hubId: string;
   readonly repoId: string;
@@ -601,6 +603,7 @@ export interface V4BootstrapPayload {
   readonly hostedApps: readonly HostedAppCard[];
   readonly pendingApprovalsCount: number;
   readonly activeSessionId: string | null;
+  readonly inheritExternalMcp?: boolean;
   readonly gateway?: GatewaySnapshot;
   readonly dashboard?: DashboardSummaryPayload;
 }
@@ -871,6 +874,7 @@ export interface ConversationRunOptions {
   readonly providerId?: string;
   readonly thinkingLevel?: ChatReasoningEffort;
   readonly mode?: 'auto' | 'live' | 'local';
+  readonly permissionMode?: CliPermissionMode;
 }
 
 export type ConversationActivity =

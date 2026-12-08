@@ -98,6 +98,11 @@ export interface BootstrapSnapshot {
   readonly daemons: readonly DaemonStatus[];
   readonly slotLoad: SlotLoadSnapshot;
   readonly recentAuditLogs: readonly AuditLedgerEntry[];
+  readonly inheritExternalMcp?: boolean;
+}
+
+export interface CliRuntimeSettings {
+  readonly inheritExternalMcp: boolean;
 }
 
 export interface ChangeDetailSnapshot {
@@ -465,6 +470,7 @@ export interface ForgePreloadBridge {
     readonly approval: import('./command-types.ts').PendingApprovalRecord;
   }>;
   coordinatorApprovalSetting?(enabled?: boolean): Promise<boolean>;
+  inheritExternalMcpSetting?(enabled?: boolean): Promise<boolean>;
   resolveQualityAcceptance?(input: {
     readonly sessionId: string;
     readonly taskId: string;
