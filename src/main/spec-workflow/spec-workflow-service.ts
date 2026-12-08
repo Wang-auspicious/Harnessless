@@ -1817,10 +1817,7 @@ export class SpecWorkflowService {
     reviewStage: 'spec' | 'tasks_and_test' | 'full' = 'full',
   ): {readonly visibleText: string; readonly protocolPrompt: string} {
     const mentions = participants.map(p => `@${p.botName}`).join(' ');
-    const diskFiles = this.listChangePackageFiles(
-      workflow.workspacePath,
-      workflow.changeId,
-    );
+    const reviewFiles = documents.map(doc => doc.file);
     const evidenceLines = workflow.grounding.evidenceItems
       .map(e => `- [${e.id}] (${e.category}) \`${e.path}\`: ${e.summary}`)
       .join('\n');
@@ -1851,8 +1848,8 @@ export class SpecWorkflowService {
       `**${stageLabel} · 第 ${round} 轮** · \`${workflow.projectName}\` (\`docs/changes/${workflow.changeId}/\`)`,
       '',
       `需求：${workflow.rawRequest}`,
-      diskFiles.length > 0
-        ? `待审文件：${diskFiles.map(f => `\`${f.replace(`docs/changes/${workflow.changeId}/`, '')}\``).join('、')}`
+      reviewFiles.length > 0
+        ? `待审文件：${reviewFiles.map(f => `\`${f.replace(`docs/changes/${workflow.changeId}/`, '')}\``).join('、')}`
         : '',
       extraGuidance?.trim() ? `补充关注：${extraGuidance.trim()}` : '',
     ]
@@ -1864,7 +1861,7 @@ export class SpecWorkflowService {
         ? 'Focus ONLY on proposal.md, prd.md, design.md, and modular specs/<capability>/spec.md. Verify problem clarity, EARS contracts, edge cases (N=0, N=1, concurrency, failure/recovery, Windows/POSIX), architecture tradeoffs, and STRIDE security before tasks are decomposed.'
         : reviewStage === 'tasks_and_test'
           ? 'Focus on tasks.md, per-task spec files under tasks/, and test.md. Verify every REQ-ID is traced to concrete non-overlapping fileScope tasks, valid wave dependencies, and real executable per-task + system verification commands.'
-          : 'Review all files on disk under docs/changes/' +
+          : 'Review the attached specification documents under docs/changes/' +
             workflow.changeId +
             '/ (proposal, prd, design, modular specs/, tasks.md, tasks/*, test.md) against actual repository code.';
 
@@ -1872,10 +1869,11 @@ export class SpecWorkflowService {
       `Target Project: ${workflow.projectName} (${workflow.workspacePath})`,
       `Change Package: docs/changes/${workflow.changeId}/`,
       `Review Stage: ${reviewStage}`,
-      `Files Currently on Disk:\n${diskFiles.length > 0 ? diskFiles.map(f => `- ${f}`).join('\n') : '- (none yet)'}`,
+      `Files in the Attached Review Snapshot:\n${reviewFiles.length > 0 ? reviewFiles.map(f => `- ${f}`).join('\n') : '- (none yet)'}`,
       `Non-Goals: ${workflow.nonGoals.join('; ')}`,
       '',
       '## Parallel Grounding Evidence',
+      'The host supplies Ground findings below and generates the review ledger evidence.md after each round. Base findings on the attached author documents and the supplied evidence.',
       evidenceLines,
       '',
       '## Grounding Risks',
