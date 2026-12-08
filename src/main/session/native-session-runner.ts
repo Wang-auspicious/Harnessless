@@ -1,3 +1,8 @@
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
+import {resolveCliPermissionMode} from '../../shared/cli-permission-support.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {turnHostPermission} from './project-operation-permission.ts';
@@ -186,6 +191,7 @@ export interface NativeSessionTurnInput {
   readonly workerEscalations?: readonly ChiefWorkerEscalation[];
   readonly inFlightWorkers?: number;
   readonly readOnly?: boolean;
+  readonly permissionMode?: CliPermissionMode;
   readonly signal?: AbortSignal;
 }
 
@@ -1314,6 +1320,14 @@ export class NativeSessionRunner {
               ?.store.list(cwd)
               .filter(wf => !wf.freezeManifest)
           : undefined;
+      const permissionMode = resolveCliPermissionMode(
+        cliId,
+        turn.permissionMode ??
+          session.permissionMode ??
+          DEFAULT_CLI_PERMISSION_MODE,
+      );
+      const inheritExternalMcp =
+        this.store.v4?.getInheritExternalMcpSetting?.() ?? false;
       const hostPermission = turnHostPermission(
         this.store,
         session,
@@ -1433,7 +1447,10 @@ export class NativeSessionRunner {
           if (!hostToolNames.has(toolName) || !isCurrent())
             throw Error('Host tool unavailable in this turn');
           checkDispatchStage(toolName, args);
-          if (!hostPermission.consume(toolName, args)) {
+          if (
+            permissionMode !== 'full-access' &&
+            !hostPermission.consume(toolName, args)
+          ) {
             const approvalScope = hostPermission.approvalContext();
             if (!this.publish)
               throw Error('Host permission requires an active workbench');
@@ -2649,6 +2666,8 @@ export class NativeSessionRunner {
                   systemPrompt,
                   readOnly: turn.readOnly,
                   hostToolsOnly,
+                  permissionMode,
+                  inheritExternalMcp,
                   sessionFile,
                   resumeSessionId,
                   persistSession: true,
@@ -2720,6 +2739,8 @@ export class NativeSessionRunner {
                 enableTools: true,
                 readOnly: turn.readOnly,
                 hostToolsOnly,
+                permissionMode,
+                inheritExternalMcp,
                 sessionFile,
                 resumeSessionId,
                 persistSession: true,

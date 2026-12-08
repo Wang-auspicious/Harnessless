@@ -137,10 +137,11 @@ function readPiUsage(raw: unknown): PersistentTurnContextUsage | undefined {
 
 /**
  * Persistent `pi --mode rpc` session handle.
- * Inherits user extensions and skills by default (no `--no-extensions` unless
- * explicitly isolated), bridges `extension_ui_request` dialogs safely so third-party
- * extensions never deadlock, supports live `steer`, graceful `abort`, dynamic
- * model/thinking switching, and oversized JSONL event recovery.
+ * Isolates third-party extensions by default (`--no-extensions`, while keeping
+ * `-e <host-bridge>`) unless `inheritExternalMcp` is enabled, bridges
+ * `extension_ui_request` dialogs safely so extensions never deadlock, supports
+ * live `steer`, graceful `abort`, dynamic model/thinking switching, and
+ * oversized JSONL event recovery.
  */
 export class PiPersistentSession implements PersistentCliHandle {
   readonly cliId = 'pi' as const;
@@ -184,7 +185,7 @@ export class PiPersistentSession implements PersistentCliHandle {
     const args: string[] = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     args.push('--mode', 'rpc');
 
-    if (spec.isolateExtensions) {
+    if (spec.isolateExtensions || !spec.inheritExternalMcp) {
       args.push('--no-extensions');
     }
 

@@ -6,6 +6,12 @@
 
 import {randomUUID} from 'node:crypto';
 import {isDemoWorkspacePath, uniqueWorkspacePaths} from './workspace-path.ts';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  normalizeCliPermissionMode,
+  resolveSessionCliPermissionMode,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {ScopedEditReceipt} from '../../shared/scoped-edit-receipt.ts';
 import type {VerifiedEngineeringEdit} from '../../shared/workspace-suite-types.ts';
@@ -64,6 +70,9 @@ function mapSession(row: SqlRow): MasterSession {
     titleCustomized: num(row, 'title_customized') === 1,
     mode: str(row, 'mode') as MasterSessionMode,
     executionMode: str(row, 'execution_mode') as MasterExecutionMode,
+    permissionMode: resolveSessionCliPermissionMode(
+      nullableStr(row, 'permission_mode'),
+    ),
     workspacePath: str(row, 'workspace_path'),
     projectName: nullableStr(row, 'project_name') ?? undefined,
     sessionKind: str(row, 'session_kind') as MasterSession['sessionKind'],
@@ -318,6 +327,7 @@ export class V4Repository {
     readonly title: string;
     readonly mode: MasterSessionMode;
     readonly executionMode: MasterExecutionMode;
+    readonly permissionMode?: CliPermissionMode;
     readonly workspacePath: string;
     readonly sessionKind?: MasterSession['sessionKind'];
     readonly hubId: string;
@@ -330,15 +340,16 @@ export class V4Repository {
     this.ctx.db
       .prepare(
         `INSERT INTO v4_master_sessions (
-          id, title, mode, execution_mode, workspace_path, session_kind, hub_id, repo_id,
+          id, title, mode, execution_mode, permission_mode, workspace_path, session_kind, hub_id, repo_id,
           stage, term, cr_passed, active_plan_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?)`,
       )
       .run(
         id,
         input.title,
         input.mode,
         input.executionMode,
+        resolveSessionCliPermissionMode(input.permissionMode),
         input.workspacePath,
         isDemoWorkspacePath(input.workspacePath)
           ? 'demo'
@@ -416,6 +427,7 @@ export class V4Repository {
       readonly titleCustomized?: boolean;
       readonly mode?: MasterSessionMode;
       readonly executionMode?: MasterExecutionMode;
+      readonly permissionMode?: CliPermissionMode;
       readonly stage?: MasterStage;
       readonly term?: number;
       readonly crPassed?: boolean;
@@ -427,7 +439,7 @@ export class V4Repository {
     this.ctx.db
       .prepare(
         `UPDATE v4_master_sessions
-         SET title = ?, title_customized = ?, mode = ?, execution_mode = ?, stage = ?, term = ?,
+         SET title = ?, title_customized = ?, mode = ?, execution_mode = ?, permission_mode = ?, stage = ?, term = ?,
              cr_passed = ?, active_plan_id = ?, updated_at = ?
          WHERE id = ?`,
       )
@@ -436,6 +448,9 @@ export class V4Repository {
         (patch.titleCustomized ?? current.titleCustomized) ? 1 : 0,
         patch.mode ?? current.mode,
         patch.executionMode ?? current.executionMode,
+        patch.permissionMode !== undefined
+          ? normalizeCliPermissionMode(patch.permissionMode)
+          : (current.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE),
         patch.stage ?? current.stage,
         patch.term ?? current.term,
         (patch.crPassed ?? current.crPassed) ? 1 : 0,
@@ -1087,5 +1102,28 @@ export class V4Repository {
          ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
       )
       .run(JSON.stringify(routing), now);
+  }
+
+  getInheritExternalMcpSetting(): boolean {
+    const row = this.ctx.db
+      .prepare('SELECT value_json FROM v4_settings_kv WHERE key = ?')
+      .get('inherit_external_mcp') as SqlRow | undefined;
+    if (!row) {
+      return false;
+    }
+    return parseJson<boolean>(str(row, 'value_json'), false) === true;
+  }
+
+  setInheritExternalMcpSetting(enabled: boolean): boolean {
+    const value = Boolean(enabled);
+    const now = nowIso();
+    this.ctx.db
+      .prepare(
+        `INSERT INTO v4_settings_kv (key, value_json, updated_at)
+         VALUES ('inherit_external_mcp', ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`,
+      )
+      .run(JSON.stringify(value), now);
+    return value;
   }
 }

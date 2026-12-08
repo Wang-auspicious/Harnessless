@@ -1,3 +1,8 @@
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
+import {resolveCliPermissionMode} from '../../shared/cli-permission-support.ts';
 import {isModelDeprecatedError} from '../../shared/retired-cli-models.ts';
 /**
  * Unified Model Gateway, Provider/Account Pooling, Routing Groups, Named Profiles,
@@ -2041,6 +2046,8 @@ export class ModelGatewayEngine {
     readonly cwd?: string;
     readonly enableTools?: boolean;
     readonly readOnly?: boolean;
+    readonly permissionMode?: CliPermissionMode;
+    readonly inheritExternalMcp?: boolean;
     readonly toolsOverride?: string;
     readonly toolFree?: boolean;
     readonly outputSchema?: LocalCliInvokeRequest['outputSchema'];
@@ -2229,6 +2236,16 @@ export class ModelGatewayEngine {
           }),
         enableTools: input.toolFree ? false : input.enableTools,
         readOnly: input.readOnly,
+        permissionMode: resolveCliPermissionMode(
+          cliId,
+          input.permissionMode ??
+            run?.permissionMode ??
+            DEFAULT_CLI_PERMISSION_MODE,
+        ),
+        inheritExternalMcp:
+          input.inheritExternalMcp ??
+          this.store.v4?.getInheritExternalMcpSetting?.() ??
+          false,
         toolsOverride: input.toolFree ? undefined : input.toolsOverride,
         signal: input.signal,
         sessionFile: input.sessionFile,

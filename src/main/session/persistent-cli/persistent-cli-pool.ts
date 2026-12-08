@@ -247,6 +247,23 @@ export class PersistentCliPool {
     ]);
   }
 
+  async invalidateBySessionPrefix(sessionId: string): Promise<number> {
+    const prefix = `${sessionId}::`;
+    const matchingKeys = [...this.entries.keys()].filter(
+      key => key === sessionId || key.startsWith(prefix),
+    );
+    if (matchingKeys.length === 0) return 0;
+    await Promise.allSettled(matchingKeys.map(key => this.invalidate(key)));
+    return matchingKeys.length;
+  }
+
+  async invalidateAll(): Promise<number> {
+    const keys = [...this.entries.keys()];
+    if (keys.length === 0) return 0;
+    await Promise.allSettled(keys.map(key => this.invalidate(key)));
+    return keys.length;
+  }
+
   async evictIdle(nowMs = Date.now()): Promise<number> {
     const staleKeys: string[] = [];
     for (const [key, entry] of this.entries.entries()) {
