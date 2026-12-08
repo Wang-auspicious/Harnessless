@@ -1,4 +1,4 @@
-import type {FailureDiagnosis} from '../../shared/v3-types.ts';
+import type {FailureDiagnosis} from '../../shared/runtime-domain-types.ts';
 import {sha256Text} from './canonical-json.ts';
 
 const TEST_FILE_PATH_RE =

@@ -73,7 +73,6 @@ test('no raw React.lazy calls remain in renderer views and primary panes are err
     'src/renderer/src/components/v4/RightWorkspacePane.tsx',
     'src/renderer/src/components/v4/DeliveryHistoryPane.tsx',
     'src/renderer/src/components/v4/EngineeringWhiteboardsView.tsx',
-    'src/renderer/src/components/v4/TwinGraphView.tsx',
   ];
   for (const rel of checkedFiles) {
     const src = readFileSync(join(process.cwd(), rel), 'utf8');

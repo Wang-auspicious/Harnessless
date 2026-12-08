@@ -59,7 +59,6 @@ import type {
   CollabFeedItem,
   CollabPostRecord,
   GatewaySnapshot,
-  KernelId,
   MasterChatMessage,
   MasterSession,
   NativeKernelCard,
@@ -92,7 +91,6 @@ import {MessageActions} from './MessageActions.tsx';
 import {HistoricalQueryAction} from './HistoricalQueryAction.tsx';
 import {RichMediaAttachment} from './RichMediaAttachment.tsx';
 import type {SettingsPageId} from './SettingsModal.tsx';
-import {SlackChannelWelcome} from './SlackAgentParts.tsx';
 import {ClaudeSessionLaunchCard} from './ClaudeSessionLaunchCard.tsx';
 import {
   ImageCarouselLightbox,
@@ -108,12 +106,7 @@ import {
   type CliPermissionMode,
 } from '../../../../shared/cli-permission-mode.ts';
 import type {TurnWrapUpOption} from '../../../../shared/v4-types.ts';
-import {
-  TurnActivityBlocks,
-  ClaudeToolActivityStack,
-  TurnInlineNoticeRow,
-  type StreamToolCallItem,
-} from './ClaudeStreamCards.tsx';
+import {TurnActivityBlocks, TurnInlineNoticeRow} from './ClaudeStreamCards.tsx';
 import {
   ACTIVE_STYLE_STORAGE_KEY,
   BUILTIN_OUTPUT_STYLES,
@@ -140,7 +133,6 @@ import {
   t,
   type StudioLang,
 } from './studioLocale.ts';
-import {kernelLabel} from './v4-labels.ts';
 import {
   isActiveTurnState,
   projectSessionTimeline,
@@ -188,7 +180,6 @@ export interface MasterChatPaneProps {
   readonly switchingConversation?: boolean;
   readonly errorText: string | null;
   readonly onDismissError: () => void;
-  readonly onDemoRun: () => Promise<void>;
   readonly onRenameSession: (session: MasterSession) => void;
   readonly onOpenFolderPrompt: () => Promise<void>;
   readonly onSelectWorkspaceFolder?: (folderPath: string) => Promise<void>;
@@ -216,14 +207,6 @@ export interface MasterChatPaneProps {
     readonly composerRun?: ConversationRunOptions;
     readonly thinkingLevel?: ChatReasoningEffort;
   }) => Promise<boolean>;
-  readonly onSendTurn: (
-    text: string,
-    opts?: {
-      readonly targetKernel?: KernelId;
-      readonly action?:
-        'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
-    },
-  ) => Promise<boolean>;
   readonly historyMarkers?: readonly ChannelHistoryMarker[];
   readonly onPostHistory: (
     action: 'fork' | 'rewind' | 'undo' | 'redo' | 'edit',
@@ -239,33 +222,11 @@ export interface MasterChatPaneProps {
     readonly intent: ChannelSendIntent;
     readonly attachments?: readonly PostAttachment[];
   }) => Promise<boolean>;
-  readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
   readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onToggleResolveThread: (
     postId: string,
     nextStatus: 'open' | 'resolved',
   ) => Promise<void>;
-  readonly onSelectPollOption: (
-    postId: string,
-    attachmentId: string,
-    optionId: string,
-  ) => Promise<void>;
-  readonly onSaveMockupHtml: (
-    postId: string,
-    attachmentId: string,
-    htmlContent: string,
-  ) => Promise<void>;
-  readonly onSubmitGrilling: (
-    messageId: string,
-    answers: Readonly<Record<string, string>>,
-    acceptRecommended: boolean,
-    freezeSpec: boolean,
-  ) => Promise<void>;
-  readonly onRerunQuantize: () => Promise<void>;
-  readonly onApplyQueuedComments?: (
-    prompt?: string,
-    commentIds?: readonly string[],
-  ) => Promise<boolean>;
   readonly onToggleCommentQueue?: (
     blockId: string,
     commentId: string,
@@ -277,8 +238,6 @@ export interface MasterChatPaneProps {
   ) => Promise<boolean>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly superagentOverview?: SuperAgentOverviewPayload | null;
-  readonly onOpenTwinPage?: () => void;
-  readonly onAdvanceTwin?: () => Promise<void>;
   readonly onSelectSessionId?: (sessionId: string) => void;
   readonly onOpenProjectReference?: OpenProjectReference;
   readonly onRespondWrapUp?: (
@@ -391,7 +350,6 @@ function MasterChatContent({
   switchingConversation,
   errorText: generalError,
   onDismissError: dismissGeneralError,
-  onDemoRun,
   onOpenFolderPrompt,
   onRenameSession,
   onSelectWorkspaceFolder,
@@ -402,19 +360,13 @@ function MasterChatContent({
   onChangePermissionMode,
   onInterruptTurn,
   onRetryTurn,
-  onSendTurn,
   onPostMessage,
   onPostHistory,
   historyMarkers,
-  onSelectPollOption,
   onRecoverWorkspaceQuery,
-  onSaveMockupHtml,
-  onApplyQueuedComments,
   onToggleCommentQueue,
   onResolveCommandApproval,
-  twinGraph,
   superagentOverview,
-  onOpenTwinPage,
   onOpenProjectReference,
   onRespondWrapUp,
   onInspectBackgroundTask,
@@ -559,17 +511,6 @@ function MasterChatContent({
   const [pendingCommentsExpanded, setPendingCommentsExpanded] = useState(false);
   const [linkInputOpen, setLinkInputOpen] = useState(false);
   const [linkUrlDraft, setLinkUrlDraft] = useState('');
-  const [mockupInputOpen, setMockupInputOpen] = useState(false);
-  const [mockupTitleDraft, setMockupTitleDraft] = useState(
-    t(language, '交互原型草稿.html', 'interactive-prototype.html'),
-  );
-  const [mockupHtmlDraft, setMockupHtmlDraft] = useState(
-    t(
-      language,
-      '<div style="font-family:sans-serif;padding:16px"><h3>交互原型草稿</h3><p>在这里粘贴 HTML 片段，发送后团队成员与智能体可直接在频道流与预览面板查看。</p><button style="padding:8px 14px;border-radius:8px;border:0;background:#141413;color:#fff">主要操作</button></div>',
-      '<div style="font-family:sans-serif;padding:16px"><h3>Interactive Mockup Draft</h3><p>Paste HTML here so teammates and agents can inspect and refine it live.</p><button style="padding:8px 14px;border-radius:8px;border:0;background:#141413;color:#fff">Primary Action</button></div>',
-    ),
-  );
   const [lightbox, setLightbox] = useState<{
     readonly images: readonly LightboxImageItem[];
     readonly index: number;
@@ -1186,26 +1127,9 @@ function MasterChatContent({
     setLinkInputOpen(false);
   };
 
-  const attachDraftMockup = (): void => {
-    setPendingAttachments(prev => [
-      ...prev,
-      {
-        id: `att-html-${Date.now()}`,
-        kind: 'html_mockup',
-        title:
-          mockupTitleDraft.trim() ||
-          t(language, '交互原型草稿.html', 'interactive-prototype.html'),
-        subtitle: t(language, '实时交互 HTML 草稿', 'Interactive HTML mockup'),
-        htmlContent: mockupHtmlDraft,
-      },
-    ]);
-    setMockupInputOpen(false);
-    setActivePopup(null);
-  };
-
-  const handleSubmit = async (applyCommentsOnly = false): Promise<void> => {
+  const handleSubmit = async (): Promise<void> => {
     if (switchingConversation) return;
-    if (unavailableModel && !applyCommentsOnly) {
+    if (unavailableModel) {
       document.getElementById('composer-model')?.click();
       return;
     }
@@ -1217,68 +1141,40 @@ function MasterChatContent({
       .filter(Boolean)
       .join(' ')
       .trim();
-    const submitComments =
-      queuedComments.length > 0 &&
-      (applyCommentsOnly ||
-        (pendingAttachments.length === 0 && !trimmed.startsWith('/')))
-        ? onApplyQueuedComments
-        : undefined;
     const canLiveSteer =
-      busy &&
-      Boolean(trimmed) &&
-      !applyCommentsOnly &&
-      pendingAttachments.length === 0 &&
-      !submitComments;
+      busy && Boolean(trimmed) && pendingAttachments.length === 0;
     if (
       (busy && !canLiveSteer) ||
       submittingDrafts.current.has(draftBuffer) ||
-      (!trimmed && pendingAttachments.length === 0 && !submitComments)
+      (!trimmed && pendingAttachments.length === 0)
     ) {
       return;
     }
 
     const submitted = {
       text: trimmed,
-      attachments: submitComments ? [] : pendingAttachments,
-      intent: submitComments
-        ? undefined
-        : (intent ?? {id: crypto.randomUUID()}),
+      attachments: pendingAttachments,
+      intent: intent ?? {id: crypto.randomUUID()},
     };
-    const slashUsesTurn = SLASH_COMMANDS.some(
-      command =>
-        command.route === 'turn' &&
-        command.turnAction &&
-        (trimmed.toLowerCase() === command.cmd ||
-          trimmed.toLowerCase().startsWith(`${command.cmd} `)),
-    );
     submittingDrafts.current.add(draftBuffer);
     inputRef.current?.focus({preventScroll: true});
     setComposerTokens([]);
     setComposerDraft(current => ({
       ...current,
       text: '',
-      attachments: submitComments ? current.attachments : [],
+      attachments: [],
       intent: undefined,
-      sending: submitComments || slashUsesTurn ? undefined : submitted,
+      sending: submitted,
     }));
     setActivePopup(null);
     let sent = false;
     try {
-      if (submitComments) {
-        sent = await submitComments(
-          trimmed || undefined,
-          queuedComments.map(q => q.comment.id),
-        );
-      } else {
-        sentDrafts.current.add(draftBuffer);
-        if (submitted.intent) {
-          sent = await sendChatDraft(
-            trimmed,
-            submitted.attachments,
-            submitted.intent,
-          );
-        }
-      }
+      sentDrafts.current.add(draftBuffer);
+      sent = await sendChatDraft(
+        trimmed,
+        submitted.attachments,
+        submitted.intent,
+      );
     } finally {
       submittingDrafts.current.delete(draftBuffer);
       if (sent) {
@@ -1310,13 +1206,6 @@ function MasterChatContent({
     const matchedSlash = SLASH_COMMANDS.find(
       c => lower === c.cmd || lower.startsWith(`${c.cmd} `),
     );
-    if (matchedSlash?.route === 'turn' && matchedSlash.turnAction) {
-      if (matchedSlash.openTab) {
-        onOpenTab(matchedSlash.openTab);
-      }
-      return onSendTurn(trimmed, {action: matchedSlash.turnAction});
-    }
-
     if (matchedSlash?.openTab) {
       onOpenTab(matchedSlash.openTab);
     }
@@ -1653,18 +1542,6 @@ function MasterChatContent({
                 size="xs"
               />
             </button>
-            {onApplyQueuedComments ? (
-              <button
-                type="button"
-                className="sd-btn is-primary"
-                style={{height: 24, fontSize: 11.5}}
-                disabled={busy}
-                data-testid="composer-apply-comments-btn"
-                onClick={() => void handleSubmit(true)}
-              >
-                {t(language, '立即批量合入文档', 'Apply to Design Doc')}
-              </button>
-            ) : null}
           </div>
           {pendingCommentsExpanded ? (
             <div className="mp-pending-comment-list">
@@ -1752,61 +1629,6 @@ function MasterChatContent({
           >
             {t(language, '取消', 'Cancel')}
           </button>
-        </div>
-      ) : null}
-
-      {/* Optional Inline HTML Mockup Composer */}
-      {mockupInputOpen ? (
-        <div
-          className="sd-card"
-          style={{
-            marginBottom: 6,
-            padding: 10,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 6,
-          }}
-        >
-          <div
-            className="sd-toolbar-row"
-            style={{justifyContent: 'space-between'}}
-          >
-            <strong style={{fontSize: 12}}>
-              {t(
-                language,
-                '附加可交互 HTML 原型',
-                'Attach Interactive HTML Mockup',
-              )}
-            </strong>
-            <button
-              type="button"
-              className="sd-btn"
-              onClick={() => setMockupInputOpen(false)}
-            >
-              {t(language, '关闭', 'Close')}
-            </button>
-          </div>
-          <input
-            className="sd-input"
-            value={mockupTitleDraft}
-            onChange={e => setMockupTitleDraft(e.target.value)}
-            placeholder="mockup.html"
-          />
-          <textarea
-            className="sd-doc-editor"
-            rows={3}
-            value={mockupHtmlDraft}
-            onChange={e => setMockupHtmlDraft(e.target.value)}
-          />
-          <div className="sd-toolbar-row" style={{justifyContent: 'flex-end'}}>
-            <button
-              type="button"
-              className="sd-btn is-primary"
-              onClick={attachDraftMockup}
-            >
-              {t(language, '挂载到消息', 'Attach to message')}
-            </button>
-          </div>
         </div>
       ) : null}
 
@@ -2322,8 +2144,7 @@ function MasterChatContent({
                     Boolean(
                       draft.trim() ||
                       composerTokens.length > 0 ||
-                      pendingAttachments.length > 0 ||
-                      (queuedComments.length > 0 && onApplyQueuedComments),
+                      pendingAttachments.length > 0,
                     )
                   }
                   language={language}
@@ -2591,11 +2412,6 @@ function MasterChatContent({
           language={language}
           onClickProject={() => onToggleTab('doc')}
           onToggleTitleMenu={() => setThreadMenuOpen(prev => !prev)}
-          onOpenFullTwinGraph={
-            twinGraph && !workspaceBot && onOpenTwinPage
-              ? onOpenTwinPage
-              : undefined
-          }
           onToggleFlow={() => onToggleTab('dag')}
           onToggleDocs={() => {
             if (
@@ -3004,43 +2820,36 @@ function MasterChatContent({
               data-testid="v4-chat-stream"
             >
               {timelineBlocks.length === 0 && !historyMarker ? (
-                session?.id === BOT_INBOX_SESSION_ID ? (
-                  <SlackChannelWelcome
-                    channelTitle={localizeSessionTitle(session.title, language)}
-                    botName={t(language, 'Harnessless Bot', 'Harnessless Bot')}
-                    theme={theme}
-                    language={language}
-                    busy={busy}
-                    onSelectPrompt={prompt => {
-                      setComposerDraft(prev => ({...prev, text: prompt}));
-                    }}
-                  />
-                ) : (
-                  <div
-                    className="sd-empty-workspace-hint"
-                    data-testid="sd-workspace-empty-hint"
-                    style={{
-                      padding: '28px 20px 12px',
-                      color: 'var(--mp-text-muted, #6b7280)',
-                      fontSize: '13px',
-                      lineHeight: 1.6,
-                    }}
-                  >
-                    {t(
-                      language,
-                      `工作区「${
-                        session
-                          ? localizeSessionTitle(session.title, language)
-                          : '当前项目'
-                      }」直连线程已打开。你可以直接在此对话，或点击左上角 Harnessless Bot 统一调度全流程与专职 Bot。`,
-                      `Direct thread for "${
-                        session
-                          ? localizeSessionTitle(session.title, language)
-                          : 'workspace'
-                      }". Chat here directly, or use Harnessless Bot in the sidebar to orchestrate all specialist bots.`,
-                    )}
-                  </div>
-                )
+                <div
+                  className="sd-empty-workspace-hint"
+                  data-testid="sd-workspace-empty-hint"
+                  style={{
+                    padding: '28px 20px 12px',
+                    color: 'var(--mp-text-muted, #6b7280)',
+                    fontSize: '13px',
+                    lineHeight: 1.6,
+                  }}
+                >
+                  {session?.id === BOT_INBOX_SESSION_ID
+                    ? t(
+                        language,
+                        '主控 Bot 会话已就绪。直接描述目标需求或任务，主控会拆解工作并调度专职 Bot 与独立执行线程。',
+                        'Master Bot is ready. Describe your goal or task and it will coordinate specialist bots and isolated threads.',
+                      )
+                    : t(
+                        language,
+                        `工作区「${
+                          session
+                            ? localizeSessionTitle(session.title, language)
+                            : '当前项目'
+                        }」直连线程已打开。你可以直接在此对话，或点击左上角 Harnessless Bot 统一调度全流程与专职 Bot。`,
+                        `Direct thread for "${
+                          session
+                            ? localizeSessionTitle(session.title, language)
+                            : 'workspace'
+                        }". Chat here directly, or use Harnessless Bot in the sidebar to orchestrate all specialist bots.`,
+                      )}
+                </div>
               ) : null}
 
               {(() => {
@@ -3096,7 +2905,6 @@ function MasterChatContent({
                         attachments={post.attachments}
                         {...fileTails.get(post.id)}
                         settled={fileTails.has(post.id)}
-                        save={(id, text) => onSaveMockupHtml(post.id, id, text)}
                       />
                       <BotProjectReferences
                         post={post}
@@ -3136,8 +2944,6 @@ function MasterChatContent({
                               busy={busy}
                               language={language}
                               onOpenTab={onOpenTab}
-                              onSelectPollOption={onSelectPollOption}
-                              onSaveMockupHtml={onSaveMockupHtml}
                               onZoomImage={openSingleLightbox}
                             />
                           ))}
@@ -3508,48 +3314,6 @@ function MasterChatContent({
                 </div>
               )}
 
-              {/* Consolidated Quiet Tool Activity Groups */}
-              {messages
-                .filter(m => m.traceItems && m.traceItems.length > 0)
-                .map(msg => {
-                  const mappedTools: StreamToolCallItem[] = (
-                    msg.traceItems ?? []
-                  ).map((tr, i) => ({
-                    id: `${msg.id}-tr-${i}`,
-                    name:
-                      tr.shell || tr.webFetch
-                        ? tr.verb
-                        : `${tr.verb} · ${tr.object}`,
-                    input: tr.webFetch ?? tr.toolInput,
-                    fileRead: tr.fileRead,
-                    fileEvidence: tr.fileEvidence,
-                    fileChange: tr.fileChange,
-                    target:
-                      tr.fileChange?.path ??
-                      tr.fileRead?.path ??
-                      (tr.kernelId ? kernelLabel(tr.kernelId) : undefined),
-                    output:
-                      tr.fileChange?.patch ??
-                      (tr.webFetch
-                        ? (tr.detail ?? tr.object)
-                        : [tr.outcome, tr.detail].filter(Boolean).join('\n')),
-                    ...tr.shell,
-                    state:
-                      tr.status === 'done' || tr.status === 'ok'
-                        ? 'done'
-                        : tr.status === 'failed'
-                          ? 'failed'
-                          : 'busy',
-                  }));
-                  return (
-                    <ClaudeToolActivityStack
-                      key={msg.id}
-                      items={mappedTools}
-                      language={language}
-                    />
-                  );
-                })}
-
               <div ref={streamEndRef} />
             </ConversationTranscript>
 
@@ -3613,15 +3377,6 @@ function MasterChatContent({
         {composerSeat}
         {!hasContent && !workspaceBot ? (
           <div className="sd-home-quiet-hint">
-            <button
-              type="button"
-              data-testid="v4-demo-run-btn"
-              disabled={busy}
-              onClick={() => void onDemoRun()}
-            >
-              {t(language, '一键开启协同示例', 'Start collaborative demo')}
-            </button>
-            {' · '}
             <button
               type="button"
               data-testid="v4-open-folder-btn"

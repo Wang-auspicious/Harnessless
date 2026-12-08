@@ -530,7 +530,6 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
       undefined,
       fakeTaskBot as never,
       undefined,
-      undefined,
       {
         checkReadiness: (ws, cid) =>
           specService.checkDispatchReadiness(ws, cid),

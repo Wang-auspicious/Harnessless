@@ -22,7 +22,6 @@ export interface TitleBarProps {
   readonly onGoForward: () => void;
   readonly onNewSession: () => void;
   readonly onOpenFolderPrompt: () => Promise<void>;
-  readonly onDemoRun: () => Promise<void>;
   readonly inspectorOpen: boolean;
   readonly onToggleInspector: () => void;
   readonly theme: 'light' | 'dark';
@@ -54,7 +53,6 @@ export function TitleBar({
   onGoForward,
   onNewSession,
   onOpenFolderPrompt,
-  onDemoRun,
   inspectorOpen,
   onToggleInspector,
   theme,
@@ -213,18 +211,6 @@ export function TitleBar({
             >
               <span>{t(language, '打开本地项目…', 'Open folder…')}</span>
               <kbd>Ctrl+O</kbd>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                void onDemoRun();
-              }}
-            >
-              <span>
-                {t(language, '一键跑通示例全流程', 'Run demo workflow')}
-              </span>
-              <kbd />
             </button>
             <hr />
             <button

@@ -11,7 +11,37 @@ import {
   type QualityTaskBinding,
 } from '../../../shared/quality-acceptance.ts';
 import {readJointTestPolicy, readTestPolicy} from './qa-lead.ts';
-import {orderIntegrationGroups} from './integration-plan.ts';
+import type {IntegrationGroupSpec} from '../../../shared/testing-types.ts';
+
+function orderIntegrationGroups(groups: readonly IntegrationGroupSpec[]) {
+  const byId = new Map(groups.map(group => [group.id, group]));
+  const ordered = new Map<string, IntegrationGroupSpec>();
+  const visiting = new Set<string>();
+  const visit = (id: string) => {
+    if (ordered.has(id)) return;
+    const group = byId.get(id);
+    if (!group) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        `Bottom-up integration: unknown dependency group ${id}`,
+        400,
+      );
+    }
+    if (visiting.has(id)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        `Bottom-up integration: cycle involving ${id}`,
+        400,
+      );
+    }
+    visiting.add(id);
+    group.dependsOn.forEach(visit);
+    visiting.delete(id);
+    ordered.set(id, group);
+  };
+  groups.forEach(group => visit(group.id));
+  return [...ordered.values()];
+}
 
 export function readQualityBinding(value: unknown): QualityTaskBinding {
   const input = asRecord(value, 'quality');

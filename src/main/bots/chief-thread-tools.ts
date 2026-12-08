@@ -32,15 +32,9 @@ import {
 import type {UnifiedThreadKind} from '../../shared/v4-types.ts';
 import {
   guardCandidatePatch,
-  needsContextCompression,
   vendorFromAttestedModel,
 } from '../daemon/runtime-watchdog.ts';
 import {retractCheckpointMemories} from '../memory/checkpoint-memory.ts';
-import {
-  withPersistentPi,
-  stopPersistentPi,
-  parkIdlePersistentPi,
-} from '../daemon/persistent-pi-worker.ts';
 import {createHash} from 'node:crypto';
 import {
   appendFileSync,
@@ -52,7 +46,6 @@ import {
   realpathSync,
 } from 'node:fs';
 import {isAbsolute, join, relative, sep} from 'node:path';
-import {rollbackTwinCheckpoint} from '../core/twin-checkpoint-engine.ts';
 import type {
   TwinWorkflowGraph,
   TwinCheckpointNode,
@@ -372,7 +365,32 @@ export function projectChiefTwinGraph(
     const id = String(details.nodeId);
     const time = String(row.created_at);
     if (row.kind === 'rollback') {
-      result = rollbackTwinCheckpoint(result, id, String(details.reason), time);
+      const idx = result.nodes.findIndex(n => n.id === id);
+      const ghostedNodeIds =
+        idx >= 0 ? result.nodes.slice(idx + 1).map(n => n.id) : [];
+      result = {
+        ...result,
+        revision: result.revision + 1,
+        activeNodeId: id,
+        nodes: result.nodes.map((n, i) =>
+          idx >= 0 && i > idx
+            ? {...n, status: 'rolled_back', updatedAt: time}
+            : n,
+        ),
+        rollbackHistory: [
+          ...result.rollbackHistory,
+          {
+            id: `rb-${result.rollbackHistory.length + 1}`,
+            fromNodeId: result.activeNodeId ?? id,
+            targetCheckpointId: id,
+            reason: String(details.reason),
+            ghostedNodeIds,
+            restoredRevision: result.revision,
+            createdAt: time,
+          },
+        ],
+        updatedAt: time,
+      };
       continue;
     }
     if (row.kind === 'topology') {
@@ -705,10 +723,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         )
         .run(data.status === 'started' ? data.tool : null, createdAt, threadId);
     }
-    if (
-      !['worker-progress', 'worker-request', 'worker-response'].includes(kind)
-    )
-      master.suiteProjector.syncThread(threadId);
     const projected = getUnifiedThread(store, master, threadId);
     if (projected) {
       publishThreadEvent(master, projected.sessionId, {
@@ -849,7 +863,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       .run(value, error, now(), id);
     if (['paused', 'failed', 'done'].includes(value))
       void resumeChiefThreadQueue(ctx).catch(() => undefined);
-    master.suiteProjector.syncThread(id);
     publishThreadSnapshot(store, master, id);
     if (value === 'done' || value === 'failed' || value === 'awaiting_human') {
       try {
@@ -1075,12 +1088,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   type Wave = Parameters<typeof sealWaveZero>[0];
   async function withResource<T>(thread: Thread, action: () => Promise<T>) {
     const budget = executionBudget(store);
-    const active = budget.snapshot(thread.id);
-    if (
-      active.liveWorkers >= budget.limits.globalWorkers ||
-      active.threadWorkers >= budget.limits.subagentsPerThread
-    )
-      parkIdlePersistentPi(store, thread.id);
     const release = await budget.acquire(thread.id, 1, source.signal);
     try {
       return await action();
@@ -1454,12 +1461,6 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }[] = [];
     const errors: string[] = [];
     const budget = executionBudget(store);
-    if (
-      !persistentAsk &&
-      budget.snapshot(thread.id).liveWorkers + specs.length >
-        budget.limits.globalWorkers
-    )
-      parkIdlePersistentPi(store);
     const release = persistentAsk
       ? () => {}
       : await budget.acquire(
@@ -1860,21 +1861,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         sourcePostId: source.sourcePostId,
       });
       try {
-        const turn = await withPersistentPi(
-          store,
-          thread.id,
-          guest.profile.controllerCwd,
-          ctx.dataDir,
-          source.signal,
-          async worker => {
-            const reply = await worker.ask(
-              'Implement the public engineering request in the guest workspace. Consult /public. Use only registered guest tools; finish only after making the requested changes.',
-              specs[0]!.goal,
-            );
-            return {reply, stats: await worker.stats()};
-          },
-          guest.profile,
-        );
+        const reply = await guest.invokeChief({
+          cliId: 'pi',
+          systemPrompt:
+            'Implement the public engineering request in the guest workspace. Consult /public. Use only registered guest tools; finish only after making the requested changes.',
+          userPrompt: specs[0]!.goal,
+          cwd: guest.profile.controllerCwd,
+          timeoutMs: guest.profile.remainingMs(),
+          signal: source.signal,
+        });
         const candidate = await guest.exportCandidate(
           'Worker candidate',
           thread.worktreePath,
@@ -1892,11 +1887,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           workerId,
           backend: 'isolated-guest',
           arm: guest.arm,
-          model: turn.reply.attestedModel,
-          usage: turn.reply.usage ?? null,
-          summary: turn.reply.text.slice(0, 1500),
-          sessionId: turn.stats.sessionId,
-          workerPid: turn.stats.pid,
+          model: reply.attestedModel,
+          usage: reply.usage ?? null,
+          summary: reply.text.slice(0, 1500),
+          sessionId: thread.id,
+          workerPid: null,
           candidate,
           gate,
         };
@@ -1997,69 +1992,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     let head: string | null = null;
     for (const group of groups) {
       const singleSlice = single && (!demoted || group.length === 1);
-      const result =
-        singleSlice && benchmarkModelLocked()
-          ? await withPersistentPi(
-              store,
-              thread.id,
-              thread.worktreePath,
-              ctx.dataDir,
-              source.signal,
-              async worker => {
-                const output = await execute(
-                  thread,
-                  group,
-                  demoted ? seal : undefined,
-                  (instructions, prompt) => worker.ask(instructions, prompt),
-                );
-                const before = await worker.stats();
-                let after = before,
-                  compacted = false,
-                  confirmationUsage = null;
-                if (needsContextCompression(before.ratio, true)) {
-                  await worker.compact();
-                  compacted = true;
-                  after = await worker.stats();
-                  if (after.ratio === null) {
-                    const confirmation = await worker.ask(
-                      'Acknowledge the saved checkpoint in one word. Do not perform edits.',
-                      'Checkpoint: ' + output.head,
-                    );
-                    confirmationUsage = confirmation.usage ?? null;
-                    after = await worker.stats();
-                  }
-                }
-                event(thread.id, 'persistent-worker', {
-                  sessionId: after.sessionId,
-                  pid: after.pid,
-                  before,
-                  after,
-                  compacted,
-                  confirmationUsage,
-                  commitSha: output.head,
-                });
-                master.chiefHeartbeat.observe({
-                  threadId: thread.id,
-                  kind: 'progress',
-                  detail: 'persistent checkpoint',
-                  contextRatio: after.ratio ?? undefined,
-                });
-                if (
-                  compacted &&
-                  (after.ratio === null ||
-                    needsContextCompression(after.ratio, true))
-                )
-                  conflict('原生上下文压缩后的实测水位仍未达到 35% 目标。');
-                return output;
-              },
-            )
-          : await execute(
-              thread,
-              group,
-              decision.topology === 'isolated_fanout' || demoted
-                ? seal
-                : undefined,
-            );
+      const result = await execute(
+        thread,
+        group,
+        decision.topology === 'isolated_fanout' || demoted ? seal : undefined,
+      );
       workers.push(...result.workers);
       head = result.head;
       if (
@@ -4405,7 +4342,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         publishThreadSnapshot(store, master, thread.id);
       }
       if (input.action === 'pause') {
-        stopPersistentPi(store, thread.id);
+        void master.sessionRunner.persistentPool.invalidateBySessionPrefix(
+          thread.id,
+        );
         nativeBotTurns.get(store)?.get(thread.id)?.abort();
         // Cascade-cancel child dispatches so no orphan workers leak.
         const dispatchRow = sql
@@ -5081,7 +5020,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       const thread = get(input.threadId, true);
       const nextBot = master.botWorkspaces.get(input.targetBotId);
       const previousBotId = thread.botId;
-      stopPersistentPi(store, thread.id);
+      void master.sessionRunner.persistentPool.invalidateBySessionPrefix(
+        thread.id,
+      );
       nativeBotTurns.get(store)?.get(thread.id)?.abort();
       sql
         .prepare(

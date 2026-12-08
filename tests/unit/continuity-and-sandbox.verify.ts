@@ -8,12 +8,10 @@ import {existsSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {describe, it} from 'node:test';
-import {McpStationServer} from '../../src/main/daemon/adapters/mcp-station.ts';
 import {GitWorktreeManager} from '../../src/main/git/git-worktree.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
-import {ForgeStore} from '../../src/main/persistence/database.ts';
 
-describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {
+describe('Git Worktree Sandbox & Rescue Rollback', () => {
   it('provisions isolated worktrees, blocks path traversal, and preserves rescue ref on rewind', async () => {
     const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-sbx-'));
     const repoPath = join(tempRoot, 'service-repo');
@@ -94,82 +92,6 @@ describe('Git Worktree Sandbox, Rescue Rollback & Scoped MCP Station', () => {
       });
       assert.equal(verifyRef.exitCode, 0);
     } finally {
-      rmSync(tempRoot, {recursive: true, force: true});
-    }
-  });
-
-  it('authenticates per-attempt MCP bearer tokens and revokes access immediately after slice exit', async () => {
-    const tempRoot = mkdtempSync(join(tmpdir(), 'harnessless-verify-mcp-'));
-    const store = new ForgeStore(':memory:');
-    const runner = new SandboxProcessRunner();
-    const worktrees = new GitWorktreeManager(runner);
-    const mcp = new McpStationServer(store, worktrees);
-
-    try {
-      await mcp.start();
-      const hub = store.createHub({
-        name: 'MCP Hub',
-        rootPath: tempRoot,
-        description: 'MCP test',
-        permissionTier: 'turbo',
-      });
-
-      // Unauthenticated call MUST return HTTP 401
-      const unauth = await fetch(`${mcp.baseUrl}/mcp`, {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
-      });
-      assert.equal(unauth.status, 401);
-
-      const reg = mcp.registerAttempt({
-        hubId: hub.id,
-        changeId: 'chg-1',
-        nodeId: 'node-1',
-        worktreePath: tempRoot,
-        contractMarkdown: '# Locked Mandate',
-      });
-
-      const submitRes = await fetch(`${mcp.baseUrl}/mcp`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${reg.attemptToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          jsonrpc: '2.0',
-          id: 2,
-          method: 'tools/call',
-          params: {
-            name: 'forge_submit',
-            arguments: {
-              summary: 'Implemented SettlementVoucher idempotency',
-              specConfirmedFacts: ['Idempotency key verified'],
-              agentHypotheses: ['Downstream retry window <= 5m'],
-            },
-          },
-        }),
-      });
-      assert.equal(submitRes.status, 200);
-      assert.equal(
-        mcp.getSubmission(reg.attemptToken)?.summary,
-        'Implemented SettlementVoucher idempotency',
-      );
-
-      // Revoking token immediately blocks subsequent calls with 401
-      reg.revoke();
-      const afterRevoke = await fetch(`${mcp.baseUrl}/mcp`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${reg.attemptToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({jsonrpc: '2.0', id: 3, method: 'tools/list'}),
-      });
-      assert.equal(afterRevoke.status, 401);
-    } finally {
-      await mcp.stop();
-      store.close();
       rmSync(tempRoot, {recursive: true, force: true});
     }
   });

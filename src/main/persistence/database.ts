@@ -15,7 +15,6 @@ import {
   computeAdapterOperationalProfile,
   selectHealthyAdapterForRole,
 } from '../core/telemetry.ts';
-import type {EvidenceSearchHit} from '../../shared/api.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import type {
   AcceptanceCriterion,
@@ -63,10 +62,8 @@ import type {
   EpistemicItemRecord,
   ExecutionMode,
   FailureForensicsCard,
-} from '../../shared/v3-types.ts';
-import {HamaRepository} from './hama-repo.ts';
+} from '../../shared/runtime-domain-types.ts';
 import {MemoryRepository} from './memory-repo.ts';
-import {MissionRepository} from './mission-repo.ts';
 import {V4Repository} from './v4-repo.ts';
 import {initV4Schema} from './v4-schema.ts';
 import {WorkspaceSuiteRepository} from './workspace-suite-repo.ts';
@@ -119,8 +116,6 @@ function parseJson<T>(raw: string, fallback: T): T {
 
 export class ForgeStore {
   readonly db: DatabaseSync;
-  readonly missions: MissionRepository;
-  readonly hama: HamaRepository;
   readonly memory: MemoryRepository;
   readonly v4: V4Repository;
   readonly suite: WorkspaceSuiteRepository;
@@ -146,8 +141,6 @@ export class ForgeStore {
         afterCommit: cb => this.afterCommit(cb),
         nextSequence: key => this.nextSequence(key),
       };
-      this.missions = new MissionRepository(ctx);
-      this.hama = new HamaRepository(ctx);
       this.memory = new MemoryRepository(ctx);
       this.v4 = new V4Repository(ctx);
       this.suite = new WorkspaceSuiteRepository(ctx);
@@ -2026,56 +2019,6 @@ export class ForgeStore {
       startedAt: str(r, 'started_at'),
       endedAt: nullableStr(r, 'ended_at'),
       status: str(r, 'status') as TranscriptSession['status'],
-    }));
-  }
-
-  /**
-   * Full-text search across cross-harness execution transcripts using FTS5.
-   */
-  searchEvidenceFts(
-    rawQuery: string,
-    hubId?: string,
-    limit = 25,
-  ): EvidenceSearchHit[] {
-    const sanitized = rawQuery
-      .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
-      .trim()
-      .split(/\s+/)
-      .filter(Boolean)
-      .map(tok => `"${tok}"`)
-      .join(' OR ');
-    if (!sanitized) {
-      return [];
-    }
-    const sql = hubId
-      ? `SELECT m.id AS message_id, m.session_id, s.adapter_id, m.role,
-                snippet(messages_fts, 2, '[', ']', ' ... ', 20) AS snippet,
-                m.created_at
-         FROM messages_fts
-         JOIN messages m ON m.rowid = messages_fts.rowid
-         JOIN sessions s ON s.id = m.session_id
-         WHERE messages_fts MATCH ? AND s.hub_id = ?
-         ORDER BY rank LIMIT ?`
-      : `SELECT m.id AS message_id, m.session_id, s.adapter_id, m.role,
-                snippet(messages_fts, 2, '[', ']', ' ... ', 20) AS snippet,
-                m.created_at
-         FROM messages_fts
-         JOIN messages m ON m.rowid = messages_fts.rowid
-         JOIN sessions s ON s.id = m.session_id
-         WHERE messages_fts MATCH ?
-         ORDER BY rank LIMIT ?`;
-    const rows = (
-      hubId
-        ? this.db.prepare(sql).all(sanitized, hubId, limit)
-        : this.db.prepare(sql).all(sanitized, limit)
-    ) as SqlRow[];
-    return rows.map(r => ({
-      messageId: str(r, 'message_id'),
-      sessionId: str(r, 'session_id'),
-      adapterId: str(r, 'adapter_id'),
-      role: str(r, 'role'),
-      snippet: str(r, 'snippet'),
-      createdAt: str(r, 'created_at'),
     }));
   }
 

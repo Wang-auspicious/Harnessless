@@ -17,8 +17,6 @@ declare global {
 import type {LocalCliRegistrySnapshot} from '../../../main/providers/local-cli-discovery.ts';
 import type {ProjectVerificationConfig} from '../../../shared/v4-types.ts';
 import type {
-  ProactiveRuleRecord,
-  ProactiveTrustMode,
   SuperAgentOverviewPayload,
   TwinWorkflowGraph,
 } from '../../../shared/twin-checkpoint-types.ts';
@@ -40,7 +38,6 @@ import type {
   ExternalConnectorRecord,
   GatewaySnapshot,
   HostedAppCard,
-  KanoAhpInputItem,
   KernelId,
   MasterSession,
   ModelProviderRecord,
@@ -49,16 +46,13 @@ import type {
   PrivacyMaskingConfig,
   ProviderModelEntry,
   ProviderPresetKind,
-  QuantizationResult,
   RoutingGroupRecord,
   RoutingStrategy,
   RoutingTarget,
-  ScheduledTriggerRecord,
   SessionExecutionMode,
   SessionJournalResponse,
   SessionMode,
   SessionPlanView,
-  ShipReviewBundle,
   SpecIRContract,
   TaskDecompositionPlan,
   TaskMutation,
@@ -260,15 +254,6 @@ export const v4Api = {
       body,
     }),
 
-  demoRun: (body?: {readonly mode?: SessionMode}): Promise<V4SessionDetail> =>
-    v4Fetch<V4SessionDetail>('/api/v4/demo-run', {
-      method: 'POST',
-      body: body ?? {},
-    }),
-
-  pruneDemos: (): Promise<{removedSessions: number; removedFolders: number}> =>
-    v4Fetch('/api/v4/sessions/prune-demos', {method: 'POST'}),
-
   listSessions: (): Promise<{readonly sessions: readonly MasterSession[]}> =>
     v4Fetch<{readonly sessions: readonly MasterSession[]}>('/api/v4/sessions'),
 
@@ -339,35 +324,6 @@ export const v4Api = {
       {method: 'POST', body: body ?? {}},
     ),
 
-  sendTurn: (
-    sessionId: string,
-    body: {
-      readonly text: string;
-      readonly targetKernel?: KernelId;
-      readonly executionMode?: SessionExecutionMode;
-      readonly action?:
-        'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
-    },
-  ): Promise<V4SessionDetail> =>
-    v4Fetch<V4SessionDetail>(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/turn`,
-      {method: 'POST', body},
-    ),
-
-  submitGrilling: (
-    sessionId: string,
-    body: {
-      readonly messageId?: string;
-      readonly answers: Readonly<Record<string, string>>;
-      readonly acceptRecommended?: boolean;
-      readonly freezeSpec?: boolean;
-    },
-  ): Promise<V4SessionDetail> =>
-    v4Fetch<V4SessionDetail>(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/grilling/submit`,
-      {method: 'POST', body},
-    ),
-
   appendConsensus: (
     sessionId: string,
     body: {
@@ -384,55 +340,6 @@ export const v4Api = {
   }> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/consensus`, {
       method: 'POST',
-      body,
-    }),
-
-  quantize: async (
-    sessionId: string,
-    body: {
-      readonly items: readonly KanoAhpInputItem[];
-      readonly pairwiseMatrix: readonly (readonly number[])[];
-    },
-  ): Promise<{
-    readonly ok: boolean;
-    readonly result: QuantizationResult;
-    readonly errorMessage?: string;
-  }> => {
-    try {
-      const result = await v4Fetch<QuantizationResult>(
-        `/api/v4/sessions/${encodeURIComponent(sessionId)}/quantize`,
-        {method: 'POST', body},
-      );
-      return {ok: true, result};
-    } catch (err) {
-      if (
-        err instanceof V4ApiError &&
-        err.status === 422 &&
-        err.code === 'AHP_INCONSISTENT' &&
-        err.payload['result']
-      ) {
-        return {
-          ok: false,
-          result: err.payload['result'] as QuantizationResult,
-          errorMessage: err.message,
-        };
-      }
-      throw err;
-    }
-  },
-
-  saveBoard: (
-    sessionId: string,
-    body: {
-      readonly board: BoardSceneDoc;
-      readonly expectedRevision?: number;
-    },
-  ): Promise<{
-    readonly board: BoardSceneDoc;
-    readonly specIR: SpecIRContract;
-  }> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/board`, {
-      method: 'PUT',
       body,
     }),
 
@@ -498,22 +405,6 @@ export const v4Api = {
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/tasks/mutate`, {
       method: 'PATCH',
       body: mutation,
-    }),
-
-  executeTasks: (
-    sessionId: string,
-    body?: {
-      readonly resumeOnly?: boolean;
-      readonly taskIds?: readonly string[];
-    },
-  ): Promise<{
-    readonly plan: TaskDecompositionPlan;
-    readonly diffs: readonly TurnDiffSnapshot[];
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/tasks/execute`, {
-      method: 'POST',
-      body: body ?? {},
     }),
 
   resolveConversationFiles: (
@@ -588,56 +479,6 @@ export const v4Api = {
     sessionId: string,
   ): Promise<{readonly diffs: readonly TurnDiffSnapshot[]}> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/diffs`),
-
-  runShipReview: async (
-    sessionId: string,
-    body?: {
-      readonly reviewDepth?: 'fast' | 'standard' | 'deep';
-      readonly reviewerKernel?: KernelId;
-      readonly policyMode?: 'shadow' | 'enforced';
-    },
-  ): Promise<{
-    readonly blocked: boolean;
-    readonly errorMessage?: string;
-    readonly review?: ShipReviewBundle;
-    readonly detail?: V4SessionDetail;
-  }> => {
-    try {
-      const res = await v4Fetch<{
-        readonly review: ShipReviewBundle;
-        readonly detail: V4SessionDetail;
-      }>(`/api/v4/sessions/${encodeURIComponent(sessionId)}/ship`, {
-        method: 'POST',
-        body: body ?? {},
-      });
-      return {blocked: false, review: res.review, detail: res.detail};
-    } catch (err) {
-      if (
-        err instanceof V4ApiError &&
-        err.status === 409 &&
-        err.code === 'SELF_APPROVAL_BLOCKED'
-      ) {
-        return {blocked: true, errorMessage: err.message};
-      }
-      throw err;
-    }
-  },
-
-  submitShipVerdict: (
-    sessionId: string,
-    reviewId: string,
-    body: {
-      readonly verdict: 'passed' | 'rejected';
-      readonly comment?: string;
-    },
-  ): Promise<{
-    readonly review: ShipReviewBundle;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/ship/${encodeURIComponent(reviewId)}/verdict`,
-      {method: 'POST', body},
-    ),
 
   getProjectVerification: (
     sessionId: string,
@@ -969,19 +810,6 @@ export const v4Api = {
       body,
     }),
 
-  reactToPost: (
-    sessionId: string,
-    postId: string,
-    emoji: string,
-  ): Promise<{
-    readonly post: CollabPostRecord;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/posts/${encodeURIComponent(postId)}/react`,
-      {method: 'POST', body: {emoji}},
-    ),
-
   setPostThreadStatus: (
     sessionId: string,
     postId: string,
@@ -995,35 +823,6 @@ export const v4Api = {
       {method: 'POST', body: {status}},
     ),
 
-  selectPollOption: (
-    sessionId: string,
-    postId: string,
-    attachmentId: string,
-    optionId: string,
-  ): Promise<{
-    readonly post: CollabPostRecord;
-    readonly doc: CollabDocSnapshot;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/posts/${encodeURIComponent(postId)}/poll`,
-      {method: 'POST', body: {attachmentId, optionId}},
-    ),
-
-  updateHtmlMockup: (
-    sessionId: string,
-    postId: string,
-    attachmentId: string,
-    htmlContent: string,
-  ): Promise<{
-    readonly post: CollabPostRecord;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/posts/${encodeURIComponent(postId)}/mockup`,
-      {method: 'PUT', body: {attachmentId, htmlContent}},
-    ),
-
   drainUnreadQueue: (
     sessionId: string,
   ): Promise<{readonly processed: number; readonly detail: V4SessionDetail}> =>
@@ -1031,39 +830,6 @@ export const v4Api = {
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/unread/drain`,
       {method: 'POST', body: {}},
     ),
-
-  createSchedule: (
-    sessionId: string,
-    body: {
-      readonly channelId?: string;
-      readonly targetAgentId: string;
-      readonly intervalLabel: string;
-      readonly promptText: string;
-    },
-  ): Promise<{
-    readonly schedule: ScheduledTriggerRecord;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/schedules`,
-      {method: 'POST', body},
-    ),
-
-  runScheduleNow: (
-    scheduleId: string,
-  ): Promise<{
-    readonly schedule: ScheduledTriggerRecord;
-    readonly dashboard: DashboardSummaryPayload;
-  }> =>
-    v4Fetch(`/api/v4/collab/schedules/${encodeURIComponent(scheduleId)}/run`, {
-      method: 'POST',
-      body: {},
-    }),
-
-  deleteSchedule: (scheduleId: string): Promise<{readonly ok: boolean}> =>
-    v4Fetch(`/api/v4/collab/schedules/${encodeURIComponent(scheduleId)}`, {
-      method: 'DELETE',
-    }),
 
   updateCollabDocBlock: (
     sessionId: string,
@@ -1099,66 +865,6 @@ export const v4Api = {
     v4Fetch(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/blocks/${encodeURIComponent(blockId)}/comment`,
       {method: 'POST', body},
-    ),
-
-  updateDocComment: (
-    sessionId: string,
-    blockId: string,
-    commentId: string,
-    body: {
-      readonly action:
-        'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue';
-      readonly replyText?: string;
-    },
-  ): Promise<{
-    readonly doc: CollabDocSnapshot;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/blocks/${encodeURIComponent(blockId)}/comments/${encodeURIComponent(commentId)}`,
-      {method: 'PATCH', body},
-    ),
-
-  applyQueuedDocComments: (
-    sessionId: string,
-    body: {
-      readonly prompt?: string;
-      readonly commentIds?: readonly string[];
-    },
-  ): Promise<{
-    readonly doc: CollabDocSnapshot;
-    readonly specIR: SpecIRContract;
-    readonly appliedCount: number;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/apply-comments`,
-      {method: 'POST', body},
-    ),
-
-  runNestedReviewCouncil: (
-    sessionId: string,
-    body?: {readonly focusBlockId?: string},
-  ): Promise<{
-    readonly doc: CollabDocSnapshot;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/council-review`,
-      {method: 'POST', body: body ?? {}},
-    ),
-
-  compilePrdToSpec: (
-    sessionId: string,
-  ): Promise<{
-    readonly specIR: SpecIRContract;
-    readonly board: BoardSceneDoc;
-    readonly doc: CollabDocSnapshot;
-    readonly detail: V4SessionDetail;
-  }> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/collab/doc/compile-spec`,
-      {method: 'POST', body: {}},
     ),
 
   getCollabDocSyncInfo: (
@@ -1342,23 +1048,6 @@ export const v4Api = {
   getSuperAgentOverview: (): Promise<SuperAgentOverviewPayload> =>
     v4Fetch('/api/v4/superagent/overview'),
 
-  seedParallelWorkflows: (
-    language?: 'en' | 'zh-CN',
-  ): Promise<SuperAgentOverviewPayload> =>
-    v4Fetch('/api/v4/superagent/seed-parallel', {
-      method: 'POST',
-      body: {language},
-    }),
-
-  updateProactiveRuleTrust: (
-    ruleId: string,
-    trustMode: ProactiveTrustMode,
-  ): Promise<{readonly rules: readonly ProactiveRuleRecord[]}> =>
-    v4Fetch(`/api/v4/superagent/rules/${encodeURIComponent(ruleId)}`, {
-      method: 'PATCH',
-      body: {trustMode},
-    }),
-
   getSessionPlan: (
     sessionId: string,
     channelId?: string,
@@ -1371,34 +1060,6 @@ export const v4Api = {
     sessionId: string,
   ): Promise<{readonly graph: TwinWorkflowGraph}> =>
     v4Fetch(`/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph`),
-
-  advanceTwinGraph: (
-    sessionId: string,
-    note?: string,
-  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/advance`,
-      {method: 'POST', body: {note}},
-    ),
-
-  rollbackTwinGraph: (
-    sessionId: string,
-    targetNodeId: string,
-    reason?: string,
-  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/rollback`,
-      {method: 'POST', body: {targetNodeId, reason}},
-    ),
-
-  toggleTwinPhase: (
-    sessionId: string,
-    phaseId: string,
-  ): Promise<{readonly graph: TwinWorkflowGraph}> =>
-    v4Fetch(
-      `/api/v4/sessions/${encodeURIComponent(sessionId)}/twin-graph/toggle-phase`,
-      {method: 'POST', body: {phaseId}},
-    ),
 
   listThreads: (
     sessionId?: string,

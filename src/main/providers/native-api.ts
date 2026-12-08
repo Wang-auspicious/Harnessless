@@ -9,20 +9,99 @@ import {
   writeFileSync,
 } from 'node:fs';
 import {dirname, relative} from 'node:path';
-import {isFileInsideScope, normalizeRepoPath} from '../../core/glob-scope.ts';
+import {isFileInsideScope, normalizeRepoPath} from '../core/glob-scope.ts';
 import {
   benchmarkModelLocked,
   blockBenchmarkModelRoute,
-} from '../../providers/benchmark-model-lock.ts';
-import type {IGitWorktreeManager} from '../../verification/sandbox/contracts.ts';
+} from './benchmark-model-lock.ts';
+import type {IGitWorktreeManager} from '../verification/sandbox/contracts.ts';
 import type {
-  AgentInvocationRequest,
-  AgentInvocationResult,
-  McpSubmissionPayload,
-  ProviderSecretLookup,
-  ProviderSecretResolved,
-} from './contracts.ts';
-import {parseRetryAfterSeconds} from './rate-limiter.ts';
+  AgentAdapterManifest,
+  AgentRole,
+  ModelCatalogEntry,
+  PermissionTier,
+} from '../../shared/types.ts';
+import {parseRetryAfterMs} from './gateway-resilience.ts';
+
+export interface McpSubmissionPayload {
+  readonly summary: string;
+  readonly specConfirmedFacts: readonly string[];
+  readonly agentHypotheses: readonly string[];
+  readonly openConflicts: readonly string[];
+  readonly certifiedCriteriaIds: readonly string[];
+}
+
+export interface ProviderSecretResolved {
+  readonly providerId: string;
+  readonly protocol: 'openai-compatible' | 'anthropic-messages';
+  readonly baseUrl: string;
+  readonly apiKey: string | null;
+  readonly models?: readonly ModelCatalogEntry[];
+}
+
+export type ProviderSecretLookup = (
+  providerId: string,
+) => ProviderSecretResolved | null;
+
+export interface AgentInvocationRequest {
+  readonly sessionId: string;
+  readonly hubId: string;
+  readonly changeId: string | null;
+  readonly nodeId: string | null;
+  readonly role: AgentRole;
+  readonly adapter: AgentAdapterManifest;
+  readonly model: string;
+  readonly providerId?: string;
+  readonly permissionTier: PermissionTier;
+  readonly cwd: string;
+  readonly systemPrompt: string;
+  readonly userPrompt: string;
+  readonly readOnly: boolean;
+  readonly textOnly?: boolean;
+  readonly responseFormat?: 'json_object';
+  readonly thinking?: 'off' | 'low' | 'high' | 'max';
+  readonly stream?: boolean;
+  readonly onToolResult?: (result: {
+    name: string;
+    callId: string;
+    ok: boolean;
+  }) => void;
+  readonly maxOutputTokens?: number;
+  readonly maxToolTurns?: number;
+  readonly fileScope?: readonly string[];
+  readonly cacheStablePrefix?: boolean;
+  readonly mcpEndpointUrl?: string;
+  readonly mcpAttemptToken?: string;
+  readonly timeoutMs?: number;
+  readonly prioritySlot?: boolean;
+  readonly signal?: AbortSignal;
+  readonly onChunk?: (
+    role: 'assistant' | 'tool',
+    content: string,
+    toolName?: string | null,
+  ) => void;
+}
+
+export interface AgentInvocationResult {
+  readonly outcome: 'completed' | 'rate_limited' | 'env_fault' | 'task_failure';
+  readonly finalText: string;
+  readonly mcpSubmission: McpSubmissionPayload | null;
+  readonly inputTokens: number;
+  readonly cachedTokens: number;
+  readonly firstTurnCachedTokens: number;
+  readonly outputTokens: number;
+  readonly costUsd: number;
+  readonly durationSec: number;
+  readonly diagnostic: string;
+  readonly retryAfterSeconds?: number;
+}
+
+function parseRetryAfterSeconds(
+  headerValue: string | null,
+): number | undefined {
+  const ms = parseRetryAfterMs(headerValue);
+  return typeof ms === 'number' ? Math.ceil(ms / 1000) : undefined;
+}
 import {
   deepSeekModelId,
   isDeepSeekOfficial,
@@ -30,7 +109,7 @@ import {
   providerHttpError,
   readDeepSeekCompletion,
   redactProviderDiagnostic,
-} from '../../providers/deepseek-api.ts';
+} from './deepseek-api.ts';
 
 function inferProviderCandidates(model: string): string[] {
   const lower = model.toLowerCase();

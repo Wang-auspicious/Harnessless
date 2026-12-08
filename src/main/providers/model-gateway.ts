@@ -25,7 +25,7 @@ import type {
 } from '../verification/sandbox/contracts.ts';
 import {readFileSync, statSync} from 'node:fs';
 import type {ResolvedInputImage} from '../media/local-media-store.ts';
-import {runNativeApiSession} from '../daemon/adapters/native-api.ts';
+import {runNativeApiSession} from './native-api.ts';
 import {BUILTIN_ADAPTER_MANIFESTS} from '../persistence/schema.ts';
 import type {BotProviderRoute} from '../../shared/bot-workspace.ts';
 import {ForgeError} from '../../shared/errors.ts';

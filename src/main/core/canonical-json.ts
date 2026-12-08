@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import type {
   EvidenceBundle,
   EvidenceVerificationResult,
-} from '../../shared/v3-types.ts';
+} from '../../shared/runtime-domain-types.ts';
 
 function normalizeCanonical(value: unknown): unknown {
   if (value === null || typeof value !== 'object') {

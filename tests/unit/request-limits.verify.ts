@@ -28,7 +28,7 @@ function postJson(
   });
 }
 
-test('HTTP and MCP enforce the same request-body byte limit', async t => {
+test('HTTP enforces request-body byte limit', async t => {
   assert.equal(MAX_REQUEST_BODY_BYTES, 2_097_152);
   const dataDir = mkdtempSync(join(tmpdir(), 'forge-request-limits-'));
   const runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
@@ -67,59 +67,6 @@ test('HTTP and MCP enforce the same request-body byte limit', async t => {
         assert.partialDeepStrictEqual(await malformed.json(), {
           code: 'VALIDATION_ERROR',
           message: 'Malformed JSON body',
-        });
-      },
-    );
-
-    await t.test(
-      'MCP preserves JSON-RPC error codes and returns the domain code',
-      async () => {
-        const attempt = runtime.mcpStation.registerAttempt({
-          hubId: 'test-hub',
-          changeId: 'test-change',
-          nodeId: 'test-node',
-          worktreePath: dataDir,
-          contractMarkdown: '',
-        });
-        const post = (body?: string) =>
-          postJson(attempt.mcpEndpointUrl, attempt.attemptToken, body);
-
-        const exact = atRequestLimit({
-          jsonrpc: '2.0',
-          id: 1,
-          method: 'initialize',
-        });
-        const accepted = await post(exact);
-        assert.equal(accepted.status, 200);
-        assert.partialDeepStrictEqual(await accepted.json(), {
-          id: 1,
-          result: {serverInfo: {name: 'forge_station'}},
-        });
-
-        const oversized = await post(exact + ' ');
-        assert.equal(oversized.status, 413);
-        assert.partialDeepStrictEqual(await oversized.json(), {
-          jsonrpc: '2.0',
-          id: null,
-          error: {
-            code: -32000,
-            data: {
-              code: 'PAYLOAD_TOO_LARGE',
-              limitBytes: MAX_REQUEST_BODY_BYTES,
-            },
-          },
-        });
-
-        const empty = await post();
-        assert.equal(empty.status, 200);
-        assert.partialDeepStrictEqual(await empty.json(), {
-          error: {code: -32601},
-        });
-
-        const malformed = await post('{"method":');
-        assert.equal(malformed.status, 400);
-        assert.partialDeepStrictEqual(await malformed.json(), {
-          error: {code: -32700},
         });
       },
     );

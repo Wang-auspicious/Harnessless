@@ -13,7 +13,7 @@ import type {
   MemoryObservationRecord,
   ObservationBeliefStatus,
   ObservationHistoryEntry,
-} from '../../shared/v3-types.ts';
+} from '../../shared/runtime-domain-types.ts';
 import {
   nullableStr,
   num,

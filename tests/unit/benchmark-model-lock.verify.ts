@@ -14,9 +14,7 @@ import {delimiter, join, resolve} from 'node:path';
 import process from 'node:process';
 import {test} from 'node:test';
 import {promisify} from 'node:util';
-import {runAcpSession} from '../../src/main/daemon/adapters/acp-client.ts';
-import {runCliStreamSession} from '../../src/main/daemon/adapters/cli-stream.ts';
-import {runNativeApiSession} from '../../src/main/daemon/adapters/native-api.ts';
+import {runNativeApiSession} from '../../src/main/providers/native-api.ts';
 import {
   BENCHMARK_DESKTOP_VIEW_ENV,
   assertBenchmarkLocalModel,
@@ -98,11 +96,6 @@ test('opt-in benchmark rejects invalid flags, other CLI models, interactive sess
         delete process.env[BENCHMARK_DESKTOP_VIEW_ENV];
       else process.env[BENCHMARK_DESKTOP_VIEW_ENV] = previousView;
     }
-    await assert.rejects(runAcpSession({} as never, {} as never), blocked);
-    await assert.rejects(
-      runCliStreamSession({} as never, {} as never),
-      blocked,
-    );
     await assert.rejects(
       runNativeApiSession({} as never, {} as never, () => null),
       blocked,

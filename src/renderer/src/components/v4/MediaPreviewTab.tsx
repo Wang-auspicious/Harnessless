@@ -15,16 +15,6 @@ export interface MediaPreviewTabProps {
     tab: WorkspaceTabId,
     extra?: {readonly blockId?: string},
   ) => void;
-  readonly onSaveMockupHtml: (
-    postId: string,
-    attachmentId: string,
-    htmlContent: string,
-  ) => Promise<void>;
-  readonly onSelectPollOption: (
-    postId: string,
-    attachmentId: string,
-    optionId: string,
-  ) => Promise<void>;
 }
 
 export function MediaPreviewTab({
@@ -32,8 +22,6 @@ export function MediaPreviewTab({
   busy,
   language = 'zh-CN',
   onOpenTab,
-  onSaveMockupHtml,
-  onSelectPollOption,
 }: MediaPreviewTabProps): ReactElement {
   const [lightbox, setLightbox] = useState<{
     readonly src: string;
@@ -91,8 +79,6 @@ export function MediaPreviewTab({
               busy={busy}
               language={language}
               onOpenTab={onOpenTab}
-              onSaveMockupHtml={onSaveMockupHtml}
-              onSelectPollOption={onSelectPollOption}
               onZoomImage={(src, alt) => setLightbox({src, alt})}
             />
           ))}

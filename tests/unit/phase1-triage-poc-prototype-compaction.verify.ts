@@ -14,7 +14,6 @@ import {
   classifyBlastRadius,
   runLayer1Grounding,
 } from '../../src/main/spec-workflow/blast-radius-triage.ts';
-import {evaluateTechSpikePoc} from '../../src/main/spec-workflow/poc-scorer.ts';
 import {
   appendImmutableAdr,
   validateOpenSpecDocumentContent,
@@ -67,46 +66,6 @@ test('Blast-radius triage routes T0/T1/T2/T3 accurately and Layer-1 grounding em
   } finally {
     rmSync(ws, {recursive: true, force: true});
   }
-});
-
-test('Tech Spike PoC 6-dimension scorer computes recommendation and design.md table', () => {
-  const adopt = evaluateTechSpikePoc({
-    candidateName: 'node:sqlite',
-    painPointTested: 'Single-process transactional outbox under Windows WAL',
-    timeboxMinutes: 20,
-    pocPassed: true,
-    scores: {
-      apiChoiceSurface: 5,
-      typeSafety: 4,
-      testability: 5,
-      cyclomaticComplexity: 4,
-      docQuality: 4,
-      deploymentDelta: 5,
-    },
-    rejectedAlternatives: [
-      {name: 'better-sqlite3', reason: 'Native ABI rebuild friction'},
-    ],
-  });
-  assert.equal(adopt.recommendation, 'adopt');
-  assert.equal(adopt.totalScore, 27);
-  assert.ok(adopt.markdownSection.includes('better-sqlite3'));
-
-  const reject = evaluateTechSpikePoc({
-    candidateName: 'heavy-orm',
-    painPointTested: 'Custom WAL locks',
-    timeboxMinutes: 25,
-    pocPassed: false,
-    scores: {
-      apiChoiceSurface: 2,
-      typeSafety: 3,
-      testability: 2,
-      cyclomaticComplexity: 2,
-      docQuality: 3,
-      deploymentDelta: 2,
-    },
-    rejectedAlternatives: [],
-  });
-  assert.equal(reject.recommendation, 'reject');
 });
 
 test('OpenSpec write guard enforces 8-field frontmatter, EARS/anti-vague adjectives, CAS version conflict, and append-only ADR', () => {

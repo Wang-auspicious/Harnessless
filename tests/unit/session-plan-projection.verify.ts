@@ -14,7 +14,6 @@ import {
   normalizePlanUpdatePayload,
   projectSessionPlan,
 } from '../../src/main/session/session-plan-projection.ts';
-import {SuiteAutoProjector} from '../../src/main/orchestration/suite-auto-projector.ts';
 import {buildJournalItemKey} from '../../src/shared/session-journal-types.ts';
 
 function createTempStore() {
@@ -272,16 +271,6 @@ test('maps done child threads to completed in both session-plan-projection and S
     assert.equal(planView.totalCount, 2);
     assert.equal(planView.completedCount, 2);
     assert.equal(planView.percent, 100);
-
-    // SuiteAutoProjector must also project done threads as engineering task status 'done'.
-    const projector = new SuiteAutoProjector(env.store);
-    projector.syncThread('thr-done-1');
-    projector.syncThread('thr-done-2');
-    const tasks = env.store.suite
-      .listTasks()
-      .filter(tk => tk.sessionId === env.session.id);
-    assert.equal(tasks.length, 2);
-    assert.ok(tasks.every(tk => tk.status === 'done'));
   } finally {
     env.cleanup();
   }

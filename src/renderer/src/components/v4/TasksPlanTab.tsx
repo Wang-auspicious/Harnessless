@@ -18,7 +18,7 @@ export interface TasksPlanTabProps {
   readonly busy: boolean;
   readonly onDecompose: (force?: boolean) => Promise<void>;
   readonly onMutate: (mutation: TaskMutation) => Promise<void>;
-  readonly onExecute: (opts?: {
+  readonly onExecute?: (opts?: {
     readonly resumeOnly?: boolean;
     readonly taskIds?: readonly string[];
   }) => Promise<void>;
@@ -154,7 +154,7 @@ export function TasksPlanTab({
             <CdsIcon name="Add" size="xs" />
             <span>{t(language, '新增子任务', 'Add Task')}</span>
           </button>
-          {hasPausedOrFailed ? (
+          {onExecute && hasPausedOrFailed ? (
             <button
               type="button"
               className="sd-btn"
@@ -165,15 +165,17 @@ export function TasksPlanTab({
               <span>{t(language, '断点续跑', 'Resume')}</span>
             </button>
           ) : null}
-          <button
-            type="button"
-            className="sd-btn is-primary"
-            disabled={busy || tasks.length === 0}
-            onClick={() => void onExecute({resumeOnly: false})}
-          >
-            <CdsIcon name="Play" size="xs" />
-            <span>{t(language, '并行启动全部波次', 'Run All Waves')}</span>
-          </button>
+          {onExecute ? (
+            <button
+              type="button"
+              className="sd-btn is-primary"
+              disabled={busy || tasks.length === 0}
+              onClick={() => void onExecute({resumeOnly: false})}
+            >
+              <CdsIcon name="Play" size="xs" />
+              <span>{t(language, '并行启动全部波次', 'Run All Waves')}</span>
+            </button>
+          ) : null}
         </div>
       </div>
 

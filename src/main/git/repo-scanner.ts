@@ -14,7 +14,7 @@ import {
   type ScannedRepoFile,
 } from '../core/codebase-probe.ts';
 import type {RepositoryEntry} from '../../shared/types.ts';
-import type {CodebaseProbeReport} from '../../shared/v3-types.ts';
+import type {CodebaseProbeReport} from '../../shared/runtime-domain-types.ts';
 import type {ProjectVerificationConfig} from '../../shared/v4-types.ts';
 import type {
   IGitWorktreeManager,
