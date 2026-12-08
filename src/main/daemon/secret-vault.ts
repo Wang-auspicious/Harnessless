@@ -1,13 +1,7 @@
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import {existsSync, readFileSync} from 'node:fs';
 import {homedir} from 'node:os';
-import {dirname, join} from 'node:path';
+import {join} from 'node:path';
+import {atomicWriteFileSync} from '../persistence/atomic-file-write.ts';
 import type {ProviderSecretResolved} from '../providers/native-api.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 
@@ -75,10 +69,15 @@ function readOpencodeAuthKey(): string | null {
 export class HostSecretVault {
   private readonly filePath: string;
   private keys: Record<string, string> = {};
+  private preservedEncryptedKeys: Record<string, string> = {};
 
   constructor(filePath: string) {
     this.filePath = filePath;
     this.load();
+  }
+
+  getUnreadableProviders(): readonly string[] {
+    return Object.keys(this.preservedEncryptedKeys);
   }
 
   private load(): void {
@@ -90,18 +89,22 @@ export class HostSecretVault {
         readFileSync(this.filePath, 'utf8'),
       ) as Partial<VaultDiskPayload>;
       const loaded: Record<string, string> = {};
+      const preserved: Record<string, string> = {};
       if (parsed.keys && typeof parsed.keys === 'object') {
         Object.assign(loaded, parsed.keys);
       }
-      if (
-        parsed.encryptedKeys &&
-        typeof parsed.encryptedKeys === 'object' &&
-        registeredSafeStorage?.isEncryptionAvailable()
-      ) {
+      if (parsed.encryptedKeys && typeof parsed.encryptedKeys === 'object') {
+        const canDecrypt = Boolean(
+          registeredSafeStorage?.isEncryptionAvailable(),
+        );
         for (const [providerId, cipherB64] of Object.entries(
           parsed.encryptedKeys,
         )) {
           if (typeof cipherB64 !== 'string' || !cipherB64) {
+            continue;
+          }
+          if (!canDecrypt || !registeredSafeStorage) {
+            preserved[providerId] = cipherB64;
             continue;
           }
           try {
@@ -109,45 +112,48 @@ export class HostSecretVault {
               Buffer.from(cipherB64, 'base64'),
             );
           } catch {
-            // Skip unreadable entry.
+            // Preserve unreadable DPAPI/keychain ciphertext instead of erasing it on unrelated writes.
+            preserved[providerId] = cipherB64;
           }
         }
       }
       this.keys = loaded;
+      this.preservedEncryptedKeys = preserved;
     } catch {
       this.keys = {};
+      this.preservedEncryptedKeys = {};
     }
   }
 
   private persist(): void {
-    mkdirSync(dirname(this.filePath), {recursive: true});
     let payload: VaultDiskPayload;
     if (registeredSafeStorage?.isEncryptionAvailable()) {
-      const encryptedKeys: Record<string, string> = {};
+      const encryptedKeys: Record<string, string> = {
+        ...this.preservedEncryptedKeys,
+      };
       for (const [providerId, value] of Object.entries(this.keys)) {
         encryptedKeys[providerId] = registeredSafeStorage
           .encryptString(value)
           .toString('base64');
       }
       payload = {encryptedKeys};
+    } else if (Object.keys(this.preservedEncryptedKeys).length > 0) {
+      payload = {
+        keys: this.keys,
+        encryptedKeys: {...this.preservedEncryptedKeys},
+      };
     } else {
       payload = {keys: this.keys};
     }
-    const tmpPath = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    try {
-      writeFileSync(tmpPath, JSON.stringify(payload, null, 2), {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      renameSync(tmpPath, this.filePath);
-    } catch (err) {
-      rmSync(tmpPath, {force: true});
-      throw err;
-    }
+    atomicWriteFileSync(this.filePath, JSON.stringify(payload, null, 2), {
+      mode: 0o600,
+      restrictToOwner: true,
+    });
   }
 
   setApiKey(providerId: string, rawKey: string): void {
     const trimmed = rawKey.trim();
+    delete this.preservedEncryptedKeys[providerId];
     if (trimmed.length === 0) {
       this.keys[providerId] = CLEARED_SENTINEL;
     } else {

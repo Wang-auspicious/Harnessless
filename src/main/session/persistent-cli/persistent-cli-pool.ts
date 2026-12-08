@@ -1,5 +1,7 @@
+import {resolve} from 'node:path';
 import type {HostControlToolDefinition} from '../../providers/host-control-plane-bridge.ts';
 import type {LocalCliId} from '../../providers/local-cli-discovery.ts';
+import {sharedProcessGrowthBreaker} from '../../providers/process-growth-breaker.ts';
 import {
   startHostToolBridgeServer,
   type HostToolBridgeHandle,
@@ -24,6 +26,7 @@ export function isPersistentCliId(cliId: LocalCliId): cliId is PersistentCliId {
 
 interface PooledEntry {
   readonly key: string;
+  readonly cwd: string;
   readonly handle: PersistentCliHandle;
   readonly bridge: HostToolBridgeHandle | null;
 }
@@ -110,6 +113,7 @@ export class PersistentCliPool {
 
   listDiagnostics(): readonly {
     readonly key: string;
+    readonly cwd: string;
     readonly cliId: PersistentCliId;
     readonly isAlive: boolean;
     readonly isRunning: boolean;
@@ -118,12 +122,31 @@ export class PersistentCliPool {
   }[] {
     return [...this.entries.values()].map(entry => ({
       key: entry.key,
+      cwd: entry.cwd,
       cliId: entry.handle.cliId,
       isAlive: entry.handle.isAlive,
       isRunning: entry.handle.isRunning,
       providerSessionId: entry.handle.providerSessionId,
       lastUsedAt: entry.handle.lastUsedAt,
     }));
+  }
+
+  hasRunningSessionInside(dirPath: string): boolean {
+    const normalize = (p: string): string => {
+      const resolved = resolve(p);
+      return process.platform === 'win32'
+        ? resolved.replace(/\\/g, '/').toLowerCase()
+        : resolved;
+    };
+    const rootKey = normalize(dirPath);
+    for (const entry of this.entries.values()) {
+      if (!entry.handle.isAlive || !entry.handle.isRunning) continue;
+      const entryKey = normalize(entry.cwd);
+      if (entryKey === rootKey || entryKey.startsWith(`${rootKey}/`)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async acquire(
@@ -179,6 +202,7 @@ export class PersistentCliPool {
     }
 
     try {
+      sharedProcessGrowthBreaker.recordSpawn(`persistent:${spec.cliId}`);
       const fullSpec: PersistentCliLaunchSpec = {
         ...spec,
         ...(bridge ? {hostBridge: bridge.config} : {}),
@@ -188,7 +212,12 @@ export class PersistentCliPool {
         },
       };
       const handle = this.createHandle(fullSpec);
-      this.entries.set(spec.key, {key: spec.key, handle, bridge});
+      this.entries.set(spec.key, {
+        key: spec.key,
+        cwd: spec.cwd,
+        handle,
+        bridge,
+      });
       return {handle, bridge, reused: false};
     } catch (error) {
       if (bridge) {

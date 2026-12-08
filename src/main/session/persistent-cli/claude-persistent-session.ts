@@ -14,6 +14,7 @@ import {
 import {
   buildPersistentCliEnv,
   classifyCliExit,
+  extractOversizedJsonRpcEnvelope,
   gracefulInterruptOrReap,
   NdjsonLineFramer,
 } from '../../providers/jsonl-rpc-transport.ts';
@@ -147,10 +148,43 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     this.currentModel = spec.model?.trim() ?? '';
     this._providerSessionId = spec.resumeSessionId;
 
-    this.framer = new NdjsonLineFramer({
-      onRecord: record => this.handleRecord(record),
-    });
+    this.framer = this.createFramer();
     this.child = this.spawnClaudeProcess(true);
+  }
+
+  private createFramer(): NdjsonLineFramer {
+    return new NdjsonLineFramer({
+      onRecord: record => this.handleRecord(record),
+      onOversizedLine: info => {
+        const envelope = extractOversizedJsonRpcEnvelope(info.prefix);
+        const turn = this.activeTurn;
+        if (envelope.type === 'result' && turn && !turn.settled) {
+          turn.settled = true;
+          turn.watchdog.dispose();
+          turn.nativePrompts?.close();
+          turn.shellCalls.settleOrphanedCalls(
+            'Claude closed turn with oversized result frame.',
+          );
+          this.activeTurn = null;
+          this._lastUsedAt = Date.now();
+          turn.resolveSettled();
+          const fallbackText = turn.resultText || turn.streamedText;
+          turn.settle({
+            ok: fallbackText.trim().length > 0,
+            cliId: 'claude',
+            model: this.currentModel,
+            text: fallbackText.trim(),
+            stderr: `Oversized result frame skipped (${info.observedBytes} bytes > ${info.maxLineBytes} limit).`,
+            durationMs: Date.now() - turn.startedAt,
+            exitCode: 0,
+            timedOut: false,
+          });
+        }
+      },
+      onDeepJsonLine: () => {
+        // Skip pathologically deep non-critical JSON frames without tearing down session.
+      },
+    });
   }
 
   private spawnClaudeProcess(
@@ -734,9 +768,7 @@ export class ClaudePersistentSession implements PersistentCliHandle {
       this.mcpConfigRefused = true;
       this.stderrTail = '';
       this.spawnError = null;
-      this.framer = new NdjsonLineFramer({
-        onRecord: record => this.handleRecord(record),
-      });
+      this.framer = this.createFramer();
       this.child = this.spawnClaudeProcess(false);
       if (this.activeTurn && !this.activeTurn.settled) {
         this.writeFrame(

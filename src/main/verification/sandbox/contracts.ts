@@ -152,6 +152,7 @@ export interface IGitWorktreeManager {
     readonly deleteBranch?: boolean;
     readonly force?: boolean;
     readonly allowUnregisteredEmpty?: boolean;
+    readonly ignoreHolds?: boolean;
   }): Promise<SafeWorktreeRemovalResult>;
   probeDirectoryReadOnly?(dirPath: string): Promise<ReadOnlyRepoProbe>;
   isRemovalPending?(worktreePath: string, branchName?: string): boolean;

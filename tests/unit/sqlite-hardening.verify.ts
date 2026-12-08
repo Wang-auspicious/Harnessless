@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync} from 'node:fs';
+import {existsSync, mkdtempSync, readdirSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -13,6 +13,11 @@ import {
   openHardenedDatabase,
   withSqliteContentionRetry,
 } from '../../src/main/persistence/sqlite-hardening.ts';
+import {atomicWriteFileSync} from '../../src/main/persistence/atomic-file-write.ts';
+import {
+  HostSecretVault,
+  registerElectronSafeStorage,
+} from '../../src/main/daemon/secret-vault.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {acquireRuntimeOwnership} from '../../src/main/daemon/runtime-ownership.ts';
 
@@ -123,6 +128,87 @@ test('ForgeStore close checkpoints WAL cleanly and runtime ownership blocks conc
   } finally {
     owner.close();
     store.close();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('ForgeStore offloads WAL passive checkpoint to worker thread and closes cleanly', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-wal-worker-'));
+  const dbPath = join(scratch, 'wal.sqlite');
+  const store = new ForgeStore(dbPath, {walThresholdBytes: 4_096});
+  try {
+    store.db.exec('CREATE TABLE bench_wal (id INTEGER PRIMARY KEY, body TEXT)');
+    const stmt = store.db.prepare('INSERT INTO bench_wal (body) VALUES (?)');
+    const pad = 'A'.repeat(2048);
+    store.atomic(() => {
+      for (let i = 0; i < 40; i += 1) {
+        stmt.run(`${i}:${pad}`);
+      }
+    });
+
+    const result = await store.checkpointWalNow();
+    assert.equal(result.ok, true, result.error ?? 'checkpoint failed');
+    assert.ok(result.checkpointedPages >= 1);
+    const diag = store.walDiagnostics();
+    assert.equal(diag.enabled, true);
+    assert.equal(diag.inFlight, false);
+    assert.equal(diag.checkpointsCompleted, 1);
+  } finally {
+    await store.closeAsync();
+    await rm(scratch, {recursive: true, force: true});
+  }
+});
+
+test('atomicWriteFileSync and HostSecretVault preserve unreadable sealed keys on unrelated updates', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'harnessless-vault-acl-'));
+  const vaultPath = join(scratch, 'secrets.vault.json');
+
+  const sealedPrefix = 'sealed:';
+  const sealAdapter = {
+    isEncryptionAvailable: () => true,
+    encryptString: (plain: string) =>
+      Buffer.from(`${sealedPrefix}${plain}`, 'utf8'),
+    decryptString: (buf: Buffer) => {
+      const text = buf.toString('utf8');
+      if (!text.startsWith(sealedPrefix)) {
+        throw new Error('Foreign profile key');
+      }
+      return text.slice(sealedPrefix.length);
+    },
+  };
+
+  try {
+    atomicWriteFileSync(join(scratch, 'atomic.txt'), 'hello-atomic', {
+      mode: 0o600,
+    });
+    assert.equal(existsSync(join(scratch, 'atomic.txt')), true);
+    assert.equal(
+      readdirSync(scratch).some(name => name.endsWith('.tmp')),
+      false,
+    );
+
+    registerElectronSafeStorage(sealAdapter);
+    const vault1 = new HostSecretVault(vaultPath);
+    vault1.setApiKey('openai', 'sk-secret-alpha');
+
+    // Simulate temporary decryption mismatch (sealed on another profile/session) while updating another key.
+    registerElectronSafeStorage({
+      isEncryptionAvailable: () => true,
+      encryptString: (plain: string) => Buffer.from(`other:${plain}`, 'utf8'),
+      decryptString: () => {
+        throw new Error('Cannot decrypt prior entry');
+      },
+    });
+    const vault2 = new HostSecretVault(vaultPath);
+    assert.deepEqual(vault2.getUnreadableProviders(), ['openai']);
+    vault2.setApiKey('deepseek', 'sk-secret-beta');
+
+    // Restore original seal context: openai must still be recoverable alongside deepseek's raw ciphertext.
+    registerElectronSafeStorage(sealAdapter);
+    const vault3 = new HostSecretVault(vaultPath);
+    assert.equal(vault3.getRawApiKey('openai'), 'sk-secret-alpha');
+  } finally {
+    registerElectronSafeStorage(null);
     await rm(scratch, {recursive: true, force: true});
   }
 });

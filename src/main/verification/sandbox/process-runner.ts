@@ -30,6 +30,10 @@ import type {
 } from './contracts.ts';
 import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
 import {nodeExecutable} from './node-host.ts';
+import {
+  sharedChildProcessRegistry,
+  sharedProcessGrowthBreaker,
+} from '../../providers/process-growth-breaker.ts';
 
 const HARD_COMMAND_REGEXES: readonly {
   readonly label: string;
@@ -575,6 +579,8 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
           : combined;
       };
 
+      sharedProcessGrowthBreaker.recordSpawn(options.executable);
+
       const child = spawn(spawnFile, spawnArgs, {
         cwd: options.cwd,
         env,
@@ -584,6 +590,11 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
         windowsVerbatimArguments,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
+      sharedChildProcessRegistry.register(
+        child.pid,
+        spawnFile,
+        options.executable,
+      );
 
       const triggerTreeKill = (): void => {
         if (killRequested) {
@@ -637,6 +648,7 @@ export class SandboxProcessRunner implements ISandboxProcessRunner {
           return;
         }
         settled = true;
+        sharedChildProcessRegistry.unregister(child.pid);
         clearTimeout(timer);
         if (options.signal) {
           options.signal.removeEventListener('abort', onAbort);

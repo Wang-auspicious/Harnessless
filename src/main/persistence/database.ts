@@ -12,6 +12,11 @@ import {
   openHardenedDatabase,
 } from './sqlite-hardening.ts';
 import {
+  WalCheckpointWorker,
+  type WalCheckpointDiagnostics,
+  type WalCheckpointResult,
+} from './wal-checkpoint-worker.ts';
+import {
   computeAdapterOperationalProfile,
   selectHealthyAdapterForRole,
 } from '../core/telemetry.ts';
@@ -119,18 +124,31 @@ export class ForgeStore {
   readonly memory: MemoryRepository;
   readonly v4: V4Repository;
   readonly suite: WorkspaceSuiteRepository;
+  readonly walWorker: WalCheckpointWorker;
   private readonly dbPath: string;
   private txDepth = 0;
   private postCommitQueue: Array<() => void> = [];
   private outboxWakeup: (() => void) | null = null;
   private closed = false;
 
-  constructor(dbPath: string) {
+  constructor(
+    dbPath: string,
+    options: {
+      readonly enableWalWorker?: boolean;
+      readonly walThresholdBytes?: number;
+      readonly walPollIntervalMs?: number;
+    } = {},
+  ) {
     this.dbPath = dbPath;
     if (dbPath !== ':memory:') {
       mkdirSync(dirname(dbPath), {recursive: true});
     }
     this.db = openHardenedDatabase(dbPath);
+    this.walWorker = new WalCheckpointWorker({
+      dbPath,
+      walThresholdBytes: options.walThresholdBytes,
+      pollIntervalMs: options.walPollIntervalMs,
+    });
     try {
       runSchemaMigrations(this.db);
       initV4Schema(this.db);
@@ -145,8 +163,12 @@ export class ForgeStore {
       this.v4 = new V4Repository(ctx);
       this.suite = new WorkspaceSuiteRepository(ctx);
       this.seedDefaults();
+      if (options.enableWalWorker !== false) {
+        this.walWorker.start();
+      }
     } catch (err) {
       this.closed = true;
+      this.walWorker.stopSync();
       try {
         this.db.close();
       } catch {
@@ -160,11 +182,29 @@ export class ForgeStore {
     return !this.closed;
   }
 
+  async checkpointWalNow(): Promise<WalCheckpointResult> {
+    return await this.walWorker.checkpointNow();
+  }
+
+  walDiagnostics(): WalCheckpointDiagnostics {
+    return this.walWorker.snapshot();
+  }
+
+  async closeAsync(): Promise<void> {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    await this.walWorker.stop();
+    closeHardenedDatabase(this.db, {dbPath: this.dbPath});
+  }
+
   close(): void {
     if (this.closed) {
       return;
     }
     this.closed = true;
+    this.walWorker.stopSync();
     closeHardenedDatabase(this.db, {dbPath: this.dbPath});
   }
 

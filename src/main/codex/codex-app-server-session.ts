@@ -12,6 +12,7 @@ import {
 import {
   buildPersistentCliEnv,
   classifyCliExit,
+  extractOversizedJsonRpcEnvelope,
   gracefulInterruptOrReap,
   NdjsonLineFramer,
 } from '../providers/jsonl-rpc-transport.ts';
@@ -250,6 +251,36 @@ export class CodexAppServerSession implements PersistentCliHandle {
 
     this.framer = new NdjsonLineFramer({
       onRecord: record => this.handleRecord(record),
+      onOversizedLine: info => {
+        const envelope = extractOversizedJsonRpcEnvelope(info.prefix);
+        if (typeof envelope.id === 'number') {
+          const pending = this.pendingRequests.get(envelope.id);
+          if (pending) {
+            this.pendingRequests.delete(envelope.id);
+            clearTimeout(pending.timer);
+            pending.reject(
+              new Error(
+                `Codex JSON-RPC response for ${pending.method} exceeded ${info.maxLineBytes} bytes (${info.observedBytes} bytes).`,
+              ),
+            );
+          }
+        }
+      },
+      onDeepJsonLine: (prefix, maxDepth) => {
+        const envelope = extractOversizedJsonRpcEnvelope(prefix);
+        if (typeof envelope.id === 'number') {
+          const pending = this.pendingRequests.get(envelope.id);
+          if (pending) {
+            this.pendingRequests.delete(envelope.id);
+            clearTimeout(pending.timer);
+            pending.reject(
+              new Error(
+                `Codex JSON-RPC response for ${pending.method} exceeded nesting depth limit (${maxDepth}).`,
+              ),
+            );
+          }
+        }
+      },
     });
 
     this.child.stdout.on('data', (chunk: Buffer) => {
