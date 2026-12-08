@@ -75,9 +75,13 @@ const ZH_WORDS: Record<Category, WordEntry> = {
 const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   workspace_list_projects: 'projects',
   workspace_probe_repo: 'probe',
+  repo_inspect: 'probe',
+  qa_acceptance_run: 'probe',
   thread_spawn: 'task',
   thread_steer: 'steer',
   note_or_adr_write: 'note',
+  spec_workflow_run: 'note',
+  decision_ask: 'note',
   bash: 'bash',
   bashtool: 'bash',
   sh: 'bash',
@@ -97,6 +101,7 @@ const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   notebookedit: 'edit',
   grep: 'grep',
   glob: 'glob',
+  find: 'glob',
   ls: 'glob',
   webfetch: 'fetch',
   websearch: 'web',
@@ -112,6 +117,7 @@ const TOOL_CATEGORIES: Readonly<Record<string, Category>> = {
   load_tools: 'tool_search',
   todowrite: 'todo',
   update_plan: 'todo',
+  plan_update: 'todo',
 };
 
 export function toolIdentifier(name: string): string {
@@ -285,7 +291,9 @@ export function summarizeToolCallsText(
     const verb = locale === 'en' && i > 0 ? p.verb.toLowerCase() : p.verb;
     return locale === 'en'
       ? `${verb} ${meta ?? ''}`.trim()
-      : `${verb}${meta ?? ''}`;
+      : meta && /^\d/.test(meta)
+        ? `${verb} ${meta}`
+        : `${verb}${meta ?? ''}`;
   });
   if (shortened) {
     const remaining = parts.slice(3).reduce((count, p) => count + p.count, 0);

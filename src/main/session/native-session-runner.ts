@@ -3,6 +3,16 @@ import {
   type CliPermissionMode,
 } from '../../shared/cli-permission-mode.ts';
 import {resolveCliPermissionMode} from '../../shared/cli-permission-support.ts';
+import {
+  compactToolInputForJournal,
+  extractToolCommand,
+  extractToolDescription,
+} from '../../shared/tool-description-fields.ts';
+import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
+import {
+  labelToolBatches,
+  type ToolBatchLabelJob,
+} from '../providers/tool-batch-labeler.ts';
 import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {turnHostPermission} from './project-operation-permission.ts';
@@ -798,6 +808,7 @@ export class NativeSessionRunner {
     return [
       'You are the Harnessless Project Coordinator running inside a persistent native CLI coding session.',
       langInstruction,
+      turnCommunicationContract(input.language === 'en'),
       'Execution rules:',
       '- Aggregate unresolved product conflicts, material scope/architecture changes, major cost or delivery risks and exhausted repair budgets at the Chief. Use one decision_ask with background, alternatives, tradeoffs and a recommendation. A decision answer does not grant tool permission.',
       input.hostToolsOnly
@@ -1172,6 +1183,9 @@ export class NativeSessionRunner {
       readonly tool: string;
       readonly status: 'started' | 'completed' | 'failed';
       readonly target?: string;
+      readonly command?: string;
+      readonly description?: string;
+      readonly input?: Record<string, unknown>;
       readonly output?: string;
       readonly summary?: string;
       readonly durationMs?: number;
@@ -1199,6 +1213,9 @@ export class NativeSessionRunner {
           callId: ev.callId,
           tool: ev.tool,
           target: ev.target ?? null,
+          ...(ev.command ? {command: ev.command} : {}),
+          ...(ev.description ? {description: ev.description} : {}),
+          ...(ev.input ? {input: ev.input} : {}),
           summary: ev.summary ?? ev.tool,
           output: ev.output ?? null,
           durationMs: ev.durationMs ?? null,
@@ -1215,7 +1232,14 @@ export class NativeSessionRunner {
 
     const activeCallStarts = new Map<
       string,
-      {startedAt: number; toolName: string; target?: string}
+      {
+        startedAt: number;
+        toolName: string;
+        target?: string;
+        command?: string;
+        description?: string;
+        input?: Record<string, unknown>;
+      }
     >();
     const hostHandledCallIds = new Set<string>();
     const hostTools = buildHostToolDefinitions(this.tools, {
@@ -1229,17 +1253,27 @@ export class NativeSessionRunner {
       }
       if (ev.phase === 'start') {
         const target = nativeToolTarget(ev.toolName, ev.args);
+        const command = extractToolCommand(ev.args);
+        const description = extractToolDescription(ev.args);
+        const compactInput = compactToolInputForJournal(ev.args);
         activeCallStarts.set(ev.callId, {
           startedAt: Date.now(),
           toolName: ev.toolName,
           target,
+          command,
+          description,
+          input: compactInput,
         });
-        const label = target ? `${ev.toolName} · ${target}` : ev.toolName;
+        const label =
+          description || (target ? `${ev.toolName} · ${target}` : ev.toolName);
         emitTool({
           callId: ev.callId,
           tool: ev.toolName,
           status: 'started',
           target,
+          command,
+          description,
+          input: compactInput,
           summary: label,
         });
       } else {
@@ -1247,6 +1281,9 @@ export class NativeSessionRunner {
         activeCallStarts.delete(ev.callId);
         const toolName = started?.toolName ?? ev.toolName;
         const target = started?.target;
+        const command = started?.command;
+        const description = started?.description;
+        const compactInput = started?.input;
         const ok = ev.ok !== false;
         const durationMs = started ? Date.now() - started.startedAt : undefined;
         const output = ev.summary?.slice(0, 1200) || undefined;
@@ -1254,7 +1291,7 @@ export class NativeSessionRunner {
           tool: toolName,
           callId: ev.callId,
           ok,
-          target,
+          target: description || target,
           displayOutput: output,
           result: output ?? (ok ? 'completed' : 'tool error'),
         });
@@ -1263,8 +1300,12 @@ export class NativeSessionRunner {
           tool: toolName,
           status: ok ? 'completed' : 'failed',
           target,
+          command,
+          description,
+          input: compactInput,
           output,
-          summary: target ? `${toolName} · ${target}` : toolName,
+          summary:
+            description || (target ? `${toolName} · ${target}` : toolName),
           durationMs,
           ok,
         });
@@ -1433,13 +1474,18 @@ export class NativeSessionRunner {
         )
           pendingPublication = undefined;
         const target = nativeToolTarget(toolName, args);
-        const label = target ? `${toolName} · ${target}` : toolName;
+        const description = extractToolDescription(args);
+        const compactInput = compactToolInputForJournal(args);
+        const label =
+          description || (target ? `${toolName} · ${target}` : toolName);
         const toolStartedAt = Date.now();
         emitTool({
           callId: effectiveCallId,
           tool: toolName,
           status: 'started',
           target,
+          description,
+          input: compactInput,
           summary: label,
         });
 
@@ -2463,6 +2509,8 @@ export class NativeSessionRunner {
             tool: toolName,
             status: ok ? 'completed' : 'failed',
             target,
+            description,
+            input: compactInput,
             output: displayOutput,
             summary: label,
             durationMs: Date.now() - toolStartedAt,
@@ -2485,6 +2533,8 @@ export class NativeSessionRunner {
             tool: toolName,
             status: 'failed',
             target,
+            description,
+            input: compactInput,
             output: clipText(errMessage, 800),
             summary: label,
             durationMs: Date.now() - toolStartedAt,
@@ -2939,6 +2989,23 @@ export class NativeSessionRunner {
           summary: finalThinking || undefined,
         });
       }
+      if (
+        notes.length > 0 &&
+        this.invoke === invokeLocalCli &&
+        process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] !== '1' &&
+        !process.env['NODE_TEST_CONTEXT'] &&
+        !process.argv.includes('--test')
+      ) {
+        void this.populateJournalBatchLabels({
+          sessionId: session.id,
+          channelId: post.channelId,
+          turnId,
+          attemptId,
+          intent: post.content,
+          isEn: language === 'en',
+          emitEntry,
+        }).catch(() => undefined);
+      }
       return {
         turnId,
         attemptId,
@@ -2985,6 +3052,113 @@ export class NativeSessionRunner {
       if (managedLocally) {
         this.turnMachine.releaseAttempt(turnId, attemptId);
       }
+    }
+  }
+
+  private async populateJournalBatchLabels(input: {
+    readonly sessionId: string;
+    readonly channelId: string;
+    readonly turnId: string;
+    readonly attemptId: number;
+    readonly intent: string;
+    readonly isEn: boolean;
+    readonly emitEntry: (entry: SessionJournalEntry) => void;
+  }): Promise<void> {
+    const entries = this.journalStore.listTurnEntries(
+      input.turnId,
+      input.attemptId,
+      {includeSuperseded: false},
+    );
+    const groups: SessionJournalEntry[][] = [];
+    let open: SessionJournalEntry[] | undefined;
+    for (const entry of entries) {
+      if (entry.kind !== 'tool_call') {
+        open = undefined;
+        continue;
+      }
+      if (!open) {
+        open = [];
+        groups.push(open);
+      }
+      open.push(entry);
+    }
+
+    const jobs: Array<{
+      readonly head: SessionJournalEntry;
+      readonly job: ToolBatchLabelJob;
+    }> = [];
+    for (const group of groups.slice(0, 16)) {
+      const head = group[0];
+      if (!head) continue;
+      if (
+        typeof head.payload.batchLabel === 'string' &&
+        head.payload.batchLabel
+      )
+        continue;
+      if (
+        group.length === 1 &&
+        typeof head.payload.description === 'string' &&
+        head.payload.description.trim()
+      ) {
+        continue;
+      }
+      const calls = group.map(entry => {
+        const p = entry.payload;
+        const name =
+          typeof p.tool === 'string'
+            ? p.tool
+            : typeof p.name === 'string'
+              ? p.name
+              : 'tool';
+        const summary =
+          typeof p.description === 'string' && p.description.trim()
+            ? p.description.trim()
+            : typeof p.summary === 'string' && p.summary.trim()
+              ? p.summary.trim()
+              : typeof p.target === 'string'
+                ? p.target
+                : '';
+        const callInput =
+          typeof p.command === 'string' && p.command.trim()
+            ? p.command.trim()
+            : p.input && typeof p.input === 'object'
+              ? JSON.stringify(p.input)
+              : typeof p.target === 'string'
+                ? p.target
+                : undefined;
+        return {
+          name,
+          summary,
+          ok: p.ok !== false && entry.status !== 'failed',
+          input: callInput,
+        };
+      });
+      jobs.push({head, job: {firstId: head.itemKey, calls}});
+    }
+    if (jobs.length === 0) return;
+
+    const labels = await labelToolBatches({
+      jobs: jobs.map(item => item.job),
+      intent: input.intent,
+      isEn: input.isEn,
+    });
+    for (const {head} of jobs) {
+      const label = labels.get(head.itemKey);
+      if (!label) continue;
+      const updated = this.journalStore.upsertStreamItem({
+        sessionId: input.sessionId,
+        channelId: input.channelId,
+        turnId: input.turnId,
+        attemptId: input.attemptId,
+        kind: 'tool_call',
+        itemKey: head.itemKey,
+        status: head.status,
+        payload: {
+          ...head.payload,
+          batchLabel: label,
+        },
+      });
+      input.emitEntry(updated);
     }
   }
 }

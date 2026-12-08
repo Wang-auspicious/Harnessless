@@ -21,7 +21,15 @@ import {
   type HostBridgeLaunchConfig,
   type HostControlToolDefinition,
 } from '../providers/host-control-plane-bridge.ts';
-import type {LocalCliId} from '../providers/local-cli-discovery.ts';
+import {
+  getDiscoveredCli,
+  type LocalCliId,
+} from '../providers/local-cli-discovery.ts';
+import {
+  buildPiShellDescriptionSnippet,
+  resolvePiPackageSpecifier,
+} from '../providers/pi-shell-description-extension.ts';
+import {withToolDescriptionSchema} from '../../shared/tool-description-fields.ts';
 import type {ConversationPlanItem} from '../../shared/v4-types.ts';
 import {
   normalizePlanUpdatePayload,
@@ -256,11 +264,14 @@ export function buildHostToolDefinitions(
   options: {readonly readOnly?: boolean} = {},
 ): readonly HostControlToolDefinition[] {
   const all: HostControlToolDefinition[] = [
-    ...EXTRA_HOST_TOOLS,
+    ...EXTRA_HOST_TOOLS.map(tool => ({
+      ...tool,
+      inputSchema: withToolDescriptionSchema(tool.inputSchema),
+    })),
     ...chiefTools.definitions.map(def => ({
       name: def.name,
       description: def.description,
-      inputSchema: def.parameters,
+      inputSchema: withToolDescriptionSchema(def.parameters),
     })),
   ];
   if (!options.readOnly) return all;
@@ -274,9 +285,15 @@ export function normalizePlanUpdateItems(
   return normalized ? normalized.items : null;
 }
 
-const PI_BRIDGE_EXTENSION_SOURCE = `import {readFileSync} from 'node:fs';
+function buildPiBridgeExtensionSource(packageSpecifier: string): string {
+  return `import {readFileSync} from 'node:fs';
+import * as piPkg from ${JSON.stringify(packageSpecifier)};
+
+${buildPiShellDescriptionSnippet()}
 
 export default function registerHarnesslessHostBridge(pi) {
+  registerShellDescriptionOverrides(pi, piPkg);
+
   const bridgeUrl = process.env.HARNESSLESS_BRIDGE_URL;
   const bridgeToken = process.env.HARNESSLESS_BRIDGE_TOKEN;
   const toolsFile = process.env.HARNESSLESS_BRIDGE_TOOLS_FILE;
@@ -342,6 +359,7 @@ export default function registerHarnesslessHostBridge(pi) {
   }
 }
 `;
+}
 
 const MCP_STDIO_BRIDGE_SOURCE = `const argv = process.argv.slice(2);
 function flag(name) {
@@ -545,7 +563,13 @@ function ensureBridgeScripts(dataDir: string): {
   mkdirSync(bridgeDir, {recursive: true});
   const piExtensionPath = join(bridgeDir, 'pi-host-bridge-extension.mjs');
   const mcpStdioPath = join(bridgeDir, 'mcp-host-bridge.mjs');
-  writeScriptIfChangedAtomic(piExtensionPath, PI_BRIDGE_EXTENSION_SOURCE);
+  const piPackage = resolvePiPackageSpecifier(
+    getDiscoveredCli('pi')?.directNodeEntry,
+  );
+  writeScriptIfChangedAtomic(
+    piExtensionPath,
+    buildPiBridgeExtensionSource(piPackage),
+  );
   writeScriptIfChangedAtomic(mcpStdioPath, MCP_STDIO_BRIDGE_SOURCE);
   return {piExtensionPath, mcpStdioPath, bridgeDir};
 }

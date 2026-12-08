@@ -39,6 +39,7 @@ import {
   isBootstrapEmptyRepoFiles,
 } from './scoped-bot-edit.ts';
 import {canonicalJsonStringify as canonicalJson} from '../core/canonical-json.ts';
+import {stripInjectedDescriptionArg} from '../../shared/tool-description-fields.ts';
 
 const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
@@ -209,7 +210,14 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
     ctx = {...ctx, authorizedRepoIds: permitted.map(repo => repo.id)};
 
     const tool = name as ChiefToolName;
-    const args = chiefToolSchemas[tool].parse(raw);
+    const sanitizedRaw =
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? stripInjectedDescriptionArg(
+            chiefToolSchemas[tool].json,
+            raw as Record<string, unknown>,
+          )
+        : raw;
+    const args = chiefToolSchemas[tool].parse(sanitizedRaw);
     const readonlyTools = new Set<ChiefToolName>([
       'workspace_list_projects',
       'workspace_probe_repo',

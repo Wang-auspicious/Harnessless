@@ -2264,13 +2264,14 @@ export class MasterAgentEngine {
         session.workspacePath && session.workspacePath !== '.'
           ? session.workspacePath
           : process.cwd();
+      const isEnPrompt = !/[\u4e00-\u9fff]/.test(trimmed);
       const inv = await this.gateway.invokeAgentModel({
         agentId: 'agent-coordinator',
         cwd: workspaceCwd,
         enableTools: true,
         thinkingLevel: 'low',
         userPrompt: `Workspace directory: ${workspaceCwd}\nSession: ${session.title}\nUser request:\n${trimmed}`,
-        systemPrompt: `You are the Master Software Engineering Agent inside Harnessless (working directory: ${workspaceCwd}). Execute the user's request directly using real tools (read, bash, edit, write) whenever inspecting files, editing code, or running tests. Be concise, accurate, and grounded in real tool outputs.\n\n${turnCommunicationContract(true)}`,
+        systemPrompt: `You are the Master Software Engineering Agent inside Harnessless (working directory: ${workspaceCwd}). Execute the user's request directly using real tools (read, bash, edit, write) whenever inspecting files, editing code, or running tests. Be concise, accurate, and grounded in real tool outputs.\n\n${turnCommunicationContract(isEnPrompt)}`,
       });
       if ((inv.mode === 'live-cli' || inv.mode === 'live-api') && inv.text) {
         const traceItems: TraceSummaryItem[] | undefined =

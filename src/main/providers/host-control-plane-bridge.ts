@@ -1,5 +1,6 @@
 import {readFileSync} from 'node:fs';
 import type {ResolvedInputImage} from '../media/local-media-store.ts';
+import {withToolDescriptionSchema} from '../../shared/tool-description-fields.ts';
 import type {LocalCliId} from './local-cli-discovery.ts';
 
 export interface HostControlToolDefinition {
@@ -13,7 +14,7 @@ export const HOST_CONTROL_TOOLS: readonly HostControlToolDefinition[] = [
     name: 'start_session',
     description:
       'Spawn an isolated child session thread in its own worktree for a delegated engineering or research task.',
-    inputSchema: {
+    inputSchema: withToolDescriptionSchema({
       type: 'object',
       properties: {
         title: {type: 'string'},
@@ -22,13 +23,13 @@ export const HOST_CONTROL_TOOLS: readonly HostControlToolDefinition[] = [
         requiresApproval: {type: 'boolean'},
       },
       required: ['title', 'prompt'],
-    },
+    }),
   },
   {
     name: 'turn_wrap_up',
     description:
       'Pause at a decision boundary with a concise summary and structured one-click continuation options for the user.',
-    inputSchema: {
+    inputSchema: withToolDescriptionSchema({
       type: 'object',
       properties: {
         question: {type: 'string'},
@@ -47,18 +48,18 @@ export const HOST_CONTROL_TOOLS: readonly HostControlToolDefinition[] = [
         },
       },
       required: ['question'],
-    },
+    }),
   },
   {
     name: 'list_background_tasks',
     description:
       'Inspect currently running or recently finished background commands and subagents in this session.',
-    inputSchema: {
+    inputSchema: withToolDescriptionSchema({
       type: 'object',
       properties: {
         sessionId: {type: 'string'},
       },
-    },
+    }),
   },
 ];
 

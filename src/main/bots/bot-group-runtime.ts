@@ -44,6 +44,11 @@ import {
   type PersistentCliPool,
 } from '../session/persistent-cli/persistent-cli-pool.ts';
 import {PersistentCliUnsupportedError} from '../codex/codex-app-server-session.ts';
+import {
+  compactToolInputForJournal,
+  extractToolCommand,
+  extractToolDescription,
+} from '../../shared/tool-description-fields.ts';
 import {buildBotIdentitySystemPrompt} from './bot-identity-prompt.ts';
 import {
   BotGroupStore,
@@ -1212,6 +1217,16 @@ export class BotGroupRuntime {
         : baseSystemPrompt;
 
       const recordedToolKeys = new Set<string>();
+      const activeBotToolCalls = new Map<
+        string,
+        {
+          readonly command?: string;
+          readonly description?: string;
+          readonly input?: Record<string, unknown>;
+          readonly target?: string;
+          readonly summary: string;
+        }
+      >();
       const botMeta = {
         authorName: bot.name,
         botId: bot.id,
@@ -1333,12 +1348,27 @@ export class BotGroupRuntime {
               ev.toolName,
             );
           }
-          const argSummary =
-            (typeof ev.args?.['command'] === 'string' &&
-              ev.args['command'].trim()) ||
+          const command = extractToolCommand(ev.args);
+          const description = extractToolDescription(ev.args);
+          const compactInput = compactToolInputForJournal(ev.args);
+          const target =
+            (typeof ev.args?.['file_path'] === 'string' &&
+              ev.args['file_path'].trim()) ||
             (typeof ev.args?.['path'] === 'string' && ev.args['path'].trim()) ||
-            ev.summary ||
-            ev.toolName;
+            (typeof ev.args?.['pattern'] === 'string' &&
+              ev.args['pattern'].trim()) ||
+            (typeof ev.args?.['query'] === 'string' &&
+              ev.args['query'].trim()) ||
+            undefined;
+          const argSummary =
+            description || command || target || ev.summary || ev.toolName;
+          activeBotToolCalls.set(callId, {
+            command,
+            description,
+            input: compactInput,
+            target,
+            summary: argSummary,
+          });
           activeEntry.activity = `${ev.toolName}: ${argSummary}`.slice(0, 120);
           const entry = this.journalStore.upsertStreamItem({
             sessionId: roomSessionId,
@@ -1353,16 +1383,18 @@ export class BotGroupRuntime {
               name: ev.toolName,
               state: 'busy',
               summary: argSummary,
-              command:
-                typeof ev.args?.['command'] === 'string'
-                  ? ev.args['command']
-                  : undefined,
+              ...(target ? {target} : {}),
+              ...(command ? {command} : {}),
+              ...(description ? {description} : {}),
+              ...(compactInput ? {input: compactInput} : {}),
               ...botMeta,
             },
           });
           this.emitJournalEntry(entry);
         } else {
           const ok = ev.ok !== false;
+          const started = activeBotToolCalls.get(callId);
+          activeBotToolCalls.delete(callId);
           this.turnMachine?.recordToolEnd(delivery.operationId, attemptId, ok);
           const entry = this.journalStore.upsertStreamItem({
             sessionId: roomSessionId,
@@ -1376,7 +1408,13 @@ export class BotGroupRuntime {
               callId,
               name: ev.toolName,
               state: ok ? 'ok' : 'err',
-              summary: ev.summary || ev.toolName,
+              summary: started?.summary || ev.summary || ev.toolName,
+              ...(started?.target ? {target: started.target} : {}),
+              ...(started?.command ? {command: started.command} : {}),
+              ...(started?.description
+                ? {description: started.description}
+                : {}),
+              ...(started?.input ? {input: started.input} : {}),
               output: ev.summary?.slice(0, 1200) || undefined,
               ...botMeta,
             },
