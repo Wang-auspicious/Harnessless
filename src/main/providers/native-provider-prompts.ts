@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import type {
   NativeProviderAnswer,
   NativeProviderPrompt,
@@ -26,8 +27,8 @@ export function projectNativePromptToInbox(
     severity: 'normal',
     title: prompt.title,
     body: prompt.detail ?? '',
-    sourceLabel: 'Codex',
-    vendorBrand: 'codex',
+    sourceLabel: prompt.source === 'host' ? 'Harnessless' : 'Codex',
+    vendorBrand: prompt.source === 'host' ? 'master' : 'codex',
     entityType: 'native_prompt',
     entityId: prompt.id,
     read: false,
@@ -91,5 +92,52 @@ export function questionSelections(
     if (!question.multiSelect && selected.length > 1)
       throw new Error('This question takes one answer.');
     return selected;
+  });
+}
+
+export function askHostPermission(
+  sessionId: string,
+  root: string,
+  toolName: string,
+  args: Record<string, unknown>,
+  publish: (p: NativeProviderPrompt) => void,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted();
+  const prompt: NativeProviderPrompt = {
+    id: randomUUID(),
+    sessionId,
+    source: 'host',
+    title: 'Harnessless · ' + toolName,
+    toolName,
+    detail: [root, sessionId, JSON.stringify(args, null, 2)].join('\n'),
+    status: 'pending',
+    mcpElicitation: true,
+    questions: [],
+    expiresAt: new Date(Date.now() + 90_000).toISOString(),
+  };
+  return new Promise((resolve, reject) => {
+    const finish = (
+      status: NativeProviderPrompt['status'],
+      decision?: 'allow' | 'deny',
+    ) => {
+      forgetNativeProviderPrompt(prompt.id);
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+      publish({...prompt, status, decision});
+      if (decision === 'allow') resolve();
+      else reject(new Error('Host permission: ' + (decision ?? status)));
+    };
+    const abort = () => finish('worker-ended');
+    const timer = setTimeout(() => finish('expired'), 90_000);
+    timer.unref?.();
+    registerNativeProviderPrompt(prompt.id, answer => {
+      if (answer.action === 'answer')
+        throw Error('Expected a permission decision');
+      if (answer.action === 'cancel') finish('cancelled');
+      else finish('answered', answer.action);
+    });
+    signal?.addEventListener('abort', abort, {once: true});
+    publish(prompt);
   });
 }

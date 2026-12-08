@@ -27,6 +27,13 @@ const bridge: ForgePreloadBridge = {
   storageNamespace: config?.storageNamespace,
   hasNativeTitlebarOverlay: Boolean(config?.hasNativeTitlebarOverlay),
   platform: config?.platform,
+  projectPermission: (id, action, identityKey) =>
+    ipcRenderer.invoke(
+      'harnessless:project-permission',
+      id,
+      action,
+      identityKey,
+    ),
   answerNativeProviderPrompt: (id, answer) =>
     ipcRenderer.invoke('harnessless:answer-native-provider-prompt', id, answer),
   readClaudeTerminal: (id, offset) =>

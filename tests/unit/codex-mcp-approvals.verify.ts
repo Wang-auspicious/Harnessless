@@ -130,7 +130,13 @@ test('a repeated ground only skips approval for an existing project change, and 
   );
   const project = {
     ...scope,
-    hasGroundedChange: (id: string) => id === 'existing',
+    hostPermission: {
+      autonomous: (tool: string, args: Record<string, unknown>) =>
+        tool === 'spec_workflow_run' &&
+        args.action === 'ground' &&
+        args.changeId === 'existing',
+      confirmed: () => {},
+    },
   };
   for (const changeId of ['existing', 'new']) {
     approvals.receive(
@@ -260,7 +266,14 @@ test('repository probes can reuse only the mounted session project authorization
           tool_params: {repoId},
         },
       },
-      {...scope, projectRepoId: 'mine'},
+      {
+        ...scope,
+        hostPermission: {
+          autonomous: (name, args) =>
+            name === 'workspace_probe_repo' && args.repoId === 'mine',
+          confirmed: () => {},
+        },
+      },
       r => results.push(r),
     );
   assert.deepEqual(results, [{action: 'accept', content: {}}]);

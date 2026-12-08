@@ -1,3 +1,4 @@
+import {ProjectPermissionMenu} from './approval/ProjectPermissionMenu.tsx';
 import {sessionStore} from '../../store/session-store.ts';
 import {ApprovalReceipt} from './approval/ApprovalReceipt.tsx';
 import {ChatApprovalDock} from './approval/ChatApprovalDock.tsx';
@@ -2595,6 +2596,14 @@ function MasterChatContent({
             role="menu"
             style={{top: 44, left: 16}}
           >
+            {session?.sessionKind === 'workspace' &&
+              session.id !== BOT_INBOX_SESSION_ID && (
+                <ProjectPermissionMenu
+                  key={session.id}
+                  sessionId={session.id}
+                  language={language}
+                />
+              )}
             <button
               type="button"
               className={`mp-session-menu-row ${sessionSubmenu === 'open-in' ? 'is-open' : ''}`}

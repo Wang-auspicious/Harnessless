@@ -440,6 +440,11 @@ export interface ForgePreloadBridge {
   readonly storageNamespace?: string;
   readonly hasNativeTitlebarOverlay?: boolean;
   readonly platform?: string;
+  projectPermission?(
+    sessionId: string,
+    action: 'view' | 'grant' | 'revoke',
+    identityKey?: string,
+  ): Promise<{identityKey: string; root: string; expiresAt: number | null}>;
   answerNativeProviderPrompt?(
     id: string,
     answer: import('./native-provider-prompt.ts').NativeProviderAnswer,

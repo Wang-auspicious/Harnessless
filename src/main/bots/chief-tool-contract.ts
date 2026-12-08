@@ -72,6 +72,7 @@ export const chiefToolSchemas = {
       targetFiles: dslOptional(paths),
       priority: dslOptional(dslChoice('urgent', 'high', 'medium', 'low')),
       autoStart: dslOptional(dslBoolean),
+      discussionOnly: dslOptional(dslBoolean),
     },
     [
       'repoId',
@@ -86,6 +87,7 @@ export const chiefToolSchemas = {
       'targetFiles',
       'priority',
       'autoStart',
+      'discussionOnly',
     ],
   ),
   thread_list_status: dslObject(

@@ -244,11 +244,13 @@ export function NativeProviderPromptReceipt({
   language: StudioLang;
 }) {
   const provider =
-    prompt.provider === 'codex'
-      ? 'Codex'
-      : prompt.provider === 'pi'
-        ? 'Pi'
-        : 'Claude';
+    prompt.source === 'host'
+      ? 'Harnessless'
+      : prompt.provider === 'codex'
+        ? 'Codex'
+        : prompt.provider === 'pi'
+          ? 'Pi'
+          : 'Claude';
   const status =
     prompt.status === 'answered'
       ? prompt.decision === 'deny'
