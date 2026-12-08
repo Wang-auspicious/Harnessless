@@ -480,6 +480,13 @@ export function projectChiefTwinGraph(
   }
   return result;
 }
+function failureSignal(error: unknown): 'blocked' | 'failed' {
+  return error instanceof ForgeError &&
+    ['POLICY_DENIED', 'FORBIDDEN_PATH', 'UNAUTHORIZED'].includes(error.code)
+    ? 'blocked'
+    : 'failed';
+}
+
 function conflict(message: string): never {
   throw new ForgeError('CONFLICT', message, 409);
 }
@@ -892,7 +899,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         status(thread.id, 'failed', message);
         master.chiefHeartbeat.observe({
           threadId: thread.id,
-          kind: 'failed',
+          kind: failureSignal(error),
           detail: message.slice(0, 600),
         });
       }
@@ -3698,7 +3705,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       status(thread.id, 'failed', message);
       master.chiefHeartbeat.observe({
         threadId: thread.id,
-        kind: 'failed',
+        kind: failureSignal(error),
         detail: message.slice(0, 600),
       });
       if (orchMeta) {
@@ -4307,7 +4314,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             files: publication.data.files,
           },
           nextAction:
-            'These files have been published synchronously. Continue the requested workflow now with the remaining authors or the applicable formal review. No asynchronous report is pending for this edit.',
+            'The listed files are on disk. If they complete the requested deliverable, report their paths and end the turn. Otherwise continue the remaining requested work from this receipt. No asynchronous report is pending for this edit.',
         };
       }
       return get(id);

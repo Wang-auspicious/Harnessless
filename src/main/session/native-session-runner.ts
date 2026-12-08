@@ -799,6 +799,7 @@ export class NativeSessionRunner {
         : '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
       '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
+      '- Respect the requested stopping point. When the user requests only partial deliverables, finish at that stage and report the published files. Start subsequent review, freeze, or implementation only when it belongs to the requested outcome.',
       '- Triage by blast radius first:',
       '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer using available tools or dispatch the smallest scoped edit.',
       '  * T1: use a compact change package and one independent cold review. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Escalate irreversible decisions and VETOs through the Chief.',
@@ -2757,6 +2758,7 @@ export class NativeSessionRunner {
         let reply = await invokeNativeTurn(userPrompt, resumeSessionId, 1);
         if (
           pendingPublication &&
+          planItems?.some(item => item.status !== 'completed') &&
           reply.ok &&
           !reply.aborted &&
           !blockedByPrompt &&

@@ -11,7 +11,7 @@ import {isNativeProviderPromptLive} from '../providers/native-provider-prompts.t
 
 interface Observation {
   threadId: string;
-  kind: 'progress' | 'failed' | 'verified';
+  kind: 'progress' | 'failed' | 'blocked' | 'verified';
   detail?: string;
   contextRatio?: number;
   checkpointId?: string;
