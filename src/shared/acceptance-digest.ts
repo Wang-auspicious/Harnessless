@@ -1,4 +1,5 @@
 import type {DocAnnotationGateStatus} from './doc-review-annotations.ts';
+import type {ChangeExecutionLedger} from './execution-ledger.ts';
 
 export interface ChangeDigestItem {
   readonly filePath: string;
@@ -93,5 +94,6 @@ export interface AcceptanceDigestPayload {
     readonly passed: number;
     readonly total: number;
   };
+  readonly ciSummary?: ChangeExecutionLedger['ciSummary'] | null;
   readonly markdownTemplate: string;
 }

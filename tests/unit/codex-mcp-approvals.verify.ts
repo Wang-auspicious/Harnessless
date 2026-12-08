@@ -280,3 +280,59 @@ test('repository probes can reuse only the mounted session project authorization
   assert.equal(prompts.length, 1);
   approvals.close();
 });
+
+test('explicit user freeze intent confirms hostPermission and skips redundant popup while external MCP still asks', () => {
+  const prompts: NativeProviderPrompt[] = [];
+  const replies: object[] = [];
+  const confirmedCalls: string[] = [];
+  const approvals = new CodexApprovals(
+    p => prompts.push(p),
+    () => {},
+  );
+  const freezeReq = {
+    ...request,
+    _meta: {
+      ...request._meta,
+      tool_name: 'spec_workflow_run',
+      tool_params: {action: 'freeze', workflowId: 'wf-1'},
+    },
+  };
+  approvals.receive(
+    'explicit-freeze',
+    MCP_ELICITATION,
+    freezeReq,
+    {
+      ...scope,
+      userApprovedFreeze: true,
+      hostPermission: {
+        autonomous: () => false,
+        confirmed: (tool, args) =>
+          confirmedCalls.push(`${tool}:${String(args.action)}`),
+      },
+    },
+    r => replies.push(r),
+  );
+  approvals.receive(
+    'external-node-repl',
+    MCP_ELICITATION,
+    {...request, serverName: 'node_repl', _meta: {}},
+    {...scope, userApprovedFreeze: true},
+    r => replies.push(r),
+  );
+  assert.deepEqual(replies, [{action: 'accept', content: {}}]);
+  assert.deepEqual(confirmedCalls, ['spec_workflow_run:freeze']);
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0]?.title, 'node_repl · MCP');
+  approvals.close();
+
+  const workerReplies: object[] = [];
+  const workerApprovals = new CodexApprovals(undefined, () => {});
+  workerApprovals.receive(
+    'wk-edit',
+    'item/fileChange/requestApproval',
+    {threadId: 'thread', turnId: 'turn'},
+    {...scope, autoApproveWorktreeEdits: true},
+    r => workerReplies.push(r),
+  );
+  assert.deepEqual(workerReplies, [{decision: 'accept'}]);
+});

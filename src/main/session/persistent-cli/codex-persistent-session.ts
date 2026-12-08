@@ -699,6 +699,8 @@ export class CodexPersistentSession implements PersistentCliHandle {
             cwd: this.spec.cwd,
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
             hostPermission: turn.req.hostPermission,
+            userApprovedFreeze: turn.req.userApprovedFreeze,
+            promptTimeoutMs: turn.req.promptTimeoutMs,
           },
           result => this.writeFrame({id: rpcId, result}),
         );

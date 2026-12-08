@@ -21,6 +21,7 @@ import {
   scaffoldOpenSpecChange,
 } from '../core/openspec-manager.ts';
 import {runDeployedRuntimeVerification} from '../verification/e2e-runtime-verifier.ts';
+import {loadWorkspaceExecutionLedger} from '../orchestration/execution-ledger-store.ts';
 import {
   buildAcceptanceDigest,
   resolveWorkspaceVisualArtifactPath,
@@ -3291,6 +3292,21 @@ export async function handleV4Route(
       helpers.sendJson(res, 201, {file});
       return true;
     }
+  }
+
+  const execLedgerMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/execution-ledger$/.exec(path);
+  if (execLedgerMatch && method === 'GET') {
+    const sessionId = decodeURIComponent(execLedgerMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const ws = detail.session.workspacePath;
+    if (!ws) {
+      helpers.sendJson(res, 200, {relPath: null, ledger: null});
+      return true;
+    }
+    const loaded = loadWorkspaceExecutionLedger(ws);
+    helpers.sendJson(res, 200, loaded ?? {relPath: null, ledger: null});
+    return true;
   }
 
   const mockProtoPreviewMatch =

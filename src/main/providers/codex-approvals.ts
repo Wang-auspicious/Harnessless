@@ -48,6 +48,9 @@ export class CodexApprovals {
       cwd: string;
       mountedHost: boolean;
       hostPermission?: ProjectHostPermission;
+      autoApproveWorktreeEdits?: boolean;
+      userApprovedFreeze?: boolean;
+      promptTimeoutMs?: number;
     },
     respond: (result: object) => unknown,
   ): void {
@@ -95,12 +98,28 @@ export class CodexApprovals {
         : method.includes('commandExecution')
           ? 'Bash'
           : 'Edit';
+    if (!mcp && scope.autoApproveWorktreeEdits === true) {
+      respond(result('accept'));
+      return;
+    }
+    const explicitFreezeApproved =
+      approval &&
+      scope.mountedHost &&
+      server === 'harnessless' &&
+      tool === 'spec_workflow_run' &&
+      args.action === 'freeze' &&
+      scope.userApprovedFreeze === true;
     if (
       approval &&
       scope.mountedHost &&
       server === 'harnessless' &&
-      (scope.hostPermission?.autonomous(tool, args) ?? tool === 'plan_update')
+      (explicitFreezeApproved ||
+        (scope.hostPermission?.autonomous(tool, args) ??
+          tool === 'plan_update'))
     ) {
+      if (explicitFreezeApproved) {
+        scope.hostPermission?.confirmed(tool, args);
+      }
       respond(result('accept', {}));
       return;
     }
@@ -127,6 +146,10 @@ export class CodexApprovals {
     ]
       .filter(Boolean)
       .join('\n');
+    const effectiveTimeoutMs = Math.max(
+      1_000,
+      scope.promptTimeoutMs ?? timeoutMs,
+    );
     const prompt: NativeProviderPrompt = {
       id: randomUUID(),
       provider: 'codex',
@@ -139,7 +162,7 @@ export class CodexApprovals {
           : '允许 Codex 修改工作区文件',
       detail,
       status: 'pending',
-      expiresAt: new Date(Date.now() + timeoutMs).toISOString(),
+      expiresAt: new Date(Date.now() + effectiveTimeoutMs).toISOString(),
       mcpElicitation: mcp || undefined,
       unsupportedReason,
       questions: form?.questions ?? [],
@@ -157,7 +180,7 @@ export class CodexApprovals {
     const timer = setTimeout(() => {
       respond(result('cancel'));
       finish('expired');
-    }, timeoutMs);
+    }, effectiveTimeoutMs);
     timer.unref?.();
     this.pending.set(id, status => {
       if (status === 'worker-ended') respond(result('cancel'));

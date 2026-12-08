@@ -165,6 +165,9 @@ export interface LocalCliInvokeRequest {
   readonly onNativeTerminal?: (terminalId: string) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
   readonly hostPermission?: import('../session/project-operation-permission.ts').ProjectHostPermission;
+  readonly autoApproveWorktreeEdits?: boolean;
+  readonly userApprovedFreeze?: boolean;
+  readonly promptTimeoutMs?: number;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onWebFetch?: (
     call: import('./web-fetch-receipts.ts').WebFetchCall,

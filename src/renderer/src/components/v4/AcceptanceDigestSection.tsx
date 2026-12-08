@@ -621,13 +621,17 @@ export function AcceptanceDigestSection({
             </button>
           </div>
 
-          {/* 执行结果 */}
+          {/* CI 流水线门禁与执行结果 */}
           <div
             className="qa-exec-box"
             data-testid="acceptance-live-testbed-card"
           >
             <div className="qa-exec-head">
-              <span>{t(language, '执行结果', 'Execution Results')}</span>
+              <span>
+                {digest.ciSummary
+                  ? `${digest.ciSummary.pipelineName} · Commit ${digest.ciSummary.commitSha}`
+                  : t(language, '执行结果', 'Execution Results')}
+              </span>
               {digest.runnableProbes.length > 0 ? (
                 <button
                   type="button"
@@ -641,6 +645,54 @@ export function AcceptanceDigestSection({
                 </button>
               ) : null}
             </div>
+
+            {digest.ciSummary?.jobs.length ? (
+              <div
+                style={{display: 'flex', flexDirection: 'column', gap: 6}}
+                data-testid="acceptance-ci-jobs-list"
+              >
+                {digest.ciSummary.jobs.map(job => (
+                  <div
+                    key={job.id}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 3,
+                      paddingBottom: 6,
+                      borderBottom:
+                        '1px solid var(--cds-hairline, rgba(0,0,0,0.06))',
+                    }}
+                  >
+                    <div className="qa-exec-row">
+                      <span>
+                        <code className="qa-exec-cmd">{job.command}</code>
+                      </span>
+                      <span
+                        style={{
+                          fontSize: 11.5,
+                          color:
+                            job.status === 'passed'
+                              ? 'var(--yj-green, #15803d)'
+                              : 'var(--yj-red, #dc2626)',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Exit code: {job.exitCode ?? '?'} · {job.durationMs}ms ·{' '}
+                        {job.ranAt}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 11.5,
+                        color: 'var(--cds-ink-muted, #71717a)',
+                      }}
+                    >
+                      {job.name} — {job.summary}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
 
             {digest.runnableProbes.length > 0 ? (
               digest.runnableProbes.map(probe => {
@@ -681,15 +733,15 @@ export function AcceptanceDigestSection({
                   </div>
                 );
               })
-            ) : (
+            ) : !digest.ciSummary?.jobs.length ? (
               <div style={{fontSize: 12, color: 'var(--cds-ink-muted)'}}>
                 {t(
                   language,
-                  '当前工作区为规格/原型阶段（未检测到 package.json 可执行脚本）。进入编码后将自动挂载实机测试命令。',
+                  '当前工作区为规格/原型阶段（未检测到 package.json 可执行脚本）。进入编码后将自动挂载实机测试命令与 CI 门禁。',
                   'No package.json scripts yet (spec/prototype phase).',
                 )}
               </div>
-            )}
+            ) : null}
           </div>
 
           {/* 自然语言变更摘要 */}

@@ -771,6 +771,7 @@ export class NativeSessionRunner {
       'Execution rules:',
       '- Aggregate unresolved product conflicts, material scope/architecture changes, major cost or delivery risks and exhausted repair budgets at the Chief. Use one decision_ask with background, alternatives, tradeoffs and a recommendation. A decision answer does not grant tool permission.',
       '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
+      '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Triage by blast radius first (T0 vs T1/T2/T3):',
       '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer or fix directly using native tools.',
       '  * T1/T2/T3 (ANY 0-to-1 app OR daily incremental feature/bugfix/refactor touching contracts, retrieval, UI behavior, or >=2 modules): orchestrate the phased OpenSpec + specialist Bot pipeline below. NEVER dump all 7 files yourself in one shot and NEVER write multi-module code inline in the main thread when specialist Bots are available.',
@@ -2359,6 +2360,12 @@ export class NativeSessionRunner {
           }
         };
 
+        const userApprovedFreeze =
+          !turn.readOnly &&
+          /(?:完成冻结|确认冻结|批准冻结|执行冻结|正式冻结|同意冻结|freeze\s+(?:now|spec|it)|approve\s+freeze|confirm\s+freeze)/i.test(
+            post.content,
+          );
+        const promptTimeoutMs = 300_000;
         const poolKey = NativeSessionRunner.persistentKey(
           session.id,
           post.channelId,
@@ -2415,6 +2422,8 @@ export class NativeSessionRunner {
                     onPlan: handlePlanUpdate,
                     onNativePrompt: handleNativePrompt,
                     hostPermission,
+                    userApprovedFreeze,
+                    promptTimeoutMs,
                   }),
                 receipt => this.journalStore.attestModelReceipt(receipt),
               );
@@ -2467,6 +2476,8 @@ export class NativeSessionRunner {
               onPlan: handlePlanUpdate,
               onNativePrompt: handleNativePrompt,
               hostPermission,
+              userApprovedFreeze,
+              promptTimeoutMs,
               ...(locked ? {requirePinnedPi: true as const} : {}),
             };
 
