@@ -3847,10 +3847,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
   ): boolean {
     if (input.threadKind === 'research') return true;
     const botId = input.botId?.trim().toLowerCase() ?? '';
+    const hasWriteScope = Boolean(input.targetFiles?.length);
     if (
       botId === 'independent-critic' ||
-      botId === 'qa-visual-verifier' ||
-      botId === 'agent-reviewer'
+      botId === 'agent-reviewer' ||
+      (botId === 'qa-visual-verifier' && !hasWriteScope)
     ) {
       return true;
     }
@@ -4294,6 +4295,20 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           }
           throw error;
         }
+      }
+      const publication =
+        scopedDraft && history(id, 'draft-documents-written').at(-1);
+      if (publication && publication.data.workflowId === scopedDraft.id) {
+        return {
+          ...get(id),
+          draftPublication: {
+            eventId: publication.id,
+            workflowId: scopedDraft.id,
+            files: publication.data.files,
+          },
+          nextAction:
+            'These files have been published synchronously. Continue the requested workflow now with the remaining authors or the applicable formal review. No asynchronous report is pending for this edit.',
+        };
       }
       return get(id);
     },

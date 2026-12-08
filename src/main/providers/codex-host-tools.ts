@@ -20,6 +20,7 @@ export function restrictedCodexThread(
   servers: unknown,
   hostTools: boolean,
   resume: boolean,
+  scopedWorktree = false,
 ) {
   if (
     servers !== undefined &&
@@ -33,6 +34,12 @@ export function restrictedCodexThread(
     'skills.config': [],
     'features.memories': false,
   };
+  if (scopedWorktree) {
+    config['sandbox_workspace_write.writable_roots'] = [];
+    config['sandbox_workspace_write.network_access'] = false;
+    config['sandbox_workspace_write.exclude_tmpdir_env_var'] = true;
+    config['sandbox_workspace_write.exclude_slash_tmp'] = true;
+  }
   for (const name of Object.keys(servers ?? {})) {
     if (hostTools && name === 'harnessless') continue;
     if (!/^[\w-]+$/.test(name))
@@ -40,13 +47,13 @@ export function restrictedCodexThread(
     config['mcp_servers.' + name + '.enabled'] = false;
   }
   return {
-    sandbox: 'read-only',
+    sandbox: scopedWorktree ? 'workspace-write' : 'read-only',
     approvalPolicy: hostTools ? 'on-request' : 'never',
     ...(resume
       ? {}
       : {
           allowProviderModelFallback: false,
-          environments: [],
+          ...(scopedWorktree ? {} : {environments: []}),
           selectedCapabilityRoots: [],
           dynamicTools: [],
         }),

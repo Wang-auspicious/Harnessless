@@ -134,6 +134,7 @@ export function turnHostPermission(
   singleProject: boolean,
   existingDraft?: (changeId: string) => boolean,
   statusOnlyReadsRecords?: (workflowId?: string, changeId?: string) => boolean,
+  explicitFreezeTarget?: string,
 ) {
   const receipts: {
     key: string;
@@ -168,6 +169,11 @@ export function turnHostPermission(
     tool === 'decision_ask' ||
     (Boolean(grant()) &&
       (projectControlOperation(tool, args, session) ||
+        (tool === 'spec_workflow_run' &&
+          args.action === 'freeze' &&
+          explicitFreezeTarget !== undefined &&
+          args.workflowId === explicitFreezeTarget &&
+          Object.keys(args).every(k => k === 'action' || k === 'workflowId')) ||
         (tool === 'spec_workflow_run' &&
           args.action === 'status' &&
           Object.keys(args).every(k =>

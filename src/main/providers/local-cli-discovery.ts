@@ -165,6 +165,8 @@ export interface LocalCliInvokeRequest {
   readonly onNativeTerminal?: (terminalId: string) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
   readonly hostPermission?: import('../session/project-operation-permission.ts').ProjectHostPermission;
+  readonly scopedWorktree?: boolean;
+  readonly promptTimeoutMs?: number;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onWebFetch?: (
     call: import('./web-fetch-receipts.ts').WebFetchCall,
@@ -2255,10 +2257,11 @@ async function invokeLocalCliUnchecked(
     req.cliId === 'codex' &&
     (req.strictToolFree ||
       req.hostToolsOnly ||
+      req.scopedWorktree ||
       (req.enableTools && req.onNativePrompt))
   ) {
     const request =
-      !req.strictToolFree && runtimeCliBridgeEnv
+      !req.scopedWorktree && !req.strictToolFree && runtimeCliBridgeEnv
         ? {...req, extraEnv: {...runtimeCliBridgeEnv, ...req.extraEnv}}
         : req;
     return invokeCodexDecision(

@@ -798,6 +798,7 @@ export class NativeSessionRunner {
         ? '- Use the Harnessless host tools for project inspection, planning, decisions, and scoped specialist work. Delegate file edits to a scoped worker.'
         : '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
       '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
+      '- Tool boundary: for repo inspection, OpenSpec workflow (ground/review/revise/freeze), worker dispatch, and verification, ONLY use Harnessless host tools or native coding tools—never invoke unrelated external MCP servers (such as node_repl or desktop-automation tools).',
       '- Triage by blast radius first:',
       '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer using available tools or dispatch the smallest scoped edit.',
       '  * T1: use a compact change package and one independent cold review. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Escalate irreversible decisions and VETOs through the Chief.',
@@ -1277,10 +1278,18 @@ export class NativeSessionRunner {
         signal,
       };
 
+      let blockedByPrompt = false;
       const handleNativePrompt = (
         prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
       ) => {
         if (!isCurrent()) return;
+        if (
+          prompt.decision === 'deny' ||
+          ['cancelled', 'expired', 'terminal-only', 'worker-ended'].includes(
+            prompt.status,
+          )
+        )
+          blockedByPrompt = true;
         projectNativePromptToInbox(prompt, session.id);
         const promptEntry = this.journalStore.upsertStreamItem({
           sessionId: session.id,
@@ -1295,6 +1304,15 @@ export class NativeSessionRunner {
         emitEntry(promptEntry);
       };
 
+      const freezeTargets =
+        !turn.readOnly &&
+        /^(?:请(?:立即)?|please\s+)?(?:完成冻结|确认冻结|批准冻结|执行冻结|正式冻结|同意冻结|freeze\s+(?:now|spec|it)|approve\s+freeze|confirm\s+freeze)[。.!！]?$/i.test(
+          post.content.trim(),
+        )
+          ? this.getSpecWorkflows?.()
+              ?.store.list(cwd)
+              .filter(wf => !wf.freezeManifest)
+          : undefined;
       const hostPermission = turnHostPermission(
         this.store,
         session,
@@ -1328,6 +1346,7 @@ export class NativeSessionRunner {
             selected.every(wf => !wf.freezeManifest)
           );
         },
+        freezeTargets?.length === 1 ? freezeTargets[0]?.id : undefined,
       );
       const checkDispatchStage = (
         toolName: string,
@@ -1377,6 +1396,7 @@ export class NativeSessionRunner {
           }
         }
       };
+      let pendingPublication: unknown;
       const requestedSignoffs = new Set<string>();
       const executeHostTool = async (
         toolName: string,
@@ -1388,6 +1408,15 @@ export class NativeSessionRunner {
           callId ||
           `host-${toolName}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         hostHandledCallIds.add(effectiveCallId);
+        if (
+          ![
+            'plan_update',
+            'thread_list_status',
+            'thread_inspect_diff',
+            'thread_inspect_trace',
+          ].includes(toolName)
+        )
+          pendingPublication = undefined;
         const target = nativeToolTarget(toolName, args);
         const label = target ? `${toolName} · ${target}` : toolName;
         const toolStartedAt = Date.now();
@@ -2384,6 +2413,13 @@ export class NativeSessionRunner {
             });
           }
 
+          if (
+            toolName === 'thread_spawn' &&
+            result &&
+            typeof result === 'object' &&
+            'draftPublication' in result
+          )
+            pendingPublication = result.draftPublication;
           const displayOutput = chiefToolOutput(result);
           const ok = !(
             result &&
@@ -2416,6 +2452,7 @@ export class NativeSessionRunner {
           });
           return result;
         } catch (error) {
+          pendingPublication = undefined;
           const errMessage =
             error instanceof Error ? error.message : String(error);
           notes.push({
@@ -2579,6 +2616,7 @@ export class NativeSessionRunner {
           }
         };
 
+        const promptTimeoutMs = 300_000;
         const poolKey = NativeSessionRunner.persistentKey(
           session.id,
           post.channelId,
@@ -2590,121 +2628,156 @@ export class NativeSessionRunner {
           !this.persistentPool.isProtocolUnsupported(cliId) &&
           process.env['HARNESSLESS_DISABLE_PERSISTENT_CLI'] !== '1';
 
-        let reply: LocalCliInvokeResult | null = null;
+        const invokeNativeTurn = async (
+          prompt: string,
+          resumeSessionId: string | undefined,
+          step: number,
+        ) => {
+          let reply: LocalCliInvokeResult | null = null;
 
-        if (usePersistentCli) {
-          try {
-            const acquired = await this.persistentPool.acquire({
-              spec: {
-                key: poolKey,
-                conversationScope: workspaceKey,
+          if (usePersistentCli) {
+            try {
+              const acquired = await this.persistentPool.acquire({
+                spec: {
+                  key: poolKey,
+                  conversationScope: workspaceKey,
+                  cliId,
+                  cwd,
+                  model: model || undefined,
+                  thinkingLevel: turn.thinkingLevel,
+                  systemPrompt,
+                  readOnly: turn.readOnly,
+                  hostToolsOnly,
+                  sessionFile,
+                  resumeSessionId,
+                  persistSession: true,
+                },
+                dataDir: this.dataDir,
+                sessionId: session.id,
+                hostTools,
+                onToolCall: (name, args, callId) =>
+                  executeHostTool(name, args, callId),
+              });
+              try {
+                reply = await withChiefModelSource(
+                  {
+                    sessionId: session.id,
+                    postId: post.id,
+                    step,
+                    phase: 'decision',
+                  },
+                  () =>
+                    acquired.handle.runTurn({
+                      prompt,
+                      model: model || undefined,
+                      thinkingLevel: turn.thinkingLevel,
+                      inputImages: step === 1 ? turn.inputImages : undefined,
+                      idleTimeoutMs: this.timeoutMs,
+                      signal,
+                      onProgress: handleProgress,
+                      onToolEvent: handleLiveToolEvent,
+                      onPlan: handlePlanUpdate,
+                      onNativePrompt: handleNativePrompt,
+                      hostPermission,
+                      promptTimeoutMs,
+                    }),
+                  receipt => this.journalStore.attestModelReceipt(receipt),
+                );
+              } finally {
+                if (!acquired.handle.isAlive) {
+                  await this.persistentPool.invalidate(poolKey);
+                }
+              }
+            } catch (error) {
+              await this.persistentPool.invalidate(poolKey);
+              if (error instanceof PersistentCliUnsupportedError) {
+                this.persistentPool.markProtocolUnsupported(cliId);
+                reply = null;
+              } else {
+                throw error;
+              }
+            }
+          }
+
+          if (!reply) {
+            const bridge = await startHostToolBridgeServer({
+              dataDir: this.dataDir,
+              sessionId: session.id,
+              cliId,
+              tools: hostTools,
+              onToolCall: (name, args, callId) =>
+                executeHostTool(name, args, callId),
+            });
+
+            try {
+              const invokeRequest: LocalCliInvokeRequest = {
                 cliId,
-                cwd,
                 model: model || undefined,
-                thinkingLevel: turn.thinkingLevel,
                 systemPrompt,
+                userPrompt: prompt,
+                cwd,
+                enableTools: true,
                 readOnly: turn.readOnly,
                 hostToolsOnly,
                 sessionFile,
                 resumeSessionId,
                 persistSession: true,
-              },
-              dataDir: this.dataDir,
-              sessionId: session.id,
-              hostTools,
-              onToolCall: (name, args, callId) =>
-                executeHostTool(name, args, callId),
-            });
-            try {
+                hostBridge: bridge.config,
+                extraEnv: bridge.env,
+                inputImages: step === 1 ? turn.inputImages : undefined,
+                thinkingLevel: turn.thinkingLevel,
+                idleTimeoutMs: this.timeoutMs,
+                signal,
+                onProgress: handleProgress,
+                onToolEvent: handleLiveToolEvent,
+                onPlan: handlePlanUpdate,
+                onNativePrompt: handleNativePrompt,
+                hostPermission,
+                promptTimeoutMs,
+                ...(locked ? {requirePinnedPi: true as const} : {}),
+              };
+
               reply = await withChiefModelSource(
                 {
                   sessionId: session.id,
                   postId: post.id,
-                  step: 1,
+                  step,
                   phase: 'decision',
                 },
-                () =>
-                  acquired.handle.runTurn({
-                    prompt: userPrompt,
-                    model: model || undefined,
-                    thinkingLevel: turn.thinkingLevel,
-                    inputImages: turn.inputImages,
-                    idleTimeoutMs: this.timeoutMs,
-                    signal,
-                    onProgress: handleProgress,
-                    onToolEvent: handleLiveToolEvent,
-                    onPlan: handlePlanUpdate,
-                    onNativePrompt: handleNativePrompt,
-                    hostPermission,
-                  }),
+                () => this.runCli(invokeRequest),
                 receipt => this.journalStore.attestModelReceipt(receipt),
               );
             } finally {
-              if (!acquired.handle.isAlive) {
-                await this.persistentPool.invalidate(poolKey);
-              }
-            }
-          } catch (error) {
-            await this.persistentPool.invalidate(poolKey);
-            if (error instanceof PersistentCliUnsupportedError) {
-              this.persistentPool.markProtocolUnsupported(cliId);
-              reply = null;
-            } else {
-              throw error;
+              await bridge.close();
             }
           }
-        }
 
-        if (!reply) {
-          const bridge = await startHostToolBridgeServer({
-            dataDir: this.dataDir,
-            sessionId: session.id,
-            cliId,
-            tools: hostTools,
-            onToolCall: (name, args, callId) =>
-              executeHostTool(name, args, callId),
-          });
-
-          try {
-            const invokeRequest: LocalCliInvokeRequest = {
-              cliId,
-              model: model || undefined,
-              systemPrompt,
-              userPrompt,
-              cwd,
-              enableTools: true,
-              readOnly: turn.readOnly,
-              hostToolsOnly,
-              sessionFile,
-              resumeSessionId,
-              persistSession: true,
-              hostBridge: bridge.config,
-              extraEnv: bridge.env,
-              inputImages: turn.inputImages,
-              thinkingLevel: turn.thinkingLevel,
-              idleTimeoutMs: this.timeoutMs,
-              signal,
-              onProgress: handleProgress,
-              onToolEvent: handleLiveToolEvent,
-              onPlan: handlePlanUpdate,
-              onNativePrompt: handleNativePrompt,
-              hostPermission,
-              ...(locked ? {requirePinnedPi: true as const} : {}),
-            };
-
-            reply = await withChiefModelSource(
-              {
-                sessionId: session.id,
-                postId: post.id,
-                step: 1,
-                phase: 'decision',
-              },
-              () => this.runCli(invokeRequest),
-              receipt => this.journalStore.attestModelReceipt(receipt),
-            );
-          } finally {
-            await bridge.close();
-          }
+          return reply;
+        };
+        let reply = await invokeNativeTurn(userPrompt, resumeSessionId, 1);
+        if (
+          pendingPublication &&
+          reply.ok &&
+          !reply.aborted &&
+          !blockedByPrompt &&
+          !signal?.aborted &&
+          isCurrent() &&
+          !turn.readOnly &&
+          !locked &&
+          !this.queryActiveBatch(post.id) &&
+          (reply.providerSessionId || (sessionFile && existsSync(sessionFile)))
+        ) {
+          const receipt = pendingPublication;
+          pendingPublication = undefined;
+          sealActiveStreamingSegments();
+          streamedText = '';
+          reply = await invokeNativeTurn(
+            'Host event: scoped draft files were published before this turn ended. ' +
+              JSON.stringify(receipt) +
+              '\nContinue only work still requested in the original message. Use the published files, do not repeat completed dispatches, and honor all decision, permission and quality gates.',
+            reply.providerSessionId ?? resumeSessionId,
+            2,
+          );
         }
 
         if (!isCurrent()) {

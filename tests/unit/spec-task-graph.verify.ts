@@ -138,8 +138,10 @@ test('builds two-level Overview -> Single-Task Drill-Down Execution DAG from rea
     drill.breadcrumbCurrent,
     'JSONCrack：补齐 isColorFormat 边界与 35 项单测',
   );
-  assert.equal(drill.nodes.length, 4); // Explore -> Implement -> Verify -> Fallback Rollback
-  assert.ok(drill.nodes.every(n => Boolean(n.checkpointId)));
-  assert.equal(drill.nodes[3]!.status, 'skipped');
-  assert.equal(drill.edges[2]!.active, false); // failed/rollback branch stays dashed when clean!
+  assert.equal(drill.nodes.length, 6);
+  assert.ok(
+    drill.nodes.every(n => n.status === 'pending' && !n.runLogs?.length),
+  );
+  assert.deepEqual(drill.logs, []);
+  assert.ok(drill.edges.every(e => !e.active));
 });

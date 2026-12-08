@@ -280,3 +280,22 @@ test('repository probes can reuse only the mounted session project authorization
   assert.equal(prompts.length, 1);
   approvals.close();
 });
+
+test('unattended Codex Workers decline requests to extend file or command permissions', () => {
+  const replies: object[] = [];
+  const approvals = new CodexApprovals(undefined, () => {});
+  for (const [method, params] of [
+    ['item/fileChange/requestApproval', {}],
+    ['item/fileChange/requestApproval', {grantRoot: 'other-project'}],
+    ['item/commandExecution/requestApproval', {command: 'example'}],
+  ] as const) {
+    approvals.receive(
+      method,
+      method,
+      {threadId: 'thread', turnId: 'turn', ...params},
+      scope,
+      r => replies.push(r),
+    );
+  }
+  assert.deepEqual(replies, Array(3).fill({decision: 'cancel'}));
+});

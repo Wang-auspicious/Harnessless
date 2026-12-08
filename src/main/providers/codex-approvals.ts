@@ -48,6 +48,7 @@ export class CodexApprovals {
       cwd: string;
       mountedHost: boolean;
       hostPermission?: ProjectHostPermission;
+      promptTimeoutMs?: number;
     },
     respond: (result: object) => unknown,
   ): void {
@@ -127,6 +128,10 @@ export class CodexApprovals {
     ]
       .filter(Boolean)
       .join('\n');
+    const effectiveTimeoutMs = Math.max(
+      1_000,
+      scope.promptTimeoutMs ?? timeoutMs,
+    );
     const prompt: NativeProviderPrompt = {
       id: randomUUID(),
       provider: 'codex',
@@ -139,7 +144,7 @@ export class CodexApprovals {
           : '允许 Codex 修改工作区文件',
       detail,
       status: 'pending',
-      expiresAt: new Date(Date.now() + timeoutMs).toISOString(),
+      expiresAt: new Date(Date.now() + effectiveTimeoutMs).toISOString(),
       mcpElicitation: mcp || undefined,
       unsupportedReason,
       questions: form?.questions ?? [],
@@ -157,7 +162,7 @@ export class CodexApprovals {
     const timer = setTimeout(() => {
       respond(result('cancel'));
       finish('expired');
-    }, timeoutMs);
+    }, effectiveTimeoutMs);
     timer.unref?.();
     this.pending.set(id, status => {
       if (status === 'worker-ended') respond(result('cancel'));

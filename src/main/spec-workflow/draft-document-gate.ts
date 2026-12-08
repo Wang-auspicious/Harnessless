@@ -19,7 +19,7 @@ export function draftDocumentWorkflow<
         const prefix = 'docs/changes/' + workflow.changeId + '/';
         return (
           path.startsWith(prefix) &&
-          /^(?:(?:proposal|prd|design|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/(?:T[a-zA-Z0-9_-]+|Task-\d+(?:\.\d+)+)\.md)$/.test(
+          /^(?:(?:proposal|prd|design|tasks|test)\.md|specs\/[a-zA-Z0-9_-]+\/spec\.md|tasks\/T(?!.*\.\.)[a-zA-Z0-9_.-]+\.md)$/.test(
             path.slice(prefix.length),
           )
         );

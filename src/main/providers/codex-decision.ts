@@ -64,8 +64,9 @@ function openConnection(
 ) {
   const cwd = tools?.cwd || tmpdir();
   const args = [...prefix, 'app-server', '--listen', 'stdio://'];
-  if (!tools || tools.hostToolsOnly) args.push(...restrictedCodexArgs);
-  if (tools)
+  if (!tools || tools.hostToolsOnly || tools.scopedWorktree)
+    args.push(...restrictedCodexArgs);
+  if (tools && !tools.scopedWorktree)
     args.push(
       '--enable',
       'default_mode_request_user_input',
@@ -174,6 +175,7 @@ export class CodexDecisionSession {
       req.systemPrompt,
       tools?.hostBridge,
       tools?.hostToolsOnly,
+      tools?.scopedWorktree,
       tools?.cwd,
       tools?.readOnly,
     ]);
@@ -203,6 +205,13 @@ export class CodexDecisionSession {
       string,
       NonNullable<LocalCliInvokeResult['toolTraces']>[number]
     >();
+    const hasOutput = () =>
+      Boolean(
+        final.trim() ||
+        hasNativeImage ||
+        (tools?.scopedWorktree &&
+          [...fileChangeTraces.values()].some(trace => trace.ok === true)),
+      );
     return await new Promise<LocalCliInvokeResult>(resolve => {
       if (req.signal?.aborted) {
         resolve({
@@ -261,7 +270,7 @@ export class CodexDecisionSession {
         if (error) conn.close();
         resolve({
           ...(error || !conn.model ? {} : {attestedModel: conn.model}),
-          ok: !error && (Boolean(final.trim()) || hasNativeImage),
+          ok: !error && hasOutput(),
           cliId: 'codex',
           model: conn.model || model,
           text: final.trim(),
@@ -365,6 +374,7 @@ export class CodexDecisionSession {
                 cwd,
                 mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
                 hostPermission: tools.hostPermission,
+                promptTimeoutMs: tools.promptTimeoutMs,
               },
               result => send({id, result}),
             );
@@ -391,7 +401,7 @@ export class CodexDecisionSession {
         if (ev.error) return finish(ev.error.message || 'Codex 请求失败。');
         if (ev.id === 1) {
           send({method: 'initialized'});
-          if (tools && !tools.hostToolsOnly)
+          if (tools && !tools.hostToolsOnly && !tools.scopedWorktree)
             send({
               id: 3,
               method: req.resumeSessionId ? 'thread/resume' : 'thread/start',
@@ -431,8 +441,9 @@ export class CodexDecisionSession {
                 baseInstructions: req.systemPrompt,
                 ...restrictedCodexThread(
                   ev.result.config.mcp_servers,
-                  Boolean(tools),
+                  Boolean(tools && !tools.scopedWorktree),
                   resume,
+                  tools?.scopedWorktree,
                 ),
               },
             });
@@ -573,7 +584,7 @@ export class CodexDecisionSession {
             return finish('Codex 未能使用所选模型 ' + model + '。');
           if (ev.method === 'turn/completed') {
             finish(
-              p.turn?.status === 'completed' && (final.trim() || hasNativeImage)
+              p.turn?.status === 'completed' && hasOutput()
                 ? ''
                 : p.turn?.error?.message || 'Codex 未返回完整答复。',
             );

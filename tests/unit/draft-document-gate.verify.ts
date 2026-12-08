@@ -12,18 +12,22 @@ test('only exact documents of the mutable change can use the Phase 1 gate', () =
     status: 'drafting',
     freezeManifest: null,
   } as const;
-  const paths = ['prd.md', 'design.md', 'test.md', 'specs/core/spec.md'].map(
-    file => 'docs/changes/demo/' + file,
-  );
+  const paths = [
+    'prd.md',
+    'design.md',
+    'test.md',
+    'specs/core/spec.md',
+    'tasks/Task-1.1.1.md',
+  ].map(file => 'docs/changes/demo/' + file);
   assert.equal(draftDocumentWorkflow([draft], paths)?.id, 'one');
   assert.equal(
-    draftDocumentWorkflow([draft], ['docs/changes/demo/tasks/Task-1.1.1.md'])
-      ?.id,
+    draftDocumentWorkflow([draft], ['docs/changes/demo/tasks/T-api.2.md'])?.id,
     'one',
   );
   for (const path of [
     'src/main.ts',
     'docs/changes/demo/../other/prd.md',
+    'docs/changes/demo/tasks/T..bad.md',
     'docs/changes/other/prd.md',
     'docs/changes/demo/evidence.md',
     'docs/changes/demo/tasks/Task-1..2.md',

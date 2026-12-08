@@ -1,4 +1,9 @@
 import type {
+  ChangeExecutionLedger,
+  ExecutionRunLogEntry,
+  TaskExecutionLedgerItem,
+} from '../../shared/execution-ledger.ts';
+import type {
   TwinCheckpointNode,
   TwinWorkflowGraph,
 } from '../../shared/twin-checkpoint-types.ts';
@@ -87,6 +92,8 @@ export interface FlowLogEntry {
   readonly status: FlowNodeStatus;
 }
 
+export type FlowNodeRunLogEntry = ExecutionRunLogEntry;
+
 export interface FlowCardNode {
   readonly id: string;
   readonly title: string;
@@ -108,6 +115,7 @@ export interface FlowCardNode {
   readonly outputRows: readonly FlowInspectorRow[];
   readonly diffSummary: string | null;
   readonly rollbackReasonHint?: string;
+  readonly runLogs?: readonly FlowNodeRunLogEntry[];
 }
 
 export interface FlowCardEdge {
@@ -136,7 +144,30 @@ export interface BuildExecutionFlowInput {
   readonly activePlan?: FlowPlanLike | null;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly parsedTasksMd?: ParsedTasksMdResult | null;
+  readonly executionLedger?: ChangeExecutionLedger | null;
   readonly language?: 'zh-CN' | 'en';
+}
+
+function findLedgerTask(
+  ledger: ChangeExecutionLedger | null | undefined,
+  nodeId: string,
+  linkedTaskId: string | null | undefined,
+  title?: string,
+): TaskExecutionLedgerItem | null {
+  if (!ledger?.tasks) return null;
+  const candidates = [
+    linkedTaskId ?? '',
+    nodeId.replace(/^(md:|plan:|task:)/, ''),
+  ].filter(Boolean);
+  for (const key of candidates) {
+    if (ledger.tasks[key]) return ledger.tasks[key]!;
+  }
+  if (linkedTaskId || !title) return null;
+  const ids = new Set(title.match(/[a-zA-Z0-9_.-]+/g) ?? []);
+  const matching = Object.values(ledger.tasks).filter(task =>
+    ids.has(task.taskId),
+  );
+  return matching.length === 1 ? matching[0]! : null;
 }
 
 function parseMetaPairs(raw: string): Record<string, string> {
@@ -1359,7 +1390,39 @@ export function buildOverviewExecutionFlow(
     });
   }
 
-  const needsHumanCount = nodes.filter(
+  const enrichedNodes = input.executionLedger
+    ? nodes.map(node => {
+        const ledgerTask = findLedgerTask(
+          input.executionLedger,
+          node.id,
+          node.linkedTaskId,
+          node.title,
+        );
+        if (!ledgerTask) return node;
+        const aggregatedLogs = ledgerTask.subNodes.flatMap(sn => sn.runLogs);
+        return {
+          ...node,
+          subtitle: ledgerTask.executor,
+          durationLabel: ledgerTask.durationLabel,
+          drilldownCount: ledgerTask.subNodes.length,
+          inputRows: [
+            {
+              key: lang === 'en' ? 'Designed By' : '设计来源',
+              value: `${ledgerTask.designedAtStage}（${ledgerTask.designedBy}）`,
+              status: 'ok' as const,
+            },
+            {
+              key: lang === 'en' ? 'Decomposition' : '细节点拆解依据',
+              value: ledgerTask.designRationale,
+            },
+            ...node.inputRows,
+          ],
+          runLogs: aggregatedLogs,
+        };
+      })
+    : nodes;
+
+  const needsHumanCount = enrichedNodes.filter(
     n => n.status === 'awaiting_human' || n.status === 'paused',
   ).length;
 
@@ -1368,7 +1431,7 @@ export function buildOverviewExecutionFlow(
     parentNodeId: null,
     breadcrumbRoot: rootLabel,
     breadcrumbCurrent: null,
-    nodes,
+    nodes: enrichedNodes,
     edges,
     logs,
     totalDurationLabel: totalMs > 0 ? formatMs(totalMs) : '—',
@@ -1389,6 +1452,80 @@ export function buildTaskDrilldownFlow(
   const lang = input.language ?? 'zh-CN';
   const parent = overview.nodes.find(n => n.id === parentNodeId);
   const title = parent?.title ?? parentNodeId;
+
+  // Priority 1: Disk-first bespoke sub-nodes designed during Phase 2 (execution-ledger.json)
+  const ledgerTask = findLedgerTask(
+    input.executionLedger,
+    parentNodeId,
+    parent?.linkedTaskId,
+    title,
+  );
+  if (ledgerTask && ledgerTask.subNodes.length > 0) {
+    const ledgerNodes: FlowCardNode[] = ledgerTask.subNodes.map(sn => ({
+      id: `${parentNodeId}:${sn.id}`,
+      title: sn.title,
+      subtitle: sn.subtitle,
+      description: sn.description,
+      stageLabel: sn.stageLabel,
+      stageTone: sn.stageTone,
+      status: sn.status,
+      metricLabel: sn.metricLabel,
+      durationLabel: sn.durationLabel,
+      brand: sn.brand,
+      col: sn.col,
+      row: sn.row,
+      checkpointId: sn.checkpointId ?? null,
+      linkedThreadId: parent?.linkedThreadId ?? null,
+      linkedTaskId: parent?.linkedTaskId ?? ledgerTask.taskId,
+      drilldownCount: 0,
+      inputRows: [
+        {
+          key: lang === 'en' ? 'Designed At' : '设计来源',
+          value: `${sn.designedAtStage}（${sn.designedBy}）`,
+          status: 'ok',
+        },
+        ...sn.inputRows,
+      ],
+      outputRows: sn.outputRows,
+      diffSummary: sn.diffSummary ?? null,
+      runLogs: sn.runLogs,
+    }));
+    const idMap = new Map(
+      ledgerTask.subNodes.map(sn => [sn.id, `${parentNodeId}:${sn.id}`]),
+    );
+    const ledgerEdges: FlowCardEdge[] = ledgerTask.subEdges
+      .filter(e => idMap.has(e.source) && idMap.has(e.target))
+      .map(e => ({
+        id: e.id,
+        source: idMap.get(e.source)!,
+        target: idMap.get(e.target)!,
+        label: e.label,
+        active: e.active,
+      }));
+    const ledgerLogs: FlowLogEntry[] = ledgerNodes.map(n => ({
+      id: `log-${n.id}`,
+      stageLabel: n.stageLabel,
+      stageTone: n.stageTone,
+      nodeId: n.id,
+      title: n.title,
+      brand: n.brand,
+      durationLabel: n.durationLabel,
+      status: n.status,
+    }));
+    return {
+      level: 'drilldown',
+      parentNodeId,
+      breadcrumbRoot: overview.breadcrumbRoot,
+      breadcrumbCurrent: `${title} · ${ledgerTask.designedAtStage}`,
+      nodes: ledgerNodes,
+      edges: ledgerEdges,
+      logs: ledgerLogs,
+      totalDurationLabel: ledgerTask.durationLabel,
+      needsHumanCount: ledgerNodes.filter(
+        n => n.status === 'awaiting_human' || n.status === 'failed',
+      ).length,
+    };
+  }
 
   // If this came from tasks.md and has nested child tasks, render exact subtask DAG
   if (parent?.linkedTaskId && input.parsedTasksMd) {
@@ -1476,214 +1613,79 @@ export function buildTaskDrilldownFlow(
     }
   }
 
-  // Otherwise construct the 4-stage Anti-Drift Checkpoint pipeline for this Task (Explore -> Implement -> Verify -> Checkpoint Gate)
-  // linking real twinGraph checkpoints when present!
-  const twinNodes = input.twinGraph?.nodes ?? [];
-  const brand = parent?.brand ?? 'codex';
-  const parentDone = parent?.status === 'done';
-  const parentPaused =
-    parent?.status === 'paused' || parent?.status === 'awaiting_human';
-  const parentFailed = parent?.status === 'failed';
-  const parentRunning = parent?.status === 'running';
-
-  const steps: FlowCardNode[] = [
-    {
-      id: `${parentNodeId}:cp-explore`,
-      title: lang === 'en' ? 'Context & Guardrail Scan' : '上下文与边界扫描',
-      subtitle: brandSubtitle(brand),
-      description:
-        lang === 'en'
-          ? 'Load CONSTRAINTS.md, spec scope & isolated worktree baseline'
-          : '读取约束基线、文件作用域与干净工作树基线',
-      stageLabel: lang === 'en' ? 'Checkpoint 1' : '检查点 1 · 探底',
-      stageTone: 'ingest',
-      status: 'done',
-      metricLabel: lang === 'en' ? 'Baseline locked' : '基线已锁定',
-      durationLabel: '4s',
-      brand,
-      col: 0,
-      row: 0,
-      checkpointId: twinNodes[0]?.id ?? `${parentNodeId}-cp1`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: parent?.inputRows ?? [],
-      outputRows: [
-        {
-          key: lang === 'en' ? 'Isolation' : '隔离状态',
-          value:
-            lang === 'en'
-              ? 'Clean git worktree verified'
-              : '独立工作树基线干净',
-          status: 'ok',
-        },
-      ],
-      diffSummary: parent?.diffSummary ?? null,
-    },
-    {
-      id: `${parentNodeId}:cp-implement`,
-      title: lang === 'en' ? 'Scoped Implementation' : '受限域实现与改动',
-      subtitle: parent?.subtitle ?? brandSubtitle(brand),
-      description:
-        parent?.description ||
-        (lang === 'en'
-          ? 'Apply minimal targeted changes'
-          : '在授权文件域内执行最小改动'),
-      stageLabel: lang === 'en' ? 'Checkpoint 2' : '检查点 2 · 实现',
-      stageTone: 'generate',
-      status: parentDone
-        ? 'done'
-        : parentRunning
-          ? 'running'
-          : parentFailed
-            ? 'failed'
-            : parentPaused
-              ? 'done'
-              : 'pending',
-      metricLabel: parentDone
-        ? `${parent?.durationLabel ?? '—'} · clean`
-        : parentRunning
-          ? lang === 'en'
-            ? 'Editing...'
-            : '编写中...'
-          : lang === 'en'
-            ? 'Snapshot saved'
-            : '快照已保存',
-      durationLabel: parent?.durationLabel ?? '—',
-      brand,
-      col: 1,
-      row: 0,
-      checkpointId: twinNodes[1]?.id ?? `${parentNodeId}-cp2`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: parent?.inputRows ?? [],
-      outputRows: parent?.outputRows ?? [],
-      diffSummary: parent?.diffSummary ?? null,
-    },
-    {
-      id: `${parentNodeId}:cp-verify`,
-      title: lang === 'en' ? 'Real-Env Verification Gate' : '真实环境验收门禁',
-      subtitle: 'Verification Gate',
-      description:
-        lang === 'en'
-          ? 'Execute real test commands & collect objective receipt'
-          : '运行真实测试命令与黑盒验收并采集回执',
-      stageLabel: lang === 'en' ? 'Checkpoint 3' : '检查点 3 · 验收',
-      stageTone: 'verify',
-      status: parentDone
-        ? 'done'
-        : parentFailed
-          ? 'failed'
-          : parentPaused
-            ? 'awaiting_human'
-            : 'pending',
-      metricLabel: parentDone
-        ? lang === 'en'
-          ? 'Passed · exit 0'
-          : '通过 · 退出码 0'
-        : parentPaused
-          ? lang === 'en'
-            ? 'Paused · awaiting sign-off'
-            : '已暂停 · 待人工签核'
-          : lang === 'en'
-            ? 'Not run yet'
-            : '未执行',
-      durationLabel: parentDone ? '12s' : '—',
-      brand: 'code',
-      col: 2,
-      row: 0,
-      checkpointId: twinNodes[2]?.id ?? `${parentNodeId}-cp3`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: lang === 'en' ? 'Target' : '验收对象',
-          value: title,
-          status: 'ok',
-        },
-      ],
-      outputRows: parent?.outputRows ?? [],
-      diffSummary: null,
-    },
-    {
-      id: `${parentNodeId}:cp-rollback-branch`,
-      title: lang === 'en' ? 'Drift Recovery / Rollback' : '跑偏保护与回退分支',
-      subtitle: 'Checkpoint Guard',
-      description:
-        lang === 'en'
-          ? 'Triggered only if tests fail or scope drifts; restores Checkpoint 1'
-          : '仅在门禁失败或改偏时触发，可一键回退到任意检查点',
-      stageLabel: lang === 'en' ? 'Fallback' : '回退兜底',
-      stageTone: 'followup',
-      status: parentFailed ? 'awaiting_human' : 'skipped',
-      metricLabel: parentFailed
-        ? lang === 'en'
-          ? 'Ready to rollback'
-          : '可一键回退'
-        : lang === 'en'
-          ? 'Skipped · no drift'
-          : '已跳过 · 未发生跑偏',
-      durationLabel: '—',
-      brand: 'master',
-      col: 2,
-      row: 1,
-      checkpointId: twinNodes[0]?.id ?? `${parentNodeId}-cp1`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: lang === 'en' ? 'Restore Point' : '回退锚点',
-          value: twinNodes[0]?.id ?? 'Checkpoint 1',
-        },
-      ],
-      outputRows: [
-        {
-          key: lang === 'en' ? 'Status' : '触发状态',
-          value: parentFailed ? 'Active recovery' : 'Skipped (clean pass)',
-          status: parentFailed ? 'warn' : 'muted',
-        },
-      ],
-      diffSummary: null,
-    },
-  ];
-
+  const stages = [
+    ['explore', 'Context and scope', '上下文与范围', 'ingest', 0, 0],
+    ['implement', 'Scoped edit', '限定文件修改', 'generate', 1, 0],
+    ['test', 'Unit tests', '单元测试', 'verify', 2, 0],
+    ['repair', 'Repair and retest', '修复与复测', 'followup', 2, 1],
+    ['ci', 'CI checks', 'CI 检查', 'verify', 3, 0],
+    ['accept', 'Acceptance', '验收', 'review', 4, 0],
+  ] as const;
+  const steps: FlowCardNode[] = stages.map(([id, en, zh, tone, col, row]) => ({
+    id: parentNodeId + ':' + id,
+    title: lang === 'en' ? en : zh,
+    stageLabel: lang === 'en' ? en : zh,
+    subtitle: '',
+    description: '',
+    metricLabel: lang === 'en' ? 'Awaiting evidence' : '待验证',
+    stageTone: tone,
+    status: 'pending',
+    durationLabel: '—',
+    brand: parent?.brand ?? 'master',
+    col,
+    row,
+    checkpointId: null,
+    linkedThreadId: parent?.linkedThreadId ?? null,
+    linkedTaskId: parent?.linkedTaskId ?? null,
+    drilldownCount: 0,
+    inputRows: [],
+    outputRows: [],
+    diffSummary: null,
+  }));
   const edges: FlowCardEdge[] = [
     {
-      id: 'e-cp-1-2',
+      id: 'e-sub-1-2',
       source: steps[0]!.id,
       target: steps[1]!.id,
-      label: lang === 'en' ? 'locked' : '基线就绪',
-      active: true,
+      label: lang === 'en' ? 'baseline' : '基线就绪',
+      active: false,
     },
     {
-      id: 'e-cp-2-3',
+      id: 'e-sub-2-3',
       source: steps[1]!.id,
       target: steps[2]!.id,
-      label: parentDone ? (lang === 'en' ? 'passed' : '送检') : 'pending',
-      active: parentDone || parentPaused,
+      label: lang === 'en' ? 'unit test' : '跑最小单测',
+      active: false,
     },
     {
-      id: 'e-cp-2-4',
-      source: steps[1]!.id,
+      id: 'e-sub-3-repair',
+      source: steps[2]!.id,
       target: steps[3]!.id,
-      label: lang === 'en' ? 'failed' : '跑偏/失败',
-      active: parentFailed,
+      label: lang === 'en' ? '1st fail → patch' : '首轮失败→微调',
+      active: false,
+    },
+    {
+      id: 'e-sub-repair-ci',
+      source: steps[3]!.id,
+      target: steps[4]!.id,
+      label: lang === 'en' ? 'rerun green' : '复跑转绿→进CI',
+      active: false,
+    },
+    {
+      id: 'e-sub-3-ci',
+      source: steps[2]!.id,
+      target: steps[4]!.id,
+      label: lang === 'en' ? 'to CI' : '送 CI 层',
+      active: false,
+    },
+    {
+      id: 'e-sub-ci-verify',
+      source: steps[4]!.id,
+      target: steps[5]!.id,
+      label: lang === 'en' ? 'CI green' : 'CI 全绿→验收',
+      active: false,
     },
   ];
-
-  const logs: FlowLogEntry[] = steps.map(s => ({
-    id: `log-${s.id}`,
-    stageLabel: s.stageLabel,
-    stageTone: s.stageTone,
-    nodeId: s.id,
-    title: s.title,
-    brand: s.brand,
-    durationLabel: s.durationLabel,
-    status: s.status,
-  }));
 
   return {
     level: 'drilldown',
@@ -1692,8 +1694,11 @@ export function buildTaskDrilldownFlow(
     breadcrumbCurrent: title,
     nodes: steps,
     edges,
-    logs,
+    logs: [],
     totalDurationLabel: parent?.durationLabel ?? '—',
-    needsHumanCount: parentPaused || parentFailed ? 1 : 0,
+    needsHumanCount:
+      parent?.status === 'awaiting_human' || parent?.status === 'paused'
+        ? 1
+        : 0,
   };
 }
