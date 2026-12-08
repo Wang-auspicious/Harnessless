@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../../../shared/cli-permission-mode.ts';
 import type {
   ConversationRunOptions,
   ExternalConnectorRecord,
@@ -240,8 +241,8 @@ export function ThreadComposer({
               runOptions={run}
               setRunOptions={update}
               canSetEffort={allowEffort}
-              executionMode={run.mode ?? 'auto'}
-              allowLocal={isReply}
+              permissionMode={run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE}
+              onChangePermissionMode={mode => update({permissionMode: mode})}
               thread
               context={
                 <ComposerContext

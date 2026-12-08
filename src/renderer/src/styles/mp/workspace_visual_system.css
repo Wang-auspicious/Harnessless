@@ -3753,6 +3753,11 @@ body.studio .mpw-claude-foot-btn {
   transition: background-color 120ms ease;
 }
 
+body.studio .mpw-claude-foot-btn.is-perm.is-readonly {
+  cursor: default;
+  color: var(--ws-ink-muted);
+}
+
 body.studio .mpw-claude-foot-btn.is-model-effort {
   gap: 6px;
   padding: 0 7px;
@@ -4836,6 +4841,11 @@ body.studio .mp-bgtask-row {
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease;
+}
+
+body.studio .mpw-claude-foot-btn.is-perm.is-readonly {
+  cursor: default;
+  color: var(--ws-ink-muted);
 }
 
 body.studio .mp-bgtask-row:hover {

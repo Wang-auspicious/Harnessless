@@ -266,14 +266,54 @@ describe('shared CLI permission mode & policy', () => {
       assert.equal(updated.permissionMode, 'ask');
       assert.equal(await runtime.master.setInheritExternalMcp(true), true);
 
+      await runtime.start();
+      const apiHeaders = {
+        Authorization: `Bearer ${runtime.httpServer.sessionToken}`,
+        'Content-Type': 'application/json',
+      };
+      const putPerm = await fetch(
+        `${runtime.httpServer.apiBaseUrl}/api/v4/sessions/${encodeURIComponent(session.id)}/permission-mode`,
+        {
+          method: 'PUT',
+          headers: apiHeaders,
+          body: JSON.stringify({permissionMode: 'auto'}),
+        },
+      );
+      assert.equal(putPerm.status, 200);
+      const putPermBody = (await putPerm.json()) as {
+        session: {permissionMode: string};
+      };
+      assert.equal(putPermBody.session.permissionMode, 'auto');
+
+      const putMcp = await fetch(
+        `${runtime.httpServer.apiBaseUrl}/api/v4/settings/cli-runtime`,
+        {
+          method: 'PUT',
+          headers: apiHeaders,
+          body: JSON.stringify({inheritExternalMcp: false}),
+        },
+      );
+      assert.equal(putMcp.status, 200);
+      assert.deepEqual(await putMcp.json(), {inheritExternalMcp: false});
+
+      const patchBack = await fetch(
+        `${runtime.httpServer.apiBaseUrl}/api/v4/sessions/${encodeURIComponent(session.id)}`,
+        {
+          method: 'PATCH',
+          headers: apiHeaders,
+          body: JSON.stringify({permissionMode: 'ask'}),
+        },
+      );
+      assert.equal(patchBack.status, 200);
+
       await runtime.stop();
       runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
       const reloaded = runtime.store.v4.getSessionOrThrow(session.id);
       assert.equal(reloaded.permissionMode, 'ask');
-      assert.equal(runtime.master.getInheritExternalMcp(), true);
+      assert.equal(runtime.master.getInheritExternalMcp(), false);
       assert.equal(
         (await runtime.master.getBootstrap()).inheritExternalMcp,
-        true,
+        false,
       );
     } finally {
       await runtime.stop();

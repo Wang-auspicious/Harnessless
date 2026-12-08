@@ -103,6 +103,10 @@ import {
   SessionCompactedDivider,
   TurnWrapUpCard,
 } from './TurnWrapUpCard.tsx';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../../../shared/cli-permission-mode.ts';
 import type {TurnWrapUpOption} from '../../../../shared/v4-types.ts';
 import {
   TurnActivityBlocks,
@@ -200,6 +204,9 @@ export interface MasterChatPaneProps {
     },
   ) => void;
   readonly onOpenSettings: (page?: SettingsPageId) => void;
+  readonly onChangePermissionMode?: (
+    mode: CliPermissionMode,
+  ) => Promise<void> | void;
   readonly onInterruptTurn?: () => Promise<void>;
   readonly onRetryTurn?: (input: {
     readonly noticePostId: string;
@@ -392,6 +399,7 @@ function MasterChatContent({
   onToggleTab,
   onOpenTab,
   onOpenSettings,
+  onChangePermissionMode,
   onInterruptTurn,
   onRetryTurn,
   onSendTurn,
@@ -978,6 +986,10 @@ function MasterChatContent({
     const nextRun: ConversationRunOptions = {
       ...displayRun,
       mode: displayRun.mode ?? session?.executionMode ?? 'auto',
+      permissionMode:
+        session?.permissionMode ??
+        displayRun.permissionMode ??
+        DEFAULT_CLI_PERMISSION_MODE,
       thinkingLevel: canSetEffort ? thinkingLevel : undefined,
     };
     if (onRetryTurn) {
@@ -1346,7 +1358,11 @@ function MasterChatContent({
     sendIntent.payload = {
       composerRun: {
         ...runOptions,
-        mode: executionMode,
+        mode: session?.executionMode ?? runOptions.mode ?? 'auto',
+        permissionMode:
+          session?.permissionMode ??
+          runOptions.permissionMode ??
+          DEFAULT_CLI_PERMISSION_MODE,
         thinkingLevel: canSetEffort ? thinkingLevel : undefined,
       },
       thinkingLevel: canSetEffort ? thinkingLevel : undefined,
@@ -1522,7 +1538,10 @@ function MasterChatContent({
     }),
     [posts, messages, collabDoc, session],
   );
-  const executionMode = runOptions.mode ?? session?.executionMode ?? 'auto';
+  const permissionMode =
+    session?.permissionMode ??
+    runOptions.permissionMode ??
+    DEFAULT_CLI_PERMISSION_MODE;
 
   const fileTails = useMemo(() => {
     const activeIds = new Set(
@@ -2480,7 +2499,12 @@ function MasterChatContent({
                 onRefreshModels={onRefreshModels}
                 runOptions={displayRun}
                 setRunOptions={setRunOptions}
-                executionMode={executionMode}
+                permissionMode={permissionMode}
+                defaultCliId={chiefDefault?.primaryCli}
+                onChangePermissionMode={nextMode => {
+                  setRunOptions({permissionMode: nextMode});
+                  return onChangePermissionMode?.(nextMode);
+                }}
                 activeEntry={activeEntry}
                 canSetEffort={canSetEffort}
                 onOpenSettings={() => onOpenSettings('models')}
@@ -3226,6 +3250,10 @@ function MasterChatContent({
                         ...displayRun,
                         mode:
                           displayRun.mode ?? session?.executionMode ?? 'auto',
+                        permissionMode:
+                          session?.permissionMode ??
+                          displayRun.permissionMode ??
+                          DEFAULT_CLI_PERMISSION_MODE,
                         thinkingLevel: canSetEffort ? thinkingLevel : undefined,
                       };
                       await sessionStore.resolveDecision({
