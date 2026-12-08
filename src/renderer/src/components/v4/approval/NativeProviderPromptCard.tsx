@@ -30,7 +30,12 @@ export function NativeProviderPromptCard({
       await send(prompt.id, answer);
       return true;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(
+        (cause instanceof Error ? cause.message : String(cause)).replace(
+          /^Error invoking remote method '[^']+': (?:Error: )?/,
+          '',
+        ),
+      );
       return false;
     } finally {
       setBusy(false);
@@ -51,10 +56,14 @@ export function NativeProviderPromptCard({
           memoryKey={prompt.id}
           expiresAt={prompt.expiresAt}
           options={[
-            {
-              label: t(language, '允许一次', 'Allow once'),
-              choose: () => reply({action: 'allow'}),
-            },
+            ...(prompt.unsupportedReason
+              ? []
+              : [
+                  {
+                    label: t(language, '允许一次', 'Allow once'),
+                    choose: () => reply({action: 'allow'}),
+                  },
+                ]),
             {
               label: t(language, '拒绝', 'Deny'),
               choose: () => reply({action: 'deny'}),
@@ -100,6 +109,12 @@ export function NativeProviderPromptCard({
           void reply({action: 'answer', answers});
         }}
       >
+        {prompt.mcpElicitation && (
+          <div>
+            {prompt.title}
+            <p>{prompt.detail}</p>
+          </div>
+        )}
         {prompt.questions.map((question, index) => (
           <fieldset key={index} disabled={busy}>
             <legend className="font-semibold">{question.question}</legend>
@@ -115,6 +130,7 @@ export function NativeProviderPromptCard({
               >
                 <input
                   type={question.multiSelect ? 'checkbox' : 'radio'}
+                  required={question.required && !question.multiSelect}
                   name={prompt.id + '-' + index}
                   checked={answers[index]?.selected.includes(choice)}
                   onChange={e => {
@@ -149,7 +165,14 @@ export function NativeProviderPromptCard({
             ))}
             {question.allowsOther && (
               <input
-                aria-label={t(language, '其他答案', 'Other answer')}
+                required={question.required}
+                type={question.inputType}
+                step={question.inputType === 'number' ? 'any' : undefined}
+                aria-label={
+                  question.inputType
+                    ? question.question
+                    : t(language, '其他答案', 'Other answer')
+                }
                 placeholder={t(language, '其他', 'Other')}
                 className="native-provider-other w-full rounded-md border border-input bg-background py-1"
                 value={answers[index]?.other ?? ''}

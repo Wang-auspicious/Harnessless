@@ -74,7 +74,8 @@ const description: Record<ChiefToolName, string> = {
   meeting_convene: '围绕当前工程召集专家会诊，保存真实发言与会议产物。',
   note_or_adr_write: '向当前工程写入决策、规格或会议纪要。',
   whiteboard_sync_entity: '将工程实体投影到当前工程的白板。',
-  verify_run_gates: '在隔离工作树运行已登记的验收命令。',
+  verify_run_gates:
+    '在隔离工作树运行已登记的验收命令。缺少配置时使用 fast 与 registerDiscovered，根据当前项目基线发现真实测试入口，通过后登记。',
   memory_record: '持久保存有来源的工程事实或决策。',
   worker_approval_review:
     '读取工作线程的审批、待执行的准确参数和当前可用授权。',

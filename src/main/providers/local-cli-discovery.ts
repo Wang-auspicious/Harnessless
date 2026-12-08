@@ -164,6 +164,7 @@ export interface LocalCliInvokeRequest {
   readonly claudeTerminal?: {threadId: string; workerDispatchId?: string};
   readonly onNativeTerminal?: (terminalId: string) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
+  readonly projectRepoId?: string;
   readonly hasGroundedChange?: (changeId: string) => boolean;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onWebFetch?: (

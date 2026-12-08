@@ -1,3 +1,6 @@
+import {initialPackageMatches} from '../spec-workflow/initial-verification.ts';
+import {analyzeTestQualityInDiff} from '../core/static-gates.ts';
+import {checkDraftDocument} from '../spec-workflow/draft-document-gate.ts';
 import {guardCandidatePatch} from '../daemon/runtime-watchdog.ts';
 import {createHash} from 'node:crypto';
 import {
@@ -218,6 +221,10 @@ export async function executeScopedBotEdit(input: {
   readonly runner: ISandboxProcessRunner;
   readonly worktreesRoot: string;
   readonly repo: RepositoryEntry;
+  readonly plannedTest?: string;
+  readonly initialTestStillCurrent?: () => boolean;
+  readonly draftSources?: ReadonlyMap<string, string | null>;
+  readonly draftStillCurrent?: () => boolean;
   readonly currentRepository: () => RepositoryEntry | null;
   readonly agentId: string;
   readonly threadId: string;
@@ -309,13 +316,17 @@ export async function executeScopedBotEdit(input: {
     process.platform === 'win32'
       ? a.toLowerCase() === b.toLowerCase()
       : a === b;
-  const verifyCommand = repo.verifyCommand.trim();
+  const verifyCommand = input.draftStillCurrent
+    ? 'OpenSpec document validation'
+    : (input.plannedTest ?? repo.verifyCommand.trim());
   const verifyCommandRevision = repo.verifyCommandRevision ?? 0;
   const verificationStillCurrent = () => {
+    if (input.draftStillCurrent) return input.draftStillCurrent();
     const current = currentRepository();
     return (
       current !== null &&
-      current.verifyCommand.trim() === verifyCommand &&
+      current.verifyCommand.trim() === repo.verifyCommand.trim() &&
+      (!input.plannedTest || input.initialTestStillCurrent?.() === true) &&
       (current.verifyCommandRevision ?? 0) === verifyCommandRevision
     );
   };
@@ -468,6 +479,10 @@ export async function executeScopedBotEdit(input: {
     );
   } else {
     const proposedSources = new Map(sources);
+    for (const file of paths) {
+      if (input.draftSources?.has(file))
+        proposedSources.set(file, input.draftSources.get(file) ?? null);
+    }
     for (const edit of previous?.edits ?? []) {
       proposedSources.set(edit.path, edit.content);
     }
@@ -492,7 +507,7 @@ export async function executeScopedBotEdit(input: {
       'Requested a live edit proposal for the authorized files.',
       '已请求实时模型为授权文件生成修改。',
     );
-    const userPrompt = `Goal: ${goal}\nProject artifacts: ${context}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized files at committed HEAD'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
+    const userPrompt = `${input.plannedTest ? 'Implement the frozen initialization scope. Set package.json scripts.test to exactly ' + input.plannedTest + ' and write real assertion-bearing tests.\\n' : ''}Goal: ${goal}\nProject artifacts: ${context}${input.draftStillCurrent ? '\nUse OpenSpec YAML frontmatter: id, project, description, type, version (semver), status, depends_on, updated_at. PRDs include EARS and GIVEN WHEN THEN. Label proposal premises [user_fact], [code_fact: path:line] or [assumption].' : ''}\n${previous ? 'Authorized files after replaying the saved failed proposal' : 'Authorized files at committed HEAD'}: ${JSON.stringify([...proposedSources].map(([path, content]) => ({path, content})))}`;
     input.onExchange?.('worker-request', userPrompt);
     const isTransientProposalGlitch = (reason: string): boolean =>
       /(empty response|timed out|timeout|econnreset|etimedout|502|503|504|429|rate limit|overloaded|socket hang up)/i.test(
@@ -683,8 +698,25 @@ export async function executeScopedBotEdit(input: {
     verifiedTree,
   ]);
   const testPolicy = await candidateTestPolicy(git, path, baseCommit);
+  const initialPackage =
+    !!input.plannedTest &&
+    sources.get('package.json') === null &&
+    initialPackageMatches(edits.get('package.json'), input.plannedTest);
+  if (input.plannedTest) {
+    const quality = analyzeTestQualityInDiff(patch);
+    if (
+      !initialPackage ||
+      !quality.testCaseCount ||
+      !quality.assertionCount ||
+      !quality.passed
+    )
+      return failure(
+        'The initialization candidate needs the planned test script and tests with assertions.',
+        '初始化候选需要与冻结计划一致的测试脚本和带断言的测试用例。',
+      );
+  }
   const violations = [
-    ...guardCandidatePatch(patch, staged, paths),
+    ...guardCandidatePatch(patch, staged, paths, 'engineer', initialPackage),
     ...protectedTestChanges(staged, testPolicy.values()).map(
       file => `Candidate changes a protected testing input: ${file}`,
     ),
@@ -723,6 +755,22 @@ export async function executeScopedBotEdit(input: {
   const runCommand = async (checkout: string) => {
     if (!verificationStillCurrent()) {
       throw new Error('The registered verification command changed');
+    }
+    if (input.draftStillCurrent) {
+      const start = Date.now();
+      const errors = staged.flatMap(file =>
+        checkDraftDocument(
+          file,
+          readFileSync(worktrees.resolveInside(checkout, file), 'utf8'),
+        ),
+      );
+      return {
+        exitCode: errors.length ? 1 : 0,
+        stdout: staged.join(', '),
+        stderr: errors.join('\n'),
+        timedOut: false,
+        durationMs: Date.now() - start,
+      };
     }
     const observed = await observeScopedFiles(checkout, paths, () =>
       runner.runCommandString(
@@ -852,6 +900,14 @@ export async function executeScopedBotEdit(input: {
       );
     }
   }
+  if (
+    input.plannedTest &&
+    !/^(?:#|ℹ) pass [1-9]\d*\s*$/m.test(verification.stdout)
+  )
+    return failure(
+      'Initialization executed no passing tests.',
+      '初始化验证未提供通过用例的证据。',
+    );
   if (verification.exitCode !== 0 || verification.timedOut) {
     return verifyFailed(verification);
   }

@@ -8,6 +8,8 @@ import {
   registerNativeProviderPrompt,
 } from './native-provider-prompts.ts';
 
+import {parseMcpForm} from '../../shared/mcp-form.ts';
+
 export const MCP_ELICITATION = 'mcpServer/elicitation/request';
 const timeoutMs = 90_000;
 
@@ -44,6 +46,7 @@ export class CodexApprovals {
       turnId: string;
       cwd: string;
       mountedHost: boolean;
+      projectRepoId?: string;
       hasGroundedChange?: (changeId: string) => boolean;
     },
     respond: (result: object) => unknown,
@@ -65,16 +68,25 @@ export class CodexApprovals {
     const meta = providerRecord(params._meta);
     const server = String(params.serverName ?? '');
     const schema = providerRecord(params.requestedSchema);
+    let form: ReturnType<typeof parseMcpForm> | undefined;
+    let unsupportedReason: string | undefined;
+    if (mcp && params.mode !== 'url') {
+      try {
+        if (
+          !['form', 'openai/form', 'openaiForm'].includes(String(params.mode))
+        )
+          throw Error('Unsupported MCP elicitation mode');
+        form = parseMcpForm(schema);
+      } catch (error) {
+        unsupportedReason =
+          error instanceof Error ? error.message : String(error);
+      }
+    }
     const approval =
-      mcp &&
       params.mode === 'form' &&
+      form?.questions.length === 0 &&
       meta.codex_approval_kind === 'mcp_tool_call' &&
-      typeof meta.tool_name === 'string' &&
-      schema.type === 'object' &&
-      schema.properties !== null &&
-      typeof schema.properties === 'object' &&
-      !Array.isArray(schema.properties) &&
-      Object.keys(providerRecord(schema.properties)).length === 0;
+      typeof meta.tool_name === 'string';
     const args = providerRecord(meta.tool_params);
     const tool = approval
       ? String(meta.tool_name)
@@ -88,6 +100,15 @@ export class CodexApprovals {
       scope.mountedHost &&
       server === 'harnessless' &&
       (tool === 'plan_update' ||
+        ((tool === 'workspace_list_projects' ||
+          tool === 'thread_list_status') &&
+          Object.keys(args).length === 0) ||
+        ((tool === 'repo_inspect' || tool === 'workspace_probe_repo') &&
+          !!scope.projectRepoId &&
+          args.repoId === scope.projectRepoId &&
+          Object.keys(args).every(key =>
+            ['repoId', 'focusQuery'].includes(key),
+          )) ||
         (tool === 'spec_workflow_run' &&
           (args.action === 'status' ||
             (args.action === 'ground' &&
@@ -101,7 +122,6 @@ export class CodexApprovals {
       respond(result('cancel'));
       return;
     }
-    const form = mcp && !approval && params.mode !== 'url';
     const reason = String(params.message ?? params.reason ?? '');
     const detail = [
       reason,
@@ -109,8 +129,8 @@ export class CodexApprovals {
       scope.threadId,
       approval
         ? JSON.stringify(meta.tool_params)
-        : form
-          ? JSON.stringify(schema)
+        : unsupportedReason
+          ? unsupportedReason
           : String(
               params.url ??
                 params.command ??
@@ -135,17 +155,8 @@ export class CodexApprovals {
       status: 'pending',
       expiresAt: new Date(Date.now() + timeoutMs).toISOString(),
       mcpElicitation: mcp || undefined,
-      questions: form
-        ? [
-            {
-              question: reason,
-              header: detail + '\nJSON',
-              allowsOther: true,
-              multiSelect: false,
-              options: [],
-            },
-          ]
-        : [],
+      unsupportedReason,
+      questions: form?.questions ?? [],
     };
     const finish = (
       status: NativeProviderPrompt['status'],
@@ -183,18 +194,16 @@ export class CodexApprovals {
       } else if (answer.action === 'deny') {
         reply('decline');
         finish('answered', 'deny');
-      } else if (form) {
-        if (answer.action !== 'answer')
-          throw new Error('Enter a JSON object for the MCP form.');
-        const obj: unknown = JSON.parse(answer.answers[0]?.other ?? '');
-        if (!obj || typeof obj !== 'object' || Array.isArray(obj))
-          throw new Error('Expected a JSON object.');
-        reply('accept', obj);
+      } else if (unsupportedReason) {
+        throw Error(unsupportedReason);
+      } else if (form?.questions.length) {
+        if (answer.action !== 'answer') throw Error('请填写表单');
+        reply('accept', form.content(answer.answers));
         finish('answered', 'answer');
       } else {
         if (answer.action !== 'allow')
           throw new Error('Expected an approval decision.');
-        reply('accept', approval ? {} : undefined);
+        reply('accept', form ? {} : undefined);
         finish('answered', 'allow');
       }
     });
