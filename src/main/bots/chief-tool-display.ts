@@ -62,6 +62,19 @@ function compactStringList(value: unknown, limit = 16): string[] | undefined {
   return items.length > 0 ? items : undefined;
 }
 
+function publicationSummary(value: unknown): string | undefined {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('files' in value) ||
+    !('publishedAt' in value)
+  )
+    return;
+  const files = compactStringList(value.files, 16);
+  if (files && typeof value.publishedAt === 'string')
+    return `Published to project at ${value.publishedAt}: ${files.join(', ')}`;
+}
+
 export function chiefToolOutput(result: unknown): string | undefined {
   if (Array.isArray(result)) {
     const rows = result.slice(0, 32).flatMap(entry => {
@@ -86,13 +99,19 @@ export function chiefToolOutput(result: unknown): string | undefined {
         typeof rec.lastSummary === 'string' && rec.lastSummary.trim()
           ? rec.lastSummary.trim().replace(/\s+/g, ' ').slice(0, 120)
           : '';
-      return [[prefix, ...meta, ...(summary ? [summary] : [])].join(' · ')];
+      return [
+        [prefix, ...meta, summary, publicationSummary(rec.lastDraftPublication)]
+          .filter(Boolean)
+          .join(' · '),
+      ];
     });
     return rows.join('\n') || undefined;
   }
   if (!result || typeof result !== 'object') return undefined;
   const record = result as Record<string, unknown>;
   const selected: Record<string, unknown> = {};
+  const publication = publicationSummary(record.lastDraftPublication);
+  if (publication) selected.lastDraftPublication = publication;
   for (const key of PRIMITIVE_OUTPUT_KEYS) {
     const value = record[key];
     if (typeof value === 'string' && value.trim()) {

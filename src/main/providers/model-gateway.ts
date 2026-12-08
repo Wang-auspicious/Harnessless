@@ -2043,7 +2043,8 @@ export class ModelGatewayEngine {
     readonly readOnly?: boolean;
     readonly toolsOverride?: string;
     readonly toolFree?: boolean;
-    readonly autoApproveWorktreeEdits?: boolean;
+    readonly outputSchema?: LocalCliInvokeRequest['outputSchema'];
+    readonly scopedWorktree?: boolean;
     readonly signal?: AbortSignal;
     readonly cliTimeoutMs?: number;
     readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
@@ -2167,7 +2168,8 @@ export class ModelGatewayEngine {
           ? {requirePinnedPi: true}
           : {}),
         strictToolFree: input.toolFree,
-        autoApproveWorktreeEdits: input.autoApproveWorktreeEdits,
+        outputSchema: input.outputSchema,
+        scopedWorktree: input.scopedWorktree,
         onNativePrompt: input.onNativePrompt,
         onNativeImage: input.onNativeImage,
         onWebFetch: input.onWebFetch,
@@ -2244,7 +2246,10 @@ export class ModelGatewayEngine {
           !result.terminalExit &&
           !result.hasNativeImage &&
           !result.toolTraces?.some(
-            trace => trace.publication || trace.artifactOpen,
+            trace =>
+              trace.publication ||
+              trace.artifactOpen ||
+              (input.scopedWorktree && trace.ok === true && trace.fileChange),
           ))
       ) {
         lastError = cliFailure(result);

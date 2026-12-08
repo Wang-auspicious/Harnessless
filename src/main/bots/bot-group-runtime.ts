@@ -52,6 +52,7 @@ import {
 import type {BotWorkspaceStore} from './bot-workspace.ts';
 
 export interface GroupMemberInvokeInput {
+  readonly coldReview?: boolean;
   readonly group: BotGroup;
   readonly member: BotGroupMember;
   readonly bot: BotManifest;
@@ -662,6 +663,7 @@ export class BotGroupRuntime {
   }
 
   async sendMessage(input: {
+    readonly coldReview?: boolean;
     readonly groupId: string;
     readonly threadId?: string;
     readonly text: string;
@@ -761,9 +763,11 @@ export class BotGroupRuntime {
         return Boolean(bot && bot.status !== 'paused');
       });
 
-      const history = this.store.listMessages(input.groupId, threadId, {
-        limit: 200,
-      });
+      const history = input.coldReview
+        ? []
+        : this.store.listMessages(input.groupId, threadId, {
+            limit: 200,
+          });
       const turns: BotGroupTurn[] = [];
       const pendingContexts = new Map<string, string>();
 
@@ -771,7 +775,10 @@ export class BotGroupRuntime {
         const bot = botsById.get(botId);
         const member = group.members.find(m => m.botId === botId);
         if (!bot || !member) continue;
-        const turn = this.buildTurnRecord(bot, member.sessionId);
+        const turn = {
+          ...this.buildTurnRecord(bot, member.sessionId),
+          ...(input.coldReview ? {coldReview: true} : {}),
+        };
         turns.push(
           input.composerRun
             ? {
@@ -1096,9 +1103,11 @@ export class BotGroupRuntime {
       activeSessionId = member.sessionId;
       const startedMs = Date.now();
       const home = isBotHomeRoom(group.id);
-      const run = this.store
+      const requestedTurn = this.store
         .getMessage(delivery.messageId)
-        ?.turns.find(t => t.operationId === delivery.operationId)?.composerRun;
+        ?.turns.find(t => t.operationId === delivery.operationId);
+      const run = requestedTurn?.composerRun;
+      const coldReview = requestedTurn?.coldReview === true;
       const cli = run?.cliId ?? bot.primaryCli;
       const previousCli = member.nativeCli ?? bot.primaryCli;
       const native =
@@ -1373,6 +1382,7 @@ export class BotGroupRuntime {
       };
 
       const invokeInput: GroupMemberInvokeInput = {
+        coldReview,
         group,
         member: {
           ...member,
@@ -1504,7 +1514,10 @@ export class BotGroupRuntime {
       const durationMs =
         outcome.durationMs ?? Math.max(0, Date.now() - startedMs);
 
-      if (outcome.providerSessionId || outcome.transcriptPath) {
+      if (
+        !coldReview &&
+        (outcome.providerSessionId || outcome.transcriptPath)
+      ) {
         this.store.updateMemberSession(
           delivery.groupId,
           bot.id,
@@ -1688,7 +1701,7 @@ export class BotGroupRuntime {
           groupId: delivery.groupId,
           message: settledMsg,
         });
-        if (!isBotHomeRoom(delivery.groupId))
+        if (!coldReview && !isBotHomeRoom(delivery.groupId))
           await this.handOffMentions(
             delivery.groupId,
             delivery.messageId,
@@ -1755,7 +1768,7 @@ export class BotGroupRuntime {
   ): Promise<GroupMemberInvokeResult> {
     const offlineDeterministic =
       process.env['HARNESSLESS_OFFLINE_DETERMINISTIC'] === '1';
-    const allowTools = !offlineDeterministic;
+    const allowTools = !offlineDeterministic && !input.coldReview;
     const startedMs = Date.now();
     const route = input.bot.providerRoute;
     if (route && (offlineDeterministic || !this.gateway.invokeBotProvider))
@@ -1765,6 +1778,7 @@ export class BotGroupRuntime {
       input.group.projectPath || this.botWorkspaces.botDirectory(input.bot.id);
     const cliId = input.bot.primaryCli;
     const canUsePersistent =
+      !input.coldReview &&
       !route &&
       !offlineDeterministic &&
       !process.env['NODE_TEST_CONTEXT'] &&
@@ -1893,12 +1907,12 @@ export class BotGroupRuntime {
     const res = route
       ? await this.gateway.invokeBotProvider!({
           route,
-          sessionId: input.sessionId,
+          sessionId: input.coldReview ? input.operationId : input.sessionId,
           cwd: input.group.projectPath || undefined,
           systemPrompt: input.systemPrompt,
           userPrompt: input.userPrompt,
           signal: input.signal,
-          textOnly: !input.group.projectPath,
+          textOnly: input.coldReview || !input.group.projectPath,
           onResponseText: text => input.onStream?.({liveText: text}),
         })
       : await this.gateway.invokeAgentModel({
@@ -1911,9 +1925,11 @@ export class BotGroupRuntime {
           modelOverride: input.bot.model || undefined,
           thinkingLevel: input.thinkingLevel,
           cwd,
-          sessionFile: input.sessionFile,
-          persistSession: true,
-          resumeSessionId: input.member.providerSessionId,
+          sessionFile: input.coldReview ? undefined : input.sessionFile,
+          persistSession: !input.coldReview,
+          resumeSessionId: input.coldReview
+            ? undefined
+            : input.member.providerSessionId,
           signal: input.signal,
           systemPrompt: input.systemPrompt,
           userPrompt: input.userPrompt,

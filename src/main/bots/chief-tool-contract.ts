@@ -50,10 +50,13 @@ const option = dslObject({id: dslIdentifier, label: title, tradeoff: goal});
 
 export const chiefToolSchemas = {
   workspace_list_projects: dslObject({}),
-  workspace_probe_repo: dslObject({
-    repoId: dslIdentifier,
-    focusQuery: dslString(1500),
-  }),
+  workspace_probe_repo: dslObject(
+    {
+      repoId: dslIdentifier,
+      focusQuery: dslOptional(dslString(1500, 0)),
+    },
+    ['focusQuery'],
+  ),
   thread_spawn: dslObject(
     {
       repoId: dslOptional(dslIdentifier),

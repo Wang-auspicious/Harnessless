@@ -30,6 +30,7 @@ export interface PersistentCliLaunchSpec {
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly systemPrompt?: string;
   readonly readOnly?: boolean;
+  readonly hostToolsOnly?: boolean;
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
@@ -51,7 +52,6 @@ export interface PersistentCliTurnRequest {
   readonly onToolEvent?: (event: CliLiveToolEvent) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
   readonly hostPermission?: import('../project-operation-permission.ts').ProjectHostPermission;
-  readonly userApprovedFreeze?: boolean;
   readonly promptTimeoutMs?: number;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
@@ -86,5 +86,6 @@ export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
     isolateExtensions: Boolean(spec.isolateExtensions),
     skillDirs: spec.skillDirs ?? [],
     hasHostBridge: Boolean(spec.hostBridge),
+    hostToolsOnly: Boolean(spec.hostToolsOnly),
   });
 }

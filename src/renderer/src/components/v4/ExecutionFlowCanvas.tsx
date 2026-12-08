@@ -975,9 +975,7 @@ export function ExecutionFlowCanvas({
                           ).nodes.flatMap(n => n.runLogs ?? [])
                         : [];
                   const nodeOnlyLogs: readonly FlowNodeRunLogEntry[] =
-                    selectedNode?.runLogs?.length
-                      ? selectedNode.runLogs
-                      : allStageLogs;
+                    selectedNode?.runLogs ?? [];
                   const baseLogs =
                     logScope === 'all' || activeLevel.level === 'overview'
                       ? allStageLogs

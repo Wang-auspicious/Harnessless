@@ -165,8 +165,7 @@ export interface LocalCliInvokeRequest {
   readonly onNativeTerminal?: (terminalId: string) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
   readonly hostPermission?: import('../session/project-operation-permission.ts').ProjectHostPermission;
-  readonly autoApproveWorktreeEdits?: boolean;
-  readonly userApprovedFreeze?: boolean;
+  readonly scopedWorktree?: boolean;
   readonly promptTimeoutMs?: number;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onWebFetch?: (
@@ -193,6 +192,8 @@ export interface LocalCliInvokeRequest {
   readonly enableTools?: boolean;
   readonly toolsOverride?: string;
   readonly strictToolFree?: boolean;
+  readonly hostToolsOnly?: boolean;
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
   readonly decisionSession?: CodexDecisionSession;
   readonly decisionDelta?: string;
   readonly requireProviderEvidence?: true;
@@ -2254,10 +2255,13 @@ async function invokeLocalCliUnchecked(
     };
   if (
     req.cliId === 'codex' &&
-    (req.strictToolFree || (req.enableTools && req.onNativePrompt))
+    (req.strictToolFree ||
+      req.hostToolsOnly ||
+      req.scopedWorktree ||
+      (req.enableTools && req.onNativePrompt))
   ) {
     const request =
-      !req.strictToolFree && runtimeCliBridgeEnv
+      !req.scopedWorktree && !req.strictToolFree && runtimeCliBridgeEnv
         ? {...req, extraEnv: {...runtimeCliBridgeEnv, ...req.extraEnv}}
         : req;
     return invokeCodexDecision(

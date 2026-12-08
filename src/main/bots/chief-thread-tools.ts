@@ -480,6 +480,13 @@ export function projectChiefTwinGraph(
   }
   return result;
 }
+function failureSignal(error: unknown): 'blocked' | 'failed' {
+  return error instanceof ForgeError &&
+    ['POLICY_DENIED', 'FORBIDDEN_PATH', 'UNAUTHORIZED'].includes(error.code)
+    ? 'blocked'
+    : 'failed';
+}
+
 function conflict(message: string): never {
   throw new ForgeError('CONFLICT', message, 409);
 }
@@ -730,6 +737,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
     return eventId;
   }
+  function lastDraftPublication(threadId: string) {
+    const row = sql
+      .prepare(
+        "SELECT id,created_at,data_json FROM chief_thread_events WHERE thread_id=? AND kind='draft-documents-written' ORDER BY id DESC LIMIT 1",
+      )
+      .get(threadId);
+    if (!row) return undefined;
+    const {workflowId, files} = JSON.parse(String(row.data_json));
+    return {
+      eventId: Number(row.id),
+      publishedAt: String(row.created_at),
+      workflowId,
+      files,
+    };
+  }
   function history(threadId: string, kind: string) {
     return sql
       .prepare(
@@ -892,7 +914,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
         status(thread.id, 'failed', message);
         master.chiefHeartbeat.observe({
           threadId: thread.id,
-          kind: 'failed',
+          kind: failureSignal(error),
           detail: message.slice(0, 600),
         });
       }
@@ -1534,9 +1556,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 goal: spec.goal,
                 paths: spec.fileScope,
                 maxFiles: draft ? EMPTY_REPO_SCAFFOLD_MAX_FILES : maxFiles,
-                context:
+                context: [
                   capsule ??
-                  'Original thread brief (background): ' + thread.goal,
+                    'Original thread brief (background): ' + thread.goal,
+                  ...(draft
+                    ? [
+                        'Business request: ' + draft.rawRequest,
+                        'Grounding evidence: ' +
+                          JSON.stringify(draft.grounding.evidenceItems),
+                        'Unresolved review findings: ' +
+                          JSON.stringify(
+                            draft.critiqueFindings.filter(
+                              item => item.status === 'open',
+                            ),
+                          ),
+                      ]
+                    : []),
+                ].join('\n'),
                 isEn: source.language === 'en',
                 allowCli: true,
                 onExchange: (kind, text, model) =>
@@ -1743,6 +1779,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             expectedType: draftDocumentType(file),
           });
         }
+        master.specWorkflows.recordDraftDocuments(
+          draft.id,
+          documents.map(d => d.file),
+        );
         event(thread.id, 'draft-documents-written', {
           workflowId: draft.id,
           files: documents.map(d => d.file),
@@ -3680,7 +3720,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       status(thread.id, 'failed', message);
       master.chiefHeartbeat.observe({
         threadId: thread.id,
-        kind: 'failed',
+        kind: failureSignal(error),
         detail: message.slice(0, 600),
       });
       if (orchMeta) {
@@ -3858,8 +3898,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (!origin) deny('找不到可信的原始人类消息。');
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
+      if (
+        input.threadKind === 'engineering' &&
+        !input.orchTaskId &&
+        !scope.length &&
+        input.autoStart !== false
+      )
+        deny(
+          'Engineering dispatch needs targetFiles listing the exact project-relative files or a frozen orchTaskId. Queue with autoStart=false or use discussionOnly for a text-only request.',
+        );
       const effectiveMode = input.mode ?? 'single_worker';
-      const readOnlyReviewIntent = isReadOnlyReviewThreadIntent(input);
+      const draftRepo =
+        input.repoId && source.authorizedRepoIds.includes(input.repoId)
+          ? store.getRepository(input.repoId)
+          : null;
+      const scopedDraft =
+        input.threadKind === 'engineering' &&
+        draftRepo &&
+        scope.length &&
+        ['pm-analyst', 'architect-lead', 'qa-visual-verifier'].includes(
+          input.botId ?? '',
+        ) &&
+        draftDocumentWorkflow(
+          master.specWorkflows.store.list(draftRepo.localPath),
+          scope,
+        );
+      const readOnlyReviewIntent =
+        !scopedDraft && isReadOnlyReviewThreadIntent(input);
       if (
         input.discussionOnly &&
         (scope.length ||
@@ -4253,6 +4318,15 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           throw error;
         }
       }
+      const publication = scopedDraft && lastDraftPublication(id);
+      if (publication && publication.workflowId === scopedDraft.id) {
+        return {
+          ...get(id),
+          draftPublication: publication,
+          nextAction:
+            'The listed files are on disk. If they complete the requested deliverable, report their paths and end the turn. Otherwise continue the remaining requested work from this receipt. No asynchronous report is pending for this edit.',
+        };
+      }
       return get(id);
     },
     thread_list_status(input: ChiefToolInput<'thread_list_status'>) {
@@ -4277,6 +4351,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const ended = new Set(finished.map(r => r.data.workerId));
           return {
             ...t,
+            lastDraftPublication: lastDraftPublication(t.id),
             terminal: null,
             checkpoints: history(t.id, 'checkpoint').map(r => r.data),
             lastGate: history(t.id, 'gate').at(-1)?.data ?? null,
@@ -4875,6 +4950,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
       const thread = get(input.threadId, true);
       const inspectPath = resolveThreadInspectPath(thread);
+      const publication = lastDraftPublication(thread.id);
       if (!inspectPath) {
         return {
           worktreePath: thread.worktreePath,
@@ -4885,17 +4961,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           untrackedFiles: [],
           outOfScopeFiles: [],
           frozenFilesTouched: [],
+          lastDraftPublication: publication,
           diffStat: '(no active worktree or repository path on disk)',
           diffExcerpt: '',
           addedLines: [],
         };
       }
-      return inspectThreadWorktreeDiff({
-        worktreePath: inspectPath,
-        baseCommit: thread.baseCommit,
-        targetFiles: thread.targetFiles,
-        maxDiffChars: input.maxDiffChars,
-      });
+      return {
+        lastDraftPublication: publication,
+        ...inspectThreadWorktreeDiff({
+          worktreePath: inspectPath,
+          baseCommit: thread.baseCommit,
+          targetFiles: thread.targetFiles,
+          maxDiffChars: input.maxDiffChars,
+        }),
+      };
     },
     thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
       const thread = get(input.threadId, true);

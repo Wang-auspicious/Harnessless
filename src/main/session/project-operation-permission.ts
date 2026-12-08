@@ -74,7 +74,12 @@ export function projectControlOperation(
     case 'workspace_list_projects':
       return only();
     case 'repo_inspect':
-      return only();
+      return (
+        only() ||
+        (args.view === 'summary' &&
+          args.repoId === session.repoId &&
+          only('repoId', 'view'))
+      );
     case 'thread_list_status':
       return (
         only('sessionId') &&
@@ -128,7 +133,8 @@ export function turnHostPermission(
   session: MasterSession,
   singleProject: boolean,
   existingDraft?: (changeId: string) => boolean,
-  statusOnlyReadsRecords?: () => boolean,
+  statusOnlyReadsRecords?: (workflowId?: string, changeId?: string) => boolean,
+  explicitFreezeTarget?: string,
 ) {
   const receipts: {
     key: string;
@@ -164,9 +170,19 @@ export function turnHostPermission(
     (Boolean(grant()) &&
       (projectControlOperation(tool, args, session) ||
         (tool === 'spec_workflow_run' &&
+          args.action === 'freeze' &&
+          explicitFreezeTarget !== undefined &&
+          args.workflowId === explicitFreezeTarget &&
+          Object.keys(args).every(k => k === 'action' || k === 'workflowId')) ||
+        (tool === 'spec_workflow_run' &&
           args.action === 'status' &&
-          Object.keys(args).length === 1 &&
-          statusOnlyReadsRecords?.() === true) ||
+          Object.keys(args).every(k =>
+            ['action', 'workflowId', 'changeId'].includes(k),
+          ) &&
+          (args.workflowId === undefined ||
+            typeof args.workflowId === 'string') &&
+          (args.changeId === undefined || typeof args.changeId === 'string') &&
+          statusOnlyReadsRecords?.(args.workflowId, args.changeId) === true) ||
         (tool === 'spec_workflow_run' &&
           args.action === 'ground' &&
           typeof args.changeId === 'string' &&

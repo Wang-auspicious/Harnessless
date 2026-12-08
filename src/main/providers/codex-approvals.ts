@@ -48,8 +48,6 @@ export class CodexApprovals {
       cwd: string;
       mountedHost: boolean;
       hostPermission?: ProjectHostPermission;
-      autoApproveWorktreeEdits?: boolean;
-      userApprovedFreeze?: boolean;
       promptTimeoutMs?: number;
     },
     respond: (result: object) => unknown,
@@ -98,28 +96,12 @@ export class CodexApprovals {
         : method.includes('commandExecution')
           ? 'Bash'
           : 'Edit';
-    if (!mcp && scope.autoApproveWorktreeEdits === true) {
-      respond(result('accept'));
-      return;
-    }
-    const explicitFreezeApproved =
-      approval &&
-      scope.mountedHost &&
-      server === 'harnessless' &&
-      tool === 'spec_workflow_run' &&
-      args.action === 'freeze' &&
-      scope.userApprovedFreeze === true;
     if (
       approval &&
       scope.mountedHost &&
       server === 'harnessless' &&
-      (explicitFreezeApproved ||
-        (scope.hostPermission?.autonomous(tool, args) ??
-          tool === 'plan_update'))
+      (scope.hostPermission?.autonomous(tool, args) ?? tool === 'plan_update')
     ) {
-      if (explicitFreezeApproved) {
-        scope.hostPermission?.confirmed(tool, args);
-      }
       respond(result('accept', {}));
       return;
     }

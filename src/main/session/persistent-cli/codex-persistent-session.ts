@@ -1,3 +1,7 @@
+import {
+  restrictedCodexArgs,
+  restrictedCodexThread,
+} from '../../providers/codex-host-tools.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {
@@ -219,6 +223,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
     args.push('-c', 'notify=[]');
     args.push('--enable', 'default_mode_request_user_input');
 
+    if (spec.hostToolsOnly) args.push(...restrictedCodexArgs);
     const hostBridgeArgs = buildCliHostBridgeArgs('codex', spec.hostBridge);
     if (hostBridgeArgs.length > 0) {
       args.push(...hostBridgeArgs);
@@ -350,6 +355,20 @@ export class CodexPersistentSession implements PersistentCliHandle {
           const openMethod = this.spec.resumeSessionId
             ? 'thread/resume'
             : 'thread/start';
+          let restricted;
+          if (this.spec.hostToolsOnly) {
+            const settings = await this.request('config/read', {
+              cwd: this.spec.cwd,
+              includeLayers: false,
+            });
+            if (!settings.config)
+              throw new Error('Codex configuration unavailable.');
+            restricted = restrictedCodexThread(
+              asObj(settings.config).mcp_servers,
+              true,
+              Boolean(this.spec.resumeSessionId),
+            );
+          }
           const openResult = await this.request(openMethod, {
             ...(this.spec.resumeSessionId
               ? {threadId: this.spec.resumeSessionId}
@@ -357,15 +376,25 @@ export class CodexPersistentSession implements PersistentCliHandle {
             ...(requestedModel ? {model: requestedModel} : {}),
             cwd: this.spec.cwd,
             ...(this.spec.systemPrompt?.trim()
-              ? {developerInstructions: this.spec.systemPrompt.trim()}
+              ? {
+                  [restricted ? 'baseInstructions' : 'developerInstructions']:
+                    this.spec.systemPrompt.trim(),
+                }
               : {}),
-            ...(this.spec.readOnly ? {sandbox: 'read-only'} : {}),
+            ...(restricted ??
+              (this.spec.readOnly ? {sandbox: 'read-only'} : {})),
           });
           const thread = asObj(openResult.thread);
           const openedId = typeof thread.id === 'string' ? thread.id : '';
           if (!openedId) {
             throw new Error('Codex app-server did not return a thread ID.');
           }
+          if (
+            this.spec.hostToolsOnly &&
+            requestedModel &&
+            openResult.model !== requestedModel
+          )
+            throw new Error('Codex did not open the selected Chief model.');
           this.threadId = openedId;
           if (typeof openResult.model === 'string' && openResult.model) {
             this.currentModel = openResult.model;
@@ -546,6 +575,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
         ...(req.model?.trim() ? {model: req.model.trim()} : {}),
         effort,
         summary: 'auto',
+        ...(this.spec.hostToolsOnly ? {environments: []} : {}),
         input: buildCodexTurnInput(req.prompt, req.inputImages),
       })
         .then(result => {
@@ -699,7 +729,6 @@ export class CodexPersistentSession implements PersistentCliHandle {
             cwd: this.spec.cwd,
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
             hostPermission: turn.req.hostPermission,
-            userApprovedFreeze: turn.req.userApprovedFreeze,
             promptTimeoutMs: turn.req.promptTimeoutMs,
           },
           result => this.writeFrame({id: rpcId, result}),

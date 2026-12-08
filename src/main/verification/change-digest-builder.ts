@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import {basename, extname, join, relative, resolve, sep} from 'node:path';
 import {promisify} from 'node:util';
 import type {
@@ -233,51 +233,49 @@ function discoverRunnableProbes(
 
 function discoverEvidenceProbesFromDocs(
   workspacePath: string,
+  changeId: string | null,
 ): LiveAcceptanceProbeEntry[] {
   const changesDir = join(workspacePath, 'docs', 'changes');
   if (!existsSync(changesDir)) return [];
   const entries: LiveAcceptanceProbeEntry[] = [];
   try {
-    const dirs = readdirSync(changesDir, {withFileTypes: true}).filter(d =>
-      d.isDirectory(),
-    );
-    for (const d of dirs.slice(0, 3)) {
-      const testPath = join(changesDir, d.name, 'test.md');
-      const evidencePath = join(changesDir, d.name, 'evidence.md');
-      const sourceText = existsSync(evidencePath)
-        ? readFileSync(evidencePath, 'utf8')
-        : existsSync(testPath)
-          ? readFileSync(testPath, 'utf8')
-          : '';
-      if (!sourceText) continue;
-      for (const line of sourceText.split(/\r?\n/)) {
-        const m =
-          /^\|\s*`?(PROBE-[A-Za-z0-9_-]+|AC-[A-Za-z0-9_-]+|TC-[A-Za-z0-9_-]+)`?\s*\|\s*([^|]+)\|\s*([^|]*)\|/.exec(
-            line.trim(),
-          );
-        if (!m) continue;
-        const id = m[1]!.trim();
-        const title = m[2]!.trim();
-        const rest = line.toLowerCase();
-        const status: LiveAcceptanceProbeEntry['status'] =
-          rest.includes('pass') || rest.includes('通过') || rest.includes('✅')
-            ? 'passed'
-            : rest.includes('fail') ||
-                rest.includes('失败') ||
-                rest.includes('❌')
-              ? 'failed'
-              : 'pending';
-        entries.push({
-          id,
-          title,
-          kind: /browser|playwright|chromium|ui|截图/.test(rest)
-            ? 'ui_browser'
-            : /agent|bot|mcp|回复/.test(rest)
-              ? 'agent_runtime'
-              : 'cli_api',
-          status,
-        });
-      }
+    if (!changeId) return [];
+    const evidencePath = join(changesDir, changeId, 'evidence.md');
+    const testPath = join(changesDir, changeId, 'test.md');
+    const hasReceipt = existsSync(evidencePath);
+    const sourceText = hasReceipt
+      ? readFileSync(evidencePath, 'utf8')
+      : existsSync(testPath)
+        ? readFileSync(testPath, 'utf8')
+        : '';
+    if (!sourceText) return [];
+    for (const line of sourceText.split(/\r?\n/)) {
+      const m =
+        /^\|\s*`?(PROBE-[A-Za-z0-9_-]+|AC-[A-Za-z0-9_-]+|TC-[A-Za-z0-9_-]+)`?\s*\|\s*([^|]+)\|\s*([^|]*)\|/.exec(
+          line.trim(),
+        );
+      if (!m) continue;
+      const id = m[1]!.trim();
+      const title = m[2]!.trim();
+      const rest = line.toLowerCase();
+      const result = m[3]!.trim();
+      const status: LiveAcceptanceProbeEntry['status'] = !hasReceipt
+        ? 'pending'
+        : /^(?:pass(?:ed)?|通过|✅)$/i.test(result)
+          ? 'passed'
+          : /^(?:fail(?:ed)?|失败|❌)$/i.test(result)
+            ? 'failed'
+            : 'pending';
+      entries.push({
+        id,
+        title,
+        kind: /browser|playwright|chromium|ui|截图/.test(rest)
+          ? 'ui_browser'
+          : /agent|bot|mcp|回复/.test(rest)
+            ? 'agent_runtime'
+            : 'cli_api',
+        status,
+      });
     }
   } catch {
     // ignore fs scan errors
@@ -467,10 +465,7 @@ function buildOverviewSummary(
     evidencePath && existsSync(evidencePath)
       ? readFileSync(evidencePath, 'utf8')
       : '';
-  const isFrozenEvidence = /status:\s*frozen/i.test(evidenceText);
-  const reviewApproved =
-    /approved\s*\(0 blocking/i.test(evidenceText) ||
-    /Consistency Gate PASS/i.test(evidenceText);
+  const reviewApproved = /approved\s*\(0 blocking/i.test(evidenceText);
   const hasTestScript = runnableProbes.some(p => p.id === 'script-test');
   const hasBuildScript = runnableProbes.some(
     p => p.id === 'script-build' || p.id === 'script-typecheck',
@@ -479,6 +474,12 @@ function buildOverviewSummary(
     p => p.id === 'script-acceptance' || p.id === 'script-verify',
   );
   const hasVisualEvidence = visualArtifacts.length > 0;
+  const browserProbes = docProbes.filter(p => p.kind === 'ui_browser');
+  const browserStatus = browserProbes.some(p => p.status === 'failed')
+    ? 'failed'
+    : browserProbes.length && browserProbes.every(p => p.status === 'passed')
+      ? 'passed'
+      : 'pending';
 
   const passedDocProbes = docProbes.filter(p => p.status === 'passed').length;
   const totalDocProbes = docProbes.length;
@@ -489,21 +490,48 @@ function buildOverviewSummary(
     evidenceText,
   );
   if (countMatch) {
-    testPassed = Number(countMatch[1]) || testPassed;
-    testTotal = Number(countMatch[2]) || testTotal;
+    testPassed = Number(countMatch[1]);
+    testTotal = Number(countMatch[2]);
   }
-  if (ledger?.testTotals && ledger.testTotals.total > testTotal) {
+  if (
+    ledger?.testTotals &&
+    Number.isSafeInteger(ledger.testTotals.total) &&
+    Number.isSafeInteger(ledger.testTotals.passed) &&
+    ledger.testTotals.total >= ledger.testTotals.passed &&
+    ledger.testTotals.passed >= 0
+  ) {
     testPassed = ledger.testTotals.passed;
     testTotal = ledger.testTotals.total;
   }
 
   const ciJobs = ledger?.ciSummary?.jobs ?? [];
-  const ciPassedJobs = ciJobs.filter(j => j.status === 'passed').length;
+  const ciPassedJobs = ciJobs.filter(
+    j => j.status === 'passed' && j.exitCode === 0,
+  ).length;
   const ciPassed =
     ledger?.ciSummary?.status === 'passed' &&
     ciJobs.length > 0 &&
     ciPassedJobs === ciJobs.length;
-  const ciFailed = ledger?.ciSummary?.status === 'failed';
+  const ciFailed =
+    ledger?.ciSummary?.status === 'failed' ||
+    ciJobs.some(
+      j => j.status === 'failed' || (j.exitCode !== null && j.exitCode !== 0),
+    );
+  const stageStatus = (stage: 'build' | 'regression') => {
+    const jobs = ciJobs.filter(j => j.stage === stage);
+    if (
+      jobs.some(
+        j => j.status === 'failed' || (j.exitCode !== null && j.exitCode !== 0),
+      )
+    )
+      return 'failed';
+    return jobs.length &&
+      jobs.every(j => j.status === 'passed' && j.exitCode === 0)
+      ? 'passed'
+      : 'pending';
+  };
+  const build = stageStatus('build');
+  const regression = stageStatus('regression');
   const ciDurSec = ledger?.ciSummary?.totalDurationMs
     ? `${(ledger.ciSummary.totalDurationMs / 1000).toFixed(1)}s`
     : '';
@@ -525,17 +553,15 @@ function buildOverviewSummary(
     {
       id: 'build',
       label: '构建检查',
-      status:
-        ciPassed || (!hasBuildScript && isFrozenEvidence)
-          ? 'passed'
-          : 'pending',
-      statusText: ciPassed
-        ? '通过'
-        : hasBuildScript
-          ? '可运行'
-          : isFrozenEvidence
-            ? '通过'
-            : '待执行',
+      status: build,
+      statusText:
+        build === 'passed'
+          ? '通过'
+          : build === 'failed'
+            ? '失败'
+            : hasBuildScript
+              ? '可运行'
+              : '待执行',
       probeId: runnableProbes.find(
         p => p.id === 'script-build' || p.id === 'script-typecheck',
       )?.id,
@@ -560,48 +586,34 @@ function buildOverviewSummary(
     {
       id: 'integration',
       label: 'Bottom-Up 集成测试',
-      status:
-        ciPassed || (!hasAcceptanceScript && isFrozenEvidence)
-          ? 'passed'
-          : 'pending',
-      statusText: ciPassed
-        ? '通过 (8/8 实机探针)'
-        : hasAcceptanceScript
-          ? '可运行'
-          : isFrozenEvidence
-            ? '通过'
-            : '待执行',
+      status: 'pending',
+      statusText: hasAcceptanceScript ? '可运行' : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-verify')?.id,
     },
     {
       id: 'regression',
       label: '回归测试',
-      status:
-        (ciPassed || isFrozenEvidence) && annotationGate.ok
-          ? 'passed'
-          : ciPassed
-            ? 'passed'
-            : 'pending',
-      statusText: ciPassed
-        ? '通过'
-        : isFrozenEvidence && annotationGate.ok
+      status: regression,
+      statusText:
+        regression === 'passed'
           ? '通过'
-          : '待执行',
+          : regression === 'failed'
+            ? '失败'
+            : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
     },
     {
       id: 'browser',
       label: '浏览器功能测试',
-      status: hasVisualEvidence
-        ? 'passed'
-        : hasAcceptanceScript
-          ? 'pending'
-          : 'pending',
-      statusText: hasVisualEvidence
-        ? '通过'
-        : hasAcceptanceScript
-          ? '可运行'
-          : '待执行',
+      status: browserStatus,
+      statusText:
+        browserStatus === 'passed'
+          ? '通过'
+          : browserStatus === 'failed'
+            ? '失败'
+            : hasAcceptanceScript
+              ? '可运行'
+              : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-acceptance')?.id,
     },
     {
@@ -683,7 +695,7 @@ export async function buildAcceptanceDigest(
       lineEnd: a.lineEnd,
     }));
   const runnableProbes = discoverRunnableProbes(workspacePath);
-  const docProbes = discoverEvidenceProbesFromDocs(workspacePath);
+  const docProbes = discoverEvidenceProbesFromDocs(workspacePath, changeId);
   const evidenceDocs = discoverEvidenceDocs(workspacePath, changeId);
   const visualArtifacts = discoverVisualArtifacts(workspacePath, changeId);
   const loadedLedger = loadWorkspaceExecutionLedger(workspacePath, changeId);
@@ -697,9 +709,9 @@ export async function buildAcceptanceDigest(
     loadedLedger?.ledger ?? null,
   );
 
-  const isGitRepo = Boolean(
-    await runGit(workspacePath, ['rev-parse', '--is-inside-work-tree']),
-  );
+  const gitRoot = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
+  const isGitRepo =
+    !!gitRoot && !relative(gitRoot, realpathSync(workspacePath));
   const branch =
     (isGitRepo &&
       (await runGit(workspacePath, ['branch', '--show-current']))) ||

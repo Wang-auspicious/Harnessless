@@ -281,58 +281,21 @@ test('repository probes can reuse only the mounted session project authorization
   approvals.close();
 });
 
-test('explicit user freeze intent confirms hostPermission and skips redundant popup while external MCP still asks', () => {
-  const prompts: NativeProviderPrompt[] = [];
+test('unattended Codex Workers decline requests to extend file or command permissions', () => {
   const replies: object[] = [];
-  const confirmedCalls: string[] = [];
-  const approvals = new CodexApprovals(
-    p => prompts.push(p),
-    () => {},
-  );
-  const freezeReq = {
-    ...request,
-    _meta: {
-      ...request._meta,
-      tool_name: 'spec_workflow_run',
-      tool_params: {action: 'freeze', workflowId: 'wf-1'},
-    },
-  };
-  approvals.receive(
-    'explicit-freeze',
-    MCP_ELICITATION,
-    freezeReq,
-    {
-      ...scope,
-      userApprovedFreeze: true,
-      hostPermission: {
-        autonomous: () => false,
-        confirmed: (tool, args) =>
-          confirmedCalls.push(`${tool}:${String(args.action)}`),
-      },
-    },
-    r => replies.push(r),
-  );
-  approvals.receive(
-    'external-node-repl',
-    MCP_ELICITATION,
-    {...request, serverName: 'node_repl', _meta: {}},
-    {...scope, userApprovedFreeze: true},
-    r => replies.push(r),
-  );
-  assert.deepEqual(replies, [{action: 'accept', content: {}}]);
-  assert.deepEqual(confirmedCalls, ['spec_workflow_run:freeze']);
-  assert.equal(prompts.length, 1);
-  assert.equal(prompts[0]?.title, 'node_repl · MCP');
-  approvals.close();
-
-  const workerReplies: object[] = [];
-  const workerApprovals = new CodexApprovals(undefined, () => {});
-  workerApprovals.receive(
-    'wk-edit',
-    'item/fileChange/requestApproval',
-    {threadId: 'thread', turnId: 'turn'},
-    {...scope, autoApproveWorktreeEdits: true},
-    r => workerReplies.push(r),
-  );
-  assert.deepEqual(workerReplies, [{decision: 'accept'}]);
+  const approvals = new CodexApprovals(undefined, () => {});
+  for (const [method, params] of [
+    ['item/fileChange/requestApproval', {}],
+    ['item/fileChange/requestApproval', {grantRoot: 'other-project'}],
+    ['item/commandExecution/requestApproval', {command: 'example'}],
+  ] as const) {
+    approvals.receive(
+      method,
+      method,
+      {threadId: 'thread', turnId: 'turn', ...params},
+      scope,
+      r => replies.push(r),
+    );
+  }
+  assert.deepEqual(replies, Array(3).fill({decision: 'cancel'}));
 });

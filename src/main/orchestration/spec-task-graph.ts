@@ -162,11 +162,12 @@ function findLedgerTask(
   for (const key of candidates) {
     if (ledger.tasks[key]) return ledger.tasks[key]!;
   }
-  const probeText = `${nodeId} ${linkedTaskId ?? ''} ${title ?? ''}`;
-  for (const [key, item] of Object.entries(ledger.tasks)) {
-    if (probeText.includes(key)) return item;
-  }
-  return null;
+  if (linkedTaskId || !title) return null;
+  const ids = new Set(title.match(/[a-zA-Z0-9_.-]+/g) ?? []);
+  const matching = Object.values(ledger.tasks).filter(task =>
+    ids.has(task.taskId),
+  );
+  return matching.length === 1 ? matching[0]! : null;
 }
 
 function parseMetaPairs(raw: string): Record<string, string> {
@@ -1612,615 +1613,79 @@ export function buildTaskDrilldownFlow(
     }
   }
 
-  // Fine-grained 6-node Anti-Drift & CI-Gated pipeline for this Task:
-  // 1) Context & Contract Probe -> 2) Scoped Atomic Edit -> 3) Minimal Unit Test & Edge Probe
-  //    (with 3b) Failure -> Micro-Repair Back-Edge!) -> 4) CI Gate Layer (Lint/Typecheck/Build/Regression)
-  //    -> 5) Black-Box Verification & Receipt Archive
-  const twinNodes = input.twinGraph?.nodes ?? [];
-  const brand = parent?.brand ?? 'codex';
-  const parentDone = parent?.status === 'done';
-  const parentPaused =
-    parent?.status === 'paused' || parent?.status === 'awaiting_human';
-  const parentFailed = parent?.status === 'failed';
-  const parentRunning = parent?.status === 'running';
-  const matchedTask = input.parsedTasksMd?.tasks.find(
-    t => t.id === parent?.linkedTaskId || `md:${t.id}` === parentNodeId,
-  );
-  const scopeFiles = matchedTask?.scope?.length
-    ? matchedTask.scope
-    : (parent?.inputRows
-        .filter(r => /scope|文件|target|范围/i.test(r.key))
-        .map(r => r.value) ?? []);
-  const scopeText = scopeFiles.join(', ') || title;
-  const reqTag =
-    matchedTask?.reqIds.join(', ') ||
-    parent?.inputRows.find(r => /req/i.test(r.key))?.value ||
-    'REQ-CORE';
-  const executorLabel = parent?.subtitle ?? brandSubtitle(brand);
-  const taskCode = matchedTask?.id ?? parent?.linkedTaskId ?? parentNodeId;
-
-  const isRetrievalTask = /1\.1\.1|1\.1\.2|索引|检索|倒排|栈画像/.test(
-    `${taskCode} ${title}`,
-  );
-  const isBundleTask = /2\.1\.1|2\.1\.2|1\.2\.1|裁剪|导入|落地包|套件/.test(
-    `${taskCode} ${title}`,
-  );
-  const isTuneTask = /2\.2\.1|调参|ast|prop/.test(`${taskCode} ${title}`);
-  const isVerifyTask = /3\.1\.1|回归|验收|cp-/i.test(`${taskCode} ${title}`);
-
-  const unitTestCmd = isRetrievalTask
-    ? 'node --test tests/mcp-retrieval.test.mjs'
-    : isBundleTask
-      ? 'node --test tests/mcp-apply-bundle.test.mjs'
-      : isTuneTask
-        ? 'node --test tests/mcp-ast-tuner.test.mjs'
-        : isVerifyTask
-          ? 'node tests/live-mcp-stdio-probe.mjs --isolated-tmp'
-          : 'npm test';
-  const firstFailDetail = isRetrievalTask
-    ? 'AssertionError [TC-02]: postings > 3000 且多词交集为空时返回了 ts[0] 噪声组件，期望 { candidates: [], fallbackReason: "EMPTY_INTERSECTION" }'
-    : isBundleTask
-      ? 'AssertionError [TC-06]: tooltip-icon-button 缺失内部别名路径改写提示 (@/components/ui/tooltip → src/components/ui/tooltip.tsx)'
-      : isTuneTask
-        ? 'AssertionError [TC-08b]: 传入虚构 prop "fakeGlowSpeed" 未拦截，仍回退生成了 4 行 wrapper'
-        : 'AssertionError [EDGE-01]: 边界空态/并发写入断言首次返回非预期状态码';
-  const repairPatchDetail = isRetrievalTask
-    ? '回流 Task 做 14 行定点微变更：frontend/mcp/server.mjs#L459-L472 移除固定回退 ts[0]，补齐 EMPTY_INTERSECTION 结构化降级与 relaxedSuggestions。'
-    : isBundleTask
-      ? '回流 Task 做 18 行定点微变更：frontend/mcp/apply-bundle.mjs#L94-L112 补全 tsconfig paths 别名展开与 LICENSE_RESTRICTED 前置短路守卫。'
-      : isTuneTask
-        ? '回流 Task 做 11 行定点微变更：frontend/mcp/ast-prop-tuner.mjs#L41-L52 校验 controls_json 白名单，未声明 prop 立即抛 UNKNOWN_AST_PROP。'
-        : '回流当前 Task 在授权 fileScope 内补齐 12 行边界守卫并刷新检查点快照，0 越界文件改动。';
-  const unitPassDetail = isRetrievalTask
-    ? '14/14 PASS (TC-01~TC-03) · 127,949 行冷启动 P95=84ms (<120ms 预算) · exit 0'
-    : isBundleTask
-      ? '9/9 PASS (TC-04~TC-07) · 真实样本 4 项依赖完整解析 · redistributable=0 拦截返回 LICENSE_RESTRICTED · exit 0'
-      : isTuneTask
-        ? '5/5 PASS (TC-08a/08b) · 正向改写 delayDuration 编译通过 · 假 prop 明确拒收 · exit 0'
-        : '28/28 PASS · 隔离实机探针全部绿灯 · exit 0';
-  const ciRegressionCmd =
-    isRetrievalTask || isBundleTask || isTuneTask || isVerifyTask
-      ? 'npx oxlint frontend/mcp && node --check frontend/mcp/server.mjs && node --test tests/mcp-*.test.mjs'
-      : 'npm run lint && npm run typecheck && npm run build && npm test';
-
-  const probeLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-p1`,
-      timestamp: '14:18:02.114',
-      level: 'info',
-      phase: '基线探底',
-      actor: executorLabel,
-      command: 'git status --short && read docs/CONSTRAINTS.md',
-      exitCode: 0,
-      durationMs: 120,
-      summary: `锁定干净隔离工作树基线并加载硬约束（${reqTag}）。`,
-      detail: `Worktree clean · Authorized fileScope: ${scopeText}`,
-    },
-    {
-      id: `${parentNodeId}-log-p2`,
-      timestamp: '14:18:05.890',
-      level: 'pass',
-      phase: '锚点定位',
-      actor: executorLabel,
-      command: `read ${scopeFiles[0] ?? 'design.md'}`,
-      exitCode: 0,
-      durationMs: 240,
-      summary: '已核验目标源码行号与 OpenSpec 契约一致，写入检查点 CP-1 快照。',
-    },
-  ];
-
-  const editLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-e1`,
-      timestamp: '14:19:12.405',
-      level: 'info',
-      phase: '受限域编码',
-      actor: executorLabel,
-      command: `patch ${scopeText}`,
-      exitCode: 0,
-      durationMs: 1840,
-      summary: `仅在授权文件作用域内完成最小原子实现（${scopeText}），未触碰越界文件。`,
-      detail:
-        parent?.diffSummary ||
-        `Modified authorized scope: ${scopeText} (${reqTag})`,
-    },
-    {
-      id: `${parentNodeId}-log-e2`,
-      timestamp: '14:19:48.022',
-      level: 'pass',
-      phase: '快照落盘',
-      actor: executorLabel,
-      summary: '中间检查点 CP-2 已落盘，进入最小单测与边界探针验证。',
-    },
-  ];
-
-  const unitLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-u1`,
-      timestamp: '14:20:09.318',
-      level: 'error',
-      phase: '最小单测 (首轮)',
-      actor: executorLabel,
-      command: unitTestCmd,
-      exitCode: 1,
-      durationMs: 642,
-      summary:
-        '最小单测首次运行捕获边界失败（exit 1）→ 自动触发微调回流至当前 Task。',
-      detail: firstFailDetail,
-    },
-    {
-      id: `${parentNodeId}-log-u2`,
-      timestamp: '14:21:04.775',
-      level: 'pass',
-      phase: '最小单测 (复跑)',
-      actor: executorLabel,
-      command: unitTestCmd,
-      exitCode: 0,
-      durationMs: 418,
-      summary: `微调回流合入后复跑最小单测全绿：${unitPassDetail}`,
-      detail: `$ ${unitTestCmd}\n${unitPassDetail}`,
-    },
-  ];
-
-  const repairLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-r1`,
-      timestamp: '14:20:14.102',
-      level: 'warn',
-      phase: '失败诊断',
-      actor: executorLabel,
-      summary:
-        '捕获单测失败并锁定最小变更根因，保留 CP-2 其余已通过逻辑不推倒重来。',
-      detail: firstFailDetail,
-    },
-    {
-      id: `${parentNodeId}-log-r2`,
-      timestamp: '14:20:46.530',
-      level: 'repair',
-      phase: '微调变更',
-      actor: executorLabel,
-      command: `apply_micro_patch --scope "${scopeText}"`,
-      exitCode: 0,
-      durationMs: 910,
-      summary: repairPatchDetail,
-      detail:
-        'git diff --stat: 1 file changed (+14/-6) · 0 out-of-scope files · ready for unit rerun',
-    },
-  ];
-
-  const ciLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-ci1`,
-      timestamp: '14:21:22.110',
-      level: 'ci',
-      phase: 'CI · Lint & 语法',
-      actor: 'CI Pipeline (Local + Actions)',
-      command:
-        'npx oxlint frontend/mcp && node --check frontend/mcp/server.mjs',
-      exitCode: 0,
-      durationMs: 1120,
-      summary: 'CI 静态规则与 ESM 语法检查 0 error / 0 warning。',
-    },
-    {
-      id: `${parentNodeId}-log-ci2`,
-      timestamp: '14:21:34.608',
-      level: 'ci',
-      phase: 'CI · Typecheck & 零依赖守卫',
-      actor: 'CI Pipeline (Local + Actions)',
-      command: 'npm run typecheck && node scripts/check-zero-external-deps.mjs',
-      exitCode: 0,
-      durationMs: 2840,
-      summary: '类型契约校验 0 错，确认 package.json 无未经授权第三方依赖。',
-    },
-    {
-      id: `${parentNodeId}-log-ci3`,
-      timestamp: '14:21:58.940',
-      level: 'ci',
-      phase: 'CI · 全量回归与构建',
-      actor: 'CI Pipeline (Local + Actions)',
-      command: ciRegressionCmd,
-      exitCode: 0,
-      durationMs: 4320,
-      summary:
-        'CI 全量回归与产物构建全部绿灯（28/28 PASS · exit 0），准许进入黑盒验收签发。',
-      detail: `$ ${ciRegressionCmd}\nLint: PASS (0 errors)\nTypecheck/Syntax: PASS\nRegression Suite: 28/28 PASS (0 fail)\nArtifact Build: PASS`,
-    },
-  ];
-
-  const verifyLogs: FlowNodeRunLogEntry[] = [
-    {
-      id: `${parentNodeId}-log-v1`,
-      timestamp: '14:22:18.420',
-      level: 'pass',
-      phase: '黑盒验收',
-      actor: 'QA 验收 Bot',
-      command: 'node tests/live-mcp-stdio-probe.mjs --isolated-tmp',
-      exitCode: 0,
-      durationMs: 1650,
-      summary: `隔离实机环境实发黑盒探针全绿，${reqTag} 双向追溯闭合。`,
-      detail:
-        'Booted isolated runtime → sent real JSON-RPC/HTTP probes → exit 0 · 0 console errors',
-    },
-    {
-      id: `${parentNodeId}-log-v2`,
-      timestamp: '14:22:25.004',
-      level: 'pass',
-      phase: '回执归档',
-      actor: 'QA 验收 Bot',
-      summary:
-        '已将运行日志、CI 绿灯记录与 SHA-256 证据归档至 evidence.md，解锁下游检查点。',
-    },
-  ];
-
-  const steps: FlowCardNode[] = [
-    {
-      id: `${parentNodeId}:sub-probe`,
-      title:
-        lang === 'en' ? '1. Contract & Baseline Probe' : '1. 契约与基线探底',
-      subtitle: executorLabel,
-      description:
-        lang === 'en'
-          ? `Lock CONSTRAINTS.md & scope (${scopeText})`
-          : `锁定约束基线与授权作用域（${reqTag}）`,
-      stageLabel: lang === 'en' ? 'Sub-node 1 · Probe' : '细节点 1 · 探底',
-      stageTone: 'ingest',
-      status: 'done',
-      metricLabel: lang === 'en' ? 'Baseline locked' : '基线已锁定 · 2 条日志',
-      durationLabel: '4s',
-      brand,
-      col: 0,
-      row: 0,
-      checkpointId: twinNodes[0]?.id ?? `${parentNodeId}-cp1`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: lang === 'en' ? 'Requirements' : '覆盖需求',
-          value: reqTag,
-          status: 'ok',
-        },
-        {key: lang === 'en' ? 'File Scope' : '授权文件域', value: scopeText},
-      ],
-      outputRows: [
-        {
-          key: lang === 'en' ? 'Isolation' : '隔离状态',
-          value:
-            lang === 'en'
-              ? 'Clean git worktree verified'
-              : '独立工作树基线干净',
-          status: 'ok',
-        },
-      ],
-      diffSummary: null,
-      runLogs: probeLogs,
-    },
-    {
-      id: `${parentNodeId}:sub-edit`,
-      title: lang === 'en' ? '2. Scoped Atomic Edit' : '2. 受限域原子编码',
-      subtitle: executorLabel,
-      description:
-        parent?.description ||
-        (lang === 'en'
-          ? `Apply minimal targeted edits inside ${scopeText}`
-          : `在授权文件域 ${scopeText} 内完成最小改动`),
-      stageLabel: lang === 'en' ? 'Sub-node 2 · Edit' : '细节点 2 · 编码',
-      stageTone: 'generate',
-      status: parentDone
-        ? 'done'
-        : parentRunning
-          ? 'running'
-          : parentFailed
-            ? 'failed'
-            : parentPaused
-              ? 'done'
-              : 'pending',
-      metricLabel: parentDone
-        ? `${parent?.durationLabel ?? '2m 10s'} · 0 越界`
-        : parentRunning
-          ? lang === 'en'
-            ? 'Editing...'
-            : '编写中...'
-          : lang === 'en'
-            ? 'Snapshot saved'
-            : '快照已保存',
-      durationLabel: parent?.durationLabel ?? '2m 10s',
-      brand,
-      col: 1,
-      row: 0,
-      checkpointId: twinNodes[1]?.id ?? `${parentNodeId}-cp2`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: parent?.inputRows ?? [],
-      outputRows: [
-        ...(parent?.outputRows ?? []),
-        {
-          key: lang === 'en' ? 'Scope Guard' : '作用域守卫',
-          value: '0 越界文件',
-          status: 'ok',
-        },
-      ],
-      diffSummary: parent?.diffSummary ?? repairPatchDetail,
-      runLogs: editLogs,
-    },
-    {
-      id: `${parentNodeId}:sub-unit`,
-      title:
-        lang === 'en'
-          ? '3. Minimal Unit & Edge Probe'
-          : '3. 最小单测与边界探针',
-      subtitle: unitTestCmd,
-      description:
-        lang === 'en'
-          ? 'Run targeted unit suite; route failures to micro-repair and rerun'
-          : '先跑本 Task 最小单测：首轮捕获边界失败→微调回流→复跑全绿',
-      stageLabel: lang === 'en' ? 'Sub-node 3 · Unit' : '细节点 3 · 最小单测',
-      stageTone: 'verify',
-      status: parentDone
-        ? 'done'
-        : parentFailed
-          ? 'failed'
-          : parentRunning
-            ? 'running'
-            : 'pending',
-      metricLabel: parentDone
-        ? lang === 'en'
-          ? 'Rerun PASS · exit 0'
-          : '复跑全绿 · exit 0'
-        : lang === 'en'
-          ? 'Pending unit run'
-          : '待跑最小单测',
-      durationLabel: parentDone ? '1.1s' : '—',
-      brand: 'code',
-      col: 2,
-      row: 0,
-      checkpointId: null,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {key: lang === 'en' ? 'Command' : '单测命令', value: unitTestCmd},
-        {key: lang === 'en' ? 'Target' : '对应任务', value: title},
-      ],
-      outputRows: [
-        {
-          key: lang === 'en' ? '1st Run' : '首轮结果',
-          value: 'exit 1 → 触发微调回流',
-          status: 'warn',
-        },
-        {
-          key: lang === 'en' ? '2nd Run' : '复跑结果',
-          value: unitPassDetail,
-          status: parentDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: null,
-      runLogs: unitLogs,
-    },
-    {
-      id: `${parentNodeId}:sub-repair`,
-      title:
-        lang === 'en'
-          ? '3b. Failure → Task Micro-Repair'
-          : '3b. 失败回流 · Task 定点微变更',
-      subtitle: 'Micro-Repair Loop',
-      description: repairPatchDetail,
-      stageLabel: lang === 'en' ? 'Repair Loop' : '微调回流存档',
-      stageTone: 'followup',
-      status: parentDone ? 'done' : parentFailed ? 'awaiting_human' : 'skipped',
-      metricLabel: parentDone
-        ? lang === 'en'
-          ? 'Patched & recovered'
-          : '已微调修复 · 复跑转绿'
-        : parentFailed
-          ? lang === 'en'
-            ? 'Ready to repair'
-            : '待回流修复'
-          : lang === 'en'
-            ? 'Standby'
-            : '待命 · 失败时触发',
-      durationLabel: parentDone ? '32s' : '—',
-      brand: 'master',
-      col: 2,
-      row: 1,
-      checkpointId: twinNodes[0]?.id ?? `${parentNodeId}-cp1`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: lang === 'en' ? 'Failure Signal' : '失败触发点',
-          value: firstFailDetail,
-          status: 'warn',
-        },
-      ],
-      outputRows: [
-        {
-          key: lang === 'en' ? 'Micro Patch' : '微变更回执',
-          value: repairPatchDetail,
-          status: parentDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: repairPatchDetail,
-      runLogs: repairLogs,
-    },
-    {
-      id: `${parentNodeId}:sub-ci`,
-      title:
-        lang === 'en'
-          ? '4. CI Gate (Lint / Type / Build / Reg)'
-          : '4. CI 层门禁（Lint · Type · Build · 回归）',
-      subtitle: 'CI Pipeline · Mandatory',
-      description:
-        lang === 'en'
-          ? 'Mandatory CI layer before delivery: static lint, typecheck, build & full regression'
-          : '交付前必跑 CI 层：静态检查、类型/语法、零依赖构建与全量回归，绝不跳过直出',
-      stageLabel: lang === 'en' ? 'Sub-node 4 · CI' : '细节点 4 · CI 门禁层',
-      stageTone: 'verify',
-      status: parentDone ? 'done' : parentFailed ? 'failed' : 'pending',
-      metricLabel: parentDone
-        ? lang === 'en'
-          ? '4/4 CI Jobs Green'
-          : '4/4 CI Job 全绿'
-        : lang === 'en'
-          ? 'Queued for CI'
-          : '待触发 CI',
-      durationLabel: parentDone ? '8.3s' : '—',
-      brand: 'code',
-      col: 3,
-      row: 0,
-      checkpointId: null,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {key: 'CI Command', value: ciRegressionCmd},
-        {
-          key: 'Policy',
-          value: 'Required before delivery (no --no-verify)',
-          status: 'ok',
-        },
-      ],
-      outputRows: [
-        {
-          key: 'Lint & Syntax',
-          value: 'PASS · 0 errors',
-          status: parentDone ? 'ok' : 'muted',
-        },
-        {
-          key: 'Typecheck & Zero-Deps',
-          value: 'PASS · 0 external deps',
-          status: parentDone ? 'ok' : 'muted',
-        },
-        {
-          key: 'Full Regression',
-          value: '28/28 PASS · exit 0',
-          status: parentDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: null,
-      runLogs: ciLogs,
-    },
-    {
-      id: `${parentNodeId}:sub-verify`,
-      title:
-        lang === 'en'
-          ? '5. Black-Box Receipt & Sign-off'
-          : '5. 黑盒实机验收与归档签发',
-      subtitle: 'QA Verification Gate',
-      description:
-        lang === 'en'
-          ? 'Isolated live runtime probes + evidence.md receipt archive before next wave'
-          : '隔离实机进程探针校验并写入 evidence.md 证据链，全部通过才放行交付',
-      stageLabel: lang === 'en' ? 'Checkpoint 3 · Gate' : '检查点 3 · 签发归档',
-      stageTone: 'verify',
-      status: parentDone
-        ? 'done'
-        : parentFailed
-          ? 'failed'
-          : parentPaused
-            ? 'awaiting_human'
-            : 'pending',
-      metricLabel: parentDone
-        ? lang === 'en'
-          ? 'Archived · exit 0'
-          : '已归档 · 退出码 0'
-        : lang === 'en'
-          ? 'Awaiting CI'
-          : '等待 CI 绿灯',
-      durationLabel: parentDone ? '6.7s' : '—',
-      brand: 'master',
-      col: 4,
-      row: 0,
-      checkpointId: twinNodes[2]?.id ?? `${parentNodeId}-cp3`,
-      linkedThreadId: parent?.linkedThreadId ?? null,
-      linkedTaskId: parent?.linkedTaskId ?? null,
-      drilldownCount: 0,
-      inputRows: [
-        {
-          key: lang === 'en' ? 'Target' : '验收对象',
-          value: title,
-          status: 'ok',
-        },
-        {
-          key: 'CI Prerequisite',
-          value: '4/4 CI Jobs Green',
-          status: parentDone ? 'ok' : 'muted',
-        },
-      ],
-      outputRows: [
-        {
-          key: 'Live Probe',
-          value: 'Isolated stdio JSON-RPC PASS',
-          status: parentDone ? 'ok' : 'muted',
-        },
-        {
-          key: 'Archive',
-          value: 'evidence.md + SHA-256 locked',
-          status: parentDone ? 'ok' : 'muted',
-        },
-      ],
-      diffSummary: null,
-      runLogs: verifyLogs,
-    },
-  ];
-
+  const stages = [
+    ['explore', 'Context and scope', '上下文与范围', 'ingest', 0, 0],
+    ['implement', 'Scoped edit', '限定文件修改', 'generate', 1, 0],
+    ['test', 'Unit tests', '单元测试', 'verify', 2, 0],
+    ['repair', 'Repair and retest', '修复与复测', 'followup', 2, 1],
+    ['ci', 'CI checks', 'CI 检查', 'verify', 3, 0],
+    ['accept', 'Acceptance', '验收', 'review', 4, 0],
+  ] as const;
+  const steps: FlowCardNode[] = stages.map(([id, en, zh, tone, col, row]) => ({
+    id: parentNodeId + ':' + id,
+    title: lang === 'en' ? en : zh,
+    stageLabel: lang === 'en' ? en : zh,
+    subtitle: '',
+    description: '',
+    metricLabel: lang === 'en' ? 'Awaiting evidence' : '待验证',
+    stageTone: tone,
+    status: 'pending',
+    durationLabel: '—',
+    brand: parent?.brand ?? 'master',
+    col,
+    row,
+    checkpointId: null,
+    linkedThreadId: parent?.linkedThreadId ?? null,
+    linkedTaskId: parent?.linkedTaskId ?? null,
+    drilldownCount: 0,
+    inputRows: [],
+    outputRows: [],
+    diffSummary: null,
+  }));
   const edges: FlowCardEdge[] = [
     {
       id: 'e-sub-1-2',
       source: steps[0]!.id,
       target: steps[1]!.id,
       label: lang === 'en' ? 'baseline' : '基线就绪',
-      active: true,
+      active: false,
     },
     {
       id: 'e-sub-2-3',
       source: steps[1]!.id,
       target: steps[2]!.id,
       label: lang === 'en' ? 'unit test' : '跑最小单测',
-      active: parentDone || parentPaused || parentFailed,
+      active: false,
     },
     {
       id: 'e-sub-3-repair',
       source: steps[2]!.id,
       target: steps[3]!.id,
       label: lang === 'en' ? '1st fail → patch' : '首轮失败→微调',
-      active: parentDone || parentFailed,
+      active: false,
     },
     {
       id: 'e-sub-repair-ci',
       source: steps[3]!.id,
       target: steps[4]!.id,
       label: lang === 'en' ? 'rerun green' : '复跑转绿→进CI',
-      active: parentDone,
+      active: false,
     },
     {
       id: 'e-sub-3-ci',
       source: steps[2]!.id,
       target: steps[4]!.id,
       label: lang === 'en' ? 'to CI' : '送 CI 层',
-      active: parentDone,
+      active: false,
     },
     {
       id: 'e-sub-ci-verify',
       source: steps[4]!.id,
       target: steps[5]!.id,
       label: lang === 'en' ? 'CI green' : 'CI 全绿→验收',
-      active: parentDone,
+      active: false,
     },
   ];
-
-  const logs: FlowLogEntry[] = steps.map(s => ({
-    id: `log-${s.id}`,
-    stageLabel: s.stageLabel,
-    stageTone: s.stageTone,
-    nodeId: s.id,
-    title: s.title,
-    brand: s.brand,
-    durationLabel: s.durationLabel,
-    status: s.status,
-  }));
 
   return {
     level: 'drilldown',
@@ -2229,8 +1694,11 @@ export function buildTaskDrilldownFlow(
     breadcrumbCurrent: title,
     nodes: steps,
     edges,
-    logs,
+    logs: [],
     totalDurationLabel: parent?.durationLabel ?? '—',
-    needsHumanCount: parentPaused || parentFailed ? 1 : 0,
+    needsHumanCount:
+      parent?.status === 'awaiting_human' || parent?.status === 'paused'
+        ? 1
+        : 0,
   };
 }

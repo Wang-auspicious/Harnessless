@@ -65,6 +65,21 @@ test('project authority survives reopening and each dispatch observes revocation
       }),
     );
     const freeze = {action: 'freeze', workflowId: 'wf'};
+    const explicit = turnHostPermission(
+      runtime.store,
+      session,
+      true,
+      undefined,
+      undefined,
+      'wf',
+    );
+    assert.ok(explicit.consume('spec_workflow_run', freeze));
+    assert.ok(
+      !explicit.consume('spec_workflow_run', {...freeze, workflowId: 'other'}),
+    );
+    assert.ok(
+      !explicit.consume('spec_workflow_run', {...freeze, confirmSpec: true}),
+    );
     assert.ok(!turn.consume('spec_workflow_run', freeze));
     turn.confirmed('spec_workflow_run', freeze);
     assert.ok(

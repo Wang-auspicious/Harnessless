@@ -116,6 +116,69 @@ export function askHostPermission(
     questions: [],
     expiresAt: new Date(Date.now() + 90_000).toISOString(),
   };
+  return waitForHostAnswer(prompt, publish, signal, answer => {
+    if (answer.action === 'answer')
+      throw Error('Expected a permission decision');
+    return answer.action;
+  });
+}
+
+export function askSpecSignoff(
+  sessionId: string,
+  changeId: string,
+  reviewSummary: string,
+  publish: (p: NativeProviderPrompt) => void,
+  signal?: AbortSignal,
+) {
+  const prompt: NativeProviderPrompt = {
+    id: randomUUID(),
+    sessionId,
+    source: 'host',
+    personOnly: true,
+    title: '规格冻结确认',
+    toolName: 'spec_signoff',
+    status: 'pending',
+    expiresAt: new Date(Date.now() + 90_000).toISOString(),
+    questions: [
+      {
+        question: `是否批准冻结 ${changeId} 的本次评审版本？`,
+        header: reviewSummary,
+        multiSelect: false,
+        allowsOther: false,
+        required: true,
+        options: [
+          {
+            label: '批准此版本',
+            description: '继续冻结并将已审任务交给开发编排。',
+          },
+          {label: '暂不批准', description: '保留草稿与审校记录。'},
+        ],
+      },
+    ],
+  };
+  return waitForHostAnswer(prompt, publish, signal, answer => {
+    if (answer.action === 'cancel' || answer.action === 'deny')
+      return answer.action;
+    if (
+      answer.action !== 'answer' ||
+      answer.answers.length !== 1 ||
+      answer.answers[0]?.other ||
+      answer.answers[0]?.selected.length !== 1
+    )
+      throw Error('Select a sign-off option.');
+    const choice = answer.answers[0].selected[0];
+    if (choice !== 0 && choice !== 1) throw Error('Invalid sign-off option.');
+    return choice === 0 ? 'allow' : 'deny';
+  });
+}
+
+function waitForHostAnswer(
+  prompt: NativeProviderPrompt,
+  publish: (p: NativeProviderPrompt) => void,
+  signal: AbortSignal | undefined,
+  read: (answer: NativeProviderAnswer) => 'allow' | 'deny' | 'cancel',
+): Promise<void> {
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     const finish = (
       status: NativeProviderPrompt['status'],
@@ -124,18 +187,22 @@ export function askHostPermission(
       forgetNativeProviderPrompt(prompt.id);
       clearTimeout(timer);
       signal?.removeEventListener('abort', abort);
-      publish({...prompt, status, decision});
+      publish({
+        ...prompt,
+        status,
+        decision,
+        ...(status === 'answered' ? {answeredBy: 'person' as const} : {}),
+      });
       if (decision === 'allow') resolve();
-      else reject(new Error('Host permission: ' + (decision ?? status)));
+      else reject(new Error(prompt.title + ': ' + (decision ?? status)));
     };
     const abort = () => finish('worker-ended');
     const timer = setTimeout(() => finish('expired'), 90_000);
     timer.unref?.();
     registerNativeProviderPrompt(prompt.id, answer => {
-      if (answer.action === 'answer')
-        throw Error('Expected a permission decision');
-      if (answer.action === 'cancel') finish('cancelled');
-      else finish('answered', answer.action);
+      const choice = read(answer);
+      if (choice === 'cancel') finish('cancelled');
+      else finish('answered', choice);
     });
     signal?.addEventListener('abort', abort, {once: true});
     publish(prompt);

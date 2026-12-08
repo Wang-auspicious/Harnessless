@@ -1,3 +1,7 @@
+import {
+  restrictedCodexArgs,
+  restrictedCodexThread,
+} from './codex-host-tools.ts';
 import {CodexApprovals, isCodexApproval} from './codex-approvals.ts';
 import {buildCliHostBridgeArgs} from './host-control-plane-bridge.ts';
 import {spawn} from 'node:child_process';
@@ -60,23 +64,9 @@ function openConnection(
 ) {
   const cwd = tools?.cwd || tmpdir();
   const args = [...prefix, 'app-server', '--listen', 'stdio://'];
-  for (const feature of tools
-    ? []
-    : [
-        'shell_tool',
-        'unified_exec',
-        'apps',
-        'plugins',
-        'hooks',
-        'multi_agent',
-        'browser_use',
-        'computer_use',
-        'image_generation',
-        'standalone_web_search',
-      ]) {
-    args.push('--disable', feature);
-  }
-  if (tools)
+  if (!tools || tools.hostToolsOnly || tools.scopedWorktree)
+    args.push(...restrictedCodexArgs);
+  if (tools && !tools.scopedWorktree)
     args.push(
       '--enable',
       'default_mode_request_user_input',
@@ -184,6 +174,8 @@ export class CodexDecisionSession {
       model,
       req.systemPrompt,
       tools?.hostBridge,
+      tools?.hostToolsOnly,
+      tools?.scopedWorktree,
       tools?.cwd,
       tools?.readOnly,
     ]);
@@ -213,6 +205,13 @@ export class CodexDecisionSession {
       string,
       NonNullable<LocalCliInvokeResult['toolTraces']>[number]
     >();
+    const hasOutput = () =>
+      Boolean(
+        final.trim() ||
+        hasNativeImage ||
+        (tools?.scopedWorktree &&
+          [...fileChangeTraces.values()].some(trace => trace.ok === true)),
+      );
     return await new Promise<LocalCliInvokeResult>(resolve => {
       if (req.signal?.aborted) {
         resolve({
@@ -271,7 +270,7 @@ export class CodexDecisionSession {
         if (error) conn.close();
         resolve({
           ...(error || !conn.model ? {} : {attestedModel: conn.model}),
-          ok: !error && (Boolean(final.trim()) || hasNativeImage),
+          ok: !error && hasOutput(),
           cliId: 'codex',
           model: conn.model || model,
           text: final.trim(),
@@ -331,7 +330,8 @@ export class CodexDecisionSession {
             threadId: conn.threadId,
             effort,
             summary: 'auto',
-            ...(tools ? {} : {environments: []}),
+            ...(req.outputSchema ? {outputSchema: req.outputSchema} : {}),
+            ...(tools && !tools.hostToolsOnly ? {} : {environments: []}),
             input: [
               {
                 type: 'text',
@@ -374,8 +374,6 @@ export class CodexDecisionSession {
                 cwd,
                 mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
                 hostPermission: tools.hostPermission,
-                autoApproveWorktreeEdits: tools.autoApproveWorktreeEdits,
-                userApprovedFreeze: tools.userApprovedFreeze,
                 promptTimeoutMs: tools.promptTimeoutMs,
               },
               result => send({id, result}),
@@ -403,7 +401,7 @@ export class CodexDecisionSession {
         if (ev.error) return finish(ev.error.message || 'Codex 请求失败。');
         if (ev.id === 1) {
           send({method: 'initialized'});
-          if (tools)
+          if (tools && !tools.hostToolsOnly && !tools.scopedWorktree)
             send({
               id: 3,
               method: req.resumeSessionId ? 'thread/resume' : 'thread/start',
@@ -424,37 +422,36 @@ export class CodexDecisionSession {
             send({
               id: 2,
               method: 'config/read',
-              params: {includeLayers: false},
+              params: {includeLayers: false, cwd},
             });
         } else if (ev.id === 2) {
-          const config: Record<string, unknown> = {
-            web_search: 'disabled',
-            project_doc_max_bytes: 0,
-            'skills.config': [],
-            'features.memories': false,
-          };
-          for (const name of Object.keys(
-            ev.result?.config?.mcp_servers ?? {},
-          )) {
-            config['mcp_servers.' + name + '.enabled'] = false;
+          try {
+            if (!ev.result?.config)
+              throw new Error('Codex configuration unavailable.');
+            const resume = Boolean(tools && req.resumeSessionId);
+            send({
+              id: 3,
+              method: resume ? 'thread/resume' : 'thread/start',
+              params: {
+                ...(model ? {model} : {}),
+                cwd,
+                ...(resume
+                  ? {threadId: req.resumeSessionId}
+                  : {ephemeral: !tools || !req.persistSession}),
+                baseInstructions: req.systemPrompt,
+                ...restrictedCodexThread(
+                  ev.result.config.mcp_servers,
+                  Boolean(tools && !tools.scopedWorktree),
+                  resume,
+                  tools?.scopedWorktree,
+                ),
+              },
+            });
+          } catch (error) {
+            return finish(
+              error instanceof Error ? error.message : String(error),
+            );
           }
-          send({
-            id: 3,
-            method: 'thread/start',
-            params: {
-              ...(model ? {model} : {}),
-              cwd,
-              ephemeral: true,
-              approvalPolicy: 'never',
-              sandbox: 'read-only',
-              environments: [],
-              selectedCapabilityRoots: [],
-              dynamicTools: [],
-              allowProviderModelFallback: false,
-              baseInstructions: req.systemPrompt,
-              config,
-            },
-          });
         } else if (ev.id === 3) {
           conn.threadId = ev.result?.thread?.id ?? '';
           conn.model = ev.result?.model ?? '';
@@ -587,7 +584,7 @@ export class CodexDecisionSession {
             return finish('Codex 未能使用所选模型 ' + model + '。');
           if (ev.method === 'turn/completed') {
             finish(
-              p.turn?.status === 'completed' && (final.trim() || hasNativeImage)
+              p.turn?.status === 'completed' && hasOutput()
                 ? ''
                 : p.turn?.error?.message || 'Codex 未返回完整答复。',
             );

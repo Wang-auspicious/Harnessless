@@ -1,31 +1,30 @@
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {readdirSync, readFileSync, realpathSync, statSync} from 'node:fs';
+import {basename, dirname, join, relative} from 'node:path';
 import type {ChangeExecutionLedger} from '../../shared/execution-ledger.ts';
 
 export function resolveExecutionLedgerRelPath(
   workspacePath: string,
   preferredChangeId?: string | null,
 ): string | null {
-  const changesDir = join(workspacePath, 'docs', 'changes');
-  if (!existsSync(changesDir)) return null;
-  const candidates: string[] = [];
-  if (preferredChangeId?.trim()) {
-    candidates.push(preferredChangeId.trim());
-  }
   try {
-    for (const ent of readdirSync(changesDir, {withFileTypes: true})) {
-      if (ent.isDirectory() && !candidates.includes(ent.name)) {
-        candidates.push(ent.name);
-      }
-    }
+    const root = realpathSync(workspacePath);
+    const changesDir = join(root, 'docs', 'changes');
+    if (relative(changesDir, realpathSync(changesDir))) return null;
+    const dirs = readdirSync(changesDir, {withFileTypes: true}).filter(d =>
+      d.isDirectory(),
+    );
+    const matches = dirs
+      .filter(d => !preferredChangeId || d.name === preferredChangeId)
+      .map(d => 'docs/changes/' + d.name + '/execution-ledger.json')
+      .filter(rel => {
+        const file = join(root, rel);
+        const info = statSync(file, {throwIfNoEntry: false});
+        return info?.isFile() && !relative(file, realpathSync(file));
+      });
+    return matches.length === 1 ? matches[0]! : null;
   } catch {
-    // ignore fs errors
+    return null;
   }
-  for (const cid of candidates) {
-    const rel = `docs/changes/${cid}/execution-ledger.json`;
-    if (existsSync(join(workspacePath, rel))) return rel;
-  }
-  return null;
 }
 
 export function loadWorkspaceExecutionLedger(
@@ -47,9 +46,24 @@ export function loadWorkspaceExecutionLedger(
     if (
       parsed &&
       parsed.version === 1 &&
-      typeof parsed.changeId === 'string' &&
+      parsed.changeId === basename(dirname(relPath)) &&
       parsed.tasks &&
-      typeof parsed.tasks === 'object'
+      typeof parsed.tasks === 'object' &&
+      !Array.isArray(parsed.tasks) &&
+      Object.entries(parsed.tasks).every(
+        ([key, t]) =>
+          t?.taskId === key &&
+          Array.isArray(t.subEdges) &&
+          Array.isArray(t.subNodes) &&
+          t.subNodes.every(
+            n =>
+              n &&
+              Array.isArray(n.inputRows) &&
+              Array.isArray(n.outputRows) &&
+              Array.isArray(n.runLogs),
+          ),
+      ) &&
+      (!parsed.ciSummary || Array.isArray(parsed.ciSummary.jobs))
     ) {
       return {
         relPath,

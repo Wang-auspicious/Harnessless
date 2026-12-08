@@ -18,7 +18,10 @@ import {
   checkRequirementStageGate,
   isNewRequirementOrGreenfieldRequest,
 } from '../../src/main/bots/chief-stage-routing.ts';
-import {createChiefThreadHandlers} from '../../src/main/bots/chief-thread-tools.ts';
+import {
+  createChiefThreadHandlers,
+  getChiefThread,
+} from '../../src/main/bots/chief-thread-tools.ts';
 import {createChiefTools} from '../../src/main/bots/chief-tools.ts';
 
 function git(cwd: string, ...args: string[]): string {
@@ -229,6 +232,18 @@ test('onboardFolder bootstraps committed HEAD for both plain empty folders and u
         ],
       }),
       /上限 4 个/,
+    );
+    await runtime.master.chiefHeartbeat.trigger();
+    const denied = getChiefThread(runtime.store, existingThread.id);
+    assert.equal(denied?.status, 'failed');
+    assert.match(denied.error ?? '', /上限 4 个/);
+    assert.equal(
+      runtime.store.db
+        .prepare(
+          "SELECT 1 FROM chief_thread_events WHERE thread_id=? AND kind='worker-start'",
+        )
+        .get(existingThread.id),
+      undefined,
     );
     // On an empty unborn-HEAD repo, thread_spawn works cleanly with committed HEAD and empty fileScope returns actionable guidance.
     const unbornHandlers = createChiefThreadHandlers({
