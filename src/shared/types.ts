@@ -3,7 +3,10 @@
  * Contains zero Node, filesystem, or DOM dependencies.
  */
 
-import type {ExecutionMode, FailureForensicsCard} from './v3-types.ts';
+import type {
+  ExecutionMode,
+  FailureForensicsCard,
+} from './runtime-domain-types.ts';
 
 export type PermissionTier = 'turbo' | 'supervised' | 'strict';
 export type RepoTier = 'infra' | 'service';

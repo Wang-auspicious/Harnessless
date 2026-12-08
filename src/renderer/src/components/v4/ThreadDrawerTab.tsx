@@ -96,7 +96,6 @@ export interface ThreadDrawerTabProps {
     postId: string,
     nextStatus: 'open' | 'resolved',
   ) => Promise<void>;
-  readonly onReact: (postId: string, emoji: string) => Promise<void>;
   readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
   readonly onOpenTab: (
     tab: WorkspaceTabId,

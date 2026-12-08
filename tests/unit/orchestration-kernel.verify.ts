@@ -14,7 +14,6 @@ import {
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {HindsightEngine} from '../../src/main/memory/hindsight-engine.ts';
-import {InfraStewardEngine} from '../../src/main/orchestration/infra-steward.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -122,7 +121,6 @@ test('pre-dispatch transactional outbox recovers crashed dispatch without creati
     const worker = new OutboxWorker({
       store,
       hindsight: {} as HindsightEngine,
-      steward: {} as InfraStewardEngine,
       orchestration: orch,
       onDispatchWorker: payload => {
         launched.push(payload);

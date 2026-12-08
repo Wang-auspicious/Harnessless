@@ -8,7 +8,7 @@ import {scopesOverlap as domainsOverlap} from './glob-scope.ts';
 
 import {randomUUID} from 'node:crypto';
 import {ForgeError} from '../../shared/errors.ts';
-import type {CodebaseProbeReport} from '../../shared/v3-types.ts';
+import type {CodebaseProbeReport} from '../../shared/runtime-domain-types.ts';
 import type {
   DecomposedTaskNode,
   KernelId,

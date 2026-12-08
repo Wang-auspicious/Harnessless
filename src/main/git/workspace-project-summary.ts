@@ -6,7 +6,7 @@ import type {
   PostAttachment,
   WorkspaceProjectReference,
 } from '../../shared/v4-types.ts';
-import type {MissionStage} from '../../shared/v3-types.ts';
+import type {MissionStage} from '../../shared/runtime-domain-types.ts';
 import {
   isBotInboxConversation,
   isWorkspaceProjectQuery,
@@ -201,46 +201,10 @@ export function workspaceProjectSummary(
       (project.stages.get(session.stage) ?? 0) + 1,
     );
   }
-  const missionPaths = new Set<string>();
-  for (const mission of store.missions.listMissions(undefined, delegation)) {
-    if (delegation) {
-      for (const id of mission.configOverrides.targetRepoIds ?? []) {
-        const repo = repositories.get(id);
-        if (repo && repo.hubId === mission.hubId)
-          missionPaths.add(workspacePathKey(repo.localPath));
-      }
-    }
-    if (
-      mission.archivedAt ||
-      mission.status === 'delivered' ||
-      mission.status === 'aborted'
-    )
-      continue;
-    const seen = new Set<string>();
-    for (const repoId of mission.configOverrides.targetRepoIds ?? []) {
-      const repository = repositories.get(repoId);
-      if (!repository || repository.hubId !== mission.hubId) continue;
-      if (!isRegisteredDirectory(repository.localPath)) continue;
-      const project = projectForPath(repository.localPath);
-      if (!project || seen.has(project.path)) continue;
-      seen.add(project.path);
-      if (repository.name) project.registeredNames.add(repository.name);
-      project.missionStages.set(
-        mission.stage,
-        (project.missionStages.get(mission.stage) ?? 0) + 1,
-      );
-    }
-  }
-
   if (delegation) {
     for (const repo of repositories.values()) {
       const key = workspacePathKey(repo.localPath);
-      if (
-        workspacePaths.has(key) ||
-        hiddenPaths.has(key) ||
-        missionPaths.has(key)
-      )
-        continue;
+      if (workspacePaths.has(key) || hiddenPaths.has(key)) continue;
       projectForPath(repo.localPath)?.registeredNames.add(repo.name);
     }
   }

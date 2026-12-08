@@ -11,14 +11,11 @@ import {
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
-import {MasterAgentEngine} from '../../src/main/bots/master-agent.ts';
 import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import type {SwarmSnapshot} from '../../src/shared/swarm-types.ts';
 import type {
   CollabPostRecord,
-  DecomposedTaskNode,
   ProjectVerificationConfig,
-  ShipReviewBundle,
   V4SessionDetail,
 } from '../../src/shared/v4-types.ts';
 
@@ -199,86 +196,9 @@ test('selected repository configuration uses CAS and binds real hybrid verificat
       'node --version',
     );
 
-    const planId = randomUUID();
-    const task: DecomposedTaskNode = {
-      id: 'hybrid-source',
-      planId,
-      title: 'Record verification fixture',
-      description: '',
-      role: 'coder',
-      assignedKernel: 'codex',
-      dependsOn: [],
-      fileScope: ['main.go'],
-      acceptanceChecks: [],
-      status: 'ready',
-      waveIndex: 0,
-      worktreeBranch: null,
-      worktreePath: null,
-      checkpointId: null,
-      outputSummary: '',
-      diffStats: {added: 0, removed: 0, filesChanged: 0},
-    };
-    app.store.v4.saveTaskPlan({
-      id: planId,
-      sessionId: mounted.session.id,
-      specRevision: mounted.specIR.revision,
-      status: 'approved',
-      tasks: [task],
-    });
-    app.store.v4.updateSession(mounted.session.id, {activePlanId: planId});
-    const executor = new MasterAgentEngine({
-      store: app.store,
-      worktrees: app.worktrees,
-      runner: app.runner,
-      worktreesRoot: app.worktreesRoot,
-      dataDir,
-      adapters: app.adapters,
-      publish() {},
-      async invokeTaskCli(input) {
-        assert.ok(input.cwd);
-        const file = join(input.cwd, 'main.go');
-        writeFileSync(
-          file,
-          readFileSync(file, 'utf8') + '\n// verified hybrid candidate\n',
-        );
-        return {
-          ok: true,
-          cliId: input.cliId,
-          model: 'fixture',
-          text: 'written',
-          stderr: '',
-          durationMs: 1,
-          exitCode: 0,
-          timedOut: false,
-        };
-      },
-    });
-    const execution = await executor.executeTaskPlan(mounted.session.id);
-    assert.equal(
-      execution.plan.status,
-      'completed',
-      execution.plan.tasks[0]?.error ?? '',
-    );
-    assert.equal(
-      execution.plan.verifiedCandidate?.verifyCommandRevision,
-      updated.revision,
-    );
-    assert.equal(execution.plan.verifiedCandidate?.verifyCommand, joined);
-    const ship = (
-      await request<{review: ShipReviewBundle}>(`${page}/ship`, 'POST', {})
-    ).review;
-    const verdictPath = `${page}/ship/${ship.id}/verdict`;
-    await request(verdictPath, 'POST', {verdict: 'passed'});
     const alternate = await change('node --version', updated.revision);
     const reverted = await change(joined, alternate.revision);
     assert.equal(reverted.revision, updated.revision + 2);
-    for (const [path, body] of [
-      [`${page}/ship`, {}],
-      [verdictPath, {verdict: 'passed'}],
-      [`${page}/deliver`, {}],
-    ] as const) {
-      assert.equal((await raw(path, 'POST', body)).status, 409);
-    }
 
     let workerInvocations = 0;
     app.master.gateway.invokeAgentModel = async () => {

@@ -77,41 +77,9 @@ test('Home answers the first workspace-wide project query from local records', a
     const beacon = repository('Beacon');
     const completed = repository('Delivered-only');
     const compass = repository('Compass');
-    const archived = repository('Archived-mission');
-    const missing = repository('Missing-folder');
-    const sample = repository(
-      'Legacy-sample',
-      join(dataDir, 'federation-hub', 'Legacy-sample'),
-    );
-    function mission(repo: ReturnType<typeof repository>) {
-      return runtime.store.missions.createMission({
-        hubId: repo.hubId,
-        projectId: repo.hubId,
-        title: `${repo.name} workflow`,
-        rawIntent: 'Verify active project summary',
-        status: 'executing',
-        stage: 'build_verify',
-        triageTrack: 'standard',
-        triageRationale: '',
-        preset: 'guided',
-        executionMode: 'live',
-        budgetUsdLimit: 1,
-        maxOvernightHours: 1,
-        configOverrides: {targetRepoIds: [repo.id]},
-      });
-    }
-    for (const repo of [atlas, compass, archived, sample]) {
+    for (const repo of [atlas, beacon, compass]) {
       mkdirSync(repo.localPath, {recursive: true});
     }
-    for (const repo of [atlas, compass, sample, missing]) mission(repo);
-    const archivedMission = mission(archived);
-    runtime.store.missions.updateMissionCas(
-      archivedMission.id,
-      archivedMission.version,
-      {
-        archivedAt: new Date().toISOString(),
-      },
-    );
     const earlierQuery = repository('Earlier-query-only');
     const demo = repository(
       'Renamed demo',
@@ -136,6 +104,7 @@ test('Home answers the first workspace-wide project query from local records', a
       [atlasDuplicate, 'executing'],
       [atlas, 'delivered'],
       [beacon, 'review'],
+      [compass, 'executing'],
       [completed, 'delivered'],
       [demo, 'executing'],
     ] as const) {
@@ -186,40 +155,11 @@ test('Home answers the first workspace-wide project query from local records', a
       /- Atlas.*(?:Spec 共识.*并行开发中|并行开发中.*Spec 共识)/,
     );
     assert.match(reply.content, /- Beacon.*交叉审校中/);
-    assert.match(reply.content, /- Atlas.*构建与验证/);
-    assert.match(reply.content, /- Compass.*构建与验证/);
+    assert.match(reply.content, /- Compass.*并行开发中/);
     assert.match(reply.content, /本地工作区的仓库登记与会话阶段记录/);
     assert.doesNotMatch(
       reply.content,
-      /home-chat|Delivered-only|Earlier-query-only|generated|已交付|Archived-mission|Legacy-sample|Missing-folder/,
-    );
-
-    const turn = (await post(
-      `${base}/turn`,
-      {
-        text: 'What projects am I currently working on?',
-        action: 'chat',
-        executionMode: 'live',
-        language: 'en',
-      },
-      200,
-    )) as V4SessionDetail;
-    const answer = turn.messages.at(-1);
-    assert.equal(turn.session.executionMode, 'auto');
-    assert.equal(turn.session.stage, 'intent');
-    assert.equal(answer?.role, 'master');
-    assert.match(
-      answer?.content ?? '',
-      /3 projects in progress in this workspace/,
-    );
-    assert.doesNotMatch(
-      answer?.content ?? '',
-      /home-chat|Delivered-only|Earlier-query-only|generated/,
-    );
-    assert.equal(turn.consensusLog.length, home.consensusLog.length);
-    assert.deepEqual(
-      runtime.store.db.prepare('SELECT session_id FROM v4_twin_graphs').all(),
-      [],
+      /home-chat|Delivered-only|Earlier-query-only|generated|已交付/,
     );
     const replies = new Set([reply.id]);
     for (const prompt of [

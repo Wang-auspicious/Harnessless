@@ -35,7 +35,6 @@ import {
   classifyBlastRadius,
   runLayer1Grounding,
 } from '../spec-workflow/blast-radius-triage.ts';
-import {evaluateTechSpikePoc} from '../spec-workflow/poc-scorer.ts';
 import {
   appendImmutableAdr,
   validateOpenSpecDocumentContent,
@@ -137,18 +136,15 @@ import type {
   AgentRoleKey,
   ArtifactPinStatus,
   ArtifactSurfaceType,
-  BoardSceneDoc,
   CollabFeedItem,
   ConsensusAuthorKind,
   ConsensusEntryType,
-  KanoAhpInputItem,
   KernelId,
   MasterExecutionMode,
   MasterSessionMode,
   PostAttachment,
   ProviderPresetKind,
   RoutingStrategy,
-  ShipReviewDepth,
   SpecIRContract,
   TaskMutation,
   TaskNodeRole,
@@ -202,11 +198,6 @@ const VALID_PIN_STATUSES: readonly ArtifactPinStatus[] = [
   'waiting_on_agent',
   'waiting_on_human',
   'resolved',
-];
-const VALID_SHIP_DEPTHS: readonly ShipReviewDepth[] = [
-  'fast',
-  'standard',
-  'deep',
 ];
 
 function optEnum<T extends string>(
@@ -273,14 +264,6 @@ export async function handleV4Route(
     });
     return true;
   }
-
-  if (
-    req.method === 'GET' &&
-    /^\/api\/v4\/(tasks|dashboard|whiteboards|notes|inbox|memories)(?:\/|$)/.test(
-      path,
-    )
-  )
-    master.suiteProjector.ready();
 
   // Software-Engineering Workspace Suite Routes (Dashboard, Meetings, Whiteboards, Notes, Tasks, Workflows, Inbox, Messages, Memories, Apps, Themes)
   if (path === '/api/v4/bots' || path.startsWith('/api/v4/bots/'))
@@ -656,26 +639,8 @@ export async function handleV4Route(
     return true;
   }
 
-  if (method === 'POST' && path === '/api/v4/demo-run') {
-    const raw = await helpers.readJsonBody(req);
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {};
-    const mode = optEnum(body, 'mode', VALID_MODES);
-    const language = resolveRequestLanguage(req, body);
-    const detail = await master.createDemoRun({mode, language});
-    helpers.sendJson(res, 201, detail);
-    return true;
-  }
-
   if (method === 'GET' && path === '/api/v4/sessions') {
     helpers.sendJson(res, 200, {sessions: master.listSessions()});
-    return true;
-  }
-
-  if (method === 'POST' && path === '/api/v4/sessions/prune-demos') {
-    helpers.sendJson(res, 200, master.pruneDemos());
     return true;
   }
 
@@ -1027,62 +992,6 @@ export async function handleV4Route(
     return true;
   }
 
-  const turnMatch = /^\/api\/v4\/sessions\/([^/]+)\/turn$/.exec(path);
-  if (method === 'POST' && turnMatch) {
-    const sessionId = decodeURIComponent(turnMatch[1]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const text = optString(body, 'text', '', 16_000);
-    const targetKernel = optEnum(body, 'targetKernel', VALID_KERNELS);
-    const executionMode = optEnum(body, 'executionMode', VALID_EXEC_MODES);
-    const action = optEnum(body, 'action', [
-      'chat',
-      'freeze_spec',
-      'decompose',
-      'execute',
-      'ship',
-    ] as const);
-    const detail = await master.handleTurn(sessionId, text, {
-      targetKernel,
-      executionMode,
-      language: resolveRequestLanguage(req, body),
-      action,
-    });
-    helpers.sendJson(res, 200, detail);
-    return true;
-  }
-
-  const grillMatch = /^\/api\/v4\/sessions\/([^/]+)\/grilling\/submit$/.exec(
-    path,
-  );
-  if (method === 'POST' && grillMatch) {
-    const sessionId = decodeURIComponent(grillMatch[1]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const messageId = optString(body, 'messageId', '', 120) || undefined;
-    const rawAnswers = body['answers'];
-    const answers: Record<string, string> = {};
-    if (
-      rawAnswers &&
-      typeof rawAnswers === 'object' &&
-      !Array.isArray(rawAnswers)
-    ) {
-      for (const [k, v] of Object.entries(
-        rawAnswers as Record<string, unknown>,
-      )) {
-        if (typeof v === 'string') {
-          answers[k] = v;
-        }
-      }
-    }
-    const detail = await master.submitGrilling(sessionId, {
-      messageId,
-      answers,
-      acceptRecommended: Boolean(body['acceptRecommended']),
-      freezeSpec: Boolean(body['freezeSpec']),
-    });
-    helpers.sendJson(res, 200, detail);
-    return true;
-  }
-
   const consensusMatch = /^\/api\/v4\/sessions\/([^/]+)\/consensus$/.exec(path);
   if (method === 'POST' && consensusMatch) {
     const sessionId = decodeURIComponent(consensusMatch[1]!);
@@ -1112,44 +1021,6 @@ export async function handleV4Route(
       commit: Boolean(body['commit']),
     });
     helpers.sendJson(res, 201, result);
-    return true;
-  }
-
-  const quantizeMatch = /^\/api\/v4\/sessions\/([^/]+)\/quantize$/.exec(path);
-  if (method === 'POST' && quantizeMatch) {
-    const sessionId = decodeURIComponent(quantizeMatch[1]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const items = Array.isArray(body['items'])
-      ? (body['items'] as KanoAhpInputItem[])
-      : [];
-    const pairwiseMatrix = Array.isArray(body['pairwiseMatrix'])
-      ? (body['pairwiseMatrix'] as number[][])
-      : undefined;
-    const result = master.runQuantization(sessionId, {items, pairwiseMatrix});
-    if (!result.passed) {
-      helpers.sendJson(res, 422, {
-        code: 'AHP_INCONSISTENT',
-        error: result.diagnostic,
-        message: result.diagnostic,
-        result,
-      });
-      return true;
-    }
-    helpers.sendJson(res, 200, result);
-    return true;
-  }
-
-  const boardMatch = /^\/api\/v4\/sessions\/([^/]+)\/board$/.exec(path);
-  if (method === 'PUT' && boardMatch) {
-    const sessionId = decodeURIComponent(boardMatch[1]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const board = (body['board'] ?? body) as BoardSceneDoc;
-    const expectedRevision =
-      typeof body['expectedRevision'] === 'number'
-        ? body['expectedRevision']
-        : undefined;
-    const updated = master.updateBoard(sessionId, board, expectedRevision);
-    helpers.sendJson(res, 200, updated);
     return true;
   }
 
@@ -1236,27 +1107,6 @@ export async function handleV4Route(
       body as unknown as TaskMutation,
     );
     helpers.sendJson(res, 200, {plan});
-    return true;
-  }
-
-  const executeMatch = /^\/api\/v4\/sessions\/([^/]+)\/tasks\/execute$/.exec(
-    path,
-  );
-  if (method === 'POST' && executeMatch) {
-    const sessionId = decodeURIComponent(executeMatch[1]!);
-    const raw = await helpers.readJsonBody(req);
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {};
-    const taskIds = Array.isArray(body['taskIds'])
-      ? body['taskIds'].filter((x): x is string => typeof x === 'string')
-      : undefined;
-    const result = await master.executeTaskPlan(sessionId, {
-      resumeOnly: Boolean(body['resumeOnly']),
-      taskIds,
-    });
-    helpers.sendJson(res, 200, result);
     return true;
   }
 
@@ -1357,41 +1207,6 @@ export async function handleV4Route(
     return true;
   }
 
-  const shipMatch = /^\/api\/v4\/sessions\/([^/]+)\/ship$/.exec(path);
-  if (method === 'POST' && shipMatch) {
-    const sessionId = decodeURIComponent(shipMatch[1]!);
-    const raw = await helpers.readJsonBody(req);
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {};
-    try {
-      const result = await master.runShipReview(sessionId, {
-        reviewDepth: optEnum(body, 'reviewDepth', VALID_SHIP_DEPTHS),
-        reviewerKernel: optEnum(body, 'reviewerKernel', VALID_KERNELS),
-        policyMode: optEnum(body, 'policyMode', [
-          'shadow',
-          'enforced',
-        ] as const),
-      });
-      helpers.sendJson(res, 200, result);
-    } catch (err) {
-      if (
-        err instanceof ForgeError &&
-        err.details?.['reason'] === 'SELF_APPROVAL_BLOCKED'
-      ) {
-        helpers.sendJson(res, 409, {
-          code: 'SELF_APPROVAL_BLOCKED',
-          error: err.message,
-          message: err.message,
-        });
-        return true;
-      }
-      throw err;
-    }
-    return true;
-  }
-
   const verificationMatch = /^\/api\/v4\/sessions\/([^/]+)\/verification$/.exec(
     path,
   );
@@ -1427,29 +1242,6 @@ export async function handleV4Route(
         }),
       );
     }
-    return true;
-  }
-
-  const shipVerdictMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/ship\/([^/]+)\/verdict$/.exec(path);
-  if (method === 'POST' && shipVerdictMatch) {
-    const sessionId = decodeURIComponent(shipVerdictMatch[1]!);
-    const reviewId = decodeURIComponent(shipVerdictMatch[2]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const verdict = optEnum(body, 'verdict', ['passed', 'rejected'] as const);
-    if (!verdict) {
-      throw new ForgeError(
-        'VALIDATION_ERROR',
-        'verdict must be "passed" or "rejected"',
-        400,
-      );
-    }
-    const comment = optString(body, 'comment', '', 2000) || undefined;
-    const result = master.submitShipVerdict(sessionId, reviewId, {
-      verdict,
-      comment,
-    });
-    helpers.sendJson(res, 200, result);
     return true;
   }
 
@@ -2193,24 +1985,6 @@ export async function handleV4Route(
     }
   }
 
-  const postReactionMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts\/([^/]+)\/react$/.exec(path);
-  if (method === 'POST' && postReactionMatch) {
-    const sessionId = decodeURIComponent(postReactionMatch[1]!);
-    const postId = decodeURIComponent(postReactionMatch[2]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const post = master.collab.toggleReaction(
-      sessionId,
-      postId,
-      reqString(body, 'emoji', 32),
-    );
-    helpers.sendJson(res, 200, {
-      post,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
   const postStatusMatch =
     /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts\/([^/]+)\/status$/.exec(path);
   if (method === 'POST' && postStatusMatch) {
@@ -2222,44 +1996,6 @@ export async function handleV4Route(
       sessionId,
       postId,
       status ?? 'resolved',
-    );
-    helpers.sendJson(res, 200, {
-      post,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const pollSelectMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts\/([^/]+)\/poll$/.exec(path);
-  if (method === 'POST' && pollSelectMatch) {
-    const sessionId = decodeURIComponent(pollSelectMatch[1]!);
-    const postId = decodeURIComponent(pollSelectMatch[2]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const out = master.collab.selectPollOption(
-      sessionId,
-      postId,
-      reqString(body, 'attachmentId', 80),
-      reqString(body, 'optionId', 80),
-    );
-    helpers.sendJson(res, 200, {
-      ...out,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const mockupEditMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/posts\/([^/]+)\/mockup$/.exec(path);
-  if (method === 'PUT' && mockupEditMatch) {
-    const sessionId = decodeURIComponent(mockupEditMatch[1]!);
-    const postId = decodeURIComponent(mockupEditMatch[2]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const post = master.collab.updateHtmlMockupAttachment(
-      sessionId,
-      postId,
-      reqString(body, 'attachmentId', 80),
-      reqString(body, 'htmlContent', 120_000),
     );
     helpers.sendJson(res, 200, {
       post,
@@ -2301,60 +2037,6 @@ export async function handleV4Route(
       processed,
       detail: master.getSessionDetail(sessionId),
     });
-    return true;
-  }
-
-  const schListMatch = /^\/api\/v4\/sessions\/([^/]+)\/collab\/schedules$/.exec(
-    path,
-  );
-  if (schListMatch) {
-    const sessionId = decodeURIComponent(schListMatch[1]!);
-    if (method === 'GET') {
-      helpers.sendJson(res, 200, {
-        schedules: master.collab.listSchedules(sessionId),
-      });
-      return true;
-    }
-    if (method === 'POST') {
-      const body = asRecord(await helpers.readJsonBody(req));
-      const targetAgentId = optString(body, 'targetAgentId', 'agent-pm', 80);
-      const agent = master.gateway
-        .listAgents()
-        .find(a => a.id === targetAgentId || a.handle === targetAgentId);
-      const sch = master.collab.createSchedule({
-        sessionId,
-        channelId:
-          optString(body, 'channelId', '', 120) ||
-          `ch-${sessionId}-requirements`,
-        targetAgentId: agent?.id ?? targetAgentId,
-        targetAgentName: agent?.displayName ?? '需求分析官',
-        intervalLabel: reqString(body, 'intervalLabel', 40),
-        promptText: reqString(body, 'promptText', 500),
-      });
-      helpers.sendJson(res, 201, {
-        schedule: sch,
-        detail: master.getSessionDetail(sessionId),
-      });
-      return true;
-    }
-  }
-
-  const schRunMatch = /^\/api\/v4\/collab\/schedules\/([^/]+)\/run$/.exec(path);
-  if (method === 'POST' && schRunMatch) {
-    const schedule = await master.collab.runScheduleNow(
-      decodeURIComponent(schRunMatch[1]!),
-    );
-    helpers.sendJson(res, 200, {
-      schedule,
-      dashboard: master.collab.getDashboardSummary(),
-    });
-    return true;
-  }
-
-  const schDelMatch = /^\/api\/v4\/collab\/schedules\/([^/]+)$/.exec(path);
-  if (method === 'DELETE' && schDelMatch) {
-    master.collab.deleteSchedule(decodeURIComponent(schDelMatch[1]!));
-    helpers.sendJson(res, 200, {ok: true});
     return true;
   }
 
@@ -2407,104 +2089,6 @@ export async function handleV4Route(
     });
     helpers.sendJson(res, 201, {
       doc,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const docCommentActionMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/blocks\/([^/]+)\/comments\/([^/]+)$/.exec(
-      path,
-    );
-  if (method === 'PATCH' && docCommentActionMatch) {
-    const sessionId = decodeURIComponent(docCommentActionMatch[1]!);
-    const blockId = decodeURIComponent(docCommentActionMatch[2]!);
-    const commentId = decodeURIComponent(docCommentActionMatch[3]!);
-    const body = asRecord(await helpers.readJsonBody(req));
-    const action = optEnum(body, 'action', [
-      'resolve',
-      'reopen',
-      'accept',
-      'dismiss',
-      'reply',
-      'toggle_queue',
-    ] as const);
-    if (!action) {
-      throw new ForgeError(
-        'VALIDATION_ERROR',
-        'Valid comment action is required',
-        400,
-      );
-    }
-    const doc = master.collab.updateDocBlockComment(
-      sessionId,
-      blockId,
-      commentId,
-      {
-        action,
-        replyText: optString(body, 'replyText', '', 2000) || undefined,
-        authorName: optString(body, 'authorName', '', 80) || undefined,
-        language: resolveRequestLanguage(req, body),
-      },
-    );
-    helpers.sendJson(res, 200, {
-      doc,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const docApplyCommentsMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/apply-comments$/.exec(path);
-  if (method === 'POST' && docApplyCommentsMatch) {
-    const sessionId = decodeURIComponent(docApplyCommentsMatch[1]!);
-    const raw = await helpers.readJsonBody(req);
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {};
-    const commentIds = Array.isArray(body['commentIds'])
-      ? body['commentIds'].filter((x): x is string => typeof x === 'string')
-      : undefined;
-    const out = await master.collab.applyQueuedDocComments(sessionId, {
-      prompt: optString(body, 'prompt', '', 4000) || undefined,
-      commentIds,
-      language: resolveRequestLanguage(req, body),
-    });
-    helpers.sendJson(res, 200, {
-      ...out,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const docCouncilMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/council-review$/.exec(path);
-  if (method === 'POST' && docCouncilMatch) {
-    const sessionId = decodeURIComponent(docCouncilMatch[1]!);
-    const raw = await helpers.readJsonBody(req);
-    const body =
-      raw && typeof raw === 'object' && !Array.isArray(raw)
-        ? (raw as Record<string, unknown>)
-        : {};
-    const out = await master.collab.runNestedReviewCouncil(sessionId, {
-      focusBlockId: optString(body, 'focusBlockId', '', 120) || undefined,
-      language: resolveRequestLanguage(req, body),
-    });
-    helpers.sendJson(res, 200, {
-      ...out,
-      detail: master.getSessionDetail(sessionId),
-    });
-    return true;
-  }
-
-  const docCompileMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/collab\/doc\/compile-spec$/.exec(path);
-  if (method === 'POST' && docCompileMatch) {
-    const sessionId = decodeURIComponent(docCompileMatch[1]!);
-    const out = master.collab.compilePrdToSpec(sessionId);
-    helpers.sendJson(res, 200, {
-      ...out,
       detail: master.getSessionDetail(sessionId),
     });
     return true;
@@ -3246,7 +2830,7 @@ export async function handleV4Route(
   }
 
   const phase1TriageMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/phase1\/(triage|grounding|poc-score|spec-compact|write-cas|adr)$/.exec(
+    /^\/api\/v4\/sessions\/([^/]+)\/phase1\/(triage|grounding|spec-compact|write-cas|adr)$/.exec(
       path,
     );
   if (phase1TriageMatch) {
@@ -3277,17 +2861,6 @@ export async function handleV4Route(
           touchesUiFlow: Boolean(body.touchesUiFlow),
           isGreenfield: Boolean(body.isGreenfield),
         }),
-      );
-      return true;
-    }
-    if (method === 'POST' && op === 'poc-score') {
-      const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-      helpers.sendJson(
-        res,
-        200,
-        evaluateTechSpikePoc(
-          body as unknown as Parameters<typeof evaluateTechSpikePoc>[0],
-        ),
       );
       return true;
     }
@@ -3832,32 +3405,6 @@ export async function handleV4Route(
     return true;
   }
 
-  if (method === 'POST' && path === '/api/v4/superagent/seed-parallel') {
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
-    const overview = await master.superagent.seedParallelWorkflows(lang);
-    helpers.sendJson(res, 200, overview);
-    return true;
-  }
-
-  const ruleTrustMatch = /^\/api\/v4\/superagent\/rules\/([^/]+)$/.exec(path);
-  if (method === 'PATCH' && ruleTrustMatch) {
-    const ruleId = decodeURIComponent(ruleTrustMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
-    const trustRaw = optString(body, 'trustMode', 'observe', 16);
-    const trustMode = (
-      ['off', 'observe', 'auto'].includes(trustRaw) ? trustRaw : 'observe'
-    ) as 'off' | 'observe' | 'auto';
-    const rules = master.superagent.updateProactiveRuleTrust(
-      ruleId,
-      trustMode,
-      lang,
-    );
-    helpers.sendJson(res, 200, {rules});
-    return true;
-  }
-
   const twinGetMatch = /^\/api\/v4\/sessions\/([^/]+)\/twin-graph$/.exec(path);
   if (method === 'GET' && twinGetMatch) {
     const sessionId = decodeURIComponent(twinGetMatch[1]!);
@@ -3867,50 +3414,6 @@ export async function handleV4Route(
       lang,
       url.searchParams.get('threadId') ?? undefined,
     );
-    helpers.sendJson(res, 200, {graph});
-    return true;
-  }
-
-  const twinAdvanceMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/advance$/.exec(path);
-  if (method === 'POST' && twinAdvanceMatch) {
-    const sessionId = decodeURIComponent(twinAdvanceMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
-    const graph = master.superagent.advanceTwinGraph(sessionId, {
-      note: optString(body, 'note', '', 600) || undefined,
-      language: lang,
-    });
-    helpers.sendJson(res, 200, {graph});
-    return true;
-  }
-
-  const twinRollbackMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/rollback$/.exec(path);
-  if (method === 'POST' && twinRollbackMatch) {
-    const sessionId = decodeURIComponent(twinRollbackMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
-    const targetNodeId = reqString(body, 'targetNodeId', 200);
-    const reason = optString(body, 'reason', 'Manual checkpoint rollback', 600);
-    const graph = master.superagent.rollbackTwinGraph(
-      sessionId,
-      targetNodeId,
-      reason,
-      lang,
-    );
-    helpers.sendJson(res, 200, {graph});
-    return true;
-  }
-
-  const twinToggleMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/twin-graph\/toggle-phase$/.exec(path);
-  if (method === 'POST' && twinToggleMatch) {
-    const sessionId = decodeURIComponent(twinToggleMatch[1]!);
-    const body = (await helpers.readJsonBody(req)) as Record<string, unknown>;
-    const lang = resolveRequestLanguage(req, body) ?? 'zh-CN';
-    const phaseId = reqString(body, 'phaseId', 200);
-    const graph = master.superagent.togglePhase(sessionId, phaseId, lang);
     helpers.sendJson(res, 200, {graph});
     return true;
   }

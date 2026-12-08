@@ -8,7 +8,7 @@ import {
 } from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
-import type {ProviderSecretResolved} from './adapters/contracts.ts';
+import type {ProviderSecretResolved} from '../providers/native-api.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 
 export interface ElectronSafeStorageAdapter {

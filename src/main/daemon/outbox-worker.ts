@@ -1,19 +1,17 @@
 import {ForgeError} from '../../shared/errors.ts';
 import type {ForgeSseEvent} from '../../shared/api.ts';
 import {waitForCleanup} from '../../shared/cleanup-deadline.ts';
-import type {ExecutionMode} from '../../shared/v3-types.ts';
+import type {ExecutionMode} from '../../shared/runtime-domain-types.ts';
 import type {
   OrchDispatchOutboxPayload,
   OrchestrationStore,
 } from '../orchestration/index.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import type {HindsightEngine} from '../memory/hindsight-engine.ts';
-import type {InfraStewardEngine} from '../orchestration/infra-steward.ts';
 
 export interface OutboxWorkerDeps {
   readonly store: ForgeStore;
   readonly hindsight: HindsightEngine;
-  readonly steward: InfraStewardEngine;
   readonly orchestration?: OrchestrationStore;
   readonly onDispatchWorker?: (
     payload: OrchDispatchOutboxPayload,
@@ -26,7 +24,6 @@ export interface OutboxWorkerDeps {
 export class OutboxWorker {
   private readonly store: ForgeStore;
   private readonly hindsight: HindsightEngine;
-  private readonly steward: InfraStewardEngine;
   private readonly orchestration?: OrchestrationStore;
   private readonly onDispatchWorker?: (
     payload: OrchDispatchOutboxPayload,
@@ -42,7 +39,6 @@ export class OutboxWorker {
   constructor(deps: OutboxWorkerDeps) {
     this.store = deps.store;
     this.hindsight = deps.hindsight;
-    this.steward = deps.steward;
     this.orchestration = deps.orchestration;
     this.onDispatchWorker = deps.onDispatchWorker;
     this.publish = deps.publish;
@@ -242,11 +238,6 @@ export class OutboxWorker {
         return;
       }
       case 'infra.retro': {
-        const changeId =
-          typeof payload['changeId'] === 'string' ? payload['changeId'] : '';
-        if (changeId) {
-          this.steward.runRetroOptimization(changeId);
-        }
         return;
       }
       case 'orch.dispatch_worker': {

@@ -28,11 +28,6 @@ import {
   runConsistencyGate,
 } from '../../src/main/spec-workflow/doc-consistency-gate.ts';
 import {SpecWorkflowService} from '../../src/main/spec-workflow/spec-workflow-service.ts';
-import {
-  runTargetedP0P1Audit,
-  runWriteIsolatedLiveVerification,
-  verifyWriteIsolation,
-} from '../../src/main/verification/live-verification-runner.ts';
 import {SandboxProcessRunner} from '../../src/main/verification/sandbox/process-runner.ts';
 
 function makeTempDir(prefix: string): string {
@@ -356,7 +351,6 @@ test('Track D & E: HAMA-Loop Brownfield onboarding, single persistent BotGroup, 
   const root = makeTempDir('hl-track-de');
   const ws = join(root, 'pulse-mini-service');
   const dataDir = join(root, 'data');
-  const reportDir = join(root, 'reports');
   mkdirSync(join(ws, 'docs'), {recursive: true});
   mkdirSync(join(ws, 'src'), {recursive: true});
   mkdirSync(dataDir, {recursive: true});
@@ -457,93 +451,6 @@ test('Track D & E: HAMA-Loop Brownfield onboarding, single persistent BotGroup, 
     assert.equal(healed.healed, true);
     assert.equal(healed.report.ok, true);
     assert.ok(healed.repairsApplied.length >= 1);
-
-    // E1: Write-isolation detects tampered test.md and blocks
-    execFileSync('git', ['add', '-A'], {cwd: ws});
-    execFileSync('git', ['commit', '-m', 'docs: freeze change'], {cwd: ws});
-    const frozenBase = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: ws,
-      encoding: 'utf8',
-    }).trim();
-
-    const testMdPath = join(changeDir, 'test.md');
-    const originalTestMd = readFileSync(testMdPath, 'utf8');
-    writeFileSync(testMdPath, `${originalTestMd}\n<!-- tampered -->\n`, 'utf8');
-    const isoFail = verifyWriteIsolation({workDir: ws, baseRef: frozenBase});
-    assert.equal(isoFail.ok, false);
-    assert.equal(isoFail.code, 'WRITE_ISOLATION_VIOLATION');
-    writeFileSync(testMdPath, originalTestMd, 'utf8');
-
-    // E2: Targeted P0/P1 audit flags secret & passes clean code + HTML report generation
-    const badAudit = runTargetedP0P1Audit({
-      changedFiles: ['src/secret.mjs'],
-      diffText: '+const apiKey = "sk-1234567890abcdefghijklmno";\n',
-    });
-    assert.equal(
-      badAudit.findings.some(f => f.severity === 'P0'),
-      true,
-    );
-
-    // Write concrete OpenSpec test.md probe that executes real Node verification
-    writeFileSync(
-      testMdPath,
-      `---
-id: chg-stats-limiter-test
-project: pulse-mini-service
-type: test
-status: frozen
-version: 1.0.0
-owner: qa-visual-verifier
-depends_on:
-  - spec@1.0.0
-updated_at: ${new Date().toISOString()}
----
-
-# Real-Environment Acceptance Plan
-
-## Setup
-\`\`\`bash
-node --version
-\`\`\`
-
-## Probes
-- REQ-01 & REQ-02 probe:
-\`\`\`bash
-node -e "import('./src/server.mjs').then(m => { if (!m.health().ok) process.exit(1); console.log('HEALTH_OK'); })"
-\`\`\`
-`,
-      'utf8',
-    );
-    execFileSync('git', ['add', '-A'], {cwd: ws});
-    execFileSync('git', ['commit', '-m', 'docs: add executable probe'], {
-      cwd: ws,
-    });
-    const probeBase = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: ws,
-      encoding: 'utf8',
-    }).trim();
-
-    writeFileSync(
-      join(ws, 'src', 'stats.mjs'),
-      'export function getStats() { return { uptime: 1, requests: 1 }; }\n',
-      'utf8',
-    );
-    execFileSync('git', ['add', 'src/stats.mjs'], {cwd: ws});
-    execFileSync('git', ['commit', '-m', 'feat: add stats module'], {cwd: ws});
-
-    const live = await runWriteIsolatedLiveVerification({
-      changeDir,
-      workDir: ws,
-      baseRef: probeBase,
-      reportDir,
-    });
-    assert.equal(live.ok, true);
-    assert.equal(live.writeIsolation.ok, true);
-    assert.equal(live.completionGate.allowed, true);
-    assert.ok(live.htmlReportPath && existsSync(live.htmlReportPath));
-    assert.ok(
-      readFileSync(live.htmlReportPath!, 'utf8').includes('PASS · VERIFIED'),
-    );
 
     // E3: Spec Compaction into docs/specs/ + CONTEXT.md
     const compacted = service.compactChangeIntoCanonicalSpecs(wf1.id);

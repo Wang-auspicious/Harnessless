@@ -29,7 +29,7 @@ import type {
   MemoryReflectResult,
   ObservationHistoryEntry,
   ReconcileObservationInput,
-} from '../../shared/v3-types.ts';
+} from '../../shared/runtime-domain-types.ts';
 import type {ForgeStore} from '../persistence/database.ts';
 import {
   LOCAL_EMBEDDING_DIMS,

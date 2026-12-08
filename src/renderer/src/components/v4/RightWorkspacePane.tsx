@@ -21,13 +21,9 @@ import {
 } from './RecoverableErrorBoundary.tsx';
 import type {
   AgentPersonaRecord,
-  BoardSceneDoc,
   CollabPostRecord,
-  KernelId,
   NativeKernelCard,
-  ShipReviewFinding,
   TaskMutation,
-  TaskNodeRole,
   UnifiedThreadEventItem,
   UnifiedThreadProjection,
   V4SessionDetail,
@@ -43,7 +39,6 @@ import {CodeDiffTab} from './CodeDiffTab.tsx';
 import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.ts';
 import {MediaPreviewTab} from './MediaPreviewTab.tsx';
 import {MemberProfileTab} from './MemberProfileTab.tsx';
-import {MountedKernelsTab} from './MountedKernelsTab.tsx';
 import {TasksPlanTab} from './TasksPlanTab.tsx';
 import {
   ThreadDrawerTab,
@@ -57,10 +52,6 @@ import {
   type StudioLang,
 } from './studioLocale.ts';
 
-const BoardSpecTab = lazyWithRetry(
-  () => import('./BoardSpecTab.tsx').then(m => ({default: m.BoardSpecTab})),
-  {reloadKey: 'BoardSpecTab'},
-);
 const DeliveryHistoryPane = lazyWithRetry(
   () => import('./DeliveryHistoryPane.tsx'),
   {reloadKey: 'DeliveryHistoryPane'},
@@ -121,34 +112,9 @@ export interface RightWorkspacePaneProps {
   ) => Promise<void>;
   readonly focusedDocBlockId: string | null;
   readonly kernels: readonly NativeKernelCard[];
-  readonly roleRouting: Record<TaskNodeRole, KernelId>;
   readonly theme: 'light' | 'dark';
   readonly language?: StudioLang;
-  readonly selfApprovalBlockedMsg: string | null;
   readonly busy: boolean;
-  readonly onSaveDocBlock: (blockId: string, markdown: string) => Promise<void>;
-  readonly onAddDocComment: (
-    blockId: string,
-    input: {
-      readonly text: string;
-      readonly anchorQuote?: string;
-      readonly suggestedReplacement?: string;
-      readonly queuedForSteering?: boolean;
-    },
-  ) => Promise<void>;
-  readonly onUpdateDocComment?: (
-    blockId: string,
-    commentId: string,
-    action:
-      'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue',
-    replyText?: string,
-  ) => Promise<void>;
-  readonly onApplyQueuedComments?: (
-    prompt?: string,
-    commentIds?: readonly string[],
-  ) => Promise<void>;
-  readonly onRunNestedCouncil?: (focusBlockId?: string) => Promise<void>;
-  readonly onCompilePrdToSpec: () => Promise<void>;
   readonly onThreadHistory?: ThreadDrawerTabProps['onThreadHistory'];
   readonly onReplyThread: (
     parentPostId: string,
@@ -159,63 +125,22 @@ export interface RightWorkspacePaneProps {
     postId: string,
     nextStatus: 'open' | 'resolved',
   ) => Promise<void>;
-  readonly onReactPost: (postId: string, emoji: string) => Promise<void>;
   readonly onRecoverWorkspaceQuery?: (failedId: string) => Promise<void>;
-  readonly onSaveMockupHtml: (
-    postId: string,
-    attachmentId: string,
-    htmlContent: string,
-  ) => Promise<void>;
-  readonly onSelectPollOption: (
-    postId: string,
-    attachmentId: string,
-    optionId: string,
-  ) => Promise<void>;
   readonly onDecompose: (force?: boolean) => Promise<void>;
   readonly onMutateTasks: (mutation: TaskMutation) => Promise<void>;
-  readonly onExecuteTasks: (opts?: {
-    readonly resumeOnly?: boolean;
-    readonly taskIds?: readonly string[];
-  }) => Promise<void>;
-  readonly onSaveBoard: (nextBoard: BoardSceneDoc) => Promise<void>;
   readonly onCreatePin: (input: {
     readonly surfaceType: 'board' | 'spec_ir' | 'code_diff' | 'html_verify';
     readonly anchorJson: string;
     readonly specNodeId?: string;
     readonly promptText: string;
   }) => Promise<void>;
-  readonly onResolvePin: (pinId: string, askAgent: boolean) => Promise<void>;
-  readonly onRunQuantize: () => Promise<void>;
-  readonly onRunShip: (opts: {
-    readonly reviewDepth: 'fast' | 'standard' | 'deep';
-    readonly reviewerKernel: KernelId;
-    readonly policyMode: 'shadow' | 'enforced';
-  }) => Promise<void>;
-  readonly onApproveAndDeliver: (reviewId: string) => Promise<void>;
   readonly onMergeDelivery: () => Promise<void>;
-  readonly onRejectAndPin: (reviewId: string, comment: string) => Promise<void>;
-  readonly onSendFindingToTriage?: (finding: ShipReviewFinding) => void;
-  readonly onProbeKernels: () => Promise<void>;
-  readonly onUpdateRouting: (
-    patch: Partial<Record<TaskNodeRole, KernelId>>,
-  ) => Promise<void>;
-  readonly onPostCollab: (input: {
-    readonly fromKernel: KernelId;
-    readonly toKernel: KernelId;
-    readonly kind: string;
-    readonly audienceScope: string;
-    readonly content: string;
-  }) => Promise<void>;
   readonly twinGraph?: TwinWorkflowGraph | null;
   readonly sessionPlan?:
     import('../../../../shared/session-plan-types.ts').SessionPlanView | null;
-  readonly onRollbackTwin?: (nodeId: string, reason: string) => Promise<void>;
-  readonly onOpenFullTwinGraph?: () => void;
   readonly focusedFlowTask?: DrawerTaskItem | null;
   readonly onClearFocusedFlowTask?: () => void;
 }
-
-const EMPTY_BOARD: BoardSceneDoc = {nodes: [], edges: [], revision: 0};
 
 export function RightWorkspacePane({
   fileSessionId,
@@ -252,47 +177,25 @@ export function RightWorkspacePane({
   detectedClis,
   gateway,
   kernels,
-  roleRouting,
   theme,
   language = 'zh-CN',
-  selfApprovalBlockedMsg,
   busy,
   onReplyThread,
   onThreadHistory,
   chatDrafts,
   onToggleResolveThread,
-  onReactPost,
   onRecoverWorkspaceQuery,
-  onSaveMockupHtml,
-  onSelectPollOption,
   onDecompose,
   onMutateTasks,
-  onExecuteTasks,
-  onSaveBoard,
   onCreatePin,
-  onResolvePin,
-  onRunQuantize,
-  onRunShip,
-  onApproveAndDeliver,
   onMergeDelivery,
-  onRejectAndPin,
-  onSendFindingToTriage,
-  onProbeKernels,
-  onUpdateRouting,
-  onPostCollab,
   twinGraph = null,
   sessionPlan = null,
-  onRollbackTwin,
   focusedFlowTask = null,
   onClearFocusedFlowTask,
 }: RightWorkspacePaneProps): ReactElement {
   const posts = detail?.posts ?? [];
   const diffCount = detail?.diffs.length ?? 0;
-  const pinCount =
-    detail?.pins.filter(p => p.status !== 'resolved').length ?? 0;
-  const primaryCoderKernel =
-    detail?.activePlan?.tasks.find(t => t.role === 'coder')?.assignedKernel ??
-    roleRouting.coder;
 
   const activeWorkspaceSessionId =
     detail?.session.id && detail.session.id !== BOT_INBOX_SESSION_ID
@@ -357,11 +260,6 @@ export function RightWorkspacePane({
     {
       id: 'verify',
       label: t(language, '验收', 'Verify'),
-    },
-    {
-      id: 'board',
-      label: t(language, '白板', 'Canvas'),
-      badge: pinCount || undefined,
     },
     {
       id: 'code',
@@ -663,37 +561,9 @@ export function RightWorkspacePane({
                 onReplyThread={onReplyThread}
                 onThreadHistory={onThreadHistory}
                 onToggleResolve={onToggleResolveThread}
-                onReact={onReactPost}
                 onRecoverWorkspaceQuery={onRecoverWorkspaceQuery}
                 onOpenTab={onSelectTab}
               />
-            ) : null}
-
-            {activeTab === 'board' ? (
-              detail ? (
-                <BoardSpecTab
-                  sessionId={detail.session.id}
-                  board={detail.board ?? EMPTY_BOARD}
-                  specIR={detail.specIR}
-                  quantization={detail.quantization}
-                  pins={detail.pins}
-                  theme={theme}
-                  language={language}
-                  busy={busy}
-                  onSaveBoard={onSaveBoard}
-                  onCreatePin={input => onCreatePin(input)}
-                  onResolvePin={onResolvePin}
-                  onRunQuantize={onRunQuantize}
-                />
-              ) : (
-                <p className="mp-inspector-empty">
-                  {t(
-                    language,
-                    '打开项目后可在此编辑架构拓扑白板并与 Spec 契约联动。',
-                    'Open a project to collaborate on the architecture canvas.',
-                  )}
-                </p>
-              )
             ) : null}
 
             {activeTab === 'preview' ? (
@@ -702,8 +572,6 @@ export function RightWorkspacePane({
                 busy={busy}
                 language={language}
                 onOpenTab={onSelectTab}
-                onSaveMockupHtml={onSaveMockupHtml}
-                onSelectPollOption={onSelectPollOption}
               />
             ) : null}
 
@@ -740,13 +608,11 @@ export function RightWorkspacePane({
                 busy={busy}
                 onDecompose={onDecompose}
                 onMutate={onMutateTasks}
-                onExecute={onExecuteTasks}
               />
             ) : null}
 
             {activeTab === 'verify' ? (
               <VerifyHtmlTab
-                latestShip={detail?.latestShip ?? null}
                 sessionId={detail?.session.id}
                 verificationSessionId={
                   detail?.session.repoId ? detail.session.id : undefined
@@ -761,32 +627,10 @@ export function RightWorkspacePane({
                     onSelectTab('thread');
                   }
                 }}
-                coderKernel={primaryCoderKernel}
-                theme={theme}
                 language={language}
-                selfApprovalBlockedMsg={selfApprovalBlockedMsg}
                 busy={busy}
-                onRunShip={onRunShip}
-                onApproveAndDeliver={onApproveAndDeliver}
                 deliveryReady={detail?.session.stage === 'delivered'}
                 onMergeDelivery={onMergeDelivery}
-                onRejectAndPin={onRejectAndPin}
-                onSendFindingToTriage={onSendFindingToTriage}
-              />
-            ) : null}
-
-            {activeTab === 'kernels' ? (
-              <MountedKernelsTab
-                sessionId={detail?.session.id ?? null}
-                kernels={kernels}
-                roleRouting={roleRouting}
-                collabFeed={detail?.collabFeed ?? []}
-                theme={theme}
-                language={language}
-                busy={busy}
-                onProbeKernels={onProbeKernels}
-                onUpdateRouting={onUpdateRouting}
-                onPostCollab={onPostCollab}
               />
             ) : null}
 
@@ -811,14 +655,6 @@ export function RightWorkspacePane({
                 language={language}
                 busy={busy}
                 onSelectLiveThread={onSelectLiveThread}
-                onRollbackCheckpoint={
-                  onRollbackTwin
-                    ? async cpId => {
-                        await onRollbackTwin(cpId, 'Rollback from Flow canvas');
-                      }
-                    : undefined
-                }
-                onRetryTask={taskId => onExecuteTasks({taskIds: [taskId]})}
                 onOpenDocs={() => onSelectTab('doc')}
                 onClearFocusedTask={onClearFocusedFlowTask}
               />

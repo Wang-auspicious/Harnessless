@@ -22,7 +22,6 @@ import {
   join,
   resolve,
 } from 'node:path';
-import {findBlockedCommandViolation} from '../../core/policy.ts';
 import {ForgeError} from '../../../shared/errors.ts';
 import type {
   ISandboxProcessRunner,
@@ -31,6 +30,58 @@ import type {
 } from './contracts.ts';
 import {pnpmOfflineStoreEnvironment} from './pnpm-offline-store.ts';
 import {nodeExecutable} from './node-host.ts';
+
+const HARD_COMMAND_REGEXES: readonly {
+  readonly label: string;
+  readonly pattern: RegExp;
+}[] = [
+  {
+    label: 'recursive root/force rm',
+    pattern: /\brm\s+(?:-[a-z]*r[a-z]*f|-[a-z]*f[a-z]*r)\b/i,
+  },
+  {
+    label: 'git force push',
+    pattern: /\bgit\s+push\b.*(?:--force|-f\b|--force-with-lease)/i,
+  },
+  {
+    label: 'git hard reset origin',
+    pattern: /\bgit\s+reset\s+--hard\s+origin\b/i,
+  },
+  {
+    label: 'piped remote shell execution',
+    pattern: /\|\s*(?:sh|bash|zsh|pwsh|powershell|cmd)\b/i,
+  },
+  {
+    label: 'disk format / raw overwrite',
+    pattern: /\b(?:mkfs(?:\.[a-z0-9]+)?|dd\s+if=|format\s+[a-z]:)\b/i,
+  },
+];
+
+function findBlockedCommandViolation(
+  argv: readonly string[],
+  blockedPatterns: readonly string[],
+): string | null {
+  if (argv.length === 0) {
+    return 'Empty command argv';
+  }
+  const normalized = argv.join(' ').replace(/\s+/g, ' ').trim();
+  const lowered = normalized.toLowerCase();
+
+  for (const rule of HARD_COMMAND_REGEXES) {
+    if (rule.pattern.test(normalized)) {
+      return `Command violates Soul Constitution redline: "${rule.label}"`;
+    }
+  }
+
+  const hardBuiltins = ['rm -rf /', 'del /f /s /q c:\\', 'rd /s /q c:\\'];
+  for (const rule of [...hardBuiltins, ...blockedPatterns]) {
+    const clean = rule.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (clean.length > 0 && lowered.includes(clean)) {
+      return `Command violates Soul Constitution redline: "${rule}"`;
+    }
+  }
+  return null;
+}
 
 const SENSITIVE_ENV_PATTERN = /KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH/i;
 const DEFAULT_TIMEOUT_MS = 120_000;

@@ -760,7 +760,6 @@ async function bootstrapDesktop(): Promise<void> {
   if (!isSmoke) {
     setTimeout(() => {
       void discoverLocalClisAsync(true).catch(() => undefined);
-      void runtime?.steward.runEnvironmentDoctor().catch(() => undefined);
     }, 600);
   }
 

@@ -241,7 +241,6 @@ export interface StudioSidebarProps {
   readonly onOpenProjectDocs?: () => void;
   readonly railMode?: boolean;
   readonly onToggleRail?: () => void;
-  readonly onLoadDemo?: () => Promise<void>;
   readonly botSidebarSummary?: BotSidebarSummaryPayload | null;
   readonly activeBotId?: string | null;
   readonly activeBotGroupId?: string | null;
@@ -301,7 +300,6 @@ export function StudioSidebar({
   onOpenProjectDocs,
   railMode = false,
   onToggleRail,
-  onLoadDemo,
   botSidebarSummary = null,
   activeBotId = null,
   activeBotGroupId = null,
@@ -910,23 +908,7 @@ export function StudioSidebar({
             </div>
 
             {viewsExpanded ? (
-              projectTree.projects.length === 0 ? (
-                sessions.length === 0 && onLoadDemo ? (
-                  <div className="cds-side-group">
-                    <button
-                      type="button"
-                      className="cds-side-btn cds-side-btn-muted"
-                      disabled={busy}
-                      onClick={() => void onLoadDemo()}
-                    >
-                      <CdsIcon name="Add" size="small" />
-                      <span>
-                        {t(language, '载入演练示例', 'Load demo workspace')}
-                      </span>
-                    </button>
-                  </div>
-                ) : null
-              ) : (
+              projectTree.projects.length === 0 ? null : (
                 <div className="csb-project-list">
                   {(() => {
                     const renderWorkerNode = (

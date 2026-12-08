@@ -5,17 +5,9 @@ import {
   visibleWithOverflow,
 } from '../../src/shared/sidebar-list-overflow.ts';
 import {
-  BOT_SIDEBAR_WORKER_CAPS,
   pruneSidebarWorkers,
   rankWorkersByLive,
 } from '../../src/shared/bot-group.ts';
-import {
-  botWorkerLineLimit,
-  botThreadSteps,
-  setBotThreadSteps,
-  observeBotActiveThread,
-  pruneBotActiveThreadMemory,
-} from '../../src/renderer/src/components/v4/bots/sidebar-thread-caps.ts';
 
 test('visibleWithOverflow never hides exactly one row and keeps the open line past the cap', () => {
   // A list one past the cap shows everything: "Show 1 more" says nothing.
@@ -34,29 +26,6 @@ test('visibleWithOverflow never hides exactly one row and keeps the open line pa
   assert.equal(kept.hiddenCount, 3);
 });
 
-test('bot thread caps: base page, paging steps, and per-bot paging memory survive unmount', () => {
-  assert.equal(
-    botWorkerLineLimit(0),
-    BOT_SIDEBAR_WORKER_CAPS.runningShown +
-      BOT_SIDEBAR_WORKER_CAPS.finishedShown,
-  );
-  assert.equal(
-    botWorkerLineLimit(1),
-    BOT_SIDEBAR_WORKER_CAPS.runningShown +
-      BOT_SIDEBAR_WORKER_CAPS.finishedShown +
-      BOT_SIDEBAR_WORKER_CAPS.step,
-  );
-
-  setBotThreadSteps('bot-a', 1);
-  assert.equal(botThreadSteps('bot-a'), 1);
-  setBotThreadSteps('bot-a', 0);
-  assert.equal(botThreadSteps('bot-a'), 0);
-
-  setBotThreadSteps('bot-b', 2);
-  pruneBotActiveThreadMemory(new Set(['bot-a']));
-  assert.equal(botThreadSteps('bot-b'), 2);
-});
-
 test('workers rank needs-attention first, then running, keeping the given order in a tier', () => {
   const ranked = rankWorkersByLive([
     {id: 'done-1', needsAttention: false, active: false},
@@ -68,14 +37,6 @@ test('workers rank needs-attention first, then running, keeping the given order 
     ranked.map(worker => worker.id),
     ['ask-1', 'run-1', 'run-2', 'done-1'],
   );
-});
-
-test('observeBotActiveThread unfolds on a change the row sees and stays quiet when nothing changed', () => {
-  assert.equal(observeBotActiveThread('bot-x', 'thread-1'), true);
-  assert.equal(observeBotActiveThread('bot-x', 'thread-1'), false);
-  assert.equal(observeBotActiveThread('bot-x', 'thread-2'), true);
-  assert.equal(observeBotActiveThread('bot-x', null), true);
-  assert.equal(observeBotActiveThread('bot-x', null), false);
 });
 
 test('pruneSidebarWorkers drops superseded failures and old settled threads', () => {

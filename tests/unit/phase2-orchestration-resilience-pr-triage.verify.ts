@@ -2,7 +2,6 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {
-  existsSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
@@ -13,7 +12,6 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {DispatchOutboxFencing} from '../../src/main/orchestration/dispatch-outbox-fencing.ts';
-import {buildThreeTierReceipt} from '../../src/main/orchestration/three-tier-receipt.ts';
 import {
   restoreSingleTaskFileScope,
   rewindPhaseBarrierCheckpoint,
@@ -151,29 +149,6 @@ test('DispatchOutboxFencing enforces epoch fencing, unverifiable fileScope lock,
     assert.ok(recovery.safeQueuedIds.includes(q.dispatchId));
   } finally {
     db.close();
-  }
-});
-
-test('Three-tier receipt spills oversized raw logs to artifacts/<dispatchId>.log', () => {
-  const ws = mkdtempSync(join(tmpdir(), 'harnessless-receipt-'));
-  try {
-    const receipt = buildThreeTierReceipt({
-      workspacePath: ws,
-      dispatchId: 'DSP-999',
-      header: {
-        status: 'succeeded',
-        filesTouched: ['src/index.ts'],
-        commitSha: 'abc1234',
-        evidenceRefs: ['src/index.ts:10'],
-        openConflict: null,
-      },
-      summary: 'Implemented feature cleanly.',
-      rawOutput: 'x'.repeat(3000),
-    });
-    assert.equal(receipt.spilloverLogPath, 'artifacts/DSP-999.log');
-    assert.ok(existsSync(join(ws, 'artifacts/DSP-999.log')));
-  } finally {
-    rmSync(ws, {recursive: true, force: true});
   }
 });
 

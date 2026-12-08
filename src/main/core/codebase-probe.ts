@@ -5,7 +5,7 @@ import type {
   CodebaseRealityNote,
   MemoryAuthorityTier,
   TriageTrack,
-} from '../../shared/v3-types.ts';
+} from '../../shared/runtime-domain-types.ts';
 
 export interface ScannedRepoFile {
   readonly repoId: string;

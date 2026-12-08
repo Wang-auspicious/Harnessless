@@ -33,11 +33,9 @@ import {
 } from '../../../shared/quick-chat.ts';
 import type {
   AgentBindingKind,
-  BoardSceneDoc,
   DashboardSummaryPayload,
   GatewaySnapshot,
   HostedAppCard,
-  KanoAhpInputItem,
   KernelId,
   MasterSession,
   NativeKernelCard,
@@ -45,7 +43,6 @@ import type {
   ProviderPresetKind,
   RoutingStrategy,
   SessionMode,
-  ShipReviewFinding,
   TaskMutation,
   TaskNodeRole,
   UnifiedThreadEventItem,
@@ -77,7 +74,6 @@ import type {
   TwinWorkflowGraph,
 } from '../../../shared/twin-checkpoint-types.ts';
 import {CdsIcon, StarburstMark} from '../components/v4/CdsIcon.tsx';
-import type {TriageTopic} from '../components/v4/FeedbackTriageView.tsx';
 import {
   MasterChatPane,
   type MasterChatPaneProps,
@@ -203,20 +199,6 @@ const EngineeringWorkflowsView = lazyWithRetry(
     })),
   {reloadKey: 'EngineeringWorkflowsView'},
 );
-const FeedbackTriageView = lazyWithRetry(
-  () =>
-    import('../components/v4/FeedbackTriageView.tsx').then(m => ({
-      default: m.FeedbackTriageView,
-    })),
-  {reloadKey: 'FeedbackTriageView'},
-);
-const LibraryViews = lazyWithRetry(
-  () =>
-    import('../components/v4/LibraryViews.tsx').then(m => ({
-      default: m.LibraryViews,
-    })),
-  {reloadKey: 'LibraryViews'},
-);
 const RightWorkspacePane = lazyWithRetry(
   () =>
     import('../components/v4/RightWorkspacePane.tsx').then(m => ({
@@ -238,13 +220,6 @@ const BotGroupRoomView = lazyWithRetry(
     })),
   {reloadKey: 'BotGroupRoomView'},
 );
-const TwinGraphView = lazyWithRetry(
-  () =>
-    import('../components/v4/TwinGraphView.tsx').then(m => ({
-      default: m.TwinGraphView,
-    })),
-  {reloadKey: 'TwinGraphView'},
-);
 
 const DEFAULT_ROUTING: Record<TaskNodeRole, KernelId> = {
   architect: 'claude-code',
@@ -253,90 +228,6 @@ const DEFAULT_ROUTING: Record<TaskNodeRole, KernelId> = {
   reviewer: 'claude-code',
   steward: 'native-api',
 };
-
-const SEED_TRIAGE_TOPICS: readonly TriageTopic[] = [
-  {
-    id: 'triage-seed-1',
-    title: '并行开发波次完成前，编码角色与独立审校角色须保持物理模型隔离',
-    category: 'verification',
-    status: 'open',
-    severity: 'critical',
-    author: 'claude-code',
-    participants: ['claude-code', 'codex', 'master'],
-    votes: 6,
-    tags: ['verification', 'anti-self-approval', 'http-409'],
-    body: '当编码工作由某个底层引擎或模型完成时，独立审校自动拦截自写自审（HTTP 409），确保需由不同供应商或内核完成复核。',
-    createdAt: new Date(Date.now() - 45 * 60 * 1000).toISOString(),
-    replies: [
-      {
-        id: 'seed-r1',
-        author: 'master',
-        body: '严格模式已在后端验收接口执行防自批阻断，并在右侧审校面板提示物理隔离原因。',
-        createdAt: new Date(Date.now() - 30 * 60 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'triage-seed-2',
-    title: '实时共编 PRD 修改与白板画布节点拖拽须双向同步更新 Spec 契约',
-    category: 'architecture',
-    status: 'open',
-    severity: 'medium',
-    author: 'master',
-    participants: ['human', 'master'],
-    votes: 4,
-    tags: ['whiteboard', 'prd-spec', 'pin'],
-    body: '团队成员在左侧聊天或右侧 PRD 块中添加 @mention 批注、编辑 Markdown 或整理白板拓扑时，均会自动触发 Spec 契约同步与历史增量追踪。',
-    createdAt: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
-    replies: [],
-  },
-];
-
-const SEED_TRIAGE_TOPICS_EN: Readonly<
-  Record<
-    string,
-    {
-      readonly title: string;
-      readonly body: string;
-      readonly replies?: Readonly<Record<string, string>>;
-    }
-  >
-> = {
-  'triage-seed-1': {
-    title:
-      'Enforce Coder / Independent Auditor kernel separation before parallel execution merges',
-    body: 'When a parallel wave is implemented by one model or CLI kernel, the Independent Audit gate automatically blocks self-approval (HTTP 409) unless verified by a distinct provider or kernel.',
-    replies: {
-      'seed-r1':
-        'Strict separation policy is enforced at the ship review endpoint and surfaced in the Verify tab.',
-    },
-  },
-  'triage-seed-2': {
-    title:
-      'Keep Google-Docs Design Doc edits and Architecture Board topology synchronized with Spec IR',
-    body: 'Anchored comments, accepted text suggestions, Markdown edits, or whiteboard node updates trigger Spec IR recompilation and revision diff history.',
-  },
-};
-
-function localizeTriageTopics(
-  topics: readonly TriageTopic[],
-  lang: StudioLang,
-): readonly TriageTopic[] {
-  if (lang === 'zh-CN') return topics;
-  return topics.map(topic => {
-    const tr = SEED_TRIAGE_TOPICS_EN[topic.id];
-    if (!tr) return topic;
-    return {
-      ...topic,
-      title: tr.title,
-      body: tr.body,
-      replies: topic.replies.map(r => ({
-        ...r,
-        body: tr.replies?.[r.id] ?? r.body,
-      })),
-    };
-  });
-}
 
 function readInitialTheme(): 'light' | 'dark' {
   try {
@@ -369,21 +260,6 @@ function readPreferences(): StudioPreferences {
     // Ignore storage errors.
   }
   return {...DEFAULT_PREFERENCES, language: lang};
-}
-
-function readTriageTopics(): readonly TriageTopic[] {
-  try {
-    const raw = window.localStorage.getItem('harnessless.v4.triage.topics');
-    if (raw) {
-      const parsed = JSON.parse(raw) as TriageTopic[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-  return SEED_TRIAGE_TOPICS;
 }
 
 interface NavHistoryEntry {
@@ -605,8 +481,6 @@ export function ForgeStudioApp(): ReactElement {
   const [twinGraph, setTwinGraph] = useState<TwinWorkflowGraph | null>(null);
   const [taskDrawerPinned, setTaskDrawerPinned] = useState(false);
   const planRequestRef = useRef(0);
-  const [triageTopics, setTriageTopics] =
-    useState<readonly TriageTopic[]>(readTriageTopics);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [paneDock, setPaneDock] = useState<'left' | 'right' | 'top' | 'bottom'>(
     'right',
@@ -671,9 +545,6 @@ export function ForgeStudioApp(): ReactElement {
   const [busy, setBusy] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [sessionLoadError, setSessionLoadError] = useState<string | null>(null);
-  const [selfApprovalBlockedMsg, setSelfApprovalBlockedMsg] = useState<
-    string | null
-  >(null);
 
   const dragStartRef = useRef<{
     readonly x: number;
@@ -774,18 +645,6 @@ export function ForgeStudioApp(): ReactElement {
       // Ignore storage errors.
     }
   }, [preferences.language]);
-
-  const persistTopics = (next: readonly TriageTopic[]): void => {
-    setTriageTopics(next);
-    try {
-      window.localStorage.setItem(
-        'harnessless.v4.triage.topics',
-        JSON.stringify(next),
-      );
-    } catch {
-      // Ignore quota errors.
-    }
-  };
 
   const pushHistory = useCallback(
     (entry: NavHistoryEntry, origin?: NavHistoryEntry) => {
@@ -925,56 +784,6 @@ export function ForgeStudioApp(): ReactElement {
     }
   }, [chatDrafts, setActiveSessionId]);
 
-  const handleAdvanceTwin = useCallback(async () => {
-    if (!activeSessionId) return;
-    setBusy(true);
-    try {
-      const res = await v4Api.advanceTwinGraph(activeSessionId);
-      setTwinGraph(res.graph);
-      const ov = await v4Api.getSuperAgentOverview().catch(() => null);
-      if (ov) setSuperagentOverview(ov);
-    } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [activeSessionId]);
-
-  const handleRollbackTwin = useCallback(
-    async (targetNodeId: string, reason: string) => {
-      if (!activeSessionId) return;
-      setBusy(true);
-      try {
-        const res = await v4Api.rollbackTwinGraph(
-          activeSessionId,
-          targetNodeId,
-          reason,
-        );
-        setTwinGraph(res.graph);
-        const ov = await v4Api.getSuperAgentOverview().catch(() => null);
-        if (ov) setSuperagentOverview(ov);
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-      }
-    },
-    [activeSessionId],
-  );
-
-  const handleToggleTwinPhase = useCallback(
-    async (phaseId: string) => {
-      if (!activeSessionId) return;
-      try {
-        const res = await v4Api.toggleTwinPhase(activeSessionId, phaseId);
-        setTwinGraph(res.graph);
-      } catch (err) {
-        setErrorText(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [activeSessionId],
-  );
-
   const handleResolveAttention = useCallback(
     async (
       item: SuperAgentAttentionItem,
@@ -991,20 +800,6 @@ export function ForgeStudioApp(): ReactElement {
           await v4Api.resolveCommandApproval(item.sessionId, item.approvalId, {
             action: decision,
           });
-        } else if (item.nodeId) {
-          if (decision === 'approve') {
-            await v4Api.advanceTwinGraph(item.sessionId);
-          } else {
-            const gRes = await v4Api.getTwinGraph(item.sessionId);
-            const cp = gRes.graph.nodes.find(n => n.code === 'CP-1');
-            if (cp) {
-              await v4Api.rollbackTwinGraph(
-                item.sessionId,
-                cp.id,
-                'Rolled back from Attention Inbox',
-              );
-            }
-          }
         }
         const [ov, inboxRes] = await Promise.all([
           v4Api.getSuperAgentOverview().catch(() => null),
@@ -1081,89 +876,6 @@ export function ForgeStudioApp(): ReactElement {
       setActiveNav('chat');
       setSettingsPage('models');
       setSettingsOpen(true);
-    } else if (hash === '#smoke-dashboard') {
-      setActiveNav('dashboard');
-      setInspectorOpen(false);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          void loadBootstrap();
-        })
-        .catch(() => {});
-    } else if (hash === '#smoke-triage') {
-      setActiveNav('triage');
-      setInspectorOpen(false);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          void loadBootstrap();
-        })
-        .catch(() => {});
-    } else if (hash === '#smoke-doc') {
-      setActiveNav('chat');
-      setActiveChannel('requirements');
-      setInspectorOpen(true);
-      setActiveTab('doc');
-      setRightWidthPx(660);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          const firstCh = next.channels?.[0]?.id;
-          if (firstCh) setActiveChannel(firstCh);
-          void loadBootstrap();
-        })
-        .catch(() => {});
-    } else if (hash === '#smoke-thread') {
-      setActiveNav('chat');
-      setActiveChannel('requirements');
-      setInspectorOpen(true);
-      setActiveTab('thread');
-      setRightWidthPx(560);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          const root =
-            next.posts?.find(p => !p.parentPostId && (p.replyCount ?? 0) > 0) ??
-            next.posts?.find(p => !p.parentPostId);
-          if (root) setActiveThreadRootId(root.id);
-          void loadBootstrap();
-        })
-        .catch(() => {});
-    } else if (hash === '#smoke-verify') {
-      setActiveNav('chat');
-      setInspectorOpen(true);
-      setActiveTab('verify');
-      setRightWidthPx(640);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          void loadBootstrap();
-        })
-        .catch(() => {});
-    } else if (hash === '#smoke-board' || hash === '#smoke-workspace') {
-      setActiveNav('chat');
-      setActiveChannel('architecture');
-      setInspectorOpen(true);
-      setActiveTab('board');
-      setRightWidthPx(680);
-      void v4Api
-        .demoRun({mode: 'team'})
-        .then(next => {
-          setDetail(next);
-          setActiveSessionId(next.session.id);
-          void loadBootstrap();
-        })
-        .catch(() => {});
     }
   }, [loadBootstrap]);
 
@@ -1807,55 +1519,6 @@ export function ForgeStudioApp(): ReactElement {
     setPrefillMention({handle, nonce: Date.now()});
   };
 
-  const handleSendFindingToTriage = (finding: ShipReviewFinding): void => {
-    const newTopic: TriageTopic = {
-      id: `triage-finding-${finding.id}-${Date.now()}`,
-      title: `[${t(language, '审校', 'Review')} ${finding.severity.toUpperCase()}] ${finding.filePath} — ${finding.summary}`,
-      category: finding.category === 'security' ? 'bug' : 'verification',
-      status: finding.fixedBySteward ? 'resolved' : 'open',
-      severity:
-        finding.severity === 'blocker'
-          ? 'critical'
-          : finding.severity === 'warn'
-            ? 'high'
-            : 'medium',
-      author: 'claude-code',
-      participants: ['claude-code', 'master'],
-      votes: finding.severity === 'blocker' ? 4 : 2,
-      tags: ['review-finding', finding.category],
-      body: t(
-        language,
-        `来源：交叉审校报告\n文件：${finding.filePath}\n摘要：${finding.summary}`,
-        `Source: Independent Cross-Audit\nFile: ${finding.filePath}\nSummary: ${finding.summary}`,
-      ),
-      createdAt: new Date().toISOString(),
-      replies: [],
-    };
-    persistTopics([newTopic, ...triageTopics]);
-    setActiveNav('triage');
-  };
-
-  const handleDemoRun = async (): Promise<void> => {
-    const version = ++selectionVersion.current;
-    await withBusy(async () => {
-      const next = await v4Api.demoRun({mode: preferredMode});
-      if (version !== selectionVersion.current) {
-        void loadBootstrap();
-        return;
-      }
-      setActiveSessionId(next.session.id);
-      applySessionDetail(next);
-      setActiveNav('chat');
-      const firstCh = next.channels?.[0]?.id;
-      if (firstCh) {
-        setActiveChannel(firstCh);
-      }
-      setActiveTab('doc');
-      setInspectorOpen(true);
-      pushHistory({nav: 'chat', sessionId: next.session.id});
-    });
-  };
-
   const handleRenameSession = (session: MasterSession) => {
     setManagedItem({kind: 'conversation', id: session.id, name: session.title});
   };
@@ -2087,139 +1750,6 @@ export function ForgeStudioApp(): ReactElement {
     }
   };
 
-  const startHomeProject = (text: string) => {
-    newProjectRequest.current ??= crypto.randomUUID();
-    return v4Api.startNewProject({
-      requestId: newProjectRequest.current,
-      title:
-        text.trim().slice(0, 44) || t(language, '新研发工程', 'New project'),
-      mode: preferredMode,
-      language,
-    });
-  };
-
-  const handleSendTurn = async (
-    text: string,
-    opts?: {
-      readonly targetKernel?: KernelId;
-      readonly action?:
-        'chat' | 'freeze_spec' | 'decompose' | 'execute' | 'ship';
-    },
-  ): Promise<boolean> => {
-    if (creatingProjectConversation.current === selectionVersion.current)
-      return false;
-    return withChatBusy(async claim => {
-      let sid = selectedSession.current;
-      if (!sid) {
-        const version = ++selectionVersion.current;
-        const requiresEngineeringSession = Boolean(
-          opts?.action && opts.action !== 'chat',
-        );
-        const session = requiresEngineeringSession
-          ? await startHomeProject(text)
-          : await v4Api.openBotInbox(language);
-        sid = session.session.id;
-        claim(sid);
-        enterCreatedConversation(session, version);
-      } else {
-        claim(sid);
-      }
-      const next = await v4Api.sendTurn(sid, {
-        text,
-        targetKernel: opts?.targetKernel,
-        action: opts?.action,
-      });
-      if (!applySessionDetail(next)) return;
-      if (opts?.action === 'decompose' || opts?.action === 'execute') {
-        openInspectorTab('tasks');
-      } else if (opts?.action === 'ship') {
-        openInspectorTab('verify');
-      } else if (opts?.action === 'freeze_spec') {
-        openInspectorTab('board');
-      }
-    });
-  };
-
-  const handleSubmitGrilling = async (
-    messageId: string,
-    answers: Readonly<Record<string, string>>,
-    acceptRecommended: boolean,
-    freezeSpec: boolean,
-  ): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      const next = await v4Api.submitGrilling(detail.session.id, {
-        messageId,
-        answers,
-        acceptRecommended,
-        freezeSpec,
-      });
-      applySessionDetail(next);
-      if (freezeSpec) {
-        openInspectorTab('board');
-      }
-    });
-  };
-
-  const handleRunQuantize = async (): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      const goals =
-        detail.specIR.goals.length >= 3
-          ? detail.specIR.goals.slice(0, 3)
-          : [
-              detail.specIR.goals[0] ??
-                t(
-                  language,
-                  '核心业务闭环与稳定性',
-                  'Core loop reliability & stability',
-                ),
-              detail.specIR.goals[1] ??
-                t(
-                  language,
-                  '多内核并发隔离执行与 Diff 审计',
-                  'Multi-kernel isolated execution & diff audit',
-                ),
-              detail.specIR.goals[2] ??
-                t(
-                  language,
-                  '独立 Ship 审校与 HTML 验收报告',
-                  'Independent Ship review & verification report',
-                ),
-            ];
-      const items: readonly KanoAhpInputItem[] = goals.map((title, idx) => ({
-        reqId: `req-${idx + 1}`,
-        title,
-        functional: idx === 0 ? 'expect' : 'like',
-        dysfunctional: idx === 0 ? 'dislike' : 'tolerate',
-      }));
-      const pairwiseMatrix = [
-        [1, 3, 5],
-        [1 / 3, 1, 2],
-        [1 / 5, 1 / 2, 1],
-      ];
-      const res = await v4Api.quantize(detail.session.id, {
-        items,
-        pairwiseMatrix,
-      });
-      if (!res.ok) {
-        setErrorText(
-          res.errorMessage ??
-            t(
-              language,
-              `AHP 一致性比率 CR=${res.result.cr.toFixed(3)} >= 0.10，请调整权重矩阵。`,
-              `AHP consistency ratio CR=${res.result.cr.toFixed(3)} >= 0.10; adjust weight matrix.`,
-            ),
-        );
-      }
-      await loadSessionDetail(detail.session.id);
-    });
-  };
-
   const handleDecompose = async (force?: boolean): Promise<void> => {
     if (!detail) {
       return;
@@ -2240,42 +1770,6 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleExecuteTasks = async (opts?: {
-    readonly resumeOnly?: boolean;
-    readonly taskIds?: readonly string[];
-  }): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      const res = await v4Api.executeTasks(detail.session.id, opts);
-      applySessionDetail(res.detail);
-      if (res.diffs.length > 0) {
-        openInspectorTab('code');
-      }
-    });
-  };
-
-  const handleSaveBoard = async (nextBoard: BoardSceneDoc): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    try {
-      await v4Api.saveBoard(detail.session.id, {
-        board: nextBoard,
-        expectedRevision: detail.board.revision,
-      });
-      await loadSessionDetail(detail.session.id);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.toLowerCase().includes('revision mismatch')) {
-        await loadSessionDetail(detail.session.id);
-        return;
-      }
-      setErrorText(msg);
-    }
-  };
-
   const handleCreatePin = async (input: {
     readonly surfaceType: 'board' | 'spec_ir' | 'code_diff' | 'html_verify';
     readonly anchorJson: string;
@@ -2288,26 +1782,6 @@ export function ForgeStudioApp(): ReactElement {
     await withBusy(async () => {
       await v4Api.createPin(detail.session.id, input);
       await loadSessionDetail(detail.session.id);
-    });
-  };
-
-  const handleResolvePin = async (
-    pinId: string,
-    askAgent: boolean,
-  ): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      const res = await v4Api.updatePin(detail.session.id, pinId, {
-        status: askAgent ? 'waiting_on_agent' : 'resolved',
-        askAgent,
-      });
-      if (res.detail) {
-        applySessionDetail(res.detail);
-      } else {
-        await loadSessionDetail(detail.session.id);
-      }
     });
   };
 
@@ -2329,57 +1803,6 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleRunShip = async (opts: {
-    readonly reviewDepth: 'fast' | 'standard' | 'deep';
-    readonly reviewerKernel: KernelId;
-    readonly policyMode: 'shadow' | 'enforced';
-  }): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    setSelfApprovalBlockedMsg(null);
-    await withBusy(async () => {
-      const res = await v4Api.runShipReview(detail.session.id, opts);
-      if (res.blocked) {
-        setSelfApprovalBlockedMsg(
-          res.errorMessage ??
-            t(
-              language,
-              '审校内核与代码编写内核相同，三权分立物理防自批规则已拦截。',
-              'Auditor kernel matches Coder kernel; separation-of-duties policy blocked self-approval.',
-            ),
-        );
-        return;
-      }
-      if (res.detail) {
-        applySessionDetail(res.detail);
-      } else {
-        await loadSessionDetail(detail.session.id);
-      }
-    });
-  };
-
-  const handleApproveAndDeliver = async (reviewId: string): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      await v4Api.submitShipVerdict(detail.session.id, reviewId, {
-        verdict: 'passed',
-        comment: t(
-          language,
-          '验收通过，生成交付提交',
-          'Audit passed. Create delivery commit.',
-        ),
-      });
-      const delivered = await v4Api.deliverSession(detail.session.id, {
-        appName: detail.session.title,
-        versionTag: `v${detail.session.term}.0.0`,
-      });
-      applySessionDetail(delivered.detail);
-    });
-  };
-
   const handleMergeDelivery = async (): Promise<void> => {
     if (!detail) return;
     await withBusy(async () => {
@@ -2388,73 +1811,11 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleRejectAndPin = async (
-    reviewId: string,
-    comment: string,
-  ): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      await v4Api.submitShipVerdict(detail.session.id, reviewId, {
-        verdict: 'rejected',
-        comment,
-      });
-      await v4Api.createPin(detail.session.id, {
-        surfaceType: 'html_verify',
-        anchorJson: JSON.stringify({reviewId}),
-        promptText: comment,
-      });
-      await loadSessionDetail(detail.session.id);
-    });
-  };
-
   const handleProbeKernels = async (): Promise<void> => {
     await withBusy(async () => {
       const res = await v4Api.probeKernels();
       setKernels(res.kernels);
       setRoleRouting({...DEFAULT_ROUTING, ...res.roleRouting});
-    });
-  };
-
-  const handleUpdateRouting = async (
-    patch: Partial<Record<TaskNodeRole, KernelId>>,
-  ): Promise<void> => {
-    await withBusy(async () => {
-      const res = await v4Api.updateKernelRouting(patch);
-      setRoleRouting({...DEFAULT_ROUTING, ...res.roleRouting});
-    });
-  };
-
-  const handlePostCollab = async (input: {
-    readonly fromKernel: KernelId;
-    readonly toKernel: KernelId;
-    readonly kind: string;
-    readonly audienceScope: string;
-    readonly content: string;
-  }): Promise<void> => {
-    if (!detail) {
-      return;
-    }
-    await withBusy(async () => {
-      await v4Api.postCollab({
-        sessionId: detail.session.id,
-        ...input,
-      });
-      await loadSessionDetail(detail.session.id);
-    });
-  };
-
-  const handleControlApp = async (
-    appId: string,
-    action: 'start' | 'stop' | 'restart' | 'fork_v2',
-  ): Promise<void> => {
-    await withBusy(async () => {
-      const res = await v4Api.controlApp(appId, action);
-      if (res.forkedSession) {
-        setActiveSessionId(res.forkedSession.id);
-      }
-      await loadBootstrap();
     });
   };
 
@@ -2749,19 +2110,6 @@ export function ForgeStudioApp(): ReactElement {
     });
   };
 
-  const handleReactPost = async (
-    postId: string,
-    emoji: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    try {
-      const res = await v4Api.reactToPost(detail.session.id, postId, emoji);
-      applySessionDetail(res.detail);
-    } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleCreateChannel = async (title: string): Promise<void> => {
     if (!detail) return;
     await withBusy(async () => {
@@ -2832,133 +2180,6 @@ export function ForgeStudioApp(): ReactElement {
       setGateway(res.gateway);
       setActiveTab('doc');
       setActiveProfileMemberId(null);
-    });
-  };
-
-  const handleSelectPollOption = async (
-    postId: string,
-    attachmentId: string,
-    optionId: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.selectPollOption(
-        detail.session.id,
-        postId,
-        attachmentId,
-        optionId,
-      );
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleSaveMockupHtml = async (
-    postId: string,
-    attachmentId: string,
-    htmlContent: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.updateHtmlMockup(
-        detail.session.id,
-        postId,
-        attachmentId,
-        htmlContent,
-      );
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleSaveDocBlock = async (
-    blockId: string,
-    markdown: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.updateCollabDocBlock(detail.session.id, blockId, {
-        markdown,
-        alreadyShared: true,
-      });
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleAddDocComment = async (
-    blockId: string,
-    input: {
-      readonly text: string;
-      readonly anchorQuote?: string;
-      readonly suggestedReplacement?: string;
-      readonly queuedForSteering?: boolean;
-    },
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.commentCollabDocBlock(
-        detail.session.id,
-        blockId,
-        {
-          text: input.text,
-          anchorQuote: input.anchorQuote,
-          suggestedReplacement: input.suggestedReplacement,
-          queuedForSteering: input.queuedForSteering,
-          channelId: activeChannel,
-        },
-      );
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleUpdateDocComment = async (
-    blockId: string,
-    commentId: string,
-    action:
-      'resolve' | 'reopen' | 'accept' | 'dismiss' | 'reply' | 'toggle_queue',
-    replyText?: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.updateDocComment(
-        detail.session.id,
-        blockId,
-        commentId,
-        {action, replyText},
-      );
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleApplyQueuedComments = async (
-    prompt?: string,
-    commentIds?: readonly string[],
-  ): Promise<boolean> => {
-    if (!detail) return false;
-    return withChatBusy(async () => {
-      const res = await v4Api.applyQueuedDocComments(detail.session.id, {
-        prompt,
-        commentIds,
-      });
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleRunNestedCouncil = async (
-    focusBlockId?: string,
-  ): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.runNestedReviewCouncil(detail.session.id, {
-        focusBlockId,
-      });
-      applySessionDetail(res.detail);
-    });
-  };
-
-  const handleCompilePrdToSpec = async (): Promise<void> => {
-    if (!detail) return;
-    await withBusy(async () => {
-      const res = await v4Api.compilePrdToSpec(detail.session.id);
-      applySessionDetail(res.detail);
     });
   };
 
@@ -3297,8 +2518,7 @@ export function ForgeStudioApp(): ReactElement {
   };
 
   const openTriageCount =
-    triageTopics.filter(t => t.status !== 'resolved').length +
-    (detail?.pins.filter(p => p.status !== 'resolved').length ?? 0);
+    detail?.pins.filter(p => p.status !== 'resolved').length ?? 0;
 
   const qLower = searchQuery.trim().toLowerCase();
   const matchedSessions = sessions.filter(
@@ -3505,7 +2725,6 @@ export function ForgeStudioApp(): ReactElement {
         onGoForward={handleGoForward}
         onNewSession={handleNewSession}
         onOpenFolderPrompt={handleOpenFolderPrompt}
-        onDemoRun={handleDemoRun}
         inspectorOpen={inspectorVisible}
         onToggleInspector={() => {
           if (activeNav === 'chat') setInspectorOpen(prev => !prev);
@@ -3632,7 +2851,6 @@ export function ForgeStudioApp(): ReactElement {
         }}
         onOpenCreateBotGroup={() => setNewBotGroupOpen(true)}
         onToggleRail={() => setRailManualExpanded(prev => !prev)}
-        onLoadDemo={handleDemoRun}
       />
 
       <WorkspaceMain
@@ -3722,7 +2940,6 @@ export function ForgeStudioApp(): ReactElement {
                 onReplyThread={handleReplyThread}
                 onThreadHistory={handleThreadHistory}
                 onOpenTab={openInspectorTab}
-                onReact={handleReactPost}
                 onToggleResolve={handleToggleResolveThread}
                 breadcrumbContext={{
                   projectName:
@@ -3806,7 +3023,6 @@ export function ForgeStudioApp(): ReactElement {
                       setErrorText(null);
                       setSessionLoadError(null);
                     }}
-                    onDemoRun={handleDemoRun}
                     onOpenFolderPrompt={handleOpenFolderPrompt}
                     onSelectWorkspaceFolder={handleOnboardFolder}
                     onClearWorkspaceFolder={handleNewSession}
@@ -3817,25 +3033,13 @@ export function ForgeStudioApp(): ReactElement {
                     onChangePermissionMode={handlePermissionModeChange}
                     onInterruptTurn={handleInterruptSession}
                     onRetryTurn={handleRetrySessionTurn}
-                    onSendTurn={handleSendTurn}
                     onPostMessage={handlePostMessage}
                     onPostHistory={handlePostHistory}
                     historyMarkers={detail?.historyMarkers}
                     onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
-                    onReactPost={handleReactPost}
                     onToggleResolveThread={handleToggleResolveThread}
-                    onSelectPollOption={handleSelectPollOption}
-                    onSaveMockupHtml={handleSaveMockupHtml}
-                    onSubmitGrilling={handleSubmitGrilling}
-                    onRerunQuantize={handleRunQuantize}
-                    onApplyQueuedComments={handleApplyQueuedComments}
-                    onToggleCommentQueue={(blockId, commentId) =>
-                      handleUpdateDocComment(blockId, commentId, 'toggle_queue')
-                    }
                     twinGraph={twinGraph}
                     superagentOverview={superagentOverview}
-                    onOpenTwinPage={() => handleSelectNav('twin')}
-                    onAdvanceTwin={handleAdvanceTwin}
                     onSelectSessionId={sid => {
                       setActiveCenterTabId(`sess-${sid}`);
                       void handleSelectSession(sid);
@@ -3889,7 +3093,6 @@ export function ForgeStudioApp(): ReactElement {
                       onReplyThread={handleReplyThread}
                       onThreadHistory={handleThreadHistory}
                       onOpenTab={openInspectorTab}
-                      onReact={handleReactPost}
                       onToggleResolve={handleToggleResolveThread}
                     />
                   );
@@ -3977,22 +3180,6 @@ export function ForgeStudioApp(): ReactElement {
                   setActiveTab('dag');
                   setInspectorOpen(true);
                 }}
-              />
-            ) : activeNav === 'twin' ? (
-              <TwinGraphView
-                graph={twinGraph}
-                plan={
-                  detail && detail.session.id === twinGraph?.sessionId
-                    ? detail.activePlan
-                    : null
-                }
-                language={language}
-                theme={theme}
-                busy={busy}
-                onAdvance={handleAdvanceTwin}
-                onRollback={handleRollbackTwin}
-                onTogglePhase={handleToggleTwinPhase}
-                onBackToChat={() => setActiveNav('chat')}
               />
             ) : activeNav === 'attention' ? (
               <EngineeringInboxView
@@ -4133,111 +3320,13 @@ export function ForgeStudioApp(): ReactElement {
                 onOpenSettings={openSettings}
                 onBackToChat={() => setActiveNav('chat')}
               />
-            ) : activeNav === 'triage' ? (
-              <FeedbackTriageView
-                theme={theme}
-                language={language}
-                customTopics={localizeTriageTopics(triageTopics, language)}
-                onCreateTopic={input => {
-                  const created: TriageTopic = {
-                    id: `triage-${Date.now()}`,
-                    title: input.title,
-                    category: input.category,
-                    status: 'open',
-                    severity: input.severity,
-                    author: 'human',
-                    participants: ['human', 'master'],
-                    votes: 1,
-                    tags: input.tags,
-                    body: input.body,
-                    createdAt: new Date().toISOString(),
-                    replies: [],
-                  };
-                  persistTopics([created, ...triageTopics]);
-                }}
-                onVoteTopic={id => {
-                  persistTopics(
-                    triageTopics.map(t =>
-                      t.id === id ? {...t, votes: t.votes + 1} : t,
-                    ),
-                  );
-                }}
-                onToggleResolved={id => {
-                  persistTopics(
-                    triageTopics.map(t =>
-                      t.id === id
-                        ? {
-                            ...t,
-                            status:
-                              t.status === 'resolved' ? 'open' : 'resolved',
-                          }
-                        : t,
-                    ),
-                  );
-                }}
-                onReplyTopic={(id, body) => {
-                  persistTopics(
-                    triageTopics.map(t =>
-                      t.id === id
-                        ? {
-                            ...t,
-                            replies: [
-                              ...t.replies,
-                              {
-                                id: `rep-${Date.now()}`,
-                                author: 'human',
-                                body,
-                                createdAt: new Date().toISOString(),
-                              },
-                            ],
-                          }
-                        : t,
-                    ),
-                  );
-                }}
-                onDispatchToMaster={topic => {
-                  setActiveNav('chat');
-                  void handleSendTurn(
-                    t(
-                      language,
-                      `请排查 Triage 议题「${topic.title}」：\n${topic.body}`,
-                      `Investigate triage topic "${topic.title}":\n${topic.body}`,
-                    ),
-                    {targetKernel: 'master', action: 'chat'},
-                  );
-                }}
-                pins={detail?.pins ?? []}
-                findings={detail?.latestShip?.findings ?? []}
-                collabFeed={detail?.collabFeed ?? []}
-              />
             ) : (
-              <LibraryViews
-                view={activeNav}
-                detail={detail}
-                sessions={sessions}
-                kernels={kernels}
-                roleRouting={roleRouting}
-                hostedApps={hostedApps}
-                theme={theme}
+              <AppLibraryView
+                detectedClis={detectedClis}
                 language={language}
-                busy={busy}
-                onBackToChat={tab => {
-                  setActiveNav('chat');
-                  if (tab) {
-                    setActiveTab(tab);
-                    setInspectorOpen(true);
-                  }
-                }}
-                onSelectSession={handleSelectSession}
-                onOnboardFolder={handleOnboardFolder}
-                onDemoRun={handleDemoRun}
-                onProbeKernels={handleProbeKernels}
-                onUpdateRouting={handleUpdateRouting}
-                onPostCollab={handlePostCollab}
-                onControlApp={handleControlApp}
-                onRetryTask={taskId => handleExecuteTasks({taskIds: [taskId]})}
+                theme={theme}
                 onOpenSettings={openSettings}
-                onReportFinding={handleSendFindingToTriage}
+                onBackToChat={() => setActiveNav('chat')}
               />
             )}
           </Suspense>
@@ -4361,45 +3450,19 @@ export function ForgeStudioApp(): ReactElement {
               gateway={gateway}
               focusedDocBlockId={focusedDocBlockId}
               kernels={kernels}
-              roleRouting={roleRouting}
               theme={theme}
               language={language}
-              selfApprovalBlockedMsg={selfApprovalBlockedMsg}
               busy={busy}
-              onSaveDocBlock={handleSaveDocBlock}
-              onAddDocComment={handleAddDocComment}
-              onUpdateDocComment={handleUpdateDocComment}
-              onApplyQueuedComments={async (prompt, commentIds) => {
-                await handleApplyQueuedComments(prompt, commentIds);
-              }}
-              onRunNestedCouncil={handleRunNestedCouncil}
-              onCompilePrdToSpec={handleCompilePrdToSpec}
               onReplyThread={handleReplyThread}
               onThreadHistory={handleThreadHistory}
               onToggleResolveThread={handleToggleResolveThread}
               onRecoverWorkspaceQuery={handleRecoverWorkspaceQuery}
-              onReactPost={handleReactPost}
-              onSaveMockupHtml={handleSaveMockupHtml}
-              onSelectPollOption={handleSelectPollOption}
               onDecompose={handleDecompose}
               onMutateTasks={handleMutateTasks}
-              onExecuteTasks={handleExecuteTasks}
-              onSaveBoard={handleSaveBoard}
               onCreatePin={handleCreatePin}
-              onResolvePin={handleResolvePin}
-              onRunQuantize={handleRunQuantize}
-              onRunShip={handleRunShip}
-              onApproveAndDeliver={handleApproveAndDeliver}
               onMergeDelivery={handleMergeDelivery}
-              onRejectAndPin={handleRejectAndPin}
-              onSendFindingToTriage={handleSendFindingToTriage}
-              onProbeKernels={handleProbeKernels}
-              onUpdateRouting={handleUpdateRouting}
-              onPostCollab={handlePostCollab}
               twinGraph={twinGraph}
               sessionPlan={sessionPlan}
-              onRollbackTwin={handleRollbackTwin}
-              onOpenFullTwinGraph={() => handleSelectNav('twin')}
               focusedFlowTask={focusedFlowTask}
               onClearFocusedFlowTask={() => setFocusedFlowTask(null)}
             />
@@ -4481,16 +3544,6 @@ export function ForgeStudioApp(): ReactElement {
         open={settingsOpen}
         activePage={settingsPage}
         onChangePage={setSettingsPage}
-        onPruneDemos={async () => {
-          const result = await v4Api.pruneDemos();
-          if (loadedDetail?.session.sessionKind === 'demo') {
-            ++selectionVersion.current;
-            setActiveSessionId(null);
-            setDetail(null);
-          }
-          await loadBootstrap();
-          return result.removedSessions;
-        }}
         onClose={() => setSettingsOpen(false)}
         theme={theme}
         onChangeTheme={changeTheme}
@@ -4552,16 +3605,6 @@ export function ForgeStudioApp(): ReactElement {
               {(
                 [
                   {
-                    id: 'dashboard' as const,
-                    kind: 'PAGE',
-                    title: t(language, '全局总览 (Overview)', 'Overview'),
-                    sub: t(
-                      language,
-                      '待拍板事项与全部并行研发流程',
-                      'Needs-You queue & parallel workflow matrix',
-                    ),
-                  },
-                  {
                     id: 'attention' as const,
                     kind: 'INBOX',
                     title: t(
@@ -4576,27 +3619,23 @@ export function ForgeStudioApp(): ReactElement {
                     ),
                   },
                   {
-                    id: 'memory' as const,
-                    kind: 'MEM',
-                    title: t(
-                      language,
-                      '记忆与规则 (Memory & Rules)',
-                      'Memory & Trust Rules',
-                    ),
+                    id: 'tasks' as const,
+                    kind: 'TASK',
+                    title: t(language, '任务看板 (Tasks)', 'Tasks'),
                     sub: t(
                       language,
-                      'Trust Ladder 主动规则与工作区记忆库',
-                      'Proactive Trust Ladder rules & workspace memory',
+                      '查看全部编排任务与执行状态',
+                      'Track orchestration tasks and execution status',
                     ),
                   },
                   {
-                    id: 'apps' as const,
-                    kind: 'CLI',
-                    title: t(language, '本机 CLI 与连接 (Apps)', 'CLIs & Apps'),
+                    id: 'workflows' as const,
+                    kind: 'FLOW',
+                    title: t(language, '自动化流程 (Workflows)', 'Workflows'),
                     sub: t(
                       language,
-                      '本机自动检测官方 CLI 与模型路由',
-                      'Auto-discovered local CLIs & model routing',
+                      '工作流模板与定时触发器',
+                      'Workflow templates and scheduled runs',
                     ),
                   },
                 ] as const
