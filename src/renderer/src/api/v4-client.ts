@@ -1,4 +1,5 @@
 import type {ForgePreloadBridge} from '../../../shared/api.ts';
+import type {CliPermissionMode} from '../../../shared/cli-permission-mode.ts';
 import type {
   ChatReasoningEffort,
   ConversationRunOptions,
@@ -298,12 +299,35 @@ export const v4Api = {
     body: {
       readonly mode?: SessionMode;
       readonly executionMode?: SessionExecutionMode;
+      readonly permissionMode?: CliPermissionMode;
       readonly title?: string;
     },
   ): Promise<{readonly session: MasterSession}> =>
     v4Fetch<{readonly session: MasterSession}>(
       `/api/v4/sessions/${encodeURIComponent(sessionId)}`,
       {method: 'PATCH', body},
+    ),
+
+  setSessionPermissionMode: (
+    sessionId: string,
+    permissionMode: CliPermissionMode,
+  ): Promise<{readonly session: MasterSession}> =>
+    v4Fetch<{readonly session: MasterSession}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/permission-mode`,
+      {method: 'PUT', body: {permissionMode}},
+    ),
+
+  getCliRuntimeSettings: (): Promise<{readonly inheritExternalMcp: boolean}> =>
+    v4Fetch<{readonly inheritExternalMcp: boolean}>(
+      '/api/v4/settings/cli-runtime',
+    ),
+
+  setCliRuntimeSettings: (body: {
+    readonly inheritExternalMcp: boolean;
+  }): Promise<{readonly inheritExternalMcp: boolean}> =>
+    v4Fetch<{readonly inheritExternalMcp: boolean}>(
+      '/api/v4/settings/cli-runtime',
+      {method: 'PUT', body},
     ),
 
   convertToTeam: (

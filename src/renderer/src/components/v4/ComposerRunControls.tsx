@@ -8,6 +8,16 @@ import {
   type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
+import {FilePenLine, Hand, ShieldAlert, ShieldCheck} from 'lucide-react';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../../../shared/cli-permission-mode.ts';
+import {
+  agentChatPermissionModes,
+  chatAsksNoApprovals,
+  savedChatPermissionMode,
+} from '../../../../shared/cli-permission-support.ts';
 import type {
   ConversationRunOptions,
   AgentPersonaRecord,
@@ -81,6 +91,73 @@ const EFFORT_LEVELS: readonly {
 const MODEL_PIN_LIMIT = 14;
 const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v3';
 
+function resolveCliIdForPermission(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  if (raw === 'claude-code') return 'claude';
+  if (raw === 'gemini-cli') return 'gemini';
+  if (raw === 'master' || raw === 'native-api') return undefined;
+  return raw;
+}
+
+function PermissionModeIcon({mode}: {readonly mode: CliPermissionMode}) {
+  if (mode === 'full-access') return <ShieldAlert size={13} />;
+  if (mode === 'auto') return <ShieldCheck size={13} />;
+  if (mode === 'accept-edits') return <FilePenLine size={13} />;
+  return <Hand size={13} />;
+}
+
+function permissionModeOptionMeta(
+  mode: CliPermissionMode,
+  language: StudioLang,
+): {
+  readonly shortLabel: string;
+  readonly label: string;
+  readonly desc: string;
+} {
+  if (mode === 'full-access') {
+    return {
+      shortLabel: t(language, '完全权限', 'Full access'),
+      label: t(language, '完全权限 (默认)', 'Full access (default)'),
+      desc: t(
+        language,
+        '免确认直接执行工具与命令',
+        'Run tools and commands without confirmation prompts',
+      ),
+    };
+  }
+  if (mode === 'auto') {
+    return {
+      shortLabel: t(language, '自动审批', 'Auto'),
+      label: t(language, '自动审批', 'Auto'),
+      desc: t(
+        language,
+        '自动评估安全操作，高风险仍询问',
+        'Auto-approve safe actions, ask on risky ones',
+      ),
+    };
+  }
+  if (mode === 'accept-edits') {
+    return {
+      shortLabel: t(language, '自动接受编辑', 'Accept edits'),
+      label: t(language, '自动接受编辑', 'Accept edits'),
+      desc: t(
+        language,
+        '自动应用文件编辑，命令执行前询问',
+        'Approve file edits automatically, ask before commands',
+      ),
+    };
+  }
+  return {
+    shortLabel: t(language, '每次询问', 'Ask'),
+    label: t(language, '每次询问', 'Ask'),
+    desc: t(
+      language,
+      '编辑文件或执行命令前向你确认',
+      'Ask before editing files or running commands',
+    ),
+  };
+}
+
 export function ComposerRunControls({
   modelCatalog,
   coordinator,
@@ -91,10 +168,11 @@ export function ComposerRunControls({
   runOptions,
   setRunOptions,
   canSetEffort,
-  executionMode,
+  permissionMode,
+  onChangePermissionMode,
+  defaultCliId,
   onOpenSettings,
   onRefreshModels,
-  allowLocal = true,
   fixedLive = false,
   thread = false,
   context,
@@ -107,11 +185,12 @@ export function ComposerRunControls({
   modelLabel?: string;
   runOptions: ConversationRunOptions;
   setRunOptions: (patch: Partial<ConversationRunOptions>) => void;
-  executionMode: NonNullable<ConversationRunOptions['mode']>;
+  permissionMode?: CliPermissionMode;
+  onChangePermissionMode?: (mode: CliPermissionMode) => void | Promise<void>;
+  defaultCliId?: string;
   canSetEffort?: boolean;
   onOpenSettings?: () => void;
   onRefreshModels?: () => void;
-  allowLocal?: boolean;
   fixedLive?: boolean;
   thread?: boolean;
   context: ReactNode;
@@ -132,12 +211,36 @@ export function ComposerRunControls({
   const root = useRef<HTMLDivElement>(null);
   const activeCli =
     activeEntry?.cliId ?? runOptions.cliId ?? coordinator?.harnessId;
-  const executionLabel =
-    executionMode === 'live'
-      ? t(language, '实时', 'Live')
-      : executionMode === 'local'
-        ? t(language, '沙箱', 'Sandbox')
-        : 'Auto';
+  const resolvedPermissionCli =
+    activeEntry?.bindingKind === 'provider_model'
+      ? undefined
+      : resolveCliIdForPermission(
+          activeEntry?.cliId ??
+            runOptions.cliId ??
+            coordinator?.harnessId ??
+            defaultCliId,
+        );
+  const permissionSupport = resolvedPermissionCli
+    ? agentChatPermissionModes(resolvedPermissionCli)
+    : null;
+  const nativeFullAccessCli = Boolean(
+    resolvedPermissionCli && chatAsksNoApprovals(resolvedPermissionCli),
+  );
+  const effectivePermissionMode = permissionSupport
+    ? savedChatPermissionMode(
+        permissionSupport,
+        permissionMode ??
+          runOptions.permissionMode ??
+          DEFAULT_CLI_PERMISSION_MODE,
+      )
+    : DEFAULT_CLI_PERMISSION_MODE;
+  const permissionMeta = permissionModeOptionMeta(
+    effectivePermissionMode,
+    language,
+  );
+  const pickerModes = permissionSupport
+    ? [...permissionSupport.modes].reverse()
+    : [];
   function openAnchoredPopup(
     id: Menu,
     anchor: HTMLElement | null,
@@ -501,29 +604,52 @@ export function ComposerRunControls({
           </button>
         }
         mode={
-          fixedLive ? null : (
+          fixedLive ? null : nativeFullAccessCli ? (
+            <span
+              className="mpw-claude-foot-btn is-perm is-readonly"
+              id={idPrefix + '-permission'}
+              data-testid={
+                thread ? 'thread-composer-mode' : 'composer-permission-badge'
+              }
+              title={t(
+                language,
+                'Pi 原生全权限运行，无需审批弹窗',
+                'Pi runs with native full access without approval prompts',
+              )}
+            >
+              <ShieldCheck size={13} />
+              <span className="mpw-perm-label">
+                {t(language, '原生全权限', 'Native full access')}
+              </span>
+            </span>
+          ) : permissionSupport ? (
             <button
               ref={permBtnRef}
               type="button"
               className="mpw-claude-foot-btn is-perm"
               id={idPrefix + '-permission'}
-              data-testid={thread ? 'thread-composer-mode' : undefined}
+              data-testid={
+                thread ? 'thread-composer-mode' : 'composer-permission-btn'
+              }
               aria-haspopup="listbox"
               aria-expanded={activePopup === 'permission'}
-              title={t(language, '切换执行策略模式', 'Agent execution mode')}
+              title={t(language, '切换 CLI 权限模式', 'CLI permission mode')}
               onClick={() =>
                 openAnchoredPopup(
                   'permission',
                   permBtnRef.current,
-                  224,
-                  150,
+                  252,
+                  210,
                   true,
                 )
               }
             >
-              <span className="mpw-perm-label">{executionLabel}</span>
+              <PermissionModeIcon mode={effectivePermissionMode} />
+              <span className="mpw-perm-label">
+                {permissionMeta.shortLabel}
+              </span>
             </button>
-          )
+          ) : null
         }
       />
 
@@ -846,74 +972,47 @@ export function ComposerRunControls({
         </div>
       ) : null}
 
-      {/* Permission Mode Popover */}
-      {activePopup === 'permission' ? (
+      {/* Real CLI Permission Mode Popover */}
+      {activePopup === 'permission' && permissionSupport ? (
         <div
           className="mpw-perm-menu mp-permission-menu-seat"
           id={idPrefix + '-permission-menu'}
+          data-testid="composer-permission-menu"
           role="listbox"
           style={popupPosToStyle(popupPos)}
         >
-          {(
-            [
-              {
-                id: 'auto',
-                label: t(language, '自动协同 (Auto)', 'Auto'),
-                desc: t(
-                  language,
-                  '优先真实接入，本地自动兜底',
-                  'Route automatically',
-                ),
-              },
-              {
-                id: 'live',
-                label: t(language, '实时 CLI (Live)', 'Live CLI'),
-                desc: t(
-                  language,
-                  '严格使用真实 API / CLI 内核',
-                  'Strict live provider/CLI',
-                ),
-              },
-              {
-                id: 'local',
-                label: t(language, '本地沙箱 (Sandbox)', 'Sandbox only'),
-                desc: t(
-                  language,
-                  '离线确定性本地推演',
-                  'Offline deterministic mode',
-                ),
-              },
-            ] as const
-          )
-            .filter(opt => allowLocal || opt.id !== 'local')
-            .map(opt => {
-              const isActive = executionMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isActive}
-                  className={`mpw-perm-row ${isActive ? 'is-active' : ''}`}
-                  onClick={() => {
-                    setActivePopup(null);
-                    setRunOptions({mode: opt.id});
-                  }}
-                >
-                  <span className="mpw-perm-row-text">
-                    <span className="mpw-perm-action">{opt.label}</span>
-                    <small>{opt.desc}</small>
-                  </span>
-                  <span className="mpw-perm-trail">
-                    {isActive ? (
-                      <span className="mpw-claude-check">
-                        <CdsIcon name="Check" size="xs" />
-                      </span>
-                    ) : null}
-                  </span>
-                </button>
-              );
-            })}
+          {pickerModes.map(modeId => {
+            const opt = permissionModeOptionMeta(modeId, language);
+            const isActive = effectivePermissionMode === modeId;
+            return (
+              <button
+                key={modeId}
+                type="button"
+                role="option"
+                aria-selected={isActive}
+                data-permission-mode={modeId}
+                className={`mpw-perm-row ${isActive ? 'is-active' : ''}`}
+                onClick={() => {
+                  setActivePopup(null);
+                  setRunOptions({permissionMode: modeId});
+                  void onChangePermissionMode?.(modeId);
+                }}
+              >
+                <PermissionModeIcon mode={modeId} />
+                <span className="mpw-perm-row-text">
+                  <span className="mpw-perm-action">{opt.label}</span>
+                  <small>{opt.desc}</small>
+                </span>
+                <span className="mpw-perm-trail">
+                  {isActive ? (
+                    <span className="mpw-claude-check">
+                      <CdsIcon name="Check" size="xs" />
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+            );
+          })}
         </div>
       ) : null}
     </div>

@@ -593,6 +593,7 @@ export function ForgeStudioApp(): ReactElement {
   );
   const [hostedApps, setHostedApps] = useState<readonly HostedAppCard[]>([]);
   const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+  const [inheritExternalMcp, setInheritExternalMcp] = useState(false);
   const [pendingCommandApprovals, setPendingCommandApprovals] = useState<
     readonly PendingApprovalRecord[]
   >([]);
@@ -887,6 +888,7 @@ export function ForgeStudioApp(): ReactElement {
       setDashboard(boot.dashboard ?? null);
       setHostedApps(boot.hostedApps);
       setPendingApprovalsCount(boot.pendingApprovalsCount);
+      setInheritExternalMcp(Boolean(boot.inheritExternalMcp));
       if (ov) setSuperagentOverview(ov);
       if (threadList) sessionStore.setLiveThreads(threadList.threads);
       if (!selectionVersion.current && window.location.hash !== '#smoke-home') {
@@ -1951,6 +1953,38 @@ export function ForgeStudioApp(): ReactElement {
       await loadSessionDetail(detail.session.id);
       await loadBootstrap();
     });
+  };
+
+  const handlePermissionModeChange = async (
+    nextMode: import('../../../shared/cli-permission-mode.ts').CliPermissionMode,
+  ): Promise<void> => {
+    const targetId = detail?.session.id ?? activeSessionId;
+    if (!targetId) return;
+    try {
+      const {session: updated} = await v4Api.setSessionPermissionMode(
+        targetId,
+        nextMode,
+      );
+      setDetail(prev =>
+        prev && prev.session.id === targetId
+          ? {...prev, session: updated}
+          : prev,
+      );
+      setSessions(prev => prev.map(s => (s.id === targetId ? updated : s)));
+    } catch (err) {
+      setErrorText(
+        err instanceof Error ? err.message : 'Failed to update permission mode',
+      );
+    }
+  };
+
+  const handleToggleInheritExternalMcp = async (
+    next: boolean,
+  ): Promise<void> => {
+    const res = await v4Api.setCliRuntimeSettings({
+      inheritExternalMcp: next,
+    });
+    setInheritExternalMcp(res.inheritExternalMcp);
   };
 
   const matchingDetail = detail?.session.id === activeSessionId ? detail : null;
@@ -3780,6 +3814,7 @@ export function ForgeStudioApp(): ReactElement {
                     onToggleTab={toggleInspectorTab}
                     onOpenTab={openInspectorTab}
                     onOpenSettings={openSettings}
+                    onChangePermissionMode={handlePermissionModeChange}
                     onInterruptTurn={handleInterruptSession}
                     onRetryTurn={handleRetrySessionTurn}
                     onSendTurn={handleSendTurn}
@@ -4477,6 +4512,8 @@ export function ForgeStudioApp(): ReactElement {
         sessions={sessions}
         hostedApps={hostedApps}
         onOpenFolder={handleOpenFolderPrompt}
+        inheritExternalMcp={inheritExternalMcp}
+        onToggleInheritExternalMcp={handleToggleInheritExternalMcp}
         busy={busy}
       />
 

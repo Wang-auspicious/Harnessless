@@ -35,6 +35,7 @@ export interface MasterSession {
   readonly title: string;
   readonly mode: SessionMode;
   readonly executionMode: SessionExecutionMode;
+  readonly permissionMode?: import('../../../shared/cli-permission-mode.ts').CliPermissionMode;
   readonly workspacePath: string;
   readonly hubId: string;
   readonly repoId: string;
@@ -526,6 +527,7 @@ export interface V4BootstrapPayload {
   readonly hostedApps: readonly HostedAppCard[];
   readonly pendingApprovalsCount: number;
   readonly activeSessionId: string | null;
+  readonly inheritExternalMcp?: boolean;
   readonly gateway?: GatewaySnapshot;
   readonly dashboard?: DashboardSummaryPayload;
 }

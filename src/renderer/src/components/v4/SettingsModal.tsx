@@ -162,6 +162,8 @@ export interface SettingsModalProps {
   readonly sessions: readonly MasterSession[];
   readonly hostedApps: readonly HostedAppCard[];
   readonly onOpenFolder: () => Promise<void>;
+  readonly inheritExternalMcp?: boolean;
+  readonly onToggleInheritExternalMcp?: (enabled: boolean) => Promise<void>;
   readonly busy: boolean;
 }
 
@@ -268,15 +270,18 @@ function SettingSwitch({
   checked,
   label,
   onToggle,
+  testId,
 }: {
   readonly checked: boolean;
   readonly label: string;
   readonly onToggle: () => void;
+  readonly testId?: string;
 }): ReactElement {
   return (
     <button
       type="button"
       className={`settings-switch ${checked ? 'is-on' : ''}`}
+      data-testid={testId}
       role="switch"
       aria-checked={checked}
       aria-label={label}
@@ -378,6 +383,8 @@ export function SettingsModal({
   sessions,
   hostedApps,
   onOpenFolder,
+  inheritExternalMcp = false,
+  onToggleInheritExternalMcp,
   busy,
 }: SettingsModalProps): ReactElement {
   const [query, setQuery] = useState('');
@@ -1427,6 +1434,11 @@ export function SettingsModal({
                       )}
                     </h3>
                     <div className="mp-settings-list settings-group-dividers">
+                      <ExternalMcpInheritSetting
+                        language={language}
+                        enabled={inheritExternalMcp}
+                        onToggle={onToggleInheritExternalMcp}
+                      />
                       <CoordinatorApprovalSetting language={language} />
                       <div className="mp-settings-row">
                         <div className="mp-settings-copy">
@@ -1524,6 +1536,52 @@ export function SettingsModal({
         </div>
       </div>
     </section>
+  );
+}
+
+function ExternalMcpInheritSetting({
+  language,
+  enabled,
+  onToggle,
+}: {
+  readonly language: StudioLang;
+  readonly enabled: boolean;
+  readonly onToggle?: (next: boolean) => Promise<void>;
+}): ReactElement {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const label = t(
+    language,
+    '允许 CLI 继承本机第三方 MCP 插件',
+    'Allow CLIs to inherit local third-party MCP plugins',
+  );
+  return (
+    <div className="mp-settings-row">
+      <div className="mp-settings-copy">
+        <b>{label}</b>
+        <small>
+          {t(
+            language,
+            '默认隔离本机 node_repl 等无关外部 MCP 防止超时，勾选后按本机配置放开。',
+            'Isolated by default to avoid unrelated local MCP plugins (such as node_repl) timing out; enable to load your local CLI MCP config.',
+          )}
+        </small>
+        {error && <small role="alert">{error}</small>}
+      </div>
+      <SettingSwitch
+        checked={enabled}
+        label={label}
+        testId="setting-inherit-external-mcp"
+        onToggle={() => {
+          if (saving || !onToggle) return;
+          setError('');
+          setSaving(true);
+          void onToggle(!enabled)
+            .catch(err => setError(String(err)))
+            .finally(() => setSaving(false));
+        }}
+      />
+    </div>
   );
 }
 

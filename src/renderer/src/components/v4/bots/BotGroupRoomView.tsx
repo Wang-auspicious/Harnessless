@@ -733,7 +733,6 @@ export function BotGroupRoomView({
               runOptions={run}
               setRunOptions={setRun}
               canSetEffort={hasCliEffort(cliId)}
-              executionMode="live"
               fixedLive
               context={null}
             />
