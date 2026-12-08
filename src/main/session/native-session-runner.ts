@@ -1,3 +1,4 @@
+import {projectNativePromptToInbox} from '../providers/native-provider-prompts.ts';
 import {existsSync, statSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
@@ -1411,7 +1412,27 @@ export class NativeSessionRunner {
                 'SpecWorkflowService is not wired in this runtime.',
               );
             }
+            if (
+              !repoIds.some(
+                id =>
+                  workspacePathKey(
+                    this.store.getRepository(id)?.localPath ?? '',
+                  ) === workspacePathKey(cwd),
+              )
+            ) {
+              throw new Error(
+                'Spec workflow requires an authorized project workspace.',
+              );
+            }
             const action = String(args.action ?? 'status');
+            if (
+              typeof args.workflowId === 'string' &&
+              !specWorkflows
+                .listWorkflows(cwd)
+                .some(wf => wf.id === args.workflowId)
+            ) {
+              throw new Error('Workflow is outside the current project.');
+            }
             if (action === 'status') {
               const list = specWorkflows.listWorkflows(cwd);
               result = {
@@ -1719,7 +1740,13 @@ export class NativeSessionRunner {
             if (!wfId) {
               throw new Error('workflowId is required for qa_acceptance_run.');
             }
-            const wf = specWorkflows.getWorkflow(wfId);
+            const wf = specWorkflows
+              .listWorkflows(cwd)
+              .find(item => item.id === wfId);
+            if (!wf)
+              throw new Error(
+                'Acceptance workflow is outside the current project.',
+              );
             const plan = readAcceptancePlan(
               wf.acceptancePlan,
               wf.requirements.map(r => r.reqId),
@@ -2128,10 +2155,21 @@ export class NativeSessionRunner {
           }
         };
 
+        const hasGroundedChange = (changeId: string) =>
+          Boolean(
+            !turn.readOnly &&
+            session.repoId &&
+            repoIds.includes(session.repoId) &&
+            this.getSpecWorkflows?.()
+              ?.listWorkflows(cwd)
+              .some(workflow => workflow.changeId === changeId),
+          );
+
         const handleNativePrompt = (
           prompt: import('../../shared/native-provider-prompt.ts').NativeProviderPrompt,
         ) => {
           if (!isCurrent()) return;
+          projectNativePromptToInbox(prompt, session.id);
           const promptEntry = this.journalStore.upsertStreamItem({
             sessionId: session.id,
             channelId: post.channelId,
@@ -2199,6 +2237,7 @@ export class NativeSessionRunner {
                     onToolEvent: handleLiveToolEvent,
                     onPlan: handlePlanUpdate,
                     onNativePrompt: handleNativePrompt,
+                    hasGroundedChange,
                   }),
                 receipt => this.journalStore.attestModelReceipt(receipt),
               );
@@ -2250,6 +2289,7 @@ export class NativeSessionRunner {
               onToolEvent: handleLiveToolEvent,
               onPlan: handlePlanUpdate,
               onNativePrompt: handleNativePrompt,
+              hasGroundedChange,
               ...(locked ? {requirePinnedPi: true as const} : {}),
             };
 

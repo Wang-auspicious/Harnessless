@@ -34,6 +34,7 @@ import {ForgeError} from '../../shared/errors.ts';
 import type {HostControlToolDefinition} from '../providers/host-control-plane-bridge.ts';
 import type {ModelGatewayEngine} from '../providers/model-gateway.ts';
 import type {CliLiveToolEvent} from '../providers/local-cli-discovery.ts';
+import {projectNativePromptToInbox} from '../providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
 import type {SessionJournalStore} from '../session/session-journal-store.ts';
 import type {TurnStateMachine} from '../session/turn-state-machine.ts';
@@ -1290,6 +1291,7 @@ export class BotGroupRuntime {
 
       const handleBotNativePrompt = (prompt: NativeProviderPrompt) => {
         if (!this.journalStore || !isCurrentAttempt()) return;
+        projectNativePromptToInbox(prompt, roomSessionId);
         const entry = this.journalStore.upsertStreamItem({
           sessionId: roomSessionId,
           channelId,

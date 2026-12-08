@@ -1,3 +1,5 @@
+import {NativeProviderPromptCard} from './approval/NativeProviderPromptCard.tsx';
+import {sessionStore} from '../../store/session-store.ts';
 import {QuickChatToolbarSlot} from './QuickChatToolbarSlot.tsx';
 import {
   useEffect,
@@ -255,6 +257,17 @@ export function EngineeringInboxView({
     };
   }, [reload, initialItems, onInboxItemsChange]);
 
+  useEffect(() => {
+    if (initialItems) return;
+    return sessionStore.subscribeRawEvents(ev => {
+      if (
+        ev.type === 'session.journal.entry' &&
+        ev.entry?.kind === 'native_prompt'
+      )
+        setReload(current => current + 1);
+    });
+  }, [initialItems]);
+
   const scopeConflicts = detectActiveTaskConflicts(
     tasksSnapshot,
     ignoredConflicts,
@@ -312,7 +325,7 @@ export function EngineeringInboxView({
   function open(item: InboxItemRecord, source = false): void {
     setMoreMenuId(null);
     setActiveId(!source && activeId === item.id ? null : item.id);
-    if (!item.read && !pending) {
+    if (!item.nativePrompt && !item.read && !pending) {
       if (initialItems) {
         updateItem({...item, read: true});
         return;
@@ -606,7 +619,7 @@ export function EngineeringInboxView({
                 <button
                   type="button"
                   className="eng-inbox-icon-btn"
-                  disabled={pending}
+                  disabled={pending || Boolean(item.nativePrompt)}
                   title={t(language, '标为已处理', 'Mark as done')}
                   onClick={e => {
                     e.stopPropagation();
@@ -642,9 +655,16 @@ export function EngineeringInboxView({
 
         {expanded && (
           <div className="eng-inbox-detail">
-            <div className="eng-inbox-prose">
-              <MpMarkdown text={formatInboxBodyForMarkdown(item.body)} />
-            </div>
+            {item.nativePrompt ? (
+              <NativeProviderPromptCard
+                prompt={item.nativePrompt}
+                language={language}
+              />
+            ) : (
+              <div className="eng-inbox-prose">
+                <MpMarkdown text={formatInboxBodyForMarkdown(item.body)} />
+              </div>
+            )}
 
             {item.resolutionNote && (
               <div className="eng-inbox-resolution-bar">
@@ -677,7 +697,7 @@ export function EngineeringInboxView({
                 </button>
               )}
 
-              {!item.resolved && (
+              {!item.resolved && !item.nativePrompt && (
                 <button
                   type="button"
                   className="cds-btn is-sm"
@@ -702,7 +722,7 @@ export function EngineeringInboxView({
                 </button>
               )}
 
-              {!item.resolved && !initialItems && (
+              {!item.resolved && !item.nativePrompt && !initialItems && (
                 <div className="eng-inbox-more-wrap">
                   <button
                     type="button"

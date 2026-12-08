@@ -3,7 +3,44 @@ import type {
   NativeProviderPrompt,
 } from '../../shared/native-provider-prompt.ts';
 
+import type {InboxItemRecord} from '../../shared/workspace-suite-types.ts';
+
 type Respond = (answer: NativeProviderAnswer) => void | Promise<void>;
+
+const inbox = new Map<string, InboxItemRecord>();
+
+export function projectNativePromptToInbox(
+  prompt: NativeProviderPrompt,
+  sessionId: string,
+): void {
+  if (
+    !prompt.mcpElicitation ||
+    prompt.status !== 'pending' ||
+    !prompts.has(prompt.id)
+  )
+    return;
+  inbox.set(prompt.id, {
+    id: prompt.id,
+    sessionId,
+    category: 'approvals',
+    severity: 'normal',
+    title: prompt.title,
+    body: prompt.detail ?? '',
+    sourceLabel: 'Codex',
+    vendorBrand: 'codex',
+    entityType: 'native_prompt',
+    entityId: prompt.id,
+    read: false,
+    resolved: false,
+    resolutionNote: null,
+    createdAt: new Date().toISOString(),
+    nativePrompt: prompt,
+  });
+}
+
+export function pendingNativeInboxItems(): InboxItemRecord[] {
+  return [...inbox.values()];
+}
 
 const prompts = new Map<string, Respond>();
 
@@ -15,6 +52,7 @@ export function registerNativeProviderPrompt(
 }
 
 export function forgetNativeProviderPrompt(id: string): void {
+  inbox.delete(id);
   prompts.delete(id);
 }
 

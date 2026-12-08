@@ -49,6 +49,7 @@ export interface PersistentCliTurnRequest {
   readonly onProgress?: (kind: 'summary' | 'text', delta: string) => void;
   readonly onToolEvent?: (event: CliLiveToolEvent) => void;
   readonly onPlan?: (items: readonly ConversationPlanItem[]) => void;
+  readonly hasGroundedChange?: (changeId: string) => boolean;
   readonly onNativePrompt?: (prompt: NativeProviderPrompt) => void;
   readonly onNativeImage?: (image: NativeProviderImage) => void;
   readonly onCommentary?: (id: string, text: string) => void;
