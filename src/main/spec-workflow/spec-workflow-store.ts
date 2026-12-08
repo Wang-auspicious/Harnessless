@@ -75,7 +75,7 @@ export class SpecWorkflowStore {
     const row = this.db
       .prepare(
         `SELECT record_json FROM req_spec_workflows
-         WHERE lower(workspace_path) = lower(?) AND change_id = ?
+         WHERE workspace_path = ? COLLATE ${process.platform === 'win32' ? 'NOCASE' : 'BINARY'} AND change_id = ?
          ORDER BY updated_at DESC LIMIT 1`,
       )
       .get(workspacePath, changeId) as {record_json?: string} | undefined;
@@ -88,7 +88,7 @@ export class SpecWorkflowStore {
       ? (this.db
           .prepare(
             `SELECT record_json FROM req_spec_workflows
-             WHERE lower(workspace_path) = lower(?)
+             WHERE workspace_path = ? COLLATE ${process.platform === 'win32' ? 'NOCASE' : 'BINARY'}
              ORDER BY updated_at DESC, id DESC`,
           )
           .all(workspacePath) as Array<{record_json: string}>)

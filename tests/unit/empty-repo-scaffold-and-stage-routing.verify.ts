@@ -1,3 +1,4 @@
+import {projectPermission} from '../../src/main/session/project-operation-permission.ts';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {mkdtempSync, mkdirSync, writeFileSync} from 'node:fs';
@@ -334,6 +335,7 @@ test('ChiefSupervisor stage gate blocks jumping straight to core-builder on new 
       folderPath: repoDir,
       title: 'Greenfield App',
     });
+    projectPermission(runtime.store, session, 'grant');
     const instruction = '我想要做一个校园点餐系统';
     const {post} = await runtime.master.collab.postToChannel(session.id, {
       content: instruction,

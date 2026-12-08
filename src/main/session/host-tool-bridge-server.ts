@@ -133,7 +133,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'decision_ask',
     description:
-      'Present a structured decision question with explicit options and tradeoffs when user confirmation is needed before proceeding.',
+      'Consolidate a material business conflict, scope change or exhausted recovery budget into one Chief decision. Summarize the background and recommendation. Give each option a label and tradeoff, and mark the recommended option.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -150,6 +150,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
               label: {type: 'string'},
               prompt: {type: 'string'},
               tradeoff: {type: 'string'},
+              recommended: {type: 'boolean'},
             },
             required: ['id', 'label'],
           },
@@ -243,7 +244,6 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
       properties: {
         workflowId: {type: 'string'},
         runTitle: {type: 'string'},
-        reviewSummary: {type: 'string'},
       },
       required: ['workflowId'],
     },

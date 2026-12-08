@@ -1,3 +1,4 @@
+import type {ProjectHostPermission} from '../session/project-operation-permission.ts';
 import {randomUUID} from 'node:crypto';
 import {
   providerRecord,
@@ -46,8 +47,7 @@ export class CodexApprovals {
       turnId: string;
       cwd: string;
       mountedHost: boolean;
-      projectRepoId?: string;
-      hasGroundedChange?: (changeId: string) => boolean;
+      hostPermission?: ProjectHostPermission;
     },
     respond: (result: object) => unknown,
   ): void {
@@ -99,21 +99,7 @@ export class CodexApprovals {
       approval &&
       scope.mountedHost &&
       server === 'harnessless' &&
-      (tool === 'plan_update' ||
-        ((tool === 'workspace_list_projects' ||
-          tool === 'thread_list_status') &&
-          Object.keys(args).length === 0) ||
-        ((tool === 'repo_inspect' || tool === 'workspace_probe_repo') &&
-          !!scope.projectRepoId &&
-          args.repoId === scope.projectRepoId &&
-          Object.keys(args).every(key =>
-            ['repoId', 'focusQuery'].includes(key),
-          )) ||
-        (tool === 'spec_workflow_run' &&
-          (args.action === 'status' ||
-            (args.action === 'ground' &&
-              typeof args.changeId === 'string' &&
-              scope.hasGroundedChange?.(args.changeId)))))
+      (scope.hostPermission?.autonomous(tool, args) ?? tool === 'plan_update')
     ) {
       respond(result('accept', {}));
       return;
@@ -204,6 +190,8 @@ export class CodexApprovals {
         if (answer.action !== 'allow')
           throw new Error('Expected an approval decision.');
         reply('accept', form ? {} : undefined);
+        if (approval && scope.mountedHost && server === 'harnessless')
+          scope.hostPermission?.confirmed(tool, args);
         finish('answered', 'allow');
       }
     });

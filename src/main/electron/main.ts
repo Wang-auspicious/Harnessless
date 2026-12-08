@@ -1,4 +1,9 @@
 import {asRecord, reqEnum, reqString} from '../../shared/validation.ts';
+import {
+  projectPermission,
+  projectDirectoryIdentity,
+} from '../session/project-operation-permission.ts';
+import {isBotInboxConversation} from '../../shared/bot-chat.ts';
 import {answerNativeProviderPrompt} from '../providers/native-provider-prompts.ts';
 import {
   terminalSnapshot,
@@ -268,6 +273,50 @@ async function bootstrapDesktop(): Promise<void> {
       platform: process.platform,
     };
   });
+
+  ipcMain.handle(
+    'harnessless:project-permission',
+    (ev, id: unknown, action: unknown, expected: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(
+          ev.senderFrame,
+          allowedFileUrl,
+          allowedDevOrigin,
+        ) ||
+        typeof id !== 'string' ||
+        (action !== 'view' && action !== 'grant' && action !== 'revoke')
+      )
+        throw Error('Untrusted permission request');
+      const project = runtime.store.v4.getSession(id);
+      if (
+        !project ||
+        project.sessionKind !== 'workspace' ||
+        isBotInboxConversation(id)
+      )
+        throw Error('Select a project chat');
+      const directory = projectDirectoryIdentity(runtime.store, project);
+      const identityKey = directory
+        ? JSON.stringify([
+            project.repoId,
+            directory.root,
+            directory.directoryId,
+          ])
+        : '';
+      if (action === 'grant' && (!identityKey || expected !== identityKey))
+        throw Error('Project directory changed. Reopen project permissions.');
+      const grant = projectPermission(runtime.store, project, action);
+      if (action === 'grant' && !grant)
+        throw Error('Project directory identity could not be verified');
+      return {
+        identityKey,
+        root: directory?.root ?? project.workspacePath,
+        expiresAt: grant?.expiresAt ?? null,
+      };
+    },
+  );
 
   ipcMain.handle(
     'harnessless:answer-native-provider-prompt',

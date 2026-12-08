@@ -518,7 +518,10 @@ export class RunAcceptance {
         decision: approved ? 'PASS' : 'REVIEW_REQUIRED',
         reason: approved
           ? 'Independent reviewer approved the candidate diff.'
-          : 'Independent review requires follow-up.',
+          : Array.isArray(result?.findings) && result.findings.length
+            ? 'Independent review finding: ' +
+              redact(JSON.stringify(result.findings).slice(0, 1600))
+            : 'Independent review requires follow-up.',
         reports: [],
         files: [],
       },

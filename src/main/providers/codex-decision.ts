@@ -373,8 +373,7 @@ export class CodexDecisionSession {
                 turnId,
                 cwd,
                 mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
-                projectRepoId: tools.projectRepoId,
-                hasGroundedChange: tools.hasGroundedChange,
+                hostPermission: tools.hostPermission,
               },
               result => send({id, result}),
             );

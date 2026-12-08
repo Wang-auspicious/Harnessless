@@ -25,7 +25,7 @@ export interface NativeTerminalSnapshot {
 
 export interface NativeProviderPrompt {
   readonly provider?: 'claude' | 'codex' | 'pi';
-  readonly source?: 'terminal';
+  readonly source?: 'terminal' | 'host';
   readonly expiresAt?: string;
   readonly answeredBy?: 'person' | 'coordinator' | 'terminal';
   readonly id: string;

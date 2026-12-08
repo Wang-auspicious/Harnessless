@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {mkdirSync, mkdtempSync, renameSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {
+  turnHostPermission,
+  projectPermission,
+} from '../../src/main/session/project-operation-permission.ts';
+
+test('project authority survives reopening and each dispatch observes revocation, directory identity and exact one-use parameters', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'hl-authority-'));
+  const dataDir = join(root, 'data');
+  let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+  try {
+    const dir = join(root, 'project');
+    mkdirSync(dir);
+    const hub = runtime.store.createHub({
+      name: 'test',
+      rootPath: dir,
+      description: '',
+      permissionTier: 'supervised',
+    });
+    const repo = runtime.store.registerRepository({
+      hubId: hub.id,
+      name: 'test',
+      localPath: dir,
+      tier: 'service',
+      verifyCommand: '',
+      contractSummary: '',
+      boundedContext: 'test',
+    });
+    const {session} = runtime.master.createProjectConversation(repo.id, 'en');
+    assert.equal(projectPermission(runtime.store, session), null);
+    const grant = projectPermission(runtime.store, session, 'grant');
+    assert.ok(grant);
+    await runtime.stop();
+    runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    assert.equal(
+      projectPermission(runtime.store, session)?.revision,
+      grant.revision,
+    );
+    const turn = turnHostPermission(runtime.store, session, true);
+    assert.ok(turn.consume('thread_list_status', {}));
+    assert.ok(
+      !turn.consume('thread_list_status', {sessionId: 'another-project'}),
+    );
+    const task = {
+      repoId: repo.id,
+      threadKind: 'research',
+      botId: 'architect-lead',
+      autoStart: false,
+    };
+    assert.ok(turn.consume('thread_spawn', task));
+    assert.ok(
+      !turn.consume('thread_spawn', {...task, targetFiles: ['src/main.ts']}),
+    );
+    assert.ok(!turn.consume('thread_spawn', {...task, autoStart: true}));
+    assert.ok(
+      turn.consume('thread_spawn', {
+        ...task,
+        autoStart: true,
+        discussionOnly: true,
+      }),
+    );
+    const freeze = {action: 'freeze', workflowId: 'wf'};
+    assert.ok(!turn.consume('spec_workflow_run', freeze));
+    turn.confirmed('spec_workflow_run', freeze);
+    assert.ok(
+      !turn.consume('spec_workflow_run', {...freeze, workflowId: 'other'}),
+    );
+    assert.ok(
+      turn.consume('spec_workflow_run', {workflowId: 'wf', action: 'freeze'}),
+    );
+    assert.ok(!turn.consume('spec_workflow_run', freeze));
+    turn.confirmed('spec_workflow_run', freeze);
+    renameSync(dir, dir + '-saved');
+    mkdirSync(dir);
+    assert.equal(projectPermission(runtime.store, session), null);
+    assert.ok(!turn.consume('thread_list_status', {}));
+    renameSync(dir, dir + '-replacement');
+    renameSync(dir + '-saved', dir);
+    projectPermission(runtime.store, session, 'revoke');
+    assert.ok(!turn.consume('spec_workflow_run', freeze));
+    assert.ok(!turn.consume('thread_list_status', {}));
+  } finally {
+    await runtime.stop();
+    rmSync(root, {recursive: true, force: true});
+  }
+});

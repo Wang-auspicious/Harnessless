@@ -514,7 +514,8 @@ function parseDecisionPromptFromPayload(
       id: asString(obj.id).trim() || `opt-${idx}`,
       label,
       description:
-        asString(obj.description || obj.rationale).trim() || undefined,
+        asString(obj.description || obj.tradeoff || obj.rationale).trim() ||
+        undefined,
       recommended: obj.recommended === true,
     });
   });
