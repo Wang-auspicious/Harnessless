@@ -1,3 +1,5 @@
+import type {CliPermissionMode} from '../../../shared/cli-permission-mode.ts';
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../../shared/cli-permission-mode.ts';
 import type {NativeProviderImage} from '../../providers/native-provider-images.ts';
 import type {NativeProviderPrompt} from '../../../shared/native-provider-prompt.ts';
 import type {ConversationPlanItem} from '../../../shared/v4-types.ts';
@@ -31,6 +33,10 @@ export interface PersistentCliLaunchSpec {
   readonly systemPrompt?: string;
   readonly readOnly?: boolean;
   readonly hostToolsOnly?: boolean;
+  readonly strictToolFree?: boolean;
+  readonly scopedWorktree?: boolean;
+  readonly permissionMode?: CliPermissionMode;
+  readonly inheritExternalMcp?: boolean;
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
@@ -38,10 +44,16 @@ export interface PersistentCliLaunchSpec {
   readonly skillDirs?: readonly string[];
   readonly hostBridge?: HostBridgeLaunchConfig;
   readonly extraEnv?: Readonly<Record<string, string>>;
+  readonly commandOverride?: {
+    readonly executable: string;
+    readonly prefix: readonly string[];
+  };
 }
 
 export interface PersistentCliTurnRequest {
   readonly prompt: string;
+  readonly decisionDelta?: string;
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
   readonly model?: string;
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly inputImages?: readonly ResolvedInputImage[];
@@ -81,6 +93,10 @@ export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
     conversationScope: spec.conversationScope,
     cwd: spec.cwd,
     readOnly: Boolean(spec.readOnly),
+    strictToolFree: Boolean(spec.strictToolFree),
+    scopedWorktree: Boolean(spec.scopedWorktree),
+    permissionMode: spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+    inheritExternalMcp: Boolean(spec.inheritExternalMcp),
     sessionFile: spec.sessionFile ?? null,
     resumeSessionId: spec.resumeSessionId ?? null,
     isolateExtensions: Boolean(spec.isolateExtensions),

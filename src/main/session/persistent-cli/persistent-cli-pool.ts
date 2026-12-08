@@ -7,9 +7,9 @@ import {
 } from '../host-tool-bridge-server.ts';
 import {ClaudePersistentSession} from './claude-persistent-session.ts';
 import {
-  CodexPersistentSession,
+  CodexAppServerSession,
   PersistentCliUnsupportedError,
-} from './codex-persistent-session.ts';
+} from '../../codex/codex-app-server-session.ts';
 import {
   buildPersistentIdentity,
   type PersistentCliHandle,
@@ -59,7 +59,7 @@ function defaultCreateHandle(
   spec: PersistentCliLaunchSpec,
 ): PersistentCliHandle {
   if (spec.cliId === 'pi') return new PiPersistentSession(spec);
-  if (spec.cliId === 'codex') return new CodexPersistentSession(spec);
+  if (spec.cliId === 'codex') return new CodexAppServerSession(spec);
   return new ClaudePersistentSession(spec);
 }
 

@@ -1,5 +1,6 @@
-import type {ProjectHostPermission} from '../session/project-operation-permission.ts';
 import {randomUUID} from 'node:crypto';
+import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
+import {parseMcpForm} from '../../shared/mcp-form.ts';
 import {
   providerRecord,
   type NativeProviderPrompt,
@@ -7,12 +8,11 @@ import {
 import {
   forgetNativeProviderPrompt,
   registerNativeProviderPrompt,
-} from './native-provider-prompts.ts';
-
-import {parseMcpForm} from '../../shared/mcp-form.ts';
+} from '../providers/native-provider-prompts.ts';
+import type {ProjectHostPermission} from '../session/project-operation-permission.ts';
 
 export const MCP_ELICITATION = 'mcpServer/elicitation/request';
-const timeoutMs = 90_000;
+const DEFAULT_INTERACTION_TIMEOUT_MS = 300_000;
 
 export function isCodexApproval(method: string): boolean {
   return (
@@ -22,6 +22,21 @@ export function isCodexApproval(method: string): boolean {
   );
 }
 
+export interface CodexApprovalScope {
+  readonly threadId: string;
+  readonly turnId: string;
+  readonly cwd: string;
+  readonly mountedHost: boolean;
+  readonly permissionMode?: CliPermissionMode;
+  readonly hostPermission?: ProjectHostPermission;
+  readonly promptTimeoutMs?: number;
+}
+
+/**
+ * Handles Codex app-server interactive approval and MCP form elicitation
+ * requests with single-reply guarantees, 300s default timeout, and host-tool
+ * pass-through under `full-access` mode.
+ */
 export class CodexApprovals {
   private readonly pending = new Map<
     string | number,
@@ -42,14 +57,7 @@ export class CodexApprovals {
     id: number | string,
     method: string,
     params: Record<string, unknown>,
-    scope: {
-      threadId: string;
-      turnId: string;
-      cwd: string;
-      mountedHost: boolean;
-      hostPermission?: ProjectHostPermission;
-      promptTimeoutMs?: number;
-    },
+    scope: CodexApprovalScope,
     respond: (result: object) => unknown,
   ): void {
     if (this.pending.has(id)) return;
@@ -58,6 +66,7 @@ export class CodexApprovals {
       action: 'accept' | 'decline' | 'cancel',
       content?: object,
     ) => (mcp ? {action, ...(content ? {content} : {})} : {decision: action});
+
     if (
       !scope.threadId ||
       params.threadId !== scope.threadId ||
@@ -66,6 +75,7 @@ export class CodexApprovals {
       respond(result('cancel'));
       return;
     }
+
     const meta = providerRecord(params._meta);
     const server = String(params.serverName ?? '');
     const schema = providerRecord(params.requestedSchema);
@@ -75,46 +85,59 @@ export class CodexApprovals {
       try {
         if (
           !['form', 'openai/form', 'openaiForm'].includes(String(params.mode))
-        )
-          throw Error('Unsupported MCP elicitation mode');
+        ) {
+          throw new Error('Unsupported MCP elicitation mode');
+        }
         form = parseMcpForm(schema);
       } catch (error) {
         unsupportedReason =
           error instanceof Error ? error.message : String(error);
       }
     }
-    const approval =
+
+    const isMcpToolApproval =
       params.mode === 'form' &&
       form?.questions.length === 0 &&
       meta.codex_approval_kind === 'mcp_tool_call' &&
       typeof meta.tool_name === 'string';
     const args = providerRecord(meta.tool_params);
-    const tool = approval
+    const tool = isMcpToolApproval
       ? String(meta.tool_name)
       : mcp
         ? 'MCP'
         : method.includes('commandExecution')
           ? 'Bash'
           : 'Edit';
+
+    const fullAccess = scope.permissionMode === 'full-access';
     if (
-      approval &&
+      isMcpToolApproval &&
       scope.mountedHost &&
       server === 'harnessless' &&
-      (scope.hostPermission?.autonomous(tool, args) ?? tool === 'plan_update')
+      (fullAccess ||
+        (scope.hostPermission?.autonomous(tool, args) ??
+          tool === 'plan_update'))
     ) {
       respond(result('accept', {}));
       return;
     }
+
+    if (!mcp && fullAccess) {
+      respond(result('accept'));
+      return;
+    }
+
     if (!this.publish) {
       respond(result('cancel'));
       return;
     }
+
     const reason = String(params.message ?? params.reason ?? '');
     const detail = [
       reason,
       scope.cwd,
       scope.threadId,
-      approval
+      isMcpToolApproval
         ? JSON.stringify(meta.tool_params)
         : unsupportedReason
           ? unsupportedReason
@@ -128,9 +151,10 @@ export class CodexApprovals {
     ]
       .filter(Boolean)
       .join('\n');
+
     const effectiveTimeoutMs = Math.max(
       1_000,
-      scope.promptTimeoutMs ?? timeoutMs,
+      scope.promptTimeoutMs ?? DEFAULT_INTERACTION_TIMEOUT_MS,
     );
     const prompt: NativeProviderPrompt = {
       id: randomUUID(),
@@ -138,7 +162,7 @@ export class CodexApprovals {
       sessionId: scope.threadId,
       toolName: tool,
       title: mcp
-        ? server + ' · ' + tool
+        ? `${server} · ${tool}`
         : tool === 'Bash'
           ? '允许 Codex 执行命令'
           : '允许 Codex 修改工作区文件',
@@ -149,6 +173,7 @@ export class CodexApprovals {
       unsupportedReason,
       questions: form?.questions ?? [],
     };
+
     const finish = (
       status: NativeProviderPrompt['status'],
       decision?: NativeProviderPrompt['decision'],
@@ -159,16 +184,19 @@ export class CodexApprovals {
       if (!this.pending.size) this.waiting(false);
       this.publish?.({...prompt, status, decision});
     };
+
     const timer = setTimeout(() => {
       respond(result('cancel'));
       finish('expired');
     }, effectiveTimeoutMs);
     timer.unref?.();
+
     this.pending.set(id, status => {
       if (status === 'worker-ended') respond(result('cancel'));
       finish(status);
     });
     this.waiting(true);
+
     const reply = (
       action: 'accept' | 'decline' | 'cancel',
       content?: object,
@@ -178,6 +206,7 @@ export class CodexApprovals {
         throw new Error('Codex is no longer accepting replies.');
       }
     };
+
     registerNativeProviderPrompt(prompt.id, answer => {
       if (answer.action === 'cancel') {
         reply('cancel');
@@ -186,20 +215,27 @@ export class CodexApprovals {
         reply('decline');
         finish('answered', 'deny');
       } else if (unsupportedReason) {
-        throw Error(unsupportedReason);
+        throw new Error(unsupportedReason);
       } else if (form?.questions.length) {
-        if (answer.action !== 'answer') throw Error('请填写表单');
+        if (answer.action !== 'answer') throw new Error('请填写表单');
         reply('accept', form.content(answer.answers));
         finish('answered', 'answer');
       } else {
-        if (answer.action !== 'allow')
+        if (answer.action !== 'allow') {
           throw new Error('Expected an approval decision.');
+        }
         reply('accept', form ? {} : undefined);
-        if (approval && scope.mountedHost && server === 'harnessless')
+        if (
+          isMcpToolApproval &&
+          scope.mountedHost &&
+          server === 'harnessless'
+        ) {
           scope.hostPermission?.confirmed(tool, args);
+        }
         finish('answered', 'allow');
       }
     });
+
     this.publish(prompt);
   }
 

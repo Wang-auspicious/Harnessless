@@ -1,40 +1,48 @@
-import {
-  restrictedCodexArgs,
-  restrictedCodexThread,
-} from '../../providers/codex-host-tools.ts';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {tmpdir} from 'node:os';
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
+import {readProviderPlan} from '../orchestration/conversation-plan.ts';
+import {resolveNormalizedModelLaunch} from '../providers/agent-model-probe.ts';
+import {CodexNativeQuestions} from '../providers/codex-native-questions.ts';
 import {
-  CodexApprovals,
-  isCodexApproval,
-  MCP_ELICITATION,
-} from '../../providers/codex-approvals.ts';
-import {readProviderPlan} from '../../orchestration/conversation-plan.ts';
-import {CodexNativeQuestions} from '../../providers/codex-native-questions.ts';
-import {buildCliHostBridgeArgs} from '../../providers/host-control-plane-bridge.ts';
+  buildCliHostBridgeArgs,
+  buildCliImageArgs,
+} from '../providers/host-control-plane-bridge.ts';
 import {
   buildPersistentCliEnv,
   classifyCliExit,
   gracefulInterruptOrReap,
   NdjsonLineFramer,
-} from '../../providers/jsonl-rpc-transport.ts';
-import {resolveNormalizedModelLaunch} from '../../providers/agent-model-probe.ts';
+} from '../providers/jsonl-rpc-transport.ts';
 import {
   getDiscoveredCli,
+  type CliToolTraceItem,
+  type LocalCliInvokeRequest,
   type LocalCliInvokeResult,
-} from '../../providers/local-cli-discovery.ts';
-import {nativeProviderImages} from '../../providers/native-provider-images.ts';
-import {reapProcessTree} from '../../providers/process-tree-reap.ts';
-import {ShellToolCalls} from '../../providers/shell-tool-trace.ts';
-import {createStreamIdleWatchdog} from '../../providers/stream-idle-watchdog.ts';
-import {nodeExecutable} from '../../verification/sandbox/node-host.ts';
+} from '../providers/local-cli-discovery.ts';
+import {nativeProviderImages} from '../providers/native-provider-images.ts';
+import {reapProcessTree} from '../providers/process-tree-reap.ts';
+import {ShellToolCalls} from '../providers/shell-tool-trace.ts';
+import {createStreamIdleWatchdog} from '../providers/stream-idle-watchdog.ts';
 import {
   buildPersistentIdentity,
   type PersistentCliHandle,
   type PersistentCliLaunchSpec,
   type PersistentCliTurnRequest,
   type PersistentTurnContextUsage,
-} from './persistent-cli-types.ts';
+} from '../session/persistent-cli/persistent-cli-types.ts';
+import {nodeExecutable} from '../verification/sandbox/node-host.ts';
+import {initializeCodexAppServerConnection} from './codex-app-server-handshake.ts';
+import {
+  CodexApprovals,
+  isCodexApproval,
+  MCP_ELICITATION,
+} from './codex-approvals.ts';
+import {
+  buildCodexThreadOpenConfig,
+  RESTRICTED_CODEX_LAUNCH_ARGS,
+} from './codex-thread-config.ts';
 
 export class PersistentCliUnsupportedError extends Error {
   readonly cliId: 'pi' | 'codex' | 'claude';
@@ -61,6 +69,7 @@ interface ActiveCodexTurn {
   readonly resolveSettled: () => void;
   readonly watchdog: ReturnType<typeof createStreamIdleWatchdog>;
   readonly shellCalls: ShellToolCalls;
+  readonly fileChangeTraces: Map<string, CliToolTraceItem>;
   readonly questions?: CodexNativeQuestions;
   readonly approvals: CodexApprovals;
   readonly toolStarts: Map<string, number>;
@@ -148,25 +157,6 @@ function readCodexToolMeta(item: Record<string, unknown>): {
       ok: item.status !== 'failed' && !item.error,
     };
   }
-  if (itemType === 'fileChange') {
-    const changes = Array.isArray(item.changes) ? item.changes : [];
-    const firstPath =
-      changes.length > 0 && typeof asObj(changes[0]).path === 'string'
-        ? String(asObj(changes[0]).path)
-        : '';
-    return {
-      toolName: 'Edit',
-      args: firstPath ? {path: firstPath} : {},
-      output:
-        changes.length > 0
-          ? changes
-              .map(c => String(asObj(c).path ?? ''))
-              .filter(Boolean)
-              .join(', ')
-          : '',
-      ok: item.status !== 'failed',
-    };
-  }
   if (itemType === 'webSearch') {
     const query = typeof item.query === 'string' ? item.query : '';
     return {
@@ -180,13 +170,10 @@ function readCodexToolMeta(item: Record<string, unknown>): {
 }
 
 /**
- * Persistent `codex app-server --listen stdio://` session handle.
- * Keeps the Codex process and thread alive across turns, preserves user
- * `config.toml` MCP servers while overlaying the Harnessless host bridge,
- * supports live `turn/steer`, graceful `turn/interrupt`, interactive approvals
- * and user questions, and clean fallback when `app-server` is unsupported.
+ * Single unified `codex app-server --listen stdio://` session adapter for
+ * both persistent multi-turn chats and one-shot / decision invocations.
  */
-export class CodexPersistentSession implements PersistentCliHandle {
+export class CodexAppServerSession implements PersistentCliHandle {
   readonly cliId = 'codex' as const;
   readonly key: string;
   readonly identity: string;
@@ -201,6 +188,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
   private threadId = '';
   private currentModel: string;
   private lastTurnId = '';
+  private completedTurns = 0;
   private activeTurn: ActiveCodexTurn | null = null;
   private _lastUsedAt = Date.now();
   private closed = false;
@@ -213,33 +201,51 @@ export class CodexPersistentSession implements PersistentCliHandle {
     this.identity = buildPersistentIdentity(spec);
     this.currentModel = spec.model?.trim() ?? '';
 
-    const cli = getDiscoveredCli('codex');
-    if (!cli?.available || (!cli.directNodeEntry && !cli.resolvedPath)) {
-      throw new Error('Codex CLI is not available on this machine.');
+    const override = spec.commandOverride;
+    let exe: string;
+    let args: string[];
+    let isCmdShim = false;
+
+    if (override) {
+      exe = override.executable;
+      args = [...override.prefix];
+    } else {
+      const cli = getDiscoveredCli('codex');
+      if (!cli?.available || (!cli.directNodeEntry && !cli.resolvedPath)) {
+        throw new Error('Codex CLI is not available on this machine.');
+      }
+      args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
+      exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath!;
+      isCmdShim =
+        !cli.directNodeEntry &&
+        process.platform === 'win32' &&
+        /\.(cmd|bat)$/i.test(exe);
     }
 
-    const args: string[] = cli.directNodeEntry ? [cli.directNodeEntry] : [];
     args.push('app-server', '--listen', 'stdio://');
     args.push('-c', 'notify=[]');
-    args.push('--enable', 'default_mode_request_user_input');
 
-    if (spec.hostToolsOnly) args.push(...restrictedCodexArgs);
-    const hostBridgeArgs = buildCliHostBridgeArgs('codex', spec.hostBridge);
-    if (hostBridgeArgs.length > 0) {
-      args.push(...hostBridgeArgs);
+    const restricted = Boolean(
+      spec.hostToolsOnly || spec.strictToolFree || spec.scopedWorktree,
+    );
+    if (restricted) {
+      args.push(...RESTRICTED_CODEX_LAUNCH_ARGS);
+    }
+    if (!spec.strictToolFree && !spec.scopedWorktree) {
+      args.push('--enable', 'default_mode_request_user_input');
+      const hostBridgeArgs = buildCliHostBridgeArgs('codex', spec.hostBridge);
+      if (hostBridgeArgs.length > 0) {
+        args.push(...hostBridgeArgs);
+      }
     }
 
-    const exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath!;
     this.child = spawn(exe, args, {
       cwd: spec.cwd,
       env: buildPersistentCliEnv(spec.extraEnv),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
-      shell:
-        !cli.directNodeEntry &&
-        process.platform === 'win32' &&
-        /\.(cmd|bat)$/i.test(exe),
+      shell: isCmdShim,
     });
 
     this.framer = new NdjsonLineFramer({
@@ -338,63 +344,95 @@ export class CodexPersistentSession implements PersistentCliHandle {
     if (!this.initializedPromise) {
       this.initializedPromise = (async () => {
         try {
-          await this.request('initialize', {
-            clientInfo: {
-              name: 'harnessless',
-              title: 'Harnessless',
-              version: '1.0.0',
+          await initializeCodexAppServerConnection(
+            {
+              request: (method, params, timeoutMs) =>
+                this.request(method, params, timeoutMs),
+              notify: (method, params) => {
+                this.writeFrame({
+                  method,
+                  ...(params !== undefined ? {params} : {}),
+                });
+              },
             },
-            capabilities: {
-              experimentalApi: true,
-              extensions: {'openai/standard-form-input': {}},
-            },
-          });
-          this.writeFrame({method: 'initialized'});
+            CODEX_RPC_TIMEOUT_MS,
+          );
 
           const requestedModel = modelOverride?.trim() || this.currentModel;
-          const openMethod = this.spec.resumeSessionId
-            ? 'thread/resume'
-            : 'thread/start';
-          let restricted;
-          if (this.spec.hostToolsOnly) {
+          const restrictedMode = Boolean(
+            this.spec.hostToolsOnly ||
+            this.spec.strictToolFree ||
+            this.spec.scopedWorktree,
+          );
+          const needsConfigRead =
+            !this.spec.inheritExternalMcp || restrictedMode;
+
+          let servers: unknown;
+          if (needsConfigRead) {
             const settings = await this.request('config/read', {
               cwd: this.spec.cwd,
               includeLayers: false,
             });
-            if (!settings.config)
+            if (!settings.config) {
               throw new Error('Codex configuration unavailable.');
-            restricted = restrictedCodexThread(
-              asObj(settings.config).mcp_servers,
-              true,
-              Boolean(this.spec.resumeSessionId),
-            );
+            }
+            servers = asObj(settings.config).mcp_servers;
           }
+
+          const resume = Boolean(
+            this.spec.resumeSessionId && !this.spec.strictToolFree,
+          );
+          const openMethod = resume ? 'thread/resume' : 'thread/start';
+          const threadOpenConfig = buildCodexThreadOpenConfig({
+            permissionMode:
+              this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+            inheritExternalMcp: Boolean(this.spec.inheritExternalMcp),
+            servers,
+            hostTools:
+              Boolean(this.spec.hostBridge?.bridgeScriptPath) &&
+              !this.spec.strictToolFree &&
+              !this.spec.scopedWorktree,
+            hostToolsOnly: this.spec.hostToolsOnly,
+            strictToolFree: this.spec.strictToolFree,
+            scopedWorktree: this.spec.scopedWorktree,
+            readOnly: this.spec.readOnly,
+            resume,
+          });
+
           const openResult = await this.request(openMethod, {
-            ...(this.spec.resumeSessionId
+            ...(resume
               ? {threadId: this.spec.resumeSessionId}
-              : {ephemeral: this.spec.persistSession === false}),
+              : {
+                  ephemeral:
+                    this.spec.strictToolFree ||
+                    this.spec.persistSession === false,
+                }),
             ...(requestedModel ? {model: requestedModel} : {}),
             cwd: this.spec.cwd,
             ...(this.spec.systemPrompt?.trim()
               ? {
-                  [restricted ? 'baseInstructions' : 'developerInstructions']:
-                    this.spec.systemPrompt.trim(),
+                  [restrictedMode
+                    ? 'baseInstructions'
+                    : 'developerInstructions']: this.spec.systemPrompt.trim(),
                 }
               : {}),
-            ...(restricted ??
-              (this.spec.readOnly ? {sandbox: 'read-only'} : {})),
+            ...threadOpenConfig,
           });
+
           const thread = asObj(openResult.thread);
           const openedId = typeof thread.id === 'string' ? thread.id : '';
           if (!openedId) {
             throw new Error('Codex app-server did not return a thread ID.');
           }
           if (
-            this.spec.hostToolsOnly &&
+            restrictedMode &&
             requestedModel &&
             openResult.model !== requestedModel
-          )
-            throw new Error('Codex did not open the selected Chief model.');
+          ) {
+            throw new Error(
+              `Codex did not open the selected model ${requestedModel}.`,
+            );
+          }
           this.threadId = openedId;
           if (typeof openResult.model === 'string' && openResult.model) {
             this.currentModel = openResult.model;
@@ -447,6 +485,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
       };
     }
 
+    const warm = Boolean(this.threadId) && this.completedTurns > 0;
     await this.ensureInitialized(req.model);
 
     const normalized = resolveNormalizedModelLaunch(
@@ -466,6 +505,26 @@ export class CodexPersistentSession implements PersistentCliHandle {
       const hardCeilingMs =
         req.hardCeilingMs ?? Math.max(idleTimeoutMs * 4, 1_200_000);
       const shellCalls = new ShellToolCalls(req.onShellCalls);
+      const fileChangeTraces = new Map<string, CliToolTraceItem>();
+      const collectTraces = (): readonly CliToolTraceItem[] => [
+        ...[...shellCalls.calls.values()].map(call => ({
+          callId: call.id,
+          toolName: call.toolName,
+          shell: call.shell,
+          summary:
+            call.shell.description || call.shell.command || call.toolName,
+          ok: call.state === 'done',
+        })),
+        ...fileChangeTraces.values(),
+      ];
+      const hasTurnOutput = (turn: ActiveCodexTurn): boolean =>
+        Boolean(
+          (turn.finalText || turn.streamedText).trim() ||
+          turn.hasNativeImage ||
+          (this.spec.scopedWorktree &&
+            [...fileChangeTraces.values()].some(trace => trace.ok === true)),
+        );
+
       const finishTurn = (opts: {
         readonly error?: string;
         readonly timedOut?: boolean;
@@ -486,8 +545,14 @@ export class CodexPersistentSession implements PersistentCliHandle {
         turn.resolveSettled();
 
         const finalOutput = (turn.finalText || turn.streamedText).trim();
+        const ok = !opts.error && hasTurnOutput(turn);
+        if (ok) this.completedTurns += 1;
+        const traces = collectTraces();
         resolve({
-          ok: !opts.error && (Boolean(finalOutput) || turn.hasNativeImage),
+          ...(opts.error || !this.currentModel
+            ? {}
+            : {attestedModel: this.currentModel}),
+          ok,
           cliId: 'codex',
           model: this.currentModel || req.model || '',
           text: finalOutput,
@@ -497,21 +562,10 @@ export class CodexPersistentSession implements PersistentCliHandle {
           timedOut: Boolean(opts.timedOut),
           ...(opts.aborted ? {aborted: true} : {}),
           ...(turn.hasNativeImage ? {hasNativeImage: true} : {}),
-          ...(this.threadId ? {providerSessionId: this.threadId} : {}),
-          ...(shellCalls.calls.size
-            ? {
-                toolTraces: [...shellCalls.calls.values()].map(call => ({
-                  callId: call.id,
-                  toolName: call.toolName,
-                  shell: call.shell,
-                  summary:
-                    call.shell.description ||
-                    call.shell.command ||
-                    call.toolName,
-                  ok: call.state === 'done',
-                })),
-              }
+          ...(this.threadId && !this.spec.strictToolFree
+            ? {providerSessionId: this.threadId}
             : {}),
+          ...(traces.length > 0 ? {toolTraces: traces} : {}),
         });
       };
 
@@ -558,6 +612,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
         resolveSettled,
         watchdog,
         shellCalls,
+        fileChangeTraces,
         questions,
         approvals,
         toolStarts: new Map(),
@@ -570,13 +625,15 @@ export class CodexPersistentSession implements PersistentCliHandle {
         settled: false,
       };
 
+      const promptText = (warm ? req.decisionDelta : undefined) ?? req.prompt;
       void this.request('turn/start', {
         threadId: this.threadId,
         ...(req.model?.trim() ? {model: req.model.trim()} : {}),
         effort,
         summary: 'auto',
+        ...(req.outputSchema ? {outputSchema: req.outputSchema} : {}),
         ...(this.spec.hostToolsOnly ? {environments: []} : {}),
-        input: buildCodexTurnInput(req.prompt, req.inputImages),
+        input: buildCodexTurnInput(promptText, req.inputImages),
       })
         .then(result => {
           const turn = this.activeTurn;
@@ -690,6 +747,17 @@ export class CodexPersistentSession implements PersistentCliHandle {
     method: string,
     params: Record<string, unknown>,
   ): void {
+    if (this.spec.strictToolFree) {
+      this.writeFrame({
+        id: rpcId,
+        error: {
+          code: -32601,
+          message: 'Native tools are disabled for this thread.',
+        },
+      });
+      return;
+    }
+
     const turn = this.activeTurn;
     if (
       method === 'item/tool/requestUserInput' &&
@@ -728,6 +796,8 @@ export class CodexPersistentSession implements PersistentCliHandle {
             turnId: turn.turnId,
             cwd: this.spec.cwd,
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
+            permissionMode:
+              this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
             hostPermission: turn.req.hostPermission,
             promptTimeoutMs: turn.req.promptTimeoutMs,
           },
@@ -744,6 +814,57 @@ export class CodexPersistentSession implements PersistentCliHandle {
         message: `Server request ${method} is not supported by this host.`,
       },
     });
+  }
+
+  private observeFileChange(
+    method: 'item/started' | 'item/completed',
+    item: Record<string, unknown>,
+    turn: ActiveCodexTurn,
+  ): void {
+    const changes = Array.isArray(item.changes) ? item.changes : [];
+    const phase = method === 'item/started' ? 'start' : 'end';
+    const ok = item.status !== 'failed' && item.status !== 'declined';
+    for (const [idx, rawChange] of changes.entries()) {
+      const ch = asObj(rawChange);
+      const filePath = typeof ch.path === 'string' ? ch.path : '';
+      if (!filePath) continue;
+      const itemId = typeof item.id === 'string' ? item.id : 'fc';
+      const callId = `${itemId}:${idx}`;
+      const patch = typeof ch.diff === 'string' ? ch.diff : '';
+      let added = 0;
+      let removed = 0;
+      for (const line of patch.split(/\r?\n/)) {
+        if (line.startsWith('+') && !line.startsWith('+++')) added += 1;
+        else if (line.startsWith('-') && !line.startsWith('---')) removed += 1;
+      }
+      const rawKind = String(ch.kind ?? '').toLowerCase();
+      const isAdd = rawKind === 'add' || rawKind === 'create';
+      const toolName = isAdd ? 'Write' : 'Edit';
+      turn.req.onToolEvent?.({
+        phase,
+        callId,
+        toolName,
+        args: {path: filePath},
+        summary: `${toolName} ${filePath}`,
+        ok: phase === 'end' ? ok : undefined,
+      });
+      if (phase === 'end') {
+        turn.fileChangeTraces.set(callId, {
+          callId,
+          toolName,
+          summary: `${toolName} ${filePath}`,
+          ok,
+          fileChange: {
+            operation: isAdd ? 'write' : 'edit',
+            created: isAdd,
+            path: filePath,
+            added,
+            removed,
+            patch: patch || undefined,
+          },
+        });
+      }
+    }
   }
 
   private handleRecord(record: Record<string, unknown>): void {
@@ -861,6 +982,30 @@ export class CodexPersistentSession implements PersistentCliHandle {
       return;
     }
 
+    if (method === 'model/rerouted') {
+      const done = this.activeTurn;
+      if (!done || done.settled) return;
+      const errMsg = `Codex failed to use selected model ${this.currentModel || done.req.model || ''}.`;
+      done.settled = true;
+      done.watchdog.dispose();
+      done.questions?.close();
+      done.approvals.close();
+      done.shellCalls.settleOrphanedCalls(errMsg);
+      this.activeTurn = null;
+      done.resolveSettled();
+      done.settle({
+        ok: false,
+        cliId: 'codex',
+        model: this.currentModel || done.req.model || '',
+        text: '',
+        stderr: errMsg,
+        durationMs: Date.now() - done.startedAt,
+        exitCode: null,
+        timedOut: false,
+      });
+      return;
+    }
+
     const item = asObj(params.item);
     const itemType = typeof item.type === 'string' ? item.type : '';
     const itemId =
@@ -879,26 +1024,30 @@ export class CodexPersistentSession implements PersistentCliHandle {
         });
       }
 
-      const toolMeta = readCodexToolMeta(item);
-      if (toolMeta) {
-        if (method === 'item/started') {
-          turn.toolStarts.set(itemId, Date.now());
-          turn.req.onToolEvent?.({
-            phase: 'start',
-            callId: itemId,
-            toolName: toolMeta.toolName,
-            args: toolMeta.args,
-          });
-        } else {
-          turn.toolStarts.delete(itemId);
-          turn.req.onToolEvent?.({
-            phase: 'end',
-            callId: itemId,
-            toolName: toolMeta.toolName,
-            args: toolMeta.args,
-            summary: toolMeta.output.slice(0, 600),
-            ok: toolMeta.ok,
-          });
+      if (itemType === 'fileChange') {
+        this.observeFileChange(method, item, turn);
+      } else {
+        const toolMeta = readCodexToolMeta(item);
+        if (toolMeta) {
+          if (method === 'item/started') {
+            turn.toolStarts.set(itemId, Date.now());
+            turn.req.onToolEvent?.({
+              phase: 'start',
+              callId: itemId,
+              toolName: toolMeta.toolName,
+              args: toolMeta.args,
+            });
+          } else {
+            turn.toolStarts.delete(itemId);
+            turn.req.onToolEvent?.({
+              phase: 'end',
+              callId: itemId,
+              toolName: toolMeta.toolName,
+              args: toolMeta.args,
+              summary: toolMeta.output.slice(0, 600),
+              ok: toolMeta.ok,
+            });
+          }
         }
       }
 
@@ -950,9 +1099,13 @@ export class CodexPersistentSession implements PersistentCliHandle {
       const errMsg = typeof errObj.message === 'string' ? errObj.message : '';
       const interrupted = status === 'interrupted';
       const finalOutput = (turn.finalText || turn.streamedText).trim();
+      const hasFileOutput =
+        this.spec.scopedWorktree &&
+        [...turn.fileChangeTraces.values()].some(trace => trace.ok === true);
       const failed =
         !interrupted &&
-        (status === 'failed' || (!finalOutput && !turn.hasNativeImage));
+        (status === 'failed' ||
+          (!finalOutput && !turn.hasNativeImage && !hasFileOutput));
 
       const done = this.activeTurn;
       if (!done || done.settled) return;
@@ -968,8 +1121,23 @@ export class CodexPersistentSession implements PersistentCliHandle {
       this._lastUsedAt = Date.now();
       done.resolveSettled();
 
+      const ok = !failed && !interrupted;
+      if (ok) this.completedTurns += 1;
+      const traces: CliToolTraceItem[] = [
+        ...[...done.shellCalls.calls.values()].map(call => ({
+          callId: call.id,
+          toolName: call.toolName,
+          shell: call.shell,
+          summary:
+            call.shell.description || call.shell.command || call.toolName,
+          ok: call.state === 'done',
+        })),
+        ...done.fileChangeTraces.values(),
+      ];
+
       done.settle({
-        ok: !failed && !interrupted,
+        ...(ok && this.currentModel ? {attestedModel: this.currentModel} : {}),
+        ok,
         cliId: 'codex',
         model: this.currentModel || done.req.model || '',
         text: finalOutput,
@@ -983,7 +1151,10 @@ export class CodexPersistentSession implements PersistentCliHandle {
         timedOut: false,
         ...(interrupted ? {aborted: true} : {}),
         ...(done.hasNativeImage ? {hasNativeImage: true} : {}),
-        ...(this.threadId ? {providerSessionId: this.threadId} : {}),
+        ...(this.threadId && !this.spec.strictToolFree
+          ? {providerSessionId: this.threadId}
+          : {}),
+        ...(traces.length > 0 ? {toolTraces: traces} : {}),
       });
     }
   }
@@ -1033,6 +1204,119 @@ export class CodexPersistentSession implements PersistentCliHandle {
         exitCode: code,
         timedOut: false,
       });
+    }
+  }
+}
+
+/**
+ * Reusable single-session handle for multi-step Codex decision loops and
+ * one-shot local CLI calls, backed by `CodexAppServerSession`.
+ */
+export class CodexDecisionSession {
+  private session?: CodexAppServerSession;
+  private identity = '';
+
+  close(): void {
+    const active = this.session;
+    this.session = undefined;
+    this.identity = '';
+    if (active) {
+      void active.close();
+    }
+  }
+
+  async invoke(
+    executable: string,
+    prefix: string[],
+    req: LocalCliInvokeRequest,
+    model: string,
+  ): Promise<LocalCliInvokeResult> {
+    if (this.session?.isRunning) {
+      throw new Error('Concurrent Codex decision on the same session.');
+    }
+    const strictToolFree = Boolean(req.strictToolFree || !req.enableTools);
+    const cwd = req.cwd || tmpdir();
+    const spec: PersistentCliLaunchSpec = {
+      key: `codex-oneshot::${cwd}`,
+      cliId: 'codex',
+      cwd,
+      model: model || undefined,
+      thinkingLevel: req.thinkingLevel,
+      systemPrompt: req.systemPrompt,
+      readOnly: req.readOnly,
+      hostToolsOnly: strictToolFree ? false : req.hostToolsOnly,
+      strictToolFree,
+      scopedWorktree: strictToolFree ? false : req.scopedWorktree,
+      permissionMode: req.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+      inheritExternalMcp: Boolean(req.inheritExternalMcp),
+      resumeSessionId: strictToolFree ? undefined : req.resumeSessionId,
+      persistSession: strictToolFree ? false : req.persistSession,
+      hostBridge: strictToolFree ? undefined : req.hostBridge,
+      extraEnv: req.extraEnv,
+      commandOverride: {executable, prefix},
+    };
+    const nextIdentity = JSON.stringify([
+      executable,
+      prefix,
+      model,
+      buildPersistentIdentity(spec),
+      req.systemPrompt ?? '',
+    ]);
+    if (
+      !this.session ||
+      !this.session.isAlive ||
+      nextIdentity !== this.identity
+    ) {
+      this.close();
+      this.session = new CodexAppServerSession(spec);
+      this.identity = nextIdentity;
+    }
+
+    const imageArgs = buildCliImageArgs('codex', req.inputImages ?? []);
+    const prompt = imageArgs.promptPrefix
+      ? `${imageArgs.promptPrefix}\n\n${req.userPrompt.trim()}`
+      : req.userPrompt.trim();
+
+    const result = await this.session.runTurn({
+      prompt,
+      decisionDelta: req.decisionDelta,
+      outputSchema: req.outputSchema,
+      model: model || undefined,
+      thinkingLevel: req.thinkingLevel,
+      inputImages: req.inputImages,
+      idleTimeoutMs: req.idleTimeoutMs ?? req.timeoutMs,
+      hardCeilingMs: req.hardCeilingMs,
+      signal: req.signal,
+      onProgress: req.onProgress,
+      onToolEvent: req.onToolEvent,
+      onPlan: req.onPlan,
+      hostPermission: req.hostPermission,
+      promptTimeoutMs: req.promptTimeoutMs,
+      onNativePrompt: req.onNativePrompt,
+      onNativeImage: req.onNativeImage,
+      onCommentary: req.onCommentary,
+      onShellCalls: req.onShellCalls,
+      onWebFetch: req.onWebFetch,
+    });
+    if (!result.ok) {
+      this.close();
+    }
+    return result;
+  }
+}
+
+export async function invokeCodexAppServer(
+  executable: string,
+  prefix: string[],
+  req: LocalCliInvokeRequest,
+  model: string,
+): Promise<LocalCliInvokeResult> {
+  const session = req.decisionSession ?? new CodexDecisionSession();
+  try {
+    return await session.invoke(executable, prefix, req, model);
+  } finally {
+    if (!req.decisionSession) {
+      session.close();
     }
   }
 }

@@ -7,7 +7,7 @@ import {
 } from '../../src/main/providers/jsonl-rpc-transport.ts';
 import {answerNativeProviderPrompt} from '../../src/main/providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../src/shared/native-provider-prompt.ts';
-import {PersistentCliUnsupportedError} from '../../src/main/session/persistent-cli/codex-persistent-session.ts';
+import {PersistentCliUnsupportedError} from '../../src/main/codex/codex-app-server-session.ts';
 import {PersistentCliPool} from '../../src/main/session/persistent-cli/persistent-cli-pool.ts';
 import {
   buildPersistentIdentity,
