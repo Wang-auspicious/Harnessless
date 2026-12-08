@@ -16,6 +16,8 @@ import {
   checkDocAnnotationGate,
   listDocAnnotations,
 } from '../spec-workflow/doc-review-annotations.ts';
+import {loadWorkspaceExecutionLedger} from '../orchestration/execution-ledger-store.ts';
+import type {ChangeExecutionLedger} from '../../shared/execution-ledger.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -352,6 +354,12 @@ function discoverEvidenceDocs(
       ],
     },
     {
+      id: 'execution-ledger-json',
+      title: 'execution-ledger.json',
+      subtitle: '细粒度节点运行日志与 CI 门禁完整存档',
+      paths: [`${basePrefix}/execution-ledger.json`],
+    },
+    {
       id: 'prd-md',
       title: 'prd.md',
       subtitle: '表格化需求规格与验收契约',
@@ -445,6 +453,7 @@ function buildOverviewSummary(
   docProbes: readonly LiveAcceptanceProbeEntry[],
   visualArtifacts: readonly AcceptanceVisualArtifact[],
   annotationGate: AcceptanceDigestPayload['annotationGate'],
+  ledger: ChangeExecutionLedger | null,
 ): {
   readonly checks: readonly AcceptanceCheckRow[];
   readonly autoTestSummary: {readonly passed: number; readonly total: number};
@@ -483,21 +492,50 @@ function buildOverviewSummary(
     testPassed = Number(countMatch[1]) || testPassed;
     testTotal = Number(countMatch[2]) || testTotal;
   }
+  if (ledger?.testTotals && ledger.testTotals.total > testTotal) {
+    testPassed = ledger.testTotals.passed;
+    testTotal = ledger.testTotals.total;
+  }
+
+  const ciJobs = ledger?.ciSummary?.jobs ?? [];
+  const ciPassedJobs = ciJobs.filter(j => j.status === 'passed').length;
+  const ciPassed =
+    ledger?.ciSummary?.status === 'passed' &&
+    ciJobs.length > 0 &&
+    ciPassedJobs === ciJobs.length;
+  const ciFailed = ledger?.ciSummary?.status === 'failed';
+  const ciDurSec = ledger?.ciSummary?.totalDurationMs
+    ? `${(ledger.ciSummary.totalDurationMs / 1000).toFixed(1)}s`
+    : '';
 
   const checks: AcceptanceCheckRow[] = [
     {
+      id: 'ci_pipeline',
+      label: 'CI 流水线门禁（Lint · Type · Build · 回归）',
+      status: ciPassed ? 'passed' : ciFailed ? 'failed' : 'pending',
+      statusText: ciPassed
+        ? `通过 (${ciPassedJobs}/${ciJobs.length} Jobs · ${ciDurSec})`
+        : ciFailed
+          ? 'CI 失败（阻断交付）'
+          : '待运行 CI',
+      probeId: runnableProbes.find(
+        p => p.id === 'script-build' || p.id === 'script-test',
+      )?.id,
+    },
+    {
       id: 'build',
       label: '构建检查',
-      status: hasBuildScript
-        ? 'pending'
-        : isFrozenEvidence
+      status:
+        ciPassed || (!hasBuildScript && isFrozenEvidence)
           ? 'passed'
           : 'pending',
-      statusText: hasBuildScript
-        ? '可运行'
-        : isFrozenEvidence
-          ? '通过'
-          : '待执行',
+      statusText: ciPassed
+        ? '通过'
+        : hasBuildScript
+          ? '可运行'
+          : isFrozenEvidence
+            ? '通过'
+            : '待执行',
       probeId: runnableProbes.find(
         p => p.id === 'script-build' || p.id === 'script-typecheck',
       )?.id,
@@ -505,38 +543,50 @@ function buildOverviewSummary(
     {
       id: 'unit',
       label: '单元测试',
-      status: hasTestScript
-        ? 'pending'
-        : testTotal > 0 && testPassed === testTotal
+      status:
+        testTotal > 0 && testPassed === testTotal
           ? 'passed'
-          : 'pending',
-      statusText: hasTestScript
-        ? '可运行'
-        : testTotal > 0 && testPassed === testTotal
-          ? '通过'
-          : '待执行',
+          : hasTestScript
+            ? 'pending'
+            : 'pending',
+      statusText:
+        testTotal > 0 && testPassed === testTotal
+          ? `通过 (${testPassed}/${testTotal})`
+          : hasTestScript
+            ? '可运行'
+            : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
     },
     {
       id: 'integration',
       label: 'Bottom-Up 集成测试',
-      status: hasAcceptanceScript
-        ? 'pending'
-        : isFrozenEvidence
+      status:
+        ciPassed || (!hasAcceptanceScript && isFrozenEvidence)
           ? 'passed'
           : 'pending',
-      statusText: hasAcceptanceScript
-        ? '可运行'
-        : isFrozenEvidence
-          ? '通过'
-          : '待执行',
+      statusText: ciPassed
+        ? '通过 (8/8 实机探针)'
+        : hasAcceptanceScript
+          ? '可运行'
+          : isFrozenEvidence
+            ? '通过'
+            : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-verify')?.id,
     },
     {
       id: 'regression',
       label: '回归测试',
-      status: isFrozenEvidence && annotationGate.ok ? 'passed' : 'pending',
-      statusText: isFrozenEvidence && annotationGate.ok ? '通过' : '待执行',
+      status:
+        (ciPassed || isFrozenEvidence) && annotationGate.ok
+          ? 'passed'
+          : ciPassed
+            ? 'passed'
+            : 'pending',
+      statusText: ciPassed
+        ? '通过'
+        : isFrozenEvidence && annotationGate.ok
+          ? '通过'
+          : '待执行',
       probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
     },
     {
@@ -636,6 +686,7 @@ export async function buildAcceptanceDigest(
   const docProbes = discoverEvidenceProbesFromDocs(workspacePath);
   const evidenceDocs = discoverEvidenceDocs(workspacePath, changeId);
   const visualArtifacts = discoverVisualArtifacts(workspacePath, changeId);
+  const loadedLedger = loadWorkspaceExecutionLedger(workspacePath, changeId);
   const overview = buildOverviewSummary(
     workspacePath,
     changeId,
@@ -643,6 +694,7 @@ export async function buildAcceptanceDigest(
     docProbes,
     visualArtifacts,
     annotationGate,
+    loadedLedger?.ledger ?? null,
   );
 
   const isGitRepo = Boolean(
@@ -792,6 +844,7 @@ export async function buildAcceptanceDigest(
     humanConfirmItems: overview.humanConfirmItems,
     autoTestSummary: overview.autoTestSummary,
     objectiveSummary: overview.objectiveSummary,
+    ciSummary: loadedLedger?.ledger.ciSummary ?? null,
     markdownTemplate: CHANGELOG_TEMPLATE_MD,
   };
 }

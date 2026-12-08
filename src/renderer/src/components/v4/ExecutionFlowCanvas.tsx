@@ -10,11 +10,14 @@ import {
   buildOverviewExecutionFlow,
   buildTaskDrilldownFlow,
   type FlowCardNode,
+  type FlowNodeRunLogEntry,
   type FlowPlanLike,
   type ParsedTasksMdResult,
 } from '../../../../main/orchestration/spec-task-graph.ts';
+import type {ChangeExecutionLedger} from '../../../../shared/execution-ledger.ts';
 import type {TwinWorkflowGraph} from '../../../../shared/twin-checkpoint-types.ts';
 import type {SessionPlanView} from '../../../../shared/session-plan-types.ts';
+import {v4Fetch} from '../../api/v4-client.ts';
 import type {UnifiedThreadProjection} from '../../api/v4-types.ts';
 import {AgentBrandIcon} from './AgentAvatar.tsx';
 import type {DrawerTaskItem} from './CenterEdgeTaskDrawer.tsx';
@@ -27,6 +30,7 @@ import './workspace-file-wrap.css';
 import './execution-flow-canvas.css';
 
 export interface ExecutionFlowCanvasProps {
+  readonly sessionId?: string;
   readonly sessionTitle: string;
   readonly liveThreads: readonly UnifiedThreadProjection[];
   readonly sessionPlan?: SessionPlanView | null;
@@ -213,6 +217,7 @@ function buildNodeMarkdownSummary(
 }
 
 export function ExecutionFlowCanvas({
+  sessionId,
   sessionTitle,
   liveThreads,
   sessionPlan = null,
@@ -236,8 +241,12 @@ export function ExecutionFlowCanvas({
     focusedNodeId,
   );
   const [inspectorTab, setInspectorTab] = useState<
-    'summary' | 'input' | 'output' | 'diff'
+    'summary' | 'logs' | 'input' | 'output' | 'diff'
   >('summary');
+  const [logScope, setLogScope] = useState<'node' | 'all'>('node');
+  const [logFilter, setLogFilter] = useState<'all' | 'repair' | 'ci' | 'pass'>(
+    'all',
+  );
   const [mdViewMode, setMdViewMode] = useState<'rendered' | 'raw'>('rendered');
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const [inspectorMaximized, setInspectorMaximized] = useState(false);
@@ -285,6 +294,29 @@ export function ExecutionFlowCanvas({
     window.addEventListener('mouseup', onUp);
   };
 
+  const [executionLedger, setExecutionLedger] =
+    useState<ChangeExecutionLedger | null>(null);
+
+  useEffect(() => {
+    if (!sessionId) {
+      setExecutionLedger(null);
+      return;
+    }
+    let cancelled = false;
+    void v4Fetch<{ledger: ChangeExecutionLedger | null}>(
+      `/api/v4/sessions/${encodeURIComponent(sessionId)}/execution-ledger`,
+    )
+      .then(res => {
+        if (!cancelled) setExecutionLedger(res.ledger ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setExecutionLedger(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
   const effectiveParsedTasksMd = useMemo(
     () => parsedTasksMd ?? sessionPlanToParsedTasksMd(sessionPlan),
     [parsedTasksMd, sessionPlan],
@@ -297,6 +329,7 @@ export function ExecutionFlowCanvas({
       activePlan,
       twinGraph,
       parsedTasksMd: effectiveParsedTasksMd,
+      executionLedger,
       language,
     }),
     [
@@ -305,6 +338,7 @@ export function ExecutionFlowCanvas({
       activePlan,
       twinGraph,
       effectiveParsedTasksMd,
+      executionLedger,
       language,
     ],
   );
@@ -825,27 +859,32 @@ export function ExecutionFlowCanvas({
               ) : null}
 
               <div className="eflow-io-tabs" role="tablist">
-                {(['summary', 'input', 'output', 'diff'] as const).map(tab => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={inspectorTab === tab}
-                    className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setInspectorTab(tab);
-                      if (inspectorCollapsed) setInspectorCollapsed(false);
-                    }}
-                  >
-                    {tab === 'summary'
-                      ? t(language, '规格', 'Spec')
-                      : tab === 'input'
-                        ? 'Input'
-                        : tab === 'output'
-                          ? 'Output'
-                          : 'Diff'}
-                  </button>
-                ))}
+                {(['summary', 'logs', 'input', 'output', 'diff'] as const).map(
+                  tab => (
+                    <button
+                      key={tab}
+                      type="button"
+                      role="tab"
+                      data-testid={`flow-inspector-tab-${tab}`}
+                      aria-selected={inspectorTab === tab}
+                      className={`eflow-io-tab ${inspectorTab === tab ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setInspectorTab(tab);
+                        if (inspectorCollapsed) setInspectorCollapsed(false);
+                      }}
+                    >
+                      {tab === 'summary'
+                        ? t(language, '规格', 'Spec')
+                        : tab === 'logs'
+                          ? t(language, '运行日志', 'Run Logs')
+                          : tab === 'input'
+                            ? 'Input'
+                            : tab === 'output'
+                              ? 'Output'
+                              : 'Diff'}
+                    </button>
+                  ),
+                )}
               </div>
 
               {inspectorTab === 'summary' && !inspectorCollapsed ? (
@@ -923,6 +962,173 @@ export function ExecutionFlowCanvas({
                     <MpMarkdown text={parsedSummary.body} />
                   </div>
                 )
+              ) : inspectorTab === 'logs' ? (
+                (() => {
+                  const allStageLogs: readonly FlowNodeRunLogEntry[] =
+                    activeLevel.level === 'drilldown'
+                      ? activeLevel.nodes.flatMap(n => n.runLogs ?? [])
+                      : selectedNode
+                        ? buildTaskDrilldownFlow(
+                            overview,
+                            selectedNode.id,
+                            flowInput,
+                          ).nodes.flatMap(n => n.runLogs ?? [])
+                        : [];
+                  const nodeOnlyLogs: readonly FlowNodeRunLogEntry[] =
+                    selectedNode?.runLogs?.length
+                      ? selectedNode.runLogs
+                      : allStageLogs;
+                  const baseLogs =
+                    logScope === 'all' || activeLevel.level === 'overview'
+                      ? allStageLogs
+                      : nodeOnlyLogs;
+                  const filteredLogs = baseLogs.filter(entry => {
+                    if (logFilter === 'repair') {
+                      return (
+                        entry.level === 'error' ||
+                        entry.level === 'warn' ||
+                        entry.level === 'repair'
+                      );
+                    }
+                    if (logFilter === 'ci') return entry.level === 'ci';
+                    if (logFilter === 'pass') return entry.level === 'pass';
+                    return true;
+                  });
+                  return (
+                    <div
+                      className="eflow-runlogs-wrap"
+                      data-testid="flow-run-logs-panel"
+                    >
+                      <div className="eflow-runlogs-bar">
+                        {activeLevel.level === 'drilldown' ? (
+                          <div className="eflow-md-mode-group">
+                            <button
+                              type="button"
+                              className={`eflow-io-tab ${logScope === 'node' ? 'is-active' : ''}`}
+                              onClick={() => setLogScope('node')}
+                            >
+                              {t(
+                                language,
+                                `当前细节点 (${nodeOnlyLogs.length})`,
+                                `Node (${nodeOnlyLogs.length})`,
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className={`eflow-io-tab ${logScope === 'all' ? 'is-active' : ''}`}
+                              onClick={() => setLogScope('all')}
+                            >
+                              {t(
+                                language,
+                                `全链路存档 (${allStageLogs.length})`,
+                                `Full Archive (${allStageLogs.length})`,
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="eflow-runlogs-meta">
+                            {t(
+                              language,
+                              `已存档运行日志（共 ${allStageLogs.length} 条 · 含单测失败微调与 CI 层）`,
+                              `Archived run logs (${allStageLogs.length} events)`,
+                            )}
+                          </span>
+                        )}
+
+                        <div className="eflow-runlogs-filters">
+                          {(
+                            [
+                              ['all', '全部', 'All'],
+                              ['repair', '失败与微调', 'Fail & Repair'],
+                              ['ci', 'CI 门禁', 'CI Gate'],
+                              ['pass', '通过回执', 'Passed'],
+                            ] as const
+                          ).map(([fid, zh, en]) => (
+                            <button
+                              key={fid}
+                              type="button"
+                              className={`eflow-runlogs-pill ${logFilter === fid ? 'is-active' : ''}`}
+                              onClick={() => setLogFilter(fid)}
+                            >
+                              {t(language, zh, en)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {filteredLogs.length === 0 ? (
+                        <div className="eflow-runlogs-empty">
+                          {t(
+                            language,
+                            '当前筛选条件下暂无存档日志。',
+                            'No archived log entries match this filter.',
+                          )}
+                        </div>
+                      ) : (
+                        <div className="eflow-runlogs-timeline">
+                          {filteredLogs.map(entry => (
+                            <div
+                              key={entry.id}
+                              className={`eflow-runlog-item is-${entry.level}`}
+                            >
+                              <div className="eflow-runlog-head">
+                                <code className="eflow-runlog-ts">
+                                  {entry.timestamp}
+                                </code>
+                                <span
+                                  className={`eflow-runlog-badge is-${entry.level}`}
+                                >
+                                  {entry.level === 'error'
+                                    ? 'FAIL'
+                                    : entry.level === 'repair'
+                                      ? 'REPAIR'
+                                      : entry.level === 'ci'
+                                        ? 'CI'
+                                        : entry.level === 'pass'
+                                          ? 'PASS'
+                                          : entry.level === 'warn'
+                                            ? 'WARN'
+                                            : 'INFO'}
+                                </span>
+                                <strong className="eflow-runlog-phase">
+                                  {entry.phase}
+                                </strong>
+                                <span className="eflow-runlog-actor">
+                                  {entry.actor}
+                                </span>
+                                {entry.exitCode !== undefined ? (
+                                  <code
+                                    className={`eflow-runlog-exit ${entry.exitCode === 0 ? 'is-ok' : 'is-err'}`}
+                                  >
+                                    exit {entry.exitCode}
+                                  </code>
+                                ) : null}
+                                {entry.durationMs !== undefined ? (
+                                  <span className="eflow-runlog-dur">
+                                    {entry.durationMs}ms
+                                  </span>
+                                ) : null}
+                              </div>
+                              <div className="eflow-runlog-summary">
+                                {entry.summary}
+                              </div>
+                              {entry.command ? (
+                                <code className="eflow-runlog-cmd">
+                                  $ {entry.command}
+                                </code>
+                              ) : null}
+                              {entry.detail ? (
+                                <pre className="eflow-runlog-detail">
+                                  {entry.detail}
+                                </pre>
+                              ) : null}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
               ) : inspectorTab === 'diff' ? (
                 <pre className="eflow-diff-pre">
                   {selectedNode?.diffSummary ||

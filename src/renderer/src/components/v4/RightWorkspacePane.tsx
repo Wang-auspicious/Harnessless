@@ -792,6 +792,7 @@ export function RightWorkspacePane({
 
             {activeTab === 'dag' ? (
               <ExecutionFlowCanvas
+                sessionId={detail?.session.id}
                 sessionTitle={
                   detail?.session.title ||
                   t(language, '执行总览', 'Execution Overview')

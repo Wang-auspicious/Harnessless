@@ -374,6 +374,9 @@ export class CodexDecisionSession {
                 cwd,
                 mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
                 hostPermission: tools.hostPermission,
+                autoApproveWorktreeEdits: tools.autoApproveWorktreeEdits,
+                userApprovedFreeze: tools.userApprovedFreeze,
+                promptTimeoutMs: tools.promptTimeoutMs,
               },
               result => send({id, result}),
             );

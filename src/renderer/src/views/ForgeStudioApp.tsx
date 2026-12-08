@@ -1437,6 +1437,7 @@ export function ForgeStudioApp(): ReactElement {
       handleSelectSession(BOT_INBOX_SESSION_ID);
     } else {
       setActiveBotGroupId(botHomeRoomId(botId));
+      setInspectorOpen(false);
       handleSelectNav('bot-group');
     }
   };
@@ -3576,6 +3577,7 @@ export function ForgeStudioApp(): ReactElement {
         onOpenBot={openBotHome}
         onOpenBotGroup={groupId => {
           setActiveBotGroupId(groupId);
+          setInspectorOpen(false);
           handleSelectNav('bot-group');
         }}
         onOpenBotWorker={worker => {
@@ -3629,10 +3631,12 @@ export function ForgeStudioApp(): ReactElement {
         <RecoverableErrorBoundary
           boundaryId="workspace-main"
           language={language}
-          resetKey={`${activeNav}:${activeSessionId ?? ''}:${focusedLiveThreadId ?? ''}:${sidebarThread ? 't' : 'm'}`}
+          resetKey={`${activeNav}:${activeSessionId ?? ''}:${activeBotGroupId ?? ''}:${focusedLiveThreadId ?? ''}:${sidebarThread ? 't' : 'm'}`}
         >
           <Suspense fallback={<PaneLoadingFallback language={language} />}>
-            {inspectorVisible && activeTab === 'delivery' ? (
+            {activeNav === 'chat' &&
+            inspectorVisible &&
+            activeTab === 'delivery' ? (
               <section className="delivery-chat-container">
                 <div className="delivery-chat-heading">
                   <div className="delivery-chat-title">
@@ -3921,7 +3925,7 @@ export function ForgeStudioApp(): ReactElement {
                   void refreshBotSidebarSummary();
                 }}
               />
-            ) : activeNav === 'bots' ? (
+            ) : activeNav === 'bots' || activeNav === 'bot-group' ? (
               <BotWorkspaceCenterView
                 onOpenBotHome={openBotHome}
                 initialBotId={activeBotId}
