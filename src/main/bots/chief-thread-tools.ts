@@ -737,6 +737,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     }
     return eventId;
   }
+  function lastDraftPublication(threadId: string) {
+    const row = sql
+      .prepare(
+        "SELECT id,created_at,data_json FROM chief_thread_events WHERE thread_id=? AND kind='draft-documents-written' ORDER BY id DESC LIMIT 1",
+      )
+      .get(threadId);
+    if (!row) return undefined;
+    const {workflowId, files} = JSON.parse(String(row.data_json));
+    return {
+      eventId: Number(row.id),
+      publishedAt: String(row.created_at),
+      workflowId,
+      files,
+    };
+  }
   function history(threadId: string, kind: string) {
     return sql
       .prepare(
@@ -4303,16 +4318,11 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           throw error;
         }
       }
-      const publication =
-        scopedDraft && history(id, 'draft-documents-written').at(-1);
-      if (publication && publication.data.workflowId === scopedDraft.id) {
+      const publication = scopedDraft && lastDraftPublication(id);
+      if (publication && publication.workflowId === scopedDraft.id) {
         return {
           ...get(id),
-          draftPublication: {
-            eventId: publication.id,
-            workflowId: scopedDraft.id,
-            files: publication.data.files,
-          },
+          draftPublication: publication,
           nextAction:
             'The listed files are on disk. If they complete the requested deliverable, report their paths and end the turn. Otherwise continue the remaining requested work from this receipt. No asynchronous report is pending for this edit.',
         };
@@ -4341,6 +4351,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           const ended = new Set(finished.map(r => r.data.workerId));
           return {
             ...t,
+            lastDraftPublication: lastDraftPublication(t.id),
             terminal: null,
             checkpoints: history(t.id, 'checkpoint').map(r => r.data),
             lastGate: history(t.id, 'gate').at(-1)?.data ?? null,
@@ -4939,6 +4950,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
     thread_inspect_diff(input: ChiefToolInput<'thread_inspect_diff'>) {
       const thread = get(input.threadId, true);
       const inspectPath = resolveThreadInspectPath(thread);
+      const publication = lastDraftPublication(thread.id);
       if (!inspectPath) {
         return {
           worktreePath: thread.worktreePath,
@@ -4949,17 +4961,21 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           untrackedFiles: [],
           outOfScopeFiles: [],
           frozenFilesTouched: [],
+          lastDraftPublication: publication,
           diffStat: '(no active worktree or repository path on disk)',
           diffExcerpt: '',
           addedLines: [],
         };
       }
-      return inspectThreadWorktreeDiff({
-        worktreePath: inspectPath,
-        baseCommit: thread.baseCommit,
-        targetFiles: thread.targetFiles,
-        maxDiffChars: input.maxDiffChars,
-      });
+      return {
+        lastDraftPublication: publication,
+        ...inspectThreadWorktreeDiff({
+          worktreePath: inspectPath,
+          baseCommit: thread.baseCommit,
+          targetFiles: thread.targetFiles,
+          maxDiffChars: input.maxDiffChars,
+        }),
+      };
     },
     thread_audit_turn(input: ChiefToolInput<'thread_audit_turn'>) {
       const thread = get(input.threadId, true);
