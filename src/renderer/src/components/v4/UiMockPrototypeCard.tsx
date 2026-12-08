@@ -1,156 +1,218 @@
-import {useRef, useState, type ReactElement} from 'react';
+import {useCallback, useEffect, useState, type ReactElement} from 'react';
 import {v4Fetch} from '../../api/v4-client.ts';
 import {t, type StudioLang} from './studioLocale.ts';
+
+interface PrototypeScenario {
+  readonly id: string;
+  readonly label: string;
+  readonly httpStatus: number;
+  readonly latencyMs: number;
+  readonly description: string;
+}
 
 interface PrototypeResponse {
   readonly projectName: string;
   readonly changeId: string;
   readonly prototypeRelPath: string;
-  readonly html: string;
-  readonly scenarios: readonly {
+  readonly extractedReqs: readonly {
     readonly id: string;
-    readonly label: string;
+    readonly title: string;
   }[];
+  readonly html: string;
+  readonly scenarios: readonly PrototypeScenario[];
   readonly generatedAt: string;
 }
 
 export function UiMockPrototypeCard({
   sessionId,
   language,
+  onOpenFile,
 }: {
   readonly sessionId: string;
   readonly language: StudioLang;
+  readonly onOpenFile?: (
+    filePath: string,
+    lineStart?: number,
+    lineEnd?: number,
+  ) => void;
 }): ReactElement {
   const [proto, setProto] = useState<PrototypeResponse | null>(null);
   const [activeScenario, setActiveScenario] = useState('normal');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
 
-  async function generatePrototype(): Promise<void> {
-    setBusy(true);
-    setError('');
-    try {
-      const data = await v4Fetch<PrototypeResponse>(
-        `/api/v4/sessions/${encodeURIComponent(sessionId)}/mock-prototype`,
-        {method: 'POST', body: {scenario: activeScenario}},
-      );
-      setProto(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }
+  const loadPrototype = useCallback(
+    async (scenario: string, regenerate = false) => {
+      setBusy(true);
+      setError('');
+      try {
+        const data = await v4Fetch<PrototypeResponse>(
+          `/api/v4/sessions/${encodeURIComponent(sessionId)}/mock-prototype`,
+          regenerate ? {method: 'POST', body: {scenario}} : {method: 'GET'},
+        );
+        setProto(data);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [sessionId],
+  );
 
-  function switchScenario(id: string): void {
-    setActiveScenario(id);
-    iframeRef.current?.contentWindow?.postMessage(
-      {type: 'SET_MOCK_SCENARIO', scenario: id},
-      '*',
-    );
-  }
+  useEffect(() => {
+    void loadPrototype('normal', false);
+  }, [loadPrototype]);
+
+  const activeMeta =
+    proto?.scenarios.find(s => s.id === activeScenario) ?? proto?.scenarios[0];
+  const reqs = proto?.extractedReqs ?? [];
 
   return (
-    <div
-      className="sd-card"
-      style={{padding: '12px 14px'}}
-      data-testid="ui-mock-prototype-card"
-    >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          flexWrap: 'wrap',
-          marginBottom: 8,
-        }}
-      >
+    <div className="qa-mock-card" data-testid="ui-mock-prototype-card">
+      <div className="qa-mock-head">
         <div>
-          <strong style={{fontSize: 13}}>
+          <strong className="qa-mock-title">
             {t(
               language,
-              'UI Mock 原型自动预览 & API 场景 Mock',
-              'UI Mock Prototype Auto-Preview & API Scenario Mock',
+              'UI Mock 交互原型（5 场景隔离沙箱）',
+              'UI Mock Prototype (5-Scenario Sandbox)',
             )}
           </strong>
-          <div style={{fontSize: 11, color: 'var(--mp-text-muted, #64748b)'}}>
+          <div className="qa-mock-sub">
             {t(
               language,
-              '在隔离沙箱中一键切换正常 / 空态 / 超长溢出 / 403 / 504 场景，30 秒确认交互方向',
-              'Switch normal / empty / overflow / 403 / 504 states live in a sandboxed preview',
+              '直读 PRD 需求实时切换正常 / 空态 / 超长溢出 / 403 / 504 边界态',
+              'Live interactive preview across normal, empty, overflow, 403, and 504 states',
             )}
           </div>
         </div>
-        <button
-          type="button"
-          className="cds-btn is-sm is-primary"
-          data-testid="generate-mock-prototype-btn"
-          disabled={busy}
-          onClick={() => void generatePrototype()}
-        >
-          {busy
-            ? t(language, '生成中…', 'Building…')
-            : proto
-              ? t(language, '刷新原型', 'Refresh Prototype')
-              : t(
-                  language,
-                  '▶ 生成并预览 Mock 原型',
-                  '▶ Build & Preview Mock Prototype',
-                )}
-        </button>
+        <div className="qa-mock-head-actions">
+          {proto && onOpenFile ? (
+            <button
+              type="button"
+              className="qa-btn-subtle"
+              onClick={() => onOpenFile(proto.prototypeRelPath, 1, 80)}
+            >
+              {t(language, '打开源码', 'View HTML')}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="qa-btn-subtle"
+            data-testid="generate-mock-prototype-btn"
+            disabled={busy}
+            onClick={() => void loadPrototype(activeScenario, true)}
+          >
+            {busy
+              ? t(language, '生成中…', 'Building…')
+              : t(language, '重新生成原型', 'Rebuild Prototype')}
+          </button>
+        </div>
       </div>
 
-      {error ? (
-        <p
-          style={{
-            margin: '4px 0',
-            fontSize: 12,
-            color: 'var(--mp-status-danger, #dc2626)',
-          }}
-        >
-          {error}
-        </p>
-      ) : null}
+      {error ? <p className="qa-error-line">{error}</p> : null}
 
       {proto ? (
-        <div>
-          <div
-            style={{display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 8}}
-          >
+        <div className="qa-mock-body">
+          <div className="qa-mock-pills" role="tablist">
             {proto.scenarios.map(s => (
               <button
                 key={s.id}
                 type="button"
-                className={`cds-btn is-sm ${activeScenario === s.id ? 'is-primary' : ''}`}
-                onClick={() => switchScenario(s.id)}
+                role="tab"
+                aria-selected={activeScenario === s.id}
+                className={`qa-mock-pill ${activeScenario === s.id ? 'is-active' : ''}`}
+                onClick={() => setActiveScenario(s.id)}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <iframe
-            ref={iframeRef}
-            title={`Mock Prototype ${proto.changeId}`}
-            sandbox="allow-scripts"
-            srcDoc={proto.html}
-            style={{
-              width: '100%',
-              height: 290,
-              border: '1px solid var(--mp-border-subtle, #e2e8f0)',
-              borderRadius: 8,
-              background: '#ffffff',
-            }}
-          />
+
           <div
-            style={{
-              marginTop: 6,
-              fontSize: 11,
-              color: 'var(--mp-text-muted, #64748b)',
-            }}
+            className="qa-mock-stage"
+            data-testid="ui-mock-prototype-stage"
+            data-scenario={activeScenario}
           >
-            {t(language, '落盘产物：', 'Artifact: ')}
+            <div className="qa-mock-stage-bar">
+              <span>
+                <strong>{proto.projectName}</strong>
+                <span className="qa-mock-change-id"> ({proto.changeId})</span>
+              </span>
+              {activeMeta ? (
+                <code className="qa-mock-http-tag">
+                  HTTP {activeMeta.httpStatus} · {activeMeta.latencyMs}ms
+                </code>
+              ) : null}
+            </div>
+
+            {activeMeta ? (
+              <div className="qa-mock-desc">{activeMeta.description}</div>
+            ) : null}
+
+            {activeScenario === 'forbidden_403' ? (
+              <div className="qa-mock-alert is-danger">
+                <strong>权限拒收 (403)</strong>
+                <p>
+                  HTTP 403 Forbidden:
+                  当前令牌无权访问该资源域，已安全拦截且未泄漏敏感堆栈。
+                </p>
+                <button
+                  type="button"
+                  className="qa-btn-subtle"
+                  onClick={() => setActiveScenario('normal')}
+                >
+                  切回正常态 (200)
+                </button>
+              </div>
+            ) : activeScenario === 'timeout_504' ? (
+              <div className="qa-mock-alert is-warn">
+                <strong>网络超时故障注入 (504)</strong>
+                <p>
+                  HTTP 504 Gateway Timeout: 上游依赖响应超过
+                  1200ms，请重试或切换降级路径。
+                </p>
+                <button
+                  type="button"
+                  className="qa-btn-subtle"
+                  onClick={() => setActiveScenario('normal')}
+                >
+                  重试并恢复正常态
+                </button>
+              </div>
+            ) : activeScenario === 'empty' ? (
+              <div className="qa-mock-empty">
+                <strong>当前列表为空 (N=0)</strong>
+                <p>
+                  暂无记录。点击下方按钮初始化第一条数据，校验空态引导与防空指针。
+                </p>
+                <button
+                  type="button"
+                  className="qa-btn-subtle"
+                  onClick={() => setActiveScenario('normal')}
+                >
+                  载入示例数据
+                </button>
+              </div>
+            ) : (
+              <div className="qa-mock-rows">
+                {reqs.map(item => (
+                  <div key={item.id} className="qa-mock-row">
+                    <span className="qa-mock-row-title">
+                      {activeScenario === 'long_text'
+                        ? `${item.title} — 超长边界验证文本：验证极窄视口与多语言长路径 src/main/verification/protocol-loopback-sinks/very-long-segment-name.ts 下的自动换行与零横向溢出`
+                        : item.title}
+                    </span>
+                    <code className="qa-mock-req-badge">{item.id}</code>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="qa-mock-foot">
+            <span>{t(language, '落盘产物：', 'Artifact: ')}</span>
             <code>{proto.prototypeRelPath}</code>
           </div>
         </div>

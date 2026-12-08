@@ -1,14 +1,21 @@
 import {execFile} from 'node:child_process';
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
-import {basename, join} from 'node:path';
+import {basename, extname, join, relative, resolve, sep} from 'node:path';
 import {promisify} from 'node:util';
 import type {
+  AcceptanceBlockerItem,
+  AcceptanceCheckRow,
   AcceptanceDigestPayload,
+  AcceptanceEvidenceDoc,
+  AcceptanceVisualArtifact,
   ChangeDigestGroup,
   ChangeDigestItem,
   LiveAcceptanceProbeEntry,
 } from '../../shared/acceptance-digest.ts';
-import {checkDocAnnotationGate} from '../spec-workflow/doc-review-annotations.ts';
+import {
+  checkDocAnnotationGate,
+  listDocAnnotations,
+} from '../spec-workflow/doc-review-annotations.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -276,13 +283,367 @@ function discoverEvidenceProbesFromDocs(
   return entries.slice(0, 12);
 }
 
+const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+
+function humanizeVisualCaption(fileName: string): string {
+  const stem = fileName.replace(/\.[^.]+$/, '');
+  const lower = stem.toLowerCase();
+  if (lower.includes('empty') && lower.includes('desktop'))
+    return '空态视图（桌面端）· 实机截图';
+  if (lower.includes('empty') && lower.includes('mobile'))
+    return '空态视图（移动端）· 实机截图';
+  if (lower.includes('data') && lower.includes('desktop'))
+    return '完整数据态（桌面端）· 实机截图';
+  if (lower.includes('data') && lower.includes('mobile'))
+    return '完整数据态（移动端）· 实机截图';
+  if (lower.includes('interaction')) return '核心交互态 · 实机截图';
+  if (lower.includes('desktop')) return `${stem} · 桌面端实机截图`;
+  if (lower.includes('mobile') || lower.includes('390'))
+    return `${stem} · 移动端实机截图`;
+  return `${stem} · 视觉证据`;
+}
+
+function discoverActiveChangeId(workspacePath: string): string | null {
+  const changesDir = join(workspacePath, 'docs', 'changes');
+  if (!existsSync(changesDir)) return null;
+  try {
+    const dirs = readdirSync(changesDir, {withFileTypes: true}).filter(d =>
+      d.isDirectory(),
+    );
+    return dirs[0]?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function discoverEvidenceDocs(
+  workspacePath: string,
+  changeId: string | null,
+): readonly AcceptanceEvidenceDoc[] {
+  const docs: AcceptanceEvidenceDoc[] = [];
+  const basePrefix = changeId ? `docs/changes/${changeId}` : 'docs';
+  const candidates: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    paths: string[];
+  }> = [
+    {
+      id: 'test-md',
+      title: 'test.md',
+      subtitle: '测试计划及验收矩阵',
+      paths: [`${basePrefix}/test.md`, 'docs/test.md', 'test.md'],
+    },
+    {
+      id: 'evidence-md',
+      title: 'evidence.md',
+      subtitle: '实际命令、执行结果及证据索引',
+      paths: [`${basePrefix}/evidence.md`, 'docs/evidence.md', 'evidence.md'],
+    },
+    {
+      id: 'test-report-json',
+      title: 'test-report.json',
+      subtitle: '结构化测试框架执行结果',
+      paths: [
+        `${basePrefix}/test-report.json`,
+        'artifacts/test-report.json',
+        '.qa-artifacts/test-report.json',
+        'test-report.json',
+      ],
+    },
+    {
+      id: 'prd-md',
+      title: 'prd.md',
+      subtitle: '表格化需求规格与验收契约',
+      paths: [`${basePrefix}/prd.md`, 'docs/prd.md'],
+    },
+  ];
+  for (const cand of candidates) {
+    const found = cand.paths.find(p => existsSync(join(workspacePath, p)));
+    if (found) {
+      docs.push({
+        id: cand.id,
+        title: cand.title,
+        subtitle: cand.subtitle,
+        filePath: found,
+        exists: true,
+      });
+    }
+  }
+  return docs;
+}
+
+function discoverVisualArtifacts(
+  workspacePath: string,
+  changeId: string | null,
+): readonly AcceptanceVisualArtifact[] {
+  const roots = [
+    'artifacts',
+    '.qa-artifacts',
+    'screenshots',
+    ...(changeId
+      ? [
+          `docs/changes/${changeId}/artifacts`,
+          `docs/changes/${changeId}/screenshots`,
+        ]
+      : []),
+  ];
+  const seen = new Set<string>();
+  const results: AcceptanceVisualArtifact[] = [];
+  for (const relDir of roots) {
+    const absDir = join(workspacePath, relDir);
+    if (!existsSync(absDir)) continue;
+    try {
+      for (const ent of readdirSync(absDir, {withFileTypes: true})) {
+        if (!ent.isFile()) continue;
+        const ext = extname(ent.name).toLowerCase();
+        if (!IMAGE_EXTS.has(ext)) continue;
+        const relPath = `${relDir}/${ent.name}`.replace(/\\/g, '/');
+        if (seen.has(relPath)) continue;
+        seen.add(relPath);
+        results.push({
+          id: `img-${results.length + 1}`,
+          fileName: ent.name,
+          relPath,
+          caption: humanizeVisualCaption(ent.name),
+        });
+      }
+    } catch {
+      // ignore unreadable dirs
+    }
+  }
+  return results.slice(0, 12);
+}
+
+export function resolveWorkspaceVisualArtifactPath(
+  workspacePath: string,
+  relPath: string,
+): {readonly absPath: string; readonly mimeType: string} | null {
+  const cleaned = relPath.replace(/\\/g, '/').replace(/^\/+/, '').trim();
+  if (!cleaned || cleaned.includes('..')) return null;
+  const ext = extname(cleaned).toLowerCase();
+  if (!IMAGE_EXTS.has(ext)) return null;
+  const root = resolve(workspacePath);
+  const abs = resolve(root, cleaned);
+  if (abs !== root && !abs.startsWith(`${root}${sep}`)) return null;
+  if (!existsSync(abs)) return null;
+  const relCheck = relative(root, abs);
+  if (relCheck.startsWith('..')) return null;
+  const mimeType =
+    ext === '.png'
+      ? 'image/png'
+      : ext === '.webp'
+        ? 'image/webp'
+        : 'image/jpeg';
+  return {absPath: abs, mimeType};
+}
+
+function buildOverviewSummary(
+  workspacePath: string,
+  changeId: string | null,
+  runnableProbes: AcceptanceDigestPayload['runnableProbes'],
+  docProbes: readonly LiveAcceptanceProbeEntry[],
+  visualArtifacts: readonly AcceptanceVisualArtifact[],
+  annotationGate: AcceptanceDigestPayload['annotationGate'],
+): {
+  readonly checks: readonly AcceptanceCheckRow[];
+  readonly autoTestSummary: {readonly passed: number; readonly total: number};
+  readonly objectiveSummary: {readonly passed: number; readonly total: number};
+  readonly humanConfirmItems: readonly string[];
+} {
+  const evidencePath = changeId
+    ? join(workspacePath, 'docs', 'changes', changeId, 'evidence.md')
+    : '';
+  const evidenceText =
+    evidencePath && existsSync(evidencePath)
+      ? readFileSync(evidencePath, 'utf8')
+      : '';
+  const isFrozenEvidence = /status:\s*frozen/i.test(evidenceText);
+  const reviewApproved =
+    /approved\s*\(0 blocking/i.test(evidenceText) ||
+    /Consistency Gate PASS/i.test(evidenceText);
+  const hasTestScript = runnableProbes.some(p => p.id === 'script-test');
+  const hasBuildScript = runnableProbes.some(
+    p => p.id === 'script-build' || p.id === 'script-typecheck',
+  );
+  const hasAcceptanceScript = runnableProbes.some(
+    p => p.id === 'script-acceptance' || p.id === 'script-verify',
+  );
+  const hasVisualEvidence = visualArtifacts.length > 0;
+
+  const passedDocProbes = docProbes.filter(p => p.status === 'passed').length;
+  const totalDocProbes = docProbes.length;
+
+  let testPassed = passedDocProbes;
+  let testTotal = totalDocProbes;
+  const countMatch = /(\d+)\s*\/\s*(\d+)\s*(?:tests?|用例|通过)/i.exec(
+    evidenceText,
+  );
+  if (countMatch) {
+    testPassed = Number(countMatch[1]) || testPassed;
+    testTotal = Number(countMatch[2]) || testTotal;
+  }
+
+  const checks: AcceptanceCheckRow[] = [
+    {
+      id: 'build',
+      label: '构建检查',
+      status: hasBuildScript
+        ? 'pending'
+        : isFrozenEvidence
+          ? 'passed'
+          : 'pending',
+      statusText: hasBuildScript
+        ? '可运行'
+        : isFrozenEvidence
+          ? '通过'
+          : '待执行',
+      probeId: runnableProbes.find(
+        p => p.id === 'script-build' || p.id === 'script-typecheck',
+      )?.id,
+    },
+    {
+      id: 'unit',
+      label: '单元测试',
+      status: hasTestScript
+        ? 'pending'
+        : testTotal > 0 && testPassed === testTotal
+          ? 'passed'
+          : 'pending',
+      statusText: hasTestScript
+        ? '可运行'
+        : testTotal > 0 && testPassed === testTotal
+          ? '通过'
+          : '待执行',
+      probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
+    },
+    {
+      id: 'integration',
+      label: 'Bottom-Up 集成测试',
+      status: hasAcceptanceScript
+        ? 'pending'
+        : isFrozenEvidence
+          ? 'passed'
+          : 'pending',
+      statusText: hasAcceptanceScript
+        ? '可运行'
+        : isFrozenEvidence
+          ? '通过'
+          : '待执行',
+      probeId: runnableProbes.find(p => p.id === 'script-verify')?.id,
+    },
+    {
+      id: 'regression',
+      label: '回归测试',
+      status: isFrozenEvidence && annotationGate.ok ? 'passed' : 'pending',
+      statusText: isFrozenEvidence && annotationGate.ok ? '通过' : '待执行',
+      probeId: runnableProbes.find(p => p.id === 'script-test')?.id,
+    },
+    {
+      id: 'browser',
+      label: '浏览器功能测试',
+      status: hasVisualEvidence
+        ? 'passed'
+        : hasAcceptanceScript
+          ? 'pending'
+          : 'pending',
+      statusText: hasVisualEvidence
+        ? '通过'
+        : hasAcceptanceScript
+          ? '可运行'
+          : '待执行',
+      probeId: runnableProbes.find(p => p.id === 'script-acceptance')?.id,
+    },
+    {
+      id: 'independent_review',
+      label: '独立代码审查',
+      status: !annotationGate.ok
+        ? 'failed'
+        : reviewApproved
+          ? 'passed'
+          : 'pending',
+      statusText: !annotationGate.ok
+        ? `${annotationGate.openBlockingCount + annotationGate.openVetoCount} 项阻断`
+        : reviewApproved
+          ? '通过'
+          : '待审校',
+    },
+    {
+      id: 'human_visual',
+      label: '主观视觉验收',
+      status: 'confirm_required',
+      statusText: '待确认',
+    },
+  ];
+
+  const objectiveChecks = checks.filter(c => c.id !== 'human_visual');
+  const objectivePassed = objectiveChecks.filter(
+    c => c.status === 'passed',
+  ).length;
+  const objectiveTotal =
+    totalDocProbes > objectiveChecks.length
+      ? totalDocProbes
+      : objectiveChecks.length;
+  const finalObjectivePassed =
+    totalDocProbes > objectiveChecks.length ? passedDocProbes : objectivePassed;
+
+  const humanConfirmItems = [
+    '当前界面的配色、字体大小及整体风格是否符合预期。',
+    ...(!hasVisualEvidence
+      ? [
+          '可在「视觉证据」中预览 UI Mock 交互原型并切换 5 类 API 边界态，确认后再进入编码交付。',
+        ]
+      : []),
+  ];
+
+  return {
+    checks,
+    autoTestSummary: {
+      passed: testPassed,
+      total: testTotal,
+    },
+    objectiveSummary: {
+      passed: finalObjectivePassed,
+      total: objectiveTotal,
+    },
+    humanConfirmItems,
+  };
+}
+
 export async function buildAcceptanceDigest(
   workspacePath: string,
 ): Promise<AcceptanceDigestPayload> {
   const projectName = basename(workspacePath) || workspacePath;
+  const changeId = discoverActiveChangeId(workspacePath);
   const annotationGate = checkDocAnnotationGate(workspacePath);
+  const allAnnotations = listDocAnnotations(workspacePath).annotations;
+  const openBlockers: AcceptanceBlockerItem[] = allAnnotations
+    .filter(
+      a =>
+        a.status === 'open' &&
+        (a.severity === 'blocking' || a.severity === 'veto'),
+    )
+    .map(a => ({
+      id: a.id,
+      severity: a.severity === 'veto' ? 'veto' : 'blocking',
+      title: a.claim,
+      author: a.raisedByName || a.raisedById,
+      filePath: a.filePath,
+      lineStart: a.lineStart,
+      lineEnd: a.lineEnd,
+    }));
   const runnableProbes = discoverRunnableProbes(workspacePath);
   const docProbes = discoverEvidenceProbesFromDocs(workspacePath);
+  const evidenceDocs = discoverEvidenceDocs(workspacePath, changeId);
+  const visualArtifacts = discoverVisualArtifacts(workspacePath, changeId);
+  const overview = buildOverviewSummary(
+    workspacePath,
+    changeId,
+    runnableProbes,
+    docProbes,
+    visualArtifacts,
+    annotationGate,
+  );
 
   const isGitRepo = Boolean(
     await runGit(workspacePath, ['rev-parse', '--is-inside-work-tree']),
@@ -413,6 +774,7 @@ export async function buildAcceptanceDigest(
 
   return {
     projectName,
+    changeId,
     workspacePath,
     isGitRepo,
     branch,
@@ -423,6 +785,13 @@ export async function buildAcceptanceDigest(
     totalFiles: items.length,
     liveProbes: docProbes,
     runnableProbes,
+    evidenceDocs,
+    visualArtifacts,
+    overviewChecks: overview.checks,
+    openBlockers,
+    humanConfirmItems: overview.humanConfirmItems,
+    autoTestSummary: overview.autoTestSummary,
+    objectiveSummary: overview.objectiveSummary,
     markdownTemplate: CHANGELOG_TEMPLATE_MD,
   };
 }

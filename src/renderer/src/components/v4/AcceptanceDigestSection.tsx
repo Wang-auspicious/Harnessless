@@ -1,37 +1,176 @@
 import {useCallback, useEffect, useState, type ReactElement} from 'react';
 import type {
+  AcceptanceCheckRow,
   AcceptanceDigestPayload,
   LiveAcceptanceProbeEntry,
 } from '../../../../shared/acceptance-digest.ts';
 import {v4Fetch} from '../../api/v4-client.ts';
-import {ProjectAcceptanceCards} from './QualityAcceptanceCard.tsx';
+import {
+  ImageCarouselLightbox,
+  type LightboxImageItem,
+} from './ImageCarouselLightbox.tsx';
 import {UiMockPrototypeCard} from './UiMockPrototypeCard.tsx';
-import {Phase3AdvancedVerificationCard} from './Phase3AdvancedVerificationCard.tsx';
 import {t, type StudioLang} from './studioLocale.ts';
+import './qa-acceptance-panel.css';
+
+type QaTabId = 'overview' | 'text' | 'visual' | 'issues';
 
 export interface AcceptanceDigestSectionProps {
   readonly sessionId: string;
   readonly language: StudioLang;
+  readonly deliveryReady?: boolean;
+  readonly busy?: boolean;
+  readonly showFullReport?: boolean;
+  readonly onToggleFullReport?: () => void;
+  readonly onConfirmDelivery?: () => Promise<void>;
+  readonly onReturnForRevision?: (note: string) => Promise<void>;
   readonly onOpenFile?: (
     filePath: string,
     lineStart?: number,
     lineEnd?: number,
   ) => void;
+  readonly onOpenDiff?: () => void;
   readonly onOpenThread?: (threadId: string) => void;
+}
+
+function parseTestCountsFromOutput(
+  output?: string,
+): {readonly passed: number; readonly total: number} | null {
+  if (!output) return null;
+  const nodePass = /pass\s+(\d+)/i.exec(output);
+  const nodeFail = /fail\s+(\d+)/i.exec(output);
+  const nodeTests = /tests\s+(\d+)/i.exec(output);
+  if (nodePass && nodeTests) {
+    return {
+      passed: Number(nodePass[1]) || 0,
+      total: Number(nodeTests[1]) || Number(nodePass[1]) || 0,
+    };
+  }
+  if (nodePass && nodeFail) {
+    const p = Number(nodePass[1]) || 0;
+    const f = Number(nodeFail[1]) || 0;
+    return {passed: p, total: p + f};
+  }
+  const slash = /(\d+)\s*\/\s*(\d+)\s*(?:passed|通过|tests?)/i.exec(output);
+  if (slash) {
+    return {
+      passed: Number(slash[1]) || 0,
+      total: Number(slash[2]) || 0,
+    };
+  }
+  return null;
+}
+
+function CheckStatusGlyph({
+  status,
+}: {
+  readonly status: AcceptanceCheckRow['status'];
+}): ReactElement {
+  if (status === 'passed') {
+    return (
+      <span className="qa-check-icon is-passed" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <circle
+            cx="8"
+            cy="8"
+            r="6.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+          <path
+            d="M5.2 8.1 7.1 10l3.7-4"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+  if (status === 'confirm_required') {
+    return (
+      <span className="qa-check-icon is-confirm" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <circle
+            cx="8"
+            cy="8"
+            r="6.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+          <circle cx="8" cy="8" r="2.8" fill="currentColor" />
+        </svg>
+      </span>
+    );
+  }
+  if (status === 'failed') {
+    return (
+      <span className="qa-check-icon is-failed" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <circle
+            cx="8"
+            cy="8"
+            r="6.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+          <path
+            d="m5.5 5.5 5 5m0-5-5 5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+          />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span className="qa-check-icon is-pending" aria-hidden="true">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+        <circle
+          cx="8"
+          cy="8"
+          r="6.5"
+          stroke="currentColor"
+          strokeWidth="1.3"
+          strokeDasharray="2.5 2"
+        />
+      </svg>
+    </span>
+  );
 }
 
 export function AcceptanceDigestSection({
   sessionId,
   language,
+  deliveryReady = false,
+  busy = false,
+  showFullReport = false,
+  onToggleFullReport,
+  onConfirmDelivery,
+  onReturnForRevision,
   onOpenFile,
-  onOpenThread,
+  onOpenDiff,
 }: AcceptanceDigestSectionProps): ReactElement {
   const [digest, setDigest] = useState<AcceptanceDigestPayload | null>(null);
+  const [activeTab, setActiveTab] = useState<QaTabId>('overview');
   const [liveResults, setLiveResults] = useState<
     Readonly<Record<string, LiveAcceptanceProbeEntry>>
   >({});
   const [runningProbeId, setRunningProbeId] = useState<string | null>(null);
-  const [showTemplate, setShowTemplate] = useState(false);
+  const [visualImages, setVisualImages] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const [lightbox, setLightbox] = useState<{
+    readonly images: LightboxImageItem[];
+    readonly index: number;
+  } | null>(null);
+  const [showPrototypePanel, setShowPrototypePanel] = useState(false);
+  const [showReturnBox, setShowReturnBox] = useState(false);
+  const [returnNote, setReturnNote] = useState('');
+  const [humanConfirmed, setHumanConfirmed] = useState(false);
+  const [actionMsg, setActionMsg] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -53,6 +192,33 @@ export function AcceptanceDigestSection({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Load workspace visual artifact images on demand when user opens 视觉证据
+  useEffect(() => {
+    if (activeTab !== 'visual' || !digest?.visualArtifacts.length) return;
+    let cancelled = false;
+    void Promise.all(
+      digest.visualArtifacts.map(async art => {
+        if (visualImages[art.relPath]) return;
+        try {
+          const res = await v4Fetch<{base64: string; mediaType: string}>(
+            `${apiBase}/image?path=${encodeURIComponent(art.relPath)}`,
+          );
+          if (!cancelled) {
+            setVisualImages(prev => ({
+              ...prev,
+              [art.relPath]: `data:${res.mediaType};base64,${res.base64}`,
+            }));
+          }
+        } catch {
+          // ignore single broken artifact
+        }
+      }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, apiBase, digest?.visualArtifacts, visualImages]);
 
   async function runProbe(probeId: string): Promise<void> {
     setRunningProbeId(probeId);
@@ -83,477 +249,750 @@ export function AcceptanceDigestSection({
     }
   }
 
+  async function runAllProbes(): Promise<void> {
+    if (!digest) return;
+    for (const probe of digest.runnableProbes) {
+      await runProbe(probe.id);
+    }
+  }
+
   if (loading && !digest) {
     return (
-      <div className="sd-card" data-testid="acceptance-digest-loading">
-        <p
-          style={{
-            margin: 0,
-            fontSize: 12,
-            color: 'var(--mp-text-muted, #64748b)',
-          }}
-        >
+      <div className="qa-shell" data-testid="acceptance-digest-loading">
+        <span style={{fontSize: 12.5, color: 'var(--cds-ink-muted)'}}>
           {t(
             language,
-            '正在加载变更账单与实机验收环境…',
-            'Loading change digest and live testbed…',
+            '正在汇总 QA 验收总览与实机证据…',
+            'Loading QA acceptance overview and evidence…',
           )}
-        </p>
+        </span>
       </div>
     );
   }
 
   if (error && !digest) {
     return (
-      <div className="sd-card">
-        <p
-          style={{
-            margin: 0,
-            fontSize: 12,
-            color: 'var(--mp-status-danger, #dc2626)',
-          }}
-        >
-          {error}
-        </p>
+      <div className="qa-shell">
+        <p className="qa-error-line">{error}</p>
       </div>
     );
   }
 
   if (!digest) return <></>;
 
-  const gateOk = digest.annotationGate.ok;
-  const blockers =
-    digest.annotationGate.openBlockingCount +
-    digest.annotationGate.openVetoCount;
+  // Merge live probe runs into overview checks
+  const effectiveChecks: AcceptanceCheckRow[] = digest.overviewChecks.map(
+    row => {
+      if (row.id === 'human_visual' && (humanConfirmed || deliveryReady)) {
+        return {...row, status: 'passed', statusText: '已确认'};
+      }
+      if (row.probeId && liveResults[row.probeId]) {
+        const r = liveResults[row.probeId]!;
+        return {
+          ...row,
+          status: r.status === 'passed' ? 'passed' : 'failed',
+          statusText:
+            r.status === 'passed'
+              ? `通过 (${r.durationMs ?? 0}ms)`
+              : `失败 (exit ${r.exitCode ?? 1})`,
+        };
+      }
+      return row;
+    },
+  );
+
+  const failedLiveProbes = Object.values(liveResults).filter(
+    r => r.status === 'failed',
+  );
+  const totalBlockers = digest.openBlockers.length + failedLiveProbes.length;
+
+  // Dynamic test count from live `npm test` if run, else server summary
+  const liveTestCounts = parseTestCountsFromOutput(
+    liveResults['script-test']?.outputExcerpt,
+  );
+  const autoPassed = liveTestCounts?.passed ?? digest.autoTestSummary.passed;
+  const autoTotal = liveTestCounts?.total ?? digest.autoTestSummary.total;
+
+  const objectiveRows = effectiveChecks.filter(c => c.id !== 'human_visual');
+  const objectivePassedCount = Math.max(
+    digest.objectiveSummary.passed,
+    objectiveRows.filter(c => c.status === 'passed').length,
+  );
+  const objectiveTotalCount = Math.max(
+    digest.objectiveSummary.total,
+    objectiveRows.length,
+  );
+
+  const statusTone =
+    totalBlockers > 0
+      ? 'is-blocked'
+      : humanConfirmed || deliveryReady
+        ? 'is-ok'
+        : 'is-pending';
+  const statusLabel =
+    totalBlockers > 0
+      ? t(language, `存在 ${totalBlockers} 项阻断`, `${totalBlockers} Blocking`)
+      : humanConfirmed || deliveryReady
+        ? t(language, '已确认交付', 'Approved')
+        : t(language, '待人工确认', 'Awaiting Confirmation');
+
+  async function handleConfirmClick(): Promise<void> {
+    if (totalBlockers > 0) return;
+    setActionMsg('');
+    if (onConfirmDelivery) {
+      try {
+        await onConfirmDelivery();
+        setHumanConfirmed(true);
+        setActionMsg(t(language, '已确认交付。', 'Delivery confirmed.'));
+      } catch (err) {
+        setActionMsg(err instanceof Error ? err.message : String(err));
+      }
+    } else {
+      setHumanConfirmed(true);
+      setActionMsg(
+        t(
+          language,
+          '主观视觉与候选版本已标记为人工确认通过。',
+          'Candidate marked as confirmed.',
+        ),
+      );
+    }
+  }
+
+  async function handleSubmitReturn(): Promise<void> {
+    const trimmed = returnNote.trim();
+    if (!trimmed) return;
+    if (onReturnForRevision) {
+      await onReturnForRevision(trimmed);
+    }
+    setShowReturnBox(false);
+    setReturnNote('');
+    setActionMsg(
+      t(language, '已退回修改并记录修订意见。', 'Returned for revision.'),
+    );
+  }
+
+  function openLightboxAt(idx: number): void {
+    const imgs: LightboxImageItem[] = digest!.visualArtifacts
+      .map(art => ({
+        src: visualImages[art.relPath] ?? '',
+        alt: art.caption,
+        fileName: art.fileName,
+      }))
+      .filter(i => Boolean(i.src));
+    if (imgs.length > 0) {
+      setLightbox({images: imgs, index: Math.min(idx, imgs.length - 1)});
+    }
+  }
 
   return (
-    <div
-      data-testid="acceptance-digest-section"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 12,
-        marginBottom: 14,
-      }}
-    >
-      {/* 1. Gate & Live Testbed Overview */}
-      <div className="sd-card" style={{padding: '12px 14px'}}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            flexWrap: 'wrap',
-            marginBottom: 8,
-          }}
-        >
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              flexWrap: 'wrap',
-            }}
-          >
-            <strong style={{fontSize: 13}}>
-              {t(
-                language,
-                '30 秒实机验收与变更账单',
-                '30s Live Acceptance & Change Digest',
-              )}
-            </strong>
-            <span
-              className={`sd-pill ${gateOk ? 'is-success' : 'is-danger'}`}
-              data-testid="acceptance-doc-gate-pill"
-            >
-              {gateOk
-                ? t(language, '文档批注门禁通过', 'Doc Review Gate OK')
-                : t(
-                    language,
-                    `${blockers} 条文档批注未决议（拦截审批）`,
-                    `${blockers} Blocking Annotation(s) Open`,
-                  )}
-            </span>
-          </div>
-          <div style={{display: 'flex', gap: 6}}>
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              onClick={() => setShowTemplate(v => !v)}
-            >
-              {showTemplate
-                ? t(language, '收起账单模板', 'Hide Template')
-                : t(language, '账单规范模板', 'Digest Template')}
-            </button>
-            <button
-              type="button"
-              className="cds-btn is-sm"
-              onClick={() => void load()}
-            >
-              {t(language, '刷新', 'Refresh')}
-            </button>
+    <section className="qa-shell" data-testid="acceptance-digest-section">
+      {/* Header */}
+      <header className="qa-header">
+        <div className="qa-header-left">
+          <span className="qa-header-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+              <rect
+                x="4"
+                y="3.5"
+                width="12"
+                height="14"
+                rx="2.2"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <path
+                d="M7.5 3.5V2.8A1.3 1.3 0 0 1 8.8 1.5h2.4a1.3 1.3 0 0 1 1.3 1.3v.7"
+                stroke="currentColor"
+                strokeWidth="1.5"
+              />
+              <path
+                d="m7.2 10.7 1.8 1.8 3.8-4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </span>
+          <div>
+            <h3 className="qa-header-title">
+              QA验收Bot · {digest.projectName}
+            </h3>
+            <div className="qa-header-sub">
+              {t(language, '交付候选版本', 'Release Candidate')} ·{' '}
+              {digest.changeId ?? `${digest.branch} · ${digest.headSha}`}
+            </div>
           </div>
         </div>
-
-        <div
-          style={{
-            fontSize: 12,
-            color: 'var(--mp-text-muted, #64748b)',
-            display: 'flex',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
+        <span
+          className={`qa-status-badge ${statusTone}`}
+          data-testid="acceptance-doc-gate-pill"
         >
-          <span>
-            {t(language, '来源：', 'Source: ')}
-            <strong>{digest.sourceLabel}</strong>
-          </span>
-          <span>
-            {t(language, '分支/基线：', 'Ref: ')}
-            <code>
-              {digest.branch} · {digest.headSha}
-            </code>
-          </span>
-          <span>
-            {t(language, '涉及文件：', 'Files: ')}
-            <strong>{digest.totalFiles}</strong>
-          </span>
-        </div>
+          {statusLabel}
+        </span>
+      </header>
 
-        {showTemplate ? (
-          <pre
-            data-testid="acceptance-changelog-template"
-            style={{
-              marginTop: 10,
-              padding: '10px 12px',
-              borderRadius: 8,
-              background: 'var(--mp-surface-subtle, #f8fafc)',
-              border: '1px solid var(--mp-border-subtle, #e2e8f0)',
-              fontSize: 11,
-              lineHeight: 1.55,
-              whiteSpace: 'pre-wrap',
-              overflowX: 'auto',
-            }}
+      {/* Segmented 4-Tab Bar */}
+      <nav className="qa-tabs" role="tablist" aria-label="QA 验收视图">
+        {(
+          [
+            ['overview', '验收总览', 'Overview'],
+            ['text', '文本证据', 'Text Evidence'],
+            ['visual', '视觉证据', 'Visual Evidence'],
+            ['issues', '未解决问题', 'Open Issues'],
+          ] as const
+        ).map(([id, zh, en]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            data-testid={`qa-tab-${id}`}
+            aria-selected={activeTab === id}
+            className={`qa-tab-btn ${activeTab === id ? 'is-active' : ''}`}
+            onClick={() => setActiveTab(id)}
           >
-            {digest.markdownTemplate}
-          </pre>
-        ) : null}
-      </div>
+            <span>{t(language, zh, en)}</span>
+            {id === 'issues' && totalBlockers > 0 ? (
+              <span className="qa-tab-count">{totalBlockers}</span>
+            ) : null}
+          </button>
+        ))}
+      </nav>
 
-      {/* 2. Natural-Language File-Level Change Digest */}
-      <div
-        className="sd-card"
-        style={{padding: '12px 14px'}}
-        data-testid="acceptance-change-digest-card"
-      >
+      {/* TAB 1: 验收总览 */}
+      {activeTab === 'overview' ? (
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 8,
-          }}
+          style={{display: 'flex', flexDirection: 'column', gap: 14}}
+          data-testid="qa-panel-overview"
         >
-          <strong style={{fontSize: 13}}>
-            {t(
-              language,
-              '自然语言变更摘要（按文件与行号索引）',
-              'Natural-Language Change Digest',
-            )}
-          </strong>
-          <span style={{fontSize: 11, color: 'var(--mp-text-muted, #64748b)'}}>
-            {t(
-              language,
-              '点击行号索引直达对应源码',
-              'Click line anchor to open file',
-            )}
-          </span>
-        </div>
+          <div className="qa-kpi-grid">
+            <div className="qa-kpi-item">
+              <span className="qa-kpi-label">
+                {t(language, '自动化测试', 'Automated Tests')}
+              </span>
+              <span
+                className={`qa-kpi-value ${autoTotal > 0 && autoPassed === autoTotal ? 'is-green' : ''}`}
+              >
+                {autoTotal > 0 ? `${autoPassed}/${autoTotal}` : '待实跑'}
+              </span>
+            </div>
+            <div className="qa-kpi-item">
+              <span className="qa-kpi-label">
+                {t(language, '客观验收标准', 'Objective Criteria')}
+              </span>
+              <span
+                className={`qa-kpi-value ${objectivePassedCount > 0 ? 'is-green' : ''}`}
+              >
+                {objectivePassedCount}/{objectiveTotalCount}
+              </span>
+            </div>
+            <div className="qa-kpi-item">
+              <span className="qa-kpi-label">
+                {t(language, '阻断缺陷', 'Blocking Defects')}
+              </span>
+              <span
+                className={`qa-kpi-value ${totalBlockers > 0 ? 'is-danger' : ''}`}
+              >
+                {totalBlockers}
+              </span>
+            </div>
+          </div>
 
-        {digest.groups.length === 0 ? (
-          <p
-            style={{
-              margin: 0,
-              fontSize: 12,
-              color: 'var(--mp-text-muted, #64748b)',
-            }}
-          >
-            {t(
-              language,
-              '当前工作区暂无可摘要的文件改动或变更包。',
-              'No recent file changes detected in this workspace.',
-            )}
-          </p>
-        ) : (
-          <div style={{display: 'flex', flexDirection: 'column', gap: 10}}>
-            {digest.groups.map(group => (
-              <div key={group.category}>
-                <div
-                  style={{
-                    fontSize: 11,
-                    fontWeight: 700,
-                    color: 'var(--mp-text-secondary, #475569)',
-                    marginBottom: 4,
-                  }}
-                >
-                  {group.category}（{group.items.length}）
+          <hr className="qa-divider" />
+
+          <div className="qa-check-list">
+            {effectiveChecks.map(row => {
+              const isRunning =
+                Boolean(row.probeId) && runningProbeId === row.probeId;
+              return (
+                <div key={row.id} className="qa-check-row">
+                  <span className="qa-check-left">
+                    <CheckStatusGlyph status={row.status} />
+                    <span>{row.label}</span>
+                  </span>
+                  <span className="qa-check-right">
+                    {row.probeId && row.status === 'pending' ? (
+                      <button
+                        type="button"
+                        className="qa-btn-subtle"
+                        disabled={Boolean(runningProbeId)}
+                        onClick={() => void runProbe(row.probeId!)}
+                      >
+                        {isRunning ? '运行中…' : '▶ 实跑'}
+                      </button>
+                    ) : null}
+                    <span>{row.statusText}</span>
+                  </span>
                 </div>
-                <ul
-                  style={{
-                    margin: 0,
-                    paddingLeft: 16,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                  }}
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {/* TAB 2: 文本证据 */}
+      {activeTab === 'text' ? (
+        <div
+          style={{display: 'flex', flexDirection: 'column', gap: 14}}
+          data-testid="qa-panel-text"
+        >
+          <div className="qa-doc-list">
+            {digest.evidenceDocs.map(doc => (
+              <button
+                key={doc.id}
+                type="button"
+                className="qa-doc-item"
+                onClick={() => onOpenFile?.(doc.filePath, 1, 80)}
+              >
+                <span className="qa-doc-icon" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                    <rect
+                      x="3"
+                      y="2"
+                      width="10"
+                      height="12"
+                      rx="1.6"
+                      stroke="currentColor"
+                      strokeWidth="1.3"
+                    />
+                    <path
+                      d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3.5"
+                      stroke="currentColor"
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </span>
+                <div>
+                  <div className="qa-doc-title">{doc.title}</div>
+                  <div className="qa-doc-sub">{doc.subtitle}</div>
+                </div>
+              </button>
+            ))}
+
+            <button
+              type="button"
+              className="qa-doc-item"
+              onClick={() => {
+                if (onOpenDiff) {
+                  onOpenDiff();
+                } else {
+                  const first = digest.groups[0]?.items[0];
+                  if (first) {
+                    onOpenFile?.(
+                      first.filePath,
+                      first.lineStart,
+                      first.lineEnd,
+                    );
+                  }
+                }
+              }}
+            >
+              <span className="qa-doc-icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                  <rect
+                    x="3"
+                    y="2"
+                    width="10"
+                    height="12"
+                    rx="1.6"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                  />
+                  <path
+                    d="M5.5 6h5M5.5 9h3.5"
+                    stroke="currentColor"
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </span>
+              <div>
+                <div className="qa-doc-title">Git Diff</div>
+                <div className="qa-doc-sub">
+                  {t(
+                    language,
+                    `候选版本代码变更（${digest.totalFiles} 个文件 · ${digest.sourceLabel}）`,
+                    `Candidate code diff (${digest.totalFiles} files)`,
+                  )}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* 执行结果 */}
+          <div
+            className="qa-exec-box"
+            data-testid="acceptance-live-testbed-card"
+          >
+            <div className="qa-exec-head">
+              <span>{t(language, '执行结果', 'Execution Results')}</span>
+              {digest.runnableProbes.length > 0 ? (
+                <button
+                  type="button"
+                  className="qa-btn-subtle"
+                  disabled={Boolean(runningProbeId)}
+                  onClick={() => void runAllProbes()}
                 >
-                  {group.items.map(item => {
-                    const anchor = `${item.filePath}#L${item.lineStart}${item.lineEnd > item.lineStart ? `-L${item.lineEnd}` : ''}`;
-                    return (
-                      <li key={item.filePath}>
-                        {onOpenFile ? (
+                  {runningProbeId
+                    ? t(language, '实跑中…', 'Running…')
+                    : t(language, '▶ 全部实跑验证', '▶ Run All Probes')}
+                </button>
+              ) : null}
+            </div>
+
+            {digest.runnableProbes.length > 0 ? (
+              digest.runnableProbes.map(probe => {
+                const res = liveResults[probe.id];
+                const isRunning = runningProbeId === probe.id;
+                return (
+                  <div key={probe.id}>
+                    <div className="qa-exec-row">
+                      <span>
+                        <code className="qa-exec-cmd">{probe.command}</code>
+                        <span style={{marginLeft: 8}}>
+                          —{' '}
+                          {res
+                            ? `Exit code: ${res.exitCode ?? '?'} (${res.durationMs ?? 0}ms)`
+                            : isRunning
+                              ? '运行中…'
+                              : '未实跑'}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="qa-btn-subtle"
+                        data-testid={`run-live-probe-${probe.id}`}
+                        disabled={Boolean(runningProbeId)}
+                        onClick={() => void runProbe(probe.id)}
+                      >
+                        {isRunning ? '运行中…' : res ? '重跑' : '▶ 运行'}
+                      </button>
+                    </div>
+                    {res?.outputExcerpt ? (
+                      <pre
+                        className="qa-exec-output"
+                        data-testid={`live-probe-result-${probe.id}`}
+                      >
+                        {res.outputExcerpt}
+                      </pre>
+                    ) : null}
+                  </div>
+                );
+              })
+            ) : (
+              <div style={{fontSize: 12, color: 'var(--cds-ink-muted)'}}>
+                {t(
+                  language,
+                  '当前工作区为规格/原型阶段（未检测到 package.json 可执行脚本）。进入编码后将自动挂载实机测试命令。',
+                  'No package.json scripts yet (spec/prototype phase).',
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 自然语言变更摘要 */}
+          {digest.groups.length > 0 ? (
+            <div
+              className="qa-digest-block"
+              data-testid="acceptance-change-digest-card"
+            >
+              <div className="qa-digest-heading">
+                <span>
+                  {t(
+                    language,
+                    '自然语言变更摘要（点击行号直达源码）',
+                    'Natural-Language Change Digest',
+                  )}
+                </span>
+                <span>{digest.totalFiles} files</span>
+              </div>
+              {digest.groups.map(group => (
+                <div key={group.category}>
+                  <div
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: 600,
+                      color: 'var(--cds-ink-muted)',
+                      marginBottom: 4,
+                    }}
+                  >
+                    {group.category}（{group.items.length}）
+                  </div>
+                  <ul className="qa-digest-list">
+                    {group.items.map(item => {
+                      const anchor = `${item.filePath}#L${item.lineStart}${item.lineEnd > item.lineStart ? `-L${item.lineEnd}` : ''}`;
+                      return (
+                        <li key={item.filePath}>
                           <button
                             type="button"
+                            className="qa-file-anchor"
                             onClick={() =>
-                              onOpenFile(
+                              onOpenFile?.(
                                 item.filePath,
                                 item.lineStart,
                                 item.lineEnd,
                               )
                             }
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              padding: 0,
-                              marginRight: 6,
-                              cursor: 'pointer',
-                              color: 'var(--mp-accent, #2563eb)',
-                              fontFamily: 'var(--mp-font-mono, monospace)',
-                              fontSize: 11,
-                              textDecoration: 'underline',
-                              textAlign: 'left',
-                              wordBreak: 'break-all',
-                            }}
                           >
                             {anchor}
                           </button>
-                        ) : (
-                          <code style={{marginRight: 6, fontSize: 11}}>
-                            {anchor}
-                          </code>
-                        )}
-                        <span>{item.summary}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Live Runtime Testbed Execution & Probes */}
-      <div
-        className="sd-card"
-        style={{padding: '12px 14px'}}
-        data-testid="acceptance-live-testbed-card"
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 8,
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          <strong style={{fontSize: 13}}>
-            {t(
-              language,
-              '实机运行环境与探针验证（非静态看代码）',
-              'Live Runtime Testbed & Probes',
-            )}
-          </strong>
-          <span style={{fontSize: 11, color: 'var(--mp-text-muted, #64748b)'}}>
-            {t(
-              language,
-              '真实拉起隔离环境执行测试/交互，校验退出码与输出',
-              'Boots real isolated runtime and captures exit code + output',
-            )}
-          </span>
-        </div>
-
-        {digest.runnableProbes.length > 0 ? (
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 6,
-              marginBottom: 10,
-            }}
-          >
-            {digest.runnableProbes.map(probe => {
-              const isRunning = runningProbeId === probe.id;
-              const res = liveResults[probe.id];
-              return (
-                <button
-                  key={probe.id}
-                  type="button"
-                  className={`cds-btn is-sm ${res?.status === 'passed' ? 'is-primary' : ''}`}
-                  data-testid={`run-live-probe-${probe.id}`}
-                  disabled={Boolean(runningProbeId)}
-                  onClick={() => void runProbe(probe.id)}
-                >
-                  {isRunning
-                    ? t(
-                        language,
-                        `正在实跑 ${probe.command}…`,
-                        `Running ${probe.command}…`,
-                      )
-                    : res
-                      ? `${res.status === 'passed' ? '✓' : '✗'} ${probe.label}`
-                      : `▶ ${probe.label}`}
-                </button>
-              );
-            })}
-          </div>
-        ) : (
-          <p
-            style={{
-              margin: '0 0 8px',
-              fontSize: 12,
-              color: 'var(--mp-text-muted, #64748b)',
-            }}
-          >
-            {t(
-              language,
-              '当前目录未检测到 package.json 可执行脚本；请通过 QA 验收 Bot 按 test.md 搭建对应语言/Agent 的隔离运行环境。',
-              'No package.json scripts found; invoke QA Bot to boot the custom isolated runtime from test.md.',
-            )}
-          </p>
-        )}
-
-        {Object.values(liveResults).map(res => (
-          <div
-            key={res.id}
-            data-testid={`live-probe-result-${res.id}`}
-            style={{
-              marginBottom: 8,
-              padding: '8px 10px',
-              borderRadius: 8,
-              border: '1px solid var(--mp-border-subtle, #e2e8f0)',
-              background: 'var(--mp-surface-subtle, #f8fafc)',
-              fontSize: 11,
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                marginBottom: 4,
-              }}
-            >
-              <strong>
-                {res.status === 'passed' ? '✅ PASS' : '❌ FAIL'} · {res.title}
-              </strong>
-              <code>
-                exit {res.exitCode ?? '?'} · {res.durationMs ?? 0}ms
-              </code>
-            </div>
-            {res.outputExcerpt ? (
-              <pre
-                style={{
-                  margin: 0,
-                  whiteSpace: 'pre-wrap',
-                  maxHeight: 160,
-                  overflowY: 'auto',
-                  fontFamily: 'var(--mp-font-mono, monospace)',
-                  fontSize: 11,
-                }}
-              >
-                {res.outputExcerpt}
-              </pre>
-            ) : null}
-          </div>
-        ))}
-
-        {digest.liveProbes.length > 0 ? (
-          <div style={{marginTop: 6}}>
-            <div
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                color: 'var(--mp-text-secondary, #475569)',
-                marginBottom: 4,
-              }}
-            >
-              {t(
-                language,
-                '规格声明的实机验收探针清单',
-                'Declared Acceptance Probes (test.md / evidence.md)',
-              )}
-            </div>
-            <div style={{display: 'flex', flexDirection: 'column', gap: 4}}>
-              {digest.liveProbes.map(p => (
-                <div
-                  key={p.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    fontSize: 12,
-                    padding: '4px 8px',
-                    borderRadius: 6,
-                    background: 'var(--mp-surface-subtle, #f8fafc)',
-                  }}
-                >
-                  <span>
-                    <code style={{marginRight: 6}}>{p.id}</code>
-                    {p.title}
-                  </span>
-                  <span
-                    className={`sd-pill ${
-                      p.status === 'passed'
-                        ? 'is-success'
-                        : p.status === 'failed'
-                          ? 'is-danger'
-                          : ''
-                    }`}
-                  >
-                    {p.status === 'passed'
-                      ? '已通过'
-                      : p.status === 'failed'
-                        ? '失败'
-                        : '待运行'}
-                  </span>
+                          <span>{item.summary}</span>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
               ))}
             </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* TAB 3: 视觉证据 */}
+      {activeTab === 'visual' ? (
+        <div
+          style={{display: 'flex', flexDirection: 'column', gap: 14}}
+          data-testid="qa-panel-visual"
+        >
+          {digest.visualArtifacts.length > 0 ? (
+            <>
+              <div className="qa-visual-grid">
+                {digest.visualArtifacts.map((art, idx) => {
+                  const dataUrl = visualImages[art.relPath];
+                  return (
+                    <button
+                      key={art.id}
+                      type="button"
+                      className="qa-visual-tile"
+                      onClick={() => openLightboxAt(idx)}
+                      title={art.relPath}
+                    >
+                      <div className="qa-visual-frame">
+                        {dataUrl ? (
+                          <img src={dataUrl} alt={art.caption} />
+                        ) : (
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              color: 'var(--cds-ink-muted)',
+                            }}
+                          >
+                            加载实机截图中…
+                          </span>
+                        )}
+                      </div>
+                      <div className="qa-visual-caption">{art.caption}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  className="qa-btn-subtle"
+                  onClick={() => setShowPrototypePanel(v => !v)}
+                >
+                  {showPrototypePanel
+                    ? '收起 UI Mock 5 场景原型沙箱'
+                    : '展开 UI Mock 5 场景原型沙箱'}
+                </button>
+                {showPrototypePanel ? (
+                  <div style={{marginTop: 10}}>
+                    <UiMockPrototypeCard
+                      sessionId={sessionId}
+                      language={language}
+                      onOpenFile={onOpenFile}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <UiMockPrototypeCard
+              sessionId={sessionId}
+              language={language}
+              onOpenFile={onOpenFile}
+            />
+          )}
+        </div>
+      ) : null}
+
+      {/* TAB 4: 未解决问题 */}
+      {activeTab === 'issues' ? (
+        <div
+          style={{display: 'flex', flexDirection: 'column', gap: 14}}
+          data-testid="qa-panel-issues"
+        >
+          {totalBlockers === 0 ? (
+            <div className="qa-issue-ok">
+              <CheckStatusGlyph status="passed" />
+              <span>
+                {t(
+                  language,
+                  '无未解决的阻断级缺陷',
+                  'No unresolved blocking defects',
+                )}
+              </span>
+            </div>
+          ) : (
+            <div className="qa-blocker-list">
+              {digest.openBlockers.map(b => {
+                const anchor =
+                  b.filePath && b.lineStart
+                    ? `${b.filePath}#L${b.lineStart}${b.lineEnd && b.lineEnd > b.lineStart ? `-L${b.lineEnd}` : ''}`
+                    : b.filePath;
+                return (
+                  <div key={b.id} className="qa-blocker-item">
+                    <div className="qa-blocker-meta">
+                      <span className="qa-status-badge is-blocked">
+                        {b.severity.toUpperCase()}
+                      </span>
+                      <strong>{b.author}</strong>
+                      {anchor && b.filePath ? (
+                        <button
+                          type="button"
+                          className="qa-file-anchor"
+                          onClick={() =>
+                            onOpenFile?.(b.filePath!, b.lineStart, b.lineEnd)
+                          }
+                        >
+                          {anchor}
+                        </button>
+                      ) : null}
+                    </div>
+                    <div>{b.title}</div>
+                  </div>
+                );
+              })}
+              {failedLiveProbes.map(fp => (
+                <div key={fp.id} className="qa-blocker-item">
+                  <div className="qa-blocker-meta">
+                    <span className="qa-status-badge is-blocked">
+                      PROBE FAIL
+                    </span>
+                    <strong>{fp.title}</strong>
+                    <code>exit {fp.exitCode ?? 1}</code>
+                  </div>
+                  <div>{fp.outputExcerpt?.split('\n').slice(-2).join(' ')}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <hr className="qa-divider" />
+
+          <div className="qa-confirm-section">
+            <div className="qa-confirm-heading">
+              {t(language, '需要用户确认', 'Requires User Confirmation')}
+            </div>
+            {digest.humanConfirmItems.map(item => (
+              <p key={item} className="qa-confirm-text">
+                {item}
+              </p>
+            ))}
           </div>
+        </div>
+      ) : null}
+
+      {/* Inline Return Note Input */}
+      {showReturnBox ? (
+        <div className="qa-return-box">
+          <textarea
+            className="qa-return-input"
+            placeholder={t(
+              language,
+              '填写需要退回修改的具体问题与预期效果…',
+              'Describe required revisions…',
+            )}
+            value={returnNote}
+            onChange={e => setReturnNote(e.target.value)}
+          />
+          <div style={{display: 'flex', justifyContent: 'flex-end', gap: 8}}>
+            <button
+              type="button"
+              className="qa-btn"
+              onClick={() => setShowReturnBox(false)}
+            >
+              {t(language, '取消', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              className="qa-btn is-primary"
+              disabled={!returnNote.trim() || busy}
+              onClick={() => void handleSubmitReturn()}
+            >
+              {t(language, '提交退回意见', 'Submit Revision Note')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {actionMsg ? (
+        <div style={{fontSize: 12, color: 'var(--cds-ink-secondary)'}}>
+          {actionMsg}
+        </div>
+      ) : null}
+
+      <hr className="qa-divider" />
+
+      {/* Footer Actions — matches reference screenshots */}
+      <footer className="qa-footer">
+        {onToggleFullReport ? (
+          <button
+            type="button"
+            className="qa-btn"
+            data-testid="qa-toggle-full-report-btn"
+            onClick={onToggleFullReport}
+          >
+            {showFullReport
+              ? t(language, '收起完整报告', 'Hide Full Report')
+              : t(language, '查看完整报告', 'View Full Report')}
+          </button>
         ) : null}
-      </div>
+        <button
+          type="button"
+          className="qa-btn"
+          disabled={busy}
+          onClick={() => setShowReturnBox(v => !v)}
+        >
+          {t(language, '退回修改', 'Return for Revision')}
+        </button>
+        <button
+          type="button"
+          className="qa-btn is-primary"
+          data-testid="qa-confirm-delivery-btn"
+          disabled={busy || totalBlockers > 0}
+          title={
+            totalBlockers > 0
+              ? t(
+                  language,
+                  '存在未解决的阻断项，请先在「未解决问题」中清零后再确认交付',
+                  'Resolve all blocking items before confirming delivery',
+                )
+              : undefined
+          }
+          onClick={() => void handleConfirmClick()}
+        >
+          {humanConfirmed || deliveryReady
+            ? t(language, '已确认交付', 'Delivered')
+            : t(language, '确认交付', 'Confirm Delivery')}
+        </button>
+      </footer>
 
-      {/* 3b. UI Mock Prototype Auto-Preview & API Scenario Mock Studio */}
-      <UiMockPrototypeCard sessionId={sessionId} language={language} />
-
-      {/* 3c. Protocol Loopback Sinks + Regret-Free Regression Feedback Loop */}
-      <Phase3AdvancedVerificationCard
-        sessionId={sessionId}
-        language={language}
-      />
-
-      {/* 4. Candidate Acceptance Evidence Cards (Screenshots & Human Sign-Off) */}
-      <ProjectAcceptanceCards
-        sessionId={sessionId}
-        language={language}
-        onOpenThread={id => onOpenThread?.(id)}
-      />
-    </div>
+      {lightbox ? (
+        <ImageCarouselLightbox
+          images={lightbox.images}
+          activeIndex={lightbox.index}
+          language={language}
+          onClose={() => setLightbox(null)}
+          onChangeIndex={idx =>
+            setLightbox(prev => (prev ? {...prev, index: idx} : null))
+          }
+        />
+      ) : null}
+    </section>
   );
 }

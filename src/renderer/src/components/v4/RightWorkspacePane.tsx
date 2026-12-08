@@ -753,6 +753,7 @@ export function RightWorkspacePane({
                 }
                 verifiedCandidate={detail?.activePlan?.verifiedCandidate}
                 onOpenFileAtLine={openWorkspaceFileAtLine}
+                onOpenDiff={() => onSelectTab('code')}
                 onOpenThread={id => {
                   const matched = liveThreads.find(th => th.threadId === id);
                   if (matched && onSelectLiveThread) {

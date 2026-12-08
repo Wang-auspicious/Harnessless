@@ -28,8 +28,43 @@ export interface LiveAcceptanceProbeEntry {
   readonly ranAt?: string;
 }
 
+export interface AcceptanceEvidenceDoc {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly filePath: string;
+  readonly exists: boolean;
+}
+
+export interface AcceptanceVisualArtifact {
+  readonly id: string;
+  readonly fileName: string;
+  readonly relPath: string;
+  readonly caption: string;
+  readonly widthHint?: string;
+}
+
+export interface AcceptanceCheckRow {
+  readonly id: string;
+  readonly label: string;
+  readonly status: 'passed' | 'failed' | 'pending' | 'confirm_required';
+  readonly statusText: string;
+  readonly probeId?: string;
+}
+
+export interface AcceptanceBlockerItem {
+  readonly id: string;
+  readonly severity: 'veto' | 'blocking';
+  readonly title: string;
+  readonly author: string;
+  readonly filePath?: string;
+  readonly lineStart?: number;
+  readonly lineEnd?: number;
+}
+
 export interface AcceptanceDigestPayload {
   readonly projectName: string;
+  readonly changeId: string | null;
   readonly workspacePath: string;
   readonly isGitRepo: boolean;
   readonly branch: string;
@@ -45,5 +80,18 @@ export interface AcceptanceDigestPayload {
     readonly command: string;
     readonly kind: LiveAcceptanceProbeEntry['kind'];
   }[];
+  readonly evidenceDocs: readonly AcceptanceEvidenceDoc[];
+  readonly visualArtifacts: readonly AcceptanceVisualArtifact[];
+  readonly overviewChecks: readonly AcceptanceCheckRow[];
+  readonly openBlockers: readonly AcceptanceBlockerItem[];
+  readonly humanConfirmItems: readonly string[];
+  readonly autoTestSummary: {
+    readonly passed: number;
+    readonly total: number;
+  };
+  readonly objectiveSummary: {
+    readonly passed: number;
+    readonly total: number;
+  };
   readonly markdownTemplate: string;
 }

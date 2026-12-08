@@ -23,6 +23,7 @@ import {
 import {runDeployedRuntimeVerification} from '../verification/e2e-runtime-verifier.ts';
 import {
   buildAcceptanceDigest,
+  resolveWorkspaceVisualArtifactPath,
   runLiveAcceptanceProbe,
 } from '../verification/change-digest-builder.ts';
 import {
@@ -87,7 +88,7 @@ import {
  */
 
 import {execFile} from 'node:child_process';
-import {createReadStream, existsSync} from 'node:fs';
+import {createReadStream, existsSync, readFileSync} from 'node:fs';
 import {Readable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
 import type {IncomingMessage, ServerResponse} from 'node:http';
@@ -3278,6 +3279,28 @@ export async function handleV4Route(
     }
   }
 
+  const mockProtoPreviewMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/mock-prototype\/preview$/.exec(path);
+  if (mockProtoPreviewMatch && method === 'GET') {
+    const sessionId = decodeURIComponent(mockProtoPreviewMatch[1]!);
+    const detail = master.getSessionDetail(sessionId);
+    const scenarioParam = (
+      url.searchParams.get('scenario') ?? 'normal'
+    ).trim() as MockApiScenarioId;
+    const changeParam = url.searchParams.get('changeId')?.trim() || undefined;
+    const artifact = buildUiMockPrototype(
+      detail.session.workspacePath,
+      changeParam,
+      scenarioParam,
+    );
+    res.writeHead(200, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(artifact.html);
+    return true;
+  }
+
   const mockProtoMatch = /^\/api\/v4\/sessions\/([^/]+)\/mock-prototype$/.exec(
     path,
   );
@@ -3300,7 +3323,7 @@ export async function handleV4Route(
   }
 
   const acceptanceDigestMatch =
-    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe))?$/.exec(
+    /^\/api\/v4\/sessions\/([^/]+)\/acceptance-digest(?:\/(run-probe|image))?$/.exec(
       path,
     );
   if (acceptanceDigestMatch) {
@@ -3317,6 +3340,28 @@ export async function handleV4Route(
     if (method === 'GET' && !subAction) {
       const digest = await buildAcceptanceDigest(ws);
       helpers.sendJson(res, 200, digest);
+      return true;
+    }
+    if (method === 'GET' && subAction === 'image') {
+      const rel = url.searchParams.get('path') ?? '';
+      const resolvedImg = resolveWorkspaceVisualArtifactPath(ws, rel);
+      if (!resolvedImg) {
+        helpers.sendJson(res, 404, {error: 'Visual artifact not found.'});
+        return true;
+      }
+      if (url.searchParams.get('raw') === '1') {
+        res.writeHead(200, {
+          'Content-Type': resolvedImg.mimeType,
+          'Cache-Control': 'no-store',
+        });
+        await pipeline(createReadStream(resolvedImg.absPath), res);
+        return true;
+      }
+      const base64 = readFileSync(resolvedImg.absPath).toString('base64');
+      helpers.sendJson(res, 200, {
+        base64,
+        mediaType: resolvedImg.mimeType,
+      });
       return true;
     }
     if (method === 'POST' && subAction === 'run-probe') {
