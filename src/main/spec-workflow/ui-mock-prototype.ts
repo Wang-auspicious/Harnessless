@@ -102,6 +102,34 @@ function extractRequirementsFromPrd(
   return reqs.slice(0, 8);
 }
 
+function renderInitialScenarioStage(
+  reqs: readonly {readonly id: string; readonly title: string}[],
+  scenarioId: MockApiScenarioId,
+): string {
+  if (scenarioId === 'forbidden_403') {
+    return '<div class="alert alert-err"><strong>权限拒收 (403)</strong><br/>HTTP 403 Forbidden: 当前令牌无权访问该资源域，已安全拦截。</div>';
+  }
+  if (scenarioId === 'timeout_504') {
+    return '<div class="alert alert-warn"><strong>超时故障注入 (504)</strong><br/>HTTP 504 Gateway Timeout: 上游依赖响应超过 1200ms，请重试或切换降级路径。</div>';
+  }
+  if (scenarioId === 'empty') {
+    return '<div class="empty"><strong>当前列表为空 (N=0)</strong><p>暂无记录。点击下方按钮初始化第一条数据。</p></div>';
+  }
+  const items =
+    scenarioId === 'long_text'
+      ? reqs.map(r => ({
+          id: r.id,
+          title: `${r.title} — 超长边界验证文本：验证极窄视口与多语言长路径 src/main/verification/protocol-loopback-sinks/very-long-segment-name.ts 下的自动换行与零横向溢出`,
+        }))
+      : reqs;
+  return items
+    .map(
+      item =>
+        `<div class="row"><span class="title">${escapeHtml(item.title)}</span><span class="badge">${escapeHtml(item.id)}</span></div>`,
+    )
+    .join('');
+}
+
 export function buildUiMockPrototype(
   workspacePath: string,
   requestedChangeId?: string,
@@ -129,6 +157,18 @@ export function buildUiMockPrototype(
           {id: 'REQ-01', title: `${projectName} 核心工作流交互视图`},
           {id: 'REQ-02', title: '异常边界与空态恢复路径'},
         ];
+
+  const activeMeta =
+    MOCK_API_SCENARIOS.find(s => s.id === activeScenario) ??
+    MOCK_API_SCENARIOS[0]!;
+  const initialPillsHtml = MOCK_API_SCENARIOS.map(
+    s =>
+      `<button type="button" class="pill${s.id === activeScenario ? ' active' : ''}" data-scenario="${escapeHtml(s.id)}">${escapeHtml(s.label)}</button>`,
+  ).join('');
+  const initialStageHtml = renderInitialScenarioStage(
+    extractedReqs,
+    activeScenario,
+  );
 
   const reqJson = JSON.stringify(extractedReqs);
   const scenarioJson = JSON.stringify(MOCK_API_SCENARIOS);
@@ -161,14 +201,14 @@ export function buildUiMockPrototype(
   <div class="bar">
     <strong>Mock 原型 · ${escapeHtml(projectName)}</strong>
     <span style="font-size:11px;color:#64748b">(${escapeHtml(changeId)})</span>
-    <div id="scenario-pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto"></div>
+    <div id="scenario-pills" style="display:flex;gap:6px;flex-wrap:wrap;margin-left:auto">${initialPillsHtml}</div>
   </div>
   <div class="card">
     <div class="meta">
-      <span id="scenario-desc"></span>
-      <code id="scenario-status"></code>
+      <span id="scenario-desc">${escapeHtml(activeMeta.description)}</span>
+      <code id="scenario-status">HTTP ${activeMeta.httpStatus} · ${activeMeta.latencyMs}ms</code>
     </div>
-    <div id="stage"></div>
+    <div id="stage">${initialStageHtml}</div>
   </div>
 <script>
   const REQS = ${reqJson};
