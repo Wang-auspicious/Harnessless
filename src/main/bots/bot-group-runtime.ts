@@ -1,3 +1,4 @@
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../shared/cli-permission-mode.ts';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
@@ -95,6 +96,7 @@ export interface BotGroupRuntimeOptions {
   readonly journalStore?: SessionJournalStore;
   readonly turnMachine?: TurnStateMachine;
   readonly persistentPool?: PersistentCliPool;
+  readonly getInheritExternalMcp?: () => boolean;
   readonly publish?: (event: unknown) => void;
   readonly getBotActiveWorkSummary?: (botId: string) => string;
   readonly homeHostTools?: readonly HostControlToolDefinition[];
@@ -118,6 +120,7 @@ export class BotGroupRuntime {
   private readonly journalStore?: SessionJournalStore;
   private readonly turnMachine?: TurnStateMachine;
   private readonly persistentPool?: PersistentCliPool;
+  private readonly getInheritExternalMcp?: () => boolean;
   private readonly publish?: (event: unknown) => void;
   private readonly getBotActiveWorkSummary?: (botId: string) => string;
   private readonly homeHostTools: readonly HostControlToolDefinition[];
@@ -150,6 +153,7 @@ export class BotGroupRuntime {
     this.journalStore = options.journalStore;
     this.turnMachine = options.turnMachine;
     this.persistentPool = options.persistentPool;
+    this.getInheritExternalMcp = options.getInheritExternalMcp;
     this.publish = options.publish;
     this.getBotActiveWorkSummary = options.getBotActiveWorkSummary;
     this.homeHostTools = options.homeHostTools ?? [];
@@ -1823,6 +1827,8 @@ export class BotGroupRuntime {
             thinkingLevel: input.thinkingLevel,
             systemPrompt: input.systemPrompt,
             readOnly: false,
+            permissionMode: DEFAULT_CLI_PERMISSION_MODE,
+            inheritExternalMcp: this.getInheritExternalMcp?.() ?? false,
             sessionFile: cliId === 'pi' ? input.sessionFile : undefined,
             resumeSessionId:
               cliId === 'codex' || cliId === 'claude'

@@ -1,5 +1,10 @@
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../../shared/cli-permission-mode.ts';
+import {
+  cliMcpIsolationArgs,
+  cliPermissionLaunchArgs,
+} from '../../../shared/cli-permission-support.ts';
 import {ClaudePlanStream} from '../../orchestration/conversation-plan.ts';
 import {ClaudeNativePrompts} from '../../providers/claude-native-prompts.ts';
 import {
@@ -163,6 +168,14 @@ export class ClaudePersistentSession implements PersistentCliHandle {
     );
 
     const args: string[] = cli.directNodeEntry ? [cli.directNodeEntry] : [];
+    const permissionArgs = cliPermissionLaunchArgs(
+      'claude',
+      this.spec.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+    );
+    const mcpIsolationArgs = cliMcpIsolationArgs(
+      'claude',
+      Boolean(this.spec.inheritExternalMcp),
+    );
     args.push(
       '--print',
       '--input-format',
@@ -170,8 +183,8 @@ export class ClaudePersistentSession implements PersistentCliHandle {
       '--output-format',
       'stream-json',
       '--verbose',
-      '--permission-prompt-tool',
-      'stdio',
+      ...permissionArgs,
+      ...mcpIsolationArgs,
     );
     if (this.currentModel) {
       args.push('--model', this.currentModel);

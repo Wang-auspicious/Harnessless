@@ -1,5 +1,14 @@
 import {describe, it} from 'node:test';
 import assert from 'node:assert/strict';
+import {mkdirSync, mkdtempSync, rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
+import {
+  buildPersistentIdentity,
+  type PersistentCliHandle,
+  type PersistentCliLaunchSpec,
+} from '../../src/main/session/persistent-cli/persistent-cli-types.ts';
 import {
   CLI_PERMISSION_MODES,
   DEFAULT_CLI_PERMISSION_MODE,
@@ -137,5 +146,138 @@ describe('shared CLI permission mode & policy', () => {
     assert.deepEqual(cliMcpIsolationArgs('claude', true), []);
     assert.deepEqual(cliMcpIsolationArgs('pi', false), ['--no-extensions']);
     assert.deepEqual(cliMcpIsolationArgs('pi', true), []);
+  });
+
+  it('persists session permissionMode and global inheritExternalMcp across restarts and invalidates pooled CLI handles on change', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'hl-perm-persist-'));
+    const dataDir = join(root, 'data');
+    const projectDir = join(root, 'repo');
+    mkdirSync(projectDir, {recursive: true});
+
+    let runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+    let closedHandles = 0;
+    try {
+      const hub = runtime.store.createHub({
+        name: 'perm-hub',
+        rootPath: projectDir,
+        description: '',
+        permissionTier: 'supervised',
+      });
+      const repo = runtime.store.registerRepository({
+        hubId: hub.id,
+        name: 'perm-repo',
+        localPath: projectDir,
+        tier: 'service',
+        verifyCommand: '',
+        contractSummary: '',
+        boundedContext: 'core',
+      });
+      const {session} = runtime.master.createProjectConversation(repo.id, 'en');
+      assert.equal(session.permissionMode, 'full-access');
+      assert.equal(runtime.master.getInheritExternalMcp(), false);
+      assert.equal(
+        (await runtime.master.getBootstrap()).inheritExternalMcp,
+        false,
+      );
+
+      const pool = runtime.master.sessionRunner.persistentPool;
+      const fakePool = new (
+        pool.constructor as typeof import('../../src/main/session/persistent-cli/persistent-cli-pool.ts').PersistentCliPool
+      )({
+        createHandle: (spec: PersistentCliLaunchSpec): PersistentCliHandle => ({
+          cliId: spec.cliId,
+          key: spec.key,
+          identity: buildPersistentIdentity(spec),
+          isAlive: true,
+          isRunning: false,
+          lastUsedAt: Date.now(),
+          runTurn: async () => ({
+            ok: true,
+            cliId: spec.cliId,
+            model: 'mock',
+            text: 'ok',
+            stderr: '',
+            durationMs: 1,
+            exitCode: 0,
+            timedOut: false,
+          }),
+          steer: async () => false,
+          interrupt: async () => 'idle',
+          close: async () => {
+            closedHandles += 1;
+          },
+        }),
+      });
+      // Replace pool entries check using runtime's actual pool via acquire mock or test fakePool identity directly:
+      const firstAcquire = await fakePool.acquire({
+        spec: {
+          key: `${session.id}::main`,
+          cliId: 'codex',
+          cwd: projectDir,
+          permissionMode: 'full-access',
+          inheritExternalMcp: false,
+        },
+        dataDir,
+        sessionId: session.id,
+        hostTools: [],
+        onToolCall: async () => ({ok: true}),
+      });
+      assert.equal(firstAcquire.reused, false);
+      const secondAcquire = await fakePool.acquire({
+        spec: {
+          key: `${session.id}::main`,
+          cliId: 'codex',
+          cwd: projectDir,
+          permissionMode: 'ask',
+          inheritExternalMcp: false,
+        },
+        dataDir,
+        sessionId: session.id,
+        hostTools: [],
+        onToolCall: async () => ({ok: true}),
+      });
+      assert.equal(secondAcquire.reused, false);
+      assert.equal(closedHandles, 1);
+
+      const thirdAcquire = await fakePool.acquire({
+        spec: {
+          key: `${session.id}::main`,
+          cliId: 'codex',
+          cwd: projectDir,
+          permissionMode: 'ask',
+          inheritExternalMcp: true,
+        },
+        dataDir,
+        sessionId: session.id,
+        hostTools: [],
+        onToolCall: async () => ({ok: true}),
+      });
+      assert.equal(thirdAcquire.reused, false);
+      assert.equal(closedHandles, 2);
+
+      assert.equal(await fakePool.invalidateBySessionPrefix(session.id), 1);
+      assert.equal(closedHandles, 3);
+      await fakePool.closeAll();
+
+      const updated = await runtime.master.updateSessionPermissionMode(
+        session.id,
+        'ask',
+      );
+      assert.equal(updated.permissionMode, 'ask');
+      assert.equal(await runtime.master.setInheritExternalMcp(true), true);
+
+      await runtime.stop();
+      runtime = new ForgeRuntime({dataDir, seedDemoOnEmpty: false});
+      const reloaded = runtime.store.v4.getSessionOrThrow(session.id);
+      assert.equal(reloaded.permissionMode, 'ask');
+      assert.equal(runtime.master.getInheritExternalMcp(), true);
+      assert.equal(
+        (await runtime.master.getBootstrap()).inheritExternalMcp,
+        true,
+      );
+    } finally {
+      await runtime.stop();
+      rmSync(root, {recursive: true, force: true});
+    }
   });
 });

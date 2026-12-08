@@ -1,3 +1,4 @@
+import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {
   listLiveDeliveries,
   readLiveDelivery,
@@ -688,6 +689,7 @@ export class MasterAgentEngine {
       journalStore: this.sessionRunner.journalStore,
       turnMachine: this.sessionRunner.turnMachine,
       persistentPool: this.sessionRunner.persistentPool,
+      getInheritExternalMcp: () => this.store.v4.getInheritExternalMcpSetting(),
       publish: event => this.publish(event as V4SseEvent),
       getBotActiveWorkSummary: botId => {
         try {
@@ -1062,9 +1064,20 @@ export class MasterAgentEngine {
       hostedApps,
       pendingApprovalsCount,
       activeSessionId: sessions[0]?.id ?? null,
+      inheritExternalMcp: this.store.v4.getInheritExternalMcpSetting(),
       gateway: this.gateway.getSnapshot(),
       dashboard: this.collab.getDashboardSummary(),
     };
+  }
+
+  getInheritExternalMcp(): boolean {
+    return this.store.v4.getInheritExternalMcpSetting();
+  }
+
+  async setInheritExternalMcp(enabled: boolean): Promise<boolean> {
+    const saved = this.store.v4.setInheritExternalMcpSetting(enabled);
+    await this.sessionRunner.persistentPool.invalidateAll();
+    return saved;
   }
 
   listSessions(): MasterSession[] {
@@ -1989,6 +2002,7 @@ export class MasterAgentEngine {
     patch: {
       readonly mode?: MasterSessionMode;
       readonly executionMode?: MasterExecutionMode;
+      readonly permissionMode?: CliPermissionMode;
       readonly title?: string;
     },
   ): MasterSession {
@@ -1996,6 +2010,23 @@ export class MasterAgentEngine {
       ...patch,
       titleCustomized: patch.title === undefined ? undefined : true,
     });
+    if (patch.permissionMode !== undefined) {
+      void this.sessionRunner.persistentPool.invalidateBySessionPrefix(
+        sessionId,
+      );
+    }
+    this.publish({type: 'v4.session.updated', session: updated});
+    return updated;
+  }
+
+  async updateSessionPermissionMode(
+    sessionId: string,
+    permissionMode: CliPermissionMode,
+  ): Promise<MasterSession> {
+    const updated = this.store.v4.updateSession(sessionId, {permissionMode});
+    await this.sessionRunner.persistentPool.invalidateBySessionPrefix(
+      sessionId,
+    );
     this.publish({type: 'v4.session.updated', session: updated});
     return updated;
   }

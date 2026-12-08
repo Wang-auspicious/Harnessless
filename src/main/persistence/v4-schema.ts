@@ -40,6 +40,7 @@ export function initV4Schema(db: DatabaseSync): void {
       title_customized INTEGER NOT NULL DEFAULT 0,
       mode TEXT NOT NULL CHECK(mode IN ('solo','team')),
       execution_mode TEXT NOT NULL CHECK(execution_mode IN ('auto','live','local')),
+      permission_mode TEXT NOT NULL DEFAULT 'full-access' CHECK(permission_mode IN ('ask','accept-edits','auto','full-access')),
       workspace_path TEXT NOT NULL,
       session_kind TEXT NOT NULL DEFAULT 'workspace' CHECK(session_kind IN ('workspace','demo','benchmark')),
       hub_id TEXT NOT NULL,
@@ -599,6 +600,16 @@ export function initV4Schema(db: DatabaseSync): void {
   ) {
     db.exec(
       'ALTER TABLE v4_master_sessions ADD COLUMN title_customized INTEGER NOT NULL DEFAULT 0',
+    );
+  }
+  if (
+    !db
+      .prepare('PRAGMA table_info(v4_master_sessions)')
+      .all()
+      .some(column => column.name === 'permission_mode')
+  ) {
+    db.exec(
+      "ALTER TABLE v4_master_sessions ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'full-access' CHECK(permission_mode IN ('ask','accept-edits','auto','full-access'))",
     );
   }
   initWorkspaceSuiteSchema(db);

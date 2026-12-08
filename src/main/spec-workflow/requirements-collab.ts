@@ -4118,6 +4118,7 @@ export class RequirementsCollabEngine {
         session,
         post,
         language,
+        permissionMode: run?.permissionMode ?? session.permissionMode,
         inputImages: chiefInputImages,
         signal: turnController.signal,
         thinkingLevel: run?.thinkingLevel ?? thinkingLevel,
@@ -4888,6 +4889,8 @@ export class RequirementsCollabEngine {
             cwd: readOnlyContext || deferredEdit ? undefined : workspaceCwd,
             enableTools: !readOnlyContext && !deferredEdit,
             toolFree: readOnlyContext || deferredEdit,
+            permissionMode:
+              item.composerRun?.permissionMode ?? session.permissionMode,
             thinkingLevel:
               item.composerRun?.thinkingLevel ?? thinkingLevel ?? 'low',
             allowCli,

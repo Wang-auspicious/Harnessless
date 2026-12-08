@@ -494,6 +494,23 @@ async function bootstrapDesktop(): Promise<void> {
   );
 
   ipcMain.handle(
+    'harnessless:inherit-external-mcp-setting',
+    async (ev, enabled: unknown) => {
+      if (
+        !runtime ||
+        ev.sender !== mainWindow?.webContents ||
+        ev.senderFrame !== ev.sender.mainFrame ||
+        !isTrustedSenderFrame(ev.senderFrame, allowedFileUrl, allowedDevOrigin)
+      )
+        throw new Error('Untrusted MCP setting caller.');
+      if (typeof enabled === 'boolean') {
+        return await runtime.master.setInheritExternalMcp(enabled);
+      }
+      return runtime.master.getInheritExternalMcp();
+    },
+  );
+
+  ipcMain.handle(
     'harnessless:copy-message',
     async (ev, text: unknown, html: unknown) => {
       if (

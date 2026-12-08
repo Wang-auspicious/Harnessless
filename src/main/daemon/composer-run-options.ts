@@ -1,3 +1,4 @@
+import {isCliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import type {ConversationRunOptions} from '../../shared/v4-types.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {reqString} from '../../shared/validation.ts';
@@ -15,7 +16,7 @@ export function parseComposerRun(
   for (const key of ['model', 'providerId'] as const) {
     if (input[key] !== undefined) options[key] = reqString(input, key, 240);
   }
-  const {cliId, mode, thinkingLevel} = input;
+  const {cliId, mode, permissionMode, thinkingLevel} = input;
   if (input.claudeTerminal !== undefined) {
     if (
       input.claudeTerminal !== true ||
@@ -52,6 +53,11 @@ export function parseComposerRun(
     if (mode !== 'auto' && mode !== 'live' && mode !== 'local')
       throw new ForgeError('VALIDATION_ERROR', 'Unknown run mode', 400);
     options.mode = mode;
+  }
+  if (permissionMode !== undefined) {
+    if (!isCliPermissionMode(permissionMode))
+      throw new ForgeError('VALIDATION_ERROR', 'Unknown permission mode', 400);
+    options.permissionMode = permissionMode;
   }
   if (thinkingLevel !== undefined) {
     if (

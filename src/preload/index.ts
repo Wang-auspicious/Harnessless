@@ -55,6 +55,8 @@ const bridge: ForgePreloadBridge = {
     ipcRenderer.invoke('harnessless:copy-quality-evidence-image', input),
   coordinatorApprovalSetting: enabled =>
     ipcRenderer.invoke('harnessless:coordinator-approval-setting', enabled),
+  inheritExternalMcpSetting: enabled =>
+    ipcRenderer.invoke('harnessless:inherit-external-mcp-setting', enabled),
   copyMessage: (text, html) =>
     ipcRenderer.invoke('harnessless:copy-message', text, html),
   pickDirectory: () => ipcRenderer.invoke('harnessless:pick-directory'),

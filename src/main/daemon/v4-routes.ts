@@ -1,3 +1,7 @@
+import {
+  CLI_PERMISSION_MODES,
+  isCliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
 import {parseComposerRun} from './composer-run-options.ts';
 import {parseBotRoomSessionId} from '../../shared/bot-group.ts';
 import {
@@ -504,6 +508,30 @@ export async function handleV4Route(
     return true;
   }
 
+  if (path === '/api/v4/settings/cli-runtime') {
+    if (method === 'GET') {
+      helpers.sendJson(res, 200, {
+        inheritExternalMcp: master.getInheritExternalMcp(),
+      });
+      return true;
+    }
+    if (method === 'PUT' || method === 'PATCH') {
+      const body = asRecord(await helpers.readJsonBody(req));
+      if (typeof body.inheritExternalMcp !== 'boolean') {
+        throw new ForgeError(
+          'VALIDATION_ERROR',
+          'inheritExternalMcp must be a boolean',
+          400,
+        );
+      }
+      const inheritExternalMcp = await master.setInheritExternalMcp(
+        body.inheritExternalMcp,
+      );
+      helpers.sendJson(res, 200, {inheritExternalMcp});
+      return true;
+    }
+  }
+
   if (method === 'GET' && path === '/api/v4/catchup') {
     helpers.sendJson(res, 200, {items: master.getCatchup()});
     return true;
@@ -937,14 +965,51 @@ export async function handleV4Route(
     }
     if (method === 'PATCH') {
       const body = asRecord(await helpers.readJsonBody(req));
-      const session = master.updateSessionMeta(sessionId, {
+      const permissionMode = optEnum(
+        body,
+        'permissionMode',
+        CLI_PERMISSION_MODES,
+      );
+      let session = master.updateSessionMeta(sessionId, {
         mode: optEnum(body, 'mode', VALID_MODES),
         executionMode: optEnum(body, 'executionMode', VALID_EXEC_MODES),
         title: optString(body, 'title', '', 200) || undefined,
       });
+      if (permissionMode !== undefined) {
+        session = await master.updateSessionPermissionMode(
+          sessionId,
+          permissionMode,
+        );
+      }
       helpers.sendJson(res, 200, {session});
       return true;
     }
+  }
+
+  const sessionPermissionMatch =
+    /^\/api\/v4\/sessions\/([^/]+)\/permission-mode$/.exec(path);
+  if (
+    sessionPermissionMatch &&
+    (method === 'PUT' || method === 'PATCH' || method === 'POST')
+  ) {
+    const sessionId = decodeURIComponent(sessionPermissionMatch[1]!);
+    if (master.isConversationRemoved(sessionId)) {
+      throw new ForgeError('NOT_FOUND', 'Conversation was removed.', 404);
+    }
+    const body = asRecord(await helpers.readJsonBody(req));
+    if (!isCliPermissionMode(body.permissionMode)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid permissionMode value',
+        400,
+      );
+    }
+    const session = await master.updateSessionPermissionMode(
+      sessionId,
+      body.permissionMode,
+    );
+    helpers.sendJson(res, 200, {session});
+    return true;
   }
 
   const convertTeamMatch =

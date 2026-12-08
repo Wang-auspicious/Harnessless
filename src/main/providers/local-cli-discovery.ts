@@ -28,10 +28,17 @@ import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts'
  */
 
 import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../shared/cli-permission-mode.ts';
+import {
+  cliMcpIsolationArgs,
+  cliPermissionLaunchArgs,
+} from '../../shared/cli-permission-support.ts';
+import {
   invokeCodexAppServer,
   type CodexDecisionSession,
 } from '../codex/codex-app-server-session.ts';
-import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
 import {
@@ -2347,7 +2354,10 @@ async function invokeLocalCliUnchecked(
       req.sessionFile && !req.strictToolFree,
     );
     const isolatePiExtensions = Boolean(
-      req.isolateExtensions || req.strictToolFree || benchmarkModelLocked(),
+      req.isolateExtensions ||
+      !req.inheritExternalMcp ||
+      req.strictToolFree ||
+      benchmarkModelLocked(),
     );
     if (isolatePiExtensions) {
       args.push('--no-extensions');
@@ -2432,7 +2442,10 @@ async function invokeLocalCliUnchecked(
     } else {
       if (req.enableTools) {
         args.push(
-          '--sandbox',
+          ...cliPermissionLaunchArgs(
+            'agy',
+            req.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+          ),
           '--add-dir',
           cwd,
           '--disable-slash-commands',
@@ -2508,14 +2521,24 @@ async function invokeLocalCliUnchecked(
         '--print',
         '--input-format',
         'stream-json',
-        '--permission-prompt-tool',
-        'stdio',
+        ...cliPermissionLaunchArgs(
+          'claude',
+          req.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+        ),
+        ...cliMcpIsolationArgs('claude', Boolean(req.inheritExternalMcp)),
       );
       if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
       if (req.toolsOverride !== undefined)
         args.push('--tools', req.toolsOverride);
       if (hostBridgeArgs.length > 0) args.push(...hostBridgeArgs);
     } else {
+      args.push(
+        ...cliPermissionLaunchArgs(
+          'claude',
+          req.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
+        ),
+        ...cliMcpIsolationArgs('claude', Boolean(req.inheritExternalMcp)),
+      );
       if (req.resumeSessionId) args.push('--resume', req.resumeSessionId);
       if (hostBridgeArgs.length > 0) args.push(...hostBridgeArgs);
       args.push('-p', combinedPrompt);
