@@ -15,6 +15,7 @@ import {
   buildCliImageArgs,
   type HostBridgeLaunchConfig,
 } from './host-control-plane-bridge.ts';
+import {ensurePiShellDescriptionExtension} from './pi-shell-description-extension.ts';
 import type {ResolvedInputImage} from '../media/local-media-store.ts';
 import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts';
 /**
@@ -1843,6 +1844,7 @@ export function parsePiJsonlOutput(stdout: string): {
         write: 'Write',
         edit: 'Edit',
         bash: 'Bash',
+        powershell: 'PowerShell',
       };
       const name = canonical[evt.toolName] ?? evt.toolName;
       const input = ['Read', 'Edit', 'Write'].includes(name)
@@ -2406,6 +2408,23 @@ async function invokeLocalCliUnchecked(
     // Keep --no-extensions so only the explicit -e host bridge loads without user global extension noise.
     if (hostBridgeArgs.length > 0) {
       args.push(...hostBridgeArgs);
+    } else if (req.enableTools && !req.strictToolFree) {
+      const requestedTools = req.toolsOverride
+        ?.split(',')
+        .map(s => s.trim().toLowerCase())
+        .filter(Boolean);
+      const allowsShell =
+        !requestedTools ||
+        requestedTools.includes('bash') ||
+        requestedTools.includes('powershell');
+      if (allowsShell) {
+        args.push(
+          '-e',
+          ensurePiShellDescriptionExtension({
+            directNodeEntry: cli.directNodeEntry,
+          }),
+        );
+      }
     }
     if (imageArgs.extraArgs.length > 0) {
       args.push(...imageArgs.extraArgs);

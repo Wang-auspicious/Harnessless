@@ -1,4 +1,5 @@
 import {BOT_QUIET_MARKER} from '../../shared/bot-quiet-result.ts';
+import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
 import type {BotManifest} from '../../shared/bot-workspace.ts';
 import type {BotWorkspaceStore} from './bot-workspace.ts';
 
@@ -8,6 +9,7 @@ export interface BotIdentityPromptInput {
   readonly roomName: string;
   readonly isHomeRoom: boolean;
   readonly peerNames?: readonly string[];
+  readonly language?: 'en' | 'zh-CN';
 }
 
 function clipSection(raw: string | null | undefined, maxChars: number): string {
@@ -44,7 +46,14 @@ function formatActiveBotItems(
 export function buildBotIdentitySystemPrompt(
   input: BotIdentityPromptInput,
 ): string {
-  const {botWorkspaces, bot, roomName, isHomeRoom, peerNames = []} = input;
+  const {
+    botWorkspaces,
+    bot,
+    roomName,
+    isHomeRoom,
+    peerNames = [],
+    language = 'zh-CN',
+  } = input;
   const soul = clipSection(botWorkspaces.readDocument(bot.id, 'SOUL.md'), 3000);
   const memory = clipSection(botWorkspaces.readPromptMemory(bot.id), 2400);
   const activeItems = formatActiveBotItems(botWorkspaces, bot.id);
@@ -58,6 +67,7 @@ export function buildBotIdentitySystemPrompt(
       'Persistent session: your native room transcript persists across turns in this room and is isolated from your Home chat.',
     'Inspection & read-only discipline: you may use read-only file/shell inspection (`read`, `bash` read commands) to verify real source files, tests, or git state before making claims. Never edit project source files directly inside a group room; code edits must be delegated to isolated worktree workers.',
     'Conciseness rule: lead with your core conclusion in 1 sentence, followed by crisp evidence-backed bullets (prefer under ~180 words unless a spec requires exact items). Do not repeat points already settled.',
+    turnCommunicationContract(language === 'en'),
     !isHomeRoom &&
       'Natural convergence rule: writing @Name wakes that peer for another turn. Only @Name a peer when you have a concrete unresolved question, blocker, or handoff for them. Once your point is complete or consensus is reached, end cleanly WITHOUT @mentioning anyone.',
     !isHomeRoom &&

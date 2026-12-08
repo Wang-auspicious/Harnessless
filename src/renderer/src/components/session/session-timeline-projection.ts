@@ -420,6 +420,12 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
   const durationMs =
     typeof payload.durationMs === 'number' ? payload.durationMs : undefined;
   const inputObj = asRecord(payload.input) ?? asRecord(payload.toolInput);
+  const description =
+    asString(payload.description).trim() ||
+    asString(inputObj?.description).trim() ||
+    asString(inputObj?.toolSummary).trim() ||
+    undefined;
+  const batchLabel = asString(payload.batchLabel).trim() || undefined;
   const failed =
     entry.status === 'failed' ||
     entry.status === 'interrupted' ||
@@ -440,6 +446,8 @@ function mapToolEntry(entry: SessionJournalEntry): TimelineToolItem {
     fileChange,
     fileRead: readFileOutput(payload.fileRead),
     command,
+    description,
+    batchLabel,
     addedLines: fileChange?.added,
     removedLines: fileChange?.removed,
     durationMs,

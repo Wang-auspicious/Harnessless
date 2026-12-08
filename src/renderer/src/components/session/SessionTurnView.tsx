@@ -317,6 +317,7 @@ export function SessionTurnView({
           <ClaudeToolActivityStack
             items={block.items}
             language={language}
+            batchLabel={block.items.find(item => item.batchLabel)?.batchLabel}
             onOpenLightbox={onOpenLightbox}
           />
         </div>

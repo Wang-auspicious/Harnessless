@@ -1,4 +1,5 @@
 import type {ShellToolTrace} from '../../../../shared/v4-types.ts';
+import {extractToolDescription} from '../../../../shared/tool-description-fields.ts';
 import {readWebFetchInput} from '../../../../shared/web-fetch-input.ts';
 import {inferToolCategory, toolIdentifier} from '../v4/chat-tool-summary.ts';
 import {
@@ -321,6 +322,8 @@ function extractTargetFromInput(
 ): string | undefined {
   if (!input) return undefined;
   const keys = [
+    'description',
+    'toolSummary',
     'url',
     'query',
     'pattern',
@@ -444,7 +447,13 @@ export function formatToolLabel(
 
   if (kind === 'bash') {
     const embedded = /^(?:bash|powershell|sh)\s+(.+)$/is.exec(item.name)?.[1];
-    const shellInput = {...item, command: item.command ?? embedded};
+    const shellDesc =
+      item.description?.trim() || extractToolDescription(item.input);
+    const shellInput = {
+      ...item,
+      command: item.command ?? embedded,
+      ...(shellDesc ? {description: shellDesc} : {}),
+    };
     return formatShell
       ? formatShell(shellInput, language)
       : defaultShellTitle(shellInput, language);
@@ -453,6 +462,28 @@ export function formatToolLabel(
   const id = toolIdentifier(item.name);
   const category = inferToolCategory(item.name);
   const hostEntry = HOST_TOOL_LABELS[id];
+  const explicitDesc =
+    (kind === 'agent' || kind === 'mcp' || Boolean(hostEntry)) &&
+    category !== 'read' &&
+    category !== 'edit' &&
+    category !== 'write' &&
+    category !== 'grep' &&
+    category !== 'glob'
+      ? item.description?.trim() || extractToolDescription(item.input)
+      : undefined;
+  if (explicitDesc && !/^chief-[0-9a-f]{10,}$/i.test(explicitDesc)) {
+    return item.state === 'failed'
+      ? {
+          verb: t(language, '执行失败', 'Failed'),
+          summary: explicitDesc,
+          primarySummary: true,
+        }
+      : {
+          verb: explicitDesc,
+          summary: '',
+          primarySummary: true,
+        };
+  }
   const vocab =
     hostEntry ??
     GENERIC_TOOL_VERBS[

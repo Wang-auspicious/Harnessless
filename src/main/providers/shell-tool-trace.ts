@@ -1,4 +1,8 @@
 import type {PostAttachment, ShellToolTrace} from '../../shared/v4-types.ts';
+import {
+  extractToolCommand,
+  extractToolDescription,
+} from '../../shared/tool-description-fields.ts';
 
 export interface ShellCall {
   readonly id: string;
@@ -71,12 +75,7 @@ function extractTextOutput(content: unknown): string | undefined {
 }
 
 function extractCommandString(args: TraceEvent | undefined): string | null {
-  if (!args) return null;
-  for (const key of ['command', 'cmd', 'CommandLine', 'script']) {
-    const val = args[key];
-    if (typeof val === 'string' && val.trim().length > 0) return val;
-  }
-  return null;
+  return extractToolCommand(args) ?? null;
 }
 
 /** Pair provider call IDs with their terminal results, preserving multiline output and out-of-order arrivals. */
@@ -140,10 +139,7 @@ export class ShellToolCalls {
         state: pending ? pending.state : 'running',
         shell: {
           command,
-          description:
-            typeof args?.description === 'string'
-              ? args.description
-              : undefined,
+          description: extractToolDescription(args),
           runInBackground: args?.run_in_background === true,
           ...(pending?.output !== undefined ? {output: pending.output} : {}),
           ...(pending?.toolUseResult !== undefined

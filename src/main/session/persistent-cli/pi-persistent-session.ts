@@ -17,6 +17,7 @@ import {
   NdjsonLineFramer,
 } from '../../providers/jsonl-rpc-transport.ts';
 import {buildCliHostBridgeArgs} from '../../providers/host-control-plane-bridge.ts';
+import {ensurePiShellDescriptionExtension} from '../../providers/pi-shell-description-extension.ts';
 import {resolveNormalizedModelLaunch} from '../../providers/agent-model-probe.ts';
 import {
   getDiscoveredCli,
@@ -234,6 +235,13 @@ export class PiPersistentSession implements PersistentCliHandle {
 
     if (hostBridgeArgs.length > 0) {
       args.push(...hostBridgeArgs);
+    } else if (!spec.readOnly) {
+      args.push(
+        '-e',
+        ensurePiShellDescriptionExtension({
+          directNodeEntry: cli.directNodeEntry,
+        }),
+      );
     }
 
     const exe = cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath!;
