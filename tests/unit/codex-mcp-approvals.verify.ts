@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   CodexApprovals,
   MCP_ELICITATION,
-} from '../../src/main/providers/codex-approvals.ts';
+} from '../../src/main/codex/codex-approvals.ts';
+import {initializeCodexAppServerConnection} from '../../src/main/codex/codex-app-server-handshake.ts';
+import {buildCodexThreadOpenConfig} from '../../src/main/codex/codex-thread-config.ts';
 import {answerNativeProviderPrompt} from '../../src/main/providers/native-provider-prompts.ts';
 import type {NativeProviderPrompt} from '../../src/shared/native-provider-prompt.ts';
 
@@ -45,7 +47,7 @@ test('Codex returns exactly one result on the original request and resumes idle 
   await answerNativeProviderPrompt(prompts[0]!.id, {action: 'allow'});
   assert.deepEqual(replies, [{id: 0, action: 'accept', content: {}}]);
   assert.equal(waiting.includes(false), false);
-  t.mock.timers.tick(90_000);
+  t.mock.timers.tick(300_000);
   assert.equal(prompts.at(-1)?.status, 'expired');
   assert.deepEqual(replies[1], {id: 1, action: 'cancel'});
   assert.equal(waiting.at(-1), false);
@@ -298,4 +300,98 @@ test('unattended Codex Workers decline requests to extend file or command permis
     );
   }
   assert.deepEqual(replies, Array(3).fill({decision: 'cancel'}));
+});
+
+test('full-access mode auto-accepts mounted harnessless tools and native approvals while keeping external MCP forms interactive', async () => {
+  const prompts: NativeProviderPrompt[] = [];
+  const replies: object[] = [];
+  const approvals = new CodexApprovals(
+    p => prompts.push(p),
+    () => {},
+  );
+  const fullScope = {...scope, permissionMode: 'full-access' as const};
+  approvals.receive(0, MCP_ELICITATION, request, fullScope, r =>
+    replies.push(r),
+  );
+  approvals.receive(
+    1,
+    'item/commandExecution/requestApproval',
+    {threadId: 'thread', turnId: 'turn', command: 'npm test'},
+    fullScope,
+    r => (replies as object[]).push(r),
+  );
+  assert.deepEqual(replies, [
+    {action: 'accept', content: {}},
+    {decision: 'accept'},
+  ]);
+  assert.equal(prompts.length, 0);
+
+  approvals.receive(
+    2,
+    MCP_ELICITATION,
+    {
+      ...request,
+      serverName: 'node_repl',
+      _meta: {},
+      message: 'Run external MCP?',
+    },
+    fullScope,
+    r => (replies as object[]).push(r),
+  );
+  assert.equal(prompts.length, 1);
+  await answerNativeProviderPrompt(prompts[0]!.id, {action: 'allow'});
+  assert.deepEqual(replies.at(-1), {action: 'accept', content: {}});
+  approvals.close();
+});
+
+test('Codex handshake and thread config apply permissionMode and inheritExternalMcp isolation', async () => {
+  const sent: Array<{method: string; params?: Record<string, unknown>}> = [];
+  await initializeCodexAppServerConnection({
+    request: async (method, params) => {
+      sent.push({method, params});
+      return {};
+    },
+    notify: (method, params) => {
+      sent.push({method, params});
+    },
+  });
+  assert.equal(sent[0]?.method, 'initialize');
+  assert.deepEqual((sent[0]?.params as {capabilities?: unknown}).capabilities, {
+    experimentalApi: true,
+    requestAttestation: false,
+    mcpServerOpenaiFormElicitation: false,
+    extensions: {'openai/standard-form-input': {}},
+  });
+  assert.equal(sent[1]?.method, 'initialized');
+
+  const isolated = buildCodexThreadOpenConfig({
+    permissionMode: 'full-access',
+    inheritExternalMcp: false,
+    hostTools: true,
+    servers: {
+      harnessless: {command: 'node'},
+      node_repl: {command: 'node'},
+    },
+  });
+  assert.equal(isolated.approvalPolicy, 'never');
+  assert.equal(isolated.sandbox, 'danger-full-access');
+  assert.equal(isolated.config?.['mcp_servers.node_repl.enabled'], false);
+  assert.equal(isolated.config?.['mcp_servers.harnessless.enabled'], undefined);
+
+  const inherited = buildCodexThreadOpenConfig({
+    permissionMode: 'full-access',
+    inheritExternalMcp: true,
+    hostTools: true,
+    servers: {
+      harnessless: {command: 'node'},
+      node_repl: {command: 'node'},
+    },
+  });
+  assert.equal(inherited.config?.['mcp_servers.node_repl.enabled'], undefined);
+
+  const readOnly = buildCodexThreadOpenConfig({
+    permissionMode: 'full-access',
+    readOnly: true,
+  });
+  assert.equal(readOnly.sandbox, 'read-only');
 });

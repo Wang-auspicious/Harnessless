@@ -67,7 +67,7 @@ import {
   normalizePlanUpdatePayload,
   startHostToolBridgeServer,
 } from './host-tool-bridge-server.ts';
-import {PersistentCliUnsupportedError} from './persistent-cli/codex-persistent-session.ts';
+import {PersistentCliUnsupportedError} from '../codex/codex-app-server-session.ts';
 import {
   isPersistentCliId,
   PersistentCliPool,

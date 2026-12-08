@@ -28,9 +28,10 @@ import type {NativeProviderPrompt} from '../../shared/native-provider-prompt.ts'
  */
 
 import {
-  invokeCodexDecision,
+  invokeCodexAppServer,
   type CodexDecisionSession,
-} from './codex-decision.ts';
+} from '../codex/codex-app-server-session.ts';
+import type {CliPermissionMode} from '../../shared/cli-permission-mode.ts';
 import {WebFetchReceipts} from './web-fetch-receipts.ts';
 import {ShellToolCalls, type ShellCall} from './shell-tool-trace.ts';
 import {
@@ -200,6 +201,8 @@ export interface LocalCliInvokeRequest {
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
+  readonly permissionMode?: CliPermissionMode;
+  readonly inheritExternalMcp?: boolean;
   readonly isolateExtensions?: boolean;
   readonly extraEnv?: Readonly<Record<string, string>>;
   readonly inputImages?: readonly ResolvedInputImage[];
@@ -2253,18 +2256,12 @@ async function invokeLocalCliUnchecked(
       exitCode: null,
       timedOut: false,
     };
-  if (
-    req.cliId === 'codex' &&
-    (req.strictToolFree ||
-      req.hostToolsOnly ||
-      req.scopedWorktree ||
-      (req.enableTools && req.onNativePrompt))
-  ) {
+  if (req.cliId === 'codex') {
     const request =
       !req.scopedWorktree && !req.strictToolFree && runtimeCliBridgeEnv
         ? {...req, extraEnv: {...runtimeCliBridgeEnv, ...req.extraEnv}}
         : req;
-    return invokeCodexDecision(
+    return invokeCodexAppServer(
       cli.directNodeEntry ? nodeExecutable() : cli.resolvedPath,
       cli.directNodeEntry ? [cli.directNodeEntry] : [],
       request,
@@ -2323,7 +2320,7 @@ async function invokeLocalCliUnchecked(
   let args: string[] = [];
   let stdinText: string | null = null;
   let tempDir: string | null = null;
-  let outputFile: string | null = null;
+  const outputFile: string | null = null;
   const streamClaudePlan =
     req.cliId === 'claude' &&
     Boolean(
@@ -2336,11 +2333,6 @@ async function invokeLocalCliUnchecked(
     ) &&
     !req.strictToolFree;
   const claudeHost = streamClaudePlan && req.enableTools && req.onNativePrompt;
-  const streamCodexPlan =
-    req.cliId === 'codex' &&
-    Boolean(
-      req.onPlan || req.onShellCalls || req.enableTools || req.onNativeImage,
-    );
 
   const normalizedLaunch = resolveNormalizedModelLaunch(
     req.cliId,
@@ -2459,42 +2451,6 @@ async function invokeLocalCliUnchecked(
         );
       }
     }
-  } else if (req.cliId === 'codex') {
-    tempDir = mkdtempSync(join(tmpdir(), 'forge-codex-'));
-    outputFile = join(tempDir, 'last-msg.txt');
-    args = cli.directNodeEntry ? [cli.directNodeEntry] : [];
-    const usePersistentCodex = Boolean(
-      req.persistSession && !req.strictToolFree,
-    );
-    if (req.resumeSessionId && !req.strictToolFree) {
-      args.push('exec', 'resume', req.resumeSessionId);
-    } else {
-      args.push('exec');
-    }
-    if (streamCodexPlan) args.push('--json');
-    if (model) args.push('-m', model);
-    if (effectiveThinking) {
-      args.push('-c', `model_reasoning_effort="${effectiveThinking}"`);
-    }
-    args.push('-c', 'notify=[]');
-    if (hostBridgeArgs.length > 0) {
-      args.push(...hostBridgeArgs);
-    }
-    if (imageArgs.extraArgs.length > 0) {
-      args.push(...imageArgs.extraArgs);
-    }
-    if (!usePersistentCodex && !req.resumeSessionId) {
-      args.push('--ephemeral');
-    }
-    args.push(
-      '--skip-git-repo-check',
-      '--color',
-      'never',
-      '-o',
-      outputFile,
-      '-',
-    );
-    stdinText = combinedPrompt;
   } else if (req.cliId === 'opencode') {
     args = ['run'];
     if (model) args.push('--model', model);
@@ -2747,67 +2703,6 @@ async function invokeLocalCliUnchecked(
       if (streamClaudePlan && req.onPlan) {
         const plan = claudePlan.observe(event);
         if (plan) req.onPlan(plan);
-      } else if (
-        streamCodexPlan &&
-        event?.item?.type === 'todo_list' &&
-        event.type !== 'item.failed' &&
-        !event.error &&
-        event.item.status !== 'failed'
-      ) {
-        const plan = readProviderPlan(event.item.items);
-        if (plan) req.onPlan?.(plan);
-      } else if (
-        streamCodexPlan &&
-        (event?.type === 'item.started' || event?.type === 'item.completed') &&
-        event?.item &&
-        typeof event.item === 'object' &&
-        (event.item.type === 'command_execution' ||
-          event.item.type === 'mcp_tool_call' ||
-          event.item.type === 'file_change')
-      ) {
-        const item = event.item as Record<string, unknown>;
-        const callId =
-          typeof item.id === 'string'
-            ? item.id
-            : `codex-${String(item.type)}-${Date.now()}`;
-        const toolName =
-          item.type === 'command_execution'
-            ? 'Bash'
-            : item.type === 'file_change'
-              ? 'Edit'
-              : typeof item.tool === 'string'
-                ? item.tool
-                : 'mcp_tool';
-        if (event.type === 'item.started') {
-          req.onToolEvent?.({
-            phase: 'start',
-            callId,
-            toolName,
-            args:
-              item.arguments && typeof item.arguments === 'object'
-                ? (item.arguments as Record<string, unknown>)
-                : typeof item.command === 'string'
-                  ? {command: item.command}
-                  : undefined,
-          });
-        } else {
-          const exitCode =
-            typeof item.exit_code === 'number' ? item.exit_code : 0;
-          const ok = item.status !== 'failed' && exitCode === 0;
-          const summary =
-            typeof item.aggregated_output === 'string'
-              ? item.aggregated_output.slice(0, 1200)
-              : typeof item.result === 'string'
-                ? item.result.slice(0, 1200)
-                : '';
-          req.onToolEvent?.({
-            phase: 'end',
-            callId,
-            toolName,
-            ok,
-            summary,
-          });
-        }
       } else if (req.cliId === 'pi' && event?.type === 'message_update') {
         const update = event.assistantMessageEvent;
         if (update?.type === 'text_delta' && typeof update.delta === 'string') {
@@ -3181,7 +3076,7 @@ async function invokeLocalCliUnchecked(
     child.stdout.on('data', chunk => {
       if (!settled) watchdog.touch();
       stdout += String(chunk);
-      if (streamClaudePlan || streamCodexPlan || req.cliId === 'pi') {
+      if (streamClaudePlan || req.cliId === 'pi') {
         const lines = (partial + chunk).split('\n');
         partial = lines.pop() ?? '';
         for (const line of lines) observeLine(line);

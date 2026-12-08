@@ -42,7 +42,7 @@ import {
   isPersistentCliId,
   type PersistentCliPool,
 } from '../session/persistent-cli/persistent-cli-pool.ts';
-import {PersistentCliUnsupportedError} from '../session/persistent-cli/codex-persistent-session.ts';
+import {PersistentCliUnsupportedError} from '../codex/codex-app-server-session.ts';
 import {buildBotIdentitySystemPrompt} from './bot-identity-prompt.ts';
 import {
   BotGroupStore,

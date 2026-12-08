@@ -5,8 +5,8 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {
   CodexDecisionSession,
-  invokeCodexDecision,
-} from '../../src/main/providers/codex-decision.ts';
+  invokeCodexAppServer,
+} from '../../src/main/codex/codex-app-server-session.ts';
 
 test('decision steps reuse one process and native thread; abort and model changes invalidate the lease', async () => {
   const root = mkdtempSync(join(tmpdir(), 'decision-session-'));
@@ -42,7 +42,7 @@ test('decision steps reuse one process and native thread; abort and model change
     model = 'chosen',
     signal?: AbortSignal,
   ) =>
-    invokeCodexDecision(
+    invokeCodexAppServer(
       process.execPath,
       [file],
       {
