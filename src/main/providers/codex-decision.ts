@@ -1,3 +1,5 @@
+import {CodexApprovals, isCodexApproval} from './codex-approvals.ts';
+import {buildCliHostBridgeArgs} from './host-control-plane-bridge.ts';
 import {spawn} from 'node:child_process';
 import {readProviderPlan} from '../orchestration/conversation-plan.ts';
 import {tmpdir} from 'node:os';
@@ -74,7 +76,12 @@ function openConnection(
       ]) {
     args.push('--disable', feature);
   }
-  if (tools) args.push('--enable', 'default_mode_request_user_input');
+  if (tools)
+    args.push(
+      '--enable',
+      'default_mode_request_user_input',
+      ...buildCliHostBridgeArgs('codex', tools.hostBridge),
+    );
   const child = spawn(executable, args, {
     cwd,
     env: tools?.extraEnv ? {...process.env, ...tools.extraEnv} : process.env,
@@ -97,7 +104,10 @@ function openConnection(
       return closed;
     },
     send(message: object) {
-      if (!closed) child.stdin.write(JSON.stringify(message) + '\n');
+      if (closed || child.stdin.destroyed || child.stdin.writableEnded)
+        return false;
+      child.stdin.write(JSON.stringify(message) + '\n');
+      return true;
     },
     close() {
       if (closed) return;
@@ -173,6 +183,7 @@ export class CodexDecisionSession {
       prefix,
       model,
       req.systemPrompt,
+      tools?.hostBridge,
       tools?.cwd,
       tools?.readOnly,
     ]);
@@ -227,17 +238,29 @@ export class CodexDecisionSession {
             ? idleTimeoutMs * 4
             : 900_000,
         );
+      let waitingQuestions = false;
+      let waitingApprovals = false;
+      const syncIdle = () => {
+        if (waitingQuestions || waitingApprovals) watchdog.pause();
+        else watchdog.resume();
+      };
+      const approvals = new CodexApprovals(tools?.onNativePrompt, waiting => {
+        waitingApprovals = waiting;
+        syncIdle();
+      });
       const questions = tools?.onNativePrompt
-        ? new CodexNativeQuestions(tools.onNativePrompt, waiting => {
-            if (waiting) watchdog.pause();
-            else if (!settled) watchdog.resume();
+        ? new CodexNativeQuestions(tools?.onNativePrompt, waiting => {
+            waitingQuestions = waiting;
+            syncIdle();
           })
         : undefined;
+
       const finish = (error = '', timedOut = false, aborted = false) => {
         if (settled) return;
         settled = true;
         watchdog.dispose();
         questions?.close();
+        approvals.close();
         shellCalls.settleOrphanedCalls(
           error || 'Codex closed this turn before a shell result arrived.',
         );
@@ -340,14 +363,20 @@ export class CodexDecisionSession {
             )
           )
             return;
-          if (
-            ev.method === 'item/commandExecution/requestApproval' ||
-            ev.method === 'item/fileChange/requestApproval'
-          ) {
-            send({
+          if (isCodexApproval(ev.method)) {
+            approvals.receive(
               id,
-              result: {decision: req.readOnly ? 'decline' : 'accept'},
-            });
+              ev.method,
+              ev.params ?? {},
+              {
+                threadId: conn.threadId,
+                turnId,
+                cwd,
+                mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
+                hasGroundedChange: tools.hasGroundedChange,
+              },
+              result => send({id, result}),
+            );
           } else {
             send({
               id,
@@ -365,6 +394,7 @@ export class CodexDecisionSession {
           ev.params?.requestId !== undefined
         ) {
           questions?.settle(ev.params.requestId, 'cancelled');
+          approvals.resolved(ev.params.requestId);
           return;
         }
         if (ev.error) return finish(ev.error.message || 'Codex 请求失败。');
@@ -383,7 +413,7 @@ export class CodexDecisionSession {
                 developerInstructions: req.systemPrompt,
                 ...(req.readOnly
                   ? {sandbox: 'read-only', approvalPolicy: 'never'}
-                  : {sandbox: 'workspace-write', approvalPolicy: 'never'}),
+                  : {sandbox: 'workspace-write', approvalPolicy: 'on-request'}),
                 allowProviderModelFallback: false,
               },
             });

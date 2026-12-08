@@ -17,6 +17,11 @@ import {ForgeRuntime} from '../../src/main/daemon/runtime.ts';
 import {WorkspaceSuiteEngine} from '../../src/main/orchestration/workspace-suite-engine.ts';
 import {ForgeStore} from '../../src/main/persistence/database.ts';
 import {runParallelCodebaseGrounding} from '../../src/main/spec-workflow/codebase-grounding.ts';
+import {
+  listDocAnnotations,
+  resolveDocAnnotation,
+  voteOnDocAnnotation,
+} from '../../src/main/spec-workflow/doc-review-annotations.ts';
 import {parseDocFrontmatter} from '../../src/main/spec-workflow/doc-consistency-gate.ts';
 import {
   SpecWorkflowService,
@@ -245,6 +250,25 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
     service.submitDecision(started.id, {
       answers: {'OQ-H1': 'Use 30s default timeout with user override.'},
       confirmSpec: true,
+    });
+    assert.throws(() => service.freezeWorkflow(started.id), /阻塞级文档批注/);
+    const annotation = listDocAnnotations(targetWs).annotations.find(
+      item => item.severity === 'blocking',
+    )!;
+    for (const role of annotation.requiredRoles) {
+      voteOnDocAnnotation(targetWs, annotation.id, {
+        actorId: role,
+        actorName: role,
+        role,
+        stance: 'agree',
+        note: 'Timeout boundary recorded.',
+      });
+    }
+    resolveDocAnnotation(targetWs, annotation.id, {
+      status: 'resolved',
+      resolvedBy: 'chief-supervisor',
+      actorRole: 'chief',
+      resolutionNote: 'Review votes recorded.',
     });
     assert.throws(
       () => service.freezeWorkflow(started.id),

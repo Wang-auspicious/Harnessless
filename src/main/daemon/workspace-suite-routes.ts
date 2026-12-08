@@ -4,6 +4,7 @@
  * the exact same server, SQLite WAL database, and authentication surface.
  */
 
+import {pendingNativeInboxItems} from '../providers/native-provider-prompts.ts';
 import type {IncomingMessage, ServerResponse} from 'node:http';
 import type {WorkspaceSuiteEngine} from '../orchestration/workspace-suite-engine.ts';
 import type {
@@ -664,7 +665,12 @@ export async function handleWorkspaceSuiteRoute(
   if (method === 'GET' && path === '/api/v4/inbox') {
     const category = url.searchParams.get('category') as InboxCategory | null;
     helpers.sendJson(res, 200, {
-      items: store.suite.listInbox(category ?? undefined),
+      items: [
+        ...(!category || category === 'approvals'
+          ? pendingNativeInboxItems()
+          : []),
+        ...store.suite.listInbox(category ?? undefined),
+      ],
     });
     return true;
   }

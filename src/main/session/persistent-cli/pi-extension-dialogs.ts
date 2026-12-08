@@ -215,6 +215,8 @@ export class PiExtensionDialogBridge {
     registerNativeProviderPrompt(promptId, answer => {
       const active = this.pending.get(key);
       if (!active) return;
+      if (answer.action === 'cancel')
+        throw new Error('Pi requires an explicit reply.');
       this.cleanupEntry(key, active);
       const payload = buildResponse(answer);
       this.sendFrame({

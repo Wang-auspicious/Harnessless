@@ -33,13 +33,14 @@ export interface NativeProviderPrompt {
   readonly title: string;
   readonly detail?: string;
   readonly status: NativeProviderPromptStatus;
+  readonly mcpElicitation?: boolean;
   readonly personOnly?: boolean;
   readonly decision?: 'allow' | 'deny' | 'answer';
   readonly questions: readonly NativeProviderQuestion[];
 }
 
 export type NativeProviderAnswer =
-  | {readonly action: 'allow' | 'deny'}
+  | {readonly action: 'allow' | 'deny' | 'cancel'}
   | {
       readonly action: 'answer';
       readonly answers: readonly {selected: readonly number[]; other: string}[];
@@ -55,7 +56,8 @@ export function parseNativeProviderAnswer(
   value: unknown,
 ): NativeProviderAnswer {
   const {action, answers} = providerRecord(value);
-  if (action === 'allow' || action === 'deny') return {action};
+  if (action === 'allow' || action === 'deny' || action === 'cancel')
+    return {action};
   if (action !== 'answer' || !Array.isArray(answers) || answers.length > 32)
     throw new Error('Invalid provider reply.');
   return {

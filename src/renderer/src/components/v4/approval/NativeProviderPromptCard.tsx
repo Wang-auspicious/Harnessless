@@ -59,6 +59,14 @@ export function NativeProviderPromptCard({
               label: t(language, '拒绝', 'Deny'),
               choose: () => reply({action: 'deny'}),
             },
+            ...(prompt.mcpElicitation
+              ? [
+                  {
+                    label: t(language, '取消', 'Cancel'),
+                    choose: () => reply({action: 'cancel'}),
+                  },
+                ]
+              : []),
           ]}
         />
         {prompt.personOnly && (
@@ -165,6 +173,17 @@ export function NativeProviderPromptCard({
           </fieldset>
         ))}
         <div className="native-provider-actions flex gap-2">
+          {prompt.mcpElicitation && (
+            <NativeChatApprovalOption
+              label={t(language, '拒绝', 'Deny')}
+              primary={false}
+              urlRequest={false}
+              quiet
+              disabled={busy}
+              sending={false}
+              onClick={() => void reply({action: 'deny'})}
+            />
+          )}
           <NativeChatApprovalOption
             label={t(language, '关闭', 'Dismiss')}
             primary={false}
@@ -172,7 +191,9 @@ export function NativeProviderPromptCard({
             quiet
             disabled={busy}
             sending={false}
-            onClick={() => void reply({action: 'deny'})}
+            onClick={() =>
+              void reply({action: prompt.mcpElicitation ? 'cancel' : 'deny'})
+            }
           />
           <button
             type="submit"
@@ -199,7 +220,12 @@ export function NativeProviderPromptReceipt({
   prompt: NativeProviderPrompt;
   language: StudioLang;
 }) {
-  const provider = prompt.provider === 'codex' ? 'Codex' : 'Claude';
+  const provider =
+    prompt.provider === 'codex'
+      ? 'Codex'
+      : prompt.provider === 'pi'
+        ? 'Pi'
+        : 'Claude';
   const status =
     prompt.status === 'answered'
       ? prompt.decision === 'deny'
@@ -207,8 +233,8 @@ export function NativeProviderPromptReceipt({
         : prompt.decision === 'allow'
           ? t(
               language,
-              '已向 Claude 发送一次许可',
-              'One-time permission sent to Claude',
+              `已向 ${provider} 发送一次许可`,
+              `One-time permission sent to ${provider}`,
             )
           : t(
               language,
@@ -216,12 +242,12 @@ export function NativeProviderPromptReceipt({
               `Answers sent to ${provider}`,
             )
       : prompt.status === 'expired'
-        ? t(language, 'Claude 请求已超时', 'Claude request expired')
+        ? t(language, `${provider} 请求已超时`, `${provider} request expired`)
         : prompt.status === 'cancelled'
           ? t(
               language,
-              `${provider} 已撤回请求`,
-              `${provider} cancelled the request`,
+              `${provider} 请求已取消`,
+              `${provider} request cancelled`,
             )
           : prompt.status === 'terminal-only'
             ? t(
