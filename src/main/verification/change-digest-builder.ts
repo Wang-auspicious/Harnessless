@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {existsSync, readdirSync, readFileSync, realpathSync} from 'node:fs';
 import {basename, extname, join, relative, resolve, sep} from 'node:path';
 import {promisify} from 'node:util';
 import type {
@@ -645,9 +645,9 @@ export async function buildAcceptanceDigest(
     annotationGate,
   );
 
-  const isGitRepo = Boolean(
-    await runGit(workspacePath, ['rev-parse', '--is-inside-work-tree']),
-  );
+  const gitRoot = await runGit(workspacePath, ['rev-parse', '--show-toplevel']);
+  const isGitRepo =
+    !!gitRoot && !relative(gitRoot, realpathSync(workspacePath));
   const branch =
     (isGitRepo &&
       (await runGit(workspacePath, ['branch', '--show-current']))) ||

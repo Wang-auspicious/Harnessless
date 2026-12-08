@@ -56,6 +56,7 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {
+        mode: {type: 'string', enum: ['replace', 'append_phase', 'amend']},
         phases: {
           type: 'array',
           minItems: 1,
@@ -162,11 +163,12 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
   {
     name: 'repo_inspect',
     description:
-      'Inspect registered repositories in the workspace (omit repoId to list projects, or pass repoId to probe its files and verification commands).',
+      'For initial orientation use repoId and view="summary" to read the registered project and verification command. Omit repoId to list projects. Pass repoId without view for a full filesystem and Git probe.',
     inputSchema: {
       type: 'object',
       properties: {
         repoId: {type: 'string'},
+        view: {type: 'string', enum: ['summary']},
         focusQuery: {type: 'string'},
       },
     },
@@ -193,7 +195,6 @@ export const EXTRA_HOST_TOOLS: readonly HostControlToolDefinition[] = [
         },
         extraGuidance: {type: 'string'},
         bumpVersion: {type: 'boolean'},
-        confirmSpec: {type: 'boolean'},
         resolveFindings: {
           type: 'object',
           additionalProperties: {type: 'string'},

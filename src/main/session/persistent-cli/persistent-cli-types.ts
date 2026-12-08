@@ -30,6 +30,7 @@ export interface PersistentCliLaunchSpec {
   readonly thinkingLevel?: LocalCliInvokeRequest['thinkingLevel'];
   readonly systemPrompt?: string;
   readonly readOnly?: boolean;
+  readonly hostToolsOnly?: boolean;
   readonly sessionFile?: string;
   readonly resumeSessionId?: string;
   readonly persistSession?: boolean;
@@ -84,5 +85,6 @@ export function buildPersistentIdentity(spec: PersistentCliLaunchSpec): string {
     isolateExtensions: Boolean(spec.isolateExtensions),
     skillDirs: spec.skillDirs ?? [],
     hasHostBridge: Boolean(spec.hostBridge),
+    hostToolsOnly: Boolean(spec.hostToolsOnly),
   });
 }

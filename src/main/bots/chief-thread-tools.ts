@@ -1534,9 +1534,23 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 goal: spec.goal,
                 paths: spec.fileScope,
                 maxFiles: draft ? EMPTY_REPO_SCAFFOLD_MAX_FILES : maxFiles,
-                context:
+                context: [
                   capsule ??
-                  'Original thread brief (background): ' + thread.goal,
+                    'Original thread brief (background): ' + thread.goal,
+                  ...(draft
+                    ? [
+                        'Business request: ' + draft.rawRequest,
+                        'Grounding evidence: ' +
+                          JSON.stringify(draft.grounding.evidenceItems),
+                        'Unresolved review findings: ' +
+                          JSON.stringify(
+                            draft.critiqueFindings.filter(
+                              item => item.status === 'open',
+                            ),
+                          ),
+                      ]
+                    : []),
+                ].join('\n'),
                 isEn: source.language === 'en',
                 allowCli: true,
                 onExchange: (kind, text, model) =>
@@ -1743,6 +1757,10 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             expectedType: draftDocumentType(file),
           });
         }
+        master.specWorkflows.recordDraftDocuments(
+          draft.id,
+          documents.map(d => d.file),
+        );
         event(thread.id, 'draft-documents-written', {
           workflowId: draft.id,
           files: documents.map(d => d.file),
@@ -3857,8 +3875,33 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       if (!origin) deny('找不到可信的原始人类消息。');
       const scope = input.targetFiles ?? [];
       validatePaths(scope);
+      if (
+        input.threadKind === 'engineering' &&
+        !input.orchTaskId &&
+        !scope.length &&
+        input.autoStart !== false
+      )
+        deny(
+          'Engineering dispatch needs targetFiles listing the exact project-relative files or a frozen orchTaskId. Queue with autoStart=false or use discussionOnly for a text-only request.',
+        );
       const effectiveMode = input.mode ?? 'single_worker';
-      const readOnlyReviewIntent = isReadOnlyReviewThreadIntent(input);
+      const draftRepo =
+        input.repoId && source.authorizedRepoIds.includes(input.repoId)
+          ? store.getRepository(input.repoId)
+          : null;
+      const scopedDraft =
+        input.threadKind === 'engineering' &&
+        draftRepo &&
+        scope.length &&
+        ['pm-analyst', 'architect-lead', 'qa-visual-verifier'].includes(
+          input.botId ?? '',
+        ) &&
+        draftDocumentWorkflow(
+          master.specWorkflows.store.list(draftRepo.localPath),
+          scope,
+        );
+      const readOnlyReviewIntent =
+        !scopedDraft && isReadOnlyReviewThreadIntent(input);
       if (
         input.discussionOnly &&
         (scope.length ||

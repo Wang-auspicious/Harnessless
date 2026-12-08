@@ -133,6 +133,7 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
   const db = new DatabaseSync(join(dataDir, 'specwf.sqlite'));
   try {
     const botWorkspaces = new BotWorkspaceStore(dataDir);
+    botWorkspaces.update('pm-analyst', {model: 'opencode-go/glm-5.3-flash'});
     let invokeRound = 1;
     const seenSessionIds = new Set<string>();
 
@@ -328,7 +329,11 @@ test('Requirement-to-Spec closed loop enforces BotGroup blocking review, freeze 
       /drifted/,
     );
 
-    // 6. Re-freeze and verify strictly idempotent Living Tasks handoff
+    assert.throws(() => service.freezeWorkflow(started.id), /drifted/);
+    service.reviseWorkflow(started.id, {bumpVersion: true});
+    await service.runBotGroupReview(started.id);
+    assert.throws(() => service.freezeWorkflow(started.id), /human sign-off/);
+    service.submitDecision(started.id, {confirmSpec: true});
     service.freezeWorkflow(started.id);
     const firstHandoff = service.handoffToTasks(started.id, taskAdapter);
     assert.equal(firstHandoff.createdCount, 2);
@@ -442,6 +447,8 @@ test('Task dispatch enforces spec freeze drift gate, preserves real errors, and 
   const store = new ForgeStore(join(dataDir, 'gate.sqlite'));
   try {
     const botWorkspaces = new BotWorkspaceStore(dataDir);
+    botWorkspaces.update('pm-analyst', {model: 'opencode-go/glm-5.3-flash'});
+    botWorkspaces.update('independent-critic', {model: 'gpt-6-luna'});
     const botGroups = new BotGroupRuntime({
       db: store.db,
       botWorkspaces,
@@ -751,15 +758,41 @@ test('Partial review round with any failed reviewer cannot mark approved, claim 
       /no complete BotGroup review round/i,
     );
 
-    // Once both reviewers succeed, crossVendor becomes true and freeze succeeds
     failCritic = false;
+    botWorkspaces.update('architect-lead', {
+      model: 'opencode-go/deepseek-v4.1-flash',
+    });
+    const sameVendor = await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+    });
+    assert.equal(sameVendor.reviewRounds.at(-1)?.outcome, 'partial');
+    assert.throws(
+      () => service.freezeWorkflow(wf.id),
+      /no complete BotGroup review/,
+    );
+    botWorkspaces.update('architect-lead', {
+      model: 'opencode-go/glm-5.3-flash',
+    });
     const fullReviewed = await service.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
     });
-    const r2 = fullReviewed.reviewRounds[1]!;
+    const r2 = fullReviewed.reviewRounds.at(-1)!;
     assert.equal(r2.outcome, 'approved');
     assert.equal(r2.crossVendor, true);
     assert.equal(fullReviewed.status, 'ready_to_freeze');
+    failCritic = true;
+    const interrupted = await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+    });
+    assert.equal(interrupted.status, 'drafting');
+    assert.throws(
+      () => service.freezeWorkflow(wf.id),
+      /no complete BotGroup review round/,
+    );
+    failCritic = false;
+    await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+    });
     const frozen = service.freezeWorkflow(wf.id);
     assert.equal(frozen.status, 'frozen');
   } finally {
@@ -846,6 +879,13 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
       'utf8',
     );
 
+    await assert.rejects(
+      service.runBotGroupReview(wf.id, {
+        botIds: ['independent-critic', 'architect-lead'],
+        reviewStage: 'tasks_and_test',
+      }),
+      /Review the current specification/,
+    );
     await service.runBotGroupReview(wf.id, {
       botIds: ['independent-critic', 'architect-lead'],
       reviewStage: 'spec',
@@ -872,6 +912,14 @@ test('staged workflow skips stub dump, preserves specialist modular specs/tasks 
         'SPECIALIST_PRD_MARKER',
       ),
     );
+    assert.throws(
+      () => service.freezeWorkflow(wf.id),
+      /no complete BotGroup review round/,
+    );
+    await service.runBotGroupReview(wf.id, {
+      botIds: ['independent-critic', 'architect-lead'],
+      reviewStage: 'tasks_and_test',
+    });
     const frozen = service.freezeWorkflow(wf.id);
     assert.equal(frozen.status, 'frozen');
 

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync, mkdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
+import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
 import {
   checkDocAnnotationGate,
@@ -120,8 +121,10 @@ test('pointer-indexed built-in personas reference shared playbooks without dumpi
 });
 
 test('acceptance digest generates natural-language file index and gate status on non-git workspaces', async () => {
-  const ws = mkdtempSync(join(tmpdir(), 'harnessless-digest-'));
+  const parent = mkdtempSync(join(tmpdir(), 'harnessless-digest-'));
+  const ws = join(parent, 'project');
   try {
+    execFileSync('git', ['init', '--quiet', parent], {windowsHide: true});
     mkdirSync(join(ws, 'docs', 'changes', 'chg-sample'), {recursive: true});
     writeFileSync(
       join(ws, 'docs', 'changes', 'chg-sample', 'prd.md'),
@@ -134,12 +137,13 @@ test('acceptance digest generates natural-language file index and gate status on
       'utf8',
     );
     const digest = await buildAcceptanceDigest(ws);
+    assert.equal(digest.branch, 'non-git');
     assert.equal(digest.totalFiles, 2);
     assert.equal(digest.annotationGate.ok, true);
     assert.equal(digest.liveProbes.length, 1);
     assert.equal(digest.liveProbes[0]?.status, 'passed');
     assert.ok(digest.markdownTemplate.includes('变更摘要账单'));
   } finally {
-    rmSync(ws, {recursive: true, force: true});
+    rmSync(parent, {recursive: true, force: true});
   }
 });

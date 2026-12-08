@@ -95,6 +95,9 @@ export interface SpecReviewParticipant {
 
 export interface SpecReviewRound {
   readonly round: number;
+  readonly reviewStage?: 'spec' | 'tasks_and_test' | 'full';
+  readonly documentDigest?: string;
+  readonly specDigest?: string;
   readonly groupId: string;
   readonly threadId: string;
   readonly startedAt: string;
@@ -140,6 +143,7 @@ export interface SpecFreezeIntegrity {
 }
 
 export interface RequirementSpecWorkflow {
+  readonly triage?: import('../main/spec-workflow/blast-radius-triage.ts').BlastRadiusTriageResult;
   readonly id: string;
   readonly changeId: string;
   readonly workspacePath: string;
@@ -210,7 +214,7 @@ export function inferModelVendorFamily(modelLabel: string): string {
     return 'openai';
   if (lower.includes('qwen')) return 'qwen';
   if (lower.includes('minimax')) return 'minimax';
-  return lower.split(/[/:\s]+/)[0] || 'unknown';
+  return 'unknown';
 }
 
 export function detectCrossVendorCoverage(

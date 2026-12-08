@@ -127,9 +127,12 @@ test('combines real operations', () => assert.equal(add(add(2, 3), add(1, 4)), 1
       db: store.db,
       botWorkspaces,
       gateway: {
-        invokeAgentModel: async () => ({
+        invokeAgentModel: async (input: {agentId: string}) => ({
           text: 'APPROVE',
-          modelLabel: 'Fixture review',
+          modelLabel:
+            input.agentId === 'independent-critic'
+              ? 'codex · gpt-6-luna'
+              : 'pi · opencode-go/glm-5.3-flash',
           tokens: 0,
           outputTokens: 0,
         }),

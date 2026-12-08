@@ -1,7 +1,9 @@
+import {draftDocumentWorkflow} from '../spec-workflow/draft-document-gate.ts';
 import {createHash, randomUUID} from 'node:crypto';
 import {turnHostPermission} from './project-operation-permission.ts';
 import {
   askHostPermission,
+  askSpecSignoff,
   projectNativePromptToInbox,
 } from '../providers/native-provider-prompts.ts';
 import {existsSync, statSync} from 'node:fs';
@@ -26,6 +28,7 @@ import type {
   TaskProjectionAdapter,
 } from '../spec-workflow/spec-workflow-service.ts';
 import type {ReqRequirementSpec} from '../spec-workflow/req-lead-orchestrator.ts';
+import type {RequirementSpecWorkflow} from '../../shared/spec-workflow.ts';
 import {readAcceptancePlan} from '../verification/testing/acceptance-plan.ts';
 import type {RunAcceptance} from '../verification/testing/run-acceptance.ts';
 import type {ProviderKey} from '../orchestration/types.ts';
@@ -77,6 +80,26 @@ import {
 } from './turn-state-machine.ts';
 
 const COORDINATOR_BOT_ID = 'chief-supervisor';
+
+function reviewReceipt(workflow: RequirementSpecWorkflow) {
+  const round = workflow.reviewRounds.at(-1);
+  if (!round) return null;
+  return {
+    round: round.round,
+    stage: round.reviewStage ?? null,
+    outcome: round.outcome,
+    crossVendor: round.crossVendor,
+    replies: round.replies,
+    missingReviewers: round.participants
+      .filter(
+        p =>
+          !round.replies.some(
+            r => r.botId === p.botId && r.status !== 'failed',
+          ),
+      )
+      .map(p => p.botId),
+  };
+}
 const DOCUMENT_ORDER: readonly BotDocument[] = [
   'SOUL.md',
   'IDENTITY.md',
@@ -655,6 +678,7 @@ export class NativeSessionRunner {
   }
 
   private buildSystemPrompt(input: {
+    readonly hostToolsOnly: boolean;
     readonly session: MasterSession;
     readonly post: CollabPostRecord;
     readonly language: 'en' | 'zh-CN';
@@ -770,16 +794,19 @@ export class NativeSessionRunner {
       langInstruction,
       'Execution rules:',
       '- Aggregate unresolved product conflicts, material scope/architecture changes, major cost or delivery risks and exhausted repair budgets at the Chief. Use one decision_ask with background, alternatives, tradeoffs and a recommendation. A decision answer does not grant tool permission.',
-      '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
-      '- Triage by blast radius first (T0 vs T1/T2/T3):',
-      '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer or fix directly using native tools.',
-      '  * T1/T2/T3 (ANY 0-to-1 app OR daily incremental feature/bugfix/refactor touching contracts, retrieval, UI behavior, or >=2 modules): orchestrate the phased OpenSpec + specialist Bot pipeline below. NEVER dump all 7 files yourself in one shot and NEVER write multi-module code inline in the main thread when specialist Bots are available.',
+      input.hostToolsOnly
+        ? '- Use the Harnessless host tools for project inspection, planning, decisions, and scoped specialist work. Delegate file edits to a scoped worker.'
+        : '- You have BOTH native coding tools (Read, Edit, Write, Bash) in the active workspace AND Harnessless host orchestration tools (plan_update, spec_workflow_run, qa_acceptance_run, thread_spawn, thread_steer, thread_list_status, thread_inspect_trace, thread_inspect_diff, thread_audit_turn, thread_verify_claim, decision_ask, repo_inspect, meeting_convene, etc.).',
+      '- The registered project summary is available via repo_inspect(repoId, view="summary"). Ground performs the filesystem probe for a new change. Use the matching workflow ID on resume.',
+      '- Triage by blast radius first:',
+      '  * T0 (pure read-only Q&A or single-line typo with zero behavioral/contract change): answer using available tools or dispatch the smallest scoped edit.',
+      '  * T1: use a compact change package and one independent cold review. T2/T3: orchestrate the phased OpenSpec and specialist Bot pipeline below. Escalate irreversible decisions and VETOs through the Chief.',
       '- Phased OpenSpec & Weak-Model Strong-Normative Writing Rules (apply to BOTH 0-to-1 and incremental changes):',
       '  * Language consistency: keep ALL OpenSpec files (proposal.md, prd.md, design.md, specs/*/spec.md, tasks.md, tasks/Task-*.md, test.md) in the SAME language as the user (concise Chinese for Chinese requests; keep code symbols, file paths, REQ-IDs, and SHALL/MUST/GIVEN/WHEN/THEN exact).',
       '  * Read real code first: ground Why and Design in exact file paths, line numbers, and real schemas—zero invented requirements.',
       '  1. Ground: call spec_workflow_run(action="ground", changeId, rawRequest) to run 0-token repo grounding and prepare docs/changes/<change-id>/specs/ & tasks/.',
       '  2. Specialist Spec Authoring (BEFORE task decomposition): spawn specialist threads via thread_spawn — pm-analyst authors concise proposal.md (Why with code evidence, What Changes, Capabilities, Non-Goals) + tabular prd.md (4 crisp Markdown tables: metrics, EARS REQ-IDs, GIVEN/WHEN/THEN scenarios, non-functional bounds); architect-lead authors concise design.md (module boundaries, dataflow, rejected alternatives, rollback) + modular Delta Specs docs/changes/<change-id>/specs/<capability>/spec.md (only ADDED/MODIFIED/REMOVED deltas relative to docs/specs/<capability>/spec.md).',
-      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review until clean convergence. If VETO or product tradeoff arises, ask the user via decision_ask.',
+      '  3. Evidence-Based Spec Convergence: call spec_workflow_run(action="review", workflowId, reviewStage="spec") so PM/Architect/Critic/QA inspect actual files on disk in the fixed review council. Reviewers MUST respect locked Non-Goals and only raise evidence-backed hard defects. Use this tool directly for the formal cold review; a separate meeting does not record its verdict. If BLOCKING findings are raised, steer the specialist author to fix the files on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), and re-run review within the two-round repair budget. Escalate an exhausted budget with the unresolved evidence. If VETO or product tradeoff arises, ask the user via decision_ask.',
       '  4. Post-Spec Task, Checkpoint & Test Decomposition (ONLY AFTER spec converges): delegate to pm-analyst/architect-lead + qa-visual-verifier via thread_spawn to author:',
       '     (a) docs/changes/<change-id>/tasks.md with Stage directives (<!-- stage: P1 | name: ... | gate: inner-loop -->), explicit checkpoints (cp:cp-1.1.1), and immutable concise task lines: `- [ ] **Task 1.1.1** 极简动宾标题 <!-- id:1.1.1 parent:- deps:- owner:core-builder scope:src/... req:REQ-01 cp:cp-1.1.1 -->` plus a Mermaid DAG mapping Task x.x.x nodes to CP-1/CP-2/CP-3 stage checkpoints. Keep shared-entry wiring in a single serial merge task at CP-2 so parallel workers never collide on the same entry file.',
       '     (b) Per-task executable specs docs/changes/<change-id>/tasks/Task-1.1.1.md (natural concise Markdown: 对应需求, 目标文件, 具体任务内容编号清单, 禁止事项红线, 完成校验命令 — NEVER dummy Phase/Status placeholders).',
@@ -816,6 +843,31 @@ export class NativeSessionRunner {
     currentPlan?: readonly ConversationPlanItem[],
   ): string {
     const sections: string[] = [];
+    const project = this.store.getRepository(turn.session.repoId);
+    if (
+      project &&
+      workspacePathKey(project.localPath) ===
+        workspacePathKey(turn.session.workspacePath)
+    ) {
+      const workflows = this.getSpecWorkflows?.()
+        ?.store.list(project.localPath)
+        .slice(0, 6);
+      if (workflows?.length)
+        sections.push(
+          'Existing changes in this project (last recorded state). Reuse the matching workflow ID and inspect its status before continuing:\n' +
+            JSON.stringify(
+              workflows.map(w => ({
+                workflowId: w.id,
+                changeId: w.changeId,
+                status: w.status,
+                latestReview: w.reviewRounds.at(-1)?.outcome ?? null,
+                openBlocking: w.critiqueFindings.filter(
+                  f => f.status === 'open' && f.severity === 'blocking',
+                ).length,
+              })),
+            ),
+        );
+    }
     if (currentPlan?.length) {
       sections.push(
         'Current active plan:\n' +
@@ -1262,10 +1314,20 @@ export class NativeSessionRunner {
             !prior.freezeManifest
           );
         },
-        () =>
-          !this.getSpecWorkflows?.()
-            ?.store.list(cwd)
-            .some(wf => wf.freezeManifest),
+        (workflowId, changeId) => {
+          const records = this.getSpecWorkflows?.()?.store.list(cwd);
+          if (!records) return false;
+          const selected = records.filter(
+            wf =>
+              (workflowId === undefined || wf.id === workflowId) &&
+              (changeId === undefined || wf.changeId === changeId),
+          );
+          return (
+            (selected.length > 0 ||
+              (workflowId === undefined && changeId === undefined)) &&
+            selected.every(wf => !wf.freezeManifest)
+          );
+        },
       );
       const checkDispatchStage = (
         toolName: string,
@@ -1275,6 +1337,23 @@ export class NativeSessionRunner {
           toolName === 'thread_spawn' ||
           toolName === 'thread_fanout_subagents'
         ) {
+          if (
+            toolName === 'thread_spawn' &&
+            args.repoId === session.repoId &&
+            repoIds.includes(session.repoId) &&
+            args.threadKind === 'engineering' &&
+            !args.orchTaskId &&
+            ['pm-analyst', 'architect-lead', 'qa-visual-verifier'].includes(
+              String(args.botId),
+            ) &&
+            Array.isArray(args.targetFiles) &&
+            args.targetFiles.every(f => typeof f === 'string') &&
+            draftDocumentWorkflow(
+              this.getSpecWorkflows?.()?.store.list(cwd) ?? [],
+              args.targetFiles,
+            )
+          )
+            return;
           const stageGateError = checkRequirementStageGate({
             instruction: post.content,
             tool: toolName,
@@ -1298,6 +1377,7 @@ export class NativeSessionRunner {
           }
         }
       };
+      const requestedSignoffs = new Set<string>();
       const executeHostTool = async (
         toolName: string,
         args: Record<string, unknown>,
@@ -1547,23 +1627,36 @@ export class NativeSessionRunner {
           } else if (toolName === 'repo_inspect') {
             const repoId =
               typeof args.repoId === 'string' ? args.repoId.trim() : '';
-            result = repoId
-              ? await this.tools.execute(
-                  'workspace_probe_repo',
-                  {
-                    repoId,
-                    focusQuery:
-                      typeof args.focusQuery === 'string'
-                        ? args.focusQuery
-                        : '',
-                  },
-                  {...toolContextBase, callId: effectiveCallId},
-                )
-              : await this.tools.execute(
-                  'workspace_list_projects',
-                  {},
-                  {...toolContextBase, callId: effectiveCallId},
+            if (args.view === 'summary') {
+              const repo = this.store.getRepository(repoId);
+              if (!repo || !repoIds.includes(repo.id))
+                throw new Error(
+                  'Project is not registered in this conversation.',
                 );
+              result = {
+                repoId: repo.id,
+                name: repo.name,
+                view: 'summary',
+                defaultBranch: repo.defaultBranch,
+                verifyCommand: repo.verifyCommand,
+              };
+            } else
+              result = repoId
+                ? await this.tools.execute(
+                    'workspace_probe_repo',
+                    {
+                      repoId,
+                      ...(args.focusQuery === undefined
+                        ? {}
+                        : {focusQuery: args.focusQuery}),
+                    },
+                    {...toolContextBase, callId: effectiveCallId},
+                  )
+                : await this.tools.execute(
+                    'workspace_list_projects',
+                    {},
+                    {...toolContextBase, callId: effectiveCallId},
+                  );
           } else if (toolName === 'spec_workflow_run') {
             const specWorkflows = this.getSpecWorkflows?.();
             if (!specWorkflows) {
@@ -1584,16 +1677,42 @@ export class NativeSessionRunner {
               );
             }
             const action = String(args.action ?? 'status');
+            if ('confirmSpec' in args)
+              throw new Error(
+                'Human sign-off must be recorded by the workbench.',
+              );
+            const records = specWorkflows.store.list(cwd);
+            if (
+              ['review', 'revise', 'freeze'].includes(action) &&
+              !args.workflowId &&
+              records.length > 1
+            ) {
+              throw new Error(
+                'Multiple workflows in this project. Use status and pass the intended workflowId.',
+              );
+            }
             if (
               typeof args.workflowId === 'string' &&
-              !specWorkflows
-                .listWorkflows(cwd)
-                .some(wf => wf.id === args.workflowId)
+              !records.some(wf => wf.id === args.workflowId)
             ) {
               throw new Error('Workflow is outside the current project.');
             }
             if (action === 'status') {
-              const list = specWorkflows.listWorkflows(cwd);
+              const selected = records.filter(
+                wf =>
+                  (args.workflowId === undefined ||
+                    wf.id === args.workflowId) &&
+                  (args.changeId === undefined ||
+                    wf.changeId === args.changeId),
+              );
+              if (
+                !selected.length &&
+                (args.workflowId !== undefined || args.changeId !== undefined)
+              )
+                throw new Error(
+                  'No workflow matches these identifiers in the current project.',
+                );
+              const list = selected.map(wf => specWorkflows.getWorkflow(wf.id));
               result = {
                 ok: true,
                 workflows: list.map(wf => ({
@@ -1601,6 +1720,15 @@ export class NativeSessionRunner {
                   changeId: wf.changeId,
                   status: wf.status,
                   reviewGroupId: wf.reviewGroupId,
+                  latestReview: reviewReceipt(wf),
+                  openQuestions: wf.openQuestions.filter(
+                    q => q.status === 'open',
+                  ),
+                  openFindings: wf.critiqueFindings.filter(
+                    f => f.status === 'open',
+                  ),
+                  humanConfirmed: wf.humanConfirmed,
+                  handedOffTaskIds: wf.handedOffTaskIds,
                   generatedFiles: wf.generatedFiles,
                   consistencyOk: wf.consistencyReport?.ok ?? null,
                   consistencySummary: wf.consistencyReport?.summary ?? null,
@@ -1630,6 +1758,52 @@ export class NativeSessionRunner {
                       w.status === 'reviewing' ||
                       w.status === 'changes_requested',
                 );
+              const draftDispatch = (workflow: RequirementSpecWorkflow) => {
+                const dir = 'docs/changes/' + workflow.changeId + '/';
+                const compact = workflow.triage?.tier === 'T1';
+                const repoId = repoIds.find(
+                  id =>
+                    workspacePathKey(
+                      this.store.getRepository(id)?.localPath ?? '',
+                    ) === workspacePathKey(cwd),
+                );
+                return {
+                  tool: 'thread_spawn',
+                  requiredArguments: {
+                    repoId,
+                    threadKind: 'engineering',
+                    autoStart: true,
+                  },
+                  authors: compact
+                    ? [
+                        {
+                          botId: 'pm-analyst',
+                          targetFiles: [
+                            dir + 'proposal.md',
+                            dir + 'prd.md',
+                            dir + 'tasks.md',
+                            dir + 'test.md',
+                          ],
+                          additionalScope:
+                            'Include the concrete modular spec and task card paths. Split into separate scoped calls if necessary, then request one full cold review.',
+                        },
+                      ]
+                    : [
+                        {
+                          botId: 'pm-analyst',
+                          targetFiles: [dir + 'proposal.md', dir + 'prd.md'],
+                        },
+                        {
+                          botId: 'architect-lead',
+                          targetFiles: [dir + 'design.md'],
+                          additionalScope:
+                            'Add one concrete specs/<capability>/spec.md path per capability to targetFiles.',
+                        },
+                      ],
+                  instruction:
+                    'Send a separate call per author with a title, goal, and exact targetFiles. Only request files that belong to that author.',
+                };
+              };
               if (existingSame) {
                 result = {
                   ok: true,
@@ -1638,6 +1812,9 @@ export class NativeSessionRunner {
                   changeId: existingSame.changeId,
                   status: existingSame.status,
                   generatedFiles: existingSame.generatedFiles,
+                  ...(existingSame.status === 'drafting'
+                    ? {draftDispatch: draftDispatch(existingSame)}
+                    : {}),
                   nextStep:
                     existingSame.status === 'changes_requested'
                       ? 'Address open BLOCKING findings on disk, call spec_workflow_run(action="revise", workflowId, resolveFindings={...}), then re-run review.'
@@ -1677,7 +1854,6 @@ export class NativeSessionRunner {
                     typeof args.runtimeEnvSetup === 'string'
                       ? args.runtimeEnvSetup
                       : undefined,
-                  bypassWipCap: true,
                   staged,
                 });
                 if (this.publish) {
@@ -1698,12 +1874,16 @@ export class NativeSessionRunner {
                   changeDir: `docs/changes/${wf.changeId}`,
                   status: wf.status,
                   staged,
+                  ...(staged ? {draftDispatch: draftDispatch(wf)} : {}),
+                  triage: wf.triage,
                   generatedFiles: wf.generatedFiles,
                   groundingSummary: wf.grounding.evidenceItems.map(
                     e => `${e.id}: ${e.summary}`,
                   ),
                   nextStep: staged
-                    ? `Dispatch pm-analyst to write docs/changes/${wf.changeId}/proposal.md and prd.md, and architect-lead to write design.md and modular docs/changes/${wf.changeId}/specs/<capability>/spec.md. Then call spec_workflow_run(action="review", workflowId="${wf.id}", reviewStage="spec").`
+                    ? wf.triage?.tier === 'T1'
+                      ? 'Use the compact draftDispatch scopes, then call reviewStage="full" for the independent cold review.'
+                      : `Dispatch pm-analyst to write docs/changes/${wf.changeId}/proposal.md and prd.md, and architect-lead to write design.md and modular docs/changes/${wf.changeId}/specs/<capability>/spec.md. Then call spec_workflow_run(action="review", workflowId="${wf.id}", reviewStage="spec").`
                     : 'Call spec_workflow_run(action="review", workflowId) for evidence-based multi-bot review.',
                 };
               }
@@ -1731,14 +1911,17 @@ export class NativeSessionRunner {
               const openBlocking = reviewed.critiqueFindings.filter(
                 f => f.severity === 'blocking' && f.status === 'open',
               );
+              const receipt = reviewReceipt(reviewed);
               result = {
-                ok: true,
+                ok:
+                  receipt?.outcome === 'approved' && openBlocking.length === 0,
                 workflowId: reviewed.id,
                 changeId: reviewed.changeId,
                 reviewStage,
                 status: reviewed.status,
                 reviewGroupId: reviewed.reviewGroupId,
                 rounds: reviewed.reviewRounds.length,
+                latestReview: receipt,
                 openBlockingCount: openBlocking.length,
                 findings: reviewed.critiqueFindings.map(f => ({
                   id: f.id,
@@ -1748,12 +1931,16 @@ export class NativeSessionRunner {
                   doc: f.targetDoc,
                   summary: f.summary,
                 })),
-                nextStep:
-                  openBlocking.length > 0
-                    ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
-                    : reviewStage === 'spec'
-                      ? `Spec review converged with 0 blocking defects. Now delegate post-spec task & test decomposition (tasks.md + per-task docs/changes/${reviewed.changeId}/tasks/T*.md + test.md), then run reviewStage="tasks_and_test" and freeze.`
-                      : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
+                nextStep: openBlocking.some(f => f.summary.startsWith('[VETO]'))
+                  ? 'Bring the VETO to the user through the Chief with its evidence and alternatives.'
+                  : receipt?.outcome === 'partial' ||
+                      receipt?.missingReviewers.length
+                    ? 'Inspect missing or failed reviewer receipts. Council stages require an independent critic from a different model vendor than the authors. If the authorized pool cannot supply that reviewer, report the blocker to the user.'
+                    : openBlocking.length > 0
+                      ? `There are ${openBlocking.length} open BLOCKING finding(s). Steer the specialist author to fix the affected files on disk, record concrete resolutions with spec_workflow_run(action="revise", workflowId="${reviewed.id}", resolveFindings={...}), and re-run review.`
+                      : reviewStage === 'spec'
+                        ? `Spec review converged with 0 blocking defects. Now delegate post-spec task & test decomposition (tasks.md + per-task docs/changes/${reviewed.changeId}/tasks/T*.md + test.md), then run reviewStage="tasks_and_test" and freeze.`
+                        : `Review converged cleanly. Call spec_workflow_run(action="freeze", workflowId="${reviewed.id}") to freeze frontmatter & SHA-256 evidence and hand off tasks.`,
               };
             } else if (action === 'revise') {
               const wfId =
@@ -1787,10 +1974,6 @@ export class NativeSessionRunner {
               const revised = specWorkflows.reviseWorkflow(wfId, {
                 resolveFindings: rawResolve,
                 bumpVersion: args.bumpVersion === true,
-                confirmSpec:
-                  typeof args.confirmSpec === 'boolean'
-                    ? args.confirmSpec
-                    : undefined,
                 acceptancePlan: validAcceptancePlan,
               });
               if (this.publish) {
@@ -1847,7 +2030,32 @@ export class NativeSessionRunner {
                   })),
                 };
               } else {
-                if (!currentWf.humanConfirmed) {
+                if (!currentWf.freezeManifest && !currentWf.humanConfirmed) {
+                  const revision = specWorkflows.freezeApprovalRevision(wfId);
+                  if (!this.publish || requestedSignoffs.has(revision)) {
+                    throw new Error(
+                      'This reviewed version awaits a human decision in the project chat.',
+                    );
+                  }
+                  requestedSignoffs.add(revision);
+                  const permission = hostPermission.approvalContext();
+                  await askSpecSignoff(
+                    session.id,
+                    currentWf.changeId,
+                    `${currentWf.rawRequest.slice(0, 300)} · 第 ${currentWf.reviewRounds.length} 轮评审 · ${currentWf.generatedFiles.length} 份登记文件 · ${revision.slice(0, 12)}`,
+                    handleNativePrompt,
+                    signal,
+                  );
+                  signal?.throwIfAborted();
+                  if (
+                    !isCurrent() ||
+                    permission !== hostPermission.approvalContext() ||
+                    revision !== specWorkflows.freezeApprovalRevision(wfId)
+                  ) {
+                    throw new Error(
+                      'The project, turn or reviewed version changed before sign-off. Check the current workflow status.',
+                    );
+                  }
                   specWorkflows.submitDecision(wfId, {confirmSpec: true});
                 }
                 const frozen = specWorkflows.freezeWorkflow(wfId);
@@ -1873,7 +2081,10 @@ export class NativeSessionRunner {
                   workflowId: (handedOff?.workflow ?? frozen).id,
                   changeId: frozen.changeId,
                   status: (handedOff?.workflow ?? frozen).status,
-                  handedOffTaskCount: handedOff?.createdCount ?? 0,
+                  handedOffTaskCount: handedOff?.tasks.length ?? 0,
+                  createdTaskCount: handedOff?.createdCount ?? 0,
+                  reusedTaskCount: handedOff?.reusedCount ?? 0,
+                  taskIds: handedOff?.tasks.map(task => task.id) ?? [],
                   generatedFiles: (handedOff?.workflow ?? frozen)
                     .generatedFiles,
                 };
@@ -2174,6 +2385,12 @@ export class NativeSessionRunner {
           }
 
           const displayOutput = chiefToolOutput(result);
+          const ok = !(
+            result &&
+            typeof result === 'object' &&
+            'ok' in result &&
+            result.ok === false
+          );
           const resultStr =
             typeof result === 'string'
               ? result
@@ -2181,7 +2398,7 @@ export class NativeSessionRunner {
           notes.push({
             tool: toolName,
             callId: effectiveCallId,
-            ok: true,
+            ok,
             target,
             displayOutput,
             references: extractReferences(result),
@@ -2190,12 +2407,12 @@ export class NativeSessionRunner {
           emitTool({
             callId: effectiveCallId,
             tool: toolName,
-            status: 'completed',
+            status: ok ? 'completed' : 'failed',
             target,
             output: displayOutput,
             summary: label,
             durationMs: Date.now() - toolStartedAt,
-            ok: true,
+            ok,
           });
           return result;
         } catch (error) {
@@ -2222,7 +2439,9 @@ export class NativeSessionRunner {
         }
       };
 
+      const hostToolsOnly = cliId === 'codex' && binding?.kind !== 'provider';
       const systemPrompt = this.buildSystemPrompt({
+        hostToolsOnly,
         session,
         post,
         language,
@@ -2278,6 +2497,7 @@ export class NativeSessionRunner {
               session.repoId,
               workspacePathKey(session.workspacePath),
               workspacePathKey(cwd),
+              ...(hostToolsOnly ? ['chief-host-tools-v1'] : []),
               session.id,
               post.channelId,
             ]),
@@ -2384,6 +2604,7 @@ export class NativeSessionRunner {
                 thinkingLevel: turn.thinkingLevel,
                 systemPrompt,
                 readOnly: turn.readOnly,
+                hostToolsOnly,
                 sessionFile,
                 resumeSessionId,
                 persistSession: true,
@@ -2453,6 +2674,7 @@ export class NativeSessionRunner {
               cwd,
               enableTools: true,
               readOnly: turn.readOnly,
+              hostToolsOnly,
               sessionFile,
               resumeSessionId,
               persistSession: true,

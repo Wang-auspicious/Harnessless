@@ -44,7 +44,7 @@ const description: Record<ChiefToolName, string> = {
   workspace_list_projects: '读取真实工程、当前分支、未决事项和已验证候选。',
   workspace_probe_repo: '只读探测一个已登记工程的文件、模块和验收命令。',
   thread_spawn:
-    '派发研发线程。纯需求、架构或 QA 讨论可用 discussionOnly=true、无 targetFiles，宿主以无工具模型运行并向主管返回意见。工程写入使用隔离工作树。',
+    '派发研发线程。纯需求、架构或 QA 讨论可用 discussionOnly=true、无 targetFiles，宿主以无工具模型运行并向主管返回意见。写入规格文档时传 repoId、threadKind="engineering"、autoStart=true、botId 及逐个列出的 targetFiles 项目相对文件名。仅在显式排队时使用 autoStart=false。',
   thread_list_status: '查询实际线程、工作树、执行状态和终端。',
   thread_read_report:
     '读取本次编排已结算回执的后续正文。offset 使用返回的 nextOffset。',
@@ -331,7 +331,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           worktrees,
           runner,
           [repo],
-          focusQuery,
+          focusQuery ?? '',
         );
         const trackedProbe = await runner.run({
           executable: 'git',

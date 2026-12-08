@@ -41,9 +41,14 @@ export class TaskGitCandidate {
       timeoutMs,
     });
     if (result.exitCode !== 0 || result.timedOut) {
+      const detail =
+        (result.stderr || result.stdout).trim() ||
+        (result.timedOut
+          ? 'timed out after ' + timeoutMs + ' ms'
+          : 'exit ' + result.exitCode);
       throw new ForgeError(
         'GATE_FAILED',
-        `git ${args[0]} failed: ${(result.stderr || result.stdout).trim()}`,
+        `git ${args[0]} failed: ${detail}`,
         422,
       );
     }

@@ -190,6 +190,8 @@ export interface LocalCliInvokeRequest {
   readonly enableTools?: boolean;
   readonly toolsOverride?: string;
   readonly strictToolFree?: boolean;
+  readonly hostToolsOnly?: boolean;
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
   readonly decisionSession?: CodexDecisionSession;
   readonly decisionDelta?: string;
   readonly requireProviderEvidence?: true;
@@ -2251,7 +2253,9 @@ async function invokeLocalCliUnchecked(
     };
   if (
     req.cliId === 'codex' &&
-    (req.strictToolFree || (req.enableTools && req.onNativePrompt))
+    (req.strictToolFree ||
+      req.hostToolsOnly ||
+      (req.enableTools && req.onNativePrompt))
   ) {
     const request =
       !req.strictToolFree && runtimeCliBridgeEnv

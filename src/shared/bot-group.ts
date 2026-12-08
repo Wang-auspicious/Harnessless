@@ -57,6 +57,7 @@ export interface BotGroup {
 }
 
 export interface BotGroupTurn {
+  readonly coldReview?: boolean;
   readonly composerRun?: ConversationRunOptions;
   readonly operationId: string;
   readonly botId: string;
