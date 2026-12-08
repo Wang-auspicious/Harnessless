@@ -90,15 +90,16 @@ test('总管只在需要人处理时发通知，工具归属与重投绑定到�
       }),
       mem,
     );
-    assert.equal(
-      store.suite.listMemories().filter(m => m.title === '结算精度').length,
-      1,
+    assert.deepEqual(
+      store.suite
+        .listMemories()
+        .filter(m => m.title === '结算精度')
+        .map(m => m.sessionId),
+      [session.id],
     );
-    assert.equal(
-      master.botWorkspaces
-        .readDocument('chief-supervisor', 'MEMORY.md')
-        .match(/结算精度/g)?.length,
-      1,
+    assert.doesNotMatch(
+      master.botWorkspaces.readDocument('chief-supervisor', 'MEMORY.md'),
+      /结算精度/,
     );
     const initialCount = store.suite.listInbox().length;
     heart.setPaused(false);

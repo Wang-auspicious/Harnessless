@@ -1743,6 +1743,9 @@ export class RequirementsCollabEngine {
         this.store,
         this.dataDir,
         language,
+        'list',
+        undefined,
+        this.store.v4.getSessionOrThrow(sessionId),
       );
       const answer = this.insertPost({
         id: `workspace-retry-${failed.id}`,
@@ -3102,6 +3105,21 @@ export class RequirementsCollabEngine {
                 ),
               ),
         });
+        if (
+          sessionId.startsWith('v4project-') &&
+          !input.parentPostId &&
+          trimmed &&
+          !trimmed.startsWith('/')
+        ) {
+          const current = this.store.v4.getSessionOrThrow(sessionId);
+          if (
+            !current.titleCustomized &&
+            (current.title === '新对话' || current.title === 'New conversation')
+          ) {
+            const title = trimmed.replace(/\s+/g, ' ').slice(0, 80);
+            this.store.v4.updateSession(sessionId, {title});
+          }
+        }
         if (input.composerRun)
           this.db
             .prepare(
@@ -3293,6 +3311,9 @@ export class RequirementsCollabEngine {
         this.store,
         this.dataDir,
         language,
+        'list',
+        undefined,
+        session,
       );
       this.insertPost({
         sessionId,
@@ -3361,6 +3382,9 @@ export class RequirementsCollabEngine {
           this.store,
           this.dataDir,
           isEn ? 'en' : 'zh-CN',
+          'list',
+          undefined,
+          session,
         );
         this.postAgentNotice(sessionId, {
           channelId,
@@ -3370,6 +3394,8 @@ export class RequirementsCollabEngine {
             this.dataDir,
             isEn ? 'en' : 'zh-CN',
             'conversation',
+            undefined,
+            session,
           ),
           attachments: workspaceProjectAttachments(summary, humanPost.id),
         });
@@ -3990,6 +4016,9 @@ export class RequirementsCollabEngine {
         this.store,
         this.dataDir,
         language,
+        'list',
+        undefined,
+        session,
       );
       this.store.atomic(() => {
         this.postAgentNotice(session.id, {
@@ -4353,6 +4382,9 @@ export class RequirementsCollabEngine {
           this.store,
           this.dataDir,
           language,
+          'list',
+          undefined,
+          session,
         );
         let fallbackPostId = '';
         this.store.atomic(() => {

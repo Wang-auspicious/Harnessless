@@ -121,6 +121,16 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
   db.exec(`CREATE TABLE IF NOT EXISTS v4_chief_tool_calls(
   id TEXT PRIMARY KEY, post_id TEXT NOT NULL, name TEXT NOT NULL, argument_hash TEXT NOT NULL,
   state TEXT NOT NULL, result_json TEXT, created_at TEXT NOT NULL)`);
+  db.exec(`
+    UPDATE v4_workspace_memories AS memory
+    SET session_id = source.session_id
+    FROM v4_chief_tool_calls AS call
+    JOIN v4_collab_posts AS source ON source.id = call.post_id
+    WHERE memory.session_id IS NULL
+      AND call.name = 'memory_record' AND call.state = 'done'
+      AND memory.id = json_extract(call.result_json, '$.id')
+      AND EXISTS (SELECT 1 FROM v4_master_sessions WHERE id = source.session_id)
+  `);
   const definitions = (Object.keys(chiefToolSchemas) as ChiefToolName[]).map(
     name => ({
       name,
@@ -556,6 +566,7 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
             )
           : null;
         const memory = store.suite.createMemory({
+          sessionId: sourceSession?.id,
           agentName: m.name,
           vendorBrand: effectiveBrand(m.id),
           kind: a.kind,
@@ -563,25 +574,6 @@ export function createChiefTools(base: ChiefToolsOptions): ChiefTools {
           summary: a.summary,
           pinned: a.pinned,
         });
-        const before = master.botWorkspaces.readDocument(a.botId, 'MEMORY.md');
-        const title = anchored ? a.title.replace(/[\r\n]+/g, ' ') : a.title;
-        const summary = anchored
-          ? a.summary.replace(/[\r\n]+/g, ' ')
-          : a.summary;
-        master.botWorkspaces.writeDocument(
-          a.botId,
-          'MEMORY.md',
-          before.trimEnd() +
-            '\n\n- ' +
-            title +
-            ' — ' +
-            summary +
-            ' [' +
-            memory.id +
-            ']' +
-            (anchored ? ' ' + anchored.marker : '') +
-            '\n',
-        );
         if (anchored)
           return {
             ...memory,

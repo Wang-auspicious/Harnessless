@@ -1,3 +1,4 @@
+import {createHash, randomUUID} from 'node:crypto';
 import {existsSync, statSync} from 'node:fs';
 import {isAbsolute, join} from 'node:path';
 import type {BotWorkspaceStore} from '../bots/bot-workspace.ts';
@@ -192,10 +193,6 @@ function clipText(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars - 1)}…`;
 }
 
-function safeFileSegment(value: string): string {
-  return value.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80) || 'session';
-}
-
 function summarizeToolFailure(reply: LocalCliInvokeResult): string {
   if (reply.timedOut) return '请求超时';
   const rawErr = (reply.stderr || '').trim().replace(/\s+/g, ' ');
@@ -323,10 +320,21 @@ export class NativeSessionRunner {
         model TEXT NOT NULL DEFAULT '',
         session_file TEXT,
         provider_session_id TEXT,
+        workspace_key TEXT,
         updated_at TEXT NOT NULL,
         PRIMARY KEY (session_id, channel_id)
       )
     `);
+    if (
+      !this.store.db
+        .prepare('PRAGMA table_info(session_native_bindings)')
+        .all()
+        .some(column => column.name === 'workspace_key')
+    ) {
+      this.store.db.exec(
+        'ALTER TABLE session_native_bindings ADD COLUMN workspace_key TEXT',
+      );
+    }
   }
 
   get providerRoute() {
@@ -369,10 +377,11 @@ export class NativeSessionRunner {
     readonly model: string;
     readonly sessionFile: string | null;
     readonly providerSessionId: string | null;
+    readonly workspaceKey: string | null;
   } | null {
     const row = this.store.db
       .prepare(
-        'SELECT cli_id, model, session_file, provider_session_id FROM session_native_bindings WHERE session_id=? AND channel_id=?',
+        'SELECT cli_id, model, session_file, provider_session_id, workspace_key FROM session_native_bindings WHERE session_id=? AND channel_id=?',
       )
       .get(sessionId, channelId) as
       | {
@@ -380,6 +389,7 @@ export class NativeSessionRunner {
           model?: string;
           session_file?: string | null;
           provider_session_id?: string | null;
+          workspace_key?: string | null;
         }
       | undefined;
     if (!row?.cli_id) return null;
@@ -388,6 +398,7 @@ export class NativeSessionRunner {
       model: row.model ?? '',
       sessionFile: row.session_file ?? null,
       providerSessionId: row.provider_session_id ?? null,
+      workspaceKey: row.workspace_key ?? null,
     };
   }
 
@@ -398,17 +409,19 @@ export class NativeSessionRunner {
     readonly model: string;
     readonly sessionFile: string | null;
     readonly providerSessionId: string | null;
+    readonly workspaceKey: string;
   }): void {
     this.store.db
       .prepare(
         `INSERT INTO session_native_bindings
-         (session_id, channel_id, cli_id, model, session_file, provider_session_id, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
+         (session_id, channel_id, cli_id, model, session_file, provider_session_id, workspace_key, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, channel_id) DO UPDATE SET
            cli_id = excluded.cli_id,
            model = excluded.model,
-           session_file = COALESCE(excluded.session_file, session_native_bindings.session_file),
-           provider_session_id = COALESCE(excluded.provider_session_id, session_native_bindings.provider_session_id),
+           session_file = excluded.session_file,
+           provider_session_id = excluded.provider_session_id,
+           workspace_key = excluded.workspace_key,
            updated_at = excluded.updated_at`,
       )
       .run(
@@ -418,8 +431,37 @@ export class NativeSessionRunner {
         input.model,
         input.sessionFile,
         input.providerSessionId,
+        input.workspaceKey,
         new Date().toISOString(),
       );
+  }
+
+  private ownedBinding(
+    sessionId: string,
+    channelId: string,
+    cliId: string,
+    workspaceKey: string,
+  ): ReturnType<NativeSessionRunner['getBinding']> {
+    const binding = this.getBinding(sessionId, channelId);
+    // Old bindings may already contain instructions assembled from shared project data.
+    if (binding?.cliId !== cliId || binding.workspaceKey !== workspaceKey)
+      return null;
+    const identity =
+      cliId === 'pi' ? binding.sessionFile : binding.providerSessionId;
+    if (!identity) return binding;
+    const column = cliId === 'pi' ? 'session_file' : 'provider_session_id';
+    const duplicates = this.store.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM session_native_bindings WHERE cli_id=? AND ${column}=?`,
+      )
+      .get(cliId, identity);
+    if (Number(duplicates?.count) < 2) return binding;
+    this.store.db
+      .prepare(
+        `UPDATE session_native_bindings SET workspace_key=NULL WHERE cli_id=? AND ${column}=?`,
+      )
+      .run(cliId, identity);
+    return null;
   }
 
   private authorizedRepos(session: MasterSession): string[] {
@@ -615,7 +657,11 @@ export class NativeSessionRunner {
     readonly cwd: string;
   }): string {
     const docs = DOCUMENT_ORDER.map(name => {
-      const content = this.bots.readDocument(COORDINATOR_BOT_ID, name).trim();
+      const content = (
+        name === 'MEMORY.md'
+          ? this.bots.readPromptMemory(COORDINATOR_BOT_ID)
+          : this.bots.readDocument(COORDINATOR_BOT_ID, name)
+      ).trim();
       return content ? `## ${name}\n${clipText(content, 2400)}` : '';
     })
       .filter(Boolean)
@@ -626,7 +672,7 @@ export class NativeSessionRunner {
       try {
         return this.store.db
           .prepare(
-            'SELECT title, summary FROM v4_workspace_memories WHERE session_id=? OR session_id IS NULL ORDER BY pinned DESC, updated_at DESC LIMIT 8',
+            'SELECT title, summary FROM v4_workspace_memories WHERE session_id=? ORDER BY pinned DESC, updated_at DESC LIMIT 8',
           )
           .all(input.session.id) as Array<{title?: string; summary?: string}>;
       } catch {
@@ -680,9 +726,12 @@ export class NativeSessionRunner {
       try {
         const rows = this.store.db
           .prepare(
-            "SELECT summary, risk_tier FROM v4_command_approvals WHERE status='pending' ORDER BY created_at DESC LIMIT 8",
+            "SELECT summary, risk_tier FROM v4_command_approvals WHERE session_id=? AND status='pending' ORDER BY created_at DESC LIMIT 8",
           )
-          .all() as Array<{summary?: string; risk_tier?: string}>;
+          .all(input.session.id) as Array<{
+          summary?: string;
+          risk_tier?: string;
+        }>;
         return rows
           .map(
             r =>
@@ -2055,16 +2104,30 @@ export class NativeSessionRunner {
           throw new SessionTransportUnavailable('模型传输当前处于离线模式。');
         }
 
-        const existingBinding = this.getBinding(session.id, post.channelId);
-        const sameCliBinding =
-          existingBinding?.cliId === cliId ? existingBinding : null;
+        const workspaceKey = createHash('sha256')
+          .update(
+            JSON.stringify([
+              session.repoId,
+              workspacePathKey(session.workspacePath),
+              workspacePathKey(cwd),
+              session.id,
+              post.channelId,
+            ]),
+          )
+          .digest('hex');
+        const sameCliBinding = this.ownedBinding(
+          session.id,
+          post.channelId,
+          cliId,
+          workspaceKey,
+        );
         const sessionFile =
           cliId === 'pi' && !locked
             ? (sameCliBinding?.sessionFile ??
               join(
                 this.dataDir,
                 'native-sessions',
-                `main-${safeFileSegment(session.id)}.jsonl`,
+                `main-${workspaceKey}-${randomUUID()}.jsonl`,
               ))
             : undefined;
         const resumeSessionId =
@@ -2163,6 +2226,7 @@ export class NativeSessionRunner {
             const acquired = await this.persistentPool.acquire({
               spec: {
                 key: poolKey,
+                conversationScope: workspaceKey,
                 cliId,
                 cwd,
                 model: model || undefined,
@@ -2304,6 +2368,7 @@ export class NativeSessionRunner {
         transcriptPath = reply.transcriptPath ?? sessionFile ?? null;
         providerSessionId = reply.providerSessionId ?? resumeSessionId ?? null;
 
+        if (!isCurrent()) throw new SessionTurnSuperseded();
         this.saveBinding({
           sessionId: session.id,
           channelId: post.channelId,
@@ -2311,6 +2376,7 @@ export class NativeSessionRunner {
           model: reply.attestedModel || reply.model || model,
           sessionFile: transcriptPath,
           providerSessionId,
+          workspaceKey,
         });
       }
 

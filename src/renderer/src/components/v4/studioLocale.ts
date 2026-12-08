@@ -1,4 +1,8 @@
-import type {PrdSectionKey, SessionStage} from '../../api/v4-types.ts';
+import type {
+  MasterSession,
+  PrdSectionKey,
+  SessionStage,
+} from '../../api/v4-types.ts';
 
 export type StudioLang = 'zh-CN' | 'en';
 
@@ -244,6 +248,31 @@ export function localizeSessionTitle(title: string, lang: StudioLang): string {
     return 'New Session';
   }
   return title;
+}
+
+export function workspaceConversationTitle(
+  session: MasterSession,
+  language: StudioLang,
+  title = session.title,
+): string {
+  const name = title.trim();
+  if (session.titleCustomized && name) return name;
+  const folder = session.workspacePath
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop();
+  if (
+    !name ||
+    /^(?:新对话|新会话|未命名会话|new (?:conversation|session)|untitled)$/i.test(
+      name,
+    ) ||
+    (!session.id.startsWith('v4project-') &&
+      !session.forkParentSessionId &&
+      (name === session.projectName || name === folder))
+  ) {
+    return t(language, '新对话', 'New conversation');
+  }
+  return localizeSessionTitle(name, language);
 }
 
 export function localizeDocTitle(title: string, lang: StudioLang): string {

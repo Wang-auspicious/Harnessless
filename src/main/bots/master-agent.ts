@@ -96,6 +96,7 @@ import {WorkspaceSuiteEngine} from '../orchestration/workspace-suite-engine.ts';
 import {describeWorkspaceProjects} from '../git/workspace-project-summary.ts';
 import {
   DEMO_WORKSPACES_DIR,
+  isDemoWorkspacePath,
   workspacePathKey,
 } from '../persistence/workspace-path.ts';
 import type {CodebaseProbeReport} from '../../shared/v3-types.ts';
@@ -1991,9 +1992,43 @@ export class MasterAgentEngine {
       readonly title?: string;
     },
   ): MasterSession {
-    const updated = this.store.v4.updateSession(sessionId, patch);
+    const updated = this.store.v4.updateSession(sessionId, {
+      ...patch,
+      titleCustomized: patch.title === undefined ? undefined : true,
+    });
     this.publish({type: 'v4.session.updated', session: updated});
     return updated;
+  }
+
+  createProjectConversation(
+    repoId: string,
+    language: 'en' | 'zh-CN',
+  ): V4SessionDetail {
+    const repo = this.store.getRepository(repoId);
+    if (!repo || isDemoWorkspacePath(repo.localPath)) {
+      throw new ForgeError('NOT_FOUND', 'Project not found.', 404);
+    }
+    const session = this.store.atomic(() => {
+      const created = this.store.v4.createSession({
+        id: `v4project-${randomUUID()}`,
+        title: language === 'en' ? 'New conversation' : '新对话',
+        mode: 'solo',
+        executionMode: 'auto',
+        workspacePath: repo.localPath,
+        repoId: repo.id,
+        hubId: repo.hubId,
+        sessionKind: 'workspace',
+      });
+      this.collab.ensureSessionInitialized(
+        created.id,
+        created.title,
+        repo.localPath,
+        language,
+      );
+      return created;
+    });
+    this.publish({type: 'v4.session.updated', session});
+    return this.getSessionDetail(session.id);
   }
 
   convertToTeam(sessionId: string, disclosureScope = 'team'): MasterSession {
@@ -2103,6 +2138,9 @@ export class MasterAgentEngine {
           this.dataDir,
           options?.language ??
             (/[\u4e00-\u9fff]/.test(trimmed) ? 'zh-CN' : 'en'),
+          'list',
+          undefined,
+          session,
         ),
       });
       this.publish({type: 'v4.message.added', sessionId, message});

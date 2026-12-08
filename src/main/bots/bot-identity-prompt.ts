@@ -46,10 +46,7 @@ export function buildBotIdentitySystemPrompt(
 ): string {
   const {botWorkspaces, bot, roomName, isHomeRoom, peerNames = []} = input;
   const soul = clipSection(botWorkspaces.readDocument(bot.id, 'SOUL.md'), 3000);
-  const memory = clipSection(
-    botWorkspaces.readDocument(bot.id, 'MEMORY.md'),
-    2400,
-  );
+  const memory = clipSection(botWorkspaces.readPromptMemory(bot.id), 2400);
   const activeItems = formatActiveBotItems(botWorkspaces, bot.id);
 
   return [
