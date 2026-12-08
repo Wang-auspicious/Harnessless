@@ -267,10 +267,14 @@ export const chiefToolSchemas = {
     },
     ['boardId'],
   ),
-  verify_run_gates: dslObject({
-    threadId: dslIdentifier,
-    gateSuite: dslChoice('fast', 'full', 'ui_probe', 'benchmark'),
-  }),
+  verify_run_gates: dslObject(
+    {
+      threadId: dslIdentifier,
+      gateSuite: dslChoice('fast', 'full', 'ui_probe', 'benchmark'),
+      registerDiscovered: dslOptional(dslBoolean),
+    },
+    ['registerDiscovered'],
+  ),
   memory_record: dslObject(
     {
       botId: dslIdentifier,

@@ -14,6 +14,7 @@ export function guardCandidatePatch(
   files: readonly string[],
   scope: readonly string[] | null,
   role = 'engineer',
+  allowInitialPackage = false,
 ) {
   const outside = scope
     ? files.filter(file => !isFileInsideScope(file, scope))
@@ -33,6 +34,12 @@ export function guardCandidatePatch(
   for (const part of patch.split(/(?=^diff --git )/m)) {
     if (
       /^diff --git a\/(?:.*\/)?package\.json b\//m.test(part) &&
+      !(
+        allowInitialPackage &&
+        /^diff --git a\/package\.json b\/package\.json\r?\nnew file mode 100644/m.test(
+          part,
+        )
+      ) &&
       executableScripts.test(part)
     )
       findings.push(

@@ -104,9 +104,18 @@ test('only mounted host control calls auto-complete, and ordinary forms carry us
     scope,
     reply,
   );
-  await answerNativeProviderPrompt(prompts.at(-1)!.id, {
+  const formId = prompts.at(-1)!.id;
+  assert.throws(
+    () =>
+      answerNativeProviderPrompt(formId, {
+        action: 'answer',
+        answers: [{selected: [], other: 'yes'}],
+      }),
+    /数字/,
+  );
+  await answerNativeProviderPrompt(formId, {
     action: 'answer',
-    answers: [{selected: [], other: '{"count":2}'}],
+    answers: [{selected: [], other: '2'}],
   });
   assert.deepEqual(replies.at(-1), {action: 'accept', content: {count: 2}});
   approvals.close();
@@ -148,4 +157,113 @@ test('a repeated ground only skips approval for an existing project change, and 
     /no longer accepting/,
   );
   assert.equal(prompts.at(-1)?.status, 'worker-ended');
+});
+
+test('an empty node_repl form requires a person and accepts once with empty content', async () => {
+  const prompts: NativeProviderPrompt[] = [];
+  const results: object[] = [];
+  const approvals = new CodexApprovals(
+    p => prompts.push(p),
+    () => {},
+  );
+  approvals.receive(
+    'e',
+    MCP_ELICITATION,
+    {
+      ...request,
+      serverName: 'node_repl',
+      _meta: {},
+      message: 'Allow Codex to use electron?',
+    },
+    scope,
+    r => results.push(r),
+  );
+  assert.equal(results.length, 0);
+  assert.deepEqual(prompts[0]?.questions, []);
+  const id = prompts[0]!.id;
+  await answerNativeProviderPrompt(id, {action: 'allow'});
+  assert.throws(() => answerNativeProviderPrompt(id, {action: 'allow'}));
+  assert.deepEqual(results, [{action: 'accept', content: {}}]);
+});
+
+test('nested form values retain JSON types and unknown constraints cannot be accepted', async () => {
+  const prompts: NativeProviderPrompt[] = [];
+  const replies: object[] = [];
+  const approvals = new CodexApprovals(
+    p => prompts.push(p),
+    () => {},
+  );
+  const receive = (requestedSchema: object) =>
+    approvals.receive(
+      prompts.length,
+      MCP_ELICITATION,
+      {...request, _meta: {}, mode: 'openai/form', requestedSchema},
+      scope,
+      r => replies.push(r),
+    );
+  receive({
+    type: 'object',
+    required: ['details'],
+    properties: {
+      details: {
+        type: 'object',
+        required: ['active', 'name'],
+        properties: {
+          active: {type: 'boolean'},
+          name: {type: 'string'},
+          mode: {type: 'string', enum: ['one', 'two']},
+        },
+      },
+    },
+  });
+  const id = prompts.at(-1)!.id;
+  await answerNativeProviderPrompt(id, {
+    action: 'answer',
+    answers: [
+      {selected: [1], other: ''},
+      {selected: [], other: 'test'},
+      {selected: [0], other: ''},
+    ],
+  });
+  assert.deepEqual(replies, [
+    {
+      action: 'accept',
+      content: {details: {active: false, name: 'test', mode: 'one'}},
+    },
+  ]);
+  receive({type: 'object', properties: {}, not: {type: 'object'}});
+  const unsupported = prompts.at(-1)!;
+  assert.ok(unsupported.unsupportedReason);
+  assert.throws(() =>
+    answerNativeProviderPrompt(unsupported.id, {action: 'allow'}),
+  );
+  await answerNativeProviderPrompt(unsupported.id, {action: 'cancel'});
+  assert.deepEqual(replies.at(-1), {action: 'cancel'});
+});
+
+test('repository probes can reuse only the mounted session project authorization', () => {
+  const results: object[] = [],
+    prompts: NativeProviderPrompt[] = [];
+  const approvals = new CodexApprovals(
+    p => prompts.push(p),
+    () => {},
+  );
+  for (const repoId of ['mine', 'other'])
+    approvals.receive(
+      repoId,
+      MCP_ELICITATION,
+      {
+        ...request,
+        _meta: {
+          ...request._meta,
+          tool_name: 'workspace_probe_repo',
+          tool_params: {repoId},
+        },
+      },
+      {...scope, projectRepoId: 'mine'},
+      r => results.push(r),
+    );
+  assert.deepEqual(results, [{action: 'accept', content: {}}]);
+  assert.equal(prompts.length, 1);
+  approvals.close();
 });

@@ -1,3 +1,4 @@
+import {isConfiguredVerifyCommand} from '../../shared/repository-verification.ts';
 import {
   existsSync,
   lstatSync,
@@ -98,7 +99,7 @@ function npmVerificationScript(
     const value = scripts[name];
     return (
       typeof value === 'string' &&
-      value.trim() !== '' &&
+      isConfiguredVerifyCommand(value) &&
       (name !== 'test' || !value.includes('no test specified'))
     );
   });
@@ -166,7 +167,7 @@ export function detectRepoVerifyCommand(
   configured: string,
 ): string {
   const trimmed = configured.trim();
-  if (trimmed && trimmed !== 'git status --short') {
+  if (isConfiguredVerifyCommand(trimmed)) {
     return trimmed;
   }
 

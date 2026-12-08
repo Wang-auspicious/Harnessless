@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -200,8 +201,8 @@ export function writeSpecDocumentWithCas(input: {
   }
 
   mkdirSync(dirname(input.filePath), {recursive: true});
-  const tmpPath = `${input.filePath}.tmp-${process.pid}-${Date.now()}`;
-  writeFileSync(tmpPath, input.content, 'utf8');
+  const tmpPath = `${input.filePath}.tmp-${randomUUID()}`;
+  writeFileSync(tmpPath, input.content, {encoding: 'utf8', flag: 'wx'});
   renameSync(tmpPath, input.filePath);
   return {
     version: check.version ?? '1.0.0',

@@ -2237,6 +2237,7 @@ export class NativeSessionRunner {
                     onToolEvent: handleLiveToolEvent,
                     onPlan: handlePlanUpdate,
                     onNativePrompt: handleNativePrompt,
+                    projectRepoId: session.repoId,
                     hasGroundedChange,
                   }),
                 receipt => this.journalStore.attestModelReceipt(receipt),
@@ -2289,6 +2290,7 @@ export class NativeSessionRunner {
               onToolEvent: handleLiveToolEvent,
               onPlan: handlePlanUpdate,
               onNativePrompt: handleNativePrompt,
+              projectRepoId: session.repoId,
               hasGroundedChange,
               ...(locked ? {requirePinnedPi: true as const} : {}),
             };

@@ -373,6 +373,7 @@ export class CodexDecisionSession {
                 turnId,
                 cwd,
                 mountedHost: Boolean(tools.hostBridge?.bridgeScriptPath),
+                projectRepoId: tools.projectRepoId,
                 hasGroundedChange: tools.hasGroundedChange,
               },
               result => send({id, result}),
@@ -597,7 +598,10 @@ export class CodexDecisionSession {
         method: 'initialize',
         params: {
           clientInfo: {name: 'harnessless', title: 'harnessless', version: '1'},
-          capabilities: {experimentalApi: true},
+          capabilities: {
+            experimentalApi: true,
+            extensions: {'openai/standard-form-input': {}},
+          },
         },
       });
     });

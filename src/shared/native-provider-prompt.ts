@@ -1,4 +1,6 @@
 export interface NativeProviderQuestion {
+  readonly inputType?: 'text' | 'number';
+  readonly required?: boolean;
   readonly question: string;
   readonly header?: string;
   readonly multiSelect: boolean;
@@ -33,6 +35,7 @@ export interface NativeProviderPrompt {
   readonly title: string;
   readonly detail?: string;
   readonly status: NativeProviderPromptStatus;
+  readonly unsupportedReason?: string;
   readonly mcpElicitation?: boolean;
   readonly personOnly?: boolean;
   readonly decision?: 'allow' | 'deny' | 'answer';

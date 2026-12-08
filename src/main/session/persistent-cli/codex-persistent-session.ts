@@ -698,6 +698,7 @@ export class CodexPersistentSession implements PersistentCliHandle {
             turnId: turn.turnId,
             cwd: this.spec.cwd,
             mountedHost: Boolean(this.spec.hostBridge?.bridgeScriptPath),
+            projectRepoId: turn.req.projectRepoId,
             hasGroundedChange: turn.req.hasGroundedChange,
           },
           result => this.writeFrame({id: rpcId, result}),

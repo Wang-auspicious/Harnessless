@@ -1,3 +1,9 @@
+import {plannedInitialTest} from '../spec-workflow/initial-verification.ts';
+import {writeSpecDocumentWithCas} from '../spec-workflow/openspec-write-guard.ts';
+import {
+  draftDocumentType,
+  draftDocumentWorkflow,
+} from '../spec-workflow/draft-document-gate.ts';
 import {copyFile, mkdir, rename, rm} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {turnCommunicationContract} from '../../shared/turn-communication-contract.ts';
@@ -39,6 +45,7 @@ import {createHash} from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -1241,6 +1248,48 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       : DEFAULT_MAX_SCOPED_FILES;
     return {head, files, isBootstrapRepo, maxFiles};
   }
+  function currentDraft(thread: Thread) {
+    if (
+      !thread.targetFiles.length ||
+      !thread.targetFiles.every(p => p.startsWith('docs/changes/'))
+    )
+      return undefined;
+    const repo = store.getRepository(thread.repoId);
+    return (
+      repo &&
+      draftDocumentWorkflow(
+        master.specWorkflows.listWorkflows(repo.localPath),
+        thread.targetFiles,
+      )
+    );
+  }
+  function initialTest(thread: Thread, paths: readonly string[]) {
+    if (!paths.includes('package.json')) return undefined;
+    const repo = store.getRepository(thread.repoId);
+    if (!repo || isConfiguredVerifyCommand(repo.verifyCommand))
+      return undefined;
+    const id = sql
+      .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
+      .get(thread.id)?.orca_task_id;
+    const task = typeof id === 'string' && master.orchestration.getTask(id);
+    const binding = task && master.orchestration.getTaskQuality(task.id);
+    if (!task || !binding || binding.stage !== 'coding') return undefined;
+    master.runAcceptance.admitCodingScope(task, binding, paths);
+    const wf = master.specWorkflows.getWorkflow(binding.workflowId);
+    if (
+      !wf.integrity?.ok ||
+      !wf.freezeManifest ||
+      relative(realpathSync(wf.workspacePath), realpathSync(repo.localPath))
+    )
+      return undefined;
+    const taskFile = wf.freezeManifest.changeDir + '/tasks.md';
+    if (!wf.freezeManifest.files.some(file => file.relPath === taskFile))
+      return undefined;
+    return plannedInitialTest(
+      readFileSync(worktrees.resolveInside(repo.localPath, taskFile), 'utf8'),
+      paths,
+    );
+  }
   function assertWriteSpecsValid(
     thread: Thread,
     specs: readonly Subtask[],
@@ -1251,7 +1300,9 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
       validatePaths(spec.fileScope);
       if (!spec.readOnly) {
         const scopeError = diagnoseFileScopeError(spec.fileScope, {
-          maxFiles,
+          maxFiles: currentDraft(thread)
+            ? EMPTY_REPO_SCAFFOLD_MAX_FILES
+            : maxFiles,
           isBootstrapRepo,
         });
         if (scopeError) deny(scopeError);
@@ -1317,6 +1368,55 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .prepare('UPDATE chief_threads SET scope_json=? WHERE id=?')
           .run(JSON.stringify(writeScope), thread.id);
     }
+    const draft = writeScope.length ? currentDraft(thread) : undefined;
+    if (draft && writeScope.some(file => !thread.targetFiles.includes(file)))
+      deny('规格子任务只能写入逐项授权的准确文件。');
+    if (!draft && writeScope.length && !benchmarkModelLocked()) {
+      const workflows =
+        master.specWorkflows?.listWorkflows(repo.localPath) ?? [];
+      if (
+        workflows.some(w =>
+          writeScope.some(file =>
+            file
+              .toLowerCase()
+              .startsWith('docs/changes/' + w.changeId.toLowerCase() + '/'),
+          ),
+        )
+      ) {
+        deny('规格写入需要同一可编辑工作流及明确的文档范围。');
+      }
+      if (
+        workflows.length &&
+        !sql
+          .prepare('SELECT orca_task_id FROM chief_threads WHERE id=?')
+          .get(thread.id)?.orca_task_id
+      ) {
+        deny('正式开发需要绑定已冻结规格的任务。');
+      }
+    }
+    const plannedTest =
+      !draft &&
+      specs.length === 1 &&
+      isBootstrapEmptyRepoFiles(files.filter(file => !file.startsWith('docs/')))
+        ? initialTest(thread, writeScope)
+        : undefined;
+    const draftRoot = realpathSync(repo.localPath);
+    const draftFile = (file: string) => {
+      const target = worktrees.resolveInside(draftRoot, file);
+      if (relative(target, join(draftRoot, file))) deny('规格路径包含链接。');
+      return target;
+    };
+    const readDraft = (file: string) => {
+      const target = draftFile(file);
+      const info = lstatSync(target, {throwIfNoEntry: false});
+      if (!info) return null;
+      if (!info.isFile() || info.size > 128000)
+        deny('规格目标须为普通 UTF-8 文档。');
+      return readFileSync(target, 'utf8');
+    };
+    const draftSources = new Map(
+      draft ? writeScope.map(file => [file, readDraft(file)] as const) : [],
+    );
     const requestOrder = new Map<string, number>();
     const completed: {
       workerId: string;
@@ -1373,7 +1473,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                   contextRatio,
                 });
               }, persistentAsk)
-            : source.composerRun
+            : source.composerRun || (draft && spec.botId)
               ? {
                   invokeAgentModel: (
                     input: Parameters<
@@ -1383,7 +1483,8 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                     master.gateway.invokeAgentModel({
                       ...input,
                       composerRun:
-                        source.composerRun?.mode === 'live' &&
+                        (source.composerRun?.mode === 'live' ||
+                          (!source.composerRun && draft)) &&
                         spec.botId &&
                         bot.botId !== (source.botId ?? 'chief-supervisor')
                           ? {
@@ -1410,6 +1511,14 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             if (!spec.readOnly) {
               // The scoped writer uses its own verified Git worktree and returns a candidate ref.
               const result = await executeScopedBotEdit({
+                plannedTest,
+                initialTestStillCurrent: plannedTest
+                  ? () => initialTest(thread, spec.fileScope) === plannedTest
+                  : undefined,
+                draftSources: draft ? draftSources : undefined,
+                draftStillCurrent: draft
+                  ? () => currentDraft(thread)?.id === draft.id
+                  : undefined,
                 gateway: workerGateway,
                 runner,
                 worktrees,
@@ -1424,7 +1533,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
                 threadId: workerId,
                 goal: spec.goal,
                 paths: spec.fileScope,
-                maxFiles,
+                maxFiles: draft ? EMPTY_REPO_SCAFFOLD_MAX_FILES : maxFiles,
                 context:
                   capsule ??
                   'Original thread brief (background): ' + thread.goal,
@@ -1593,6 +1702,51 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             .catch(() => undefined);
           throw error;
         }
+      }
+      if (plannedTest) {
+        if (initialTest(thread, writeScope) !== plannedTest)
+          conflict('冻结的初始化任务已改变。');
+        await master.saveProjectVerification(thread.sessionId, {
+          repositoryId: repo.id,
+          expectedRevision: repo.verifyCommandRevision ?? 0,
+          command: plannedTest,
+        });
+        event(thread.id, 'initial-verification-registered', {
+          command: plannedTest,
+          treeSha: candidates[0]?.treeSha,
+          baseCommit: head,
+          revision: (repo.verifyCommandRevision ?? 0) + 1,
+        });
+      }
+      if (draft) {
+        const documents = await Promise.all(
+          candidates.flatMap(candidate =>
+            candidate.changedFiles.map(async file => {
+              if (!draftSources.has(file)) deny('规格候选超出写入范围。');
+              const content = await git.git(thread.worktreePath, [
+                'show',
+                candidate.commitSha + ':' + file,
+              ]);
+              return {file, content};
+            }),
+          ),
+        );
+        if (
+          currentDraft(thread)?.id !== draft.id ||
+          documents.some(({file}) => readDraft(file) !== draftSources.get(file))
+        )
+          conflict('规格状态或文档基线已改变，请基于当前草稿重新派工。');
+        for (const {file, content} of documents) {
+          writeSpecDocumentWithCas({
+            filePath: draftFile(file),
+            content,
+            expectedType: draftDocumentType(file),
+          });
+        }
+        event(thread.id, 'draft-documents-written', {
+          workflowId: draft.id,
+          files: documents.map(d => d.file),
+        });
       }
     }
     return {
@@ -4014,7 +4168,7 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
           .run(id);
         publishThreadSnapshot(store, master, id);
       }
-      if (input.autoStart) {
+      if (input.autoStart ?? Boolean(currentDraft(get(id)))) {
         try {
           await this.thread_steer({
             threadId: id,
@@ -4346,14 +4500,44 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             'diff',
             ...compared,
           ]);
+          const initialPackage = history(
+            thread.id,
+            'initial-verification-registered',
+          ).some(
+            row =>
+              row.data.treeSha === tree &&
+              row.data.baseCommit === base &&
+              row.data.revision === repo.verifyCommandRevision &&
+              row.data.command === repo.verifyCommand,
+          );
           const violations = guardCandidatePatch(
             patch,
             names,
             thread.targetFiles,
+            'engineer',
+            initialPackage,
           );
           if (violations.length)
             conflict('候选完整性检查拒绝：' + violations.join(' / '));
           let command = repo.verifyCommand;
+          const registration = input.registerDiscovered
+            ? await master.getProjectVerification(thread.sessionId)
+            : undefined;
+          if (registration) {
+            if (
+              input.gateSuite !== 'fast' ||
+              registration.repositoryId !== repo.id ||
+              isConfiguredVerifyCommand(registration.command)
+            )
+              conflict('仅可为当前项目补齐缺失的验证命令。');
+            if (
+              (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+                sha ||
+              (await git.git(repo.localPath, ['status', '--porcelain'])).trim()
+            )
+              conflict('命令登记要求隔离候选与项目的干净 HEAD 一致。');
+            command = registration.suggestions[0]?.command ?? '';
+          }
           if (input.gateSuite !== 'fast') {
             const names = {
               full: 'verify',
@@ -4396,6 +4580,26 @@ export function createChiefThreadHandlers(ctx: ChiefThreadToolContext) {
             stdout: checked.result.stdout.slice(-4000),
             stderr: checked.result.stderr.slice(-4000),
           };
+          if (registration && receipt.passed) {
+            if (
+              !/(?:#|ℹ) pass [1-9]\d*\b|\b[1-9]\d* passed\b|test result: ok\. [1-9]\d* passed/i.test(
+                checked.result.stdout,
+              )
+            ) {
+              conflict('未发现非零通过的测试计数，无法自动登记。');
+            }
+            if (
+              (await git.git(repo.localPath, ['rev-parse', 'HEAD'])).trim() !==
+                sha ||
+              (await git.git(repo.localPath, ['status', '--porcelain'])).trim()
+            )
+              conflict('验证期间工程基线已改变。');
+            await master.saveProjectVerification(thread.sessionId, {
+              repositoryId: repo.id,
+              expectedRevision: registration.revision,
+              command,
+            });
+          }
           event(thread.id, 'gate', receipt);
           master.chiefHeartbeat.observe({
             threadId: thread.id,
