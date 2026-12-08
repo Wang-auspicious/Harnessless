@@ -1,5 +1,5 @@
 import {mkdirSync, writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import type {DatabaseSync} from 'node:sqlite';
 import type {ForgeSseEvent} from '../../shared/api.ts';
 import {waitForCleanup} from '../../shared/cleanup-deadline.ts';
@@ -15,6 +15,7 @@ import {executionBudget} from '../orchestration/execution-topology-router.ts';
 import {OrchestrationStore} from '../orchestration/index.ts';
 import type {ProductGuestBackend} from '../orchestration/product-guest-backend.ts';
 import {ForgeStore} from '../persistence/database.ts';
+import {setActiveWalCheckpointWorker} from '../persistence/wal-checkpoint-worker.ts';
 import {
   benchmarkDesktopView,
   benchmarkModelLocked,
@@ -22,6 +23,7 @@ import {
 } from '../providers/benchmark-model-lock.ts';
 import {closeClaudeTerminals} from '../providers/claude-terminal.ts';
 import {setRuntimeCliBridgeEnv} from '../providers/local-cli-discovery.ts';
+import {sharedChildProcessRegistry} from '../providers/process-growth-breaker.ts';
 import {
   GitWorktreeManager,
   SandboxProcessRunner,
@@ -63,9 +65,10 @@ export class ForgeRuntime {
   readonly httpServer: ForgeHttpServer;
 
   private readonly daemonTimers: NodeJS.Timeout[] = [];
-  readonly eventLoopWatchdog = new EventLoopWatchdog();
+  readonly eventLoopWatchdog: EventLoopWatchdog;
   private readonly activeDaemonPromises = new Set<Promise<unknown>>();
   private ownership: DatabaseSync | null = null;
+  private unregisterWorktreeHold: (() => void) | null = null;
   private shuttingDown = false;
 
   constructor(options: ForgeRuntimeOptions) {
@@ -73,6 +76,9 @@ export class ForgeRuntime {
     this.dataDir = options.dataDir;
     this.worktreesRoot = join(this.dataDir, 'worktrees');
     mkdirSync(this.worktreesRoot, {recursive: true});
+    this.eventLoopWatchdog = new EventLoopWatchdog({
+      hangMarkerPath: join(this.dataDir, 'hang-recovery.json'),
+    });
 
     this.store = new ForgeStore(
       join(this.dataDir, runtimeNamespace(this.dataDir) + '.sqlite'),
@@ -117,6 +123,39 @@ export class ForgeRuntime {
       publish: publishV4,
       collabBridge: options.collabBridge,
     });
+    this.unregisterWorktreeHold = this.worktrees.registerRemovalHoldChecker(
+      wtPath => {
+        if (
+          this.master.sessionRunner.persistentPool.hasRunningSessionInside(
+            wtPath,
+          )
+        ) {
+          return `Refusing worktree removal while a live CLI session is running inside ${wtPath}`;
+        }
+        const norm = (p: string): string => {
+          const r = resolve(p);
+          return process.platform === 'win32'
+            ? r.replace(/\\/g, '/').toLowerCase()
+            : r;
+        };
+        const targetKey = norm(wtPath);
+        if (this.store.isOpen) {
+          const rows = this.store.db
+            .prepare(
+              "SELECT id, worktree_path FROM orch_dispatches WHERE status IN ('pending', 'dispatched') AND worktree_path IS NOT NULL",
+            )
+            .all() as Array<{id: unknown; worktree_path: unknown}>;
+          for (const row of rows) {
+            if (typeof row.worktree_path !== 'string') continue;
+            const dKey = norm(row.worktree_path);
+            if (dKey === targetKey || dKey.startsWith(`${targetKey}/`)) {
+              return `Refusing worktree removal while orchestration dispatch ${String(row.id)} holds ${wtPath}`;
+            }
+          }
+        }
+        return null;
+      },
+    );
     this.httpServer = new ForgeHttpServer({
       store: this.store,
       master: this.master,
@@ -148,6 +187,12 @@ export class ForgeRuntime {
   }
 
   private async startOwnedRuntime(): Promise<void> {
+    sharedChildProcessRegistry.configureDiskPath(
+      join(this.dataDir, 'active-child-pids.json'),
+    );
+    void sharedChildProcessRegistry
+      .reapOrphansFromDisk()
+      .catch(() => undefined);
     this.master.collab.onChiefBatchReady = runId => this.wakeChief(runId);
     this.store.suite.recoverInterruptedTaskDispatches();
     this.master.sessionRunner.turnMachine.reconcileInterruptedOnStartup(
@@ -196,6 +241,7 @@ export class ForgeRuntime {
     this.daemonTimers.push(approvalTimer);
     this.eventLoopWatchdog.start();
     setActiveEventLoopWatchdog(this.eventLoopWatchdog);
+    setActiveWalCheckpointWorker(this.store.walWorker);
   }
 
   async stop(): Promise<void> {
@@ -220,7 +266,7 @@ export class ForgeRuntime {
           );
         }
       } finally {
-        this.store.close();
+        await this.store.closeAsync();
         ownership?.close();
         this.ownership = null;
       }
@@ -239,6 +285,9 @@ export class ForgeRuntime {
     this.daemonTimers.length = 0;
     this.eventLoopWatchdog.stop();
     setActiveEventLoopWatchdog(null);
+    setActiveWalCheckpointWorker(null);
+    this.unregisterWorktreeHold?.();
+    this.unregisterWorktreeHold = null;
 
     if (!this.rootAbortController.signal.aborted) {
       this.rootAbortController.abort('shutdown');

@@ -22,6 +22,8 @@ import {
 } from '../orchestration/index.ts';
 import {ForgeError} from '../../shared/errors.ts';
 import {getEventLoopWatchdogSnapshot} from './event-loop-watchdog.ts';
+import {getActiveWalDiagnostics} from '../persistence/wal-checkpoint-worker.ts';
+import {sharedProcessGrowthBreaker} from '../providers/process-growth-breaker.ts';
 import {
   asRecord,
   optString,
@@ -91,6 +93,8 @@ export async function handleOrchestrationRoute(
       activeRunCount: runs.filter(r => r.status === 'active').length,
       totalRunCount: runs.length,
       eventLoop: getEventLoopWatchdogSnapshot(),
+      wal: getActiveWalDiagnostics(),
+      processGrowth: sharedProcessGrowthBreaker.snapshot(),
     });
     return true;
   }

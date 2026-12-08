@@ -1,6 +1,7 @@
-import {chmodSync, existsSync, mkdirSync} from 'node:fs';
+import {existsSync, mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
+import {restrictFileToCurrentUserAsync} from './atomic-file-write.ts';
 
 const SQLITE_BUSY = 5;
 const SQLITE_LOCKED = 6;
@@ -79,16 +80,12 @@ export function classifySqliteError(
 }
 
 export function hardenSqliteDatabaseFiles(dbPath: string): void {
-  if (dbPath === ':memory:' || process.platform === 'win32') {
+  if (dbPath === ':memory:') {
     return;
   }
   for (const filePath of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
-    try {
-      if (existsSync(filePath)) {
-        chmodSync(filePath, 0o600);
-      }
-    } catch {
-      // Network filesystems may reject chmod; never block database startup.
+    if (existsSync(filePath)) {
+      restrictFileToCurrentUserAsync(filePath);
     }
   }
 }

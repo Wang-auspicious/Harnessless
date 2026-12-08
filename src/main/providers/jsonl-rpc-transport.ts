@@ -1,6 +1,7 @@
 import {reapProcessTree, type ProcessHandle} from './process-tree-reap.ts';
 
 export const DEFAULT_MAX_JSONL_LINE_BYTES = 8 * 1024 * 1024;
+export const DEFAULT_MAX_JSON_DEPTH = 128;
 const DEFAULT_OVERSIZED_PREFIX_BYTES = 512;
 const STDERR_DIAGNOSTIC_MAX_CHARS = 600;
 
@@ -10,12 +11,78 @@ export interface OversizedJsonlLine {
   readonly maxLineBytes: number;
 }
 
+export interface OversizedJsonRpcEnvelope {
+  readonly id?: string | number;
+  readonly method?: string;
+  readonly type?: string;
+}
+
 export interface NdjsonLineFramerOptions {
   readonly maxLineBytes?: number;
+  readonly maxJsonDepth?: number;
   readonly prefixBytes?: number;
   readonly onRecord: (record: Record<string, unknown>, rawLine: string) => void;
   readonly onOversizedLine?: (info: OversizedJsonlLine) => void;
+  readonly onDeepJsonLine?: (rawPrefix: string, maxDepth: number) => void;
   readonly onNonJsonLine?: (line: string) => void;
+}
+
+/**
+ * Checks whether raw JSON exceeds `maxDepth` nested objects/arrays using a
+ * linear string-aware scan before calling `JSON.parse`.
+ */
+export function jsonStructureExceedsMaxDepth(
+  raw: string,
+  maxDepth = DEFAULT_MAX_JSON_DEPTH,
+): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw.charCodeAt(i);
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === 0x5c) {
+        escaped = true;
+      } else if (ch === 0x22) {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === 0x22) {
+      inString = true;
+    } else if (ch === 0x7b || ch === 0x5b) {
+      depth += 1;
+      if (depth > maxDepth) return true;
+    } else if (ch === 0x7d || ch === 0x5d) {
+      if (depth > 0) depth -= 1;
+    }
+  }
+  return false;
+}
+
+/**
+ * Extracts top-level JSON-RPC `id`/`method`/`type` hints from the truncated
+ * prefix of an oversized NDJSON line so callers can settle or skip safely.
+ */
+export function extractOversizedJsonRpcEnvelope(
+  prefix: string,
+): OversizedJsonRpcEnvelope {
+  const numericIdMatch = /"id"\s*:\s*(\d+)/.exec(prefix);
+  const stringIdMatch = numericIdMatch
+    ? null
+    : /"id"\s*:\s*"([^"]{1,120})"/.exec(prefix);
+  const methodMatch = /"method"\s*:\s*"([^"]{1,120})"/.exec(prefix);
+  const typeMatch = /"type"\s*:\s*"([^"]{1,120})"/.exec(prefix);
+  const id = numericIdMatch
+    ? Number.parseInt(numericIdMatch[1]!, 10)
+    : stringIdMatch?.[1];
+  return {
+    ...(id !== undefined && !Number.isNaN(id as number) ? {id} : {}),
+    ...(methodMatch?.[1] ? {method: methodMatch[1]} : {}),
+    ...(typeMatch?.[1] ? {type: typeMatch[1]} : {}),
+  };
 }
 
 /**
@@ -25,9 +92,11 @@ export interface NdjsonLineFramerOptions {
  */
 export class NdjsonLineFramer {
   private readonly maxLineBytes: number;
+  private readonly maxJsonDepth: number;
   private readonly prefixBytes: number;
   private readonly onRecord: NdjsonLineFramerOptions['onRecord'];
   private readonly onOversizedLine?: NdjsonLineFramerOptions['onOversizedLine'];
+  private readonly onDeepJsonLine?: NdjsonLineFramerOptions['onDeepJsonLine'];
   private readonly onNonJsonLine?: NdjsonLineFramerOptions['onNonJsonLine'];
 
   private chunks: Buffer[] = [];
@@ -41,6 +110,10 @@ export class NdjsonLineFramer {
       128,
       options.maxLineBytes ?? DEFAULT_MAX_JSONL_LINE_BYTES,
     );
+    this.maxJsonDepth = Math.max(
+      8,
+      options.maxJsonDepth ?? DEFAULT_MAX_JSON_DEPTH,
+    );
     this.prefixBytes = Math.max(
       64,
       Math.min(
@@ -50,6 +123,7 @@ export class NdjsonLineFramer {
     );
     this.onRecord = options.onRecord;
     this.onOversizedLine = options.onOversizedLine;
+    this.onDeepJsonLine = options.onDeepJsonLine;
     this.onNonJsonLine = options.onNonJsonLine;
   }
 
@@ -131,6 +205,14 @@ export class NdjsonLineFramer {
     this.chunks = [];
     this.currentBytes = 0;
     if (!raw) return;
+
+    if (
+      (raw.startsWith('{') || raw.startsWith('[')) &&
+      jsonStructureExceedsMaxDepth(raw, this.maxJsonDepth)
+    ) {
+      this.onDeepJsonLine?.(raw.slice(0, this.prefixBytes), this.maxJsonDepth);
+      return;
+    }
 
     try {
       const parsed: unknown = JSON.parse(raw);

@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {
   closeSync,
   existsSync,
@@ -250,11 +251,71 @@ function hasControlChar(text: string): boolean {
   return false;
 }
 
+export interface SetupHookTrustResult {
+  readonly trusted: boolean;
+  readonly sha256: string | null;
+  readonly reason?: string;
+}
+
+/**
+ * Verifies a workspace setup hook/script against an allowlist of approved
+ * SHA-256 digests so untrusted repo-provided scripts fail closed before running.
+ */
+export function verifyWorktreeSetupHookTrust(
+  hookPath: string,
+  trustedSha256List: readonly string[],
+): SetupHookTrustResult {
+  try {
+    const resolved = resolve(hookPath);
+    if (!existsSync(resolved)) {
+      return {
+        trusted: false,
+        sha256: null,
+        reason: `Setup hook not found: ${resolved}`,
+      };
+    }
+    const stat = lstatSync(resolved);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      return {
+        trusted: false,
+        sha256: null,
+        reason: `Refusing non-regular or symlinked setup hook: ${resolved}`,
+      };
+    }
+    const digest = createHash('sha256')
+      .update(readFileSync(resolved))
+      .digest('hex')
+      .toLowerCase();
+    const normalizedAllowed = new Set(
+      trustedSha256List.map(h => h.trim().toLowerCase()).filter(Boolean),
+    );
+    if (!normalizedAllowed.has(digest)) {
+      return {
+        trusted: false,
+        sha256: digest,
+        reason: `Setup hook digest ${digest.slice(0, 12)} is not in approved trust list.`,
+      };
+    }
+    return {trusted: true, sha256: digest};
+  } catch (err) {
+    return {
+      trusted: false,
+      sha256: null,
+      reason: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type WorktreeRemovalHoldChecker = (
+  worktreePath: string,
+) => string | null;
+
 export class GitWorktreeManager implements IGitWorktreeManager {
   private readonly runner: ISandboxProcessRunner;
   readonly locks: WorktreeLockManager;
   private readonly pendingRemovalPaths = new Set<string>();
   private readonly pendingRemovalBranches = new Set<string>();
+  private readonly removalHoldCheckers = new Set<WorktreeRemovalHoldChecker>();
 
   constructor(
     runner: ISandboxProcessRunner,
@@ -262,6 +323,13 @@ export class GitWorktreeManager implements IGitWorktreeManager {
   ) {
     this.runner = runner;
     this.locks = locks;
+  }
+
+  registerRemovalHoldChecker(checker: WorktreeRemovalHoldChecker): () => void {
+    this.removalHoldCheckers.add(checker);
+    return () => {
+      this.removalHoldCheckers.delete(checker);
+    };
   }
 
   private normalizePathKey(targetPath: string): string {
@@ -1198,9 +1266,11 @@ export class GitWorktreeManager implements IGitWorktreeManager {
     readonly deleteBranch?: boolean;
     readonly force?: boolean;
     readonly allowUnregisteredEmpty?: boolean;
+    readonly ignoreHolds?: boolean;
   }): Promise<SafeWorktreeRemovalResult> {
     const pathKey = this.normalizePathKey(input.worktreePath);
     const repoKey = this.normalizePathKey(input.repoPath);
+    const callerCwdKey = this.normalizePathKey(process.cwd());
     const canonicalRoot = canonicalizeWithExistingAncestors(
       stripWinVerbatimPrefix(resolve(input.worktreePath)),
     );
@@ -1209,13 +1279,35 @@ export class GitWorktreeManager implements IGitWorktreeManager {
       !canonicalRoot ||
       pathKey === repoKey ||
       dirname(canonicalRoot) === canonicalRoot ||
-      repoKey.startsWith(`${pathKey}/`)
+      repoKey.startsWith(`${pathKey}/`) ||
+      callerCwdKey === pathKey ||
+      callerCwdKey.startsWith(`${pathKey}/`)
     ) {
       throw new ForgeError(
         'FORBIDDEN_PATH',
-        `Refusing to remove protected or ancestor worktree path: ${input.worktreePath}`,
+        `Refusing to remove protected, caller-cwd, or ancestor worktree path: ${input.worktreePath}`,
         403,
       );
+    }
+
+    if (!input.ignoreHolds) {
+      for (const checkHold of this.removalHoldCheckers) {
+        let holdReason: string | null;
+        try {
+          holdReason = checkHold(canonicalRoot);
+        } catch (err) {
+          // Fail closed when hold verification throws.
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new ForgeError(
+            'CONFLICT',
+            `Refusing worktree removal because hold check failed: ${msg}`,
+            409,
+          );
+        }
+        if (holdReason) {
+          throw new ForgeError('CONFLICT', holdReason, 409);
+        }
+      }
     }
 
     if (this.isRemovalPending(canonicalRoot, input.branchName)) {

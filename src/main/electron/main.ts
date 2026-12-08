@@ -33,11 +33,16 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   safeStorage,
   session,
   shell,
   type WebFrameMain,
 } from 'electron';
+import {
+  type RendererFailureKind,
+  RendererRecoveryWatchdog,
+} from './renderer-recovery-watchdog.ts';
 import {discoverLocalClisAsync} from '../providers/local-cli-discovery.ts';
 import {ForgeRuntime} from '../daemon/runtime.ts';
 import {
@@ -57,6 +62,13 @@ interface PersistedWindowBounds {
 let runtime: ForgeRuntime | null = null;
 let runtimeStarted: Promise<void> | undefined;
 let mainWindow: BrowserWindow | null = null;
+let activeRendererWatchdog: RendererRecoveryWatchdog | null = null;
+
+for (const stream of [process.stdout, process.stderr]) {
+  stream?.on('error', (err: NodeJS.ErrnoException) => {
+    if (err?.code !== 'EPIPE') throw err;
+  });
+}
 
 const isSmoke = process.env['HARNESSLESS_SMOKE_EXIT'] === '1';
 const smokeScreenshotPath = process.env['HARNESSLESS_SMOKE_SCREENSHOT'] ?? '';
@@ -676,12 +688,119 @@ async function bootstrapDesktop(): Promise<void> {
   }
 
   let windowClosing = false;
+  const rendererWatchdog = new RendererRecoveryWatchdog();
+  activeRendererWatchdog = rendererWatchdog;
+  let exhaustedPromptShown = false;
+
+  const reloadMainRenderer = (): void => {
+    if (windowClosing || !mainWindow || mainWindow.isDestroyed()) return;
+    if (devUrl) {
+      void mainWindow
+        .loadURL(startupHash ? `${devUrl}#${startupHash}` : devUrl)
+        .catch(() => undefined);
+    } else {
+      void mainWindow
+        .loadFile(htmlPath, startupHash ? {hash: startupHash} : undefined)
+        .catch(() => undefined);
+    }
+  };
+
+  const handleRendererFailure = (
+    kind: RendererFailureKind,
+    detail: string,
+  ): void => {
+    if (isSmoke || windowClosing || !mainWindow || mainWindow.isDestroyed()) {
+      return;
+    }
+    const decision = rendererWatchdog.recordFailure(kind, detail);
+    if (decision.action === 'ignored') return;
+    process.stderr.write(
+      `[harnessless:renderer-recovery] ${decision.action} (#${decision.attempt}): ${decision.reason}\n`,
+    );
+    if (decision.action === 'reload') {
+      const timer = setTimeout(() => {
+        rendererWatchdog.armLoadDeadline(() => {
+          handleRendererFailure(
+            'load-timeout',
+            `Renderer did not finish loading within ${rendererWatchdog.loadTimeoutMs}ms.`,
+          );
+        });
+        reloadMainRenderer();
+      }, decision.delayMs);
+      timer.unref?.();
+      return;
+    }
+    if (!exhaustedPromptShown) {
+      exhaustedPromptShown = true;
+      void dialog
+        .showMessageBox(mainWindow, {
+          type: 'error',
+          title: 'Renderer Stopped Responding',
+          message: 'The application window failed repeatedly.',
+          detail: decision.reason,
+          buttons: ['Reload Window', 'Close'],
+          defaultId: 0,
+        })
+        .then(res => {
+          exhaustedPromptShown = false;
+          if (res.response === 0) {
+            reloadMainRenderer();
+          }
+        })
+        .catch(() => {
+          exhaustedPromptShown = false;
+        });
+    }
+  };
+
   mainWindow.on('close', () => {
     windowClosing = true;
+    rendererWatchdog.markClosing();
     if (mainWindow && !isSmoke) {
       saveWindowBounds(boundsPath, mainWindow);
     }
   });
+
+  mainWindow.webContents.on('did-finish-load', () => {
+    rendererWatchdog.clearLoadDeadline();
+  });
+
+  mainWindow.webContents.on(
+    'did-fail-load',
+    (_ev, errorCode, errorDescription, _url, isMainFrame) => {
+      // ERR_ABORTED (-3) occurs during intentional navigation cancellation.
+      if (!isMainFrame || errorCode === -3) return;
+      handleRendererFailure(
+        'did-fail-load',
+        `${errorDescription} (code ${errorCode})`,
+      );
+    },
+  );
+
+  mainWindow.webContents.on('render-process-gone', (_ev, details) => {
+    if (details.reason === 'clean-exit') return;
+    handleRendererFailure(
+      'render-process-gone',
+      `${details.reason} (exitCode=${details.exitCode})`,
+    );
+  });
+
+  mainWindow.on('unresponsive', () => {
+    handleRendererFailure('unresponsive', 'BrowserWindow became unresponsive');
+  });
+
+  mainWindow.on('responsive', () => {
+    rendererWatchdog.clearLoadDeadline();
+  });
+
+  if (!isSmoke) {
+    rendererWatchdog.armLoadDeadline(() => {
+      handleRendererFailure(
+        'load-timeout',
+        `Initial load timed out after ${rendererWatchdog.loadTimeoutMs}ms.`,
+      );
+    });
+  }
 
   // Quarantine external links to OS default browser; prevent webpage-like window navigation.
   mainWindow.webContents.setWindowOpenHandler(({url}) => {
@@ -845,6 +964,15 @@ if (!isSmoke && !app.requestSingleInstanceLock()) {
     }
   });
 
+  if (!isSmoke) {
+    const onPowerBoundary = (): void => {
+      runtime?.eventLoopWatchdog.recordSuspend();
+      activeRendererWatchdog?.recordSuspend();
+    };
+    powerMonitor.on('suspend', onPowerBoundary);
+    powerMonitor.on('resume', onPowerBoundary);
+  }
+
   void app.whenReady().then(() => {
     void bootstrapDesktop().catch(async err => {
       const msg =
@@ -863,15 +991,22 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', event => {
+  activeRendererWatchdog?.markClosing();
   if (runtime) {
     event.preventDefault();
     const toStop = runtime;
     runtime = null;
-    void Promise.resolve(runtimeStarted)
-      .catch(() => undefined)
-      .then(() => toStop.stop())
-      .finally(() => {
-        app.exit(0);
-      });
+    const shutdownDeadline = new Promise<void>(resolve => {
+      const timer = setTimeout(resolve, 4_000);
+      timer.unref?.();
+    });
+    void Promise.race([
+      Promise.resolve(runtimeStarted)
+        .catch(() => undefined)
+        .then(() => toStop.stop()),
+      shutdownDeadline,
+    ]).finally(() => {
+      app.exit(0);
+    });
   }
 });

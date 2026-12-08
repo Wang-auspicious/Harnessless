@@ -31,7 +31,7 @@ function hasChildExited(
   );
 }
 
-function isSafeReapPid(pid: number | undefined): pid is number {
+export function isSafeReapPid(pid: number | undefined): pid is number {
   return (
     typeof pid === 'number' &&
     Number.isInteger(pid) &&
