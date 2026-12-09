@@ -262,6 +262,24 @@ export function workspaceConversationTitle(
     .replace(/[\\/]+$/, '')
     .split(/[\\/]/)
     .pop();
+  if (session.forkParentSessionId) {
+    const forkMatch = name.match(/\s*(\(fork(?: \d+)?\)|（分叉）)$/i);
+    const forkSuffix = forkMatch?.[1] ?? '(fork)';
+    const baseName = name
+      .replace(/(?: \(fork(?: \d+)?\)|（分叉）)$/i, '')
+      .trim();
+    if (
+      !baseName ||
+      baseName === session.projectName ||
+      baseName === folder ||
+      /^(?:新对话|新会话|未命名会话|主聊天|new (?:conversation|session)|master chat|untitled)$/i.test(
+        baseName,
+      )
+    ) {
+      return `${t(language, '主聊天', 'Master chat')} ${forkSuffix}`;
+    }
+    return localizeSessionTitle(name, language);
+  }
   if (
     !name ||
     /^(?:新对话|新会话|未命名会话|主聊天|new (?:conversation|session)|master chat|untitled)$/i.test(

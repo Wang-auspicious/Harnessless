@@ -11,6 +11,7 @@ import {
 import {
   ClaudeThinkingCard,
   ClaudeToolActivityStack,
+  IncomingMailReceiptCard,
   TurnInlineNoticeRow,
   type StreamToolCallItem,
 } from '../v4/ClaudeStreamCards.tsx';
@@ -281,6 +282,23 @@ export function SessionTurnView({
 
   switch (block.kind) {
     case 'user_message': {
+      if (block.mailReceipts && block.mailReceipts.length > 0) {
+        return (
+          <ConversationTurn
+            human={false}
+            actions={null}
+            testId={`collab-post-${block.postId}`}
+          >
+            <IncomingMailReceiptCard
+              receipts={block.mailReceipts}
+              createdAt={block.createdAt}
+              language={language}
+              liveThreads={liveThreads}
+              onOpenLiveThread={onOpenLiveThread}
+            />
+          </ConversationTurn>
+        );
+      }
       if (block.post && renderUserPost) {
         return renderUserPost(block.post, block);
       }

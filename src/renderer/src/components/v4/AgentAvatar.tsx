@@ -11,6 +11,8 @@ import cursorLightLogo from '../../assets/agents/cursor-light.svg';
 import deepseekDarkLogo from '../../assets/agents/deepseek-harness-dark.svg';
 import deepseekLightLogo from '../../assets/agents/deepseek-harness-light.svg';
 import geminiLogo from '../../assets/agents/gemini.svg';
+import kimiDarkLogo from '../../assets/agents/kimi-dark.svg';
+import kimiLightLogo from '../../assets/agents/kimi-light.svg';
 import opencodeDarkLogo from '../../assets/agents/opencode-dark.svg';
 import opencodeLightLogo from '../../assets/agents/opencode-light.svg';
 import piDarkLogo from '../../assets/agents/pi-dark.svg';
@@ -28,12 +30,16 @@ import {StarburstMark} from './CdsIcon.tsx';
 export type AgentBrandId =
   | KernelId
   | 'human'
+  | 'claude'
   | 'cursor'
   | 'agy'
+  | 'antigravity'
   | 'aider'
   | 'copilot'
   | 'deepseek'
   | 'qwen'
+  | 'kimi'
+  | 'hermes'
   | 'anthropic'
   | 'openai'
   | 'gemini'
@@ -77,6 +83,7 @@ function resolveAgentAsset(
   switch (id) {
     case 'anthropic':
       return claudeLogo;
+    case 'claude':
     case 'claude-code':
       return claudeCodeLogo;
     case 'openai':
@@ -91,7 +98,11 @@ function resolveAgentAsset(
       return theme === 'dark' ? piDarkLogo : piLightLogo;
     case 'native-api':
     case 'agy':
+    case 'antigravity':
       return agyLogo;
+    case 'kimi':
+    case 'moonshot':
+      return theme === 'dark' ? kimiDarkLogo : kimiLightLogo;
     case 'cursor':
       return theme === 'dark' ? cursorDarkLogo : cursorLightLogo;
     case 'aider':
@@ -105,6 +116,47 @@ function resolveAgentAsset(
     default:
       return null;
   }
+}
+
+/**
+ * Resolves the concrete CLI/harness icon brand from a thread or session's
+ * model label (e.g. `pi · opencode-go/glm-5.3-flash`, `codex · gpt-6-luna`)
+ * or explicit CLI identifier.
+ */
+export function resolveBrandFromModelOrCli(
+  modelLabel?: string | null,
+  cliId?: string | null,
+): AgentBrandId {
+  const rawCli = (cliId ?? '').trim().toLowerCase();
+  const label = (modelLabel ?? '').trim().toLowerCase();
+  const prefix = label.split(/\s*·\s*/)[0]?.trim() ?? '';
+  const candidate = rawCli || prefix;
+  if (candidate === 'claude' || candidate === 'claude-code')
+    return 'claude-code';
+  if (candidate === 'codex' || candidate === 'openai') return 'codex';
+  if (candidate === 'pi') return 'pi';
+  if (candidate === 'agy' || candidate === 'antigravity') return 'agy';
+  if (candidate === 'opencode') return 'opencode';
+  if (candidate === 'gemini' || candidate === 'gemini-cli') return 'gemini';
+  if (candidate === 'cursor') return 'cursor';
+  if (candidate === 'kimi' || candidate === 'kimi-code') return 'kimi';
+  if (candidate === 'copilot') return 'copilot';
+  if (candidate === 'aider') return 'aider';
+  if (candidate === 'qwen') return 'qwen';
+  if (candidate === 'deepseek') return 'deepseek';
+  if (
+    label.includes('claude') ||
+    label.includes('sonnet') ||
+    label.includes('opus')
+  )
+    return 'claude-code';
+  if (label.includes('codex') || label.includes('gpt-')) return 'codex';
+  if (label.includes('gemini')) return 'gemini';
+  if (label.includes('kimi')) return 'kimi';
+  if (label.includes('deepseek')) return 'deepseek';
+  if (label.includes('qwen')) return 'qwen';
+  if (label.includes('glm') || label.includes('opencode-go')) return 'pi';
+  return 'pi';
 }
 
 export function resolveBrandForAgent(input: {

@@ -3429,6 +3429,33 @@ export async function handleV4Route(
     return true;
   }
 
+  const threadPermissionMatch =
+    /^\/api\/v4\/threads\/([^/]+)\/permission-mode$/.exec(path);
+  if (
+    threadPermissionMatch &&
+    (method === 'PUT' || method === 'PATCH' || method === 'POST')
+  ) {
+    const threadId = decodeURIComponent(threadPermissionMatch[1]!);
+    const body = asRecord(await helpers.readJsonBody(req));
+    if (!isCliPermissionMode(body.permissionMode)) {
+      throw new ForgeError(
+        'VALIDATION_ERROR',
+        'Invalid permissionMode value',
+        400,
+      );
+    }
+    const outcome = await master.updateThreadPermissionMode(
+      threadId,
+      body.permissionMode,
+    );
+    helpers.sendJson(res, 200, {
+      threadId,
+      permissionMode: body.permissionMode,
+      ...outcome,
+    });
+    return true;
+  }
+
   const threadSteerMatch = /^\/api\/v4\/threads\/([^/]+)\/steer$/.exec(path);
   if (method === 'POST' && threadSteerMatch) {
     const threadId = decodeURIComponent(threadSteerMatch[1]!);

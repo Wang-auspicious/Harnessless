@@ -8,15 +8,23 @@ import {
   type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
 } from 'react';
-import {FilePenLine, Hand, ShieldAlert, ShieldCheck} from 'lucide-react';
+import {
+  Compass,
+  FilePenLine,
+  Hand,
+  ShieldAlert,
+  ShieldCheck,
+  ShieldOff,
+} from 'lucide-react';
 import {
   DEFAULT_CLI_PERMISSION_MODE,
   type CliPermissionMode,
 } from '../../../../shared/cli-permission-mode.ts';
 import {
   agentChatPermissionModes,
-  chatAsksNoApprovals,
+  cliNativePermissionOptions,
   savedChatPermissionMode,
+  type CliNativePermissionOption,
 } from '../../../../shared/cli-permission-support.ts';
 import type {
   ConversationRunOptions,
@@ -91,71 +99,140 @@ const EFFORT_LEVELS: readonly {
 const MODEL_PIN_LIMIT = 14;
 const PINNED_MODELS_STORAGE_KEY = 'mp:composer:pinnedModels:v3';
 
+const KNOWN_CLI_PREFIXES = new Set([
+  'pi',
+  'codex',
+  'claude',
+  'claude-code',
+  'agy',
+  'antigravity',
+  'gemini',
+  'gemini-cli',
+  'cursor',
+  'opencode',
+  'kimi',
+  'hermes',
+]);
+
+export function parseCompactModelHint(raw?: string | null): {
+  readonly cliId?: string;
+  readonly shortModel?: string;
+} {
+  if (!raw) return {};
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const dotParts = trimmed
+    .split(/\s*·\s*/)
+    .map(p => p.trim())
+    .filter(Boolean);
+  let cliId: string | undefined;
+  let modelPart = trimmed;
+  if (dotParts.length >= 2) {
+    const firstLower = dotParts[0]!.toLowerCase();
+    if (KNOWN_CLI_PREFIXES.has(firstLower)) {
+      cliId =
+        firstLower === 'claude-code'
+          ? 'claude'
+          : firstLower === 'gemini-cli'
+            ? 'gemini'
+            : firstLower === 'antigravity'
+              ? 'agy'
+              : firstLower;
+      modelPart = dotParts.slice(1).join(' · ');
+    } else {
+      modelPart = dotParts[dotParts.length - 1]!;
+    }
+  } else if (KNOWN_CLI_PREFIXES.has(trimmed.toLowerCase())) {
+    const lower = trimmed.toLowerCase();
+    cliId =
+      lower === 'claude-code'
+        ? 'claude'
+        : lower === 'gemini-cli'
+          ? 'gemini'
+          : lower === 'antigravity'
+            ? 'agy'
+            : lower;
+    return {cliId};
+  }
+  const shortModel = modelPart.includes('/')
+    ? modelPart.split('/').at(-1)?.trim() || modelPart
+    : modelPart;
+  return {cliId, shortModel};
+}
+
 function resolveCliIdForPermission(raw?: string | null): string | undefined {
   if (!raw) return undefined;
-  if (raw === 'claude-code') return 'claude';
-  if (raw === 'gemini-cli') return 'gemini';
-  if (raw === 'master' || raw === 'native-api') return undefined;
-  return raw;
+  const lower = raw.trim().toLowerCase();
+  if (lower === 'claude-code') return 'claude';
+  if (lower === 'gemini-cli') return 'gemini';
+  if (lower === 'antigravity') return 'agy';
+  if (lower === 'master' || lower === 'native-api') return undefined;
+  return lower;
 }
 
 function PermissionModeIcon({mode}: {readonly mode: CliPermissionMode}) {
   if (mode === 'full-access') return <ShieldAlert size={13} />;
   if (mode === 'auto') return <ShieldCheck size={13} />;
+  if (mode === 'dont-ask') return <ShieldOff size={13} />;
   if (mode === 'accept-edits') return <FilePenLine size={13} />;
+  if (mode === 'plan') return <Compass size={13} />;
   return <Hand size={13} />;
 }
 
-function permissionModeOptionMeta(
+function fallbackPermissionOption(
   mode: CliPermissionMode,
-  language: StudioLang,
-): {
-  readonly shortLabel: string;
-  readonly label: string;
-  readonly desc: string;
-} {
-  if (mode === 'full-access') {
-    return {
-      shortLabel: t(language, '完全权限', 'Full access'),
-      label: t(language, '完全权限 (默认)', 'Full access (default)'),
-      desc: t(
-        language,
-        '免确认直接执行工具与命令',
-        'Run tools and commands without confirmation prompts',
-      ),
-    };
+): CliNativePermissionOption {
+  switch (mode) {
+    case 'full-access':
+      return {
+        mode,
+        nativeName: 'full-access',
+        flagHint: 'full-access',
+        descZh: '免确认直接执行工具与命令',
+        descEn: 'Run tools and commands without confirmation prompts',
+        isDefault: true,
+      };
+    case 'auto':
+      return {
+        mode,
+        nativeName: 'auto',
+        flagHint: 'auto',
+        descZh: '自动评估安全操作，高风险仍询问',
+        descEn: 'Auto-approve safe actions, ask on risky ones',
+      };
+    case 'dont-ask':
+      return {
+        mode,
+        nativeName: 'dontAsk',
+        flagHint: 'dontAsk',
+        descZh: '免弹窗模式，拒绝未放行工具',
+        descEn: 'Never prompt; deny non-allowed tools',
+      };
+    case 'accept-edits':
+      return {
+        mode,
+        nativeName: 'acceptEdits',
+        flagHint: 'acceptEdits',
+        descZh: '自动应用文件编辑，命令执行前询问',
+        descEn: 'Approve file edits automatically, ask before commands',
+      };
+    case 'plan':
+      return {
+        mode,
+        nativeName: 'plan',
+        flagHint: 'plan',
+        descZh: '只读规划模式，制定方案不改文件',
+        descEn: 'Read-only planning mode',
+      };
+    default:
+      return {
+        mode: 'ask',
+        nativeName: 'default',
+        flagHint: 'default',
+        descZh: '编辑文件或执行命令前向你确认',
+        descEn: 'Ask before editing files or running commands',
+      };
   }
-  if (mode === 'auto') {
-    return {
-      shortLabel: t(language, '自动审批', 'Auto'),
-      label: t(language, '自动审批', 'Auto'),
-      desc: t(
-        language,
-        '自动评估安全操作，高风险仍询问',
-        'Auto-approve safe actions, ask on risky ones',
-      ),
-    };
-  }
-  if (mode === 'accept-edits') {
-    return {
-      shortLabel: t(language, '自动接受编辑', 'Accept edits'),
-      label: t(language, '自动接受编辑', 'Accept edits'),
-      desc: t(
-        language,
-        '自动应用文件编辑，命令执行前询问',
-        'Approve file edits automatically, ask before commands',
-      ),
-    };
-  }
-  return {
-    shortLabel: t(language, '每次询问', 'Ask'),
-    label: t(language, '每次询问', 'Ask'),
-    desc: t(
-      language,
-      '编辑文件或执行命令前向你确认',
-      'Ask before editing files or running commands',
-    ),
-  };
 }
 
 export function ComposerRunControls({
@@ -209,23 +286,23 @@ export function ComposerRunControls({
       side: 'right',
     });
   const root = useRef<HTMLDivElement>(null);
+  const modelHint = parseCompactModelHint(modelLabel);
   const activeCli =
-    activeEntry?.cliId ?? runOptions.cliId ?? coordinator?.harnessId;
+    activeEntry?.cliId ??
+    runOptions.cliId ??
+    coordinator?.harnessId ??
+    defaultCliId ??
+    modelHint.cliId;
   const resolvedPermissionCli =
     activeEntry?.bindingKind === 'provider_model'
       ? undefined
-      : resolveCliIdForPermission(
-          activeEntry?.cliId ??
-            runOptions.cliId ??
-            coordinator?.harnessId ??
-            defaultCliId,
-        );
+      : resolveCliIdForPermission(activeCli);
   const permissionSupport = resolvedPermissionCli
     ? agentChatPermissionModes(resolvedPermissionCli)
     : null;
-  const nativeFullAccessCli = Boolean(
-    resolvedPermissionCli && chatAsksNoApprovals(resolvedPermissionCli),
-  );
+  const nativeOptions = resolvedPermissionCli
+    ? cliNativePermissionOptions(resolvedPermissionCli)
+    : [];
   const effectivePermissionMode = permissionSupport
     ? savedChatPermissionMode(
         permissionSupport,
@@ -234,13 +311,41 @@ export function ComposerRunControls({
           DEFAULT_CLI_PERMISSION_MODE,
       )
     : DEFAULT_CLI_PERMISSION_MODE;
-  const permissionMeta = permissionModeOptionMeta(
-    effectivePermissionMode,
-    language,
-  );
-  const pickerModes = permissionSupport
-    ? [...permissionSupport.modes].reverse()
-    : [];
+  const activeNativeOption =
+    nativeOptions.find(opt => opt.mode === effectivePermissionMode) ??
+    fallbackPermissionOption(effectivePermissionMode);
+  const resolvedBrand = resolveBrandForAgent({
+    avatarKey: activeEntry ? undefined : coordinator?.avatarKey,
+    bindingKind:
+      activeEntry?.bindingKind ??
+      (activeCli ? 'cli_harness' : coordinator?.bindingKind),
+    providerId: activeEntry?.providerId ?? coordinator?.providerId,
+    harnessId:
+      activeEntry?.harnessId ??
+      (activeCli === 'claude' ? 'claude-code' : activeCli) ??
+      coordinator?.harnessId,
+  });
+  const compactModelDisplay = (() => {
+    if (activeEntry?.label) {
+      return (
+        parseCompactModelHint(activeEntry.label).shortModel || activeEntry.label
+      );
+    }
+    if (runOptions.model) {
+      return (
+        parseCompactModelHint(runOptions.model).shortModel || runOptions.model
+      );
+    }
+    if (modelHint.shortModel) return modelHint.shortModel;
+    if (coordinator?.resolvedModelLabel) {
+      const localized = localizeResolvedModelLabel(
+        coordinator.resolvedModelLabel,
+        language,
+      );
+      return parseCompactModelHint(localized).shortModel || localized;
+    }
+    return modelLabel ?? t(language, '默认模型', 'Default model');
+  })();
   function openAnchoredPopup(
     id: Menu,
     anchor: HTMLElement | null,
@@ -562,33 +667,15 @@ export function ComposerRunControls({
               openAnchoredPopup('model', modelBtnRef.current, 326, 420, true);
             }}
           >
-            {coordinator || activeEntry ? (
+            {coordinator || activeEntry || activeCli ? (
               <AgentBrandIcon
-                kernelId={resolveBrandForAgent({
-                  avatarKey: activeEntry ? undefined : coordinator?.avatarKey,
-                  bindingKind:
-                    activeEntry?.bindingKind ?? coordinator?.bindingKind,
-                  providerId:
-                    activeEntry?.providerId ?? coordinator?.providerId,
-                  harnessId: activeEntry?.harnessId ?? coordinator?.harnessId,
-                })}
+                kernelId={resolvedBrand}
                 theme={theme}
                 size={14}
               />
             ) : null}
             <span className="mpw-perm-label" id={idPrefix + '-model-label'}>
-              {activeEntry?.label ||
-                (runOptions.model && activeEntry?.provider
-                  ? activeEntry.provider +
-                    ' · ' +
-                    runOptions.model.split('/').at(-1)
-                  : runOptions.model?.split('/').at(-1)) ||
-                (coordinator?.resolvedModelLabel
-                  ? localizeResolvedModelLabel(
-                      coordinator.resolvedModelLabel,
-                      language,
-                    )
-                  : (modelLabel ?? t(language, '默认模型', 'Default model')))}
+              {compactModelDisplay}
             </span>
             {hasEffortChoices && effortMeta ? (
               <span
@@ -604,25 +691,7 @@ export function ComposerRunControls({
           </button>
         }
         mode={
-          fixedLive ? null : nativeFullAccessCli ? (
-            <span
-              className="mpw-claude-foot-btn is-perm is-readonly"
-              id={idPrefix + '-permission'}
-              data-testid={
-                thread ? 'thread-composer-mode' : 'composer-permission-badge'
-              }
-              title={t(
-                language,
-                'Pi 原生全权限运行，无需审批弹窗',
-                'Pi runs with native full access without approval prompts',
-              )}
-            >
-              <ShieldCheck size={13} />
-              <span className="mpw-perm-label">
-                {t(language, '原生全权限', 'Native full access')}
-              </span>
-            </span>
-          ) : permissionSupport ? (
+          !fixedLive && permissionSupport && nativeOptions.length > 0 ? (
             <button
               ref={permBtnRef}
               type="button"
@@ -633,20 +702,24 @@ export function ComposerRunControls({
               }
               aria-haspopup="listbox"
               aria-expanded={activePopup === 'permission'}
-              title={t(language, '切换 CLI 权限模式', 'CLI permission mode')}
+              title={
+                language === 'zh-CN'
+                  ? `CLI 权限模式 · ${activeNativeOption.nativeName} (${activeNativeOption.flagHint})`
+                  : `CLI permission mode · ${activeNativeOption.nativeName} (${activeNativeOption.flagHint})`
+              }
               onClick={() =>
                 openAnchoredPopup(
                   'permission',
                   permBtnRef.current,
-                  252,
-                  210,
+                  286,
+                  Math.min(340, 44 + nativeOptions.length * 48),
                   true,
                 )
               }
             >
               <PermissionModeIcon mode={effectivePermissionMode} />
               <span className="mpw-perm-label">
-                {permissionMeta.shortLabel}
+                {activeNativeOption.nativeName}
               </span>
             </button>
           ) : null
@@ -981,27 +1054,36 @@ export function ComposerRunControls({
           role="listbox"
           style={popupPosToStyle(popupPos)}
         >
-          {pickerModes.map(modeId => {
-            const opt = permissionModeOptionMeta(modeId, language);
-            const isActive = effectivePermissionMode === modeId;
+          {nativeOptions.map(opt => {
+            const isActive = effectivePermissionMode === opt.mode;
             return (
               <button
-                key={modeId}
+                key={opt.mode}
                 type="button"
                 role="option"
                 aria-selected={isActive}
-                data-permission-mode={modeId}
+                data-permission-mode={opt.mode}
+                data-native-permission={opt.nativeName}
                 className={`mpw-perm-row ${isActive ? 'is-active' : ''}`}
                 onClick={() => {
                   setActivePopup(null);
-                  setRunOptions({permissionMode: modeId});
-                  void onChangePermissionMode?.(modeId);
+                  setRunOptions({permissionMode: opt.mode});
+                  void onChangePermissionMode?.(opt.mode);
                 }}
               >
-                <PermissionModeIcon mode={modeId} />
+                <PermissionModeIcon mode={opt.mode} />
                 <span className="mpw-perm-row-text">
-                  <span className="mpw-perm-action">{opt.label}</span>
-                  <small>{opt.desc}</small>
+                  <span className="mpw-perm-action">
+                    {opt.nativeName}
+                    {opt.isDefault ? (
+                      <span className="mpw-perm-default-tag">
+                        {t(language, ' · 默认', ' · default')}
+                      </span>
+                    ) : null}
+                  </span>
+                  <small>
+                    {language === 'zh-CN' ? opt.descZh : opt.descEn}
+                  </small>
                 </span>
                 <span className="mpw-perm-trail">
                   {isActive ? (

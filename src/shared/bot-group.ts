@@ -87,6 +87,17 @@ export type BotGroupAuthor =
   | {readonly kind: 'bot'; readonly id: string; readonly name: string}
   | {readonly kind: 'system'; readonly name: string};
 
+export interface IncomingMailReceiptItem {
+  readonly id?: string;
+  readonly fromHandle?: string;
+  readonly senderName?: string;
+  readonly subject?: string;
+  readonly type?: string;
+  readonly outcome?: 'succeeded' | 'failed';
+  readonly body: string;
+  readonly threadId?: string;
+}
+
 export interface BotGroupMessage {
   readonly id: string;
   readonly groupId: string;

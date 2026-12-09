@@ -44,7 +44,11 @@ import {ClaudeFileToolContent} from './ClaudeFileToolContent.tsx';
 import {fileReadOutput} from '../../../../shared/conversation-files.ts';
 import {toolBlocks} from './turn-file-activity.ts';
 import type {ConversationFileChange} from '../../../../shared/conversation-files.ts';
-import type {PostAttachment} from '../../api/v4-types.ts';
+import {Mail} from 'lucide-react';
+import type {
+  PostAttachment,
+  UnifiedThreadProjection,
+} from '../../api/v4-types.ts';
 import {CdsIcon} from './CdsIcon.tsx';
 import {
   inferToolCategory,
@@ -2427,5 +2431,225 @@ export function ClaudeJumpToLatestButton({
         />
       )}
     </button>
+  );
+}
+
+export interface IncomingMailReceiptCardItem {
+  readonly id?: string;
+  readonly fromHandle?: string;
+  readonly senderName?: string;
+  readonly subject?: string;
+  readonly type?: string;
+  readonly outcome?: 'succeeded' | 'failed';
+  readonly body: string;
+  readonly threadId?: string;
+}
+
+function mailPreviewPlainLine(body: string): string {
+  const lines = body.split(/\r?\n/);
+  let inFence = false;
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence || !trimmed) continue;
+    const plain = trimmed
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/^[-*+]\s+/, '')
+      .replace(/^\d+\.\s+/, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .trim();
+    if (plain) return plain.slice(0, 160);
+  }
+  return '';
+}
+
+export function IncomingMailReceiptCard({
+  receipts,
+  createdAt,
+  language,
+  liveThreads = [],
+  onOpenLiveThread,
+}: {
+  readonly receipts: readonly IncomingMailReceiptCardItem[];
+  readonly createdAt?: string;
+  readonly language: StudioLang;
+  readonly liveThreads?: readonly UnifiedThreadProjection[];
+  readonly onOpenLiveThread?: (thread: UnifiedThreadProjection) => void;
+}): ReactElement | null {
+  const [expanded, setExpanded] = useState(false);
+  const [expandedItems, setExpandedItems] = useState<Record<number, boolean>>(
+    {},
+  );
+  if (receipts.length === 0) return null;
+
+  const isMulti = receipts.length > 1;
+  const first = receipts[0]!;
+  const hasFailed = receipts.some(r => r.outcome === 'failed');
+  const firstPreview = mailPreviewPlainLine(first.body);
+  const firstTitle =
+    first.subject?.trim() ||
+    first.senderName?.trim() ||
+    t(language, '线程回执', 'Thread update');
+  const timeText = (() => {
+    if (!createdAt) return '';
+    const ts = Date.parse(createdAt);
+    if (!Number.isFinite(ts)) return '';
+    return new Date(ts).toLocaleTimeString(
+      language === 'en' ? 'en-US' : 'zh-CN',
+      {hour: '2-digit', minute: '2-digit', hour12: language === 'en'},
+    );
+  })();
+
+  const findThread = (threadId?: string) =>
+    threadId ? liveThreads.find(th => th.threadId === threadId) : undefined;
+
+  return (
+    <div
+      className={`code-incoming-mail-card${expanded ? ' is-open' : ''}${hasFailed ? ' is-failed' : ''}`}
+      data-testid="incoming-mail-receipt-card"
+      data-count={receipts.length}
+    >
+      <button
+        type="button"
+        className="code-incoming-mail-head"
+        aria-expanded={expanded}
+        onClick={() => setExpanded(v => !v)}
+      >
+        <span className="code-incoming-mail-icon" aria-hidden="true">
+          <Mail size={13} />
+        </span>
+        <span
+          className="code-incoming-mail-dot"
+          data-tone={hasFailed ? 'error' : 'done'}
+          aria-hidden="true"
+        />
+        <span className="code-incoming-mail-lead">
+          {isMulti
+            ? t(
+                language,
+                `收到 ${receipts.length} 条线程回执`,
+                `${receipts.length} thread updates`,
+              )
+            : firstTitle}
+        </span>
+        {firstPreview ? (
+          <span className="code-incoming-mail-preview">{firstPreview}</span>
+        ) : null}
+        {timeText ? (
+          <span className="code-incoming-mail-time">{timeText}</span>
+        ) : null}
+        <span className="code-incoming-mail-chev" aria-hidden="true">
+          <CdsIcon name={expanded ? 'CaretDown' : 'CaretRight'} size="xs" />
+        </span>
+      </button>
+
+      {expanded ? (
+        <div className="code-incoming-mail-body">
+          {!isMulti ? (
+            <div className="code-incoming-mail-single">
+              <div className="code-incoming-mail-meta">
+                {first.senderName ? (
+                  <span className="code-mail-trace-chip">
+                    {first.senderName}
+                  </span>
+                ) : null}
+                <span className="code-mail-trace-chip">
+                  {first.outcome === 'failed'
+                    ? t(language, '失败', 'Failed')
+                    : t(language, '已完成', 'Done')}
+                </span>
+                {(() => {
+                  const matched = findThread(first.threadId);
+                  if (!matched || !onOpenLiveThread) return null;
+                  return (
+                    <button
+                      type="button"
+                      className="code-incoming-mail-jump"
+                      onClick={() => onOpenLiveThread(matched)}
+                    >
+                      {t(language, '打开线程', 'Open thread')}
+                    </button>
+                  );
+                })()}
+              </div>
+              {first.body ? (
+                <div className="code-incoming-mail-md">
+                  <MpMarkdown text={first.body} />
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="code-incoming-mail-list">
+              {receipts.map((item, idx) => {
+                const rowOpen = Boolean(expandedItems[idx]);
+                const rowPreview = mailPreviewPlainLine(item.body);
+                const matched = findThread(item.threadId);
+                return (
+                  <div
+                    key={item.id ?? `${idx}-${item.subject ?? ''}`}
+                    className="code-incoming-mail-item"
+                  >
+                    <button
+                      type="button"
+                      className="code-incoming-mail-subhead"
+                      aria-expanded={rowOpen}
+                      onClick={() =>
+                        setExpandedItems(prev => ({...prev, [idx]: !rowOpen}))
+                      }
+                    >
+                      <span
+                        className="code-incoming-mail-dot"
+                        data-tone={item.outcome === 'failed' ? 'error' : 'done'}
+                        aria-hidden="true"
+                      />
+                      <span className="code-incoming-mail-sublead">
+                        {item.subject || item.senderName || `#${idx + 1}`}
+                      </span>
+                      {rowPreview ? (
+                        <span className="code-incoming-mail-preview">
+                          {rowPreview}
+                        </span>
+                      ) : null}
+                      <span
+                        className="code-incoming-mail-chev"
+                        aria-hidden="true"
+                      >
+                        <CdsIcon
+                          name={rowOpen ? 'CaretDown' : 'CaretRight'}
+                          size="xs"
+                        />
+                      </span>
+                    </button>
+                    {rowOpen ? (
+                      <div className="code-incoming-mail-subbody">
+                        {matched && onOpenLiveThread ? (
+                          <button
+                            type="button"
+                            className="code-incoming-mail-jump"
+                            onClick={() => onOpenLiveThread(matched)}
+                          >
+                            {t(language, '打开线程', 'Open thread')}
+                          </button>
+                        ) : null}
+                        {item.body ? (
+                          <div className="code-incoming-mail-md">
+                            <MpMarkdown text={item.body} />
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
+    </div>
   );
 }

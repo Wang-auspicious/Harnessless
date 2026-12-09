@@ -1,3 +1,4 @@
+import type {CliPermissionMode} from '../../../../../shared/cli-permission-mode.ts';
 import type {BotGroupTurn} from '../../../../../shared/bot-group.ts';
 import {v4Fetch} from '../../../api/v4-client.ts';
 import type {
@@ -826,4 +827,21 @@ export async function rewindBotGroup(
     method: 'POST',
     body: {messageId},
   });
+}
+
+export async function setBotGroupPermissionMode(
+  groupId: string,
+  permissionMode: CliPermissionMode,
+): Promise<{
+  readonly permissionMode: CliPermissionMode;
+  readonly appliedLive: number;
+  readonly invalidated: number;
+}> {
+  return v4Fetch(
+    `/api/v4/bot-groups/${encodeURIComponent(groupId)}/permission-mode`,
+    {
+      method: 'PUT',
+      body: {permissionMode},
+    },
+  );
 }

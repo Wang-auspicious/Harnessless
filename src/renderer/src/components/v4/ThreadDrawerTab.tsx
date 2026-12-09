@@ -6,7 +6,7 @@ import {
   useSyncExternalStore,
   type ReactElement,
 } from 'react';
-import {getBridgeConfig} from '../../api/v4-client.ts';
+import {getBridgeConfig, v4Api} from '../../api/v4-client.ts';
 import {postToolActivity} from './post-tool-activity.ts';
 import {TranscriptViewMenu} from './TranscriptViewMenu.tsx';
 import {
@@ -854,6 +854,10 @@ function ThreadConversation({
             models={models}
             run={run}
             update={updateRun}
+            onChangePermissionMode={mode => {
+              updateRun({permissionMode: mode});
+              void v4Api.setThreadPermissionMode(th.threadId, mode);
+            }}
             submit={() => void sendSteer('continue', text)}
             stop={
               isRunning && th.source === 'chief'
@@ -1103,10 +1107,18 @@ function ThreadConversation({
         submit={sendReply}
         disabled={busy}
         language={language}
-        modelLabel={t(language, '默认模型', 'Default model')}
+        modelLabel={
+          rootPost.modelLabel || t(language, '默认模型', 'Default model')
+        }
         models={models}
         run={run}
         update={updateRun}
+        onChangePermissionMode={mode => {
+          updateRun({permissionMode: mode});
+          if (rootPost.id) {
+            void v4Api.setThreadPermissionMode(rootPost.id, mode);
+          }
+        }}
         isReply
       />
     </div>

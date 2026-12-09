@@ -1,5 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
-import {DEFAULT_CLI_PERMISSION_MODE} from '../../../../shared/cli-permission-mode.ts';
+import {
+  DEFAULT_CLI_PERMISSION_MODE,
+  type CliPermissionMode,
+} from '../../../../shared/cli-permission-mode.ts';
 import type {
   ConversationRunOptions,
   ExternalConnectorRecord,
@@ -12,7 +15,10 @@ import {
   hasCliEffort,
   type ComposerUsage,
 } from './ConversationComposer.tsx';
-import {ComposerRunControls} from './ComposerRunControls.tsx';
+import {
+  ComposerRunControls,
+  parseCompactModelHint,
+} from './ComposerRunControls.tsx';
 import {
   ComposerAddMenu,
   composerCommands,
@@ -44,6 +50,8 @@ export function ThreadComposer({
   theme,
   connectors,
   messageChars = 0,
+  defaultCliId,
+  onChangePermissionMode,
 }: {
   value: string;
   setValue: (value: string) => void;
@@ -60,6 +68,8 @@ export function ThreadComposer({
   theme: 'light' | 'dark';
   connectors?: readonly ExternalConnectorRecord[];
   messageChars?: number;
+  defaultCliId?: string;
+  onChangePermissionMode?: (mode: CliPermissionMode) => void | Promise<void>;
 }) {
   const [popup, setPopup] = useState<'add' | 'slash' | null>(null);
   const [placement, setPlacement] = useState<AnchoredPopupPos>({
@@ -80,17 +90,29 @@ export function ThreadComposer({
       ? value.slice(1).toLowerCase()
       : '';
   const options = composerCommands(skills, filter, skillsOnly);
-  const selected = models.find(
-    m =>
-      m.modelId === run.model &&
-      m.cliId === run.cliId &&
-      m.providerId === run.providerId,
-  );
+  const modelHint = parseCompactModelHint(modelLabel);
+  const effectiveCliId = run.cliId ?? defaultCliId ?? modelHint.cliId;
+  const selected =
+    models.find(
+      m =>
+        m.modelId === run.model &&
+        m.cliId === run.cliId &&
+        m.providerId === run.providerId,
+    ) ??
+    (effectiveCliId && modelHint.shortModel
+      ? models.find(
+          m =>
+            m.cliId === effectiveCliId &&
+            (m.modelId === modelHint.shortModel ||
+              m.modelId?.endsWith('/' + modelHint.shortModel) ||
+              m.label === modelHint.shortModel),
+        )
+      : undefined);
   const canSend = Boolean(value.trim());
   const stopping = !canSend && Boolean(stop);
   const allowEffort = selected?.providerId
     ? selected.supportsEffort
-    : hasCliEffort(run.cliId);
+    : hasCliEffort(effectiveCliId);
   function openSlash() {
     setPlacement(anchorAboveRect(add.current, 360, 260));
     setPopup('slash');
@@ -237,12 +259,16 @@ export function ThreadComposer({
               theme={theme}
               modelCatalog={models}
               activeEntry={selected}
+              defaultCliId={effectiveCliId}
               modelLabel={modelLabel}
               runOptions={run}
               setRunOptions={update}
               canSetEffort={allowEffort}
               permissionMode={run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE}
-              onChangePermissionMode={mode => update({permissionMode: mode})}
+              onChangePermissionMode={mode => {
+                update({permissionMode: mode});
+                return onChangePermissionMode?.(mode);
+              }}
               thread
               context={
                 <ComposerContext

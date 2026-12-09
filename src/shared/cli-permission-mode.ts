@@ -1,18 +1,23 @@
-export type CliPermissionMode = 'ask' | 'accept-edits' | 'auto' | 'full-access';
+export type CliPermissionMode =
+  'ask' | 'plan' | 'accept-edits' | 'dont-ask' | 'auto' | 'full-access';
 
 export const DEFAULT_CLI_PERMISSION_MODE: CliPermissionMode = 'full-access';
 
 /** Picker order: least to most access. */
 export const CLI_PERMISSION_MODES = [
   'ask',
+  'plan',
   'accept-edits',
+  'dont-ask',
   'auto',
   'full-access',
 ] as const satisfies readonly CliPermissionMode[];
 
 export const CLI_PERMISSION_MODE_ICON_NAMES = {
   ask: 'Hand',
+  plan: 'Compass',
   'accept-edits': 'FilePenLine',
+  'dont-ask': 'ShieldOff',
   auto: 'ShieldCheck',
   'full-access': 'ShieldAlert',
 } as const satisfies Record<CliPermissionMode, string>;

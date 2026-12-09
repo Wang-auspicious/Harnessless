@@ -8,6 +8,7 @@ import {
   type ReactElement,
 } from 'react';
 import {getNativeCliHistoryCapabilities} from '../../../../../shared/cli-history-capabilities.ts';
+import {DEFAULT_CLI_PERMISSION_MODE} from '../../../../../shared/cli-permission-mode.ts';
 import type {
   BotGroup,
   BotGroupReplyMode,
@@ -40,8 +41,10 @@ import {
   isUnavailableCliModel,
 } from '../composer-models.ts';
 import {
+  ComposerContext,
   ComposerInput,
   ComposerSeat,
+  contextUsage,
   hasCliEffort,
   useComposerRun,
 } from '../ConversationComposer.tsx';
@@ -60,6 +63,7 @@ import {
   openBotHomeRoom,
   rewindBotGroup,
   sendBotGroupMessage,
+  setBotGroupPermissionMode,
   stopBotGroup,
   updateBotGroup,
 } from './botApi.ts';
@@ -247,6 +251,24 @@ export function BotGroupRoomView({
     [journalEntries, activeTurn, latestTurn, language, supersededByTurn],
   );
 
+  const roomContextUsage = useMemo(() => {
+    for (let i = journalEntries.length - 1; i >= 0; i -= 1) {
+      const u = contextUsage(journalEntries[i]?.payload?.['usage']);
+      if (u) return u;
+    }
+    return undefined;
+  }, [journalEntries]);
+
+  const roomMessageChars = useMemo(() => {
+    let chars = 0;
+    for (const block of timelineBlocks) {
+      if (block.kind === 'user_message') chars += block.content.length;
+      else if (block.kind === 'assistant_text') chars += block.text.length;
+      else if (block.kind === 'thinking') chars += block.text.length;
+    }
+    return chars;
+  }, [timelineBlocks]);
+
   const lastUserPostId = useMemo(() => {
     for (let i = timelineBlocks.length - 1; i >= 0; i -= 1) {
       const b = timelineBlocks[i]!;
@@ -289,6 +311,7 @@ export function BotGroupRoomView({
       cliId,
       model: model || undefined,
       thinkingLevel,
+      permissionMode: run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE,
     };
   };
 
@@ -778,14 +801,26 @@ export function BotGroupRoomView({
               onRefreshModels={onRefreshModels}
               modelCatalog={modelCatalog}
               activeEntry={activeModel}
+              defaultCliId={cliId}
               language={language}
               theme={theme}
               modelLabel={[cliId, model].filter(Boolean).join(' · ')}
               runOptions={run}
               setRunOptions={setRun}
               canSetEffort={hasCliEffort(cliId)}
-              fixedLive
-              context={null}
+              permissionMode={run.permissionMode ?? DEFAULT_CLI_PERMISSION_MODE}
+              onChangePermissionMode={mode => {
+                setRun({permissionMode: mode});
+                void setBotGroupPermissionMode(groupId, mode);
+              }}
+              context={
+                <ComposerContext
+                  usage={roomContextUsage}
+                  language={language}
+                  limit={activeModel?.contextWindow}
+                  estimate={{messages: Math.round(roomMessageChars / 3.2)}}
+                />
+              }
             />
           </div>
         )}
